@@ -456,4 +456,40 @@ test('HostedGameTemplates tracks streaming byte progress, retries stalled downlo
   assert.equal(await hangHosted.resetDownload('racer'), true);
   await assert.rejects(pendingHang, /Download reset for racer/);
   assert.equal((await hangHosted.getStatus('racer')).phase, 'idle');
+
+  // Verify resetDownload during the retry backoff cancels the stale loop and allows a fresh retry to succeed.
+  const backoffDir = await mkdtemp(path.join(tmpdir(), 'opengame-backoff-reset-'));
+  t.after(() => rm(backoffDir, { recursive: true, force: true }));
+  await mkdir(path.join(backoffDir, 'app/templates/games/racer'), { recursive: true });
+  await writeFile(path.join(backoffDir, 'app/templates/game-downloads.json'), JSON.stringify({ schemaVersion: 1, games }));
+  let backoffCalls = 0;
+  let allowSuccess = false;
+  const backoffHosted = new HostedGameTemplates(path.join(backoffDir, 'app/templates/game-downloads.json'), path.join(backoffDir, 'cache'), {
+    stallTimeoutMs: 40,
+    retryBackoffsMs: [200],
+    fetcher: async () => {
+      backoffCalls += 1;
+      if (!allowSuccess) {
+        return new Response(new ReadableStream<Uint8Array>({
+          start() {
+            /* Stall until stallTimeoutMs triggers retry backoff. */
+          },
+        }), { status: 200 });
+      }
+      return new Response(archive, { status: 200, headers: { 'content-length': String(archive.length) } });
+    },
+  });
+  const staleAttempt = backoffHosted.directory('racer', path.join(backoffDir, 'app/templates/games/racer'));
+  await new Promise(resolve => setTimeout(resolve, 90));
+  assert.equal(backoffCalls, 1);
+  assert.equal(await backoffHosted.resetDownload('racer'), true);
+  assert.equal((await backoffHosted.getStatus('racer')).phase, 'idle');
+  await assert.rejects(staleAttempt, /Download reset for racer/);
+  assert.equal(backoffCalls, 1, 'stale retry loop must exit without starting a second attempt');
+
+  allowSuccess = true;
+  const freshDir = await backoffHosted.directory('racer', path.join(backoffDir, 'app/templates/games/racer'));
+  assert.equal(backoffCalls, 2);
+  assert.equal((await readFile(path.join(freshDir, 'index.html'), 'utf8')), '<h1>Racer</h1>');
+  assert.equal((await backoffHosted.getStatus('racer')).cached, true);
 });
