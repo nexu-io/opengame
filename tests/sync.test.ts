@@ -57,6 +57,21 @@ test('asset imports are local files and their content participates in revisions'
   await writeFile(path.join(store.projectDirectory, 'assets/audio.wav'), Buffer.from([4, 3, 2, 1]));
   assert.notEqual((await store.get()).revision, next.revision);
 }));
+test('asset imports reject symbolic-link sources', () => fixture(async store => {
+  const target = path.join(store.directory, 'real.png');
+  await writeFile(target, Buffer.from([1, 2, 3]));
+  const link = path.join(store.directory, 'linked.png');
+  try { await symlink(target, link); }
+  catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOSYS', 'UNKNOWN'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    // Windows file symlinks need Developer Mode; a junction reaches the same lstat branch.
+    await symlink(store.projectDirectory, link, 'junction');
+  }
+  const initial = await store.get();
+  await assert.rejects(store.importAsset(initial.revision, link, 'assets/linked.png'), /ASSET_SOURCE_SYMLINK/);
+  assert.equal((await store.get()).revision, initial.revision);
+  await assert.rejects(readFile(path.join(store.projectDirectory, 'assets/linked.png')), /ENOENT/);
+}));
 test('render snapshots include scene sources and assets and survive later Studio edits', () => fixture(async store => {
   const initial = await store.get(); const job = await store.requestExport(initial.revision);
   await store.writeFiles(initial.revision, [{ path: 'compositions/intro.html', content: '<template>next version</template>' }]);

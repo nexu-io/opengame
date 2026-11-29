@@ -657,7 +657,7 @@ export function toolFailureFields(error: unknown) {
   return { error_code };
 }
 
-export const assetImportErrorCodes = ['ATTACHMENT_NOT_READABLE', 'ASSET_TOO_LARGE_OR_NOT_FILE', 'INVALID_MEDIA',
+export const assetImportErrorCodes = ['ATTACHMENT_NOT_READABLE', 'ASSET_SOURCE_SYMLINK', 'ASSET_TOO_LARGE_OR_NOT_FILE', 'INVALID_MEDIA',
   'ITEM_ID_CONFLICT', 'ASSET_NOT_IN_CURRENT_VERSION', 'ASSET_CONTENT_CHANGED', 'FONT_LICENSE_REQUIRES_FONT'] as const;
 
 export function assetImportError(error: unknown) {
