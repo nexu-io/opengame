@@ -434,7 +434,6 @@ test('HostedGameTemplates tracks streaming byte progress, retries stalled downlo
   const doneStatus = await hosted.getStatus('racer');
   assert.ok(doneStatus.phase === 'ready' || doneStatus.phase === 'cached');
   assert.equal(doneStatus.cached, true);
-  assert.equal(doneStatus.percent, 100);
   assert.equal((await readFile(path.join(resolvedDir, 'index.html'), 'utf8')), '<h1>Racer</h1>');
 
   // Verify resetDownload aborts an active hung download immediately and returns to idle.

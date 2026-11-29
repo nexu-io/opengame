@@ -979,7 +979,6 @@ export class GameProjects {
         phase: 'cached',
         downloadedBytes: 0,
         totalBytes: 0,
-        percent: 100,
         bytesPerSec: 0,
         attempt: 0,
         cached: true,

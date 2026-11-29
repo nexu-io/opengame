@@ -213,7 +213,6 @@ export interface GameLoadStatus {
   phase: GameLoadPhase;
   downloadedBytes: number;
   totalBytes: number;
-  percent: number;
   bytesPerSec: number;
   attempt: number;
   cached: boolean;
@@ -235,7 +234,6 @@ export async function fetchGameLoadStatus(id: string): Promise<GameLoadStatus | 
       phase: data.phase,
       downloadedBytes: Number(data.downloadedBytes) || 0,
       totalBytes: Number(data.totalBytes) || 0,
-      percent: Number(data.percent) || 0,
       bytesPerSec: Number(data.bytesPerSec) || 0,
       attempt: Number(data.attempt) || 0,
       cached: Boolean(data.cached),

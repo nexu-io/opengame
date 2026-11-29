@@ -300,8 +300,9 @@ function GameFeedWarmSlot({
     attempt: attemptIdentity,
     ms: 0,
   });
-  const byteProgressRef = useRef<{ attempt: string; bytes: number; at: number }>({
+  const byteProgressRef = useRef<{ attempt: string; serverAttempt: number; bytes: number; at: number }>({
     attempt: '',
+    serverAttempt: -1,
     bytes: -1,
     at: 0,
   });
@@ -381,7 +382,7 @@ function GameFeedWarmSlot({
     if (!isActive || !isLocalServiceGame || frameLoaded || isFailed) return;
     let cancelled = false;
     const startedAt = Date.now();
-    byteProgressRef.current = { attempt: attemptIdentity, bytes: -1, at: startedAt };
+    byteProgressRef.current = { attempt: attemptIdentity, serverAttempt: -1, bytes: -1, at: startedAt };
 
     const poll = () => {
       void fetchGameLoadStatus(game.id).then(status => {
@@ -389,10 +390,12 @@ function GameFeedWarmSlot({
         const now = Date.now();
         if (
           byteProgressRef.current.attempt !== attemptIdentity
-          || status.downloadedBytes > byteProgressRef.current.bytes
+          || status.attempt !== byteProgressRef.current.serverAttempt
+          || status.downloadedBytes !== byteProgressRef.current.bytes
         ) {
           byteProgressRef.current = {
             attempt: attemptIdentity,
+            serverAttempt: status.attempt,
             bytes: status.downloadedBytes,
             at: now,
           };
@@ -464,7 +467,10 @@ function GameFeedWarmSlot({
     setDismissedSlowBarAttempt(null);
     setLoadStatusState(null);
     if (isLocalServiceGame) {
-      void resetGameLoad(game.id);
+      void resetGameLoad(game.id).finally(() => {
+        setRetrySeq(v => v + 1);
+      });
+      return;
     }
     setRetrySeq(v => v + 1);
   }, [game.id, isLocalServiceGame]);
@@ -658,7 +664,6 @@ function GameFeedWarmSlot({
               <div
                 className="om-gf-poster-loading"
                 data-interactive={showInteractiveLoadingActions || undefined}
-                role="status"
               >
                 <div className="om-gf-loading-head">
                   {loadingView.effectiveStalled ? (
@@ -666,8 +671,8 @@ function GameFeedWarmSlot({
                   ) : (
                     <span className="om-gf-poster-spinner" aria-hidden="true" />
                   )}
-                  <span className="om-gf-loading-title">{loadingView.stageText}</span>
-                  <span className="om-gf-loading-pct">{`${loadingView.percent}%`}</span>
+                  <span className="om-gf-loading-title" role="status">{loadingView.stageText}</span>
+                  <span className="om-gf-loading-pct" aria-hidden="true">{`${loadingView.percent}%`}</span>
                 </div>
                 <div className="om-gf-loading-track" aria-hidden="true">
                   <div
@@ -676,7 +681,7 @@ function GameFeedWarmSlot({
                   />
                 </div>
                 {(loadingView.detailMeta || loadingView.expectationNote) && (
-                  <div className="om-gf-loading-meta">
+                  <div className="om-gf-loading-meta" aria-hidden="true">
                     {[loadingView.detailMeta, loadingView.expectationNote].filter(Boolean).join(' · ')}
                   </div>
                 )}
@@ -691,19 +696,19 @@ function GameFeedWarmSlot({
 
       {showSlowBar && (
         <div className="om-gf-slow-bar" data-stalled={loadingView.effectiveStalled || undefined}>
-          <div className="om-gf-slow-bar-status" role="status">
+          <div className="om-gf-slow-bar-status">
             {loadingView.effectiveStalled ? (
               <RemixIcon name="alert-line" size={14} className="om-gf-slow-bar-warn" />
             ) : (
               <span className="om-gf-poster-spinner" aria-hidden="true" />
             )}
-            <span>
+            <span role="status">
               {loadingView.effectiveStalled ? t('Taking longer than expected') : t('Still loading…')}
             </span>
-            <span className="om-gf-loading-pct">{`${loadingView.percent}%`}</span>
+            <span className="om-gf-loading-pct" aria-hidden="true">{`${loadingView.percent}%`}</span>
           </div>
           {loadingView.expectationNote && (
-            <div className="om-gf-loading-meta">{loadingView.expectationNote}</div>
+            <div className="om-gf-loading-meta" aria-hidden="true">{loadingView.expectationNote}</div>
           )}
           {renderRecoveryActions({
             dismissAction: (

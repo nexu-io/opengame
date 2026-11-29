@@ -27,7 +27,6 @@ export interface HostedTemplateLoadStatus {
   phase: HostedTemplateLoadPhase;
   downloadedBytes: number;
   totalBytes: number;
-  percent: number;
   bytesPerSec: number;
   attempt: number;
   cached: boolean;
@@ -378,6 +377,7 @@ export class HostedGameTemplates {
   private sourceResolved = new Map<string, string>();
   private progressByHash = new Map<string, HostedTemplateLoadStatus>();
   private controllers = new Map<string, AbortController>();
+  private generationByHash = new Map<string, number>();
   private manualAborts = new WeakSet<AbortController>();
   private readonly indexPath: string;
   private readonly cache: string;
@@ -420,7 +420,6 @@ export class HostedGameTemplates {
         phase: 'cached',
         downloadedBytes: 0,
         totalBytes: 0,
-        percent: 100,
         bytesPerSec: 0,
         attempt: 0,
         cached: true,
@@ -437,7 +436,6 @@ export class HostedGameTemplates {
         phase: 'cached',
         downloadedBytes: bundle.bytes,
         totalBytes: bundle.bytes,
-        percent: 100,
         bytesPerSec: 0,
         attempt: 0,
         cached: true,
@@ -448,7 +446,6 @@ export class HostedGameTemplates {
       phase: 'idle',
       downloadedBytes: 0,
       totalBytes: bundle.bytes,
-      percent: 0,
       bytesPerSec: 0,
       attempt: 0,
       cached: false,
@@ -459,6 +456,7 @@ export class HostedGameTemplates {
     const { games } = await (this.index ??= this.loadIndex());
     if (!Object.hasOwn(games, id)) return false;
     const bundle = games[id];
+    this.generationByHash.set(bundle.sha256, (this.generationByHash.get(bundle.sha256) ?? 0) + 1);
     const controller = this.controllers.get(bundle.sha256);
     if (controller) {
       this.manualAborts.add(controller);
@@ -514,28 +512,34 @@ export class HostedGameTemplates {
   }
 
   private async materialize(id: string, bundle: GameBundle, url: string) {
+    const generation = this.generationByHash.get(bundle.sha256) ?? 0;
+    const isStale = () => (this.generationByHash.get(bundle.sha256) ?? 0) !== generation;
     await mkdir(this.cache, { recursive: true });
     assert((await lstat(this.cache)).isDirectory(), 'Invalid game template cache');
     const dest = path.join(this.cache, bundle.sha256);
     const existing = await lstat(dest).catch(error => { if (error.code !== 'ENOENT') throw error; });
     if (existing) {
       assert(existing.isDirectory(), 'Invalid cached game template');
-      this.updateProgress(bundle.sha256, {
-        id,
-        phase: 'cached',
-        downloadedBytes: bundle.bytes,
-        totalBytes: bundle.bytes,
-        percent: 100,
-        bytesPerSec: 0,
-        attempt: 0,
-        cached: true,
-      });
+      if (!isStale()) {
+        this.updateProgress(bundle.sha256, {
+          id,
+          phase: 'cached',
+          downloadedBytes: bundle.bytes,
+          totalBytes: bundle.bytes,
+          bytesPerSec: 0,
+          attempt: 0,
+          cached: true,
+        });
+      }
       return dest;
     }
 
     const maxAttempts = this.retryBackoffsMs.length + 1;
     let lastError: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (isStale()) {
+        throw new Error(`Download reset for ${id}.`);
+      }
       const controller = new AbortController();
       this.controllers.set(bundle.sha256, controller);
       const totalTimer = globalThis.setTimeout(() => {
@@ -548,16 +552,17 @@ export class HostedGameTemplates {
       let sampleBytes = 0;
       let bytesPerSec = 0;
 
-      this.updateProgress(bundle.sha256, {
-        id,
-        phase: 'downloading',
-        downloadedBytes: 0,
-        totalBytes: bundle.bytes,
-        percent: 2,
-        bytesPerSec: 0,
-        attempt,
-        cached: false,
-      });
+      if (!isStale()) {
+        this.updateProgress(bundle.sha256, {
+          id,
+          phase: 'downloading',
+          downloadedBytes: 0,
+          totalBytes: bundle.bytes,
+          bytesPerSec: 0,
+          attempt,
+          cached: false,
+        });
+      }
 
       try {
         const fetcher = this.fetcher ?? globalThis.fetch;
@@ -570,7 +575,7 @@ export class HostedGameTemplates {
           signal: controller.signal,
           stallTimeoutMs: this.stallTimeoutMs,
           onProgress: (downloadedBytes, totalBytes) => {
-            if (this.manualAborts.has(controller)) return;
+            if (isStale() || this.manualAborts.has(controller)) return;
             const now = Date.now();
             const elapsedMs = now - sampleTime;
             if (elapsedMs >= 250) {
@@ -579,26 +584,26 @@ export class HostedGameTemplates {
               sampleTime = now;
               sampleBytes = downloadedBytes;
             }
-            const pct = totalBytes > 0 ? Math.max(4, Math.min(82, Math.round((downloadedBytes / totalBytes) * 82))) : 10;
             this.updateProgress(bundle.sha256, {
               id,
               phase: 'downloading',
               downloadedBytes,
               totalBytes,
-              percent: pct,
               bytesPerSec,
               attempt,
               cached: false,
             });
           },
         });
+        if (isStale()) {
+          throw new Error(`Download reset for ${id}.`);
+        }
 
         this.updateProgress(bundle.sha256, {
           id,
           phase: 'verifying',
           downloadedBytes: bundle.bytes,
           totalBytes: bundle.bytes,
-          percent: 85,
           bytesPerSec,
           attempt,
           cached: false,
@@ -606,13 +611,15 @@ export class HostedGameTemplates {
         assert(bytes.length === bundle.bytes && mediaDigest(bytes) === bundle.sha256, 'Downloaded game template failed integrity verification');
         const files = readProjectZip(bytes);
         assert(JSON.parse(files.get('game.json')?.toString() ?? 'null')?.id === id && files.has('index.html'), 'Invalid game template contents');
+        if (isStale()) {
+          throw new Error(`Download reset for ${id}.`);
+        }
 
         this.updateProgress(bundle.sha256, {
           id,
           phase: 'extracting',
           downloadedBytes: bundle.bytes,
           totalBytes: bundle.bytes,
-          percent: 90,
           bytesPerSec,
           attempt,
           cached: false,
@@ -620,18 +627,19 @@ export class HostedGameTemplates {
         const totalEntries = Math.max(1, files.size);
         let written = 0;
         for (const [name, data] of files) {
+          if (isStale()) {
+            throw new Error(`Download reset for ${id}.`);
+          }
           const target = path.join(temp, name);
           await mkdir(path.dirname(target), { recursive: true });
           await writeFile(target, data, { flag: 'wx' });
           written += 1;
-          if (written % 12 === 0 || written === totalEntries) {
-            const pct = Math.min(98, 90 + Math.round((written / totalEntries) * 8));
+          if ((written % 12 === 0 || written === totalEntries) && !isStale()) {
             this.updateProgress(bundle.sha256, {
               id,
               phase: 'extracting',
               downloadedBytes: bundle.bytes,
               totalBytes: bundle.bytes,
-              percent: pct,
               bytesPerSec,
               attempt,
               cached: false,
@@ -641,35 +649,38 @@ export class HostedGameTemplates {
         try { await rename(temp, dest); } catch (error) {
           if (!['ENOTEMPTY', 'EEXIST', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '') || !(await lstat(dest)).isDirectory()) throw error;
         }
-        this.updateProgress(bundle.sha256, {
-          id,
-          phase: 'ready',
-          downloadedBytes: bundle.bytes,
-          totalBytes: bundle.bytes,
-          percent: 100,
-          bytesPerSec,
-          attempt,
-          cached: true,
-        });
+        if (!isStale()) {
+          this.updateProgress(bundle.sha256, {
+            id,
+            phase: 'ready',
+            downloadedBytes: bundle.bytes,
+            totalBytes: bundle.bytes,
+            bytesPerSec,
+            attempt,
+            cached: true,
+          });
+        }
         return dest;
       } catch (error) {
         lastError = error;
-        if (this.manualAborts.has(controller)) {
+        if (isStale() || this.manualAborts.has(controller)) {
           throw new Error(`Download reset for ${id}.`, { cause: error });
         }
         if (attempt < maxAttempts && isTransientDownloadError(error)) {
           const backoffMs = this.retryBackoffsMs[attempt - 1] ?? 500;
           if (backoffMs > 0) await delay(backoffMs);
+          if (isStale()) {
+            throw new Error(`Download reset for ${id}.`, { cause: error });
+          }
           continue;
         }
         const message = `Could not download game template ${id}. Check the connection and retry.`;
-        if (this.controllers.get(bundle.sha256) === controller) {
+        if (!isStale() && this.controllers.get(bundle.sha256) === controller) {
           this.updateProgress(bundle.sha256, {
             id,
             phase: 'failed',
             downloadedBytes: 0,
             totalBytes: bundle.bytes,
-            percent: 0,
             bytesPerSec: 0,
             attempt,
             cached: false,
