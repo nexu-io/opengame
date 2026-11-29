@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer, request } from 'node:http';
 import { once } from 'node:events';
-import { GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, starterLogic, dispatchGameTool, startGameBrowserPage } from '../game-projects.ts';
+import vm from 'node:vm';
+import { GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml } from '../game-projects.ts';
 import { gameTools } from '../shared/game-tools.ts';
 import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
 import type { GameBrief } from '../shared/game-contract.ts';
@@ -2045,3 +2046,109 @@ test('preview-url?warm=1 returns immediately and queues bounded non-blocking tem
   });
 });
 
+test('load-status and load-reset endpoints report template state and pause background prewarm during foreground load', async () => {
+  await fixture(async (local, workspace) => {
+    const service = gameProjectsFor(workspace);
+    const { game } = await local.create(brief);
+    for (const id of ['fg-game', 'bg-game']) {
+      const templateDir = path.join(service.templates, id);
+      await mkdir(templateDir, { recursive: true });
+      await writeFile(path.join(templateDir, 'game.json'), JSON.stringify({ ...game, id, status: 'published', source: 'template' }));
+      await writeFile(path.join(templateDir, 'index.html'), `<title>${id}</title>`);
+    }
+
+    const callOrder: string[] = [];
+    let releaseHosted!: () => void;
+    const hostedGate = new Promise<void>(resolve => { releaseHosted = resolve; });
+    const hosted = (service as any).hosted;
+    const origDir = hosted.directory.bind(hosted);
+    hosted.directory = async (id: string, dir: string) => {
+      callOrder.push(`dir:${id}`);
+      if (id === 'fg-game') await hostedGate;
+      return origDir(id, dir);
+    };
+    const origLocate = service.locate.bind(service);
+    service.locate = async (id: string) => {
+      callOrder.push(`prewarm:${id}`);
+      return origLocate(id);
+    };
+
+    try {
+      // GET load-status returns cached for local un-zipped templates.
+      let status = 0;
+      let body = '';
+      await gameHttp(
+        { method: 'GET', headers: {} } as any,
+        { writeHead(code: number) { status = code; }, end(chunk?: unknown) { body = String(chunk ?? ''); } } as any,
+        new URL('http://localhost/motion-api/games/fg-game/load-status'),
+        workspace,
+        async () => ({}),
+      );
+      assert.equal(status, 200);
+      assert.equal(JSON.parse(body).phase, 'cached');
+
+      // POST load-reset returns 200 JSON cleanly.
+      await gameHttp(
+        { method: 'POST', headers: {} } as any,
+        { writeHead(code: number) { status = code; }, end(chunk?: unknown) { body = String(chunk ?? ''); } } as any,
+        new URL('http://localhost/motion-api/games/fg-game/load-reset'),
+        workspace,
+        async () => ({}),
+      );
+      assert.equal(status, 200);
+      assert.deepEqual(JSON.parse(body), { reset: false });
+
+      // Start foreground load -> prewarm queued while foreground is busy must wait until foreground completes.
+      const fgPromise = service.staticFile('fg-game', 'index.html');
+      await new Promise(resolve => setTimeout(resolve, 10));
+      service.prewarm('bg-game');
+      assert.deepEqual(callOrder, ['dir:fg-game']);
+      releaseHosted();
+      await fgPromise;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(callOrder.includes('prewarm:bg-game'), true);
+    } finally {
+      service.locate = origLocate;
+      hosted.directory = origDir;
+    }
+  });
+});
+
+test('injectCocosChunkGuardHtml resolves out-of-order Cocos SystemJS chunks:/// imports and leaves plain HTML untouched', async () => {
+  const plain = Buffer.from('<html><body><script src="game.js"></script></body></html>');
+  assert.equal(injectCocosChunkGuardHtml(plain).toString(), plain.toString());
+
+  const cocosHtml = Buffer.from('<html><body><script src="src/system.bundle.js" charset="utf-8"></script></body></html>');
+  const guarded = injectCocosChunkGuardHtml(cocosHtml).toString('utf8');
+  assert.match(guarded, /data-om-cocos-chunk-guard="1"/);
+  assert.equal(injectCocosChunkGuardHtml(Buffer.from(guarded)).toString('utf8'), guarded);
+
+  const match = /<script data-om-cocos-chunk-guard="1">([\s\S]*?)<\/script>/.exec(guarded);
+  assert.ok(match);
+
+  const proto: Record<string, any> = {
+    register(name: string, deps: unknown[], declare: unknown) {
+      if (typeof name === 'string') sys.registerRegistry[name] = [deps, declare];
+    },
+    instantiate(url: string) {
+      const hit = sys.registerRegistry[url];
+      if (hit) {
+        sys.registerRegistry[url] = null;
+        return hit;
+      }
+      throw new Error(`Unexpected immediate fetch for ${url}`);
+    },
+  };
+  const sys: Record<string, any> = Object.assign(Object.create(proto), {
+    registerRegistry: Object.create(null),
+  });
+  vm.runInNewContext(match[1], { System: sys, setTimeout, clearTimeout, Map, Promise });
+
+  // Simulate resources bundle importing a chunks:/// module before main bundle registers it.
+  const instantiatePromise = sys.instantiate('chunks:///_virtual/mvc_View.ts', 'assets/resources/index.js');
+  const sentinelDeclare = () => ({});
+  sys.register('chunks:///_virtual/mvc_View.ts', [], sentinelDeclare);
+  const reg = await instantiatePromise;
+  assert.deepEqual(reg, [[], sentinelDeclare]);
+  assert.equal(sys.registerRegistry['chunks:///_virtual/mvc_View.ts'], null);
+});

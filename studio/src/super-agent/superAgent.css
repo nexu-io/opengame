@@ -858,6 +858,7 @@
 .om-sa-messages {
   flex: 1 1 0;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding: var(--motion-space-20) var(--motion-space-24);
@@ -4367,6 +4368,7 @@
   gap: var(--motion-space-8);
   min-height: 44px;
   padding: 6px var(--motion-space-10);
+  overflow: hidden;
 }
 
 .om-sa-game-studio-tabs {
@@ -4444,6 +4446,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--motion-space-4);
+  overflow: hidden;
 }
 
 .om-sa-game-browser-bar {
@@ -4456,6 +4459,14 @@
   padding: 0 3px;
   border-radius: var(--motion-radius-full);
   background: var(--motion-inset);
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.om-sa-game-browser-bar .motion-icon-button,
+.om-sa-game-browser-bar .om-sa-device-trigger,
+.om-sa-game-browser-bar .om-sa-nav-btns {
+  flex-shrink: 0;
 }
 
 .om-sa-game-browser-bar .motion-icon-button,
@@ -4478,7 +4489,7 @@
   gap: 5px;
   height: 24px;
   min-height: 24px;
-  min-width: 64px;
+  min-width: 0;
   max-width: 220px;
   padding: 0 var(--motion-space-8);
   border: 0;
@@ -4489,7 +4500,12 @@
   font-weight: var(--motion-weight-medium);
   white-space: nowrap;
   flex: 0 1 auto;
+  overflow: hidden;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-sa-game-target-trigger > svg {
+  flex-shrink: 0;
 }
 
 .om-sa-game-target-trigger:hover,
@@ -4597,6 +4613,27 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+/* Align topbar window-actions divider pixel-for-pixel with the desktop right game feed rail */
+.om-sa-viewer:has(.om-gf-rail) {
+  --om-gf-rail-width: 68px;
+}
+
+@container sa-viewer (min-width: 520px) {
+  .om-sa-viewer:has(.om-gf-rail) .om-sa-game-studio-bar {
+    padding-right: 0;
+  }
+
+  .om-sa-viewer:has(.om-gf-rail) .om-sa-game-studio-actions > .om-sa-toolbar-divider {
+    margin: 0 0 0 2px;
+  }
+
+  .om-sa-viewer:has(.om-gf-rail) .om-sa-game-studio-actions .om-sa-viewer-win-actions {
+    width: calc(var(--om-gf-rail-width, 68px) - 1px);
+    justify-content: center;
+    margin-left: -4px;
+  }
 }
 
 .om-sa-game-studio-actions:has(.om-sa-publish-trigger) .om-sa-share-trigger:not(.om-sa-publish-trigger) {
@@ -7394,9 +7431,14 @@
   }
 }
 
-@container sa-viewer (max-width: 580px) {
+@container sa-viewer (max-width: 620px) {
   .om-sa-game-studio-bar {
     grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .om-sa-game-studio-center {
+    justify-self: stretch;
+    width: 100%;
   }
 
   .om-sa-game-browser-bar .om-sa-game-external-btn {
@@ -7404,7 +7446,7 @@
   }
 
   .om-sa-game-target-trigger {
-    max-width: 132px;
+    max-width: 140px;
   }
 }
 
@@ -7416,6 +7458,27 @@
   .om-sa-viewer-toolbar {
     gap: 4px;
     padding: 4px var(--motion-space-8) var(--motion-space-6);
+  }
+
+  .om-sa-game-studio-bar {
+    padding: 6px var(--motion-space-8);
+  }
+
+  .om-sa-game-studio-tab[data-active] .om-sa-game-tab-label {
+    display: none;
+  }
+
+  .om-sa-game-studio-tab[data-active] {
+    padding: 0 7px;
+  }
+
+  .om-sa-game-browser-bar .om-sa-surprise-tab-btn {
+    display: none;
+  }
+
+  .om-sa-game-target-trigger {
+    max-width: 120px;
+    padding: 0 6px;
   }
 
   .om-sa-newtab {
@@ -7452,18 +7515,47 @@
   .om-sa-viewer-toolbar .om-web-publish-trigger--compact .om-web-publish-trigger-label {
     display: none;
   }
+}
 
-  .om-sa-game-studio-tab[data-active] .om-sa-game-tab-label {
+@container sa-viewer (max-width: 480px) {
+  .om-sa-game-studio-actions {
+    gap: 2px;
+  }
+
+  .om-sa-game-studio-bar:has(.om-sa-game-studio-tab[data-tab-id="publish"]) .om-sa-game-studio-actions .om-sa-publish-trigger {
     display: none;
   }
 
-  .om-sa-game-studio-tab[data-active] {
-    padding: 0 7px;
+  .om-sa-game-studio-center .om-sa-tool-group {
+    display: none;
+  }
+}
+
+@container sa-viewer (max-width: 410px) {
+  .om-sa-game-browser-bar .om-sa-game-audio-btn,
+  .om-sa-game-target-trigger .om-sa-game-tab-count,
+  .om-sa-game-browser-bar .om-sa-device-trigger .om-sa-device-caret {
+    display: none;
   }
 
+  .om-sa-game-browser-bar .om-sa-device-trigger {
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+@container sa-viewer (max-width: 360px) {
   .om-sa-game-target-trigger {
-    min-width: 48px;
-    max-width: 108px;
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .om-sa-game-target-trigger .om-sa-game-target-label,
+  .om-sa-game-target-trigger .om-sa-device-caret,
+  .om-sa-game-studio-actions .om-sa-toolbar-divider {
+    display: none;
   }
 }
 
@@ -12680,7 +12772,7 @@
      on top of the composer, so figures, toolbar and input read as one group. */
   justify-content: flex-start;
   gap: var(--motion-space-18);
-  overflow: hidden;
+  overflow: visible;
   perspective: 1200px;
 }
 
@@ -12693,49 +12785,49 @@
 /* Overrides the game stream's hero padding: room for the top row of cards above the switch.
    Keep zero negative bottom margin so genre shortcuts never overlap the composer filter pills. */
 .om-sa-stream[data-mode='game'] .om-sa-mode-hero:has(.om-sa-game-stage) {
-  padding-block: calc(200 * var(--hero-u)) 0;
+  padding-block: calc(204 * var(--hero-u)) 0;
   margin-bottom: 0;
 }
 
-/* Drifting aurora behind everything. */
+/* Drifting aurora behind everything — generous overscan + four-way radial mask eliminates all box seams. */
 .om-sa-mode-hero:has(.om-sa-game-stage)::before {
   content: '';
   position: absolute;
-  inset: -20% -20% var(--hero-figures);
+  inset: -40px -12% -20px;
   z-index: -2;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(to bottom, black 70%, transparent);
-  mask-image: linear-gradient(to bottom, black 70%, transparent);
+  -webkit-mask-image: radial-gradient(ellipse 60% 52% at 50% 44%, black 14%, transparent 68%);
+  mask-image: radial-gradient(ellipse 60% 52% at 50% 44%, black 14%, transparent 68%);
   background:
-    radial-gradient(28% 32% at 38% 42%, color-mix(in srgb, var(--hero-a) 26%, transparent), transparent 70%),
-    radial-gradient(26% 30% at 62% 40%, color-mix(in srgb, var(--hero-b) 26%, transparent), transparent 70%),
-    radial-gradient(40% 30% at 50% 90%, color-mix(in srgb, var(--hero-b) 14%, transparent), transparent 70%);
+    radial-gradient(34% 38% at 38% 40%, color-mix(in srgb, var(--hero-a) 22%, transparent), transparent 68%),
+    radial-gradient(32% 36% at 62% 38%, color-mix(in srgb, var(--hero-b) 22%, transparent), transparent 68%),
+    radial-gradient(44% 30% at 50% 60%, color-mix(in srgb, var(--hero-b) 12%, transparent), transparent 68%);
   filter: blur(20px);
   animation: om-sa-aurora 14s ease-in-out infinite alternate;
 }
 
-/* Perspective grid floor. */
+/* Perspective grid floor — single elliptical radial mask guarantees smooth four-way feathering under 3D rotateX. */
 .om-sa-mode-hero:has(.om-sa-game-stage)::after {
   content: '';
   position: absolute;
-  inset: auto -30% var(--hero-figures);
-  height: 45%;
+  inset: auto -14% calc(var(--hero-figures) - 24px);
+  height: 46%;
   z-index: -1;
   pointer-events: none;
   background:
-    repeating-linear-gradient(90deg, color-mix(in srgb, var(--hero-a) 28%, transparent) 0 1px, transparent 1px 64px),
-    repeating-linear-gradient(0deg, color-mix(in srgb, var(--hero-b) 28%, transparent) 0 1px, transparent 1px 64px);
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--hero-a) 24%, transparent) 0 1px, transparent 1px 64px),
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--hero-b) 24%, transparent) 0 1px, transparent 1px 64px);
   transform: rotateX(68deg);
   transform-origin: 50% 100%;
-  -webkit-mask-image: linear-gradient(to top, black, transparent 85%);
-  mask-image: linear-gradient(to top, black, transparent 85%);
+  -webkit-mask-image: radial-gradient(ellipse 56% 52% at 50% 54%, black 8%, transparent 70%);
+  mask-image: radial-gradient(ellipse 56% 52% at 50% 54%, black 8%, transparent 70%);
   animation: om-sa-grid-run 3s linear infinite;
-  opacity: 0.55;
+  opacity: 0.38;
 }
 
 @keyframes om-sa-aurora {
-  0% { transform: translate3d(-4%, -2%, 0) rotate(0deg); }
-  100% { transform: translate3d(4%, 3%, 0) rotate(8deg); }
+  0% { transform: translate3d(-3%, -1.5%, 0) rotate(0deg); }
+  100% { transform: translate3d(3%, 2%, 0) rotate(5deg); }
 }
 
 @keyframes om-sa-grid-run {
@@ -12759,7 +12851,7 @@
   padding: var(--motion-space-12) var(--motion-space-16);
   box-sizing: border-box;
   border-radius: var(--motion-radius-xl);
-  background: color-mix(in srgb, var(--motion-panel) 55%, var(--motion-bg));
+  background: transparent;
 }
 
 .om-sa-mode-hero:has(.om-sa-game-stage) .om-sa-game-genre-card.om-sa-game-genre-card {
@@ -12976,6 +13068,21 @@
   --hero-title-ink: var(--motion-strong);
 }
 
+:where([data-theme='paper']) .om-sa-mode-hero:has(.om-sa-game-stage)::before {
+  opacity: 0.78;
+}
+
+:where([data-theme='paper']) .om-sa-mode-hero:has(.om-sa-game-stage)::after {
+  opacity: 0.24;
+}
+
+:where([data-theme='paper']) .om-sa-game-float-card {
+  box-shadow:
+    0 14px 30px color-mix(in srgb, var(--motion-game-hero-night) 14%, transparent),
+    0 2px 10px color-mix(in srgb, var(--motion-game-hero-night) 8%, transparent),
+    0 0 28px color-mix(in srgb, var(--hero-b) 14%, transparent);
+}
+
 :where([data-theme='paper']) .om-sa-game-mode-switch {
   background: var(--motion-panel);
   box-shadow:
@@ -13018,7 +13125,7 @@
 /* Floating display cards around the headline, at different depths. */
 .om-sa-game-float {
   position: absolute;
-  inset: var(--motion-space-12) 0 calc(var(--hero-figures) + 96px);
+  inset: var(--motion-space-14) 0 calc(var(--hero-figures) + 96px);
   z-index: 0;
   pointer-events: none;
   transform-style: preserve-3d;
@@ -13042,7 +13149,7 @@
 .om-sa-game-float-item[data-slot="4"] { top: 0; right: 1%; width: calc(187 * var(--hero-u)); --float-tilt: 5deg; --float-delay: 120ms; --depth: 34; }
 .om-sa-game-float-item[data-slot="5"] { top: 52%; right: 2%; width: calc(100 * var(--hero-u)); --float-tilt: 3deg; --float-delay: 200ms; --depth: 22; }
 /* Centerpiece above the switch: the largest, nearest card. */
-.om-sa-game-float-item[data-slot="6"] { top: -2%; left: 50%; width: calc(240 * var(--hero-u)); margin-left: calc(-120 * var(--hero-u)); z-index: 1; --float-delay: 0ms; --depth: 40; }
+.om-sa-game-float-item[data-slot="6"] { top: 0; left: 50%; width: calc(240 * var(--hero-u)); margin-left: calc(-120 * var(--hero-u)); z-index: 1; --float-delay: 0ms; --depth: 40; }
 
 /* Farther cards are slightly dimmer; no blur, so their art stays sharp. */
 .om-sa-game-float-item[data-slot="1"],
@@ -13068,8 +13175,8 @@
     linear-gradient(var(--motion-panel), var(--motion-panel)) padding-box,
     conic-gradient(from var(--om-sa-glow-angle), transparent 0 55%, var(--hero-a) 70%, var(--hero-b) 85%, transparent 100%) border-box;
   box-shadow:
-    0 24px 48px color-mix(in srgb, var(--motion-game-hero-night) 60%, transparent),
-    0 0 36px color-mix(in srgb, var(--hero-b) 18%, transparent);
+    0 18px 38px color-mix(in srgb, var(--motion-game-hero-night) 48%, transparent),
+    0 0 32px color-mix(in srgb, var(--hero-b) 16%, transparent);
   text-align: start;
   backface-visibility: hidden;
   transform:
@@ -13145,6 +13252,19 @@
 
 @container sa-stream (max-width: 820px) {
   .om-sa-game-float { display: none; }
+  .om-sa-mode-hero:has(.om-sa-game-stage) {
+    --hero-figures: 196px;
+  }
+  .om-sa-mode-hero:has(.om-sa-game-stage)::before {
+    inset: -24px -8% 0;
+    -webkit-mask-image: radial-gradient(ellipse 68% 58% at 50% 34%, black 14%, transparent 70%);
+    mask-image: radial-gradient(ellipse 68% 58% at 50% 34%, black 14%, transparent 70%);
+  }
+  .om-sa-mode-hero:has(.om-sa-game-stage)::after {
+    inset: auto -10% 132px;
+    height: 46%;
+    opacity: 0.28;
+  }
   .om-sa-stream[data-mode='game'] .om-sa-mode-hero:has(.om-sa-game-stage) {
     padding: var(--motion-space-16) var(--motion-space-12) 0;
     gap: var(--motion-space-12);
@@ -13171,6 +13291,12 @@
 }
 
 @container sa-stream (max-width: 520px) {
+  .om-sa-mode-hero:has(.om-sa-game-stage)::after {
+    display: none;
+  }
+  .om-sa-mode-hero:has(.om-sa-game-stage)::before {
+    opacity: 0.72;
+  }
   .om-sa-game-mode-switch {
     width: 100%;
     max-width: 320px;

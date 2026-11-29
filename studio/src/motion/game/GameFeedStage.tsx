@@ -154,6 +154,7 @@ export interface GameFeedStageProps {
   viewportOverride?: 'desktop' | 'tablet' | 'mobile';
   audioPref?: GameAudioPref;
   onChangeAudioPref?: (next: GameAudioPref) => void;
+  onBackgroundLoadingChange?: (loading: boolean) => void;
   extraNudges?: readonly FeedNudgeItem[];
   onPrevious: () => void;
   onNext: () => void;
@@ -180,6 +181,7 @@ export function GameFeedStage({
   viewportOverride,
   audioPref: controlledAudioPref,
   onChangeAudioPref,
+  onBackgroundLoadingChange,
   extraNudges,
   onPrevious,
   onNext,
@@ -216,8 +218,25 @@ export function GameFeedStage({
   );
   const [activeNudgeId, setActiveNudgeId] = useState<string | null>(null);
   const [githubStars, setGithubStars] = useState<number | null>(null);
+  const [activeBackgroundLoading, setActiveBackgroundLoading] = useState(false);
+  const [activeLoaded, setActiveLoaded] = useState(!useWarmFramePool);
   const [localReloadById, setLocalReloadById] = useState<Record<string, number>>({});
   const prevReloadKeyRef = useRef(reloadKey);
+
+  useEffect(() => {
+    if (!useWarmFramePool) {
+      setActiveBackgroundLoading(false);
+      setActiveLoaded(true);
+    }
+  }, [useWarmFramePool]);
+
+  useEffect(() => {
+    onBackgroundLoadingChange?.(useWarmFramePool && activeBackgroundLoading);
+  }, [activeBackgroundLoading, onBackgroundLoadingChange, useWarmFramePool]);
+
+  useEffect(() => () => {
+    onBackgroundLoadingChange?.(false);
+  }, [onBackgroundLoadingChange]);
 
   useEffect(() => {
     if (reloadKey !== undefined && reloadKey !== prevReloadKeyRef.current) {
@@ -278,9 +297,11 @@ export function GameFeedStage({
     };
   }, []);
 
-  // Reveal bottom-right system nudge carousel after a short settle delay unless dismissed.
+  const readyForNudge = !useWarmFramePool || activeLoaded;
+
+  // Reveal bottom-right system nudge carousel only after the active game is loaded and settled.
   useEffect(() => {
-    if (nudgeDismissed) {
+    if (nudgeDismissed || !readyForNudge) {
       setNudgeVisible(false);
       return;
     }
@@ -288,7 +309,7 @@ export function GameFeedStage({
       setNudgeVisible(true);
     }, NUDGE_SHOW_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [nudgeDismissed]);
+  }, [nudgeDismissed, readyForNudge]);
 
   // Sync Web Audio / media volume & mute state with embedded iframe bridge (legacy non-pool slot).
   useEffect(() => {
@@ -603,7 +624,13 @@ export function GameFeedStage({
         ? 'portrait'
         : 'landscape';
 
-  const carouselVisible = nudgeVisible && !nudgeDismissed && !infoOpen && !isFullscreen;
+  const carouselVisible =
+    nudgeVisible
+    && !nudgeDismissed
+    && !infoOpen
+    && !isFullscreen
+    && !activeBackgroundLoading
+    && readyForNudge;
   const isLikeNudgeActive = carouselVisible && activeNudgeId === 'like' && !isLiked;
 
   return (
@@ -666,6 +693,9 @@ export function GameFeedStage({
               reloadEpochById={localReloadById}
               viewportOverride={viewportOverride}
               activeIframeRef={syncedPoolIframeRef}
+              onNext={triggerNext}
+              onActiveBackgroundLoadingChange={setActiveBackgroundLoading}
+              onActiveLoadedChange={setActiveLoaded}
             />
           ) : (
             <div

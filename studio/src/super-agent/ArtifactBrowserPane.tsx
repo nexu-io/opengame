@@ -424,6 +424,7 @@ function ProjectPreviewCodeView({
   onRevealTimeout,
   onBackgroundLoadingChange,
   posterUrl,
+  awaitingSource = false,
   overlay,
 }: {
   frameKey: string;
@@ -449,6 +450,7 @@ function ProjectPreviewCodeView({
   onRevealTimeout?: () => void;
   onBackgroundLoadingChange?: (loading: boolean) => void;
   posterUrl?: string | null;
+  awaitingSource?: boolean;
   overlay?: ReactNode;
 }) {
   const { t } = useI18n();
@@ -694,7 +696,7 @@ function ProjectPreviewCodeView({
   return (
     <div className="om-sa-iframe-stage" data-viewport={viewport}>
       <div className="om-sa-iframe-frame" ref={frameRef} style={frameStyle}>
-        {!frameLoaded && !frameRevealTimedOut && (previewUrl || srcDoc) && (
+        {!frameLoaded && !frameRevealTimedOut && (previewUrl || srcDoc || awaitingSource) && (
           <div
             className="om-sa-frame-skeleton"
             data-game-loading={loadingBrand || undefined}
@@ -1491,6 +1493,7 @@ function GameProjectArtifactView({
         viewportOverride={feedViewportOverride}
         audioPref={{ muted: audioMuted, volume: audioVolume }}
         onChangeAudioPref={onChangeAudioPref}
+        onBackgroundLoadingChange={onBackgroundLoadingChange}
         onPrevious={gameFeed.onPreviousGame}
         onNext={gameFeed.onNextGame}
         onReplay={onFeedReplay ?? (() => {})}
@@ -1537,6 +1540,7 @@ function GameProjectArtifactView({
       }}
       loadingBrand
       posterUrl={posterUrl}
+      awaitingSource={awaitingTrialPreview}
       revealTimeoutMs={isExternalGame ? EXTERNAL_IFRAME_REVEAL_TIMEOUT_MS : undefined}
       onRevealTimeout={isExternalGame ? () => {
         if (pendingFrameFocusRef.current) {
@@ -3034,6 +3038,20 @@ export function ArtifactBrowserPane({
     </Button>
   ) : null;
 
+  const showGameAudioControl = Boolean(
+    !showNewTab && activeArtifact?.kind === 'game-project' && activeGameProjectId && !communityMatch?.external,
+  );
+  const toggleGameAudioMute = () => {
+    if (gameAudioMuted || gameAudioVolume <= 0.001) {
+      const restored = gameAudioVolume <= 0.001
+        ? (lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.7)
+        : gameAudioVolume;
+      applyGameAudioPref({ muted: false, volume: restored });
+    } else {
+      applyGameAudioPref({ muted: true, volume: gameAudioVolume });
+    }
+  };
+
   const browserMenuPopoverNode = activeArtifact ? (
     <Popover
       open={browserMenuOpen}
@@ -3068,6 +3086,63 @@ export function ArtifactBrowserPane({
           >
             <RemixIcon name="refresh-line" size={14} />
             <span>{t('Hard reload')}</span>
+          </Button>
+        )}
+
+        {isGameStudio && compactToolbar && supportsAnnotate && (
+          <Button
+            variant="plain"
+            type="button"
+            role="menuitem"
+            className="om-sa-browser-menu-item"
+            data-active={annotateActive || undefined}
+            onClick={() => {
+              setBrowserMenuOpen(false);
+              setAnnotateActive(v => {
+                const next = !v;
+                if (next) setAnnotTool('select');
+                return next;
+              });
+            }}
+          >
+            <RemixIcon name="focus-3-line" size={14} />
+            <span>{t('Annotate frame')}</span>
+          </Button>
+        )}
+
+        {isGameStudio && compactToolbar && showGameAudioControl && (
+          <Button
+            variant="plain"
+            type="button"
+            role="menuitem"
+            className="om-sa-browser-menu-item"
+            data-active={(gameAudioMuted || gameAudioVolume <= 0.001) || undefined}
+            onClick={() => {
+              setBrowserMenuOpen(false);
+              toggleGameAudioMute();
+            }}
+          >
+            <RemixIcon
+              name={gameAudioMuted || gameAudioVolume <= 0.001 ? 'volume-up-line' : 'volume-mute-line'}
+              size={14}
+            />
+            <span>{t(gameAudioMuted || gameAudioVolume <= 0.001 ? 'Unmute audio' : 'Mute audio')}</span>
+          </Button>
+        )}
+
+        {isGameStudio && compactToolbar && gameFeed && (
+          <Button
+            variant="plain"
+            type="button"
+            role="menuitem"
+            className="om-sa-browser-menu-item"
+            onClick={() => {
+              setBrowserMenuOpen(false);
+              gameFeed.onSurpriseMe();
+            }}
+          >
+            <RemixIcon name="gamepad-line" size={14} />
+            <span>{t('Surprise me')}</span>
           </Button>
         )}
 
@@ -3534,19 +3609,10 @@ export function ArtifactBrowserPane({
           onToggleExpand={onToggleExpand}
           onClosePane={onClosePane}
           onSurpriseMe={gameFeed ? () => gameFeed.onSurpriseMe() : undefined}
-          showAudioControl={Boolean(!showNewTab && activeArtifact?.kind === 'game-project' && activeGameProjectId && !communityMatch?.external)}
+          showAudioControl={showGameAudioControl}
           audioMuted={gameAudioMuted}
           audioVolume={gameAudioVolume}
-          onToggleAudioMute={() => {
-            if (gameAudioMuted || gameAudioVolume <= 0.001) {
-              const restored = gameAudioVolume <= 0.001
-                ? (lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.7)
-                : gameAudioVolume;
-              applyGameAudioPref({ muted: false, volume: restored });
-            } else {
-              applyGameAudioPref({ muted: true, volume: gameAudioVolume });
-            }
-          }}
+          onToggleAudioMute={toggleGameAudioMute}
           onChangeAudioVolume={nextVolume => {
             const clamped = clampVolume(nextVolume);
             applyGameAudioPref({ muted: clamped <= 0.001, volume: clamped });

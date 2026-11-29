@@ -21,7 +21,7 @@ import { verificationBinaries } from './scripts/verify-export.ts';
 import type { Duplex } from 'node:stream';
 import { injectAudioGuardHtml, injectGameAudioBridgeHtml, injectPreviewBridgeHtml, injectViewportGuardHtml, isValidPreviewBridgeToken } from './shared/preview-bridge.ts';
 import { attachmentDisposition } from './shared/http-header.ts';
-import { HostedGameTemplates } from './shared/hosted-game-templates.ts';
+import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hosted-game-templates.ts';
 import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { zip } from './scripts/zip.mjs';
 import { escapeHtml } from './shared/scenario-content.ts';
@@ -876,6 +876,68 @@ async function setGameDocumentTitle(html: string, title: string, runtimeRoot: st
   return html.slice(0, offset) + `<title>${escaped}</title>` + restoreGameTitleOnLoad + html.slice(offset);
 }
 
+const cocosChunkGuardScript = `<script data-om-cocos-chunk-guard="1">(() => {
+  const sys = typeof System !== 'undefined' ? System : null;
+  if (!sys || sys.__omChunkGuard) return;
+  sys.__omChunkGuard = true;
+  const proto = Object.getPrototypeOf(sys);
+  if (!proto || typeof proto.register !== 'function' || typeof proto.instantiate !== 'function') return;
+  const origRegister = proto.register;
+  const origInstantiate = proto.instantiate;
+  const waiters = new Map();
+  proto.register = function (name) {
+    const res = origRegister.apply(this, arguments);
+    if (typeof name === 'string' && name.indexOf('chunks://') === 0) {
+      const pending = waiters.get(name);
+      if (pending && pending.length) {
+        waiters.delete(name);
+        const reg = this.registerRegistry && this.registerRegistry[name];
+        if (this.registerRegistry && reg) this.registerRegistry[name] = null;
+        for (let i = 0; i < pending.length; i++) pending[i](reg);
+      }
+    }
+    return res;
+  };
+  proto.instantiate = function (url, parent) {
+    if (typeof url === 'string' && url.indexOf('chunks://') === 0 && (!this.registerRegistry || !this.registerRegistry[url])) {
+      const self = this;
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const done = reg => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (reg) resolve(reg);
+          else Promise.resolve().then(() => origInstantiate.call(self, url, parent)).then(resolve, reject);
+        };
+        const timer = setTimeout(() => {
+          const list = waiters.get(url);
+          if (list) {
+            const idx = list.indexOf(done);
+            if (idx >= 0) list.splice(idx, 1);
+            if (!list.length) waiters.delete(url);
+          }
+          done(null);
+        }, 8000);
+        const list = waiters.get(url) || [];
+        list.push(done);
+        waiters.set(url, list);
+      });
+    }
+    return origInstantiate.call(this, url, parent);
+  };
+})();</script>`;
+
+/** Inject a lightweight SystemJS wait-guard so cross-bundle Cocos chunks:/// modules resolve reliably out of order. */
+export function injectCocosChunkGuardHtml(payload: Buffer): Buffer {
+  const html = payload.toString('utf8');
+  if (html.includes('data-om-cocos-chunk-guard')) return payload;
+  const match = /<script\b[^>]*\bsrc=["'][^"']*system\.bundle\.js["'][^>]*>\s*<\/script>/i.exec(html);
+  if (!match) return payload;
+  const insertAt = match.index + match[0].length;
+  return Buffer.from(html.slice(0, insertAt) + cocosChunkGuardScript + html.slice(insertAt), 'utf8');
+}
+
 export class GameProjects {
   root: string;
   templates: string;
@@ -892,9 +954,44 @@ export class GameProjects {
   private readonly prewarmQueued = new Set<string>();
   private readonly prewarmActive = new Set<string>();
   private readonly prewarmDone = new Set<string>();
+  private foregroundActiveCount = 0;
   constructor(workspace: string, templates = templatesRoot, kits = kitsRoot) {
     this.root = path.resolve(workspace, 'games'); this.templates = templates; this.kits = kits;
     this.hosted = new HostedGameTemplates(path.join(templates, '..', 'game-downloads.json'), path.resolve(workspace, 'game-template-cache'));
+  }
+  private async runForegroundTemplateDownload<T>(task: () => Promise<T>): Promise<T> {
+    this.foregroundActiveCount += 1;
+    try {
+      return await task();
+    } finally {
+      this.foregroundActiveCount = Math.max(0, this.foregroundActiveCount - 1);
+      if (this.foregroundActiveCount === 0) {
+        this.drainPrewarm();
+      }
+    }
+  }
+  /** Read non-blocking bundle download/extraction status for a game template. */
+  async loadStatus(id: string): Promise<HostedTemplateLoadStatus> {
+    const card = await this.locateCard(id);
+    if (card.source !== 'template') {
+      return {
+        id,
+        phase: 'cached',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        percent: 100,
+        bytesPerSec: 0,
+        attempt: 0,
+        cached: true,
+      };
+    }
+    return this.hosted.getStatus(id);
+  }
+  /** Abort and clear any active or failed bundle download so the next request starts fresh. */
+  async resetLoad(id: string): Promise<boolean> {
+    const card = await this.locateCard(id);
+    if (card.source !== 'template') return false;
+    return this.hosted.resetDownload(id);
   }
   /** Queue a template id for bounded non-blocking background materialization. */
   prewarm(id: string): void {
@@ -915,7 +1012,7 @@ export class GameProjects {
     this.drainPrewarm();
   }
   private drainPrewarm(): void {
-    while (this.prewarmActive.size < 2 && this.prewarmQueue.length > 0) {
+    while (this.foregroundActiveCount === 0 && this.prewarmActive.size < 1 && this.prewarmQueue.length > 0) {
       const nextId = this.prewarmQueue.shift()!;
       this.prewarmQueued.delete(nextId);
       this.prewarmActive.add(nextId);
@@ -1813,8 +1910,9 @@ server.listen(port, '127.0.0.1', () => {
     const card = await this.locateCard(id);
     const cachedTemplateDir = card.source === 'template' ? this.hosted.cachedDirectory(card.dir) : undefined;
     const root = relative.startsWith('trailer/') ? await this.trailerStorage(id)
-      : card.source === 'template' && relative === 'index.html' ? await this.hosted.directory(id, card.dir)
-      : cachedTemplateDir ?? card.dir;
+      : card.source === 'template' && relative === 'index.html'
+        ? await this.runForegroundTemplateDownload(() => this.hosted.directory(id, card.dir))
+        : cachedTemplateDir ?? card.dir;
     let file: string;
     try { file = await safeFile(root, relative); }
     catch (error) {
@@ -1829,11 +1927,14 @@ server.listen(port, '127.0.0.1', () => {
         if (cacheExists) throw error;
         this.hosted.invalidateCachedDirectory(card.dir);
       }
-      file = await safeFile(await this.hosted.directory(id, card.dir), relative);
+      file = await safeFile(
+        await this.runForegroundTemplateDownload(() => this.hosted.directory(id, card.dir)),
+        relative,
+      );
     }
     let data = await readFile(file);
     if (card.source === 'template' && root === card.dir && lfsPointer(data)) {
-      const directory = await this.hosted.directory(id, card.dir);
+      const directory = await this.runForegroundTemplateDownload(() => this.hosted.directory(id, card.dir));
       data = await readFile(await safeFile(directory, relative));
       if (lfsPointer(data)) throw new GameError(`Missing Git LFS data for ${id}/${relative}`, 503);
     }
@@ -1996,6 +2097,12 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       }
       return json(200, { url: localPreviewUrl && canUseIsolatedPreview(card) ? localPreviewUrl(id) : null });
     }
+    if (action === 'load-status' && !rest.length && req.method === 'GET') {
+      return json(200, await service.loadStatus(id));
+    }
+    if (action === 'load-reset' && !rest.length && req.method === 'POST') {
+      return json(200, { reset: await service.resetLoad(id) });
+    }
     if (parts.length === 1) { if (req.method === 'GET') return json(200,await service.get(id)); if (req.method === 'DELETE') return json(200,await service.delete(id)); }
     if (action === 'trailer' && !rest.length && req.method==='GET')return json(200,await service.trailer(id));
     if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
@@ -2037,18 +2144,32 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       if (studioEntry && file.data.includes('id="GameCanvas"') && file.data.includes('cocos-js')) {
         const startup = `<script>(() => {
           const report = state => parent.postMessage({type:'opengame:startup',state}, '*');
-          const startupError = () => report('failed');
+          let errorTimer = null;
+          const startupError = () => {
+            if (errorTimer !== null) return;
+            errorTimer = setTimeout(() => report('failed'), 1500);
+          };
           addEventListener('error', startupError);
           addEventListener('unhandledrejection', startupError);
           report('loading');
           const waitForGameScene = setInterval(() => {
             if (!window.cc?.director?.getScene?.()) return;
             clearInterval(waitForGameScene);
+            if (errorTimer !== null) {
+              clearTimeout(errorTimer);
+              errorTimer = null;
+            }
             removeEventListener('error', startupError);
             removeEventListener('unhandledrejection', startupError);
             requestAnimationFrame(() => requestAnimationFrame(() => report('ready')));
           }, 100);
-          addEventListener('pagehide', () => clearInterval(waitForGameScene), {once:true});
+          addEventListener('pagehide', () => {
+            clearInterval(waitForGameScene);
+            if (errorTimer !== null) {
+              clearTimeout(errorTimer);
+              errorTimer = null;
+            }
+          }, {once:true});
         })()</script>`;
         file.data = Buffer.from(file.data.toString('utf8').replace(/<head\b[^>]*>/i, head => head + startup));
       }
@@ -2060,6 +2181,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         || req.headers?.['sec-fetch-dest'] === 'iframe';
       let payload: Buffer = file.data;
       if (entry && file.mime.startsWith('text/html')) {
+        payload = injectCocosChunkGuardHtml(payload);
         if (hasBridge) payload = injectPreviewBridgeHtml(payload, bridgeToken);
         if (wantsAudioBridge) payload = injectGameAudioBridgeHtml(payload);
         if (wantsViewportGuard) {

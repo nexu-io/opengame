@@ -22,7 +22,16 @@
     "Recommendations": "推荐动态",
     "Optimized · {from} → {to} files": "已打包优化 · {from} → {to} 个文件",
     "Saved {size}": "节省 {size}",
-    "External game audio is controlled in-game or in your browser tab.": "外部游戏请在游戏内或浏览器标签页控制音量。"
+    "External game audio is controlled in-game or in your browser tab.": "外部游戏请在游戏内或浏览器标签页控制音量。",
+    "Still loading…": "仍在加载中…",
+    "Taking longer than expected": "加载时间超出预期",
+    "Downloading game package…": "正在下载游戏资源包…",
+    "Preparing game files…": "正在解压准备游戏文件…",
+    "Starting game engine…": "正在启动游戏引擎…",
+    "Loading external game…": "正在加载外部游戏…",
+    "First-time download · cached after load": "首次游玩需下载，加载后本地缓存",
+    "Retrying download…": "正在重新尝试下载…",
+    "External site may be slow or unreachable": "外部站点可能响应较慢或暂不可达"
   },
   "ja": {
     "Previous game": "前のゲーム",
@@ -47,7 +56,16 @@
     "Recommendations": "おすすめ",
     "Optimized · {from} → {to} files": "最適化済み · {from} → {to} ファイル",
     "Saved {size}": "{size} 削減",
-    "External game audio is controlled in-game or in your browser tab.": "外部ゲームの音量はゲーム内またはブラウザのタブで調整してください。"
+    "External game audio is controlled in-game or in your browser tab.": "外部ゲームの音量はゲーム内またはブラウザのタブで調整してください。",
+    "Still loading…": "読み込みを続けています…",
+    "Taking longer than expected": "読み込みに時間がかかっています",
+    "Downloading game package…": "ゲームパッケージをダウンロード中…",
+    "Preparing game files…": "ゲームファイルを展開・準備中…",
+    "Starting game engine…": "ゲームエンジンを起動中…",
+    "Loading external game…": "外部ゲームを読み込み中…",
+    "First-time download · cached after load": "初回のみダウンロード・次回以降はキャッシュを使用",
+    "Retrying download…": "ダウンロードを再試行中…",
+    "External site may be slow or unreachable": "外部サイトの応答が遅いか接続できない可能性があります"
   },
   "ko": {
     "Previous game": "이전 게임",
@@ -72,7 +90,16 @@
     "Recommendations": "추천",
     "Optimized · {from} → {to} files": "최적화됨 · {from} → {to}개 파일",
     "Saved {size}": "{size} 절감",
-    "External game audio is controlled in-game or in your browser tab.": "외부 게임 음량은 게임 내 설정이나 브라우저 탭에서 조절하세요."
+    "External game audio is controlled in-game or in your browser tab.": "외부 게임 음량은 게임 내 설정이나 브라우저 탭에서 조절하세요.",
+    "Still loading…": "계속 불러오는 중…",
+    "Taking longer than expected": "예상보다 오래 걸리고 있습니다",
+    "Downloading game package…": "게임 패키지 다운로드 중…",
+    "Preparing game files…": "게임 파일 준비 중…",
+    "Starting game engine…": "게임 엔진 시작 중…",
+    "Loading external game…": "외부 게임 불러오는 중…",
+    "First-time download · cached after load": "첫 실행 시 다운로드 · 이후 로컬 캐시 사용",
+    "Retrying download…": "다운로드 다시 시도 중…",
+    "External site may be slow or unreachable": "외부 사이트 응답이 느리거나 연결할 수 없습니다"
   },
   "de": {
     "Previous game": "Vorheriges Spiel",
@@ -97,7 +124,16 @@
     "Recommendations": "Empfehlungen",
     "Optimized · {from} → {to} files": "Optimiert · {from} → {to} Dateien",
     "Saved {size}": "{size} gespart",
-    "External game audio is controlled in-game or in your browser tab.": "Der Ton externer Spiele wird im Spiel oder im Browser-Tab gesteuert."
+    "External game audio is controlled in-game or in your browser tab.": "Der Ton externer Spiele wird im Spiel oder im Browser-Tab gesteuert.",
+    "Still loading…": "Wird noch geladen…",
+    "Taking longer than expected": "Dauert länger als erwartet",
+    "Downloading game package…": "Spielpaket wird heruntergeladen…",
+    "Preparing game files…": "Spieldateien werden vorbereitet…",
+    "Starting game engine…": "Spiel-Engine wird gestartet…",
+    "Loading external game…": "Externes Spiel wird geladen…",
+    "First-time download · cached after load": "Erstmaliger Download · danach zwischengespeichert",
+    "Retrying download…": "Download wird erneut versucht…",
+    "External site may be slow or unreachable": "Externe Seite ist möglicherweise langsam oder nicht erreichbar"
   },
   "fr": {
     "Previous game": "Jeu précédent",
@@ -122,7 +158,16 @@
     "Recommendations": "Recommandations",
     "Optimized · {from} → {to} files": "Optimisé · {from} → {to} fichiers",
     "Saved {size}": "{size} économisés",
-    "External game audio is controlled in-game or in your browser tab.": "Le son des jeux externes se règle dans le jeu ou l’onglet du navigateur."
+    "External game audio is controlled in-game or in your browser tab.": "Le son des jeux externes se règle dans le jeu ou l’onglet du navigateur.",
+    "Still loading…": "Chargement en cours…",
+    "Taking longer than expected": "Plus long que prévu",
+    "Downloading game package…": "Téléchargement du jeu…",
+    "Preparing game files…": "Préparation des fichiers…",
+    "Starting game engine…": "Démarrage du moteur de jeu…",
+    "Loading external game…": "Chargement du jeu externe…",
+    "First-time download · cached after load": "Premier téléchargement · mis en cache ensuite",
+    "Retrying download…": "Nouvelle tentative de téléchargement…",
+    "External site may be slow or unreachable": "Le site externe peut être lent ou inaccessible"
   },
   "ru": {
     "Previous game": "Предыдущая игра",
@@ -147,7 +192,16 @@
     "Recommendations": "Рекомендации",
     "Optimized · {from} → {to} files": "Оптимизировано · {from} → {to} файлов",
     "Saved {size}": "Сэкономлено {size}",
-    "External game audio is controlled in-game or in your browser tab.": "Звук внешних игр регулируется в самой игре или на вкладке браузера."
+    "External game audio is controlled in-game or in your browser tab.": "Звук внешних игр регулируется в самой игре или на вкладке браузера.",
+    "Still loading…": "Всё ещё загружается…",
+    "Taking longer than expected": "Загрузка занимает больше времени, чем обычно",
+    "Downloading game package…": "Загрузка пакета игры…",
+    "Preparing game files…": "Подготовка файлов игры…",
+    "Starting game engine…": "Запуск игрового движка…",
+    "Loading external game…": "Загрузка внешней игры…",
+    "First-time download · cached after load": "Первая загрузка · затем кэшируется локально",
+    "Retrying download…": "Повторная попытка загрузки…",
+    "External site may be slow or unreachable": "Внешний сайт отвечает медленно или недоступен"
   },
   "es": {
     "Previous game": "Juego anterior",
@@ -172,7 +226,16 @@
     "Recommendations": "Recomendaciones",
     "Optimized · {from} → {to} files": "Optimizado · {from} → {to} archivos",
     "Saved {size}": "Ahorro de {size}",
-    "External game audio is controlled in-game or in your browser tab.": "El sonido de los juegos externos se controla en el juego o en la pestaña del navegador."
+    "External game audio is controlled in-game or in your browser tab.": "El sonido de los juegos externos se controla en el juego o en la pestaña del navegador.",
+    "Still loading…": "Aún cargando…",
+    "Taking longer than expected": "Tarda más de lo esperado",
+    "Downloading game package…": "Descargando paquete del juego…",
+    "Preparing game files…": "Preparando archivos del juego…",
+    "Starting game engine…": "Iniciando motor del juego…",
+    "Loading external game…": "Cargando juego externo…",
+    "First-time download · cached after load": "Primera descarga · se guarda en caché después",
+    "Retrying download…": "Reintentando descarga…",
+    "External site may be slow or unreachable": "El sitio externo puede ser lento o inaccesible"
   },
   "pt-BR": {
     "Previous game": "Jogo anterior",
@@ -197,7 +260,16 @@
     "Recommendations": "Recomendações",
     "Optimized · {from} → {to} files": "Otimizado · {from} → {to} arquivos",
     "Saved {size}": "{size} economizados",
-    "External game audio is controlled in-game or in your browser tab.": "O áudio de jogos externos é controlado no próprio jogo ou na aba do navegador."
+    "External game audio is controlled in-game or in your browser tab.": "O áudio de jogos externos é controlado no próprio jogo ou na aba do navegador.",
+    "Still loading…": "Ainda carregando…",
+    "Taking longer than expected": "Demorando mais que o esperado",
+    "Downloading game package…": "Baixando pacote do jogo…",
+    "Preparing game files…": "Preparando arquivos do jogo…",
+    "Starting game engine…": "Iniciando motor do jogo…",
+    "Loading external game…": "Carregando jogo externo…",
+    "First-time download · cached after load": "Primeiro download · fica em cache depois",
+    "Retrying download…": "Tentando baixar novamente…",
+    "External site may be slow or unreachable": "O site externo pode estar lento ou inacessível"
   },
   "it": {
     "Previous game": "Gioco precedente",
@@ -222,7 +294,16 @@
     "Recommendations": "Consigli",
     "Optimized · {from} → {to} files": "Ottimizzato · {from} → {to} file",
     "Saved {size}": "Risparmiati {size}",
-    "External game audio is controlled in-game or in your browser tab.": "L’audio dei giochi esterni si controlla nel gioco o nella scheda del browser."
+    "External game audio is controlled in-game or in your browser tab.": "L’audio dei giochi esterni si controlla nel gioco o nella scheda del browser.",
+    "Still loading…": "Ancora in caricamento…",
+    "Taking longer than expected": "Richiede più tempo del previsto",
+    "Downloading game package…": "Download del pacchetto di gioco…",
+    "Preparing game files…": "Preparazione dei file di gioco…",
+    "Starting game engine…": "Avvio del motore di gioco…",
+    "Loading external game…": "Caricamento gioco esterno…",
+    "First-time download · cached after load": "Primo download · salvato in cache dopo il caricamento",
+    "Retrying download…": "Nuovo tentativo di download…",
+    "External site may be slow or unreachable": "Il sito esterno potrebbe essere lento o non raggiungibile"
   },
   "tr": {
     "Previous game": "Önceki oyun",
@@ -247,6 +328,15 @@
     "Recommendations": "Öneriler",
     "Optimized · {from} → {to} files": "Optimize edildi · {from} → {to} dosya",
     "Saved {size}": "{size} tasarruf edildi",
-    "External game audio is controlled in-game or in your browser tab.": "Harici oyunların sesi oyun içinden veya tarayıcı sekmesinden kontrol edilir."
+    "External game audio is controlled in-game or in your browser tab.": "Harici oyunların sesi oyun içinden veya tarayıcı sekmesinden kontrol edilir.",
+    "Still loading…": "Hâlâ yükleniyor…",
+    "Taking longer than expected": "Beklenenden uzun sürüyor",
+    "Downloading game package…": "Oyun paketi indiriliyor…",
+    "Preparing game files…": "Oyun dosyaları hazırlanıyor…",
+    "Starting game engine…": "Oyun motoru başlatılıyor…",
+    "Loading external game…": "Harici oyun yükleniyor…",
+    "First-time download · cached after load": "İlk açılışta indirilir · sonrasında önbellekten açılır",
+    "Retrying download…": "İndirme yeniden deneniyor…",
+    "External site may be slow or unreachable": "Harici site yavaş veya erişilemiyor olabilir"
   }
 }

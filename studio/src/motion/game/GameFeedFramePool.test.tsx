@@ -39,9 +39,23 @@ function makeGame(id: string, overrides: Partial<GameCard> = {}): GameCard {
 
 let container: HTMLDivElement;
 let root: Root;
+let prevEnableIframeLoading: boolean | undefined;
+
+type HappyDomWindow = Window & {
+  happyDOM?: {
+    settings?: {
+      enableIframePageLoading?: boolean;
+    };
+  };
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
+  const happySettings = (window as HappyDomWindow).happyDOM?.settings;
+  if (happySettings) {
+    prevEnableIframeLoading = happySettings.enableIframePageLoading;
+    happySettings.enableIframePageLoading = false;
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response(JSON.stringify({ url: null }), { status: 200 })),
@@ -56,6 +70,10 @@ afterEach(() => {
     root.unmount();
   });
   container.remove();
+  const happySettings = (window as HappyDomWindow).happyDOM?.settings;
+  if (happySettings && prevEnableIframeLoading !== undefined) {
+    happySettings.enableIframePageLoading = prevEnableIframeLoading;
+  }
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -222,5 +240,366 @@ describe('GameFeedFramePool', () => {
     expect(
       container.querySelector('.om-gf-frame-card[data-slot-game-id="beach-soccer-pro"]')?.getAttribute('data-slot-state'),
     ).toBe('warm');
+  });
+
+  it('shows immediate top progress and 220ms loading pill even while resolveGameFrameUrl is still pending', async () => {
+    let resolvePreview!: (value: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/preview-url')) {
+          return new Promise<Response>(res => {
+            resolvePreview = res;
+          });
+        }
+        return Promise.resolve(new Response(JSON.stringify({}), { status: 404 }));
+      }),
+    );
+    const active = makeGame('pending-cold-game', { orientation: 'landscape' });
+    const activeIframeRef = createRef<HTMLIFrameElement | null>() as {
+      current: HTMLIFrameElement | null;
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GameFeedFramePool
+            activeGame={active}
+            transitionDirection={null}
+            audioPref={{ muted: false, volume: 0.7 }}
+            reloadEpochById={{}}
+            activeIframeRef={activeIframeRef}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const activeSlot = container.querySelector<HTMLElement>(
+      '.om-gf-frame-card[data-slot-game-id="pending-cold-game"]',
+    )!;
+    expect(activeSlot.querySelector('iframe')?.getAttribute('src')).toBeNull();
+    expect(activeSlot.querySelector('.om-gf-poster-progress')).not.toBeNull();
+    expect(activeSlot.querySelector('.om-gf-poster-loading')).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(activeSlot.querySelector('.om-gf-poster-loading')?.textContent).toContain('Loading…');
+
+    await act(async () => {
+      resolvePreview(new Response(JSON.stringify({ url: null }), { status: 200 }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(activeSlot.querySelector('iframe')?.getAttribute('src')).toContain(
+      '/motion-api/games/pending-cold-game/play/index.html',
+    );
+    expect(activeSlot.querySelector('.om-gf-poster-loading')?.textContent).toContain('Loading…');
+  });
+
+  it('keeps non-blocking recovery bar for slow external games, escalates at 8s, handles Retry/Next/Dismiss, and clears on load', async () => {
+    const onNext = vi.fn();
+    const onBgLoading = vi.fn();
+    const turboKart = makeGame('community-turbo-kart', {
+      title: 'Turbo Kart Rally',
+      source: 'community',
+      playUrl: 'https://bridge-mind.github.io/turbo-kart-rally/',
+      external: {
+        url: 'https://bridge-mind.github.io/turbo-kart-rally/',
+        author: '@bridge_mind',
+        postUrl: 'https://x.com/bridge_mind/status/1',
+        model: 'Opus',
+        embeddable: true,
+      },
+    });
+    const activeIframeRef = createRef<HTMLIFrameElement | null>() as {
+      current: HTMLIFrameElement | null;
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GameFeedFramePool
+            activeGame={turboKart}
+            transitionDirection={null}
+            audioPref={{ muted: false, volume: 0.7 }}
+            reloadEpochById={{}}
+            activeIframeRef={activeIframeRef}
+            onNext={onNext}
+            onActiveBackgroundLoadingChange={onBgLoading}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+
+    const slot = () =>
+      container.querySelector<HTMLElement>('.om-gf-frame-card[data-slot-game-id="community-turbo-kart"]')!;
+
+    // 0-3.5s: poster + progress visible, no slow bar yet.
+    expect(slot().querySelector('.om-gf-poster-layer')).not.toBeNull();
+    expect(slot().querySelector('.om-gf-slow-bar')).toBeNull();
+
+    // Past 3500ms: poster reveals frame, top progress stays, and non-blocking slow bar renders.
+    await act(async () => {
+      vi.advanceTimersByTime(3600);
+    });
+    expect(slot().querySelector('.om-gf-poster-layer')).toBeNull();
+    expect(slot().querySelector('.om-gf-poster-progress')).not.toBeNull();
+    const slowBar = slot().querySelector('.om-gf-slow-bar')!;
+    expect(slowBar).not.toBeNull();
+    expect(slowBar.textContent).toContain('Still loading…');
+    expect(slowBar.querySelector('a')?.getAttribute('href')).toBe(
+      'https://bridge-mind.github.io/turbo-kart-rally/',
+    );
+    expect(onBgLoading).toHaveBeenLastCalledWith(true);
+
+    // Past 8000ms total: escalates to "Taking longer than expected".
+    await act(async () => {
+      vi.advanceTimersByTime(4500);
+    });
+    expect(slot().querySelector('.om-gf-slow-bar')?.getAttribute('data-stalled')).toBe('true');
+    expect(slot().querySelector('.om-gf-slow-bar')?.textContent).toContain(
+      'Taking longer than expected',
+    );
+
+    // Clicking Next game invokes onNext.
+    const buttons = Array.from(slot().querySelectorAll<HTMLButtonElement>('.om-gf-recovery-btn'));
+    buttons.find(btn => btn.textContent?.includes('Next game'))!.click();
+    expect(onNext).toHaveBeenCalledTimes(1);
+
+    // Clicking Dismiss hides the slow bar until reload.
+    await act(async () => {
+      slot().querySelector<HTMLButtonElement>('.om-gf-slow-bar-close')!.click();
+    });
+    expect(slot().querySelector('.om-gf-slow-bar')).toBeNull();
+
+    // Clicking Retry (or loading finishes later) resets clean state: advance 3.6s after a fresh mount/retry test.
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GameFeedFramePool
+            activeGame={turboKart}
+            transitionDirection={null}
+            audioPref={{ muted: false, volume: 0.7 }}
+            reloadEpochById={{ 'community-turbo-kart': 1 }}
+            activeIframeRef={activeIframeRef}
+            onNext={onNext}
+            onActiveBackgroundLoadingChange={onBgLoading}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(3600);
+    });
+    expect(slot().querySelector('.om-gf-slow-bar')).not.toBeNull();
+
+    // Clicking Retry resets back to poster stage cleanly.
+    const retryBtn = Array.from(
+      slot().querySelectorAll<HTMLButtonElement>('.om-gf-slow-bar .om-gf-recovery-btn'),
+    ).find(btn => btn.textContent?.includes('Retry'))!;
+    await act(async () => {
+      retryBtn.click();
+    });
+    expect(slot().querySelector('.om-gf-poster-layer')).not.toBeNull();
+    expect(slot().querySelector('.om-gf-slow-bar')).toBeNull();
+
+    // Advance past 3.6s again, then fire load -> slow bar and progress bar clear automatically.
+    await act(async () => {
+      vi.advanceTimersByTime(3600);
+    });
+    expect(slot().querySelector('.om-gf-slow-bar')).not.toBeNull();
+    await act(async () => {
+      slot().querySelector('iframe')!.dispatchEvent(new Event('load'));
+    });
+    expect(slot().querySelector('.om-gf-slow-bar')).toBeNull();
+    expect(slot().querySelector('.om-gf-poster-progress')).toBeNull();
+    expect(onBgLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it('offers Retry and Next game on slow local downloads, Cocos startup hangs, iframe error, and broken poster covers', async () => {
+    const onNext = vi.fn();
+    const localGame = makeGame('slow-cocos-local', { title: 'Slow Cocos' });
+    const activeIframeRef = createRef<HTMLIFrameElement | null>() as {
+      current: HTMLIFrameElement | null;
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GameFeedFramePool
+            activeGame={localGame}
+            transitionDirection={null}
+            audioPref={{ muted: false, volume: 0.7 }}
+            reloadEpochById={{}}
+            activeIframeRef={activeIframeRef}
+            onNext={onNext}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const slot = () =>
+      container.querySelector<HTMLElement>('.om-gf-frame-card[data-slot-game-id="slow-cocos-local"]')!;
+
+    // Broken cover image switches cleanly to poster fallback instead of leaving a dead image box.
+    await act(async () => {
+      slot().querySelector<HTMLImageElement>('.om-gf-poster-img')!.dispatchEvent(new Event('error'));
+    });
+    expect(slot().querySelector('.om-gf-poster-fallback')?.textContent).toContain('Slow Cocos');
+
+    // Local slow hint at 5000ms attaches interactive Retry + Next game inside poster loading bar.
+    await act(async () => {
+      vi.advanceTimersByTime(5100);
+    });
+    const loadingBar = slot().querySelector('.om-gf-poster-loading')!;
+    expect(loadingBar.getAttribute('data-interactive')).toBe('true');
+    expect(loadingBar.textContent).toContain('Retry');
+    expect(loadingBar.textContent).toContain('Next game');
+
+    // Iframe load + Cocos opengame:startup='loading' stays on poster until 8000ms total, then reveals slow recovery dock.
+    const iframe = slot().querySelector('iframe')!;
+    await act(async () => {
+      iframe.dispatchEvent(new Event('load'));
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: iframe.contentWindow,
+          data: { type: 'opengame:startup', state: 'loading' },
+        }),
+      );
+    });
+    expect(slot().querySelector('.om-gf-poster-layer')).not.toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(3100);
+    });
+    expect(slot().querySelector('.om-gf-poster-layer')).toBeNull();
+    expect(slot().querySelector('.om-gf-slow-bar')?.textContent).toContain(
+      'Taking longer than expected',
+    );
+
+    // Runtime startup failure shows alert card with Retry and Next game.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: iframe.contentWindow,
+          data: { type: 'opengame:startup', state: 'failed' },
+        }),
+      );
+    });
+    const failedCard = slot().querySelector('.om-gf-poster-failed')!;
+    expect(failedCard.textContent).toContain('This game could not be loaded.');
+    expect(failedCard.textContent).toContain('Retry');
+    expect(failedCard.textContent).toContain('Next game');
+
+    // Native iframe error event also triggers failed state after Retry.
+    const retryBtn = Array.from(
+      failedCard.querySelectorAll<HTMLButtonElement>('.om-gf-recovery-btn'),
+    ).find(btn => btn.textContent?.includes('Retry'))!;
+    await act(async () => {
+      retryBtn.click();
+    });
+    expect(slot().querySelector('.om-gf-poster-failed')).toBeNull();
+    await act(async () => {
+      slot().querySelector('iframe')!.dispatchEvent(new Event('error'));
+    });
+    expect(slot().querySelector('.om-gf-poster-failed')).not.toBeNull();
+  });
+
+  it('displays live byte/MB progress, quick Next game at 3s without false stall, pauses warm slots during download, and invokes load-reset on Retry', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/load-status')) {
+        return new Response(JSON.stringify({
+          id: 'apex-drift-3d',
+          phase: 'downloading',
+          downloadedBytes: 7 * 1024 * 1024,
+          totalBytes: 14 * 1024 * 1024,
+          percent: 40,
+          bytesPerSec: 2 * 1024 * 1024,
+          attempt: 1,
+          cached: false,
+        }), { status: 200 });
+      }
+      if (url.includes('/load-reset')) {
+        return new Response(JSON.stringify({ reset: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ url: null }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const onNext = vi.fn();
+    const active = makeGame('apex-drift-3d', { title: 'Apex Drift 3D', orientation: 'portrait' });
+    const next1 = makeGame('hero-rescue-2', { orientation: 'landscape' });
+    const activeIframeRef = createRef<HTMLIFrameElement | null>() as {
+      current: HTMLIFrameElement | null;
+    };
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GameFeedFramePool
+            activeGame={active}
+            nextGame={next1}
+            nextGames={[next1]}
+            transitionDirection={null}
+            audioPref={{ muted: false, volume: 0.7 }}
+            reloadEpochById={{}}
+            activeIframeRef={activeIframeRef}
+            onNext={onNext}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const slot = () =>
+      container.querySelector<HTMLElement>('.om-gf-frame-card[data-slot-game-id="apex-drift-3d"]')!;
+
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+
+    const loadingCard = () => slot().querySelector('.om-gf-poster-loading')!;
+    expect(loadingCard().textContent).toContain('Downloading game package…');
+    expect(loadingCard().textContent).toContain('7.0 MB / 14.0 MB');
+    expect(loadingCard().textContent).toContain('First-time download · cached after load');
+
+    // Warm sibling slot must NOT start while active game is actively downloading its bundle.
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+      await Promise.resolve();
+    });
+    expect(container.querySelector('.om-gf-frame-card[data-slot-game-id="hero-rescue-2"]')).toBeNull();
+
+    // At 3s+ while healthy download is progressing, offer quick Next game without false stall warning.
+    await act(async () => {
+      vi.advanceTimersByTime(1600);
+      await Promise.resolve();
+    });
+    expect(loadingCard().textContent).toContain('Next game');
+    expect(loadingCard().textContent).not.toContain('Taking longer than expected');
+
+    // At 5.1s+ Retry is also shown and clicking Retry posts to /load-reset.
+    await act(async () => {
+      vi.advanceTimersByTime(2200);
+      await Promise.resolve();
+    });
+    const retryBtn = Array.from(loadingCard().querySelectorAll<HTMLButtonElement>('.om-gf-recovery-btn'))
+      .find(btn => btn.textContent?.includes('Retry'))!;
+    expect(retryBtn).toBeDefined();
+    await act(async () => {
+      retryBtn.click();
+      await Promise.resolve();
+    });
+    expect(fetchMock.mock.calls.some(([u, i]) => String(u).includes('/load-reset') && i?.method === 'POST')).toBe(true);
   });
 });

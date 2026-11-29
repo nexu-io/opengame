@@ -560,4 +560,58 @@ describe('GameFeedStage', () => {
     });
     expect(onChangeAudioPref).toHaveBeenCalledWith({ muted: true, volume: 0.7 });
   });
+
+  it('keeps Enjoying nudge carousel hidden while warm-pool game is still loading and reveals it after load', async () => {
+    vi.useFakeTimers();
+    const happySettings = (window as Window & { happyDOM?: { settings?: { enableIframePageLoading?: boolean } } }).happyDOM?.settings;
+    const prevIframeLoading = happySettings?.enableIframePageLoading;
+    if (happySettings) happySettings.enableIframePageLoading = false;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ url: null }), { status: 200 })));
+
+    try {
+      const iframeRef = createRef<HTMLIFrameElement>();
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <GameFeedStage
+              game={sampleGame({ id: 'apex-drift-3d', source: 'template', external: undefined })}
+              totalPoolCount={291}
+              transitionDirection={null}
+              iframeRef={iframeRef}
+              canRemix
+              useWarmFramePool
+              onNext={() => {}}
+              onPrevious={() => {}}
+              onReplay={() => {}}
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Even past 2200ms carousel delay, nudge must stay hidden while game has not finished loading.
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(container.querySelector('.om-gf-nudge-carousel')).toBeNull();
+
+      // Once active iframe loads, nudge carousel reveals after the 2200ms settle delay.
+      const iframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      await act(async () => {
+        iframe.dispatchEvent(new Event('load'));
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(2300);
+      });
+      expect(container.querySelector('.om-gf-nudge-carousel')?.textContent).toContain('Enjoying this game?');
+    } finally {
+      if (happySettings && prevIframeLoading !== undefined) {
+        happySettings.enableIframePageLoading = prevIframeLoading;
+      }
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });
