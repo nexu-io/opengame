@@ -66,6 +66,13 @@ export const WebBrowser = forwardRef<WebBrowserHandle, {
   const frameViewport = useRef<{ width: number; height: number } | null>(null);
   const lastSentViewport = useRef<{ width: number; height: number; dpr: number } | null>(null);
   const hasFrameRef = useRef(false);
+  const wheelPending = useRef<{ x: number; y: number; deltaX: number; deltaY: number; timer: ReturnType<typeof setTimeout> | null }>({
+    x: 0,
+    y: 0,
+    deltaX: 0,
+    deltaY: 0,
+    timer: null,
+  });
   report.current = onState;
   initialUrl.current = url;
   consoleSnapshotRef.current = onConsoleSnapshot;
@@ -87,6 +94,10 @@ export const WebBrowser = forwardRef<WebBrowserHandle, {
     command: async (action, value) => {
       if (!ready.current) throw new Error(t('Browser is connecting. Please try again.'));
       setError('');
+      if (action === 'navigate' || action === 'reload' || action === 'hard-reload') {
+        hasFrameRef.current = false;
+        setHasFrame(false);
+      }
       const state = await browserRequest(`${endpoint}/command`, {
         action,
         ...(action === 'navigate' && typeof value === 'string' ? { url: value } : {}),
@@ -152,9 +163,10 @@ export const WebBrowser = forwardRef<WebBrowserHandle, {
         const entry = JSON.parse((event as MessageEvent).data) as BrowserConsoleEntry;
         consoleEntryRef.current?.(entry);
       });
-      events.addEventListener('frame', event => {
+      let decoding = false;
+      let pendingFrame: { data: string; mime?: string; width?: number; height?: number; dpr?: number } | null = null;
+      const applyFrame = (payload: { data: string; mime?: string; width?: number; height?: number; dpr?: number }) => {
         if (disposed || !picture.current) return;
-        const payload = JSON.parse((event as MessageEvent).data) as { data: string; width?: number; height?: number; dpr?: number };
         const current = measureBounds();
         if (!hasFrameRef.current && current && payload.width && payload.height) {
           const widthRatio = Math.abs(payload.width - current.width) / Math.max(1, current.width);
@@ -164,17 +176,42 @@ export const WebBrowser = forwardRef<WebBrowserHandle, {
         if (payload.width && payload.height) {
           frameViewport.current = { width: payload.width, height: payload.height };
         }
-        const img = picture.current;
-        img.src = `data:image/jpeg;base64,${payload.data}`;
-        if (!hasFrameRef.current) {
-          const reveal = () => {
-            if (disposed) return;
+        const mime = payload.mime === 'image/png' ? 'image/png' : 'image/jpeg';
+        const dataUrl = `data:${mime};base64,${payload.data}`;
+        const commit = () => {
+          if (disposed || !picture.current) return;
+          picture.current.src = dataUrl;
+          if (!hasFrameRef.current) {
             hasFrameRef.current = true;
             setHasFrame(true);
-          };
-          if (typeof img.decode === 'function') void img.decode().then(reveal, reveal);
-          else reveal();
+          }
+        };
+        const finish = () => {
+          decoding = false;
+          if (disposed) return;
+          const next = pendingFrame;
+          pendingFrame = null;
+          if (next) applyFrame(next);
+        };
+        if (typeof Image !== 'undefined') {
+          const loader = new Image();
+          loader.src = dataUrl;
+          if (typeof loader.decode === 'function') {
+            decoding = true;
+            void loader.decode().then(() => { commit(); finish(); }, () => { commit(); finish(); });
+            return;
+          }
         }
+        commit();
+      };
+      events.addEventListener('frame', event => {
+        if (disposed || !picture.current) return;
+        const payload = JSON.parse((event as MessageEvent).data) as { data: string; mime?: string; width?: number; height?: number; dpr?: number };
+        if (decoding) {
+          pendingFrame = payload;
+          return;
+        }
+        applyFrame(payload);
       });
       events.onerror = () => { if (!disposed) setError(t('Browser connection interrupted. Retry to reconnect.')); };
     };
@@ -248,14 +285,39 @@ export const WebBrowser = forwardRef<WebBrowserHandle, {
   };
   useEffect(() => {
     const node = surface.current!;
+    const flushWheel = () => {
+      const pending = wheelPending.current;
+      pending.timer = null;
+      if (pending.deltaX === 0 && pending.deltaY === 0) return;
+      const { x, y, deltaX, deltaY } = pending;
+      pending.deltaX = 0;
+      pending.deltaY = 0;
+      input({ type: 'wheel', x, y, deltaX, deltaY });
+    };
     const wheel = (event: WheelEvent) => {
       if (!interactiveRef.current) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1;
-      input({ type: 'wheel', ...point(event.clientX, event.clientY), deltaX: event.deltaX * unit, deltaY: event.deltaY * unit });
+      const pos = point(event.clientX, event.clientY);
+      const pending = wheelPending.current;
+      pending.x = pos.x;
+      pending.y = pos.y;
+      pending.deltaX += event.deltaX * unit;
+      pending.deltaY += event.deltaY * unit;
+      if (!pending.timer) {
+        pending.timer = setTimeout(flushWheel, 32);
+      }
     };
     node.addEventListener('wheel', wheel, { passive: false });
-    return () => node.removeEventListener('wheel', wheel);
+    return () => {
+      node.removeEventListener('wheel', wheel);
+      if (wheelPending.current.timer) {
+        clearTimeout(wheelPending.current.timer);
+        wheelPending.current.timer = null;
+      }
+      wheelPending.current.deltaX = 0;
+      wheelPending.current.deltaY = 0;
+    };
   }, [endpoint]); // Input queue is scoped to this tab's mount.
   return <div className="motion-web-browser" ref={surface} aria-label={t('Web page')}>
     <img ref={picture} className="motion-web-page" data-loaded={hasFrame || undefined} alt={t('Web page')} draggable={false} hidden={!hasFrame}

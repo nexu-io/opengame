@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+  <title>Neon Orbit · Full-Stack Arcade</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101522'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%234ade80'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="game" aria-label="Game playfield"></canvas>
+
+  <header class="hud-bar">
+    <p id="hud" aria-live="polite"></p>
+    <div class="hud-actions">
+      <button id="open-leaderboard" type="button" class="pill-btn" aria-label="Leaderboard">🏆 Rank</button>
+      <button id="open-auth" type="button" class="pill-btn" aria-label="Account">Guest</button>
+      <button id="mute" type="button" class="pill-btn" aria-label="Sound">🔊</button>
+    </div>
+  </header>
+
+  <section id="card" class="overlay-card">
+    <div class="card-badge" id="card-badge">Cloud Save &amp; Leaderboard</div>
+    <h1 id="card-title">Neon Orbit</h1>
+    <p id="card-sub">Collect energy cores, dodge plasma mines, and climb the verified leaderboard.</p>
+    <p id="card-cloud-note" class="cloud-note" hidden></p>
+    <div class="card-actions">
+      <button id="start" type="button" class="cta-btn primary">Tap to play</button>
+      <button id="card-submit-score" type="button" class="cta-btn" hidden>Submit Verified Score</button>
+    </div>
+  </section>
+
+  <div id="auth-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet" role="dialog" aria-labelledby="auth-modal-title">
+      <div class="modal-head">
+        <h2 id="auth-modal-title">Player Account</h2>
+        <button id="close-auth" type="button" class="icon-close" aria-label="Close">✕</button>
+      </div>
+      <p id="auth-status-text" class="modal-sub"></p>
+      <form id="auth-form" class="auth-form">
+        <input id="auth-nickname" type="text" placeholder="Nickname (optional)" maxlength="32" />
+        <input id="auth-email" type="email" placeholder="Email address" autocomplete="email" />
+        <input id="auth-password" type="password" placeholder="Password (6+ chars)" autocomplete="current-password" />
+        <p id="auth-error" class="form-error" hidden></p>
+        <div class="auth-btns">
+          <button id="btn-auth-signin" type="submit" class="cta-btn primary">Sign In</button>
+          <button id="btn-auth-signup" type="button" class="cta-btn">Create Account</button>
+        </div>
+        <button id="btn-auth-guest" type="button" class="cta-btn ghost">Continue as Guest</button>
+        <button id="btn-auth-logout" type="button" class="cta-btn ghost" hidden>Sign Out</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="leaderboard-modal" class="modal-backdrop" hidden>
+    <div class="modal-sheet" role="dialog" aria-labelledby="lb-modal-title">
+      <div class="modal-head">
+        <h2 id="lb-modal-title">Global Leaderboard</h2>
+        <button id="close-leaderboard" type="button" class="icon-close" aria-label="Close">✕</button>
+      </div>
+      <div id="lb-list" class="lb-list"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./client.js"></script>
+</body>
+</html>

@@ -79,6 +79,7 @@ import {
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
 import { gamePublishActions, gamePublishSessionFor, type GamePublishChooseOptions } from './gamePublish/gamePublishStore';
+import { dispatchStudioNavigation, parseStudioNavigationHref } from './studioNavigation';
 import './superAgent.css';
 
 function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {
@@ -1484,6 +1485,30 @@ export function SuperAgentWorkspace({
   };
 
   const handleOpenWebUrl = (url: string) => {
+    const studioTarget = parseStudioNavigationHref(url);
+    if (studioTarget) {
+      const isOwnedProject = (a: SuperAgentArtifact) =>
+        (a.kind === 'game-project' || a.kind === 'design-project' || a.kind === 'motion-project')
+        && Boolean(a.projectId)
+        && !localPreviewArtifactIds.has(a.id);
+      const chatOwned = activeChat?.artifacts.filter(isOwnedProject) ?? [];
+      const allOwned = chatOwned.length > 0 ? chatOwned : viewerArtifacts.filter(isOwnedProject);
+      const targetArtifact =
+        allOwned.find(a => a.id === activeChat?.activeArtifactId)
+        ?? allOwned.at(-1);
+      if (studioTarget.kind === 'code' && studioTarget.filePath && targetArtifact) {
+        setPendingCodeFile({ artifactId: targetArtifact.id, filePath: studioTarget.filePath, seq: Date.now() });
+        void handleOpenArtifactId(targetArtifact.id);
+        return;
+      }
+      if (targetArtifact) {
+        dispatchStudioNavigation(studioTarget);
+        void handleOpenArtifactId(targetArtifact.id);
+        return;
+      }
+      dispatchStudioNavigation(studioTarget);
+      return;
+    }
     const routedArtifactId = resolveInternalArtifactRouteId(url);
     if (routedArtifactId) {
       void handleOpenArtifactId(routedArtifactId);
@@ -2699,6 +2724,7 @@ export function SuperAgentWorkspace({
               onAttachArtifact={handleAttachArtifact}
               onUseGameInAgent={artifact => void handleUseGameInAgent(artifact)}
               onChooseDouyin={(artifactId, options) => void handleChooseDouyin(artifactId, options)}
+              onSendAgentPrompt={prompt => void handleSend(prompt)}
               pendingDeployArtifactId={pendingDeployArtifactId}
               onConsumeDeployRequest={() => setPendingDeployArtifactId(null)}
               pendingCodeFile={pendingCodeFile}

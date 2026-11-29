@@ -836,3 +836,52 @@ it('auto-focuses the matching scope tab by current page and opens via Cmd+K over
     window.history.replaceState({}, '', previousUrl);
   }
 });
+
+it('discovers Cloud & More sections semantically (EN & ZH) and dispatches section navigation', async () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const noop = vi.fn();
+  const dispatched: string[] = [];
+  const onOpenSection = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ section?: string }>).detail;
+    if (detail?.section) dispatched.push(detail.section);
+  };
+  window.addEventListener('openmotion:open-cloud-section', onOpenSection);
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <WorkspaceSearch
+          destination={null}
+          onSkill={noop}
+          onAsset={noop}
+          onStudio={noop}
+          onScene={noop}
+          onAccount={noop}
+          onLibrary={noop}
+          onCommunity={noop}
+        />
+      </I18nProvider>,
+    ));
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    });
+    expect(document.querySelector('.om-command-palette')).not.toBeNull();
+
+    const input = document.querySelector<HTMLInputElement>('.om-command-input')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, '密钥');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const secretsItem = document.querySelector<HTMLButtonElement>('[data-result-key="cloud-section:secrets"]');
+    expect(secretsItem).not.toBeNull();
+    await act(async () => secretsItem!.click());
+    expect(dispatched).toContain('secrets');
+  } finally {
+    window.removeEventListener('openmotion:open-cloud-section', onOpenSection);
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

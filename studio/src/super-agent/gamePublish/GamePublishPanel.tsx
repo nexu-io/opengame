@@ -6,10 +6,10 @@ import { useAccountSummary } from '../../motion/AccountSettings';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
 import { readAccountPlan, useCheckoutReturnRefresh } from '../../motion/entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../../motion/pageTracking';
+import { downloadPackage } from './gamePackage';
 import { gamePublishActions, useGamePublishSession, type GamePublishChooseOptions, type GamePublishSession } from './gamePublishStore';
 import { GamePublishResultAction } from './GamePublishThread';
 import { ENABLED_PUBLISH_PLATFORMS, GAME_PUBLISH_PLATFORMS, gamePublishPlatform, type GamePublishPlatform, type GamePublishPlatformId } from './platforms';
-import { ChoiceTiles } from '../../components/ui/ChoiceTiles';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import { CompactLink, WechatProgress } from './WechatProgress';
 import { PlatformInlineControls, PlatformProgress } from './PlatformStepControls';
@@ -23,9 +23,10 @@ type Notify = (message: string, tone?: 'info' | 'error') => void;
  * Fixed position and height; one step at a time. Real work (OpenDesign link, packages) reports
  * its real result; console steps record what the user says they did.
  */
-export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer', onChooseDouyin, onNotify }: {
+export function GamePublishPanel({ artifactId, coverUrl, coverUrls, presentation = 'drawer', onChooseDouyin, onNotify }: {
   artifactId: string;
   coverUrl?: string;
+  coverUrls?: readonly string[];
   presentation?: 'drawer' | 'studio';
   onChooseDouyin?: (artifactId: string, options: GamePublishChooseOptions) => void;
   onNotify?: Notify;
@@ -33,6 +34,27 @@ export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer'
   const { t } = useI18n();
   const { account, error: accountError } = useAccountSummary();
   const session = useGamePublishSession(artifactId);
+
+  const coverCandidates = (() => {
+    const out: string[] = [];
+    for (const raw of [...(coverUrls ?? []), ...(coverUrl ? [coverUrl] : [])]) {
+      const trimmed = raw?.trim();
+      if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+    }
+    return out;
+  })();
+  const coverKey = coverCandidates.join('\0');
+  const [coverIdx, setCoverIdx] = useState(0);
+  const [selectedPlatformId, setSelectedPlatformId] = useState<GamePublishPlatformId | null>(null);
+  const [managingPlatformId, setManagingPlatformId] = useState<GamePublishPlatformId | null>(null);
+  useEffect(() => {
+    setCoverIdx(0);
+  }, [coverKey]);
+  useEffect(() => {
+    setSelectedPlatformId(null);
+    setManagingPlatformId(null);
+  }, [artifactId]);
+  const activeCoverUrl = coverCandidates[coverIdx];
 
   // Resolve any deferred OpenDesign link decision once the account summary resolves or fails, even after panel reopen.
   useEffect(() => {
@@ -42,7 +64,16 @@ export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer'
 
   if (!session?.open) return null;
   const platform = gamePublishPlatform(session.platformId);
+  const managedPlatform = managingPlatformId ? gamePublishPlatform(managingPlatformId) : undefined;
   const close = () => gamePublishActions.close(artifactId);
+
+  const launchPlatform = (id: GamePublishPlatformId) => {
+    setManagingPlatformId(null);
+    setSelectedPlatformId(id);
+    const options = !account && !accountError ? { deferLink: true } : { signedIn: account?.state === 'signed-in' };
+    if (id === 'douyin-minigame' && onChooseDouyin) onChooseDouyin(artifactId, options);
+    else gamePublishActions.choose(artifactId, id, options);
+  };
 
   const header = (title: string, back?: { label: string; onClick: () => void }) => (
     <header className="om-gp-head">
@@ -59,29 +90,59 @@ export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer'
     </header>
   );
 
-  // Same tiles as the video export panel: one square per platform with its mark. OpenDesign is not a tile: it is the
-  // checked-by-default line under them (OpenDesignChoice), and every platform picked above also gets its link.
+  // Platform cards display explicit Published / In progress / Not published status badges.
+  // Clicking a card selects it instead of abruptly starting publish; the explicit Publish / Continue / Manage button triggers action.
   const tiles = (list: readonly GamePublishPlatform[]) => (
-    <ChoiceTiles<GamePublishPlatformId | ''>
-      label={t('Choose a platform')}
-      value=''
-      className="om-gp-platforms"
-      options={[
-        ...list.map(item => ({
-          value: item.id,
-          label: t(item.name),
-          icon: item.icon
-            ? <PlatformIcon platform={item.icon} />
-            : <span className="om-platform-icon om-gp-badge" aria-hidden="true">{item.badge}</span>,
-        })),
-      ]}
-      onChange={id => {
-        if (!id) return;
-        const options = !account && !accountError ? { deferLink: true } : { signedIn: account?.state === 'signed-in' };
-        if (id === 'douyin-minigame' && onChooseDouyin) onChooseDouyin(artifactId, options);
-        else gamePublishActions.choose(artifactId, id, options);
-      }}
-    />
+    <div className="om-gp-platforms" role="group" aria-label={t('Choose a platform')}>
+      {list.map(item => {
+        const isPublished = session.published.includes(item.id);
+        const isRunning = !isPublished && session.platformId === item.id && session.view === 'step';
+        const isSelected = selectedPlatformId === item.id;
+        const statusState = isPublished ? 'published' : isRunning ? 'running' : 'unpublished';
+        const statusLabel = isPublished ? t('Published') : isRunning ? t('In progress') : t('Not published');
+        const actionLabel = isPublished ? t('Manage') : isRunning ? t('Continue') : t('Publish');
+
+        return (
+          <div
+            key={item.id}
+            className="om-gp-platform-card"
+            data-platform-id={item.id}
+            data-state={statusState}
+            data-selected={isSelected || undefined}
+            onClick={() => setSelectedPlatformId(item.id)}
+          >
+            <span className="om-gp-platform-status" data-state={statusState}>
+              <span className="om-gp-platform-status-dot" aria-hidden="true" />
+              <span>{statusLabel}</span>
+            </span>
+            <span className="om-gp-platform-mark">
+              {item.icon
+                ? <PlatformIcon platform={item.icon} />
+                : <span className="om-platform-icon om-gp-badge" aria-hidden="true">{item.badge}</span>}
+            </span>
+            <span className="om-gp-platform-name">{t(item.name)}</span>
+            <div className="om-gp-platform-action">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-gp-platform-action-btn"
+                data-primary={!isPublished || undefined}
+                onClick={event => {
+                  event.stopPropagation();
+                  if (isPublished) {
+                    setManagingPlatformId(item.id);
+                  } else {
+                    launchPlatform(item.id);
+                  }
+                }}
+              >
+                {actionLabel}
+              </Button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 
   const enabled = GAME_PUBLISH_PLATFORMS.filter(item => ENABLED_PUBLISH_PLATFORMS.includes(item.id));
@@ -90,7 +151,75 @@ export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer'
   let foot: ReactNode;
   let head: ReactNode;
 
-  if (platform?.id === 'wechat' && session.view !== 'list') {
+  if (managedPlatform && session.published.includes(managedPlatform.id)) {
+    head = header(t(managedPlatform.name), {
+      label: t('Platforms'),
+      onClick: () => setManagingPlatformId(null),
+    });
+    const pkg = session.package?.state === 'ready' && session.package.result ? session.package.result : null;
+    body = (
+      <div className="om-gp-manage">
+        <div className="om-gp-manage-summary">
+          <span className="om-gp-platform-mark">
+            {managedPlatform.icon
+              ? <PlatformIcon platform={managedPlatform.icon} />
+              : <span className="om-platform-icon om-gp-badge" aria-hidden="true">{managedPlatform.badge}</span>}
+          </span>
+          <div className="om-gp-manage-copy">
+            <div className="om-gp-manage-title-row">
+              <strong>{t(managedPlatform.name)}</strong>
+              <span className="om-gp-platform-status" data-state="published">
+                <span className="om-gp-platform-status-dot" aria-hidden="true" />
+                <span>{t('Published')}</span>
+              </span>
+            </div>
+            <p>{t('Published on {platform}', { platform: t(managedPlatform.name) })}</p>
+          </div>
+        </div>
+
+        {session.linkUrl && (
+          <div className="om-gp-manage-row">
+            <div className="om-gp-manage-row-label">{t('OpenDesign play link')}</div>
+            <CompactLink url={session.linkUrl} onNotify={onNotify} />
+          </div>
+        )}
+
+        {pkg && (
+          <div className="om-gp-manage-row">
+            <div className="om-gp-manage-row-label">{pkg.fileName}</div>
+            <Button variant="plain" type="button" className="om-gp-text-btn" onClick={() => downloadPackage(pkg)}>
+              {t('Download')}
+            </Button>
+          </div>
+        )}
+
+        {managedPlatform.resultAction && managedPlatform.resultHref && (
+          <GamePublishResultAction action={managedPlatform.resultAction} href={managedPlatform.resultHref} />
+        )}
+
+        <div className="om-gp-manage-actions">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-gp-primary"
+            onClick={() => launchPlatform(managedPlatform.id)}
+          >
+            <RemixIcon name="refresh-line" size={14} />
+            <span>{t('Update & republish')}</span>
+          </Button>
+        </div>
+      </div>
+    );
+    foot = (
+      <>
+        <Button variant="plain" type="button" className="om-gp-secondary" onClick={() => setManagingPlatformId(null)}>
+          {t('Publish to another platform')}
+        </Button>
+        <span className="om-gp-spacer" />
+        <Button variant="plain" type="button" className="om-gp-secondary" onClick={close}>{t('Close')}</Button>
+      </>
+    );
+  } else if (platform?.id === 'wechat' && session.view !== 'list') {
     // WeChat is guided by the Agent in the conversation; the panel only shows where things stand.
     head = header(t(platform.name), { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
     body = <WechatProgress session={session} onNotify={onNotify} />;
@@ -105,7 +234,16 @@ export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer'
     body = (
       <>
         <div className="om-gp-hero">
-          {coverUrl ? <img src={coverUrl} alt="" onError={event => { event.currentTarget.style.visibility = 'hidden'; }} /> : <span className="om-gp-hero-placeholder"><RemixIcon name="gamepad-line" size={22} /></span>}
+          {activeCoverUrl ? (
+            <img
+              key={activeCoverUrl}
+              src={activeCoverUrl}
+              alt=""
+              onError={() => setCoverIdx(idx => idx + 1)}
+            />
+          ) : (
+            <span className="om-gp-hero-placeholder"><RemixIcon name="gamepad-line" size={22} /></span>
+          )}
           <div>
             <strong>{session.gameTitle}</strong>
             <p>{t('Pick one to start. Steps are shown one at a time.')}</p>
@@ -224,7 +362,7 @@ function OpenDesignChoice({ session, onNotify }: { session: GamePublishSession; 
           </label>
           {!session.linkPublishing && !needsSignIn && (
             <Button variant="plain" type="button" className="om-gp-text-btn" onClick={() => void gamePublishActions.publishLink(session.artifactId)}>
-              {session.linkError ? t('Try again') : t('Only OpenDesign')}
+              {session.linkError ? t('Try again') : t('Publish to OpenDesign')}
             </Button>
           )}
         </div>

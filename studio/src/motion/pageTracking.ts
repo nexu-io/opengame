@@ -289,6 +289,7 @@ const PALETTE_KIND_MAP: Record<SearchItemKind, PaletteItemKindField> = {
   scene: 'scene',
   skill: 'skill',
   'design-skill': 'design_skill',
+  'cloud-section': 'action',
   model: 'model',
   community: 'community',
 };

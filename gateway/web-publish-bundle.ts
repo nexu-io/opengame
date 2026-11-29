@@ -37,6 +37,9 @@ async function maybeCompressRasterForPublish(
 const EXCLUDED_NAMES = new Set([
   'node_modules',
   '.git',
+  'backend',
+  '.backend',
+  'supabase',
   '.file-versions',
   '.live-artifacts',
   '.npmrc',
@@ -136,7 +139,7 @@ async function computeSourceStatSignature(
         continue;
       }
       const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (kind === 'game' && /^(?:game\.json$|(?:trailer|design|publish|assets\/playtests|assets-raw)(?:\/|$))/i.test(relPosix)) {
+      if (kind === 'game' && /^(?:game\.json$|(?:trailer|design|publish|backend|assets\/playtests|assets-raw)(?:\/|$))/i.test(relPosix)) {
         continue;
       }
       const info = await lstat(path.join(resolvedRoot, relPosix));
@@ -198,7 +201,7 @@ async function collectSourceFiles(
         continue;
       }
       const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (kind === 'game' && /^(?:game\.json$|(?:trailer|design|publish|assets\/playtests|assets-raw)(?:\/|$))/i.test(relPosix)) {
+      if (kind === 'game' && /^(?:game\.json$|(?:trailer|design|publish|supabase|\.backend|assets\/playtests|assets-raw)(?:\/|$))/i.test(relPosix)) {
         continue;
       }
       const absPath = path.join(resolvedRoot, relPosix);

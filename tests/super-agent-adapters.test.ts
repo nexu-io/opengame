@@ -477,6 +477,32 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
     }),
     'website',
   );
+  // Explicit game intent is not overwritten by intermediate supporting audio/image assets
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'game',
+      artifacts: [{ id: 'bgm-1', kind: 'asset-audio', title: 'Space Synth Loop', createdAt: 2, updatedAt: 2 }],
+      messages: [{ id: 'm1', role: 'user', text: 'A wave shooter where you defend a space station', createdAt: 1 }],
+    }),
+    'game',
+  );
+  // Opening user mode tag self-heals a chat whose intent was previously overwritten by a supporting audio asset
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'audio',
+      artifacts: [{ id: 'bgm-1', kind: 'asset-audio', title: 'Space Synth Loop', createdAt: 2, updatedAt: 2 }],
+      messages: [
+        {
+          id: 'm1',
+          role: 'user',
+          text: 'A wave shooter where you defend a space station',
+          contextTags: [{ kind: 'mode', label: 'Game', icon: 'gamepad-line', tone: 'agent' }],
+          createdAt: 1,
+        },
+      ],
+    }),
+    'game',
+  );
   // Coding tool execution classifies unlabeled turns as coding
   assert.equal(
     inferSuperAgentIntent({

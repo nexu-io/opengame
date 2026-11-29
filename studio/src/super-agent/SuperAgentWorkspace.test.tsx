@@ -2222,7 +2222,7 @@ async function openDouyinPublishPanel(lookup: 'linked' | 'empty' | 'failed', loo
   const publish = () => container.querySelector<HTMLButtonElement>('.om-sa-publish-trigger');
   await vi.waitFor(() => expect(publish()).toBeTruthy());
   await act(async () => publish()!.click());
-  const douyin = panel()!.querySelector<HTMLElement>('[role="radio"][aria-label="Douyin Mini Game"]');
+  const douyin = panel()!.querySelector<HTMLButtonElement>('.om-gp-platform-card[data-platform-id="douyin-minigame"] .om-gp-platform-action-btn');
   expect(douyin).toBeTruthy();
   await act(async () => douyin!.click());
 
@@ -2502,11 +2502,11 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(viewer.querySelector('.om-sa-code-sidebar')).toBeTruthy();
   expect(viewer.querySelector('button[aria-label="Copy"]')).toBeTruthy();
   // vendor/ folder is collapsed by default while design/ is expanded
-  const folders = [...viewer.querySelectorAll('details.om-sa-code-folder')] as HTMLDetailsElement[];
+  const folders = [...viewer.querySelectorAll('.om-sa-code-folder')] as HTMLElement[];
   const designFolder = folders.find(el => el.textContent?.includes('design'));
   const vendorFolder = folders.find(el => el.textContent?.includes('vendor'));
-  expect(designFolder?.hasAttribute('open')).toBe(true);
-  expect(vendorFolder?.hasAttribute('open')).toBe(false);
+  expect(designFolder?.hasAttribute('data-open')).toBe(true);
+  expect(vendorFolder?.hasAttribute('data-open')).toBe(false);
 
   await act(async () => menuBtn.click());
   await flush();
@@ -2943,8 +2943,9 @@ it('keeps multiplayer games playable in the catalog and only scaffolds single-pl
     const adTab = [...filters.querySelectorAll<HTMLButtonElement>('button')]
       .find(tab => tab.textContent?.startsWith('Playable ad'))!;
     const selectedShortcuts = () => container.querySelectorAll('.om-sa-game-genre-card[aria-pressed="true"]');
-    // The money-making game option is picked in the hero switch, not the composer toolbar.
-    expect(topBar.querySelector('[role="switch"]')).toBeNull();
+    // The money-making game option is picked in the hero switch, not duplicated in the top bar; Full-stack remains available above the composer.
+    expect(topBar.querySelector('[role="switch"][aria-label="Playable ad"]')).toBeNull();
+    expect(topBar.querySelector('[role="switch"][aria-label="Full-stack"]')).toBeTruthy();
     const [adSwitch, aaaSwitch] = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-sa-game-mode-option'));
     expect(adSwitch.getAttribute('aria-checked')).toBe('true');
     await act(async () => adTab.click());
@@ -4703,9 +4704,9 @@ it('keeps Skill handoff instructions out of visible user messages and renders hu
   expect(userBubble?.textContent).not.toContain('openmotion-game Skill');
   expect(userBubble?.textContent).not.toContain('openmotion://workflow/game/start');
 
-  // Backend still receives contextTags for chat presentation, while the user bubble stays clean without metadata pills or draft game chips
+  // Mode & option contextTags surface above the user bubble while draft game chips stay omitted
   expect(turnBody?.contextTags?.map((tag: any) => tag.label)).toEqual(['Game', 'Casual', '9:16', 'Single player']);
-  expect(container.querySelectorAll('.om-sa-context-tag').length).toBe(0);
+  expect([...container.querySelectorAll('.om-sa-context-tag')].map(el => el.textContent?.trim())).toEqual(['Game', 'Casual', '9:16', 'Single player']);
   expect(container.querySelector('.om-sa-message[data-role="user"] .om-sa-msg-attachments')).toBeNull();
 
   // Approval card renders plain-language summary + target chip, with technical details collapsed by default
@@ -9063,7 +9064,7 @@ it('opens the Artifact Viewer publish panel directly from the game deliverable h
     await flush();
     expect(publishPanel()).toBeTruthy();
   }, { timeout: 3000 });
-  expect(publishPanel()?.querySelector('[role="radio"][aria-label="WeChat Mini Game"]')).toBeTruthy();
+  expect(publishPanel()?.querySelector('.om-gp-platform-card[data-platform-id="wechat"]')).toBeTruthy();
   expect(cardPublishBtn()?.getAttribute('aria-pressed')).toBe('true');
   expect(viewerPublishBtn()?.getAttribute('aria-pressed')).toBe('true');
 
@@ -9485,4 +9486,49 @@ it('keeps background SSE connected while a running chat is hidden (e.g. visiting
   await flush();
   expect(chatFetchCount).toBeGreaterThan(fetchesBeforeSettings);
   expect(container.textContent).toContain('Game finished in background.');
+});
+
+it('shows the Super Agent stream scrollbar only while scrolling', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            initialMode="game"
+            chatId={null}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const scroller = container.querySelector<HTMLElement>('.om-sa-messages')!;
+    expect(scroller).toBeTruthy();
+    expect(scroller.dataset.scrolling).toBeUndefined();
+
+    await act(async () => {
+      scroller.dispatchEvent(new Event('scroll', { bubbles: false }));
+    });
+    expect(scroller.dataset.scrolling).toBe('true');
+
+    await act(async () => {
+      vi.advanceTimersByTime(749);
+    });
+    expect(scroller.dataset.scrolling).toBe('true');
+
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(scroller.dataset.scrolling).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
 });

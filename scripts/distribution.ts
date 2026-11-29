@@ -849,7 +849,7 @@ export async function distributionFiles(profile: string, include: (file: string)
       }
     }
   }
-  for (const directory of ['shared', 'gateway']) await walk(directory, /\.(?:ts|mjs|json)$/);
+  for (const directory of ['shared', 'gateway', 'packages/game-cloud']) await walk(directory, /\.(?:ts|mjs|json)$/);
   // Public, pinned design-system references; generated local kits stay outside the checkout.
   const brandRoot = 'library/brand-kits';
   files.push(...['catalog.json', 'websites.json', 'NOTICE.md', 'OPENDESIGN-LICENSE.txt', 'THIRD-PARTY-NOTICES.txt', 'assets/gsap.min.js'].map(file => brandRoot + '/' + file));

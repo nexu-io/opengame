@@ -820,3 +820,190 @@
   font-size: var(--motion-text-xs);
   color: var(--motion-success);
 }
+
+/* Platform status cards (explicit Published / Not published badges + hover/select CTA) */
+.om-gp-platform-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--motion-space-6);
+  padding: var(--motion-space-10) var(--motion-space-8) var(--motion-space-10);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+  cursor: pointer;
+  text-align: center;
+  min-height: 118px;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out), box-shadow var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-gp-platform-card:hover {
+  background: var(--motion-hover);
+}
+
+.om-gp-platform-card[data-selected] {
+  background: var(--motion-inset);
+  box-shadow: inset 0 0 0 1.5px var(--motion-focus);
+}
+
+.om-gp-platform-status {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-text) 7%, transparent);
+  color: var(--motion-muted);
+  font-size: 10px;
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+}
+
+.om-gp-platform-status[data-state='published'] {
+  background: color-mix(in srgb, var(--motion-success) 15%, transparent);
+  color: var(--motion-success);
+}
+
+.om-gp-platform-status[data-state='running'] {
+  background: var(--motion-accent-soft);
+  color: var(--motion-accent);
+}
+
+.om-gp-platform-status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--motion-radius-full);
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.om-gp-platform-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.om-gp-platform-name {
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-strong);
+  line-height: 1.3;
+}
+
+.om-gp-platform-action {
+  margin-top: auto;
+  padding-top: var(--motion-space-4);
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-out), transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-gp-platform-card:hover .om-gp-platform-action,
+.om-gp-platform-card:focus-within .om-gp-platform-action,
+.om-gp-platform-card[data-selected] .om-gp-platform-action,
+.om-gp-platform-card[data-state='published'] .om-gp-platform-action,
+.om-gp-platform-card[data-state='running'] .om-gp-platform-action {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.om-gp-platform-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 var(--motion-space-10);
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  color: var(--motion-strong);
+  font-size: 11px;
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.om-gp-platform-action-btn:hover {
+  background: color-mix(in srgb, var(--motion-text) 16%, transparent);
+}
+
+.om-gp-platform-action-btn[data-primary] {
+  background: var(--motion-action);
+  color: var(--motion-on-action);
+}
+
+.om-gp-platform-action-btn[data-primary]:hover {
+  background: var(--motion-action-hover);
+}
+
+/* Published management detail view */
+.om-gp-manage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-12);
+}
+
+.om-gp-manage-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-12);
+  padding: var(--motion-space-12) var(--motion-space-14);
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-inset);
+}
+
+.om-gp-manage-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.om-gp-manage-copy p {
+  margin: 0;
+  font-size: var(--motion-text-xs);
+  color: var(--motion-muted);
+}
+
+.om-gp-manage-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+}
+
+.om-gp-manage-title-row strong {
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-strong);
+}
+
+.om-gp-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-10) var(--motion-space-12);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-inset);
+  font-size: var(--motion-text-xs);
+}
+
+.om-gp-manage-row-label {
+  color: var(--motion-strong);
+  font-weight: var(--motion-weight-medium);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-gp-manage-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+}

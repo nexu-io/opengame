@@ -45,9 +45,9 @@ export async function check() {
   assert.equal(mcp.mcpServers.openmotion.cwd, '.');
   assert.ok(!JSON.stringify(mcp).includes('${'), 'MCP launch paths cannot depend on placeholder expansion');
   assert.equal(marketplace.plugins[0].source.path, './');
-  for (const folder of ['web', 'shared', 'scripts', 'tests', 'gateway', 'tracking']) {
-    for (const file of await readdir(path.join(root, folder))) {
-      if (file.endsWith('.ts')) stripTypeScriptTypes(await readFile(path.join(root, folder, file), 'utf8'), { mode: 'strip' });
+  for (const folder of ['web', 'shared', 'scripts', 'tests', 'gateway', 'tracking', 'packages/game-cloud']) {
+    for (const file of await readdir(path.join(root, folder), { recursive: true })) {
+      if (typeof file === 'string' && file.endsWith('.ts')) stripTypeScriptTypes(await readFile(path.join(root, folder, file), 'utf8'), { mode: 'strip' });
     }
   }
   for (const file of ['server.ts', 'browser.ts', 'workspace.ts', 'mcp.ts', 'mcp-tools.ts', 'editor-runtime.ts', 'phase1.ts', 'phase1-versions.ts', 'project-archive.ts', 'project-management.ts', 'design-projects.ts', 'game-projects.ts', 'inline-video.ts', 'preview.ts', 'hyperframes.ts', 'template-library.ts', 'template-catalog.ts', 'prism-templates.ts', 'editor-server.ts']) stripTypeScriptTypes(await readFile(path.join(root, file), 'utf8'), { mode: 'strip' });

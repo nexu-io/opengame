@@ -18,6 +18,7 @@
     "gateway/**/*.ts",
     "tracking/**/*.ts",
     "scripts/**/*.ts",
+    "packages/game-cloud/**/*.ts",
     "packages/design-system/*.js",
     "packages/motion-package/*.mjs"
   ]

@@ -1067,9 +1067,14 @@ export function ModeResourceShowcase({
     // picking the shown mode still applies and drops that template.
     const templateBlocksMode = Boolean(modeOptions && !canChoosePlayableAd(modeOptions));
     if (next === gameTheme && !templateBlocksMode) return;
-    // Picking a mode also drops a template from the other batch.
+    // Picking a mode also drops a template from the other batch; Playable Ad clears full-stack mode.
     onChangeModeOptions(next === 'money'
-      ? { gamePlayableAd: true, gameTemplate: null, ...(modeOptions?.gameOrientation === 'landscape' ? { gameOrientation: null } : {}) }
+      ? {
+          gamePlayableAd: true,
+          gameFullstack: false,
+          gameTemplate: null,
+          ...(modeOptions?.gameOrientation === 'landscape' ? { gameOrientation: null } : {}),
+        }
       : { gamePlayableAd: false, gameTemplate: null });
   };
   const myGames = useMemo(

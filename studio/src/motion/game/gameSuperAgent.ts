@@ -60,7 +60,7 @@ export function toGameArtifact(game: GameCard, displayTitle: string): Partial<Su
     title: displayTitle,
     subtitle: game.external
       ? `${game.external.author} · ${game.external.model}`
-      : `${game.genre} · ${game.playableAd ? 'Playable ad' : game.multiplayer ? 'Multiplayer' : 'Game Studio'}`,
+      : `${game.genre} · ${game.playableAd ? 'Playable ad' : game.fullstack ? 'Full-stack' : game.multiplayer ? 'Multiplayer' : 'Game Studio'}`,
     playableAd: game.playableAd === true,
     ...(isExternal ? {} : { projectId: game.id }),
     scenario: game.orientation === 'portrait' ? 'portrait' : 'landscape',
@@ -81,7 +81,11 @@ export function toGameResourceAttachment(game: GameCard, displayTitle: string): 
 }
 
 export function buildGameContextTags(
-  game: Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer'> & { playableAd?: boolean },
+  game: Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer'> & {
+    playableAd?: boolean;
+    fullstack?: boolean;
+    targetPlatform?: GameCard['targetPlatform'];
+  },
   t: (text: string) => string,
 ): SuperAgentContextTag[] {
   const tags: SuperAgentContextTag[] = [
@@ -93,8 +97,23 @@ export function buildGameContextTags(
   tags.push({ kind: 'param', label: game.orientation === 'portrait' ? '9:16' : '16:9' });
   tags.push({
     kind: 'param',
-    label: game.playableAd ? t('Ad-revenue game') : game.multiplayer ? t('Multiplayer') : t('Single player'),
+    label: game.playableAd
+      ? t('Ad-revenue game')
+      : game.fullstack
+        ? t('Full-stack')
+        : game.multiplayer
+          ? t('Multiplayer')
+          : t('Single player'),
   });
+  if (game.fullstack && !game.playableAd && game.targetPlatform && game.targetPlatform !== 'web') {
+    const platformLabels: Record<string, string> = {
+      wechat: 'WeChat',
+      tiktok: 'TikTok',
+      meta: 'Meta',
+    };
+    const label = platformLabels[game.targetPlatform];
+    if (label) tags.push({ kind: 'param', label: t(label) });
+  }
   return tags;
 }
 
@@ -141,6 +160,7 @@ export function buildGameHiddenInstructions(
     `orientation=${layout}`,
     // The draft instruction already carries the ad recipe; repeating the format here keeps it visible in Super Agent turns.
     game.playableAd ? 'format=playable ad (follow the openmotion-game playable-ad recipe: first-frame play with a hand tutorial, short progressive levels, win/fail end cards with a store CTA; standard OpenMotion runtime and generated media such as BGM are supported)' : '',
+    game.fullstack && !game.playableAd ? `fullstack=true (route Auth, Cloud Saves, and Leaderboard through sdk/game-bridge.js; targetPlatform=${game.targetPlatform ?? 'web'}; read openmotion://workflow/game/fullstack)` : '',
   ].filter(Boolean);
   if (options?.builtInTemplateRemix) {
     const locale = options.locale || 'en';

@@ -2120,10 +2120,26 @@ export function ExecutionTimeline({
           <div key={turn.id} className="om-sa-turn" data-active={isActiveTurn || undefined}>
             {turn.user && (() => {
               const visibleAttachments = resolveUserMessageAttachments(turn.user, chat, idx === 0);
+              const visibleContextTags = turn.user.contextTags ?? [];
               const sentTime = formatUserMessageTime(turn.user.createdAt, locale);
               return (
                 <article className="om-sa-message" data-role="user">
                   <div className="om-sa-message-body">
+                    {visibleContextTags.length > 0 && (
+                      <div className="om-sa-user-context-tags">
+                        {visibleContextTags.map((tag, tagIdx) => (
+                          <span
+                            key={`${tag.kind}-${tag.label}-${tagIdx}`}
+                            className="om-sa-context-tag"
+                            data-kind={tag.kind}
+                            data-tone={tag.tone ?? 'neutral'}
+                          >
+                            {tag.icon && <RemixIcon name={tag.icon} size={12} />}
+                            <span>{tag.label}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {visibleAttachments.length > 0 && (
                       <div className="om-sa-msg-attachments">
                         {visibleAttachments.map(att => {

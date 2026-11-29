@@ -698,7 +698,48 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     updatedAt: 1003,
   };
 
-  it('renders a single-row Game Studio header with direct Preview/Code/Publish tabs and reserved Cloud registry slot', async () => {
+  it('renders a single-row Game Studio header with direct Preview/Code/Cloud tabs, More overflow Publish, and full-stage Cloud console', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes('/backend/tables')) {
+        return new Response(JSON.stringify({
+          player_profiles: [],
+          game_saves: [],
+          leaderboard_scores: [],
+          game_runs: [],
+          migrationSql: 'create table if not exists public.player_profiles (...);',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/backend/check')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          provider: 'supabase-local',
+          rlsEnabled: true,
+          authProviders: ['anonymous', 'email_password'],
+          tables: ['player_profiles', 'game_saves', 'leaderboard_scores', 'game_runs'],
+          functions: ['start-game-run', 'submit-score-verify', 'auth-platform-exchange'],
+          checks: [],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/backend')) {
+        return new Response(JSON.stringify({
+          provider: 'supabase-local',
+          hasManagementToken: false,
+          authProviders: ['anonymous', 'email_password'],
+          capabilities: { auth: true, database: true, functions: true, leaderboard: true },
+          antiCheat: { minRunDurationMs: 500, maxScorePerSecond: 250, maxScore: 100000 },
+          rlsEnabled: true,
+          tables: ['player_profiles', 'game_saves', 'leaderboard_scores', 'game_runs'],
+          functions: ['start-game-run', 'submit-score-verify', 'auth-platform-exchange'],
+          counts: { players: 0, saves: 0, leaderboard: 0, runs: 0 },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ games: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
     await renderViewer([MY_GAME], MY_GAME.id, { studioMode: 'game' });
 
     const viewer = container.querySelector('.om-sa-viewer')!;
@@ -706,11 +747,12 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(viewer.querySelector('.om-sa-viewer-tabs-bar')).toBeNull();
     expect(viewer.querySelector('.om-sa-game-studio-bar')).not.toBeNull();
 
-    // Direct tabs: Preview, Code, Publish (Cloud is registered as a disabled extension slot)
+    // Direct tabs: Preview, Code, Publish, More (cloud panel)
     const tabs = [...viewer.querySelectorAll<HTMLButtonElement>('.om-sa-game-studio-tabs [role="tab"]')];
-    expect(tabs.map(tab => tab.dataset.tabId)).toEqual(['preview', 'code', 'publish']);
+    expect(tabs.map(tab => tab.dataset.tabId)).toEqual(['preview', 'code', 'publish', 'cloud']);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    expect(GAME_STUDIO_TAB_REGISTRY.some(item => item.id === 'cloud' && item.enabled === false)).toBe(true);
+    expect(tabs[3].getAttribute('aria-label')).toBe('More');
+    expect(GAME_STUDIO_TAB_REGISTRY.some(item => item.id === 'cloud' && item.label === 'More' && item.icon === 'stack-line' && item.enabled === true)).toBe(true);
 
     // Switching to Publish renders GamePublishPanel as full-stage studio view
     const publishTab = tabs.find(tab => tab.dataset.tabId === 'publish')!;
@@ -721,10 +763,22 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     const publishPanel = viewer.querySelector('aside[aria-label="Publish panel"]');
     expect(publishPanel?.getAttribute('data-presentation')).toBe('studio');
 
-    // Switching back to Preview closes the full-stage publish view
+    // Switching to More (cloud) closes Publish and renders GameCloudPanel full-stage
+    const cloudTab = tabs.find(tab => tab.dataset.tabId === 'cloud')!;
+    await act(async () => cloudTab.click());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(cloudTab.getAttribute('aria-selected')).toBe('true');
+    expect(stage.getAttribute('data-publish-studio')).toBeNull();
+    expect(viewer.querySelector('.om-sa-cloud-stage')).not.toBeNull();
+
+    // Switching back to Preview restores the preview stage
     const previewTab = tabs.find(tab => tab.dataset.tabId === 'preview')!;
     await act(async () => previewTab.click());
     expect(stage.getAttribute('data-publish-studio')).toBeNull();
+    expect(viewer.querySelector('.om-sa-cloud-stage')).toBeNull();
     expect(viewer.querySelector('aside[aria-label="Publish panel"]')).toBeNull();
   });
 
@@ -873,7 +927,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     const baseOpts = { studioMode: 'game' as const };
     const { rerenderOptions } = await renderViewer([MY_GAME], MY_GAME.id, baseOpts);
 
-    const publishTab = container.querySelector<HTMLButtonElement>('.om-sa-game-studio-tab[data-tab-id="publish"]')!;
+    const publishTab = container.querySelector<HTMLButtonElement>('.om-sa-game-studio-tabs [role="tab"][data-tab-id="publish"]')!;
     await act(async () => publishTab.click());
     expect(container.querySelector('aside[aria-label="Publish panel"]')).not.toBeNull();
 
@@ -1131,5 +1185,119 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     });
     expect(webCommandSpy).toHaveBeenCalledWith('reload', undefined);
     expect(onOpenWebUrl).not.toHaveBeenCalled();
+  });
+
+  it('enhances Code editor with search, collapse all, multi-tabs, download, and Reference file in chat, plus switcher Cloud semantic search', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/files')) {
+        return new Response(JSON.stringify({
+          files: [
+            { path: 'index.html', bytes: 120 },
+            { path: 'sdk/game-bridge.js', bytes: 240 },
+            { path: 'src/enemy.js', bytes: 180 },
+          ],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/file?path=index.html')) {
+        return new Response(JSON.stringify({ path: 'index.html', content: '<canvas id="game"></canvas>' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/file?path=src%2Fenemy.js') || url.includes('/file?path=src/enemy.js')) {
+        return new Response(JSON.stringify({ path: 'src/enemy.js', content: 'export const enemySpeed = 42;' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/search?q=')) {
+        return new Response(JSON.stringify({ results: [{ path: 'src/enemy.js', matches: 1, snippet: 'L1: export const enemySpeed = 42;' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/games/g1')) {
+        return new Response(JSON.stringify({
+          id: 'g1',
+          title: 'My Custom Game',
+          source: 'mine',
+          status: 'ready',
+          multiplayer: false,
+          fullstack: true,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const onAttachBrowserAnnotation = vi.fn();
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-file');
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    await renderViewer([MY_GAME], MY_GAME.id, {
+      studioMode: 'game',
+      onAttachBrowserAnnotation,
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Switch to Code tab
+    const codeTab = container.querySelector<HTMLButtonElement>('.om-sa-game-studio-tab[data-tab-id="code"]')!;
+    await act(async () => {
+      codeTab.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('input[aria-label="Search code"]')).not.toBeNull();
+    const enemyRow = Array.from(container.querySelectorAll('.om-sa-code-file-row')).find(el => el.textContent?.includes('enemy.js')) as HTMLButtonElement;
+    expect(enemyRow).toBeDefined();
+
+    // Click enemy.js -> opens second tab alongside index.html
+    await act(async () => {
+      enemyRow.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelectorAll('.om-sa-code-tab').length).toBeGreaterThanOrEqual(2);
+
+    // Reference file in chat attaches current file
+    const attachFileBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Reference file in chat"]')!;
+    expect(attachFileBtn).not.toBeNull();
+    act(() => attachFileBtn.click());
+    expect(onAttachBrowserAnnotation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'file',
+        filePath: 'src/enemy.js',
+        title: 'enemy.js',
+      }),
+      false,
+    );
+
+    // Download triggers Blob URL
+    const downloadBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Download file"]')!;
+    expect(downloadBtn).not.toBeNull();
+    act(() => downloadBtn.click());
+    expect(createObjectUrlSpy).toHaveBeenCalled();
+
+    // Collapse all toggles folders closed & Search code filters files
+    const collapseAllBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse all"]')!;
+    expect(collapseAllBtn).not.toBeNull();
+    act(() => collapseAllBtn.click());
+    expect(container.querySelector('button[aria-label="Expand all"]')).not.toBeNull();
+
+    // Topbar switcher semantic search into Cloud & More ("存储" -> Storage)
+    const previewTab = container.querySelector<HTMLButtonElement>('.om-sa-game-studio-tab[data-tab-id="preview"]')!;
+    await act(async () => previewTab.click());
+    const switcher = container.querySelector<HTMLButtonElement>('button[aria-label="Switch preview tab or enter URL"]')!;
+    await act(async () => switcher.click());
+    const urlInput = document.querySelector<HTMLInputElement>('.om-sa-game-switcher-popover input[aria-label="Artifact address bar"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(urlInput, 'storage');
+      urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const storageSuggestion = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-game-switcher-popover .om-sa-suggest-row'))
+      .find(btn => btn.textContent?.includes('Storage'))!;
+    expect(storageSuggestion).toBeDefined();
+    await act(async () => storageSuggestion.click());
+    expect(container.querySelector('.om-sa-game-studio-tab[data-tab-id="cloud"]')?.getAttribute('aria-selected')).toBe('true');
+
+    createObjectUrlSpy.mockRestore();
+    revokeObjectUrlSpy.mockRestore();
+    fetchMock.mockRestore();
   });
 });

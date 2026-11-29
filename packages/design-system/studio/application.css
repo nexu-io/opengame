@@ -893,6 +893,27 @@
   [data-motion-studio] ::-webkit-scrollbar-thumb:active {
     background-color: color-mix(in srgb, var(--motion-text) 44%, transparent);
   }
+
+  /* Scroll-reveal lists/streams hide scrollbars at rest and show them only while scrolling. */
+  :root[data-motion-ui] [data-scroll-reveal]::-webkit-scrollbar-thumb,
+  [data-motion-studio] [data-scroll-reveal]::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
+
+  :root[data-motion-ui] [data-scroll-reveal][data-scrolling='true']::-webkit-scrollbar-thumb,
+  [data-motion-studio] [data-scroll-reveal][data-scrolling='true']::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--motion-text) 20%, transparent);
+  }
+
+  :root[data-motion-ui] [data-scroll-reveal][data-scrolling='true']::-webkit-scrollbar-thumb:hover,
+  [data-motion-studio] [data-scroll-reveal][data-scrolling='true']::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--motion-text) 32%, transparent);
+  }
+
+  :root[data-motion-ui] [data-scroll-reveal]::-webkit-scrollbar-thumb:active,
+  [data-motion-studio] [data-scroll-reveal]::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in srgb, var(--motion-text) 44%, transparent);
+  }
 }
 
 @supports not selector(::-webkit-scrollbar) {
@@ -900,5 +921,16 @@
   [data-motion-studio] * {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--motion-text) 18%, transparent) transparent;
+  }
+
+  :root[data-motion-ui] [data-scroll-reveal],
+  [data-motion-studio] [data-scroll-reveal] {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  :root[data-motion-ui] [data-scroll-reveal][data-scrolling='true'],
+  [data-motion-studio] [data-scroll-reveal][data-scrolling='true'] {
+    scrollbar-color: color-mix(in srgb, var(--motion-text) 20%, transparent) transparent;
   }
 }

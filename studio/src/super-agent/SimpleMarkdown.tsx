@@ -4,6 +4,15 @@ import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { PreviewLink } from './PreviewLink';
+import {
+  STUDIO_BREADCRUMB_RE_SOURCE,
+  formatStudioNavigationHref,
+  parseStudioBreadcrumb,
+  parseStudioNavigationHref,
+  studioNavigationIcon,
+  studioNavigationTooltip,
+  type StudioNavigationTarget,
+} from './studioNavigation';
 
 type TableAlign = 'left' | 'center' | 'right';
 
@@ -17,7 +26,7 @@ type Block =
   | { type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
   | { type: 'hr' }
   | { type: 'table'; headers: string[]; alignments: TableAlign[]; rows: string[][] }
-  | { type: 'list'; ordered: boolean; items: ListItem[] }
+  | { type: 'list'; ordered: boolean; start?: number; items: ListItem[] }
   | { type: 'quote'; lines: string[] }
   | { type: 'paragraph'; text: string };
 
@@ -132,15 +141,16 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
-    const ul = line.match(/^\s*[-*]\s+(.+)$/);
-    const ol = line.match(/^\s*\d+\.\s+(.+)$/);
+    const ul = line.match(/^\s*[-*+]\s+(.+)$/);
+    const ol = line.match(/^\s*(\d+)\.\s+(.+)$/);
     if (ul || ol) {
       const ordered = Boolean(ol);
+      const start = ol ? Number.parseInt(ol[1], 10) : undefined;
       const items: ListItem[] = [];
       while (i < lines.length) {
-        const match = ordered ? lines[i].match(/^\s*\d+\.\s+(.+)$/) : lines[i].match(/^\s*[-*]\s+(.+)$/);
+        const match = ordered ? lines[i].match(/^\s*(\d+)\.\s+(.+)$/) : lines[i].match(/^\s*[-*+]\s+(.+)$/);
         if (!match) break;
-        const body = match[1];
+        const body = ordered ? match[2] : match[1];
         const taskMatch = !ordered ? body.match(/^\[( |x|X)\]\s+(.+)$/) : null;
         if (taskMatch) {
           items.push({ text: taskMatch[2], checked: taskMatch[1].toLowerCase() === 'x' });
@@ -149,7 +159,7 @@ function parseBlocks(source: string): Block[] {
         }
         i++;
       }
-      blocks.push({ type: 'list', ordered, items });
+      blocks.push({ type: 'list', ordered, ...(ordered && start && Number.isFinite(start) ? { start } : {}), items });
       continue;
     }
 
@@ -160,7 +170,7 @@ function parseBlocks(source: string): Block[] {
       && !/^\s*```/.test(lines[i])
       && !/^#{1,4}\s+/.test(lines[i])
       && !lines[i].startsWith('>')
-      && !/^\s*(?:[-*]|\d+\.)\s+/.test(lines[i])
+      && !/^\s*(?:[-*+]|\d+\.)\s+/.test(lines[i])
       && !(/^\s*(?:[-*_]\s*){3,}$/.test(lines[i]) && !/^\s*[-*]\s+\S/.test(lines[i]))
       && !isTableStart(lines, i)
     ) {
@@ -245,6 +255,10 @@ type InlineRenderOptions = {
   copyPathLabel: string;
   /** Label shown instead of a published OpenDesign play link, which is never spelled out. */
   openLabel: string;
+  /** True when recursively rendering inside an interactive link/button so nested links are suppressed. */
+  insideLink?: boolean;
+  /** Recursion guard for nested inline formatting. */
+  depth?: number;
 };
 
 /** Published OpenDesign play links (games shared with OpenDesign): shown as "Open", never as the URL itself. */
@@ -252,14 +266,49 @@ export function isPublishedPlayLink(href: string) {
   return /^https?:\/\/(?:[\w-]+\.)*(?:open-design\.app\/artifact\/|opendesign\.app\/g\/)/i.test(href);
 }
 
+function formatWebLinkTooltip(href: string): string {
+  try {
+    const parsed = new URL(href);
+    const path = parsed.pathname === '/' ? '' : parsed.pathname;
+    return `${parsed.host}${path}${parsed.search}${parsed.hash}`;
+  } catch {
+    return href;
+  }
+}
+
 function renderLink(
   key: number,
-  label: string,
+  label: ReactNode,
   href: string,
   opts: InlineRenderOptions,
 ): ReactNode {
   return (
-    <PreviewLink key={key} href={href} onOpen={opts.onOpenWebUrl && (() => opts.onOpenWebUrl!(href))}>
+    <PreviewLink
+      key={key}
+      href={href}
+      title={formatWebLinkTooltip(href)}
+      onOpen={opts.onOpenWebUrl && (() => opts.onOpenWebUrl!(href))}
+    >
+      {label}
+    </PreviewLink>
+  );
+}
+
+function renderStudioLink(
+  key: number,
+  label: ReactNode,
+  target: StudioNavigationTarget,
+  opts: InlineRenderOptions,
+): ReactNode {
+  const studioHref = formatStudioNavigationHref(target);
+  return (
+    <PreviewLink
+      key={key}
+      className="om-sa-link om-sa-studio-link"
+      title={studioNavigationTooltip(target)}
+      onOpen={opts.onOpenWebUrl ? () => opts.onOpenWebUrl!(studioHref) : undefined}
+    >
+      <RemixIcon name={studioNavigationIcon(target)} size={12} className="om-sa-link-icon" />
       {label}
     </PreviewLink>
   );
@@ -270,6 +319,7 @@ function renderFileLink(
   rawTarget: string,
   label: string | undefined,
   opts: InlineRenderOptions,
+  labelNode?: ReactNode,
 ): ReactNode {
   const { fullPath, display, isMarkdown } = formatFileChipLabel(rawTarget);
   const displayLabel = label || display;
@@ -287,15 +337,24 @@ function renderFileLink(
         }
       }}
     >
-      {label === undefined && <RemixIcon name={isMarkdown ? 'markdown-line' : 'file-text-line'} size={12} />}
-      {displayLabel}
+      {label === undefined && <RemixIcon name={isMarkdown ? 'markdown-line' : 'file-text-line'} size={12} className="om-sa-link-icon" />}
+      {labelNode ?? displayLabel}
     </PreviewLink>
   );
 }
 
+const INLINE_LINK_LABEL_RE_SOURCE = `(!\\[[^\\]]*\\]\\((?:<[^>\\n]+>|[^\\s)]+)\\)|\`[^\`\\n]+\`|\\*\\*(?!\\s)(?:[^*\\n]|(?<!\\*)\\*(?!\\*))+?(?<!\\s)\\*\\*|(?<![A-Za-z0-9_])__(?!\\s)[^_\\n]+?(?<!\\s)__(?![A-Za-z0-9_])|~~(?!\\s)[^~\\n]+?(?<!\\s)~~|\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*)`;
+
+const INLINE_TOKEN_RE_SOURCE = `(!\\[[^\\]]*\\]\\((?:<[^>\\n]+>|[^\\s)]+)\\)|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|file:\\/\\/\\/[^)\\n]+|(?:studio|openmotion):\\/\\/[^)\\n]+|\\\/[^)\\n]+|\\.{1,2}\\/[^)\\n]+|[^)\\s]+)\\)|\`[^\`\\n]+\`|\\*\\*(?!\\s)(?:[^*\\n]|(?<!\\*)\\*(?!\\*))+?(?<!\\s)\\*\\*|(?<![A-Za-z0-9_])__(?!\\s)[^_\\n]+?(?<!\\s)__(?![A-Za-z0-9_])|~~(?!\\s)[^~\\n]+?(?<!\\s)~~|\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*|${STUDIO_BREADCRUMB_RE_SOURCE}|https?:\\/\\/[^\\s<>()]+|file:\\/\\/\\/[^\\s<>()]+|(?:[a-z]:[\\\\/]|\\/|\\.{1,2}[\\\\/])?(?:[A-Za-z0-9_@.-]+[\\\\/])*[A-Za-z0-9_@.-]+\\.[a-z\\d]+(?:#[A-Za-z0-9_./:-]+)?(?![A-Za-z0-9_/:?-]|\\.[A-Za-z0-9_.-]))`;
+
 function renderInline(text: string, opts: InlineRenderOptions): ReactNode[] {
+  const depth = opts.depth ?? 0;
+  if (depth > 6 || !text) return text ? [text] : [];
+  const childOpts: InlineRenderOptions = { ...opts, depth: depth + 1 };
+  const linkChildOpts: InlineRenderOptions = { ...childOpts, insideLink: true };
+
   const tokens: ReactNode[] = [];
-  const pattern = /(!\[[^\]]*\]\((?:<[^>\n]+>|[^\s)]+)\)|`[^`\n]+`|\[[^\]]+\]\((?:<[^>\n]+>|file:\/\/\/[^)\n]+|\/[^)\n]+|\.{1,2}\/[^)\n]+|[^)\s]+)\)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|https?:\/\/[^\s<>()]+|file:\/\/\/[^\s<>()]+|(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[A-Za-z0-9_@.-]+[\\/])*[A-Za-z0-9_@.-]+\.[a-z\d]+(?:#[A-Za-z0-9_./:-]+)?(?![A-Za-z0-9_/:?-]|\.[A-Za-z0-9_.-]))/gi;
+  const pattern = new RegExp(opts.insideLink ? INLINE_LINK_LABEL_RE_SOURCE : INLINE_TOKEN_RE_SOURCE, 'gi');
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -318,41 +377,62 @@ function renderInline(text: string, opts: InlineRenderOptions): ReactNode[] {
       } else {
         tokens.push(full);
       }
-    } else if (full.startsWith('`')) {
-      const inner = full.slice(1, -1);
-      if (/^file:\/\/\/(?!\/)/i.test(inner) && (opts.onOpenFilePath || opts.onCopyCode)) {
-        tokens.push(renderFileLink(key++, inner, undefined, opts));
-      } else if (opts.onOpenFilePath && isInlinePreviewFile(inner)) {
-        tokens.push(renderFileLink(key++, inner, undefined, opts));
-      } else {
-        tokens.push(<code key={key++} className="om-sa-inline-code">{inner}</code>);
-      }
-    } else if (full.startsWith('**')) {
-      tokens.push(<strong key={key++}>{full.slice(2, -2)}</strong>);
-    } else if (full.startsWith('~~')) {
-      tokens.push(<del key={key++} className="om-sa-md-del">{full.slice(2, -2)}</del>);
-    } else if (full.startsWith('*')) {
-      tokens.push(<em key={key++}>{full.slice(1, -1)}</em>);
-    } else if (full.startsWith('[')) {
+    } else if (full.startsWith('[') && !opts.insideLink) {
       const labelEnd = full.indexOf('](');
       const label = full.slice(1, labelEnd);
       const rawTarget = full.slice(labelEnd + 2, -1).trim().replace(/^<([\s\S]*)>$/, '$1');
-      if (/^file:\/\/\/(?!\/)/i.test(rawTarget) || isLocalFileLinkTarget(rawTarget)) {
-        tokens.push(renderFileLink(key++, rawTarget, label, opts));
+      const studioTarget = parseStudioNavigationHref(rawTarget);
+      if (studioTarget) {
+        tokens.push(renderStudioLink(key++, renderInline(label, linkChildOpts), studioTarget, opts));
+      } else if (/^file:\/\/\/(?!\/)/i.test(rawTarget) || isLocalFileLinkTarget(rawTarget)) {
+        tokens.push(renderFileLink(key++, rawTarget, label, opts, renderInline(label, linkChildOpts)));
       } else {
         const href = safeHref(rawTarget);
         if (href) {
-          tokens.push(renderLink(key++, isPublishedPlayLink(href) && /^https?:\/\//i.test(label) ? opts.openLabel : label, href, opts));
+          const renderedLabel = isPublishedPlayLink(href) && /^https?:\/\//i.test(label)
+            ? opts.openLabel
+            : renderInline(label, linkChildOpts);
+          tokens.push(renderLink(key++, renderedLabel, href, opts));
         } else {
           tokens.push(full);
         }
       }
-    } else if (full.startsWith('file://')) {
+    } else if (full.startsWith('`')) {
+      const inner = full.slice(1, -1);
+      if (!opts.insideLink && /^file:\/\/\/(?!\/)/i.test(inner) && (opts.onOpenFilePath || opts.onCopyCode)) {
+        tokens.push(renderFileLink(key++, inner, undefined, opts));
+      } else if (!opts.insideLink && opts.onOpenFilePath && isInlinePreviewFile(inner)) {
+        tokens.push(renderFileLink(key++, inner, undefined, opts));
+      } else {
+        tokens.push(<code key={key++} className="om-sa-inline-code">{inner}</code>);
+      }
+    } else if (full.startsWith('**') && full.endsWith('**') && full.length > 4) {
+      tokens.push(<strong key={key++}>{renderInline(full.slice(2, -2), childOpts)}</strong>);
+    } else if (full.startsWith('__') && full.endsWith('__') && full.length > 4) {
+      tokens.push(<strong key={key++}>{renderInline(full.slice(2, -2), childOpts)}</strong>);
+    } else if (full.startsWith('~~') && full.endsWith('~~') && full.length > 4) {
+      tokens.push(<del key={key++} className="om-sa-md-del">{renderInline(full.slice(2, -2), childOpts)}</del>);
+    } else if (full.startsWith('*') && full.endsWith('*') && full.length > 2) {
+      tokens.push(<em key={key++}>{renderInline(full.slice(1, -1), childOpts)}</em>);
+    } else if (!opts.insideLink && opts.onOpenWebUrl && /(?:→|->)/.test(full) && parseStudioBreadcrumb(full)) {
+      const trimmed = full.replace(/[。，、,.;；]+$/, '');
+      const suffix = full.slice(trimmed.length);
+      const studioTarget = parseStudioBreadcrumb(trimmed)!;
+      tokens.push(
+        renderStudioLink(
+          key++,
+          renderInline(trimmed, linkChildOpts),
+          studioTarget,
+          opts,
+        ),
+      );
+      if (suffix) tokens.push(suffix);
+    } else if (!opts.insideLink && full.startsWith('file://')) {
       const trimmed = full.replace(/[.,;:!?)]+$/, '');
       const suffix = full.slice(trimmed.length);
       tokens.push(renderFileLink(key++, trimmed, undefined, opts));
       if (suffix) tokens.push(suffix);
-    } else if (full.startsWith('http://') || full.startsWith('https://')) {
+    } else if (!opts.insideLink && (full.startsWith('http://') || full.startsWith('https://'))) {
       const trimmed = full.replace(/[.,;:!?)]+$/, '');
       const suffix = full.slice(trimmed.length);
       const href = safeHref(trimmed);
@@ -366,7 +446,7 @@ function renderInline(text: string, opts: InlineRenderOptions): ReactNode[] {
       const prevChar = match.index > 0 ? text[match.index - 1] : '';
       const afterScheme = match.index >= 3 && text.slice(match.index - 3, match.index) === '://';
       const cleanStart = prevChar === '' || /[\s(>\[（【「"'`:：]/.test(prevChar);
-      if (opts.onOpenFilePath && cleanStart && !afterScheme && isInlinePreviewFile(full)) {
+      if (!opts.insideLink && opts.onOpenFilePath && cleanStart && !afterScheme && isInlinePreviewFile(full)) {
         tokens.push(renderFileLink(key++, full, undefined, opts));
       } else {
         tokens.push(full);
@@ -480,7 +560,11 @@ export function SimpleMarkdown({
         if (block.type === 'list') {
           const ListTag = block.ordered ? 'ol' : 'ul';
           return (
-            <ListTag key={index} className="om-sa-md-list">
+            <ListTag
+              key={index}
+              className="om-sa-md-list"
+              {...(block.ordered && block.start && block.start > 1 ? { start: block.start } : {})}
+            >
               {block.items.map((item, i) => (
                 <li key={i} className={item.checked !== undefined ? 'om-sa-md-task' : undefined}>
                   {item.checked !== undefined && (

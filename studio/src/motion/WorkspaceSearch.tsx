@@ -18,6 +18,11 @@ import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { fetchWorkspaceResources, listSuperAgentChats } from '../super-agent/superAgentClient';
+import {
+  dispatchOpenCloudSection,
+  GAME_CLOUD_SECTIONS,
+  type GameCloudSectionId,
+} from '../super-agent/cloudSections';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import * as tracking from './pageTracking';
@@ -868,6 +873,20 @@ export function WorkspaceSearch({
     });
   }, [catalog.catalog?.models, providers, t]);
 
+  const indexedCloudSections = useMemo(
+    () => GAME_CLOUD_SECTIONS.map(section => ({
+      item: section,
+      doc: prepareSearchDocument({
+        id: section.id,
+        title: t(section.label),
+        subtitle: t(section.subtitle),
+        tags: ['Cloud', 'More', section.group],
+        aliases: [...section.aliases, section.label, 'Cloud', 'More', '云端', '更多'],
+      }),
+    })),
+    [t],
+  );
+
   const { groups, scopeCounts } = useMemo(() => {
     const quickActionMatches = query
       ? rankPreparedSearchResults(indexedQuickActions, query).map(({ item }) => item)
@@ -1080,6 +1099,37 @@ export function WorkspaceSearch({
         })
       : [];
 
+    const cloudSectionMatches = query
+      ? rankPreparedSearchResults(indexedCloudSections, query).map(({ item }) => item)
+      : scope === 'tools' ? GAME_CLOUD_SECTIONS : [];
+    const cloudSectionItems: SearchPaletteItem[] = cloudSectionMatches.map(section => ({
+      key: `cloud-section:${section.id}`,
+      id: section.id,
+      kind: 'cloud-section',
+      scope: 'tools',
+      group: 'Cloud & More',
+      label: t(section.label),
+      detail: t(section.subtitle),
+      badge: t('Cloud'),
+      tags: [...section.aliases],
+      iconName: section.icon,
+      tone: 'agent',
+      icon: searchIcon(section.icon, 'agent'),
+      open: () => {
+        const targetId: GameCloudSectionId = section.id;
+        const firstGame = resourcePool.find(item => item.kind === 'game-project');
+        const inAgentRoute = typeof window !== 'undefined' && window.location.pathname.includes('/agent');
+        dispatchOpenCloudSection(targetId, firstGame?.id);
+        if (!inAgentRoute) {
+          if (firstGame && onOpenGame) {
+            onOpenGame(firstGame.id);
+          } else {
+            onStudio(gameStudioEntry);
+          }
+        }
+      },
+    }));
+
     const promoteSkills = Boolean(
       query
       && rankedSkills.length > 0
@@ -1090,6 +1140,7 @@ export function WorkspaceSearch({
       { id: 'quick-actions', title: 'Quick actions', ariaLabel: t('Quick actions'), items: quickActionMatches },
       { id: 'chats', title: 'Super Agent chats', ariaLabel: t('Super Agent chats'), items: chatMatches },
       ...(promoteSkills ? [skillsGroup] : []),
+      { id: 'cloud-sections', title: 'Cloud & More', ariaLabel: t('Cloud & More'), items: cloudSectionItems },
       { id: 'motion-templates', title: scope === 'templates' || query ? 'Motion templates' : 'Recommended templates', ariaLabel: t(scope === 'templates' || query ? 'Motion templates' : 'Recommended templates'), items: motionTemplateItems },
       { id: 'design-templates', title: 'Design templates', ariaLabel: t('Design templates'), items: designTemplateItems },
       { id: 'projects', title: 'Projects', ariaLabel: t('Projects'), items: query ? projectItems : projectItems.slice(0, scope === 'files' ? 20 : 5) },
@@ -1136,6 +1187,7 @@ export function WorkspaceSearch({
     coveredTemplates,
     destination,
     indexedChats,
+    indexedCloudSections,
     indexedCommunities,
     indexedModels,
     indexedQuickActions,
@@ -1144,8 +1196,10 @@ export function WorkspaceSearch({
     indexedStudios,
     indexedTemplates,
     indexedWorkflows,
+    gameStudioEntry,
     onAsset,
     onCommunity,
+    onOpenGame,
     onOpenMotionProject,
     onOpenScenario,
     onOpenScenarioHub,

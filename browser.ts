@@ -58,7 +58,10 @@ class WebTab {
   listeners = new Set<ServerResponse>();
   lastUsed = Date.now();
   private frame = '';
+  private frameMime: 'image/png' | 'image/jpeg' = 'image/png';
   private frameSize = { width: 0, height: 0, deviceScaleFactor: 1 };
+  private lastScreencastPublish = 0;
+  private settleTimer?: ReturnType<typeof setTimeout>;
   private consoleEntries: BrowserConsoleEntry[] = [];
   private consoleSeq = 0;
   private pendingRequests = new Map<string, string>();
@@ -101,7 +104,7 @@ class WebTab {
     })().catch(() => {}); });
     page.on('framenavigated', frame => { if (frame === page.mainFrame()) tab.changed(); });
     cdp.on('Page.frameStartedLoading', () => { tab.state.loading = true; tab.publish('state', tab.state); });
-    page.on('load', () => { tab.state.loading = false; tab.changed(); });
+    page.on('load', () => { tab.state.loading = false; tab.changed(); tab.scheduleSharpSettle(120); });
     cdp.on('Runtime.consoleAPICalled', event => {
       const kind = event.type;
       if (kind !== 'error' && kind !== 'warning' && kind !== 'log' && kind !== 'info') return;
@@ -168,9 +171,17 @@ class WebTab {
     cdp.on('Page.screencastFrame', event => {
       void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {});
       if (!tab.readyForFrames || tab.disposed) return;
-      tab.frame = event.data;
-      tab.frameSize = { ...tab.viewport };
-      tab.publish('frame', { data: event.data, width: tab.viewport.width, height: tab.viewport.height, dpr: tab.viewport.deviceScaleFactor });
+      const now = Date.now();
+      // Throttle active screencast frames (~20fps) to keep SSE and client decoding responsive,
+      // then schedule a lossless PNG settle capture once motion stops for crisp text.
+      if (now - tab.lastScreencastPublish >= 48) {
+        tab.lastScreencastPublish = now;
+        tab.frame = event.data;
+        tab.frameMime = 'image/jpeg';
+        tab.frameSize = { ...tab.viewport };
+        tab.publish('frame', { data: event.data, mime: 'image/jpeg', width: tab.viewport.width, height: tab.viewport.height, dpr: tab.viewport.deviceScaleFactor });
+      }
+      tab.scheduleSharpSettle();
     });
     tab.heartbeat = setInterval(() => { if (tab.listeners.size) { tab.lastUsed = Date.now(); tab.changed(); } }, 1200);
     tab.heartbeat.unref();
@@ -179,7 +190,37 @@ class WebTab {
   private screencastOptions() {
     const maxWidth = Math.min(3200, Math.round(this.viewport.width * this.viewport.deviceScaleFactor));
     const maxHeight = Math.min(2400, Math.round(this.viewport.height * this.viewport.deviceScaleFactor));
-    return { format: 'jpeg' as const, quality: 90, maxWidth, maxHeight, everyNthFrame: 1 };
+    return { format: 'jpeg' as const, quality: 92, maxWidth, maxHeight, everyNthFrame: 2 };
+  }
+  private scheduleSharpSettle(delayMs = 220) {
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = undefined;
+      void this.captureFreshFrame();
+    }, delayMs);
+  }
+  private async waitForVisualReady(timeoutMs = 2500) {
+    const deadline = Date.now() + timeoutMs;
+    try {
+      await Promise.race([
+        this.page.evaluate(async () => {
+          if (document.readyState !== 'complete') {
+            await new Promise<void>(resolve => {
+              const done = () => resolve();
+              window.addEventListener('load', done, { once: true });
+              setTimeout(done, 1800);
+            });
+          }
+          if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+            await Promise.race([document.fonts.ready.catch(() => {}), new Promise(r => setTimeout(r, 800))]);
+          }
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        }),
+        new Promise<void>(resolve => setTimeout(resolve, Math.max(200, deadline - Date.now()))),
+      ]);
+    } catch {
+      // Page may have navigated or closed while waiting for paint.
+    }
   }
   private publish(event: string, value: unknown) {
     for (const response of this.listeners) if (!response.destroyed && response.writableLength < 2 * 1024 * 1024) response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
@@ -199,15 +240,22 @@ class WebTab {
   }
   async navigate(address: unknown) {
     const url = webAddress(address); this.lastUsed = Date.now();
+    this.readyForFrames = false;
+    this.frame = '';
+    if (this.settleTimer) { clearTimeout(this.settleTimer); this.settleTimer = undefined; }
     this.state = { ...this.state, url, loading: true, error: undefined }; this.publish('state', this.state);
     const work = (async () => {
       await this.cdp.send('Page.setWebLifecycleState', { state: 'active' });
-      try { await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 }); }
+      try {
+        await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        await this.waitForVisualReady(2500);
+      }
       catch (error) { this.state.error = (error as Error).message.slice(0, 500); }
       finally {
         this.readyForFrames = true;
         this.state.loading = false;
         await this.refreshState();
+        await this.captureFreshFrame();
       }
     })();
     this.navigating = work;
@@ -246,11 +294,12 @@ class WebTab {
   }
   private async captureFreshFrame() {
     if (!this.listeners.size || !this.readyForFrames || this.disposed) return;
-    const snap = await this.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 }).catch(() => null);
+    const snap = await this.cdp.send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
     if (snap && !this.disposed) {
       this.frame = snap.data;
+      this.frameMime = 'image/png';
       this.frameSize = { ...this.viewport };
-      this.publish('frame', { data: snap.data, width: this.viewport.width, height: this.viewport.height, dpr: this.viewport.deviceScaleFactor });
+      this.publish('frame', { data: snap.data, mime: 'image/png', width: this.viewport.width, height: this.viewport.height, dpr: this.viewport.deviceScaleFactor });
     }
   }
   async command(action: unknown, value?: unknown) {
@@ -508,11 +557,12 @@ class WebTab {
       } catch (err) {
         if (!/already active/i.test(String(err))) throw err;
       }
-      const snap = await this.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 }).catch(() => null);
+      const snap = await this.cdp.send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
       if (snap && !this.disposed) {
         this.frame = snap.data;
+        this.frameMime = 'image/png';
         this.frameSize = { ...this.viewport };
-        this.publish('frame', { data: snap.data, width: this.viewport.width, height: this.viewport.height, dpr: this.viewport.deviceScaleFactor });
+        this.publish('frame', { data: snap.data, mime: 'image/png', width: this.viewport.width, height: this.viewport.height, dpr: this.viewport.deviceScaleFactor });
       }
     }
   }
@@ -559,12 +609,13 @@ class WebTab {
       && this.frameSize.deviceScaleFactor === this.viewport.deviceScaleFactor,
     );
     if (cachedMatchesViewport) {
-      response.write(`event: frame\ndata: ${JSON.stringify({ data: this.frame, width: this.frameSize.width, height: this.frameSize.height, dpr: this.frameSize.deviceScaleFactor })}\n\n`);
+      response.write(`event: frame\ndata: ${JSON.stringify({ data: this.frame, mime: this.frameMime, width: this.frameSize.width, height: this.frameSize.height, dpr: this.frameSize.deviceScaleFactor })}\n\n`);
     }
     response.once('close', () => {
       this.listeners.delete(response);
       this.lifecycle = this.lifecycle.then(async () => {
         if (this.listeners.size || this.disposed) return;
+        if (this.settleTimer) { clearTimeout(this.settleTimer); this.settleTimer = undefined; }
         await this.cdp.send('Page.stopScreencast').catch(() => {});
         if (!this.listeners.size) await this.cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
       }).catch(() => {});
@@ -574,7 +625,7 @@ class WebTab {
       if (this.navigating && !this.readyForFrames) {
         await Promise.race([
           this.navigating.catch(() => {}),
-          new Promise<void>(resolve => setTimeout(resolve, 4000)),
+          new Promise<void>(resolve => setTimeout(resolve, 8000)),
         ]);
         this.readyForFrames = true;
       }
@@ -586,11 +637,12 @@ class WebTab {
       } catch (err) {
         if (!/already active/i.test(String(err))) throw err;
       }
-      const first = await this.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
+      const first = await this.cdp.send('Page.captureScreenshot', { format: 'png' });
       if (this.state.error) { this.state.error = undefined; this.publish('state', this.state); }
       this.frame = first.data;
+      this.frameMime = 'image/png';
       this.frameSize = { ...this.viewport };
-      this.publish('frame', { data: first.data, width: this.viewport.width, height: this.viewport.height, dpr: this.viewport.deviceScaleFactor });
+      this.publish('frame', { data: first.data, mime: 'image/png', width: this.viewport.width, height: this.viewport.height, dpr: this.viewport.deviceScaleFactor });
     });
     try { await this.lifecycle; }
     catch (error) {
@@ -600,7 +652,7 @@ class WebTab {
     }
   }
   async close() {
-    this.disposed = true; clearTimeout(this.timer); clearInterval(this.heartbeat);
+    this.disposed = true; clearTimeout(this.timer); clearTimeout(this.settleTimer); clearInterval(this.heartbeat);
     for (const response of this.listeners) response.end(); this.listeners.clear();
     await this.page.close().catch(() => {});
   }

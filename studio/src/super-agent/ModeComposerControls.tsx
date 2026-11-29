@@ -14,6 +14,7 @@ import {
   type GameGenre,
   type GameSetting,
   type GameStyle,
+  type GameTargetPlatform,
 } from '../../../shared/game-contract';
 import type { GatewayStatus, Modality, Model } from '../../../shared/gateway';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -147,6 +148,10 @@ export type ModeComposerOptions = {
   gameOrientation: 'landscape' | 'portrait' | null;
   /** Portrait only: build a playable ad. */
   gamePlayableAd: boolean;
+  /** Enable full-stack Auth + Cloud Save Database + Server Functions (mutually exclusive with Playable Ad). */
+  gameFullstack: boolean;
+  /** Target platform for full-stack runtime & compliance checks. */
+  gameTargetPlatform: GameTargetPlatform;
   gameTemplate: GameCard | null;
 
   // Pure Coding
@@ -184,6 +189,34 @@ export function withoutImplicitPlayableAd(options: ModeComposerOptions): ModeCom
 export function effectiveGameOrientation(options: Pick<ModeComposerOptions, 'gameOrientation' | 'gamePlayableAd'> & Partial<Pick<ModeComposerOptions, 'gameTemplate'>>): 'landscape' | 'portrait' | null {
   return isPlayableAd(options) ? 'portrait' : options.gameOrientation;
 }
+
+/** True when the game brief enables full-stack Auth + Database + Server Functions (mutually exclusive with Playable Ad). */
+export function isFullstackGame(
+  options: Pick<ModeComposerOptions, 'gameOrientation' | 'gamePlayableAd' | 'gameFullstack'>
+    & Partial<Pick<ModeComposerOptions, 'gameTemplate'>>,
+): boolean {
+  return Boolean(options.gameFullstack) && !isPlayableAd(options) && canChoosePlayableAd(options);
+}
+
+const GAME_TARGET_PLATFORM_CHOICES: ReadonlyArray<{
+  id: Exclude<GameTargetPlatform, 'playable'>;
+  label: string;
+  icon: string;
+  description: string;
+}> = [
+  { id: 'web', label: 'Web', icon: 'global-line', description: 'Browser & PWA with full-stack cloud' },
+  { id: 'wechat', label: 'WeChat', icon: 'chat-1-line', description: 'WeChat Mini Game auth & open-data bridge' },
+  { id: 'tiktok', label: 'TikTok', icon: 'film-line', description: 'TikTok Minis OAuth & leaderboard' },
+  { id: 'meta', label: 'Meta', icon: 'group-line', description: 'Meta Instant Games signed player bridge' },
+];
+
+const GAME_TARGET_PLATFORM_LABELS: Record<GameTargetPlatform, string> = {
+  web: 'Web',
+  wechat: 'WeChat',
+  tiktok: 'TikTok',
+  meta: 'Meta',
+  playable: 'Playable',
+};
 
 export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
   designFormat: 'image',
@@ -250,6 +283,8 @@ export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
   gameOrientation: null,
   // New game briefs start as a money-making mini game (playable ad); users can switch it off.
   gamePlayableAd: true,
+  gameFullstack: false,
+  gameTargetPlatform: 'web',
   gameTemplate: null,
 
   codingWorkdir: '',
@@ -972,7 +1007,12 @@ export function formatModePromptPrefix(
     if (layout) {
       parts.push(`Layout: ${layout === 'portrait' ? 'Portrait (9:16)' : 'Landscape (16:9)'}`);
     }
-    parts.push(`Players: ${isPlayableAd(options) ? 'Playable ad' : 'Single player'}`);
+    const adMode = isPlayableAd(options);
+    const fullstackMode = isFullstackGame(options);
+    parts.push(`Players: ${adMode ? 'Playable ad' : 'Single player'}`);
+    if (fullstackMode) {
+      parts.push(`Backend: Full-stack (${GAME_TARGET_PLATFORM_LABELS[options.gameTargetPlatform]})`);
+    }
     if (options.gameTemplate) parts.push(`Template: ${options.gameTemplate.title}`);
   } else {
     parts.push(`Mode: ${mode.label}`);
@@ -1053,10 +1093,14 @@ export function buildModeContextTags(
       tags.push({ kind: 'param', label: layout === 'portrait' ? '9:16' : '16:9' });
     }
     const playableAd = canChoosePlayableAd(options) ? isPlayableAd(options) : options.gameTemplate?.playableAd;
+    const fullstack = !playableAd && isFullstackGame(options);
     tags.push({
       kind: 'param',
-      label: t(playableAd ? 'Ad-revenue game' : 'Single player'),
+      label: t(playableAd ? 'Ad-revenue game' : fullstack ? 'Full-stack' : 'Single player'),
     });
+    if (fullstack && options.gameTargetPlatform !== 'web') {
+      tags.push({ kind: 'param', label: t(GAME_TARGET_PLATFORM_LABELS[options.gameTargetPlatform]) });
+    }
     if (options.gameTemplate) {
       const tplTitle = options.gameTemplate.i18n?.[locale]?.title || options.gameTemplate.title;
       tags.push({ kind: 'param', label: `${t('Remix')} · ${tplTitle}` });
@@ -1268,6 +1312,7 @@ export function ModeComposerTopBar({
     | 'game-style'
     | 'game-setting'
     | 'game-orientation'
+    | 'game-platform'
     | ModelParamMenuKey
     | null
   >(null);
@@ -3647,26 +3692,125 @@ export function ModeComposerTopBar({
             </div>
           </div>
         </Popover>
-        {/* On a new task the Game Studio hero picks the money-making game option; this switch only
-            shows where the hero is not on screen, such as a conversation already under way. */}
-        {showPlayableAdSwitch && canChoosePlayableAd(options) && (
-          <Tooltip
-            label={t('Create an instantly playable portrait game with “Play again” and “Go to store” buttons added automatically.')}
-            preview={<PlayableAdPreview />}
-          >
-            <label
-              className="om-sa-composer-top-pill cursor-pointer"
-              data-active={isPlayableAd(options) || undefined}
+        {canChoosePlayableAd(options) && (
+          <>
+            <Tooltip
+              label={t('Enable built-in Auth, Cloud Saves, Leaderboard and Server Functions via GameBridge (mutually exclusive with Ad-revenue game).')}
             >
-              <span>{t('Playable ad', undefined, 'game mode')}</span>
-              <Toggle
-                label={t('Playable ad', undefined, 'game mode')}
-                checked={isPlayableAd(options)}
-                disabled={disabled}
-                onCommit={enabled => onChange({ gamePlayableAd: enabled })}
-              />
-            </label>
-          </Tooltip>
+              <label
+                className="om-sa-composer-top-pill cursor-pointer"
+                data-active={isFullstackGame(options) || undefined}
+              >
+                <RemixIcon name="cloud-line" size={13} />
+                <span>{t('Full-stack')}</span>
+                <Toggle
+                  label={t('Full-stack')}
+                  checked={isFullstackGame(options)}
+                  disabled={disabled}
+                  onCommit={enabled => onChange(
+                    enabled
+                      ? { gameFullstack: true, gamePlayableAd: false }
+                      : { gameFullstack: false },
+                  )}
+                />
+              </label>
+            </Tooltip>
+            {isFullstackGame(options) && (
+              <Popover
+                open={openMenu === 'game-platform'}
+                onOpenChange={next => setOpenMenu(next ? 'game-platform' : null)}
+                side="top"
+                align="start"
+                aria-label={t('Target platform')}
+                className="om-sa-mode-popover om-sa-game-choice-popover"
+                trigger={
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-sa-composer-top-pill"
+                    data-active={options.gameTargetPlatform !== 'web' || openMenu === 'game-platform' || undefined}
+                    data-open={openMenu === 'game-platform' || undefined}
+                    aria-haspopup="listbox"
+                    aria-expanded={openMenu === 'game-platform'}
+                    disabled={disabled}
+                  >
+                    <RemixIcon
+                      name={GAME_TARGET_PLATFORM_CHOICES.find(p => p.id === options.gameTargetPlatform)?.icon ?? 'global-line'}
+                      size={13}
+                    />
+                    <span className="om-sa-composer-top-pill-label">
+                      {t(GAME_TARGET_PLATFORM_LABELS[options.gameTargetPlatform])}
+                    </span>
+                    <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
+                  </Button>
+                }
+              >
+                <div className="om-sa-mode-menu">
+                  <div className="om-sa-mode-menu-head">
+                    <span className="om-sa-popover-label">{t('Target platform')}</span>
+                  </div>
+                  <div className="om-sa-game-choice-list" role="listbox" aria-label={t('Target platform')}>
+                    {GAME_TARGET_PLATFORM_CHOICES.map(item => {
+                      const selected = options.gameTargetPlatform === item.id;
+                      return (
+                        <Button
+                          key={item.id}
+                          variant="plain"
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          data-active={selected || undefined}
+                          className="om-sa-game-choice-row"
+                          onClick={() => {
+                            onChange({ gameTargetPlatform: item.id });
+                            setOpenMenu(null);
+                          }}
+                        >
+                          <span className="om-sa-game-choice-visual" aria-hidden="true">
+                            <RemixIcon name={item.icon} size={16} />
+                          </span>
+                          <span className="om-sa-game-choice-copy">
+                            <span className="om-sa-game-choice-title">
+                              <strong>{t(item.label)}</strong>
+                            </span>
+                            <span>{t(item.description)}</span>
+                          </span>
+                          <span className="om-sa-game-choice-check" aria-hidden="true">
+                            {selected && <RemixIcon name="check-line" size={15} />}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </Popover>
+            )}
+            {/* On a new task the Game Studio hero picks the money-making game option; this switch only
+                shows where the hero is not on screen, such as a conversation already under way. */}
+            {showPlayableAdSwitch && (
+              <Tooltip
+                label={t('Create an instantly playable portrait game with “Play again” and “Go to store” buttons added automatically.')}
+                preview={<PlayableAdPreview />}
+              >
+                <label
+                  className="om-sa-composer-top-pill cursor-pointer"
+                  data-active={isPlayableAd(options) || undefined}
+                >
+                  <span>{t('Playable ad', undefined, 'game mode')}</span>
+                  <Toggle
+                    label={t('Playable ad', undefined, 'game mode')}
+                    checked={isPlayableAd(options)}
+                    disabled={disabled}
+                    onCommit={enabled => onChange(
+                      enabled
+                        ? { gamePlayableAd: true, gameFullstack: false }
+                        : { gamePlayableAd: false },
+                    )}
+                  />
+                </label>
+              </Tooltip>
+            )}
+          </>
         )}
       </div>
     );

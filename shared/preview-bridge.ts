@@ -313,6 +313,54 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
       captureLargestCanvas(String(m.requestId || ''));
     }
   });
+
+  var storagePending = Object.create(null);
+  var storageSeq = 0;
+  function relayStorage(op, key, value) {
+    return new Promise(function(resolve) {
+      if (!window.parent || window.parent === window) {
+        resolve(op === 'get' ? null : undefined);
+        return;
+      }
+      var reqId = 'stg-' + (++storageSeq) + '-' + Date.now();
+      var timer = setTimeout(function() {
+        delete storagePending[reqId];
+        resolve(op === 'get' ? null : undefined);
+      }, 500);
+      storagePending[reqId] = function(val) {
+        clearTimeout(timer);
+        resolve(val);
+      };
+      try {
+        window.parent.postMessage({
+          type: 'om:game-storage',
+          token: TOKEN,
+          requestId: reqId,
+          op: op,
+          key: String(key || ''),
+          value: value
+        }, '*');
+      } catch (e) {
+        clearTimeout(timer);
+        delete storagePending[reqId];
+        resolve(op === 'get' ? null : undefined);
+      }
+    });
+  }
+  window.addEventListener('message', function(e) {
+    var m = e.data;
+    if (!m || typeof m !== 'object' || m.token !== TOKEN || m.type !== 'om:game-storage-result') return;
+    var cb = storagePending[m.requestId];
+    if (cb) {
+      delete storagePending[m.requestId];
+      cb(m.value !== undefined ? m.value : null);
+    }
+  });
+  window.__omBridgeStorage = {
+    get: function(key) { return relayStorage('get', key); },
+    set: function(key, value) { return relayStorage('set', key, String(value)); },
+    remove: function(key) { return relayStorage('remove', key); }
+  };
 })();
 </script>`;
 }

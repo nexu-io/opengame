@@ -530,7 +530,25 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       /^\/(?:motion|design)-api\/triggers\/[a-f0-9-]{36}\/fire$/.test(rawPath)
       && ((typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization))
         || typeof req.headers['x-openmotion-signature'] === 'string');
-    if (!['GET', 'HEAD'].includes(req.method || '') && !isBridgeDaemonRoute && !isTriggerWebhookRoute && (!req.headers.origin || new URL(req.headers.origin).host !== host)) {
+    const isProjectCloudBearerRoute =
+      /^\/(?:(?:motion|design)-)?api\/games\/[^/]+\/backend\/(?:mcp|storage(?:\/.*)?|ai\/invoke|functions\/invoke|secrets(?:\/.*)?|api-keys(?:\/.*)?|usage|os\/status|tables|status|enable|config)$/.test(rawPath)
+      && typeof req.headers.authorization === 'string'
+      && /^Bearer\s+om_cloud_/i.test(req.headers.authorization);
+    const sameHostOrigin = (() => {
+      if (!req.headers.origin) return false;
+      try {
+        return new URL(req.headers.origin).host === host;
+      } catch {
+        return false;
+      }
+    })();
+    if (
+      !['GET', 'HEAD'].includes(req.method || '')
+      && !isBridgeDaemonRoute
+      && !isTriggerWebhookRoute
+      && !isProjectCloudBearerRoute
+      && !sameHostOrigin
+    ) {
       return json(res, 403, { error: '仅允许当前预览页面发起修改' });
     }
     const projectHeader = req.headers['x-opendesign-project-id'];

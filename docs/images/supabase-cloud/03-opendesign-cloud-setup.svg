@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" fill="none">
+  <defs>
+    <style>
+      .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+  </defs>
+  <rect width="960" height="540" rx="16" fill="#F8FAFC"/>
+  <!-- Left Cloud Nav -->
+  <rect x="16" y="16" width="188" height="508" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="34" y="48" class="t" font-size="13" font-weight="700" fill="#0F172A">Cloud Console</text>
+  <text x="34" y="84" class="t" font-size="12" fill="#64748B">Overview</text>
+  <text x="34" y="112" class="t" font-size="12" fill="#64748B">Database  (Refresh ↻)</text>
+  <text x="34" y="140" class="t" font-size="12" fill="#64748B">Users</text>
+  <text x="34" y="168" class="t" font-size="12" fill="#64748B">Edge functions</text>
+  <rect x="26" y="470" width="168" height="32" rx="8" fill="#F1F5F9" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="40" y="490" class="t" font-size="12" font-weight="700" fill="#1E3A8A">Settings</text>
+
+  <!-- Main Card -->
+  <rect x="220" y="16" width="724" height="508" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="248" y="54" class="t" font-size="20" font-weight="700" fill="#0F172A">Cloud → Settings</text>
+  <rect x="860" y="34" width="56" height="28" rx="8" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="888" y="52" class="t" font-size="12" font-weight="600" text-anchor="middle" fill="#0F172A">↻ Refresh</text>
+
+  <!-- Step Guide -->
+  <rect x="248" y="76" width="668" height="194" rx="12" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <circle cx="272" cy="102" r="10" fill="#16A34A"/>
+  <text x="272" y="106" class="t" font-size="11" font-weight="700" text-anchor="middle" fill="#FFFFFF">1</text>
+  <text x="292" y="106" class="t" font-size="13" font-weight="700" fill="#0F172A">Open Supabase Console / Connect Drawer</text>
+
+  <circle cx="272" cy="138" r="10" fill="#2563EB"/>
+  <text x="272" y="142" class="t" font-size="11" font-weight="700" text-anchor="middle" fill="#FFFFFF">2</text>
+  <text x="292" y="142" class="t" font-size="13" font-weight="700" fill="#1E3A8A">Quick Paste .env.local (1-paste Auto-fill)</text>
+
+  <rect x="292" y="152" width="520" height="56" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+  <text x="304" y="173" class="mono" font-size="11" fill="#475569">NEXT_PUBLIC_SUPABASE_URL=https://xxxxx.supabase.co</text>
+  <text x="304" y="191" class="mono" font-size="11" fill="#15803D">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...</text>
+  <rect x="822" y="164" width="78" height="32" rx="8" fill="#0F172A"/>
+  <text x="861" y="184" class="t" font-size="12" font-weight="600" text-anchor="middle" fill="#FFFFFF">Auto-fill</text>
+
+  <circle cx="272" cy="238" r="10" fill="#D97706"/>
+  <text x="272" y="242" class="t" font-size="11" font-weight="700" text-anchor="middle" fill="#FFFFFF">3</text>
+  <text x="292" y="242" class="t" font-size="13" font-weight="700" fill="#78350F">Push to Supabase (with PAT) OR Copy Schema SQL → Run → Refresh &amp; Verify</text>
+
+  <!-- Filled Fields -->
+  <text x="248" y="302" class="t" font-size="12" font-weight="600" fill="#334155">Supabase Project URL</text>
+  <rect x="248" y="310" width="668" height="34" rx="8" fill="#F1F5F9"/>
+  <text x="262" y="331" class="mono" font-size="12" fill="#0F172A">https://xxxxx.supabase.co</text>
+
+  <text x="248" y="370" class="t" font-size="12" font-weight="600" fill="#334155">Supabase Publishable / Anon Key (sb_publishable_... or eyJ...)</text>
+  <rect x="248" y="378" width="668" height="34" rx="8" fill="#F1F5F9"/>
+  <text x="262" y="399" class="mono" font-size="12" fill="#0F172A">••••••••••••••••••••••••••••</text>
+
+  <text x="248" y="438" class="t" font-size="12" font-weight="600" fill="#334155">Supabase Personal Access Token (optional · sbp_... for 1-click Push &amp; SQL Editor)</text>
+  <rect x="248" y="446" width="668" height="34" rx="8" fill="#F1F5F9"/>
+  <text x="262" y="467" class="mono" font-size="12" fill="#64748B">sbp_...</text>
+
+  <!-- Bottom CTAs -->
+  <rect x="248" y="490" width="136" height="28" rx="8" fill="#0F172A"/>
+  <text x="316" y="508" class="t" font-size="12" font-weight="600" text-anchor="middle" fill="#FFFFFF">Save Connection</text>
+  <rect x="394" y="490" width="144" height="28" rx="8" fill="#16A34A"/>
+  <text x="466" y="508" class="t" font-size="12" font-weight="600" text-anchor="middle" fill="#FFFFFF">Push to Supabase</text>
+  <rect x="548" y="490" width="134" height="28" rx="8" fill="#F1F5F9"/>
+  <text x="615" y="508" class="t" font-size="12" font-weight="600" text-anchor="middle" fill="#0F172A">Guide me in Chat</text>
+</svg>

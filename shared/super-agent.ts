@@ -1500,18 +1500,79 @@ export function detectIntentFromPrompt(
   return 'chat';
 }
 
+const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifactKind>([
+  'game-project',
+  'design-project',
+  'motion-project',
+  'motion-export',
+  'brand-kit',
+]);
+
+function contextTagToSuperAgentIntent(tag: SuperAgentContextTag): SuperAgentIntent | undefined {
+  if (tag.kind !== 'mode') return undefined;
+  switch (tag.icon) {
+    case 'gamepad-line':
+      return 'game';
+    case 'palette-line':
+      return 'design';
+    case 'book-open-line':
+      return 'research';
+    case 'bar-chart-box-line':
+      return 'visualization';
+    case 'image-line':
+      return 'image';
+    case 'clapperboard-line':
+    case 'movie-line':
+      return 'video';
+    case 'music-2-line':
+      return 'audio';
+    case 'slideshow-line':
+      return 'slides';
+    case 'layout-line':
+      return 'website';
+    case 'brush-line':
+      return 'brand';
+    case 'code-s-slash-line':
+      return 'coding';
+    default:
+      return undefined;
+  }
+}
+
 export function inferSuperAgentIntent(
   chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'>,
 ): SuperAgentIntent {
   const artifacts = chat.artifacts ?? [];
+  const firstUser = (chat.messages ?? []).find(m => m.role === 'user');
+
+  // A game-project deliverable always keeps the task classified as a game even when
+  // supporting BGM/SFX audio or cover image assets are generated alongside it.
+  if (artifacts.some(a => a.kind === 'game-project')) {
+    return 'game';
+  }
+
+  // Respect the explicit mode chosen by the user on the opening turn so intermediate
+  // supporting assets (e.g. audio generated during a game build) never reclassify the task.
+  const explicitModeTag = firstUser?.contextTags?.find(tag => tag.kind === 'mode');
+  const fromModeTag = explicitModeTag ? contextTagToSuperAgentIntent(explicitModeTag) : undefined;
+  if (fromModeTag) {
+    return fromModeTag;
+  }
+
+  // Preserve an explicit non-chat intent already assigned to the conversation.
+  if (chat.intent && chat.intent !== 'chat') {
+    return chat.intent;
+  }
+
   if (artifacts.length > 0) {
+    const primaryProject = [...artifacts].reverse().find(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind));
+    if (primaryProject) {
+      const fromProject = artifactToSuperAgentIntent(primaryProject);
+      if (fromProject) return fromProject;
+    }
     const primary = [...artifacts].reverse().find(a => a.kind !== 'web') ?? artifacts[artifacts.length - 1];
     const fromArtifact = primary ? artifactToSuperAgentIntent(primary) : undefined;
     if (fromArtifact) return fromArtifact;
-  }
-
-  if (chat.intent && chat.intent !== 'chat') {
-    return chat.intent;
   }
 
   let sawCodingTool = false;
@@ -1529,7 +1590,6 @@ export function inferSuperAgentIntent(
   }
   if (sawCodingTool) return 'coding';
 
-  const firstUser = (chat.messages ?? []).find(m => m.role === 'user');
   if (firstUser) {
     return detectIntentFromPrompt(firstUser.text, firstUser.attachments);
   }

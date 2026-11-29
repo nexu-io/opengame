@@ -460,7 +460,7 @@ export function FilesChangedCard({
               className="om-sa-files-head-action-btn"
               onClick={handleToggleAllDirs}
             >
-              <RemixIcon name={anyDirExpanded ? 'folder-line' : 'folder-open-line'} size={13} />
+              <RemixIcon name={anyDirExpanded ? 'contract-up-down-line' : 'expand-up-down-line'} size={13} />
               <span>{t(anyDirExpanded ? 'Collapse all' : 'Expand all')}</span>
             </Button>
           </div>

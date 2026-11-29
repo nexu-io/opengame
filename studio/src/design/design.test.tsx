@@ -604,6 +604,29 @@ describe('DesignProjectEditor', () => {
     expect(container.querySelector('.om-design-tok-number')?.textContent).toBe('42');
   });
 
+  it('highlights SQL and JSON tokens in CodeViewer', async () => {
+    await act(async () => {
+      root.render(
+        <CodeViewer
+          filePath="supabase/migrations/001_om_game_core.sql"
+          content={'-- core schema\ncreate table if not exists player_profiles (\n  id uuid primary key\n);'}
+        />,
+      );
+    });
+    expect(container.querySelector('.om-design-code-pre')?.getAttribute('data-lang')).toBe('sql');
+    expect(container.querySelector('.om-design-tok-comment')?.textContent).toBe('-- core schema');
+    expect(container.querySelector('.om-design-tok-keyword')?.textContent).toBe('create');
+    expect(container.querySelector('.om-design-tok-type')?.textContent).toBe('uuid');
+
+    await act(async () => {
+      root.render(<CodeViewer language="json" compact content={'{\n  "accepted": true,\n  "score": 650\n}'} />);
+    });
+    expect(container.querySelector('.om-design-code-pre')?.getAttribute('data-lang')).toBe('json');
+    expect(container.querySelector('.om-design-tok-attr')?.textContent).toBe('"accepted"');
+    expect(container.querySelector('.om-design-tok-keyword')?.textContent).toBe('true');
+    expect(container.querySelector('.om-design-tok-number')?.textContent).toBe('650');
+  });
+
   it('lists design projects and opens a project from DesignProjectList', async () => {
     const opened: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

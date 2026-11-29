@@ -25,7 +25,42 @@ import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hos
 import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { zip } from './scripts/zip.mjs';
 import { escapeHtml } from './shared/scenario-content.ts';
-import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, isListedGameTemplate, isReadyBuiltInTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameCreated, type GameHandoff, type GameRemixOptions, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
+import {
+  enableGameCloud,
+  gameCloudHttp,
+  getGameCloudAllowedHosts,
+  getGameCloudCspOrigins,
+  readGameCloudManifest,
+  readGameCloudSummary,
+  scanClientSecrets,
+  updateGameCloudConfig,
+} from './packages/game-cloud/index.ts';
+import {
+  compareGameCatalogOrder,
+  formatGameBriefPrompt,
+  gameAssetInstructions,
+  gameBackendProviders,
+  gameGenreLabels,
+  gameGenres,
+  gameSettings,
+  gameStyles,
+  gameTargetPlatforms,
+  isListedGameTemplate,
+  isReadyBuiltInTemplate,
+  type GameBackendConfigPatch,
+  type GameBrief,
+  type GameCard,
+  type GameCatalog,
+  type GameCatalogIssue,
+  type GameCreated,
+  type GameHandoff,
+  type GameRemixOptions,
+  type GameStyle,
+  type GameTargetPlatform,
+  type GameTrailer,
+  type GameTrailerStatus,
+  type RoomServerMessage,
+} from './shared/game-contract.ts';
 
 const templatesRoot = fileURLToPath(new URL('./templates/games/', import.meta.url));
 const kitsRoot = fileURLToPath(new URL('./templates/game-kits/', import.meta.url));
@@ -34,7 +69,7 @@ const gameCdnHosts = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'unpkg.com'];
 const gameCdnOrigins = gameCdnHosts.map(host => `https://${host}`).join(' ');
 const adStoreHosts = ['apps.apple.com', 'itunes.apple.com', 'play.google.com'];
 const xmlNamespaces = new Set(['http://www.w3.org/1999/xhtml','http://www.w3.org/2000/svg','http://www.w3.org/1999/xlink','http://www.w3.org/1998/Math/MathML','http://www.w3.org/XML/1998/namespace','http://www.w3.org/2000/xmlns/']);
-const textExtensions = /\.(html|htm|css|js|mjs|cjs|json|map|txt|md|svg|csv|yaml|yml|glsl|vert|frag)$/i;
+const textExtensions = /\.(html|htm|css|js|mjs|cjs|ts|sql|toml|json|map|txt|md|svg|csv|yaml|yml|glsl|vert|frag)$/i;
 const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm', '.wasm': 'application/wasm', '.htm': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.cjs': 'text/javascript; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.avif': 'image/avif', '.ttf': 'font/ttf', '.otf': 'font/otf', '.m4a': 'audio/mp4', '.map': 'application/json', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json' };
 export class GameError extends Error {
   status: number;
@@ -344,11 +379,28 @@ function briefInput(raw: any): GameBrief {
   }
   if (raw.orientation != null && raw.orientation !== 'landscape' && raw.orientation !== 'portrait') throw new GameError('Invalid orientation');
   if (raw.playableAd != null && typeof raw.playableAd !== 'boolean') throw new GameError('Invalid playableAd');
+  if (raw.fullstack != null && typeof raw.fullstack !== 'boolean') throw new GameError('Invalid fullstack');
+  if (raw.targetPlatform != null && !(gameTargetPlatforms as readonly string[]).includes(raw.targetPlatform)) throw new GameError('Invalid targetPlatform');
   // A playable ad is a single-player portrait build; the flag is ignored for landscape or multiplayer briefs.
   const playableAd = raw.playableAd === true && raw.orientation === 'portrait' && !raw.multiplayer;
+  // Playable ads forbid any network/backend requests and are strictly mutually exclusive with full-stack mode.
+  const fullstack = !playableAd && raw.targetPlatform !== 'playable' && raw.fullstack === true;
+  const targetPlatform: GameTargetPlatform | undefined = playableAd
+    ? 'playable'
+    : (raw.targetPlatform ?? (fullstack ? 'web' : undefined));
   const prompt = raw.prompt.trim();
   const style: GameStyle | null = raw.style ?? inferStyleFromPrompt(prompt);
-  return { playableAd, prompt, multiplayer: raw.multiplayer, genre: raw.genre ?? null, style, setting: raw.setting ?? null, orientation: raw.orientation ?? 'landscape' };
+  return {
+    playableAd,
+    ...(fullstack ? { fullstack: true } : {}),
+    ...(targetPlatform ? { targetPlatform } : {}),
+    prompt,
+    multiplayer: raw.multiplayer,
+    genre: raw.genre ?? null,
+    style,
+    setting: raw.setting ?? null,
+    orientation: raw.orientation ?? 'landscape',
+  };
 }
 function remixOverridesInput(raw: any): GameRemixOptions {
   if (raw == null) return {};
@@ -393,10 +445,17 @@ function templateOverrideSummary(
 }
 function instruction(game: GameCard, brief: GameBrief, remix = false, templateContext?: TemplateInstructionContext) {
   const summary = [brief.style && `${brief.style} style`, brief.genre && gameGenreLabels[brief.genre].toLowerCase(), brief.setting && `${brief.setting} setting`].filter(Boolean).join(', ');
-  const prompt = formatGameBriefPrompt(brief.prompt, { orientation: brief.orientation, playableAd: brief.playableAd });
+  const prompt = formatGameBriefPrompt(brief.prompt, {
+    orientation: brief.orientation,
+    playableAd: brief.playableAd,
+    fullstack: brief.fullstack,
+    targetPlatform: brief.targetPlatform,
+  });
   const assetInstructions = brief.playableAd
     ? `Follow the playable-ad recipe in references/game-playable-ad.md. ${gameAssetInstructions}`
-    : gameAssetInstructions;
+    : brief.fullstack
+      ? `Read openmotion://workflow/game/fullstack (or references/game-fullstack.md) and route all Auth, Cloud Saves, and Leaderboard calls through sdk/game-bridge.js; use openmotion_game_update_meta({ id: "${game.id}", backend: ... }) for backend configuration. ${gameAssetInstructions}`
+      : gameAssetInstructions;
   if (remix && templateContext?.readyBuiltInTemplate) {
     const overrides = templateContext.templateOverrides ?? [];
     const overrideLine = overrides.length > 0
@@ -834,8 +893,10 @@ export async function startGameBrowserPage(page: Pick<Page, '$' | 'evaluate' | '
   }, { timeout: 5000 }, initialTick);
 }
 
-type StoredGame = GameCard & { rawPrompt?: string; kit?: 'coop-3d' | 'arcade-2d' | 'starter'; pristineTemplateCopy?: boolean };
-type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n'>;
+type StoredGame = GameCard & { rawPrompt?: string; kit?: 'coop-3d' | 'arcade-2d' | 'fullstack-arcade' | 'starter'; pristineTemplateCopy?: boolean };
+type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n' | 'fullstack' | 'targetPlatform'> & {
+  backend?: Omit<GameBackendConfigPatch, 'managementToken'>;
+};
 type Viewer = { plays: number; reaction: -1 | 0 | 1; favorite: boolean };
 
 function syncLocalizedTitles(game: StoredGame) {
@@ -1059,7 +1120,9 @@ export class GameProjects {
     const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
     const viewer = (Object.hasOwn(state, id) ? state[id] : undefined) ?? { plays: 0, reaction: 0, favorite: false };
     const trailer=await this.readTrailer(id);
-    return { ...stored, ...(trailer?{trailer}:{}), remixOf: stored.remixOf ?? null, cover: stored.cover && !/^(?:[a-z]+:|\/)/i.test(stored.cover) ? `/api/games/${id}/play/${cleanGamePath(stored.cover)}` : stored.cover ?? null, id, source, playUrl: `/api/games/${id}/play/index.html`, plays: (stored.plays ?? 0) + viewer.plays, likes: (stored.likes ?? 0) + Number(viewer.reaction === 1), dislikes: (stored.dislikes ?? 0) + Number(viewer.reaction === -1), reaction: viewer.reaction, favorite: viewer.favorite };
+    const hasBackend = source === 'mine' && (stored.fullstack === true || (await readGameCloudManifest(dir, id)) !== null);
+    const backend = hasBackend ? await readGameCloudSummary(dir, path.dirname(this.root), id) : undefined;
+    return { ...stored, ...(backend ? { backend } : {}), ...(trailer?{trailer}:{}), remixOf: stored.remixOf ?? null, cover: stored.cover && !/^(?:[a-z]+:|\/)/i.test(stored.cover) ? `/api/games/${id}/play/${cleanGamePath(stored.cover)}` : stored.cover ?? null, id, source, playUrl: `/api/games/${id}/play/index.html`, plays: (stored.plays ?? 0) + viewer.plays, likes: (stored.likes ?? 0) + Number(viewer.reaction === 1), dislikes: (stored.dislikes ?? 0) + Number(viewer.reaction === -1), reaction: viewer.reaction, favorite: viewer.favorite };
   }
   async catalog(): Promise<GameCatalog> {
     const games: GameCard[] = [], issues: GameCatalogIssue[] = [];
@@ -1083,20 +1146,25 @@ export class GameProjects {
   }
   async create(raw: GameBrief): Promise<GameCreated> { return this.mutate(async () => {
     const brief = briefInput(raw), id = randomUUID(), dir = path.join(this.root, id), now = new Date().toISOString();
-    // Append canonical portrait-layout and playable-ad paragraphs; the card keeps orientation/playableAd metadata for stage & tags.
+    // Append canonical portrait-layout, playable-ad, and full-stack paragraphs; the card keeps metadata for stage & tags.
     const rawPrompt = formatGameBriefPrompt(brief.prompt, brief);
-    const game: StoredGame = { rawPrompt, orientation: brief.orientation, ...(brief.playableAd ? { playableAd: true } : {}), id, title: brief.prompt.slice(0,80), description: brief.prompt, genre: brief.genre ?? 'casual', style: brief.style, setting: brief.setting, multiplayer: brief.multiplayer, maxPlayers: brief.multiplayer ? 4 : 1, status: 'draft', cover: null, playUrl: `/api/games/${id}/play/index.html`, plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, source: 'mine', remixOf: null, controls: '', createdAt: now, updatedAt: now };
+    const game: StoredGame = { rawPrompt, orientation: brief.orientation, ...(brief.playableAd ? { playableAd: true } : {}), ...(brief.fullstack ? { fullstack: true } : {}), ...(brief.targetPlatform ? { targetPlatform: brief.targetPlatform } : {}), id, title: brief.prompt.slice(0,80), description: brief.prompt, genre: brief.genre ?? 'casual', style: brief.style, setting: brief.setting, multiplayer: brief.multiplayer, maxPlayers: brief.multiplayer ? 4 : 1, status: 'draft', cover: null, playUrl: `/api/games/${id}/play/index.html`, plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, source: 'mine', remixOf: null, controls: '', createdAt: now, updatedAt: now };
     return this.populate(dir, async () => {
     // Multiplayer briefs with no genre ("play with friends") or a shooter/3D brief get the co-op room kit; other multiplayer
-    // genres keep the room-ready starter until a matching kit exists. arcade-2d is single-player only.
+    // genres keep the room-ready starter until a matching kit exists. arcade-2d and fullstack-arcade are single-player only.
     const coop = brief.multiplayer && (brief.genre === 'shooter' || brief.genre === null || brief.style === '3d');
-    const arcade = !brief.multiplayer && await Promise.all(['index.html', 'logic.js'].map(async file => {
-      try { return (await lstat(await safeFile(path.join(this.kits, 'arcade-2d'), file))).isFile(); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-    })).then(files => files.every(Boolean));
-    game.kit = coop ? 'coop-3d' : arcade ? 'arcade-2d' : 'starter';
+    const hasKitFiles = async (kitName: string) =>
+      Promise.all(['index.html', 'logic.js'].map(async file => {
+        try { return (await lstat(await safeFile(path.join(this.kits, kitName), file))).isFile(); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+      })).then(files => files.every(Boolean));
+    const fullstackKit = !brief.multiplayer && Boolean(brief.fullstack) && await hasKitFiles('fullstack-arcade');
+    const arcade = !brief.multiplayer && !fullstackKit && await hasKitFiles('arcade-2d');
+    game.kit = coop ? 'coop-3d' : fullstackKit ? 'fullstack-arcade' : arcade ? 'arcade-2d' : 'starter';
     if (game.kit !== 'starter') {
-      const folders = coop ? ['coop-3d', 'vendor', 'characters'] : ['arcade-2d', ...(brief.style === '3d' ? ['vendor'] : [])];
+      const folders = coop
+        ? ['coop-3d', 'vendor', 'characters']
+        : [game.kit, ...(brief.style === '3d' ? ['vendor'] : [])];
       for (const folder of folders) {
         for (const file of await inventory(path.join(this.kits, folder))) {
           const relative = folder === game.kit ? file.path : folder + '/' + file.path;
@@ -1107,13 +1175,29 @@ export class GameProjects {
       }
       if (coop) game.controls = 'WASD/arrows or touch joystick; mouse aim/fire; auto-fire without aim; defend the crystal.';
     } else for (const file of starter(brief.multiplayer)) await writeFile(path.join(dir, file.path), file.content);
+    if (brief.fullstack) {
+      await enableGameCloud(dir, id, path.dirname(this.root), {
+        provider: 'supabase-local',
+        targetPlatform: brief.targetPlatform,
+        ...(brief.multiplayer
+          ? {
+              capabilities: { multiplayer: true, realtime: true },
+              multiplayer: {
+                enabled: true,
+                transport: 'openmotion-ws',
+                maxPlayers: game.maxPlayers,
+              },
+            }
+          : {}),
+      });
+    }
     await this.save(id, game);
     return { game: await this.get(id), agentInstruction: instruction(game, { ...brief, prompt: rawPrompt }) };
     });
   }); }
   private async save(id: string, game: StoredGame) {
     idPart(id);
-    const { reaction: _reaction, favorite: _favorite, trailer:_trailer, ...stored } = game;
+    const { reaction: _reaction, favorite: _favorite, trailer:_trailer, backend: _backend, ...stored } = game;
     await saveJson(await safeFile(path.join(this.root, id), 'game.json', true), { ...stored, id });
   }
   private async builtInTemplateOrigin(id: string | null | undefined): Promise<StoredGame | null> {
@@ -1148,11 +1232,27 @@ export class GameProjects {
     // Built-in templates keep their clean title so zero-edit deliveries read like a finished game without a "remix" suffix.
     const now = new Date().toISOString();
     const game: StoredGame = { ...original, genre, style, setting, orientation, playableAd, titleCustomized: undefined, tags: undefined, kit: originalMeta.kit, cover: originalMeta.cover ?? null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: 'draft' as const, plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: id, createdAt: now, updatedAt: now };
+    if (game.fullstack && !game.playableAd) {
+      await enableGameCloud(target, newId, path.dirname(this.root), {
+        provider: 'supabase-local',
+        targetPlatform: game.targetPlatform,
+        ...(game.multiplayer
+          ? {
+              capabilities: { multiplayer: true, realtime: true },
+              multiplayer: {
+                enabled: true,
+                transport: 'openmotion-ws',
+                maxPlayers: game.maxPlayers,
+              },
+            }
+          : {}),
+      });
+    }
     await this.save(newId, game);
     const templateContext: TemplateInstructionContext | undefined = readyBuiltInTemplate
       ? { readyBuiltInTemplate: true, templateOverrides: templateOverrideSummary(originalMeta, game) }
       : undefined;
-    return { game: await this.get(newId), agentInstruction: instruction(game, { prompt: rawPrompt ?? original.description, genre, style, setting, multiplayer: original.multiplayer, orientation, playableAd }, true, templateContext) };
+    return { game: await this.get(newId), agentInstruction: instruction(game, { prompt: rawPrompt ?? original.description, genre, style, setting, multiplayer: original.multiplayer, orientation, playableAd, fullstack: game.fullstack, targetPlatform: game.targetPlatform }, true, templateContext) };
     });
   }); }
   /** The complete Agent handoff for a workspace draft: game id, brief and execution steps, available at any time (not only right after creation). */
@@ -1163,7 +1263,7 @@ export class GameProjects {
     assertSinglePlayerAuthoring(stored.multiplayer);
     const game = await this.get(id);
     const prompt = formatGameBriefPrompt(stored.rawPrompt ?? stored.description, { orientation: stored.orientation, playableAd: stored.playableAd });
-    const brief: GameBrief = { prompt, genre: stored.genre, style: stored.style, setting: stored.setting, multiplayer: stored.multiplayer, orientation: stored.orientation, playableAd: stored.playableAd };
+    const brief: GameBrief = { prompt, genre: stored.genre, style: stored.style, setting: stored.setting, multiplayer: stored.multiplayer, orientation: stored.orientation, playableAd: stored.playableAd, fullstack: stored.fullstack, targetPlatform: stored.targetPlatform };
     const templateOrigin = await this.builtInTemplateOrigin(stored.remixOf);
     const copyEligibleForFastPath = Boolean(templateOrigin)
       && ((stored.status === 'draft' && stored.pristineTemplateCopy === true)
@@ -1272,7 +1372,7 @@ server.listen(port, '127.0.0.1', () => {
       for (const item of files) {
         // WeChat publish progress belongs to this computer, not to the game source.
         if (isPublishRecord(item.path)) continue;
-        if (/^(?:game\.json$|(?:trailer|design|assets\/playtests|assets-raw)(?:\/|$))/i.test(item.path)) continue;
+        if (/^(?:game\.json$|(?:backend|trailer|design|supabase|\.backend|assets\/playtests|assets-raw)(?:\/|$))/i.test(item.path)) continue;
         total += item.bytes;
         if (total > maxExportBytes) throw new GameError('Game export exceeds 64 MiB limit', 413);
         entries.push({ name: item.path, data: await readFile(await safeFile(dir, item.path)) });
@@ -1385,7 +1485,7 @@ server.listen(port, '127.0.0.1', () => {
   }
   async updateMeta(id: string, patch: GameMetaPatch) { return this.mutate(async () => {
     const { dir } = await this.locate(id, true);
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['title','description','controls','cover','i18n'].includes(key))) throw new GameError('Invalid metadata fields');
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['title','description','controls','cover','i18n','fullstack','targetPlatform','backend'].includes(key))) throw new GameError('Invalid metadata fields');
     const text = (key: string, value: unknown) => {
       const limit = key === 'title' ? 200 : key === 'controls' ? 4000 : 20000;
       if (typeof value !== 'string' || !value.trim() || value.length > limit) throw new GameError(`Invalid metadata ${key} (1–${limit} characters)`);
@@ -1393,6 +1493,19 @@ server.listen(port, '127.0.0.1', () => {
     };
     const changes: GameMetaPatch = {};
     for (const key of ['title','description','controls'] as const) if (Object.hasOwn(patch,key)) changes[key] = text(key,patch[key]);
+    if (Object.hasOwn(patch,'fullstack')) {
+      if (typeof patch.fullstack !== 'boolean') throw new GameError('Invalid metadata fullstack');
+      changes.fullstack = patch.fullstack;
+    }
+    if (Object.hasOwn(patch,'targetPlatform')) {
+      if (typeof patch.targetPlatform !== 'string' || !(gameTargetPlatforms as readonly string[]).includes(patch.targetPlatform)) throw new GameError('Invalid metadata targetPlatform');
+      changes.targetPlatform = patch.targetPlatform;
+    }
+    if (Object.hasOwn(patch,'backend')) {
+      if (!patch.backend || typeof patch.backend !== 'object' || Array.isArray(patch.backend)) throw new GameError('Invalid metadata backend');
+      if (patch.backend.provider !== undefined && !(gameBackendProviders as readonly string[]).includes(patch.backend.provider)) throw new GameError('Invalid backend provider');
+      changes.backend = patch.backend;
+    }
     if (Object.hasOwn(patch,'cover')) {
       const cover = cleanGamePath(patch.cover);
       if (/[?#]/.test(cover) || !/\.(?:png|jpe?g|webp|avif|gif|svg|ico)$/i.test(cover)) throw new GameError('cover must be a project-relative image path');
@@ -1412,15 +1525,59 @@ server.listen(port, '127.0.0.1', () => {
     }
     const game = await jsonFile<StoredGame>(path.join(dir,'game.json'));
     game.rawPrompt ??= game.description;
+    const isPlayable = game.playableAd === true || (changes.targetPlatform ?? game.targetPlatform) === 'playable';
+    const backendCaps = changes.backend?.capabilities;
+    const enablesPlayableNetwork = changes.fullstack === true
+      || (changes.backend?.provider && changes.backend.provider !== 'none')
+      || changes.backend?.ai?.enabled === true
+      || changes.backend?.multiplayer?.enabled === true
+      || Boolean(
+        backendCaps && (
+          backendCaps.auth === true
+          || backendCaps.database === true
+          || backendCaps.functions === true
+          || backendCaps.leaderboard === true
+          || backendCaps.realtime === true
+          || backendCaps.multiplayer === true
+          || backendCaps.ai === true
+        ),
+      );
+    if (isPlayable && enablesPlayableNetwork) {
+      throw new GameError('Playable ads forbid backend, multiplayer, or AI network calls', 409);
+    }
     // Merge locale fields so updating Chinese controls does not erase other translations.
     if (changes.i18n) {
       const translations = { ...game.i18n };
       for (const [locale, translation] of Object.entries(changes.i18n)) translations[locale] = { ...translations[locale], ...translation };
       changes.i18n = translations;
     }
+    const backendPatch = changes.backend;
+    delete changes.backend;
     if (game.titleCustomized) delete changes.title;
     Object.assign(game,changes);
     if (game.titleCustomized) syncLocalizedTitles(game);
+    const workspace = path.dirname(this.root);
+    if (backendPatch) {
+      const summary = await updateGameCloudConfig(dir, id, workspace, {
+        ...backendPatch,
+        targetPlatform: game.targetPlatform,
+      });
+      game.fullstack = summary.provider !== 'none' || Boolean(summary.ai?.enabled);
+    } else if (changes.fullstack === true) {
+      const summary = await enableGameCloud(dir, id, workspace, {
+        provider: 'supabase-local',
+        targetPlatform: game.targetPlatform,
+      });
+      game.fullstack = summary.provider !== 'none' || Boolean(summary.ai?.enabled);
+    } else if (changes.fullstack === false) {
+      await updateGameCloudConfig(dir, id, workspace, {
+        provider: 'none',
+        targetPlatform: game.targetPlatform,
+      });
+      game.fullstack = false;
+    } else if (changes.targetPlatform !== undefined && game.fullstack) {
+      await updateGameCloudConfig(dir, id, workspace, { targetPlatform: game.targetPlatform });
+    }
     game.updatedAt = new Date().toISOString();
     await this.save(id, game); return this.get(id);
   }); }
@@ -1428,7 +1585,10 @@ server.listen(port, '127.0.0.1', () => {
     const game = await this.get(id), diagnostics: { path: string; message: string }[] = [], warnings: string[] = [];
     const { dir } = await this.locate(id);
     // Playable ads may name app-store destinations for a user-initiated CTA.
-    const allowedHosts = game.playableAd ? adStoreHosts : gameCdnHosts;
+    const allowedHosts = game.playableAd ? [...adStoreHosts] : [...gameCdnHosts];
+    if (!game.playableAd) {
+      allowedHosts.push(...await getGameCloudAllowedHosts(dir, id));
+    }
     for(const file of ['design/plan.md','design/assets.csv','design/verification.md'])try{await this.read(id,file);}catch(error){warnings.push(`Missing or unreadable ${file}: ${(error as Error).message}`);}
     if(!game.cover) warnings.push('No cover image is set; use openmotion_game_capture_cover.');
     let entryScripts: string[] = [];
@@ -1450,6 +1610,21 @@ server.listen(port, '127.0.0.1', () => {
     }
     const moduleGraph = await inspectLocalModuleGraph(dir, entryScripts, inlineScripts, allowedHosts);
     diagnostics.push(...moduleGraph.diagnostics);
+    const listedFiles = await inventory(dir).catch(() => []);
+    for (const item of listedFiles) {
+      if (
+        item.path.startsWith('backend/')
+        || item.path.startsWith('supabase/')
+        || item.path.startsWith('design/')
+        || item.path.startsWith('vendor/')
+      ) continue;
+      if (!/\.(?:html?|css|m?js|cjs|ts|json)$/i.test(item.path)) continue;
+      const content = await readFile(await safeFile(dir, item.path), 'utf8').catch(() => '');
+      if (!content) continue;
+      for (const issue of scanClientSecrets([{ path: item.path, content }])) {
+        diagnostics.push({ path: item.path, message: issue });
+      }
+    }
     if(game.multiplayer){
       let client='';try{client=(await this.read(id,'client.js')).content;}catch{}
       if(!client)try{client=(await this.read(id,'index.html')).content;}catch{}
@@ -1457,7 +1632,7 @@ server.listen(port, '127.0.0.1', () => {
     }
     const { kit } = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
     // Older projects have no kit marker; preserve their multiplayer comparison.
-    const baseline = kit === 'coop-3d' || kit === 'arcade-2d' ? kit : !kit && game.multiplayer ? 'coop-3d' : null;
+    const baseline = kit === 'coop-3d' || kit === 'arcade-2d' || kit === 'fullstack-arcade' ? kit : !kit && game.multiplayer ? 'coop-3d' : null;
     const hasCustomEntry = !game.multiplayer && entryScripts.length > 0 && !moduleGraph.importsLogic;
     // Adaptive logic.js check:
     // - Multiplayer games and games whose entry/module graph imports logic.js require valid deterministic logic.js.
@@ -1785,7 +1960,11 @@ server.listen(port, '127.0.0.1', () => {
         })();`);
         // Live games may keep polling while playable. Wait for document resources,
         // then use the canvas, room and startup checks instead of network silence.
-        await page.goto(origin+game.playUrl+(game.multiplayer?'?room='+encodeURIComponent(room):''),{waitUntil:'load',timeout:20000});
+        const playParams = new URLSearchParams();
+        if (game.multiplayer) playParams.set('room', room);
+        if (game.fullstack || (game.backend && game.backend.provider !== 'none')) playParams.set('omMockCloud', '1');
+        const playQuery = playParams.toString();
+        await page.goto(origin + game.playUrl + (playQuery ? '?' + playQuery : ''), { waitUntil: 'load', timeout: 20000 });
         await page.waitForSelector('canvas, #game',{visible:true,timeout:5000});
         if(game.multiplayer)await page.waitForFunction('window.__openmotionGameProbe.roomJoined',{timeout:5000}).catch(()=>{});
         const autoJoin=await page.evaluate(()=>{const p=(window as any).__openmotionGameProbe;return {joined:p.roomJoined,elapsedMs:p.joinedAtMs as number|null};});
@@ -1905,7 +2084,22 @@ server.listen(port, '127.0.0.1', () => {
   }
 
   async staticFile(id: string, relative: string) {
-    if (relative.toLowerCase() === 'game.json' || relative.toLowerCase()==='trailer/job.json' || isPublishRecord(relative)) throw new GameError('Private game metadata', 404);
+    const normalizedRel = path.posix.normalize(relative.replace(/\\/g, '/')).replace(/^(?:\.\/|\/)+/, '').toLowerCase();
+    if (
+      normalizedRel === 'game.json'
+      || normalizedRel === 'trailer/job.json'
+      || isPublishRecord(relative)
+      || normalizedRel === 'backend'
+      || normalizedRel.startsWith('backend/')
+      || normalizedRel === '.backend'
+      || normalizedRel.startsWith('.backend/')
+      || normalizedRel === 'supabase'
+      || normalizedRel.startsWith('supabase/')
+      || normalizedRel === '.env'
+      || normalizedRel.startsWith('.env.')
+    ) {
+      throw new GameError('Private game metadata', 404);
+    }
     const card = await this.locateCard(id);
     const cachedTemplateDir = card.source === 'template' ? this.hosted.cachedDirectory(card.dir) : undefined;
     const root = relative.startsWith('trailer/') ? await this.trailerStorage(id)
@@ -2106,6 +2300,58 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
     if (action === 'trailer' && !rest.length && req.method==='GET')return json(200,await service.trailer(id));
     if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
     if (action === 'files' && !rest.length && req.method==='GET')return json(200,{ files: (await service.detail(id)).files });
+    if (action === 'file' && !rest.length && req.method === 'GET') {
+      const relPath = url.searchParams.get('path');
+      if (!relPath) throw new GameError('path query parameter is required');
+      return json(200, await service.read(id, relPath));
+    }
+    if (action === 'search' && !rest.length && req.method === 'GET') {
+      const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+      if (!q) return json(200, { results: [] });
+      const detail = await service.detail(id);
+      const results: Array<{ path: string; matches: number; snippet?: string }> = [];
+      for (const file of detail.files) {
+        if (results.length >= 60) break;
+        if (!file.bytes || file.bytes > 256 * 1024) continue;
+        if (file.path.toLowerCase().startsWith('backend/storage/')) continue;
+        const readRes = await service.read(id, file.path).catch(() => null);
+        if (!readRes || typeof readRes.content !== 'string') continue;
+        const lines = readRes.content.split('\n');
+        let matches = 0;
+        let snippet: string | undefined;
+        for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+          if (lines[lineIdx]!.toLowerCase().includes(q)) {
+            matches += 1;
+            if (!snippet) {
+              snippet = `L${lineIdx + 1}: ${lines[lineIdx]!.trim().slice(0, 90)}`;
+            }
+          }
+        }
+        if (matches > 0) {
+          results.push({ path: file.path, matches, ...(snippet ? { snippet } : {}) });
+        }
+      }
+      return json(200, { results });
+    }
+    if (action === 'backend') {
+      const { dir } = await service.locate(id, true);
+      const stored = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
+      const handled = await gameCloudHttp(req, res, url, id, dir, workspace, input, {
+        targetPlatform: stored.targetPlatform,
+        playableAd: stored.playableAd,
+        multiplayer: stored.multiplayer,
+        onConfigSynced: async summary => {
+          await service.mutate(async () => {
+            const latest = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
+            latest.fullstack = summary.provider !== 'none' || Boolean(summary.ai?.enabled);
+            latest.updatedAt = new Date().toISOString();
+            const { reaction: _r, favorite: _f, trailer: _t, backend: _b, ...persist } = latest;
+            await saveJson(await safeFile(dir, 'game.json', true), { ...persist, id });
+          });
+        },
+      });
+      if (handled) return true;
+    }
     if (action === 'export' && !rest.length && req.method === 'GET') {
       const archive = await service.exportZip(id);
       res.writeHead(200, {
@@ -2196,7 +2442,18 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       const executable = /^(?:text\/html|image\/svg\+xml)/.test(file.mime);
       const sandbox = options.isolatedPreview ? ' allow-same-origin' : '';
       const isolation = options.isolatedPreview ? "; object-src 'none'; base-uri 'none'" : '';
-      const csp = `sandbox allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${sandbox}; default-src 'self' data: blob: ${playOrigins} ${assetOrigins}; connect-src 'self' blob: data: ${playOrigins} ${assetOrigins} ${sockets} ${gameCdnOrigins}; script-src 'self' 'unsafe-inline' 'unsafe-eval' ${playOrigins} ${gameCdnOrigins}; style-src 'self' 'unsafe-inline' ${playOrigins}; form-action 'none'; worker-src 'none'${isolation}`;
+      let csp = '';
+      if (executable) {
+        const card = await service.get(id);
+        const { dir } = await service.locate(id);
+        const isPlayableIsolation = card.playableAd === true || card.targetPlatform === 'playable';
+        const backendConnectOrigins = !isPlayableIsolation
+          ? (await getGameCloudCspOrigins(dir, origin, encodedId, id)).join(' ')
+          : '';
+        csp = isPlayableIsolation
+          ? `sandbox allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${sandbox}; default-src 'self' data: blob: ${playOrigins} ${assetOrigins}; connect-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' ${playOrigins}; style-src 'self' 'unsafe-inline' ${playOrigins}; form-action 'none'; worker-src 'none'${isolation}`
+          : `sandbox allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${sandbox}; default-src 'self' data: blob: ${playOrigins} ${assetOrigins}; connect-src 'self' blob: data: ${playOrigins} ${assetOrigins} ${sockets} ${gameCdnOrigins}${backendConnectOrigins ? ' ' + backendConnectOrigins : ''}; script-src 'self' 'unsafe-inline' 'unsafe-eval' ${playOrigins} ${gameCdnOrigins}; style-src 'self' 'unsafe-inline' ${playOrigins}; form-action 'none'; worker-src 'none'${isolation}`;
+      }
       const originHeaders = options.isolatedPreview ? { 'Origin-Agent-Cluster': '?1', 'Referrer-Policy': 'no-referrer' } : { 'Access-Control-Allow-Origin': '*' };
       res.writeHead(200, { ...originHeaders, 'Content-Type':file.mime, 'Content-Length':payload.length, 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', ...(executable ? { 'Content-Security-Policy': csp } : {}) }); res.end(payload); return true;
     }

@@ -609,7 +609,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Telegram 小程序需要可访问的网页地址，登录 OpenDesign 即可自动生成。",
     "Share a live play link while you wait?": "等审核期间，先发给朋友试玩？",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "登录 OpenDesign，10 秒生成公开试玩链接，无需等平台过审，点开即玩。",
-    "Sign in & get play link": "登录并生成试玩链接"
+    "Sign in & get play link": "登录并生成试玩链接",
+    "Publish to OpenDesign": "发布到 OpenDesign",
+    "Published": "已发布",
+    "Not published": "未发布",
+    "Manage": "管理",
+    "Continue": "继续",
+    "Update & republish": "更新并重新发布",
+    "OpenDesign play link": "OpenDesign 试玩链接",
+    "Published on {platform}": "已发布至 {platform}"
   },
   "ja": {
     "WeChat Mini Game": "WeChat ミニゲーム",
@@ -1221,7 +1229,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Telegram ミニアプリには公開ウェブURLが必要です。OpenDesign にログインすると自動で発行されます。",
     "Share a live play link while you wait?": "審査を待つ間に、友達へプレイリンクを共有しませんか？",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "OpenDesign にログインすると、審査待ちなしですぐ遊べるウェブリンクを発行できます。",
-    "Sign in & get play link": "ログインしてリンクを発行"
+    "Sign in & get play link": "ログインしてリンクを発行",
+    "Publish to OpenDesign": "OpenDesign に公開",
+    "Published": "公開済み",
+    "Not published": "未公開",
+    "Manage": "管理",
+    "Continue": "続行",
+    "Update & republish": "更新して再公開",
+    "OpenDesign play link": "OpenDesign プレイリンク",
+    "Published on {platform}": "{platform} に公開済み"
   },
   "ko": {
     "WeChat Mini Game": "WeChat 미니게임",
@@ -1833,7 +1849,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Telegram 미니 앱에는 공개 웹 URL이 필요합니다. OpenDesign에 로그인하면 자동으로 게시됩니다.",
     "Share a live play link while you wait?": "심사를 기다리는 동안 친구에게 플레이 링크를 공유해 볼까요?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "OpenDesign에 로그인하면 심사 대기 없이 바로 플레이할 수 있는 웹 링크를 받을 수 있어요.",
-    "Sign in & get play link": "로그인하고 플레이 링크 받기"
+    "Sign in & get play link": "로그인하고 플레이 링크 받기",
+    "Publish to OpenDesign": "OpenDesign에 게시",
+    "Published": "게시됨",
+    "Not published": "미게시",
+    "Manage": "관리",
+    "Continue": "계속",
+    "Update & republish": "업데이트 및 다시 게시",
+    "OpenDesign play link": "OpenDesign 플레이 링크",
+    "Published on {platform}": "{platform}에 게시됨"
   },
   "de": {
     "WeChat Mini Game": "WeChat-Minispiel",
@@ -2445,7 +2469,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Telegram-Mini-Apps benötigen eine öffentliche Web-URL. Melde dich bei OpenDesign an, um sie automatisch zu veröffentlichen.",
     "Share a live play link while you wait?": "Während der Prüfung schon einen Spiel-Link teilen?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "Melde dich bei OpenDesign an und erhalte sofort einen spielbaren Web-Link – ohne auf die Plattformprüfung zu warten.",
-    "Sign in & get play link": "Anmelden & Spiel-Link erstellen"
+    "Sign in & get play link": "Anmelden & Spiel-Link erstellen",
+    "Publish to OpenDesign": "Auf OpenDesign veröffentlichen",
+    "Published": "Veröffentlicht",
+    "Not published": "Nicht veröffentlicht",
+    "Manage": "Verwalten",
+    "Continue": "Fortfahren",
+    "Update & republish": "Aktualisieren & neu veröffentlichen",
+    "OpenDesign play link": "OpenDesign-Spiellink",
+    "Published on {platform}": "Auf {platform} veröffentlicht"
   },
   "fr": {
     "WeChat Mini Game": "Mini-jeu WeChat",
@@ -3057,7 +3089,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Les mini-apps Telegram nécessitent une URL publique. Connectez-vous à OpenDesign pour la publier automatiquement.",
     "Share a live play link while you wait?": "Partager un lien jouable en attendant la validation ?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "Connectez-vous à OpenDesign pour obtenir un lien web jouable instantané, sans attendre la vérification.",
-    "Sign in & get play link": "Se connecter et créer le lien"
+    "Sign in & get play link": "Se connecter et créer le lien",
+    "Publish to OpenDesign": "Publier sur OpenDesign",
+    "Published": "Publié",
+    "Not published": "Non publié",
+    "Manage": "Gérer",
+    "Continue": "Continuer",
+    "Update & republish": "Mettre à jour et republier",
+    "OpenDesign play link": "Lien de jeu OpenDesign",
+    "Published on {platform}": "Publié sur {platform}"
   },
   "ru": {
     "WeChat Mini Game": "Мини-игра WeChat",
@@ -3669,7 +3709,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Для мини-приложения Telegram нужен публичный веб-адрес. Войдите в OpenDesign, чтобы создать его автоматически.",
     "Share a live play link while you wait?": "Поделиться ссылкой на игру, пока идёт проверка?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "Войдите в OpenDesign и сразу получите рабочую веб-ссылку — без ожидания проверки платформы.",
-    "Sign in & get play link": "Войти и получить ссылку"
+    "Sign in & get play link": "Войти и получить ссылку",
+    "Publish to OpenDesign": "Опубликовать в OpenDesign",
+    "Published": "Опубликовано",
+    "Not published": "Не опубликовано",
+    "Manage": "Управлять",
+    "Continue": "Продолжить",
+    "Update & republish": "Обновить и переопубликовать",
+    "OpenDesign play link": "Ссылка на игру OpenDesign",
+    "Published on {platform}": "Опубликовано на {platform}"
   },
   "es": {
     "WeChat Mini Game": "Minijuego de WeChat",
@@ -4281,7 +4329,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Las miniapps de Telegram necesitan una URL web pública. Inicia sesión en OpenDesign para publicarla automáticamente.",
     "Share a live play link while you wait?": "¿Quieres compartir un enlace jugable mientras esperas?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "Inicia sesión en OpenDesign para obtener un enlace web jugable al instante, sin esperar la revisión.",
-    "Sign in & get play link": "Iniciar sesión y crear enlace"
+    "Sign in & get play link": "Iniciar sesión y crear enlace",
+    "Publish to OpenDesign": "Publicar en OpenDesign",
+    "Published": "Publicado",
+    "Not published": "No publicado",
+    "Manage": "Gestionar",
+    "Continue": "Continuar",
+    "Update & republish": "Actualizar y volver a publicar",
+    "OpenDesign play link": "Enlace de juego de OpenDesign",
+    "Published on {platform}": "Publicado en {platform}"
   },
   "pt-BR": {
     "WeChat Mini Game": "Minijogo do WeChat",
@@ -4893,7 +4949,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Mini apps do Telegram precisam de uma URL pública. Entre no OpenDesign para publicar automaticamente.",
     "Share a live play link while you wait?": "Quer compartilhar um link jogável enquanto aguarda?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "Entre no OpenDesign para gerar um link web jogável na hora, sem esperar a revisão da plataforma.",
-    "Sign in & get play link": "Entrar e gerar link jogável"
+    "Sign in & get play link": "Entrar e gerar link jogável",
+    "Publish to OpenDesign": "Publicar no OpenDesign",
+    "Published": "Publicado",
+    "Not published": "Não publicado",
+    "Manage": "Gerenciar",
+    "Continue": "Continuar",
+    "Update & republish": "Atualizar e republicar",
+    "OpenDesign play link": "Link de jogo OpenDesign",
+    "Published on {platform}": "Publicado em {platform}"
   },
   "it": {
     "WeChat Mini Game": "Minigioco WeChat",
@@ -5505,7 +5569,15 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Le mini app di Telegram richiedono un URL web pubblico. Accedi a OpenDesign per pubblicarlo automaticamente.",
     "Share a live play link while you wait?": "Vuoi condividere un link giocabile mentre aspetti?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "Accedi a OpenDesign per ottenere subito un link web giocabile, senza attendere la revisione.",
-    "Sign in & get play link": "Accedi e ottieni il link"
+    "Sign in & get play link": "Accedi e ottieni il link",
+    "Publish to OpenDesign": "Pubblica su OpenDesign",
+    "Published": "Pubblicato",
+    "Not published": "Non pubblicato",
+    "Manage": "Gestisci",
+    "Continue": "Continua",
+    "Update & republish": "Aggiorna e ripubblica",
+    "OpenDesign play link": "Link di gioco OpenDesign",
+    "Published on {platform}": "Pubblicato su {platform}"
   },
   "tr": {
     "WeChat Mini Game": "WeChat Mini Oyunu",
@@ -6117,6 +6189,14 @@
     "Telegram Mini Apps need a public web URL. Sign in to OpenDesign to publish one automatically.": "Telegram Mini Uygulamaları herkese açık bir web adresi gerektirir. Otomatik yayınlamak için OpenDesign’a giriş yapın.",
     "Share a live play link while you wait?": "İncelemeyi beklerken oynanabilir bağlantı paylaşmak ister misin?",
     "Sign in to OpenDesign to get an instant web play link—no waiting for platform review.": "Platform onayını beklemeden anında oynanabilir web bağlantısı almak için OpenDesign’a giriş yap.",
-    "Sign in & get play link": "Giriş yap ve bağlantı al"
+    "Sign in & get play link": "Giriş yap ve bağlantı al",
+    "Publish to OpenDesign": "OpenDesign’da yayınla",
+    "Published": "Yayınlandı",
+    "Not published": "Yayınlanmadı",
+    "Manage": "Yönet",
+    "Continue": "Devam et",
+    "Update & republish": "Güncelle ve yeniden yayınla",
+    "OpenDesign play link": "OpenDesign oyun bağlantısı",
+    "Published on {platform}": "{platform} üzerinde yayınlandı"
   }
 }

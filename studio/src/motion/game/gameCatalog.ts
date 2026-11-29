@@ -1,4 +1,34 @@
-import { compareGameCatalogOrder, gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
+import {
+  compareGameCatalogOrder,
+  gameGenreLabels,
+  gameGenres,
+  gameSettings,
+  gameStyles,
+  isListedGameTemplate,
+  type GameBackendCheckReport,
+  type GameBackendConfigPatch,
+  type GameBackendProviderMeta,
+  type GameBackendSummary,
+  type GameBrief,
+  type GameCard,
+  type GameCatalog,
+  type GameCloudAiActivityItem,
+  type GameCloudApiKeyMeta,
+  type GameCloudApiKeyScope,
+  type GameCloudOsStatus,
+  type GameCloudSecretMeta,
+  type GameCloudStorageBucket,
+  type GameCloudStorageObject,
+  type GameCloudUsageRange,
+  type GameCloudUsageSummary,
+  type GameCreated,
+  type GameGenre,
+  type GameRemixOptions,
+  type GameSetting,
+  type GameStyle,
+  type GameTrailer,
+  type GameHandoff,
+} from '../../../../shared/game-contract';
 import { motionApi } from '../useWorkspace';
 import { injectGameAudioBridgeText } from './gameAudioPref';
 import { isLocalGamePreviewUrl } from '../../../../shared/local-game-preview';
@@ -300,6 +330,188 @@ export const gameApi = {
   trailer: (id: string) => motionApi<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`),
   /** The full instruction for the user's Agent (game id, brief and steps), for any workspace draft. */
   handoff: (id: string) => motionApi<GameHandoff>(`/games/${encodeURIComponent(id)}/handoff`),
+  searchFiles: (id: string, query: string) =>
+    motionApi<{ results: Array<{ path: string; matches: number; snippet?: string }> }>(
+      `/games/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`,
+    ),
+};
+
+export type GameBackendStatusResponse = GameBackendSummary & {
+  providers?: GameBackendProviderMeta[];
+};
+
+export type GameBackendTablesResponse = {
+  player_profiles: Array<{
+    id: string;
+    email: string | null;
+    nickname: string;
+    isAnonymous: boolean;
+    platform: string;
+    bestScore: number;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  game_saves: Array<{
+    userId: string;
+    slot: string;
+    revision: number;
+    level: number;
+    coins: number;
+    payload: Record<string, unknown>;
+    updatedAt: string;
+  }>;
+  leaderboard_scores: Array<{
+    rank: number;
+    id: number;
+    userId: string;
+    nickname: string;
+    score: number;
+    platform: string;
+    createdAt: string;
+  }>;
+  game_runs: Array<{
+    id: string;
+    userId: string;
+    startedAt: string;
+    consumedAt: string | null;
+    verifiedScore: number | null;
+  }>;
+  game_rooms?: Array<{
+    id: string;
+    code: string;
+    hostUserId: string;
+    status: string;
+    maxPlayers: number;
+    updatedAt: string;
+  }>;
+  migrationSql?: string;
+  multiplayerMigrationSql?: string;
+  liveConnected?: boolean;
+  runtimeNotice?: string;
+};
+
+export type GameBackendInvokeResponse = {
+  ok: boolean;
+  status: number;
+  slug: string;
+  durationMs: number;
+  result: unknown;
+};
+
+export type GameBackendPushResponse = {
+  ok: boolean;
+  projectRef: string;
+  migrationApplied: boolean;
+  deployedFunctions: string[];
+};
+
+export type GameBackendSqlResult = {
+  ok: true;
+  source: 'supabase-remote' | 'supabase-local';
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  rowCount: number;
+  durationMs: number;
+  notice?: string;
+};
+
+export type GameBackendRlsPolicy = {
+  name: string;
+  table: string;
+  command: string;
+  permissive: string;
+  roles: string[];
+  usingExpr: string | null;
+  checkExpr: string | null;
+  source: 'live' | 'migration';
+};
+
+export type GameBackendPoliciesResponse = {
+  source: 'live' | 'migration';
+  policies: GameBackendRlsPolicy[];
+  notice?: string;
+};
+
+const patchJson = (body: unknown): RequestInit => ({
+  method: 'PATCH',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+export const gameBackendApi = {
+  status: (id: string) => motionApi<GameBackendStatusResponse>(`/games/${encodeURIComponent(id)}/backend/status`),
+  enable: (id: string, body: GameBackendConfigPatch = {}) =>
+    motionApi<GameBackendSummary>(`/games/${encodeURIComponent(id)}/backend/enable`, json(body)),
+  updateConfig: (id: string, patch: GameBackendConfigPatch) =>
+    motionApi<GameBackendSummary>(`/games/${encodeURIComponent(id)}/backend/config`, patchJson(patch)),
+  startRuntime: (id: string) =>
+    motionApi<GameBackendSummary>(`/games/${encodeURIComponent(id)}/backend/runtime/start`, json({})),
+  stopRuntime: (id: string) =>
+    motionApi<GameBackendSummary>(`/games/${encodeURIComponent(id)}/backend/runtime/stop`, json({})),
+  resetRuntime: (id: string) =>
+    motionApi<GameBackendSummary>(`/games/${encodeURIComponent(id)}/backend/runtime/reset`, json({})),
+  check: (id: string) => motionApi<GameBackendCheckReport>(`/games/${encodeURIComponent(id)}/backend/check`),
+  tables: (id: string) => motionApi<GameBackendTablesResponse>(`/games/${encodeURIComponent(id)}/backend/tables`),
+  executeSql: (id: string, sql: string) =>
+    motionApi<GameBackendSqlResult>(`/games/${encodeURIComponent(id)}/backend/sql`, json({ sql })),
+  policies: (id: string) =>
+    motionApi<GameBackendPoliciesResponse>(`/games/${encodeURIComponent(id)}/backend/policies`),
+  invokeFunction: (id: string, slug: string, payload?: Record<string, unknown>) =>
+    motionApi<GameBackendInvokeResponse>(`/games/${encodeURIComponent(id)}/backend/functions/invoke`, json({ slug, ...(payload ? { payload } : {}) })),
+  pushRemote: (id: string) =>
+    motionApi<GameBackendPushResponse>(`/games/${encodeURIComponent(id)}/backend/push`, json({})),
+  pushSupabase: (id: string) =>
+    motionApi<GameBackendPushResponse>(`/games/${encodeURIComponent(id)}/backend/supabase/push`, json({})),
+  storageBuckets: (id: string) =>
+    motionApi<{ buckets: GameCloudStorageBucket[] }>(`/games/${encodeURIComponent(id)}/backend/storage/buckets`),
+  createBucket: (id: string, body: { name: string; public?: boolean; maxFileSizeMb?: number }) =>
+    motionApi<GameCloudStorageBucket>(`/games/${encodeURIComponent(id)}/backend/storage/buckets`, json(body)),
+  deleteBucket: (id: string, name: string) =>
+    motionApi<{ deleted: string }>(`/games/${encodeURIComponent(id)}/backend/storage/buckets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  storageObjects: (id: string, bucket: string, prefix = '') =>
+    motionApi<{ bucket: string; prefix: string; objects: GameCloudStorageObject[]; totalBytes: number; fileCount: number }>(
+      `/games/${encodeURIComponent(id)}/backend/storage/objects?bucket=${encodeURIComponent(bucket)}${prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''}`,
+    ),
+  uploadObject: (id: string, body: { bucket: string; path: string; contentBase64?: string; contentText?: string; mimeType?: string }) =>
+    motionApi<GameCloudStorageObject>(`/games/${encodeURIComponent(id)}/backend/storage/objects`, json(body)),
+  createStorageFolder: (id: string, bucket: string, folderPath: string) =>
+    motionApi<GameCloudStorageObject>(`/games/${encodeURIComponent(id)}/backend/storage/objects`, json({ bucket, kind: 'folder', path: folderPath })),
+  deleteStorageObject: (id: string, bucket: string, objectPath: string) =>
+    motionApi<{ deleted: string }>(
+      `/games/${encodeURIComponent(id)}/backend/storage/objects?bucket=${encodeURIComponent(bucket)}&path=${encodeURIComponent(objectPath)}`,
+      { method: 'DELETE' },
+    ),
+  secrets: (id: string) =>
+    motionApi<{ secrets: GameCloudSecretMeta[] }>(`/games/${encodeURIComponent(id)}/backend/secrets`),
+  setSecret: (id: string, name: string, value: string) =>
+    motionApi<GameCloudSecretMeta>(`/games/${encodeURIComponent(id)}/backend/secrets`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, value }),
+    }),
+  deleteSecret: (id: string, name: string) =>
+    motionApi<{ deleted: string }>(`/games/${encodeURIComponent(id)}/backend/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  apiKeys: (id: string) =>
+    motionApi<{ keys: GameCloudApiKeyMeta[] }>(`/games/${encodeURIComponent(id)}/backend/api-keys`),
+  createApiKey: (id: string, label: string, scopes?: GameCloudApiKeyScope[]) =>
+    motionApi<{ key: GameCloudApiKeyMeta; rawKey: string }>(`/games/${encodeURIComponent(id)}/backend/api-keys`, json({ label, ...(scopes ? { scopes } : {}) })),
+  revokeApiKey: (id: string, keyId: string) =>
+    motionApi<GameCloudApiKeyMeta>(`/games/${encodeURIComponent(id)}/backend/api-keys/${encodeURIComponent(keyId)}`, { method: 'DELETE' }),
+  usage: (id: string, range: GameCloudUsageRange = '24h') =>
+    motionApi<GameCloudUsageSummary>(`/games/${encodeURIComponent(id)}/backend/usage?range=${encodeURIComponent(range)}`),
+  invokeAi: (id: string, body: { prompt: string; runName?: string; model?: string; systemPrompt?: string }) =>
+    motionApi<{ ok: boolean; provider: string; model: string; output: string; credits: number; latencyMs: number; activity: GameCloudAiActivityItem }>(
+      `/games/${encodeURIComponent(id)}/backend/ai/invoke`,
+      json(body),
+    ),
+  osStatus: (id: string) =>
+    motionApi<GameCloudOsStatus>(`/games/${encodeURIComponent(id)}/backend/os/status`),
+  mcpInfo: (id: string) =>
+    motionApi<{ protocol: string; protocolVersion: string; gameId: string; tools: string[]; endpoint: string }>(
+      `/games/${encodeURIComponent(id)}/backend/mcp`,
+    ),
+  mcpCall: (id: string, rpcPayload: Record<string, unknown>) =>
+    motionApi<Record<string, unknown>>(`/games/${encodeURIComponent(id)}/backend/mcp`, json(rpcPayload)),
 };
 
 export function formatPlays(value: number, locale: string) {

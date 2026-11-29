@@ -10,6 +10,13 @@
 export const gameGenres = ['shooter', 'platformer', 'story', 'casual', 'racing', 'horror'] as const;
 export const gameStyles = ['pixel', 'minimal', 'ascii', 'voxel', 'anime', '3d'] as const;
 export const gameSettings = ['medieval', 'cyberpunk', 'retro', 'modern', 'space', 'fantasy'] as const;
+export const gameTargetPlatforms = ['web', 'wechat', 'tiktok', 'meta', 'playable'] as const;
+export const gameAuthProviders = ['anonymous', 'email_password', 'platform_native'] as const;
+export const gameBackendProviders = ['none', 'supabase-local', 'supabase', 'custom'] as const;
+export const gameMultiplayerTransports = ['none', 'openmotion-ws', 'supabase-realtime', 'custom-ws'] as const;
+export const gameAiProviders = ['none', 'openmotion-managed', 'edge-proxy', 'custom'] as const;
+export const gameAiModalities = ['text', 'structured', 'image', 'tts', 'stt', 'realtime_voice'] as const;
+export const gameAiBillingModes = ['creator-plan', 'byok', 'custom'] as const;
 
 // Keep withdrawn templates out of the catalogue and its direct play routes.
 const withdrawnGameTemplates = new Set(['school-tycoon-3d', 'arrow-pop-clear', 'shaman-block-pop']);
@@ -18,6 +25,287 @@ export const isListedGameTemplate = (id: string): boolean => !withdrawnGameTempl
 export type GameGenre = typeof gameGenres[number];
 export type GameStyle = typeof gameStyles[number];
 export type GameSetting = typeof gameSettings[number];
+export type GameTargetPlatform = typeof gameTargetPlatforms[number];
+export type GameAuthProvider = typeof gameAuthProviders[number];
+export type GameBackendProvider = typeof gameBackendProviders[number];
+export type GameMultiplayerTransport = typeof gameMultiplayerTransports[number];
+export type GameAiProvider = typeof gameAiProviders[number];
+export type GameAiModality = typeof gameAiModalities[number];
+export type GameAiBillingMode = typeof gameAiBillingModes[number];
+
+export type GameBackendCapabilities = {
+  auth: boolean;
+  database: boolean;
+  functions: boolean;
+  leaderboard: boolean;
+  realtime?: boolean;
+  multiplayer?: boolean;
+  storage?: boolean;
+  ai?: boolean;
+};
+
+export type GameCloudStorageBucket = {
+  name: string;
+  public: boolean;
+  fileCount: number;
+  totalBytes: number;
+  createdAt: string;
+  updatedAt: string;
+  allowedMimeTypes?: string[];
+  maxFileSizeMb?: number;
+};
+
+export type GameCloudStorageObject = {
+  path: string;
+  name: string;
+  kind: 'file' | 'folder';
+  size: number;
+  mimeType: string;
+  updatedAt: string;
+};
+
+export type GameCloudSecretMeta = {
+  name: string;
+  maskedValue: string;
+  updatedAt: string;
+};
+
+export type GameCloudApiKeyScope =
+  | 'db'
+  | 'users'
+  | 'storage'
+  | 'functions'
+  | 'ai'
+  | 'secrets'
+  | 'os'
+  | 'usage'
+  | 'mcp';
+
+export type GameCloudApiKeyMeta = {
+  id: string;
+  label: string;
+  prefix: string;
+  scopes: GameCloudApiKeyScope[];
+  createdAt: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+};
+
+export type GameCloudAiActivityItem = {
+  id: string;
+  runName: string;
+  model: string;
+  provider: GameAiProvider;
+  credits: number;
+  latencyMs: number;
+  status: 'ok' | 'error';
+  error?: string;
+  createdAt: string;
+};
+
+export type GameCloudUsageRange = '24h' | '7d' | '30d';
+
+export type GameCloudUsageSummary = {
+  range: GameCloudUsageRange;
+  dbRequests: number;
+  dbHours: number;
+  storageBytes: number;
+  storageFiles: number;
+  bucketCount: number;
+  functionCalls: number;
+  mcpCalls: number;
+  aiRequests: number;
+  aiCreditsUsed: number;
+  aiCreditLimit: number;
+  aiSuccessRate: number | null;
+  aiAvgLatencyMs: number | null;
+  aiActivity: GameCloudAiActivityItem[];
+  updatedAt: string;
+};
+
+export type GameCloudOsStatus = {
+  gameId: string;
+  projectSlug: string;
+  isolationDir: string;
+  runtimeState: string;
+  nodeVersion: string;
+  platform: string;
+  arch: string;
+  cliInstalled: boolean;
+  dockerRunning: boolean;
+  ports?: {
+    api: number;
+    db: number;
+    studio: number;
+  };
+  apiUrl?: string;
+  storageBytes: number;
+  mcpHttpPath: string;
+  cliCommand: string;
+  checkedAt: string;
+};
+
+export type GameCloudBindingSummary = {
+  gameId: string;
+  projectSlug: string;
+  activeKeyCount: number;
+  secretCount: number;
+  mcpHttpPath: string;
+  cliCommand: string;
+};
+
+export type GameAiQuotaPolicy = {
+  perPlayerDailyCalls?: number;
+  perPlayerRpm?: number;
+  maxOutputTokens?: number;
+  monthlyCreditCap?: number;
+};
+
+export type GameAiConfig = {
+  enabled: boolean;
+  provider: GameAiProvider;
+  billingMode?: GameAiBillingMode;
+  appId?: string;
+  gatewayUrl?: string;
+  modalities?: GameAiModality[];
+  allowedModels?: string[];
+  quota?: GameAiQuotaPolicy;
+};
+
+export type GameAiProviderMeta = {
+  id: string;
+  label: string;
+  description: string;
+  billingMode: GameAiBillingMode;
+  supportsStreaming: boolean;
+  supportsMultimodal: boolean;
+};
+
+export type GameBackendAntiCheatConfig = {
+  minRunDurationMs: number;
+  maxScorePerSecond: number;
+  maxScore: number;
+};
+
+export type GameMultiplayerConfig = {
+  enabled: boolean;
+  transport: GameMultiplayerTransport;
+  maxPlayers: number;
+  roomServerUrl?: string;
+  syncMode?: 'authoritative' | 'broadcast';
+};
+
+export type GameCustomCloudConfig = {
+  label?: string;
+  apiUrl?: string;
+  realtimeUrl?: string;
+  apiKey?: string;
+  paths?: Record<string, string>;
+};
+
+export type GameCloudRuntimeState =
+  | 'not_applicable'
+  | 'stopped'
+  | 'starting'
+  | 'running'
+  | 'prerequisites_missing'
+  | 'error';
+
+export type GameCloudRuntimeStatus = {
+  state: GameCloudRuntimeState;
+  isolatedWorkdir: string;
+  projectId?: string;
+  apiUrl?: string;
+  studioUrl?: string;
+  ports?: {
+    api: number;
+    db: number;
+    shadowDb: number;
+    studio: number;
+    inbucket: number;
+  };
+  cliInstalled?: boolean;
+  dockerRunning?: boolean;
+  missingPrerequisites?: string[];
+  setupCommands?: string[];
+  error?: string;
+};
+
+export type GameBackendConfigPatch = {
+  provider?: GameBackendProvider;
+  authProviders?: GameAuthProvider[];
+  capabilities?: Partial<GameBackendCapabilities>;
+  antiCheat?: Partial<GameBackendAntiCheatConfig>;
+  projectUrl?: string;
+  anonKey?: string;
+  managementToken?: string | null;
+  custom?: Partial<GameCustomCloudConfig>;
+  multiplayer?: Partial<GameMultiplayerConfig>;
+  ai?: Partial<GameAiConfig>;
+  initialSecrets?: Record<string, string>;
+  aiCreditLimit?: number;
+};
+
+export type GameBackendSummary = {
+  provider: GameBackendProvider;
+  projectUrl?: string;
+  projectRef?: string;
+  anonKeyConfigured?: boolean;
+  hasManagementToken?: boolean;
+  authProviders: GameAuthProvider[];
+  capabilities: GameBackendCapabilities;
+  antiCheat: GameBackendAntiCheatConfig;
+  custom?: GameCustomCloudConfig;
+  multiplayer?: GameMultiplayerConfig;
+  ai?: GameAiConfig;
+  storage?: {
+    buckets: string[];
+    totalBytes: number;
+    fileCount: number;
+  };
+  binding?: GameCloudBindingSummary;
+  secretsCount?: number;
+  isolationDir?: string;
+  runtime?: GameCloudRuntimeStatus;
+  rlsEnabled: boolean;
+  tables: string[];
+  functions: string[];
+  counts?: {
+    players: number;
+    saves: number;
+    leaderboard: number;
+    runs: number;
+    rooms?: number;
+  };
+  updatedAt?: string;
+};
+
+export type GameBackendCheckItem = {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+  fixPrompt?: string;
+};
+
+export type GameBackendCheckReport = {
+  ok: boolean;
+  provider: GameBackendProvider;
+  rlsEnabled: boolean;
+  authProviders: GameAuthProvider[];
+  tables: string[];
+  functions: string[];
+  checks: GameBackendCheckItem[];
+};
+
+export type GameBackendProviderMeta = {
+  id: GameBackendProvider;
+  label: string;
+  description: string;
+  supportsRemotePush: boolean;
+  supportsLocalRuntime?: boolean;
+  supportsMultiplayerRealtime?: boolean;
+};
 
 export const gameGenreLabels: Record<GameGenre, string> = {
   shooter: 'Shooter',
@@ -41,6 +329,10 @@ export type GameBrief = {
   orientation?: 'landscape' | 'portrait';
   /** Portrait only: build a playable ad (instant play, hand tutorial, short levels, end card with a call to action) instead of a regular game. */
   playableAd?: boolean;
+  /** Enable full-stack capabilities (Auth + Cloud Save Database + Server Functions) via GameBridge & starter backend. */
+  fullstack?: boolean;
+  /** Optional delivery target platform (defaults to 'web', or 'playable' when playableAd is true). */
+  targetPlatform?: GameTargetPlatform;
 };
 
 export type GameCard = {
@@ -59,6 +351,12 @@ export type GameCard = {
   orientation?: 'portrait' | 'landscape';
   /** True when the game was built as a playable ad. */
   playableAd?: boolean;
+  /** True when the game includes full-stack Auth + Database + Server Functions. */
+  fullstack?: boolean;
+  /** Target platform for runtime/compliance checks. */
+  targetPlatform?: GameTargetPlatform;
+  /** Live summary of this game's full-stack backend configuration and row counts. */
+  backend?: GameBackendSummary;
   status: GameStatus;
   /** Studio-relative or absolute URL of the cover image. */
   cover: string | null;
@@ -259,25 +557,34 @@ const PORTRAIT_BRIEF_MARKER = 'Layout: portrait 9:16 phone game.';
 const PORTRAIT_BRIEF_SUFFIX = `${PORTRAIT_BRIEF_MARKER} Design every screen, HUD and control for a phone held upright (390×844); in a landscape window, centre the 9:16 play area and letterbox the sides.`;
 const PLAYABLE_AD_BRIEF_MARKER = 'Format: playable ad. Follow the playable-ad recipe';
 const PLAYABLE_AD_BRIEF_SUFFIX = `${PLAYABLE_AD_BRIEF_MARKER} in the openmotion-game skill (references/game-playable-ad.md): interactive on the first frame with a hand tutorial, no title screen, 3–8 short progressive levels, and a fail or win end card with Play again and a call-to-action button (keep visuals clean and snappy; standard OpenMotion runtime and generated media such as BGM are supported).`;
+const FULLSTACK_BRIEF_MARKER = 'Architecture: full-stack cloud game.';
+const FULLSTACK_BRIEF_SUFFIX = `${FULLSTACK_BRIEF_MARKER} Use sdk/game-bridge.js for guest-first authentication, lossless account upgrade (linkAccount), optimistic-revision cloud saves (saveProgress), and server-verified leaderboard submissions (startRun + submitScore). Never put service_role or platform secrets in client files.`;
 
-/** Strip auto-appended portrait layout / playable-ad paragraphs from a Game Studio brief prompt. */
+/** Strip auto-appended portrait layout, playable-ad, and full-stack paragraphs from a Game Studio brief prompt. */
 export function stripGameBriefPromptSuffixes(prompt: string): string {
   let result = prompt;
-  for (const marker of [PORTRAIT_BRIEF_MARKER, PLAYABLE_AD_BRIEF_MARKER]) {
+  for (const marker of [PORTRAIT_BRIEF_MARKER, PLAYABLE_AD_BRIEF_MARKER, FULLSTACK_BRIEF_MARKER]) {
     const idx = result.indexOf(`\n\n${marker}`);
     if (idx >= 0) result = result.slice(0, idx);
   }
   return result.trim();
 }
 
-/** Append canonical portrait layout and playable-ad paragraphs onto a base Game Studio prompt. */
+/** Append canonical portrait layout, playable-ad, and full-stack paragraphs onto a base Game Studio prompt. */
 export function formatGameBriefPrompt(
   prompt: string,
-  options: { orientation?: 'landscape' | 'portrait'; playableAd?: boolean },
+  options: { orientation?: 'landscape' | 'portrait'; playableAd?: boolean; fullstack?: boolean; targetPlatform?: GameTargetPlatform },
 ): string {
   const base = stripGameBriefPromptSuffixes(prompt);
   const withLayout = options.orientation === 'portrait' ? `${base}\n\n${PORTRAIT_BRIEF_SUFFIX}` : base;
-  return options.playableAd ? `${withLayout}\n\n${PLAYABLE_AD_BRIEF_SUFFIX}` : withLayout;
+  if (options.playableAd) return `${withLayout}\n\n${PLAYABLE_AD_BRIEF_SUFFIX}`;
+  if (options.fullstack) {
+    const platformNote = options.targetPlatform && options.targetPlatform !== 'web'
+      ? ` Target platform: ${options.targetPlatform} (route platform login through GameBridge.exchangePlatformAuth).`
+      : '';
+    return `${withLayout}\n\n${FULLSTACK_BRIEF_SUFFIX}${platformNote}`;
+  }
+  return withLayout;
 }
 
 /** POST /api/games and POST /api/games/:id/remix return the new project and the Agent brief. */

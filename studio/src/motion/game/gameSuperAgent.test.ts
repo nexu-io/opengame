@@ -5,9 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { GameProjects } from '../../../../game-projects';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../../shared/game-contract';
 import { isPlayableAdArtifact } from '../../../../shared/super-agent';
-import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
+import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, isFullstackGame, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
 import {
   buildDirectGamePrompt,
+  buildGameContextTags,
   buildGameHiddenInstructions,
   GAME_STUDIO_QUICK_IDEAS,
   matchesDefaultGameDescription,
@@ -227,4 +228,42 @@ describe('playable ads in Super Agent', () => {
       await rm(workspace, { recursive: true, force: true });
     }
   });
+
+  it('supports full-stack mode in composer options, context tags, and brief round-trip', async () => {
+    expect(isFullstackGame({ gameOrientation: null, gamePlayableAd: false, gameFullstack: true })).toBe(true);
+    // Playable ad and full-stack are mutually exclusive.
+    expect(isFullstackGame({ gameOrientation: 'portrait', gamePlayableAd: true, gameFullstack: true })).toBe(false);
+
+    const fsGame = game({ fullstack: true, targetPlatform: 'wechat', orientation: 'portrait' });
+    const tags = buildGameContextTags(fsGame, s => s);
+    expect(tags.map(t => t.label)).toContain('Full-stack');
+    expect(tags.map(t => t.label)).toContain('WeChat');
+    expect(toGameArtifact(fsGame, 'Neon Orbit').subtitle).toContain('Full-stack');
+
+    const prompt = buildDirectGamePrompt(fsGame, 'Build it');
+    expect(prompt).toContain('fullstack=true');
+    expect(prompt).toContain('targetPlatform=wechat');
+
+    const workspace = await mkdtemp(join(tmpdir(), 'openmotion-game-fs-'));
+    try {
+      const service = new GameProjects(workspace);
+      const brief = '制作带有排行榜和云存档的霓虹街机游戏';
+      const { game: created, agentInstruction } = await service.create({
+        prompt: brief,
+        genre: 'casual',
+        style: 'minimal',
+        setting: 'cyberpunk',
+        multiplayer: false,
+        orientation: 'portrait',
+        fullstack: true,
+        targetPlatform: 'web',
+      });
+      expect(created.fullstack).toBe(true);
+      expect(created.backend?.provider).toBe('supabase-local');
+      expect(readDirectGameBrief(agentInstruction, created.id)).toBe(brief);
+      expect(readDirectGameBrief(buildDirectGamePrompt(created, agentInstruction), created.id)).toBe(brief);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

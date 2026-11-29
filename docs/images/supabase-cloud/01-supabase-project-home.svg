@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" fill="none">
+  <defs>
+    <style>
+      .t { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+  </defs>
+  <rect width="960" height="540" rx="16" fill="#F8FAFC"/>
+  <!-- Top Bar -->
+  <rect x="0" y="0" width="960" height="52" rx="16" fill="#FFFFFF"/>
+  <rect x="0" y="51" width="960" height="1" fill="#E2E8F0"/>
+  <rect x="20" y="16" width="20" height="20" rx="5" fill="#10B981"/>
+  <text x="54" y="31" class="t" font-size="13" fill="#475569">my-org  /  my-game-project  /  main</text>
+  <rect x="275" y="16" width="84" height="20" rx="10" fill="#FFEDD5"/>
+  <text x="317" y="30" class="t" font-size="10" font-weight="600" text-anchor="middle" fill="#C2410C">PRODUCTION</text>
+  <!-- Highlighted Connect button -->
+  <rect x="415" y="11" width="102" height="30" rx="8" fill="#16A34A" stroke="#059669" stroke-width="2"/>
+  <text x="466" y="30" class="t" font-size="13" font-weight="600" text-anchor="middle" fill="#FFFFFF">Connect</text>
+  <!-- Top right avatar -->
+  <rect x="740" y="14" width="120" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="800" y="30" class="t" font-size="11" text-anchor="middle" fill="#64748B">Search...</text>
+  <circle cx="922" cy="26" r="14" fill="#334155" stroke="#2563EB" stroke-width="2.5"/>
+  <text x="922" y="30" class="t" font-size="11" font-weight="700" text-anchor="middle" fill="#FFFFFF">U</text>
+
+  <!-- Left Icon Rail -->
+  <rect x="0" y="52" width="56" height="488" fill="#FFFFFF"/>
+  <rect x="55" y="52" width="1" height="488" fill="#E2E8F0"/>
+  <!-- 1: Home -->
+  <rect x="14" y="68" width="28" height="28" rx="6" fill="#F1F5F9"/>
+  <path d="M22 82l6-5 6 5v7h-4v-4h-4v4h-4z" stroke="#0F172A" stroke-width="1.6"/>
+  <!-- 2: Table Editor -->
+  <rect x="14" y="106" width="28" height="28" rx="6" fill="transparent"/>
+  <rect x="21" y="113" width="14" height="14" rx="2" stroke="#64748B" stroke-width="1.5"/>
+  <!-- 3: SQL Editor -->
+  <rect x="12" y="142" width="32" height="30" rx="7" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+  <text x="28" y="162" class="mono" font-size="13" font-weight="700" text-anchor="middle" fill="#1D4ED8">&gt;_</text>
+  <!-- Other middle icons -->
+  <circle cx="28" cy="196" r="6" stroke="#94A3B8" stroke-width="1.5"/>
+  <circle cx="28" cy="230" r="6" stroke="#94A3B8" stroke-width="1.5"/>
+  <circle cx="28" cy="264" r="6" stroke="#94A3B8" stroke-width="1.5"/>
+  <!-- Bottom Gear: Project Settings -->
+  <rect x="12" y="486" width="32" height="32" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/>
+  <circle cx="28" cy="502" r="5" stroke="#B45309" stroke-width="1.8"/>
+  <circle cx="28" cy="502" r="9" stroke="#B45309" stroke-width="1.2" stroke-dasharray="2 2"/>
+
+  <!-- Main Canvas -->
+  <text x="92" y="128" class="t" font-size="28" font-weight="700" fill="#0F172A">my-game-project</text>
+  <rect x="90" y="142" width="340" height="34" rx="8" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.8"/>
+  <text x="102" y="163" class="mono" font-size="13" fill="#166534">https://&lt;project-ref&gt;.supabase.co</text>
+  <rect x="356" y="147" width="66" height="24" rx="6" fill="#FFFFFF" stroke="#16A34A"/>
+  <text x="389" y="163" class="t" font-size="12" font-weight="600" text-anchor="middle" fill="#15803D">Copy</text>
+
+  <!-- Status cards -->
+  <rect x="92" y="198" width="420" height="110" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="114" y="232" class="t" font-size="11" font-weight="600" fill="#64748B">STATUS</text>
+  <text x="114" y="254" class="t" font-size="16" font-weight="600" fill="#0F172A">Healthy</text>
+  <text x="290" y="232" class="t" font-size="11" font-weight="600" fill="#64748B">COMPUTE</text>
+  <text x="290" y="254" class="t" font-size="16" font-weight="600" fill="#0F172A">NANO</text>
+
+  <!-- Callouts -->
+  <!-- 1: Connect Button -->
+  <line x1="466" y1="45" x2="466" y2="80" stroke="#16A34A" stroke-width="2"/>
+  <rect x="448" y="80" width="300" height="58" rx="10" fill="#ECFDF5" stroke="#16A34A" stroke-width="1.5"/>
+  <circle cx="470" cy="109" r="12" fill="#16A34A"/>
+  <text x="470" y="113" class="t" font-size="12" font-weight="700" text-anchor="middle" fill="#FFFFFF">1</text>
+  <text x="492" y="103" class="t" font-size="13" font-weight="700" fill="#14532D">Click green "Connect" (Fastest!)</text>
+  <text x="492" y="122" class="t" font-size="11" fill="#166534">Opens Connect drawer with .env.local snippet</text>
+
+  <!-- 2: Copy URL -->
+  <rect x="448" y="148" width="300" height="44" rx="10" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.2"/>
+  <circle cx="470" cy="170" r="12" fill="#16A34A"/>
+  <text x="470" y="174" class="t" font-size="12" font-weight="700" text-anchor="middle" fill="#FFFFFF">2</text>
+  <text x="492" y="166" class="t" font-size="12" font-weight="700" fill="#14532D">Project URL + Copy</text>
+  <text x="492" y="182" class="t" font-size="11" fill="#166534">Shown right under your project title</text>
+
+  <!-- 3: SQL Editor -->
+  <line x1="48" y1="157" x2="92" y2="352" stroke="#2563EB" stroke-width="1.8" stroke-dasharray="4 3"/>
+  <rect x="92" y="330" width="380" height="54" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <circle cx="116" cy="357" r="12" fill="#2563EB"/>
+  <text x="116" y="361" class="t" font-size="12" font-weight="700" text-anchor="middle" fill="#FFFFFF">3</text>
+  <text x="138" y="352" class="t" font-size="13" font-weight="700" fill="#1E3A8A">SQL Editor (&gt;_ · 3rd icon from top)</text>
+  <text x="138" y="370" class="t" font-size="11" fill="#1D4ED8">Paste schema SQL here and click Run if skipping PAT</text>
+
+  <!-- 4: Project Settings -->
+  <line x1="48" y1="502" x2="92" y2="482" stroke="#D97706" stroke-width="1.8"/>
+  <rect x="92" y="454" width="380" height="58" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <circle cx="116" cy="483" r="12" fill="#D97706"/>
+  <text x="116" y="487" class="t" font-size="12" font-weight="700" text-anchor="middle" fill="#FFFFFF">4</text>
+  <text x="138" y="477" class="t" font-size="13" font-weight="700" fill="#78350F">Project Settings (Bottom-left Gear ⚙️)</text>
+  <text x="138" y="495" class="t" font-size="11" fill="#92400E">Opens Data API &amp; API Keys (sb_publishable_ / legacy anon)</text>
+
+  <!-- 5: Account Avatar PAT -->
+  <line x1="922" y1="42" x2="870" y2="86" stroke="#2563EB" stroke-width="1.8"/>
+  <rect x="570" y="210" width="350" height="68" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <circle cx="594" cy="244" r="12" fill="#2563EB"/>
+  <text x="594" y="248" class="t" font-size="12" font-weight="700" text-anchor="middle" fill="#FFFFFF">5</text>
+  <text x="616" y="236" class="t" font-size="13" font-weight="700" fill="#1E3A8A">Top-right Avatar → Access Tokens</text>
+  <text x="616" y="255" class="t" font-size="11" fill="#1D4ED8">Account Preferences → Access Tokens (sbp_...)</text>
+  <text x="616" y="269" class="t" font-size="11" fill="#1D4ED8">Unlocks 1-click Push &amp; SQL Editor in OpenDesign</text>
+</svg>

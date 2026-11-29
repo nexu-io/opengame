@@ -97,7 +97,7 @@ and clear touch controls. Use procedural graphics for this first version.
 Validate and play-test it, then give me its local play link.
 ```
 
-The game service exposes creation, reading, file edits, metadata, validation, simulation, play-testing, cover capture, status, local publication and gameplay trailers. See the current [tool schemas](../shared/game-tools.ts) for exact names and inputs.
+The game service exposes creation, reading, file edits, metadata, validation, simulation, play-testing, cover capture, status, local publication and gameplay trailers. See the current [tool schemas](../shared/game-tools.ts) for exact names and inputs. For full-stack games using remote Supabase Auth, Cloud Saves, and Leaderboards, follow the visual [Supabase Cloud Setup Guide](supabase-cloud-setup.md) ([中文指南](supabase-cloud-setup.zh-CN.md)).
 
 ## Staying up to date
 

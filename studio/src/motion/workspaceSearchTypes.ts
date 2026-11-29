@@ -42,6 +42,7 @@ export type SearchItemKind =
   | 'scene'
   | 'skill'
   | 'design-skill'
+  | 'cloud-section'
   | 'model'
   | 'community';
 

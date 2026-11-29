@@ -127,6 +127,7 @@ export const workflowRegistry = {
       textures: 'skills/openmotion-game/references/game-textures.md',
       review: 'skills/openmotion-game/references/review-rubric.md',
       wechat: 'skills/openmotion-game/references/wechat-minigame-port.md',
+      fullstack: 'skills/openmotion-game/references/game-fullstack.md',
     },
   },
   design: {

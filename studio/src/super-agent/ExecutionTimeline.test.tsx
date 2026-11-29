@@ -861,7 +861,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(filesEl.getAttribute('data-subtle')).toBe('true');
   });
 
-  it('omits static contextTags and scaffolded project chips above user bubbles while keeping real user attachments', async () => {
+  it('renders mode and option contextTags above user bubbles while omitting scaffolded project chips and keeping real user attachments', async () => {
     const now = Date.now();
     const onPreviewAttachment = vi.fn();
     const chat: SuperAgentChat = {
@@ -949,8 +949,10 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     const userMessages = [...container.querySelectorAll('.om-sa-message[data-role="user"]')];
     expect(userMessages).toHaveLength(2);
 
-    // Turn 1: neither contextTags nor scaffolded game-project chip renders above the user bubble
-    expect(userMessages[0].querySelector('.om-sa-context-tag')).toBeNull();
+    // Turn 1: mode & option contextTags render cleanly above the user bubble, while scaffolded game-project chip stays omitted
+    const contextTags = [...userMessages[0].querySelectorAll('.om-sa-context-tag')];
+    expect(contextTags.map(el => el.textContent?.trim())).toEqual(['游戏', '超休闲', '3D', '复古', '9:16', '单人']);
+    expect(contextTags[0].getAttribute('data-kind')).toBe('mode');
     expect(userMessages[0].querySelector('.om-sa-msg-attachments')).toBeNull();
     expect(userMessages[0].querySelector('.om-sa-user-bubble')?.textContent).toBe('复用 · 3D 物理麻将');
 

@@ -3,6 +3,7 @@ import { Button } from 'open-design-ui/button';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { SUPER_AGENT_API, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { LocalPreviewFile } from '../../../shared/platform-host';
+import { Tooltip } from '../components/ui/Tooltip';
 import { getDesktopBridge } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
 
@@ -59,7 +60,7 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
   } else if (href) {
     target = { href, file: linkedFile(href, chatId) };
   }
-  const props = { className, title, 'aria-label': label, 'aria-current': current || undefined };
+  const props = { className, 'aria-label': label, 'aria-current': current || undefined };
   function handleClick(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.button !== 0) return;
     if (event.ctrlKey || event.metaKey) {
@@ -74,6 +75,13 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
     event.preventDefault();
     onOpen();
   }
-  if (!target) return <Button type="button" variant="plain" {...props} onClick={handleClick}>{children}</Button>;
-  return <a {...props} href={target.href} target="_blank" rel="noopener noreferrer" onClick={handleClick}>{children}</a>;
+  const element = !target
+    ? <Button type="button" variant="plain" {...props} onClick={handleClick}>{children}</Button>
+    : <a {...props} href={target.href} target="_blank" rel="noopener noreferrer" onClick={handleClick}>{children}</a>;
+  if (!title) return element;
+  return (
+    <Tooltip label={title} delay={160} wrap>
+      {element}
+    </Tooltip>
+  );
 }
