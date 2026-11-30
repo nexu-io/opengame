@@ -869,3 +869,128 @@ test('runAcpAdapter waits for stderr flush on immediate non-zero exit so auth er
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('runAcpAdapter reports lifecycle stages, runtime default model, and stale session/load recovery', async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'openmotion-acp-telemetry-'));
+  try {
+    const okScript = path.join(tempDir, 'acp-telemetry-ok.mjs');
+    await writeFile(
+      okScript,
+      `import readline from 'node:readline';
+const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === 'session/load') {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Session not found' } });
+  } else if (msg.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        sessionId: 'acp-fresh-sess',
+        configOptions: [
+          { id: 'model', category: 'model', currentValue: 'deepseek-reasoner', options: [{ value: 'deepseek-reasoner' }] },
+        ],
+      },
+    });
+  } else if (msg.method === 'session/prompt') {
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 'acp-fresh-sess', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } } },
+    });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+
+    const failInitScript = path.join(tempDir, 'acp-telemetry-fail-init.mjs');
+    await writeFile(
+      failInitScript,
+      `import readline from 'node:readline';
+const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'ACP handshake rejected' } });
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+
+    const dshDef = localAgents.find(a => a.id === 'deepseek-harness')!;
+    const stages: string[] = [];
+    const resolvedModels: string[] = [];
+    let staleCount = 0;
+    let threadId = '';
+
+    await runAcpAdapter({
+      agentDef: { ...dshDef, acpArgs: [okScript], acpFallbacks: [] },
+      bin: process.execPath,
+      cwd: tempDir,
+      prompt: 'continue',
+      threadId: 'stale-acp-session',
+      permissionMode: 'auto',
+      mcpServers: [],
+      signal: new AbortController().signal,
+      callbacks: {
+        onStatus: async () => {},
+        onThreadId: async id => { threadId = id; },
+        onModelResolved: async id => { resolvedModels.push(id); },
+        onStage: async stage => { stages.push(stage); },
+        onStaleResume: async () => { staleCount += 1; },
+        onReasoningDelta: async () => {},
+        onReasoningComplete: async () => {},
+        onPlanUpdate: async () => {},
+        onUsageUpdate: async () => {},
+        onMessageDelta: async () => {},
+        onMessageComplete: async () => {},
+        onToolStart: async () => {},
+        onToolFinish: async () => {},
+        onApproval: async () => true,
+      },
+    });
+
+    assert.equal(threadId, 'acp-fresh-sess');
+    assert.equal(staleCount, 1);
+    assert.deepEqual(resolvedModels, ['deepseek-reasoner']);
+    assert.deepEqual(stages, ['spawn', 'initialize', 'session', 'turn', 'finalize']);
+
+    const failStages: string[] = [];
+    await assert.rejects(() => runAcpAdapter({
+      agentDef: { ...dshDef, acpArgs: [failInitScript], acpFallbacks: [] },
+      bin: process.execPath,
+      cwd: tempDir,
+      prompt: 'hello',
+      permissionMode: 'auto',
+      mcpServers: [],
+      signal: new AbortController().signal,
+      callbacks: {
+        onStatus: async () => {},
+        onThreadId: async () => {},
+        onStage: async stage => { failStages.push(stage); },
+        onReasoningDelta: async () => {},
+        onReasoningComplete: async () => {},
+        onPlanUpdate: async () => {},
+        onUsageUpdate: async () => {},
+        onMessageDelta: async () => {},
+        onMessageComplete: async () => {},
+        onToolStart: async () => {},
+        onToolFinish: async () => {},
+        onApproval: async () => true,
+      },
+    }), /ACP handshake rejected/i);
+    assert.deepEqual(failStages, ['spawn', 'initialize']);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});

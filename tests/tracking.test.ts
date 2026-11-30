@@ -9,7 +9,7 @@ import { createTracker, deviceContext, validProperties } from '../tracking/core.
 import { createNodeTracking, createPosthogSender, loadIdentity } from '../tracking/node.ts';
 import { omEvents, studioEvents, superAgentFeedbackReasons } from '../tracking/events.ts';
 import { SUPER_AGENT_FEEDBACK_REASONS } from '../shared/super-agent.ts';
-import { assetActions, gameResultStatusIsLifecycle, gameToolFields, superAgentError, superAgentErrorCodes, toolFailureFields, toolInputFields } from '../tracking/tool-fields.ts';
+import { assetActions, gameResultStatusIsLifecycle, gameToolFields, superAgentError, superAgentErrorCodes, superAgentFailedStages, toolFailureFields, toolInputFields } from '../tracking/tool-fields.ts';
 import { closeTracking, createAppTracking, saveTrackingPreference, trackingError } from '../shared/tracking.ts';
 import { Phase1Service } from '../phase1.ts';
 import { cancelExport, renderNext, technicalCheckResult, trackExportTerminal } from '../server.ts';
@@ -1066,8 +1066,28 @@ test('super_agent_turn_result classifies granular failure codes and rejects arbi
   for (const code of superAgentErrorCodes) {
     assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, error_code: code }), true, code);
   }
+  for (const stage of superAgentFailedStages) {
+    assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, error_code: 'TURN_FAILED', failed_stage: stage }), true, stage);
+  }
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', {
+    ...baseTurn,
+    outcome: 'completed',
+    model_id: 'gpt-5.3-codex',
+    turn_artifact_count: 1,
+    game_ready_after_turn: true,
+    turn_index: 2,
+    is_resume: true,
+    resumed_from_stale: true,
+  }), true);
   assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, error_code: 'RAW_STDERR_TEXT' }), false);
   assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, error_code: 'SPAWN_FAILED', stderr: 'forbidden' }), false);
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, failed_stage: 'unknown_stage' }), false);
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, game_ready_after_turn: 'yes' }), false);
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, is_resume: 1 }), false);
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, resumed_from_stale: 'true' }), false);
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, turn_index: -1 }), false);
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, turn_artifact_count: 1.5 }), false);
+  assert.equal(validProperties(omEvents, 'super_agent_turn_result', { ...baseTurn, thread_id: 'private-thread-id' }), false);
 });
 
 test('Phase1 export acceptance, display observation and review checks retain caller host_context', () => fixture(async store => {

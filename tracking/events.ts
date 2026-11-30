@@ -23,6 +23,7 @@ import {
   mediaGenerationUpstreamErrorCodes,
   mediaModalities,
   superAgentErrorCodes,
+  superAgentFailedStages,
   toolDimensions,
   toolFailureDimensions,
 } from './tool-fields.ts';
@@ -299,7 +300,10 @@ export const omEvents = {
     permission_mode: ['on-request', 'auto'], intent: superAgentIntents,
     outcome: ['completed', 'failed', 'cancelled'], duration_ms: 'integer',
     tool_call_count: 'integer', approval_count: 'integer', artifact_count: 'integer', changed_file_count: 'integer',
-    input_tokens: 'integer', output_tokens: 'integer', error_code: superAgentErrorCodes,
+    turn_artifact_count: 'integer', game_ready_after_turn: 'boolean',
+    turn_index: 'integer', is_resume: 'boolean', resumed_from_stale: 'boolean',
+    input_tokens: 'integer', output_tokens: 'integer',
+    error_code: superAgentErrorCodes, failed_stage: superAgentFailedStages,
   }, required: ['runtime_kind', 'engine', 'permission_mode', 'outcome', 'duration_ms', 'tool_call_count', 'approval_count', 'artifact_count'] },
   super_agent_approval_result: { producers: ['worker'], fields: {
     runtime_kind: superAgentRuntimeKinds, approval_kind: superAgentApprovalKinds,

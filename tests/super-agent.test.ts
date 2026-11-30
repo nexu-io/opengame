@@ -5620,7 +5620,25 @@ test('Super Agent automatically recovers from stale Codex thread/resume and stal
     await tracking.flush();
     const turnEvents = tracked.filter(e => e.event === 'super_agent_turn_result');
     assert.equal(turnEvents.length, 5);
+    assert.equal(turnEvents[0].properties.turn_index, 1);
+    assert.equal(turnEvents[0].properties.is_resume, false);
+    assert.equal(turnEvents[0].properties.resumed_from_stale, false);
+    assert.equal(turnEvents[0].properties.failed_stage, undefined);
+    assert.equal(turnEvents[1].properties.turn_index, 2);
+    assert.equal(turnEvents[1].properties.is_resume, true);
+    assert.equal(turnEvents[1].properties.resumed_from_stale, true);
+    assert.equal(turnEvents[1].properties.failed_stage, undefined);
+    assert.equal(turnEvents[2].properties.turn_index, 1);
+    assert.equal(turnEvents[2].properties.is_resume, false);
+    assert.equal(turnEvents[2].properties.resumed_from_stale, false);
+    assert.equal(turnEvents[3].properties.turn_index, 2);
+    assert.equal(turnEvents[3].properties.is_resume, true);
+    assert.equal(turnEvents[3].properties.resumed_from_stale, true);
+    assert.equal(turnEvents[4].properties.turn_index, 3);
+    assert.equal(turnEvents[4].properties.is_resume, true);
+    assert.equal(turnEvents[4].properties.resumed_from_stale, false);
     assert.equal(turnEvents[4].properties.error_code, 'AUTH_ERROR');
+    assert.equal(turnEvents[4].properties.failed_stage, 'spawn');
   } finally {
     await service.close();
   }
@@ -5739,8 +5757,14 @@ test('Super Agent preserves runnable game deliverables on TIMEOUT while keeping 
     const timeoutEvents = tracked.filter(e => e.event === 'super_agent_turn_result');
     assert.equal(timeoutEvents.length, 2);
     assert.equal(timeoutEvents[0].properties.error_code, 'TIMEOUT');
+    assert.equal(timeoutEvents[0].properties.failed_stage, 'turn');
+    assert.equal(timeoutEvents[0].properties.turn_artifact_count, 1);
+    assert.equal(timeoutEvents[0].properties.game_ready_after_turn, true);
     assert.ok(Number(timeoutEvents[0].properties.artifact_count) >= 1);
     assert.equal(timeoutEvents[1].properties.error_code, 'TIMEOUT');
+    assert.equal(timeoutEvents[1].properties.failed_stage, 'turn');
+    assert.equal(timeoutEvents[1].properties.turn_artifact_count, 0);
+    assert.equal(timeoutEvents[1].properties.game_ready_after_turn, false);
   } finally {
     await serviceRef.close();
   }
@@ -5792,9 +5816,195 @@ test('Super Agent real-process failures emit granular SPAWN_FAILED and PROCESS_E
     const events = tracked.filter(e => e.event === 'super_agent_turn_result');
     assert.equal(events.length, 2);
     assert.equal(events[0].properties.error_code, 'SPAWN_FAILED');
+    assert.equal(events[0].properties.failed_stage, 'spawn');
     assert.equal(events[1].properties.error_code, 'PROCESS_EXITED');
+    assert.equal(events[1].properties.failed_stage, 'spawn');
   } finally {
     await spawnService.close();
     await exitService.close();
+  }
+}));
+
+test('super_agent_turn_result isolates per-turn deliverables, backfills runtime model_id, and tags lifecycle failed_stage', () => fixture(async store => {
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: async fn => fn(),
+    cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+  });
+  const tracked: PendingEvent[] = [];
+  const tracking = createTracker({
+    registry: omEvents,
+    entrypoint: 'worker',
+    enabled: true,
+    flushIntervalMs: 0,
+    send: async batch => { tracked.push(...batch); return 'accepted'; },
+  });
+
+  let codexMode: 'game_ok' | 'fail_session' | 'fail_init' = 'game_ok';
+  let createdGameId = '';
+  class TelemetryCodexRpc {
+    private onMessage: (m: any) => void;
+    constructor(_bin: string, _cwd: string, onMessage: (m: any) => void) {
+      this.onMessage = onMessage;
+    }
+    send(payload: any) {
+      if (payload?.id === 801) {
+        const parsed = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+        createdGameId = String(parsed?.game?.id || '');
+        this.onMessage({
+          id: 802,
+          method: 'item/tool/call',
+          params: {
+            callId: 'tel-write',
+            tool: 'openmotion_game_write_files',
+            arguments: {
+              id: createdGameId,
+              files: [{ path: 'index.html', content: '<!doctype html><canvas id="game"></canvas>' }],
+            },
+          },
+        });
+      } else if (payload?.id === 802) {
+        this.onMessage({
+          id: 803,
+          method: 'item/tool/call',
+          params: {
+            callId: 'tel-ready',
+            tool: 'openmotion_game_set_status',
+            arguments: { id: createdGameId, status: 'ready' },
+          },
+        });
+      } else if (payload?.id === 803) {
+        this.onMessage({ method: 'item/completed', params: { item: { id: 'a1', type: 'agentMessage', text: 'Game ready.' } } });
+        this.onMessage({ method: 'turn/completed', params: { turn: { id: 't1', status: 'completed' } } });
+      }
+    }
+    async request(method: string) {
+      if (method === 'initialize') {
+        if (codexMode === 'fail_init') throw new Error('Invalid Agent protocol response');
+        return { userAgent: 'codex-cli 0.166.0' };
+      }
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/start') return { thread: { id: 'tel-codex-thread' }, model: 'gpt-5.3-codex' };
+      if (method === 'thread/resume') {
+        if (codexMode === 'fail_session') throw new Error('401 Unauthorized');
+        return { thread: { id: 'tel-codex-thread' }, model: 'gpt-5.3-codex' };
+      }
+      if (method === 'turn/start') {
+        setTimeout(() => {
+          this.onMessage({
+            id: 801,
+            method: 'item/tool/call',
+            params: { callId: 'tel-create', tool: 'openmotion_game_create', arguments: { prompt: 'Pixel dash' } },
+          });
+        }, 5);
+        return { turn: { id: 't1' } };
+      }
+      return {};
+    }
+    close() {}
+  }
+
+  let claudeMode: 'ok' | 'fail_finalize' | 'fail_runtime' = 'ok';
+  const service = new SuperAgentConversations(store, {
+    resolve: async bin => `/usr/local/bin/${bin}`,
+    rpc: TelemetryCodexRpc as unknown as typeof AssetAgentRpc,
+    tracking,
+    runClaude: async ({ onEvent, onStage }) => {
+      if (claudeMode === 'fail_runtime') {
+        throw new Error('Bridge machine is offline');
+      }
+      onStage?.('initialize');
+      await onEvent({ type: 'system', session_id: 'tel-claude-1', model: 'claude-sonnet-4-5-20250929' });
+      await onEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done.' }] } });
+      await onEvent({ type: 'result', is_error: false, usage: { input_tokens: 10, output_tokens: 5 } });
+      if (claudeMode === 'fail_finalize') {
+        throw new Error('Claude Code exited with status 1');
+      }
+    },
+  });
+
+  try {
+    // 1) Codex turn 1 on default model creates ready game -> backfills model_id, turn_artifact_count=1, game_ready_after_turn=true
+    const chat = await service.create({ engine: 'codex', model: 'default', intent: 'game', permissionMode: 'auto' });
+    await service.start(chat.id, { requestId: 'tel-1', mode: 'game', text: 'Build pixel dash' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    // 2) Codex turn 2 on same chat fails at thread/resume -> cumulative artifact_count stays 1, but turn_artifact_count=0 and game_ready_after_turn=false
+    codexMode = 'fail_session';
+    await service.start(chat.id, { requestId: 'tel-2', text: 'Add powerups' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(chat.id)).state, 'failed');
+
+    // 3) Codex failure during initialize -> failed_stage='initialize' and unset model_id (never literal 'default')
+    codexMode = 'fail_init';
+    const initChat = await service.create({ engine: 'codex', model: 'default', permissionMode: 'auto' });
+    await service.start(initChat.id, { requestId: 'tel-3', text: 'Hello' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(initChat.id)).state, 'failed');
+
+    // 4) Runtime unavailable during turn dispatch -> error_code='RUNTIME_UNAVAILABLE', failed_stage='resolve'
+    claudeMode = 'fail_runtime';
+    const unavailableChat = await service.create({ engine: 'claude', model: 'default', permissionMode: 'auto' });
+    await service.start(unavailableChat.id, { requestId: 'tel-4', text: 'Hello' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(unavailableChat.id)).state, 'failed');
+
+    // 5) Claude default model backfills model_id from system event; clean turn has no failed_stage
+    claudeMode = 'ok';
+    const claudeChat = await service.create({ engine: 'claude', model: 'default', permissionMode: 'auto' });
+    await service.start(claudeChat.id, { requestId: 'tel-5', text: 'Summarize' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(claudeChat.id)).state, 'idle');
+
+    // 6) Claude non-zero exit after result event -> failed_stage='finalize', model_id still backfilled
+    claudeMode = 'fail_finalize';
+    await service.start(claudeChat.id, { requestId: 'tel-6', text: 'Follow up' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(claudeChat.id)).state, 'failed');
+
+    await tracking.flush();
+    const events = tracked.filter(e => e.event === 'super_agent_turn_result');
+    assert.equal(events.length, 6);
+
+    assert.equal(events[0].properties.outcome, 'completed');
+    assert.equal(events[0].properties.model_id, 'gpt-5.3-codex');
+    assert.equal(events[0].properties.artifact_count, 1);
+    assert.equal(events[0].properties.turn_artifact_count, 1);
+    assert.equal(events[0].properties.game_ready_after_turn, true);
+    assert.equal(events[0].properties.turn_index, 1);
+    assert.equal(events[0].properties.is_resume, false);
+    assert.equal(events[0].properties.resumed_from_stale, false);
+    assert.equal(events[0].properties.failed_stage, undefined);
+
+    assert.equal(events[1].properties.outcome, 'failed');
+    assert.equal(events[1].properties.model_id, undefined);
+    assert.equal(events[1].properties.artifact_count, 1);
+    assert.equal(events[1].properties.turn_artifact_count, 0);
+    assert.equal(events[1].properties.game_ready_after_turn, false);
+    assert.equal(events[1].properties.turn_index, 2);
+    assert.equal(events[1].properties.is_resume, true);
+    assert.equal(events[1].properties.resumed_from_stale, false);
+    assert.equal(events[1].properties.error_code, 'AUTH_ERROR');
+    assert.equal(events[1].properties.failed_stage, 'session');
+
+    assert.equal(events[2].properties.model_id, undefined);
+    assert.equal(events[2].properties.error_code, 'PROTOCOL_ERROR');
+    assert.equal(events[2].properties.failed_stage, 'initialize');
+
+    assert.equal(events[3].properties.model_id, undefined);
+    assert.equal(events[3].properties.error_code, 'RUNTIME_UNAVAILABLE');
+    assert.equal(events[3].properties.failed_stage, 'resolve');
+
+    assert.equal(events[4].properties.outcome, 'completed');
+    assert.equal(events[4].properties.model_id, 'claude-sonnet-4-5-20250929');
+    assert.equal(events[4].properties.turn_index, 1);
+    assert.equal(events[4].properties.is_resume, false);
+    assert.equal(events[4].properties.failed_stage, undefined);
+
+    assert.equal(events[5].properties.outcome, 'failed');
+    assert.equal(events[5].properties.model_id, 'claude-sonnet-4-5-20250929');
+    assert.equal(events[5].properties.turn_index, 2);
+    assert.equal(events[5].properties.is_resume, true);
+    assert.equal(events[5].properties.error_code, 'PROCESS_EXITED');
+    assert.equal(events[5].properties.failed_stage, 'finalize');
+  } finally {
+    await service.close();
   }
 }));

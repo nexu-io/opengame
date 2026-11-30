@@ -119,6 +119,10 @@ export const superAgentErrorCodes = [
   'SPAWN_FAILED', 'PROCESS_EXITED', 'NETWORK_ERROR', 'MODEL_ERROR', 'PROTOCOL_ERROR',
   'TURN_FAILED',
 ] as const;
+export const superAgentFailedStages = [
+  'resolve', 'spawn', 'initialize', 'session', 'turn', 'finalize',
+] as const;
+export type SuperAgentFailedStage = typeof superAgentFailedStages[number];
 
 // Mirror of `defaultCapabilities.map(c => c.id)` in `shared/capability-registry.ts` (kept local for Studio/WebMCP bundle isolation; pinned by tests).
 export const approvedCapabilityIds = [
