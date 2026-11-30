@@ -2,7 +2,7 @@ import test from 'node:test';
 import { createTracker } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, rm, mkdir, stat, truncate } from 'node:fs/promises';
+import { readFile, writeFile, rm, mkdir, stat, symlink, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './fixtures.ts';
 import { Phase1Service } from '../phase1.ts';
@@ -267,6 +267,25 @@ test('imports retain historical media and reject missing or corrupt blobs withou
   assert.equal((await (await request('/motion-api/project/status?projectId=' + p.projectId)).json()).historyRestoreError, null);
 }, false));
 
+test('MCP asset imports reject symbolic-link sources', () => fixture(async store => {
+  const service = api(store);
+  const project = await create(service);
+  const target = path.join(store.directory, 'link-target.txt');
+  await writeFile(target, 'bytes');
+  const link = path.join(store.directory, 'link-source.txt');
+  try { await symlink(target, link); }
+  catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOSYS', 'UNKNOWN'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    // Windows file symlinks need Developer Mode; a junction reaches the same lstat branch.
+    await symlink(store.projectDirectory, link, 'junction');
+  }
+  const result = await service.call('openmotion_import_assets', { projectId: project.projectId, requestId: crypto.randomUUID(), items: [{ itemId: 'linked', sourcePath: link }] });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.items[0].status, 'failed');
+  assert.match(result.items[0].error, /^ASSET_SOURCE_SYMLINK:/);
+  assert.equal(result.items[0].error_code, 'ASSET_SOURCE_SYMLINK');
+  assert.equal((await service.call('openmotion_get_project', { projectId: project.projectId })).revision, project.revision);
+}));
 test('version availability rechecks native blobs and does not persist missing-file flags', () => fixture(async store => {
   const service = api(store), p = await create(service), versions = service.versions(p.projectId);
   const target = (await versions.index()).versions[0], file = target.files.find(file => file.path === 'index.html')!;

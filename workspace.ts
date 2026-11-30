@@ -9,6 +9,7 @@ import { renderFilenameStem } from './shared/render-name.ts';
 import { createHash } from 'node:crypto';
 import { withProcessLock } from './shared/process-lock.ts';
 import { isAssetFileWithinLimit } from './shared/asset-limits.ts';
+import { copyAssetSource } from './shared/asset-source.ts';
 import { constants, createReadStream, existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import { copyFile, cp, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -500,15 +501,13 @@ export class WorkspaceStore {
     if (!path.isAbsolute(sourcePath)) throw new Error('素材来源必须是本地绝对路径');
     projectPath(targetPath); assertWritableName(targetPath);
     if (!targetPath.startsWith('assets/')) throw new Error('素材目标必须位于 assets/');
-    const source = await stat(sourcePath);
-    if (!isAssetFileWithinLimit(source)) throw new Error('素材必须是不超过 500 MB（500000000 字节）的文件');
     return this.lock(async () => {
       if ((await this.get()).revision !== expectedRevision) throw new Conflict();
       const target = await this.safePath(targetPath);
       await mkdir(path.dirname(target), { recursive: true });
       const temporary = path.join(path.dirname(target), '.motion-import-' + crypto.randomUUID());
       try {
-        await copyFile(sourcePath, temporary);
+        await copyAssetSource(sourcePath, temporary, '素材必须是不超过 500 MB(500000000 字节)的文件');
         if (!isAssetFileWithinLimit(await stat(temporary))) throw new Error('素材必须是不超过 500 MB（500000000 字节）的文件');
         if ((await this.get()).revision !== expectedRevision) throw new Conflict();
         await rename(temporary, target);
