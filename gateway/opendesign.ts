@@ -188,7 +188,7 @@ export function cloudImageParameters(parameters: Record<string, unknown>): Recor
     throw new Error('OpenDesign Cloud image requests require both aspect_ratio and resolution together, or an explicit output object.');
   }
   const { aspect_ratio, resolution, ...rest } = parameters;
-  return { ...rest, output: { aspect_ratio, resolution } };
+  return { ...rest, output: { aspect_ratio: aspect_ratio.trim(), resolution: resolution.trim() } };
 }
 
 /** Three-step Cloud upload: create, PUT the bytes without credentials, then commit.
@@ -278,14 +278,15 @@ export const opendesign: ProviderAdapter = {
     const audio = job.modality === 'audio';
     let remoteId = job.remoteId;
     if (!remoteId) {
-      const parameters = resolveGenerationParameters(job.model, job.parameters, !!ctx.references?.length);
+      let parameters: Record<string, unknown>;
       try {
+        parameters = resolveGenerationParameters(job.model, job.parameters, !!ctx.references?.length);
         assertOpenDesignMediaRequestParameters(job.model, parameters, job.prompt);
+        // Validate image parameter geometry before uploading reference bytes.
+        if (job.modality === 'image') cloudImageParameters(parameters);
       } catch (error) {
         throw withErrorMeta(error instanceof Error ? error : new Error(String(error)), { upstreamCode: 'invalid_request', errorSource: 'local' });
       }
-      // Validate image parameter geometry before uploading reference bytes.
-      if (job.modality === 'image') cloudImageParameters(parameters);
       const submitKey = job.submitIdempotencyKey ?? job.id;
       const inputs = audio ? [] : await uploadInputs(
         fetcher,

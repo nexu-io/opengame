@@ -12,7 +12,13 @@ import type {
 import type { WorkspaceStore } from '../workspace.ts';
 import { assetMediaUrl, type AssetReference, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import { isModelRunnableOnProvider, mediaProviders, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../shared/gateway.ts';
-import { assertOpenDesignMediaRequestParameters, generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../shared/generation-options.ts';
+import {
+  assertOpenDesignMediaRequestParameters,
+  generationOptions,
+  resolveGenerationParameters,
+  validateGenerationOptions,
+  videoAudioAlwaysOn,
+} from '../shared/generation-options.ts';
 import {
   buildCapabilityParameters,
   buildCapabilityPrompt,
@@ -1334,7 +1340,7 @@ export async function capabilityRun(
         cap.id === 'camera-control' || cap.id === 'multi-shot'
           ? videoFeatureParameters(cap.id as VideoFeatureId, resolvedModel)
           : {};
-      if (cap.executor.kind === 'prompt-preset' && cap.executor.forceAudio) {
+      if (cap.executor.kind === 'prompt-preset' && cap.executor.forceAudio && !videoAudioAlwaysOn(resolvedModel)) {
         const audioField = (resolvedModel.generationOptions ?? generationOptions(resolvedModel))?.fields.find(
           field => field.key === 'generate_audio' || field.key === 'audio',
         );
