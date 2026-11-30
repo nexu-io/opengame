@@ -1222,7 +1222,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
               }),
             });
           }
-          if (action === 'stop') return json(res, 200, { conversation: await superAgent.stop(id) });
+          if (action === 'stop') return json(res, 200, { conversation: await superAgent.stop(id, undefined, 'cancelled', { userCancelled: true }) });
           if (action === 'approve') return json(res, 200, { conversation: await superAgent.answer(id, data.approvalId, data.accepted, Boolean(data.alwaysAllow)) });
           if (action === 'compact') return json(res, 200, await superAgent.compact(id));
         }

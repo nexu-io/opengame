@@ -27,6 +27,7 @@ import {
   resolveRemoteTaskUpstreamCode,
   safeCapabilityId,
   superAgentError,
+  superAgentErrorAttribution,
   toolInputFields,
   toolResultFields,
 } from '../tracking/tool-fields.ts';
@@ -383,6 +384,77 @@ test('P1-D: SuperAgentConversations emits super_agent_approval_result and super_
   assert.equal(superAgentError(new Error('HTTP 401 unauthorized')), 'AUTH_ERROR');
   assert.equal(superAgentError(new Error('request timed out')), 'TIMEOUT');
   assert.equal(superAgentError(new Error('stopped'), true), 'ABORTED');
+
+  // Verify structured Fail-Closed attribution across real production Super Agent failures
+  assert.deepEqual(superAgentErrorAttribution(new Error("bwrap: Can't create file at /tmp/x")), {
+    error_code: 'RUNTIME_UNAVAILABLE', error_domain: 'user_env', error_detail: 'local_env_broken',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('hermes: venv/bin/python: bad interpreter')), {
+    error_code: 'RUNTIME_UNAVAILABLE', error_domain: 'user_env', error_detail: 'local_env_broken',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('spawn EINVAL')), {
+    error_code: 'SPAWN_FAILED', error_domain: 'client', error_detail: 'cli_launch_failed',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('Agent connection closed: spawn EINVAL')), {
+    error_code: 'SPAWN_FAILED', error_domain: 'client', error_detail: 'cli_launch_failed',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('Unsupported CLI shim')), {
+    error_code: 'SPAWN_FAILED', error_domain: 'client', error_detail: 'cli_launch_failed',
+  });
+  // Numeric substrings like port 4012 must not falsely trigger AUTH_ERROR
+  assert.deepEqual(superAgentErrorAttribution(new Error('failed on local port 4012')), {
+    error_code: 'TURN_FAILED', error_domain: 'unknown', error_detail: 'unknown',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('unexpected status 502 Bad Gateway: CC Switch local proxy failed')), {
+    error_code: 'NETWORK_ERROR', error_domain: 'external_upstream', error_detail: 'upstream_proxy_error',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('read ECONNRESET')), {
+    error_code: 'NETWORK_ERROR', error_domain: 'external_upstream', error_detail: 'network_transport',
+  });
+  // Fail-Closed: bare 'Agent connection closed' without an explicit cause stays unknown (never blamed on external_upstream)
+  assert.deepEqual(superAgentErrorAttribution(new Error('Agent connection closed')), {
+    error_code: 'PROCESS_EXITED', error_domain: 'unknown', error_detail: 'unknown',
+  });
+  // Fail-Closed: non-user cancellation stays unknown instead of user_cancelled
+  assert.deepEqual(superAgentErrorAttribution(new Error('Agent run was cancelled before finishing'), false), {
+    error_code: 'ABORTED', error_domain: 'unknown', error_detail: 'unknown',
+  });
+  // Fail-Closed: generic 'not found' (e.g. session/thread not found) stays unknown instead of user_env
+  assert.deepEqual(superAgentErrorAttribution(new Error('thread thr-1 not found')), {
+    error_code: 'RUNTIME_UNAVAILABLE', error_domain: 'unknown', error_detail: 'runtime_unavailable',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error("We're currently experiencing high demand")), {
+    error_code: 'RATE_LIMITED', error_domain: 'external_upstream', error_detail: 'upstream_overloaded',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('thread 01a2 already has an active writer')), {
+    error_code: 'TURN_FAILED', error_domain: 'client', error_detail: 'thread_lock_conflict',
+  });
+  // Fail-Closed: unverified errors remain unknown
+  assert.deepEqual(superAgentErrorAttribution(new Error('failed to construct executor: plan model not specified')), {
+    error_code: 'TURN_FAILED', error_domain: 'unknown', error_detail: 'unknown',
+  });
+  assert.deepEqual(superAgentErrorAttribution(new Error('unexpected internal state transition')), {
+    error_code: 'TURN_FAILED', error_domain: 'unknown', error_detail: 'unknown',
+  });
+
+  assert.equal(
+    validProperties(omEvents, 'super_agent_turn_result', {
+      runtime_kind: 'local-direct',
+      engine: 'hermes',
+      permission_mode: 'auto',
+      intent: 'game',
+      outcome: 'failed',
+      duration_ms: 1100,
+      tool_call_count: 0,
+      approval_count: 0,
+      artifact_count: 0,
+      error_code: 'RUNTIME_UNAVAILABLE',
+      error_domain: 'user_env',
+      error_detail: 'local_env_broken',
+      thread_lock_recovered: false,
+    }),
+    true,
+  );
 
   assert.equal(
     validProperties(omEvents, 'super_agent_turn_result', {

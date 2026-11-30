@@ -119,10 +119,33 @@ export const superAgentErrorCodes = [
   'SPAWN_FAILED', 'PROCESS_EXITED', 'NETWORK_ERROR', 'MODEL_ERROR', 'PROTOCOL_ERROR',
   'TURN_FAILED',
 ] as const;
+export type SuperAgentErrorCode = typeof superAgentErrorCodes[number];
 export const superAgentFailedStages = [
   'resolve', 'spawn', 'initialize', 'session', 'turn', 'finalize',
 ] as const;
 export type SuperAgentFailedStage = typeof superAgentFailedStages[number];
+
+export const superAgentErrorDomains = [
+  'client', 'user_env', 'external_upstream', 'user_cancelled', 'unknown',
+] as const;
+export type SuperAgentErrorDomain = typeof superAgentErrorDomains[number];
+
+export const superAgentErrorDetails = [
+  'user_aborted',
+  'process_interrupted',
+  'turn_timeout',
+  'auth_rejected',
+  'rate_limited',
+  'upstream_overloaded',
+  'upstream_proxy_error',
+  'network_transport',
+  'local_env_broken',
+  'cli_launch_failed',
+  'thread_lock_conflict',
+  'runtime_unavailable',
+  'unknown',
+] as const;
+export type SuperAgentErrorDetail = typeof superAgentErrorDetails[number];
 
 // Mirror of `defaultCapabilities.map(c => c.id)` in `shared/capability-registry.ts` (kept local for Studio/WebMCP bundle isolation; pinned by tests).
 export const approvedCapabilityIds = [
@@ -580,7 +603,13 @@ export function mediaGenerationErrorCategory(
   return 'upstream_error';
 }
 
-export function superAgentError(error: unknown, cancelled = false): typeof superAgentErrorCodes[number] {
+export type SuperAgentErrorAttribution = {
+  error_code: SuperAgentErrorCode;
+  error_domain: SuperAgentErrorDomain;
+  error_detail: SuperAgentErrorDetail;
+};
+
+export function superAgentError(error: unknown, cancelled = false): SuperAgentErrorCode {
   if (cancelled) return 'ABORTED';
   const rawCode = error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
     ? (error as { code: string }).code.toUpperCase()
@@ -589,8 +618,8 @@ export function superAgentError(error: unknown, cancelled = false): typeof super
   if (text.includes('abort') || text.includes('cancel') || text.includes('conversation stopped')) return 'ABORTED';
   if (text.includes('restart') || text.includes('interrupted')) return 'INTERRUPTED';
   if (text.includes('timeout') || text.includes('timed out') || rawCode === 'ETIMEDOUT') return 'TIMEOUT';
-  if (text.includes('401') || text.includes('403') || text.includes('auth') || text.includes('login') || text.includes('sign in to') || text.includes('please sign in') || text.includes('credential') || text.includes('api key') || text.includes('unauthorized') || text.includes('expired token')) return 'AUTH_ERROR';
-  if (text.includes('429') || text.includes('rate limit') || text.includes('too many requests') || text.includes('quota')) return 'RATE_LIMITED';
+  if (/\b401\b/.test(text) || /\b403\b/.test(text) || text.includes('auth') || text.includes('login') || text.includes('sign in to') || text.includes('please sign in') || text.includes('credential') || text.includes('api key') || text.includes('unauthorized') || text.includes('expired token')) return 'AUTH_ERROR';
+  if (/\b429\b/.test(text) || text.includes('rate limit') || text.includes('too many requests') || text.includes('quota') || text.includes('high demand')) return 'RATE_LIMITED';
   if (
     rawCode === 'EINVAL' || rawCode === 'EACCES' || rawCode === 'EPERM' || rawCode === 'ENOEXEC'
     || text.includes('spawn einval') || text.includes('spawn eacces') || text.includes('spawn enoent')
@@ -599,6 +628,7 @@ export function superAgentError(error: unknown, cancelled = false): typeof super
   ) return 'SPAWN_FAILED';
   if (
     rawCode === 'ENOENT'
+    || text.includes('bwrap:') || text.includes('bad interpreter')
     || text.includes('bridge') || text.includes('offline') || text.includes('unavailable')
     || text.includes('not installed') || text.includes('not found') || text.includes('no longer installed')
     || text.startsWith('install ')
@@ -608,7 +638,7 @@ export function superAgentError(error: unknown, cancelled = false): typeof super
     || text.includes('econnreset') || text.includes('econnrefused') || text.includes('enotfound')
     || text.includes('fetch failed') || text.includes('socket hang up') || text.includes('network')
     || text.includes('proxy') || text.includes('tls') || text.includes('ssl')
-    || text.includes('502') || text.includes('503') || text.includes('504')
+    || /\b502\b/.test(text) || /\b503\b/.test(text) || /\b504\b/.test(text)
   ) return 'NETWORK_ERROR';
   if (
     text.includes('invalid model') || text.includes('unsupported model') || text.includes('rejected the selected model')
@@ -624,6 +654,86 @@ export function superAgentError(error: unknown, cancelled = false): typeof super
     || text.includes('terminated unexpectedly') || text.includes('agent connection closed')
   ) return 'PROCESS_EXITED';
   return 'TURN_FAILED';
+}
+
+export function superAgentErrorAttribution(error: unknown, cancelled = false): SuperAgentErrorAttribution {
+  const error_code = superAgentError(error, cancelled);
+  if (cancelled) {
+    return { error_code, error_domain: 'user_cancelled', error_detail: 'user_aborted' };
+  }
+  const rawCode = error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+    ? (error as { code: string }).code.toUpperCase()
+    : '';
+  const text = (error instanceof Error ? error.message : typeof error === 'string' ? error : '').toLowerCase();
+  if (text.includes('agent conversation stopped')) {
+    return { error_code, error_domain: 'user_cancelled', error_detail: 'user_aborted' };
+  }
+  if (error_code === 'ABORTED') {
+    // Non-user cancellation (e.g. agent returned stopReason=cancelled) stays Fail-Closed in unknown domain.
+    return { error_code, error_domain: 'unknown', error_detail: 'unknown' };
+  }
+  if (error_code === 'INTERRUPTED') {
+    return { error_code, error_domain: 'client', error_detail: 'process_interrupted' };
+  }
+  if (error_code === 'TIMEOUT') {
+    return { error_code, error_domain: 'client', error_detail: 'turn_timeout' };
+  }
+  if (error_code === 'AUTH_ERROR') {
+    return { error_code, error_domain: 'user_env', error_detail: 'auth_rejected' };
+  }
+  if (text.includes('high demand') || text.includes('overloaded')) {
+    return { error_code, error_domain: 'external_upstream', error_detail: 'upstream_overloaded' };
+  }
+  if (error_code === 'RATE_LIMITED') {
+    return { error_code, error_domain: 'external_upstream', error_detail: 'rate_limited' };
+  }
+  if (text.includes('already has an active writer')) {
+    return { error_code, error_domain: 'client', error_detail: 'thread_lock_conflict' };
+  }
+  if (
+    rawCode === 'EINVAL'
+    || text.includes('spawn einval')
+    || text.includes('unsupported cli shim')
+    || text.includes('not a standard npm/pnpm wrapper')
+  ) {
+    return { error_code, error_domain: 'client', error_detail: 'cli_launch_failed' };
+  }
+  if (
+    rawCode === 'ENOENT' || rawCode === 'EACCES'
+    || text.includes('bwrap:')
+    || text.includes('bad interpreter')
+    || text.includes('spawn enoent')
+    || text.includes('spawn eacces')
+    || text.includes('command not found')
+  ) {
+    return { error_code, error_domain: 'user_env', error_detail: 'local_env_broken' };
+  }
+  if (
+    text.includes('502 bad gateway')
+    || text.includes('503 service unavailable')
+    || text.includes('504 gateway')
+    || text.includes('local proxy failed')
+    || (text.includes('proxy') && (/\b502\b/.test(text) || /\b503\b/.test(text) || /\b504\b/.test(text) || text.includes('failed') || text.includes('refused')))
+  ) {
+    return { error_code, error_domain: 'external_upstream', error_detail: 'upstream_proxy_error' };
+  }
+  if (
+    rawCode === 'ECONNRESET' || rawCode === 'ECONNREFUSED' || rawCode === 'ENOTFOUND' || rawCode === 'EAI_AGAIN'
+    || text.includes('econnreset')
+    || text.includes('econnrefused')
+    || text.includes('socket hang up')
+    || text.includes('enotfound')
+  ) {
+    return { error_code, error_domain: 'external_upstream', error_detail: 'network_transport' };
+  }
+  if (text.includes('not installed') || text.includes('no longer installed')) {
+    return { error_code, error_domain: 'user_env', error_detail: 'runtime_unavailable' };
+  }
+  if (error_code === 'RUNTIME_UNAVAILABLE') {
+    // Generic bridge/unavailable/not-found messages (e.g. session/thread not found) remain Fail-Closed in unknown domain.
+    return { error_code, error_domain: 'unknown', error_detail: 'runtime_unavailable' };
+  }
+  return { error_code, error_domain: 'unknown', error_detail: 'unknown' };
 }
 
 export const validationRules = ['missing', 'invalid_type', 'invalid_enum', 'invalid_format', 'out_of_range', 'unknown_field', 'invalid_combination'] as const;

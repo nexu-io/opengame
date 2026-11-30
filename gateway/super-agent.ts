@@ -18,7 +18,7 @@ import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
 import type { OmTracking } from '../shared/tracking.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
 import { modelId, slug } from '../tracking/core.ts';
-import { superAgentError, type SuperAgentFailedStage } from '../tracking/tool-fields.ts';
+import { superAgentError, superAgentErrorAttribution, type SuperAgentFailedStage } from '../tracking/tool-fields.ts';
 
 const knownSuperAgentIntents = new Set(['chat', 'coding', 'design', 'research', 'visualization', 'image', 'video', 'audio', 'game', 'website', 'slides', 'brand']);
 const knownSuperAgentApprovalKinds = new Set(['generation', 'command', 'file', 'tool']);
@@ -171,6 +171,7 @@ interface ActiveSuperAgentChat {
   approvals: Map<string, (accepted: boolean) => void>;
   approvalMeta?: Map<string, { kind: SuperAgentApproval['kind']; requestedAt: number }>;
   turnApprovalCount?: number;
+  threadLockRecovered?: boolean;
   done: Promise<void>;
   finish: () => void;
   turnStartedAt: number;
@@ -2136,7 +2137,7 @@ export class SuperAgentConversations {
         live.persistTimer = undefined;
       }
       live.persistDirty = false;
-      await this.stop(id, undefined, 'cancelled');
+      await this.stop(id, undefined, 'cancelled', { userCancelled: true });
       if (live.inFlightTools.size) {
         await Promise.allSettled([...live.inFlightTools]);
       }
@@ -2624,7 +2625,7 @@ export class SuperAgentConversations {
         }
         this.steering.add(id);
         try {
-          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true });
+          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true, userCancelled: true });
           await existing.done;
         } finally {
           this.steering.delete(id);
@@ -3713,7 +3714,7 @@ export class SuperAgentConversations {
       ...(threadModel ? { model: threadModel } : {}),
     };
     const resumeThreadWithRetry = async () => {
-      const retryDelaysMs = [150, 300, 500, 750, 1000];
+      const retryDelaysMs = [200, 400, 800, 1500, 2000];
       for (let attempt = 0; ; attempt += 1) {
         if (active.stopped) return null;
         try {
@@ -3721,8 +3722,11 @@ export class SuperAgentConversations {
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           if (active.stopped) return null;
-          if (!/already has an active writer/i.test(message) || attempt >= retryDelaysMs.length) {
+          if (!/already has an active writer/i.test(message)) {
             throw error;
+          }
+          if (attempt >= retryDelaysMs.length) {
+            return 'active_writer_conflict' as const;
           }
           await waitWithAbort(retryDelaysMs[attempt], active.abortController?.signal);
           if (active.stopped) return null;
@@ -3733,6 +3737,7 @@ export class SuperAgentConversations {
     // them, so start a new thread and carry a summary of this conversation into the first turn.
     const toolNames = dynamicTools.map(tool => tool.name).sort().join(',');
     let carriedHistory = '';
+    let carriedHistoryReason = 'new tools are available';
     // Threads from before this record (threadTools undefined) restart only when tools are offered now.
     const toolsChanged = active.chat.threadTools !== undefined ? active.chat.threadTools !== toolNames : dynamicTools.length > 0;
     if (active.chat.threadId && toolsChanged) {
@@ -3758,6 +3763,14 @@ export class SuperAgentConversations {
         if (!canRestartFresh) throw error;
         active.resumedFromStale = true;
         carriedHistory = conversationDigest(active.chat);
+        active.chat.threadId = undefined;
+        result = await rpc.request('thread/start', { ...options, dynamicTools });
+      }
+      if (result === 'active_writer_conflict') {
+        // Previous Codex thread still holds a stale writer lock after retries; start a fresh thread carrying history so the turn does not fail.
+        active.threadLockRecovered = true;
+        carriedHistory = carriedHistory || conversationDigest(active.chat);
+        carriedHistoryReason = 'the previous session lock did not release in time';
         active.chat.threadId = undefined;
         result = await rpc.request('thread/start', { ...options, dynamicTools });
       }
@@ -3796,7 +3809,7 @@ export class SuperAgentConversations {
       ...(turnModel ? { model: turnModel } : {}),
       effort: fallback ? fallback.effort : requestedEffort ?? null,
       input: [{ type: 'text', text: carriedHistory
-        ? `<openmotion-compacted-history>\nThis conversation continues in a new Agent session (new tools are available). Earlier messages:\n${carriedHistory}\n</openmotion-compacted-history>\n\n${fullPrompt}`
+        ? `<openmotion-compacted-history>\nThis conversation continues in a new Agent session (${carriedHistoryReason}). Earlier messages:\n${carriedHistory}\n</openmotion-compacted-history>\n\n${fullPrompt}`
         : fullPrompt }],
     });
     active.turnId = turn.turn.id;
@@ -5112,7 +5125,12 @@ export class SuperAgentConversations {
         }
       }
       if (!active.stopped && this.active.get(active.chat.id) === active) {
-        await this.stop(active.chat.id, p.turn?.error?.message, p.turn?.status === 'interrupted' ? 'cancelled' : 'idle');
+        await this.stop(
+          active.chat.id,
+          p.turn?.error?.message,
+          p.turn?.status === 'interrupted' ? 'cancelled' : 'idle',
+          p.turn?.status === 'interrupted' ? { userCancelled: false } : undefined,
+        );
       }
     } else if (method === 'error' && !p.willRetry) {
       if (!active.stopped && this.active.get(active.chat.id) === active) {
@@ -6184,7 +6202,7 @@ export class SuperAgentConversations {
     id: string,
     error?: string,
     state: SuperAgentChat['state'] = 'cancelled',
-    options?: { skipAutoDequeue?: boolean },
+    options?: { skipAutoDequeue?: boolean; userCancelled?: boolean },
   ): Promise<SuperAgentChat> {
     const active = this.active.get(id);
     if (!active) {
@@ -6334,11 +6352,13 @@ export class SuperAgentConversations {
     const inputTokens = safeInt(turnUsage?.inputTokens);
     const outputTokens = safeInt(turnUsage?.outputTokens);
     const runtimeKind = superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId);
-    const turnErrorCode = turnOutcome !== 'completed' ? superAgentError(error, turnOutcome === 'cancelled') : undefined;
+    const errorAttribution = turnOutcome !== 'completed'
+      ? superAgentErrorAttribution(error, options?.userCancelled === true)
+      : undefined;
     const failedStage: SuperAgentFailedStage | undefined = turnOutcome === 'failed'
-      ? (turnErrorCode === 'RUNTIME_UNAVAILABLE'
+      ? (errorAttribution?.error_code === 'RUNTIME_UNAVAILABLE'
         ? 'resolve'
-        : turnErrorCode === 'SPAWN_FAILED'
+        : errorAttribution?.error_code === 'SPAWN_FAILED'
           ? 'spawn'
           : active.stage)
       : undefined;
@@ -6362,7 +6382,8 @@ export class SuperAgentConversations {
       changed_file_count: turnChangedFileCount,
       ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
       ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
-      ...(turnErrorCode ? { error_code: turnErrorCode } : {}),
+      ...(active.threadLockRecovered ? { thread_lock_recovered: true } : {}),
+      ...(errorAttribution ?? {}),
       ...(failedStage ? { failed_stage: failedStage } : {}),
     }, undefined, 'worker');
     if (!active.deleted && active.turnUserMessageId) {

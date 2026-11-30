@@ -707,6 +707,52 @@ test('local Codex prefers root image.png when draft images also exist and tags f
       generateCodexImage('Quota out', work6, new AbortController().signal, undefined, { maxAttempts: 1 }),
       (err: any) => extractUpstreamErrorCode(err) === 'insufficient_balance' && mediaGenerationError(err, 'generating') === 'BALANCE_LOW',
     );
+
+    // 5. Non-zero exit with auth/quota/proxy diagnostics on stderr is classified instead of falling into blind codex_exit_nonzero.
+    const work7 = path.join(store.directory, 'codex-stderr-auth');
+    await mkdir(work7);
+    await writeCodex(`
+      process.stdin.resume();
+      process.stdin.on('end', () => {
+        process.stderr.write('Error: 401 Unauthorized Bearer sk-secret-token-123\\n');
+        process.exit(1);
+      });
+    `);
+    await assert.rejects(
+      generateCodexImage('Stderr auth', work7, new AbortController().signal),
+      (err: any) => extractUpstreamErrorCode(err) === 'codex_auth_required'
+        && mediaGenerationError(err, 'generating') === 'AUTH_REJECTED'
+        && !String(err.message).includes('sk-secret-token-123'),
+    );
+
+    const work8 = path.join(store.directory, 'codex-stderr-quota');
+    await mkdir(work8);
+    await writeCodex(`
+      process.stdin.resume();
+      process.stdin.on('end', () => {
+        process.stderr.write('Error: insufficient_quota exceeded on account\\n');
+        process.exit(1);
+      });
+    `);
+    await assert.rejects(
+      generateCodexImage('Stderr quota', work8, new AbortController().signal),
+      (err: any) => extractUpstreamErrorCode(err) === 'insufficient_balance'
+        && mediaGenerationError(err, 'generating') === 'BALANCE_LOW',
+    );
+
+    const work9 = path.join(store.directory, 'codex-stderr-proxy');
+    await mkdir(work9);
+    await writeCodex(`
+      process.stdin.resume();
+      process.stdin.on('end', () => {
+        process.stderr.write('Error: 502 Bad Gateway from proxy ECONNRESET\\n');
+        process.exit(1);
+      });
+    `);
+    await assert.rejects(
+      generateCodexImage('Stderr proxy', work9, new AbortController().signal),
+      (err: any) => mediaGenerationError(err, 'generating') === 'NETWORK_ERROR',
+    );
   } finally {
     if (previousBin === undefined) delete process.env.CODEX_BIN;
     else process.env.CODEX_BIN = previousBin;
@@ -942,6 +988,152 @@ test('account terminal task failures surface differentiated user-friendly messag
     );
     assert.equal(capturedTerminal, true);
     assert.deepEqual(capturedData, { error: { code: 'content_policy_violation', retryable: false } });
+  } finally {
+    await gateway.close();
+  }
+}));
+
+test('Gateway library idempotency scopes by conversationId, expires stale terminal keys after 1h, and gives actionable conflict guidance', () => fixture(async store => {
+  let submitCount = 0;
+  const fetcher = (async (input: string | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (url.includes('/api/v1/media/models')) return accountCatalogResponse();
+    if (method === 'POST' && url.endsWith('/images/generations')) {
+      submitCount += 1;
+      return Response.json({ task_id: `img_idem_${submitCount}`, status: 'queued' }, { status: 202 });
+    }
+    if (url.includes('/images/tasks/')) {
+      const id = url.split('/').pop()!;
+      return Response.json({
+        task_id: id,
+        model: 'seedream-5.0-flash',
+        status: 'succeeded',
+        assets: [{ asset_id: `a_${id}`, status: 'ready', mime_type: 'image/png', size_bytes: png1x1.length, url: 'https://cdn.example/out.png' }],
+      });
+    }
+    if (url.endsWith('/out.png')) return new Response(png1x1, { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(png1x1.length) } });
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  }) as Fetcher;
+
+  const gateway = new ModelGateway(store, { detect: async () => [], pollMs: 1, fetcher });
+  const waitForJob = async (id: string) => {
+    for (let i = 0; i < 40; i++) {
+      await gateway.tick();
+      await Promise.all([...gateway.active.values()].map(t => t.done));
+      const current = await gateway.getJob(id);
+      if (current && current.state !== 'queued' && current.state !== 'running') return current;
+      await delay(10);
+    }
+    throw new Error(`Timed out waiting for job ${id}`);
+  };
+  try {
+    await seedSignedInGatewayAccount(gateway, fetcher, true);
+    const convA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const convB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+    const first = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite v1',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-1',
+      library: { title: 'Hero v1', conversationId: convA },
+    });
+    const firstDone = await waitForJob(first.id);
+    assert.equal(firstDone.state, 'completed');
+
+    // Exact replay in same conversation returns the existing job without re-submitting.
+    const replay = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite v1',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-1',
+      library: { title: 'Hero v1', conversationId: convA },
+    });
+    assert.equal(replay.id, first.id);
+
+    // Different prompt in same conversation within 1h still raises IDEMPOTENCY_CONFLICT with requestId guidance.
+    await assert.rejects(
+      gateway.submit({
+        modality: 'image',
+        prompt: 'Hero sprite v2',
+        model: 'account:seedream-5.0-flash',
+        idempotencyKey: 'img-1',
+        library: { title: 'Hero v2', conversationId: convA },
+      }),
+      (err: any) => /requestId/i.test(String(err?.message)) && /new unique/i.test(String(err?.message)),
+    );
+
+    // Different conversation can safely reuse the same short key ('img-1') without colliding.
+    const otherConv = await gateway.submit({
+      modality: 'image',
+      prompt: 'Different game hero',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-1',
+      library: { title: 'Other Hero', conversationId: convB },
+    });
+    assert.notEqual(otherConv.id, first.id);
+    await waitForJob(otherConv.id);
+
+    // Backdate first job's updatedAt/createdAt beyond the 1h conflict TTL; same conversation with different prompt now succeeds.
+    const jobFile = path.join(gateway.root, 'jobs', `${first.id}.json`);
+    const targetJob = JSON.parse(await readFile(jobFile, 'utf8'));
+    const twoHoursAgo = Date.now() - 2 * 60 * 60_000;
+    targetJob.createdAt = twoHoursAgo;
+    targetJob.updatedAt = twoHoursAgo;
+    await writeFile(jobFile, JSON.stringify(targetJob, null, 2));
+
+    const afterTtl = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite v3 after TTL',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-1',
+      library: { title: 'Hero v3', conversationId: convA },
+    });
+    assert.notEqual(afterTtl.id, first.id);
+    await waitForJob(afterTtl.id);
+    assert.equal(submitCount, 3);
+
+    // Cancelled job does not block a different prompt reusing the same idempotencyKey in the same conversation.
+    const toCancel = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite cancelled v1',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-cancelled',
+      library: { title: 'Hero cancelled v1', conversationId: convA },
+    });
+    await gateway.cancel(toCancel.id);
+    const cancelledState = await gateway.getJob(toCancel.id);
+    assert.equal(cancelledState?.state, 'cancelled');
+
+    const reusedAfterCancel = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite cancelled v2',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-cancelled',
+      library: { title: 'Hero cancelled v2', conversationId: convA },
+    });
+    assert.notEqual(reusedAfterCancel.id, toCancel.id);
+    await waitForJob(reusedAfterCancel.id);
+
+    // Failed job also does not block a different prompt reusing the same idempotencyKey in the same conversation.
+    const failedJobFile = path.join(gateway.root, 'jobs', `${reusedAfterCancel.id}.json`);
+    const failedJobRecord = JSON.parse(await readFile(failedJobFile, 'utf8'));
+    failedJobRecord.state = 'failed';
+    failedJobRecord.error = 'Simulated failure';
+    failedJobRecord.updatedAt = Date.now();
+    await writeFile(failedJobFile, JSON.stringify(failedJobRecord, null, 2));
+
+    const reusedAfterFail = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite after failure v3',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-cancelled',
+      library: { title: 'Hero after failure v3', conversationId: convA },
+    });
+    assert.notEqual(reusedAfterFail.id, reusedAfterCancel.id);
+    await waitForJob(reusedAfterFail.id);
+    assert.equal(submitCount, 5);
   } finally {
     await gateway.close();
   }
