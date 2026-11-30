@@ -60,6 +60,9 @@ export function withErrorMeta<T extends Error>(error: T, meta: ErrorTelemetryMet
 export type Fetcher = typeof fetch;
 const TRANSIENT_NETWORK_CODE = /^(?:ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ERR_SSL_(?:BAD_RECORD_MAC|DECRYPTION_FAILED_OR_BAD_RECORD_MAC|UNEXPECTED_EOF_WHILE_READING)|UND_ERR_(?:CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET|CLOSED|DESTROYED))/;
 const TRANSIENT_TLS_CODE = /^ERR_TLS_(?!CERT_)/;
+// Any non-transient TLS/SSL/cert/undici error code must NOT fall through to the generic `fetch failed`
+// message match (undici wraps every failed fetch as `TypeError('fetch failed', { cause })`).
+const PERMANENT_TRANSPORT_CODE = /^(?:CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|ERR_TLS_|ERR_SSL_|UND_ERR_)/;
 const IN_PROGRESS_IDEMPOTENCY_CODES = new Set(['request_in_progress', 'output_recovery_pending']);
 
 export function parseRetryAfterMs(headerValue: string | null | undefined): number | undefined {
@@ -85,25 +88,24 @@ export function isTransientNetworkError(error: unknown): boolean {
   if (status !== undefined) return false;
   const cause = (error as { cause?: { code?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } } })?.cause;
   const code = String((error as { code?: unknown })?.code ?? cause?.code ?? cause?.cause?.code ?? '');
+  if (TRANSIENT_NETWORK_CODE.test(code) || TRANSIENT_TLS_CODE.test(code)) return true;
+  if (code && PERMANENT_TRANSPORT_CODE.test(code)) return false;
   const messages = [(error as Error)?.message, cause?.message, cause?.cause?.message];
   const combined = messages.map(m => String(m ?? '')).join(' ');
-  return TRANSIENT_NETWORK_CODE.test(code)
-    || TRANSIENT_TLS_CODE.test(code)
-    || (error as Error)?.name === 'TimeoutError'
+  return (error as Error)?.name === 'TimeoutError'
     || messages.some(isTerminatedStreamMessage)
     || /socket hang up|timed out|fetch failed|premature close|other side closed/i.test(combined);
 }
 
-/** Repeat a read-only request (task polling or media download) after transient failures, or retry an idempotent POST with `networkOnly: true`. */
+/** Repeat a read-only request (task polling or media download) after transient failures; never used for paid submissions. */
 export async function retryRead<T>(
   read: () => Promise<T>,
   signal: AbortSignal,
   attempts = 5,
   reconnecting?: () => Promise<void>,
   recovered?: () => Promise<void>,
-  options?: { networkOnly?: boolean; baseDelayMs?: number },
+  options?: { baseDelayMs?: number },
 ): Promise<T> {
-  const networkOnly = options?.networkOnly === true;
   const baseDelayMs = options?.baseDelayMs ?? 2000;
   for (let attempt = 1; ; attempt++) {
     try { const result = await read(); if (attempt > 1) await recovered?.(); return result; }
@@ -111,7 +113,7 @@ export async function retryRead<T>(
       const status = (error as { status?: number }).status;
       const transient = status === undefined
         ? isTransientNetworkError(error)
-        : !networkOnly && (status === 429 || status >= 500);
+        : status === 429 || status >= 500;
       if (signal.aborted || !transient || attempt >= attempts) throw error;
       await reconnecting?.();
       signal.throwIfAborted();

@@ -536,3 +536,34 @@ export function validateGenerationOptions(
     }
   }
 }
+
+/** Validate OpenDesign (account + Cloud) request-level media guards shared by pre-queue `submit()` and both adapters. */
+export function assertOpenDesignMediaRequestParameters(
+  model: Model,
+  resolvedParameters: Record<string, unknown>,
+  prompt: string,
+): void {
+  if (!isOpenDesignMedia(model)) return;
+  const audio = model.modality === 'audio';
+  const speech = audio && model.mode === 'text-to-speech';
+  const music = audio && !speech;
+  const soundEffects = music && isSfxModel(model);
+  if (model.provider === 'account' && 'images' in resolvedParameters) {
+    throw new Error('Account reference images must use pinned references');
+  }
+  if (music && 'voice' in resolvedParameters) {
+    throw new Error(model.provider === 'account' ? 'Unsupported account model parameter' : 'Unsupported model parameter: voice is only supported for speech models');
+  }
+  if (soundEffects && prompt.trim().length > 450) {
+    throw new Error('Sound effects prompt must be at most 450 characters');
+  }
+  if (music && !soundEffects && !prompt.trim()) {
+    throw new Error('Music generation requires a non-empty prompt');
+  }
+  if (speech && (typeof resolvedParameters.voice !== 'string' || !resolvedParameters.voice.trim())) {
+    throw new Error(model.provider === 'account' ? 'Choose a voice in parameters.voice' : 'Choose a provider voice ID in parameters.voice');
+  }
+  if (model.modality === 'video' && resolvedParameters.generate_audio !== undefined && typeof resolvedParameters.generate_audio !== 'boolean') {
+    throw new Error(model.provider === 'account' ? 'Invalid account model parameter' : 'Invalid model parameter: generate_audio must be boolean');
+  }
+}

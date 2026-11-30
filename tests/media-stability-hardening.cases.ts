@@ -9,7 +9,7 @@ import { fixture } from './fixtures.ts';
 import { createTracker } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
 import { mediaGenerationError, mediaGenerationErrorCategory } from '../tracking/tool-fields.ts';
-import { isTransientNetworkError, ProviderError, retryIdempotentSubmit, retryRead } from '../gateway/network.ts';
+import { isTransientNetworkError, parseRetryAfterMs, ProviderError, retryIdempotentSubmit, retryRead } from '../gateway/network.ts';
 import { installProjectOutputFile, ModelGateway } from '../gateway/service.ts';
 import { OpenDesignAccount } from '../gateway/account.ts';
 import { productionApi } from '../gateway/opendesign.ts';
@@ -117,7 +117,7 @@ test('retryRead retries undici terminated, TLS/SSL, and premature close errors w
   assert.equal(ok3, 'recovered-undici');
   assert.equal(undiciAttempts, 2);
 
-  // 4. HTTP 400 ProviderError is never retried; HTTP 500 is NOT retried when networkOnly=true (idempotent POST mode).
+  // 4. HTTP 400 ProviderError is never retried in retryRead; HTTP 500/429 are never retried in retryIdempotentSubmit.
   let http400Attempts = 0;
   await assert.rejects(
     retryRead(async () => {
@@ -128,37 +128,63 @@ test('retryRead retries undici terminated, TLS/SSL, and premature close errors w
   );
   assert.equal(http400Attempts, 1);
 
-  let http500NetworkOnlyAttempts = 0;
+  let http500SubmitAttempts = 0;
   await assert.rejects(
-    retryRead(async () => {
-      http500NetworkOnlyAttempts++;
+    retryIdempotentSubmit(async () => {
+      http500SubmitAttempts++;
       throw new ProviderError('OpenDesign Cloud HTTP 500', 500, 'internal_error');
-    }, controller.signal, 3, undefined, undefined, { networkOnly: true, baseDelayMs: 1 }),
+    }, controller.signal, { enabled: true, baseDelayMs: 1 }),
     /HTTP 500/,
   );
-  assert.equal(http500NetworkOnlyAttempts, 1);
+  assert.equal(http500SubmitAttempts, 1);
 
-  let http429NetworkOnlyAttempts = 0;
+  let http429SubmitAttempts = 0;
   await assert.rejects(
-    retryRead(async () => {
-      http429NetworkOnlyAttempts++;
+    retryIdempotentSubmit(async () => {
+      http429SubmitAttempts++;
       throw new ProviderError('OpenDesign Cloud HTTP 429', 429, 'rate_limit_exceeded');
-    }, controller.signal, 3, undefined, undefined, { networkOnly: true, baseDelayMs: 1 }),
+    }, controller.signal, { enabled: true, baseDelayMs: 1 }),
     /HTTP 429/,
   );
-  assert.equal(http429NetworkOnlyAttempts, 1);
+  assert.equal(http429SubmitAttempts, 1);
 
-  // 5. Non-transient / false-positive strings and permanent TLS/SSL/undici codes are NOT retried
+  // 5. Non-transient / false-positive strings and permanent TLS/SSL/cert/undici codes (including undici `fetch failed` wrappers) are NOT retried
   assert.equal(isTransientNetworkError(new SyntaxError('Unterminated string in JSON at position 12')), false);
   assert.equal(isTransientNetworkError(new Error('account terminated by admin')), false);
   assert.equal(isTransientNetworkError(Object.assign(new Error('cert mismatch'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })), false);
-  assert.equal(isTransientNetworkError(Object.assign(new Error('wrong ssl version'), { code: 'ERR_SSL_WRONG_VERSION_NUMBER' })), false);
-  assert.equal(isTransientNetworkError(Object.assign(new Error('bad arg'), { code: 'UND_ERR_INVALID_ARG' })), false);
-  assert.equal(isTransientNetworkError(Object.assign(new Error('tls mac'), { code: 'ERR_TLS_BAD_RECORD_MAC' })), true);
-  assert.equal(isTransientNetworkError(Object.assign(new Error('ssl mac'), { code: 'ERR_SSL_BAD_RECORD_MAC' })), true);
-  assert.equal(isTransientNetworkError(Object.assign(new Error('socket'), { code: 'UND_ERR_SOCKET' })), true);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed', { cause: Object.assign(new Error('cert mismatch'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }) })), false);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed', { cause: Object.assign(new Error('cert expired'), { code: 'CERT_HAS_EXPIRED' }) })), false);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed', { cause: Object.assign(new Error('wrong ssl version'), { code: 'ERR_SSL_WRONG_VERSION_NUMBER' }) })), false);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed', { cause: Object.assign(new Error('bad arg'), { code: 'UND_ERR_INVALID_ARG' }) })), false);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed', { cause: Object.assign(new Error('tls mac'), { code: 'ERR_TLS_BAD_RECORD_MAC' }) })), true);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed', { cause: Object.assign(new Error('ssl mac'), { code: 'ERR_SSL_BAD_RECORD_MAC' }) })), true);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed', { cause: Object.assign(new Error('socket'), { code: 'UND_ERR_SOCKET' }) })), true);
+  assert.equal(isTransientNetworkError(new TypeError('fetch failed')), true);
 
-  // 6. retryIdempotentSubmit: handles network drop -> 409 request_in_progress -> 202 replay, and never retries custom origins or non-in-progress HTTP errors
+  let wrappedCertSubmitAttempts = 0;
+  await assert.rejects(
+    retryIdempotentSubmit(async () => {
+      wrappedCertSubmitAttempts++;
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('altname invalid'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }) });
+    }, controller.signal, { enabled: true, baseDelayMs: 1 }),
+    /fetch failed/,
+  );
+  assert.equal(wrappedCertSubmitAttempts, 1);
+
+  // 6. parseRetryAfterMs clamping and HTTP-date parsing
+  assert.equal(parseRetryAfterMs('2'), 2000);
+  assert.equal(parseRetryAfterMs('0.1'), 500);
+  assert.equal(parseRetryAfterMs('60'), 15_000);
+  assert.equal(parseRetryAfterMs('0'), undefined);
+  assert.equal(parseRetryAfterMs('-5'), undefined);
+  assert.equal(parseRetryAfterMs('not-a-date'), undefined);
+  assert.equal(parseRetryAfterMs(null), undefined);
+  assert.equal(parseRetryAfterMs(new Date(Date.now() - 10_000).toUTCString()), undefined);
+  const futureWait = parseRetryAfterMs(new Date(Date.now() + 5000).toUTCString());
+  assert.ok(futureWait !== undefined && futureWait >= 3000 && futureWait <= 6000, `Unexpected future HTTP-date delta: ${futureWait}`);
+  assert.equal(parseRetryAfterMs(new Date(Date.now() + 120_000).toUTCString()), 15_000);
+
+  // 7. retryIdempotentSubmit: handles network drop -> 409 request_in_progress -> 202 replay, honors retryAfterMs when baseDelayMs is omitted, and never retries custom origins or key_reused
   let inProgressAttempts = 0;
   const recovered = await retryIdempotentSubmit(async () => {
     inProgressAttempts++;
@@ -169,6 +195,19 @@ test('retryRead retries undici terminated, TLS/SSL, and premature close errors w
   }, controller.signal, { enabled: true, baseDelayMs: 1 });
   assert.deepEqual(recovered, { task_id: 'recovered_after_409' });
   assert.equal(inProgressAttempts, 4);
+
+  // Without explicit baseDelayMs, 409 wait follows error.retryAfterMs directly
+  let retryAfterAttempts = 0;
+  const startedAt = Date.now();
+  const retryAfterRecovered = await retryIdempotentSubmit(async () => {
+    retryAfterAttempts++;
+    if (retryAfterAttempts === 1) throw new ProviderError('HTTP 409', 409, 'request_in_progress', 'api', 60);
+    return { task_id: 'recovered_retry_after' };
+  }, controller.signal, { enabled: true });
+  const elapsedMs = Date.now() - startedAt;
+  assert.deepEqual(retryAfterRecovered, { task_id: 'recovered_retry_after' });
+  assert.equal(retryAfterAttempts, 2);
+  assert.ok(elapsedMs >= 45, `Expected retryAfterMs wait (~60ms), got ${elapsedMs}ms`);
 
   let disabledAttempts = 0;
   await assert.rejects(

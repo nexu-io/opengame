@@ -21,8 +21,7 @@ import { resolveRemoteTaskUpstreamCode } from '../tracking/tool-fields.ts';
 import { readSettings, writeSettings } from './settings-storage.ts';
 import { planMediaEntitlement } from './account-media.ts';
 import { registeredProvider } from '../shared/provider-registry.ts';
-import { resolveGenerationParameters } from '../shared/generation-options.ts';
-import { isSfxModel } from '../shared/audio-kind.ts';
+import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
 import { apiJson, MAX_JSON_BYTES, MAX_MEDIA_BYTES, parseRetryAfterMs, ProviderError, readCappedBytes, readCappedText, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
 import {
   buildOpenDesignMediaRequest,
@@ -1509,18 +1508,13 @@ export class OpenDesignAccount {
   ) {
     const kind = job.modality, params = resolveGenerationParameters(job.model, job.parameters, !!reference || references.length > 0);
     if (job.providerOrigin !== await this.identity() || (await this.summary()).state !== 'signed-in') throw new Error(jobMessages.accountChangedBeforeSubmit);
-    const music = kind === 'audio' && job.model.mode === 'text-to-audio';
-    const soundEffects = music && isSfxModel(job.model);
-    const speech = kind === 'audio' && !music;
-    const invalidLocalParam = (message: string) => withErrorMeta(new Error(message), { upstreamCode: 'invalid_request', errorSource: 'local' });
-    if ((reference || references.length) && kind !== 'image' && kind !== 'video') throw invalidLocalParam('Account reference images are supported for image editing and video first frames only');
-    if ('images' in params) throw invalidLocalParam('Account reference images must use pinned references');
-    // Speech-only parameters never belong on music or sound-effects models.
-    if (music && 'voice' in params) throw invalidLocalParam('Unsupported account model parameter');
-    if (soundEffects && job.prompt.trim().length > 450) throw invalidLocalParam('Sound effects prompt must be at most 450 characters');
-    if (music && !soundEffects && !job.prompt.trim()) throw invalidLocalParam('Music generation requires a non-empty prompt');
-    if (speech && (typeof params.voice !== 'string' || !params.voice.trim())) throw invalidLocalParam('Choose a voice in parameters.voice');
-    if (kind === 'video' && params.generate_audio !== undefined && typeof params.generate_audio !== 'boolean') throw invalidLocalParam('Invalid account model parameter');
+    const invalidLocalParam = (error: Error) => withErrorMeta(error, { upstreamCode: 'invalid_request', errorSource: 'local' });
+    if ((reference || references.length) && kind !== 'image' && kind !== 'video') throw invalidLocalParam(new Error('Account reference images are supported for image editing and video first frames only'));
+    try {
+      assertOpenDesignMediaRequestParameters(job.model, params, job.prompt);
+    } catch (error) {
+      throw invalidLocalParam(error instanceof Error ? error : new Error(String(error)));
+    }
     // Recovery never submits again, even when the draft or reference file has changed.
     let submitted: { task_id?: unknown };
     if (job.remoteId) {

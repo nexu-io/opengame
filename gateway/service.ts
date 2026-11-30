@@ -17,9 +17,9 @@ import { OpenDesignAccount } from './account.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
 import { requireLibraryMediaRuntime } from './asset-probe.ts';
-import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../shared/generation-options.ts';
+import { assertOpenDesignMediaRequestParameters, generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../shared/generation-options.ts';
 import { loadRegistry, toOpenMotionGenerationOptions } from '../packages/multimodal-models/src/query.ts';
-import { audioAssetTitle, classifyAudioKind, isSfxModel } from '../shared/audio-kind.ts';
+import { audioAssetTitle, classifyAudioKind } from '../shared/audio-kind.ts';
 import {
   LOCAL_ADAPTER_MAX_REFERENCE_BYTES,
   MAX_ASSET_BYTES,
@@ -644,30 +644,7 @@ export class ModelGateway {
         try {
           resolvedParameters = resolveGenerationParameters(model, params, referenceCount > 0);
           validateGenerationOptions(model, resolvedParameters, referenceCount > 0, model.generationOptions);
-          if (model.provider === 'account' || model.provider === 'opendesign') {
-            const audio = model.modality === 'audio';
-            const speech = audio && model.mode === 'text-to-speech';
-            const music = audio && !speech;
-            const soundEffects = music && isSfxModel(model);
-            if (model.provider === 'account' && 'images' in resolvedParameters) {
-              throw new Error('Account reference images must use pinned references');
-            }
-            if (music && 'voice' in resolvedParameters) {
-              throw new Error(model.provider === 'account' ? 'Unsupported account model parameter' : 'Unsupported model parameter: voice is only supported for speech models');
-            }
-            if (soundEffects && input.prompt.trim().length > 450) {
-              throw new Error('Sound effects prompt must be at most 450 characters');
-            }
-            if (music && !soundEffects && !input.prompt.trim()) {
-              throw new Error('Music generation requires a non-empty prompt');
-            }
-            if (speech && (typeof resolvedParameters.voice !== 'string' || !resolvedParameters.voice.trim())) {
-              throw new Error(model.provider === 'account' ? 'Choose a voice in parameters.voice' : 'Choose a provider voice ID in parameters.voice');
-            }
-            if (model.modality === 'video' && resolvedParameters.generate_audio !== undefined && typeof resolvedParameters.generate_audio !== 'boolean') {
-              throw new Error(model.provider === 'account' ? 'Invalid account model parameter' : 'Invalid model parameter: generate_audio must be boolean');
-            }
-          }
+          assertOpenDesignMediaRequestParameters(model, resolvedParameters, input.prompt);
         } catch (error) { rejection = { reason: 'OPTIONS_INVALID', category: 'client_validation' }; throw error; }
         // Video sends only a first frame; the project-direct referenceAsset route stays image-only as before.
         const referenceLimit = input.referenceAsset && input.modality !== 'image' ? 0 : modelReferenceLimit(model);

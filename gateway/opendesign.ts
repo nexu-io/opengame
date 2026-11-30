@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { GenerationJob, Model } from '../shared/gateway.ts';
 import { isSfxModel } from '../shared/audio-kind.ts';
 import { openDesignImageReferenceCap } from '../shared/opendesign-models.ts';
-import { resolveGenerationParameters } from '../shared/generation-options.ts';
+import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
 import { apiJson, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { resolveRemoteTaskUpstreamCode } from '../tracking/tool-fields.ts';
 import type { ProviderAdapter, ProviderContext } from './providers.ts';
@@ -269,15 +269,14 @@ export const opendesign: ProviderAdapter = {
     const headers = { Authorization: `Bearer ${ctx.key}`, 'Content-Type': 'application/json' };
     const api = ctx.baseUrl + '/api/v1/media';
     const audio = job.modality === 'audio';
-    const speech = audio && job.model.mode === 'text-to-speech';
-    const soundEffects = audio && !speech && isSfxModel(job.model);
     let remoteId = job.remoteId;
     if (!remoteId) {
-      const invalidLocalParam = (message: string) => withErrorMeta(new Error(message), { upstreamCode: 'invalid_request', errorSource: 'local' });
       const parameters = resolveGenerationParameters(job.model, job.parameters, !!ctx.references?.length);
-      if (speech && (typeof parameters.voice !== 'string' || !parameters.voice.trim())) throw invalidLocalParam('Choose a provider voice ID in parameters.voice');
-      if (audio && !speech && !soundEffects && !job.prompt.trim()) throw invalidLocalParam('Music generation requires a non-empty prompt');
-      if (soundEffects && job.prompt.trim().length > 450) throw invalidLocalParam('Sound effects prompt must be at most 450 characters');
+      try {
+        assertOpenDesignMediaRequestParameters(job.model, parameters, job.prompt);
+      } catch (error) {
+        throw withErrorMeta(error instanceof Error ? error : new Error(String(error)), { upstreamCode: 'invalid_request', errorSource: 'local' });
+      }
       // Validate image parameter geometry before uploading reference bytes.
       if (job.modality === 'image') cloudImageParameters(parameters);
       const inputs = audio ? [] : await uploadInputs(
