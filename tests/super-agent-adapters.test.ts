@@ -990,6 +990,54 @@ rl.on('line', line => {
       },
     }), /ACP handshake rejected/i);
     assert.deepEqual(failStages, ['spawn', 'initialize']);
+
+    // Non-stale session/load failures (e.g. HTTP 401 auth rejection) must never flag resumed_from_stale.
+    const authLoadFailScript = path.join(tempDir, 'acp-telemetry-auth-load.mjs');
+    await writeFile(
+      authLoadFailScript,
+      `import readline from 'node:readline';
+const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === 'session/load') {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'HTTP 401 Unauthorized' } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'HTTP 401 Unauthorized' } });
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+    let nonStaleCount = 0;
+    await assert.rejects(() => runAcpAdapter({
+      agentDef: { ...dshDef, acpArgs: [authLoadFailScript], acpFallbacks: [] },
+      bin: process.execPath,
+      cwd: tempDir,
+      prompt: 'continue',
+      threadId: 'auth-rejected-session',
+      permissionMode: 'auto',
+      mcpServers: [],
+      signal: new AbortController().signal,
+      callbacks: {
+        onStatus: async () => {},
+        onThreadId: async () => {},
+        onStaleResume: async () => { nonStaleCount += 1; },
+        onReasoningDelta: async () => {},
+        onReasoningComplete: async () => {},
+        onPlanUpdate: async () => {},
+        onUsageUpdate: async () => {},
+        onMessageDelta: async () => {},
+        onMessageComplete: async () => {},
+        onToolStart: async () => {},
+        onToolFinish: async () => {},
+        onApproval: async () => true,
+      },
+    }), /401 Unauthorized/i);
+    assert.equal(nonStaleCount, 0);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

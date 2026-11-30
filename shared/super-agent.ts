@@ -531,6 +531,8 @@ export type SuperAgentChat = {
   projectKind?: SuperAgentProjectKind;
   turnChangedFiles?: Record<string, SuperAgentFileOperation[]>;
   turnFeedback?: Record<string, SuperAgentTurnFeedback>;
+  /** Monotonic user turn counter persisted independently of message pruning. */
+  turnCount?: number;
   pinned?: boolean;
   runtimeId?: string;
   engine: SuperAgentEngine;

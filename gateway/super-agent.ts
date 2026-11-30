@@ -2849,6 +2849,14 @@ export class SuperAgentConversations {
       active.touchedDesignIds = new Set();
       active.touchedMotionIds = new Set();
       this.syncProjectDir(chat);
+      const priorUserTurns = Math.max(
+        typeof chat.turnCount === 'number' && Number.isFinite(chat.turnCount) && chat.turnCount >= 0
+          ? Math.trunc(chat.turnCount)
+          : 0,
+        chat.messages.filter(m => m.role === 'user').length,
+      );
+      chat.turnCount = priorUserTurns + 1;
+      active.turnIndex = chat.turnCount;
       const sanitizedSegments = sanitizePromptSegments(input.segments);
       this.pushMessage(active, {
         id: userMessageId,
@@ -2859,7 +2867,6 @@ export class SuperAgentConversations {
         ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
         ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
       }, true);
-      active.turnIndex = Math.max(1, chat.messages.filter(m => m.role === 'user').length);
       await this.persist(active, true);
 
       void this.run(active, input, runtime).catch(error => {
@@ -6250,7 +6257,10 @@ export class SuperAgentConversations {
           game = await games.status(gameId, 'ready').catch(() => game);
         }
         const isReady = game.status === 'ready' || game.status === 'published';
-        if (isReady) gameReadyAfterTurn = true;
+        const updatedThisTurn = Boolean(active.turnArtifactIds?.has(artifactId));
+        if (isReady && (wroteRunnable || wroteAnyFiles || alreadyPresentedThisTurn || updatedThisTurn)) {
+          gameReadyAfterTurn = true;
+        }
         if (!wroteRunnable && existing && existing.revision === String(game.updatedAt || '') && existing.buildPhase === 'ready') continue;
         if (!wroteRunnable && !isReady) continue;
         if (alreadyPresentedThisTurn && existing?.revision === String(game.updatedAt || '') && existing?.buildPhase === 'ready') continue;

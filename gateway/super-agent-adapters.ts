@@ -14,7 +14,27 @@ import {
   type SuperAgentUsage,
 } from '../shared/super-agent.ts';
 import { adoptAgentProcess, agentInvocation } from './agent-discovery.ts';
-import type { SuperAgentFailedStage } from '../tracking/tool-fields.ts';
+import { superAgentError, type SuperAgentFailedStage } from '../tracking/tool-fields.ts';
+
+const STALE_ACP_SESSION_RE = /(?:thread|session|conversation|rollout).*(?:not found|missing|does not exist|expired|invalid|unknown)|(?:no conversation found|no session found|could not resume|failed to resume|cannot resume|could not load|failed to load|cannot load|unknown session|session expired)/i;
+
+function isStaleAcpSessionError(error: unknown): boolean {
+  const category = superAgentError(error);
+  if (
+    category === 'ABORTED'
+    || category === 'TIMEOUT'
+    || category === 'AUTH_ERROR'
+    || category === 'RATE_LIMITED'
+    || category === 'NETWORK_ERROR'
+    || category === 'MODEL_ERROR'
+    || category === 'PROCESS_EXITED'
+    || category === 'SPAWN_FAILED'
+  ) {
+    return false;
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return STALE_ACP_SESSION_RE.test(message);
+}
 
 export class AcpBootstrapError extends Error {
   constructor(message: string) {
@@ -804,15 +824,16 @@ async function runSingleAcpAttempt(
 
       await callbacks.onStage?.('session');
       let sessionResult: any;
+      let staleLoadRecovered = false;
       if (threadId && canLoad) {
         replaySuppress = true;
         try {
           const loadMethod = caps.sessionCapabilities?.resume ? 'session/resume' : 'session/load';
           sessionResult = await request(loadMethod, { sessionId: threadId, cwd, mcpServers }, 30_000);
           acpSessionId = threadId;
-        } catch {
+        } catch (loadError) {
           acpSessionId = null;
-          await callbacks.onStaleResume?.();
+          staleLoadRecovered = isStaleAcpSessionError(loadError);
         } finally {
           replaySuppress = false;
         }
@@ -823,6 +844,9 @@ async function runSingleAcpAttempt(
         sessionResult = await request('session/new', { cwd, mcpServers }, 45_000);
         acpSessionId = String(sessionResult?.sessionId || '');
         if (!acpSessionId) throw new Error(`${opts.agentDef.label} ACP did not return a sessionId`);
+        if (staleLoadRecovered) {
+          await callbacks.onStaleResume?.();
+        }
         await callbacks.onThreadId(acpSessionId);
       }
 

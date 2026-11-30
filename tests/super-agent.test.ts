@@ -6008,3 +6008,150 @@ test('super_agent_turn_result isolates per-turn deliverables, backfills runtime 
     await service.close();
   }
 }));
+
+test('super_agent_turn_result keeps turn_index monotonic past 600-message pruning and excludes read-only game lookups from game_ready_after_turn', () => fixture(async store => {
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: async fn => fn(),
+    cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+  });
+  const tracked: PendingEvent[] = [];
+  const tracking = createTracker({
+    registry: omEvents,
+    entrypoint: 'worker',
+    enabled: true,
+    flushIntervalMs: 0,
+    send: async batch => { tracked.push(...batch); return 'accepted'; },
+  });
+
+  let createdGameId = '';
+  let turnCounter = 0;
+  class PruneAndReadOnlyCodexRpc {
+    private onMessage: (m: any) => void;
+    constructor(_bin: string, _cwd: string, onMessage: (m: any) => void) {
+      this.onMessage = onMessage;
+    }
+    send(payload: any) {
+      if (payload?.id === 901) {
+        const parsed = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+        createdGameId = String(parsed?.game?.id || '');
+        this.onMessage({
+          id: 902,
+          method: 'item/tool/call',
+          params: {
+            callId: 'pr-write',
+            tool: 'openmotion_game_write_files',
+            arguments: {
+              id: createdGameId,
+              files: [{ path: 'index.html', content: '<!doctype html><canvas id="game"></canvas>' }],
+            },
+          },
+        });
+      } else if (payload?.id === 902) {
+        this.onMessage({
+          id: 903,
+          method: 'item/tool/call',
+          params: {
+            callId: 'pr-ready',
+            tool: 'openmotion_game_set_status',
+            arguments: { id: createdGameId, status: 'ready' },
+          },
+        });
+      } else if (payload?.id === 903) {
+        this.onMessage({ method: 'item/completed', params: { item: { id: 'a1', type: 'agentMessage', text: 'Created game.' } } });
+        this.onMessage({ method: 'turn/completed', params: { turn: { id: 't1', status: 'completed' } } });
+      } else if (payload?.id === 904) {
+        this.onMessage({ method: 'item/completed', params: { item: { id: 'a2', type: 'agentMessage', text: 'Read game status.' } } });
+        this.onMessage({ method: 'turn/completed', params: { turn: { id: 't2', status: 'completed' } } });
+      }
+    }
+    async request(method: string) {
+      if (method === 'initialize') return { userAgent: 'codex-cli 0.166.0' };
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'prune-codex-thread' }, model: 'gpt-5.3-codex' };
+      if (method === 'turn/start') {
+        turnCounter += 1;
+        if (turnCounter === 1) {
+          setTimeout(() => {
+            this.onMessage({
+              id: 901,
+              method: 'item/tool/call',
+              params: { callId: 'pr-create', tool: 'openmotion_game_create', arguments: { prompt: 'Brick breaker' } },
+            });
+          }, 5);
+        } else if (turnCounter === 2) {
+          // Follow-up turn only performs a read-only openmotion_game_get against the already-ready game from Turn 1.
+          setTimeout(() => {
+            this.onMessage({
+              id: 904,
+              method: 'item/tool/call',
+              params: { callId: 'pr-get', tool: 'openmotion_game_get', arguments: { id: createdGameId } },
+            });
+          }, 5);
+        } else {
+          setTimeout(() => {
+            this.onMessage({ method: 'item/completed', params: { item: { id: `a-${turnCounter}`, type: 'agentMessage', text: 'Done.' } } });
+            this.onMessage({ method: 'turn/completed', params: { turn: { id: `t-${turnCounter}`, status: 'completed' } } });
+          }, 5);
+        }
+        return { turn: { id: `t-${turnCounter}` } };
+      }
+      return {};
+    }
+    close() {}
+  }
+
+  const service = new SuperAgentConversations(store, {
+    resolve: async bin => `/usr/local/bin/${bin}`,
+    rpc: PruneAndReadOnlyCodexRpc as unknown as typeof AssetAgentRpc,
+    tracking,
+  });
+
+  try {
+    // Turn 1: creates and delivers a ready game.
+    const chat = await service.create({ engine: 'codex', model: 'default', intent: 'game', permissionMode: 'auto' });
+    await service.start(chat.id, { requestId: 'pr-1', mode: 'game', text: 'Build brick breaker' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    // Turn 2: succeeds with a read-only openmotion_game_get -> must NOT report game_ready_after_turn=true or turn_artifact_count>0.
+    await service.start(chat.id, { requestId: 'pr-2', text: 'What is the title of the game?' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    // Push chat history past the 600-message pruning limit so earlier user messages are evicted on the next pushMessage.
+    const chatFile = await service.file(chat.id);
+    const persisted = JSON.parse(await readFile(chatFile, 'utf8'));
+    for (let i = 0; i < 605; i += 1) {
+      persisted.messages.push({ id: `filler-${i}`, role: 'assistant', text: 'step', createdAt: 1000 + i, status: 'completed' });
+    }
+    await writeFile(chatFile, JSON.stringify(persisted));
+
+    // Turn 3: after pruning removes the earlier user messages, turn_index must still advance monotonically to 3.
+    await service.start(chat.id, { requestId: 'pr-3', text: 'Third user turn after prune' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    const afterTurn3 = await service.waitForChat(chat.id);
+    assert.equal(afterTurn3.state, 'idle');
+    assert.equal(afterTurn3.turnCount, 3);
+    assert.ok(afterTurn3.messages.filter(m => m.role === 'user').length < 3, 'expected earlier user messages to be pruned');
+
+    await tracking.flush();
+    const events = tracked.filter(e => e.event === 'super_agent_turn_result');
+    assert.equal(events.length, 3);
+
+    assert.equal(events[0].properties.turn_index, 1);
+    assert.equal(events[0].properties.turn_artifact_count, 1);
+    assert.equal(events[0].properties.game_ready_after_turn, true);
+
+    assert.equal(events[1].properties.outcome, 'completed');
+    assert.equal(events[1].properties.turn_index, 2);
+    assert.equal(events[1].properties.artifact_count, 1);
+    assert.equal(events[1].properties.turn_artifact_count, 0);
+    assert.equal(events[1].properties.game_ready_after_turn, false);
+
+    assert.equal(events[2].properties.outcome, 'completed');
+    assert.equal(events[2].properties.turn_index, 3);
+    assert.equal(events[2].properties.is_resume, true);
+  } finally {
+    await service.close();
+  }
+}));
