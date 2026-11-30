@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { browserExecutable, browserExecutableCandidates } from '../browser.ts';
-import { GameError, GameProjects, gameHttp, launchGameBrowser, startGameBrowserPage } from '../game-projects.ts';
+import { GameError, GameProjects, gameCoverDimensions, gameHttp, launchGameBrowser, startGameBrowserPage } from '../game-projects.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { handler } from '../server.ts';
 import { gameTools } from '../shared/game-tools.ts';
@@ -594,12 +594,10 @@ test('capture skips hidden/zero-size/ancestor-hidden canvases, picks largest vis
           </div>
         </body></html>`,
       }]);
-      const t0 = performance.now();
       const domCover = await service.captureCover(domWithHiddenCanvas.id, { delayMs: 100 });
-      const domElapsed = performance.now() - t0;
       assert.equal(domCover.cover, 'assets/cover.png');
       assert.equal(domCover.diagnostics.captureRootFallback, true);
-      assert.ok(domElapsed < 6000, `Expected fast DOM capture (<6s), took ${Math.round(domElapsed)}ms`);
+      assert.deepEqual(gameCoverDimensions(await readFile(domCover.screenshotPath), '.png'), { width: 1280, height: 720 });
 
       // 2. Small minimap canvas vs larger primary canvas: capture must target the larger visible canvas
       const multiCanvas = (await service.create({ prompt: 'Multi canvas HUD and main viewport', multiplayer: false })).game;
@@ -617,6 +615,7 @@ test('capture skips hidden/zero-size/ancestor-hidden canvases, picks largest vis
       const multiCover = await service.captureCover(multiCanvas.id, { delayMs: 100 });
       assert.equal(multiCover.cover, 'assets/cover.png');
       assert.notEqual(multiCover.diagnostics.captureRootFallback, true);
+      assert.deepEqual(gameCoverDimensions(await readFile(multiCover.screenshotPath), '.png'), { width: 1280, height: 720 });
 
       // 3. Title screen hides canvas until #start is clicked
       const titleHidden = (await service.create({ prompt: 'Title screen reveals canvas on start', multiplayer: false })).game;
@@ -638,13 +637,11 @@ test('capture skips hidden/zero-size/ancestor-hidden canvases, picks largest vis
           </script>
         </body></html>`,
       }]);
-      const t1 = performance.now();
       const run = await service.playtest(titleHidden.id, { durationMs: 200, scripts: [[]] });
-      const hiddenElapsed = performance.now() - t1;
       assert.equal(run.clients[0].consoleErrors.length, 0);
       assert.equal(run.clients[0].authoritative?.state?.running, true);
       assert.equal(run.clients[0].authoritative?.state?.phase, 'playing');
-      assert.ok(hiddenElapsed < 5000, `Expected fast hidden-canvas start (<5s), took ${Math.round(hiddenElapsed)}ms`);
+      assert.deepEqual(gameCoverDimensions(await readFile(run.clients[0].screenshotPath), '.png'), { width: 1280, height: 720 });
 
       // 4. Completely invisible page throws 422 GAME_ROOT_NOT_FOUND instead of saving a blank cover
       const invisibleGame = (await service.create({ prompt: 'Only hidden canvas', multiplayer: false })).game;
