@@ -8,7 +8,12 @@ import {
   applyCaptionModelToIframe,
   isCaptionPreviewVisible,
 } from "../captions/components/CaptionOverlayUtils";
-import { type HotkeyCallbacks, dispatchModifierKey, dispatchPlainKey } from "./appHotkeysDispatch";
+import {
+  type HotkeyCallbacks,
+  dispatchModifierKey,
+  dispatchPlainKey,
+  timelineOwnsSelectionOrKey,
+} from "./appHotkeysDispatch";
 import {
   useEditHistoryActions,
   type EditHistoryHandle,
@@ -79,6 +84,7 @@ interface UseAppHotkeysParams {
   handleLinkEdit?: LinkShortcutCallbacks["handleLinkEdit"];
   handleTimelineElementDeleteOnly?: LinkShortcutCallbacks["handleTimelineElementDeleteOnly"];
   disableRazorTool?: boolean;
+  disableKeyframeReset?: boolean;
   handleSplitAtPlayhead?: (splitTime: number) => Promise<void>;
   handleTimelineElementSplit: (element: TimelineElement, splitTime: number) => Promise<void>;
   handleDomEditElementDelete: (
@@ -129,6 +135,7 @@ export function useAppHotkeys({
   handleTimelineElementSplit,
   handleSplitAtPlayhead,
   disableRazorTool,
+  disableKeyframeReset,
   handleDomEditElementDelete,
   domEditSelectionRef,
   editHistory,
@@ -212,6 +219,7 @@ export function useAppHotkeys({
     handleTimelineElementSplit,
     handleSplitAtPlayhead,
     disableRazorTool,
+    disableKeyframeReset,
     handleDomEditElementDelete,
     handleUndo,
     handleRedo,
@@ -232,7 +240,11 @@ export function useAppHotkeys({
   // ── Keydown dispatch ──
 
   const handleAppKeyDown = useCallback((event: KeyboardEvent) => {
-    if (document.querySelector('[data-editor-initializing="true"]')) return;
+    const player = usePlayerStore.getState();
+    const timelineSurfaceReady =
+      player.timelineReady ||
+      (Boolean(player.authoredTimelinePath) && timelineOwnsSelectionOrKey(event));
+    if (!projectId || player.timelineProjectId !== projectId || !timelineSurfaceReady || player.editorInputLocked) return;
     const cb = cbRef.current;
     const key = event.key.toLowerCase();
     if (document.fullscreenElement?.matches('[data-studio-fullscreen-target]')) {
@@ -247,7 +259,7 @@ export function useAppHotkeys({
     if (dispatchLinkShortcut(event, cb)) return;
     if (dispatchModifierKey(event, key, cb)) return;
     dispatchPlainKey(event, key, cb);
-  }, []);
+  }, [projectId]);
 
   // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
@@ -288,6 +300,7 @@ export function useAppHotkeys({
     {
       handleUndo,
       handleRedo,
+      historyPending: fileHistory.pending,
       syncPreviewHotkeys,
     },
     projectId,

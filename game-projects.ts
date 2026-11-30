@@ -11,7 +11,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
 import { browserExecutable, browserAutomation } from './browser.ts';
-import type { Page, Browser, KeyInput } from 'puppeteer-core';
+import type { Page, Browser, HTTPRequest, KeyInput } from 'puppeteer-core';
 import { assetHttp } from './gateway/asset-http.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { buildPublishBundle } from './gateway/web-publish-bundle.ts';
@@ -807,6 +807,37 @@ async function waitForGameReady(page: Pick<Page, 'evaluate' | 'waitForFunction'>
     const btn = document.querySelector('#start, #play, [data-action="start"]') as HTMLButtonElement | null;
     return !(btn && btn.disabled);
   }, { timeout: waitForReadyMs }).catch(() => {});
+}
+
+/** Chromium may cancel the fetch stream after delivering a complete model to the game. */
+function observeGameModelTransfers(page: Page, origin: string) {
+  const transfers = new WeakMap<HTTPRequest, () => boolean>();
+  page.on('request', request => {
+    if (request.method() !== 'GET' || request.resourceType() !== 'fetch' || !request.url().startsWith(origin + '/') ||
+        !/\.glb$/i.test(new URL(request.url()).pathname)) return;
+    // The CDP-backed request exposes its Network request ID. Without it, keep the failure diagnostic.
+    if (!('id' in request) || typeof request.id !== 'string') return;
+    const id = request.id;
+    let received = 0;
+    const count = (chunk: { requestId: string; dataLength: number }) => {
+      if (chunk.requestId === id) received += chunk.dataLength;
+    };
+    request.client.on('Network.dataReceived', count);
+    transfers.set(request, () => {
+      request.client.off('Network.dataReceived', count);
+      const response = request.response();
+      if (response?.status() !== 200) return false;
+      const headers = response.headers();
+      return !headers['content-encoding'] && received > 0 && received === Number(headers['content-length']);
+    });
+  });
+  const finish = (request: HTTPRequest) => {
+    const transfer = transfers.get(request);
+    transfers.delete(request);
+    return transfer?.() ?? false;
+  };
+  page.on('requestfinished', finish);
+  return finish;
 }
 
 /** Shared start convention for isolated playtests, covers and trailer recording. */
@@ -1767,7 +1798,13 @@ server.listen(port, '127.0.0.1', () => {
         const consoleErrors:string[]=[],failedRequests:{url:string;error:string}[]=[];
         page.on('console',m=>{if(m.type()==='error'&&consoleErrors.length<100)consoleErrors.push(m.text().slice(0,2000));});
         page.on('pageerror',e=>{if(consoleErrors.length<100)consoleErrors.push(String(e).slice(0,2000));});
-        page.on('requestfailed',r=>{if(failedRequests.length<100)failedRequests.push({url:r.url().slice(0,2000),error:r.failure()?.errorText??'Request failed'});});
+        const finishModelTransfer = observeGameModelTransfers(page, origin);
+        page.on('requestfailed', request => {
+          const error = request.failure()?.errorText ?? 'Request failed';
+          const modelComplete = finishModelTransfer(request);
+          if (error === 'net::ERR_ABORTED' && (modelComplete || (request.method() === 'HEAD' && request.response()?.ok()))) return;
+          if (failedRequests.length < 100) failedRequests.push({ url: request.url().slice(0, 2000), error });
+        });
         page.on('response',r=>{if(r.status()>=400&&failedRequests.length<100)failedRequests.push({url:r.url().slice(0,2000),error:`HTTP ${r.status()}`});});
         page.on('dialog',d=>{void d.dismiss();});
         page.on('popup',p=>{void p?.close();});

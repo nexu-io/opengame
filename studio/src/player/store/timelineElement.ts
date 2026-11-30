@@ -8,7 +8,6 @@
  */
 
 import type { ClipManifestClip } from "../lib/playbackTypes";
-import { roundToCenti } from "../../utils/rounding";
 
 export interface TimelineElement {
   id: string;
@@ -70,6 +69,8 @@ export interface TimelineElement {
   masterChain?: string;
   /** Path from data-composition-src — identifies sub-composition elements */
   compositionSrc?: string;
+  /** True when this clip is or wraps a procedural <canvas> (outside an external sub-composition). */
+  containsCanvas?: boolean;
   /** Set by data-timeline-locked on the host element — disables move and trim in Studio. */
   timelineLocked?: boolean;
   /** Set by data-hidden on the host element — hides the clip in preview and render. */
@@ -120,14 +121,10 @@ type SavedClip = RowClock & Pick<TimelineElement, "duration">;
 const authoredOffset = (element: RowClock) =>
   element.authoredStartIsMasterTime ? 0 : (element.parentCompositionStart ?? 0);
 
-/**
- * Where a clip's edges sit once saved: its file stores the local start to the centisecond, and the
- * duration too when a resize writes it; a move keeps the authored duration.
- */
+/** Project the authored timing back onto the master clock for collision and guide checks. */
 export function savedClipEdges(element: SavedClip, start: number, resizedDuration?: number) {
-  const savedStart = authoredOffset(element) + roundToCenti(toAuthoredStart(element, start));
-  const duration = resizedDuration === undefined ? element.duration : roundToCenti(resizedDuration);
-  return { start: savedStart, end: savedStart + duration };
+  const savedStart = authoredOffset(element) + toAuthoredStart(element, start);
+  return { start: savedStart, end: savedStart + (resizedDuration ?? element.duration) };
 }
 
 /** The earliest master start this row can take: its host's start, or its own if already earlier. */
@@ -176,6 +173,9 @@ export type TimelineElementPatch = Partial<
     | "hasExplicitZIndex"
     | "playbackStart"
     | "hidden"
+    | "timelineLocked"
+    | "muted"
+    | "volume"
     | "audioGroup"
     | "audioGroupLabel"
     | "audioGroupVolume"
@@ -205,4 +205,9 @@ export interface SubCompositionHostState {
   timelineRole?: string;
   fxChain?: string;
   automation?: string;
+}
+
+/** Assign root text a temporary lane above authored clips before display normalization. */
+export function implicitTextLane(index: number): number {
+  return -100000 + index;
 }

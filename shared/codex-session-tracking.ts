@@ -928,7 +928,7 @@ export async function syncActiveCodexThreads(
     const ctx = await loadSessionTrackingContext(directory, env);
     if (!ctx) return { syncedTurns: 0, activeThreads: 0 };
 
-    const snapshotMap = await withProcessLock(activeThreadsLockPath(directory), () => readActiveThreadsUnlocked(directory), 5000).catch(() => ({}));
+    const snapshotMap: Record<string, ActiveCodexThread> = await withProcessLock(activeThreadsLockPath(directory), () => readActiveThreadsUnlocked(directory), 5000).catch(() => ({}));
     const entries = Object.values(snapshotMap);
     if (!entries.length) return { syncedTurns: 0, activeThreads: 0 };
 

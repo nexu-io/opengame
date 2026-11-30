@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { browserAutomation, browserExecutable } from "../browser.ts";
+import { browserAutomation, browserExecutable } from "../shared/browser-executable.ts";
 import { pluginRoot } from "../hyperframes.ts";
 import { requireNativeRuntime } from "../scripts/npm-runtime.mjs";
 import { brandWebsite, fetchBrandResource, resolveBrandAddresses } from "./brand-network.ts";

@@ -25,14 +25,15 @@ const SK_RE = /\bsk-[A-Za-z0-9_-]{8,}\b/g;
 
 function compilePathMatchers(extraPaths: Array<string | undefined>): RegExp[] {
   const unique = new Set<string>();
-  const matchers: RegExp[] = [];
+  const normalized: string[] = [];
   for (const raw of [os.homedir(), ...extraPaths]) {
     const trimmed = raw?.trim();
     if (!trimmed || trimmed.length <= 1 || unique.has(trimmed)) continue;
     unique.add(trimmed);
-    matchers.push(new RegExp(escapeRegex(trimmed), 'gi'));
+    normalized.push(trimmed);
   }
-  return matchers;
+  normalized.sort((a, b) => b.length - a.length);
+  return normalized.map(value => new RegExp(escapeRegex(value), 'gi'));
 }
 
 function redactWithMatchers(text: string, pathMatchers: readonly RegExp[]): string {
@@ -159,12 +160,19 @@ export class DesktopLogger {
     return text.length > maxChars ? text.slice(text.length - maxChars) : text;
   }
 
-  markSessionStarted(info: { version: string; platform: string; arch: string }): void {
+  markSessionStarted(info: { version: string; platform: string; arch: string }): {
+    previousExitUnclean: boolean;
+    previousVersion?: string;
+  } {
     const sessionFile = path.join(this.logDir, 'session-state.json');
+    let previousExitUnclean = false;
+    let previousVersion: string | undefined;
     if (existsSync(sessionFile)) {
       try {
         const prev = JSON.parse(readFileSync(sessionFile, 'utf8'));
         if (prev?.active === true) {
+          previousExitUnclean = true;
+          previousVersion = typeof prev.version === 'string' ? prev.version : undefined;
           this.writeCrashMarker('unclean-previous-exit', {
             previousSessionStartedAt: prev.startedAt,
             previousVersion: prev.version,
@@ -190,6 +198,7 @@ export class DesktopLogger {
       ),
       'utf8',
     );
+    return { previousExitUnclean, ...(previousVersion ? { previousVersion } : {}) };
   }
 
   markSessionEnded(reason = 'normal-exit'): void {

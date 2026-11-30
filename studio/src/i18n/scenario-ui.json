@@ -1,7 +1,7 @@
 {
   "zh-CN": {
-    "Supported formats \u00b7 {formats}": "支持的格式 · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "图片（{images}） · 视频（{video}） · 音频（{audio}）",
+    "Supported formats · {formats}": "支持的格式 · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "图片（{images}） · 视频（{video}） · 音频（{audio}）",
     "Choose a first frame to continue.": "请选择一张首帧图片后再继续。",
     "Changed fields ({count})": "有变化的字段（{count}）",
     "No field changes": "两个版本的字段内容一致。",
@@ -1002,11 +1002,14 @@
     "Super Agent finished making the kit.": "Super Agent 已生成完整套。",
     "Super Agent stopped before the kit was finished.": "Super Agent 中途停了，整套还没做完。",
     "Review in Super Agent": "去 Super Agent 确认",
-    "See the process": "查看过程"
+    "See the process": "查看过程",
+    "Generate consistent character frames from reference photos, or upload your own.": "使用参考照片生成一致的角色画面，或上传你自己的照片。",
+    "Workflows are coming in Phase 2.": "工作流将在第二阶段上线。",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "场景工作流计划在 OpenMotion Cloud 第二阶段提供。"
   },
   "ja": {
-    "Supported formats \u00b7 {formats}": "対応形式 · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "画像（{images}） · 動画（{video}） · 音声（{audio}）",
+    "Supported formats · {formats}": "対応形式 · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "画像（{images}） · 動画（{video}） · 音声（{audio}）",
     "Choose a first frame to continue.": "続行するには最初のフレーム画像を選択してください。",
     "Changed fields ({count})": "変更された項目（{count}）",
     "No field changes": "項目に変更はありません。",
@@ -2007,11 +2010,14 @@
     "Super Agent finished making the kit.": "Super Agent が一式を作成しました。",
     "Super Agent stopped before the kit was finished.": "Super Agent が途中で止まり、一式はまだ完成していません。",
     "Review in Super Agent": "Super Agent で承認",
-    "See the process": "過程を見る"
+    "See the process": "過程を見る",
+    "Generate consistent character frames from reference photos, or upload your own.": "参照写真から一貫したキャラクター画像を生成するか、自分の写真をアップロードします。",
+    "Workflows are coming in Phase 2.": "ワークフローはフェーズ 2 で提供予定です。",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "シナリオワークフローは OpenMotion Cloud のフェーズ 2 で提供予定です。"
   },
   "ko": {
-    "Supported formats \u00b7 {formats}": "지원 형식 · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "이미지({images}) · 동영상({video}) · 오디오({audio})",
+    "Supported formats · {formats}": "지원 형식 · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "이미지({images}) · 동영상({video}) · 오디오({audio})",
     "Choose a first frame to continue.": "계속하려면 첫 프레임 이미지를 선택하세요.",
     "Changed fields ({count})": "변경된 필드({count})",
     "No field changes": "변경된 필드가 없습니다.",
@@ -3012,11 +3018,14 @@
     "Super Agent finished making the kit.": "Super Agent가 한 세트를 완성했습니다.",
     "Super Agent stopped before the kit was finished.": "Super Agent가 중간에 멈춰 세트가 아직 완성되지 않았습니다.",
     "Review in Super Agent": "Super Agent에서 승인",
-    "See the process": "과정 보기"
+    "See the process": "과정 보기",
+    "Generate consistent character frames from reference photos, or upload your own.": "참조 사진으로 일관된 캐릭터 프레임을 생성하거나 직접 업로드하세요.",
+    "Workflows are coming in Phase 2.": "워크플로는 Phase 2에서 제공될 예정입니다.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "시나리오 워크플로는 OpenMotion Cloud의 Phase 2에 제공될 예정입니다."
   },
   "de": {
-    "Supported formats \u00b7 {formats}": "Unterstützte Formate · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "Bilder ({images}) · Video ({video}) · Audio ({audio})",
+    "Supported formats · {formats}": "Unterstützte Formate · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "Bilder ({images}) · Video ({video}) · Audio ({audio})",
     "Choose a first frame to continue.": "Wähle ein Startbild aus, um fortzufahren.",
     "Changed fields ({count})": "Geänderte Felder ({count})",
     "No field changes": "Keine Feldänderungen.",
@@ -4017,11 +4026,14 @@
     "Super Agent finished making the kit.": "Super Agent hat das Set fertiggestellt.",
     "Super Agent stopped before the kit was finished.": "Super Agent hat angehalten, bevor das Set fertig war.",
     "Review in Super Agent": "In Super Agent freigeben",
-    "See the process": "Ablauf ansehen"
+    "See the process": "Ablauf ansehen",
+    "Generate consistent character frames from reference photos, or upload your own.": "Generieren Sie konsistente Charakterbilder aus Referenzfotos oder laden Sie eigene hoch.",
+    "Workflows are coming in Phase 2.": "Workflows folgen in Phase 2.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "Szenario-Workflows sind für Phase 2 in OpenMotion Cloud geplant."
   },
   "fr": {
-    "Supported formats \u00b7 {formats}": "Formats pris en charge · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "Images ({images}) · Vidéo ({video}) · Audio ({audio})",
+    "Supported formats · {formats}": "Formats pris en charge · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "Images ({images}) · Vidéo ({video}) · Audio ({audio})",
     "Choose a first frame to continue.": "Sélectionnez une image de départ pour continuer.",
     "Changed fields ({count})": "Champs modifiés ({count})",
     "No field changes": "Aucun champ modifié.",
@@ -5022,11 +5034,14 @@
     "Super Agent finished making the kit.": "Super Agent a terminé le kit.",
     "Super Agent stopped before the kit was finished.": "Super Agent s’est arrêté avant la fin du kit.",
     "Review in Super Agent": "Approuver dans Super Agent",
-    "See the process": "Voir le déroulé"
+    "See the process": "Voir le déroulé",
+    "Generate consistent character frames from reference photos, or upload your own.": "Générez des images cohérentes du personnage à partir de photos de référence ou importez vos propres photos.",
+    "Workflows are coming in Phase 2.": "Les flux de travail arrivent en phase 2.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "Les flux de travail de scénarios sont prévus pour la phase 2 dans OpenMotion Cloud."
   },
   "ru": {
-    "Supported formats \u00b7 {formats}": "Поддерживаемые форматы · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "Изображения ({images}) · Видео ({video}) · Аудио ({audio})",
+    "Supported formats · {formats}": "Поддерживаемые форматы · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "Изображения ({images}) · Видео ({video}) · Аудио ({audio})",
     "Choose a first frame to continue.": "Чтобы продолжить, выберите изображение для первого кадра.",
     "Changed fields ({count})": "Изменённые поля ({count})",
     "No field changes": "Поля не изменились.",
@@ -6027,11 +6042,14 @@
     "Super Agent finished making the kit.": "Super Agent закончил набор.",
     "Super Agent stopped before the kit was finished.": "Super Agent остановился, не закончив набор.",
     "Review in Super Agent": "Подтвердить в Super Agent",
-    "See the process": "Посмотреть процесс"
+    "See the process": "Посмотреть процесс",
+    "Generate consistent character frames from reference photos, or upload your own.": "Сгенерируйте кадры с единым образом персонажа по референсным фотографиям или загрузите свои.",
+    "Workflows are coming in Phase 2.": "Сценарии появятся во 2-й фазе.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "Сценарные рабочие процессы запланированы на 2-ю фазу в OpenMotion Cloud."
   },
   "es": {
-    "Supported formats \u00b7 {formats}": "Formatos compatibles · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "Imágenes ({images}) · Vídeo ({video}) · Audio ({audio})",
+    "Supported formats · {formats}": "Formatos compatibles · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "Imágenes ({images}) · Vídeo ({video}) · Audio ({audio})",
     "Choose a first frame to continue.": "Elige una imagen para el primer fotograma para continuar.",
     "Changed fields ({count})": "Campos modificados ({count})",
     "No field changes": "No hay cambios en los campos.",
@@ -7032,11 +7050,14 @@
     "Super Agent finished making the kit.": "Super Agent terminó el kit.",
     "Super Agent stopped before the kit was finished.": "Super Agent se detuvo antes de terminar el kit.",
     "Review in Super Agent": "Aprobar en Super Agent",
-    "See the process": "Ver el proceso"
+    "See the process": "Ver el proceso",
+    "Generate consistent character frames from reference photos, or upload your own.": "Genera imágenes coherentes del personaje a partir de fotos de referencia o sube las tuyas.",
+    "Workflows are coming in Phase 2.": "Los flujos de trabajo llegarán en la fase 2.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "Los flujos de trabajo por escenarios están previstos para la fase 2 en OpenMotion Cloud."
   },
   "pt-BR": {
-    "Supported formats \u00b7 {formats}": "Formatos compatíveis · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "Imagens ({images}) · Vídeo ({video}) · Áudio ({audio})",
+    "Supported formats · {formats}": "Formatos compatíveis · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "Imagens ({images}) · Vídeo ({video}) · Áudio ({audio})",
     "Choose a first frame to continue.": "Selecione uma imagem para o primeiro quadro para continuar.",
     "Changed fields ({count})": "Campos alterados ({count})",
     "No field changes": "Nenhum campo foi alterado.",
@@ -8037,11 +8058,14 @@
     "Super Agent finished making the kit.": "O Super Agent terminou o kit.",
     "Super Agent stopped before the kit was finished.": "O Super Agent parou antes de terminar o kit.",
     "Review in Super Agent": "Aprovar no Super Agent",
-    "See the process": "Ver o processo"
+    "See the process": "Ver o processo",
+    "Generate consistent character frames from reference photos, or upload your own.": "Gere imagens consistentes do personagem com fotos de referência ou envie as suas.",
+    "Workflows are coming in Phase 2.": "Os fluxos de trabalho chegarão na Fase 2.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "Os fluxos de trabalho de cenários estão previstos para a Fase 2 no OpenMotion Cloud."
   },
   "it": {
-    "Supported formats \u00b7 {formats}": "Formati supportati · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "Immagini ({images}) · Video ({video}) · Audio ({audio})",
+    "Supported formats · {formats}": "Formati supportati · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "Immagini ({images}) · Video ({video}) · Audio ({audio})",
     "Choose a first frame to continue.": "Seleziona un’immagine per il primo fotogramma per continuare.",
     "Changed fields ({count})": "Campi modificati ({count})",
     "No field changes": "Nessun campo modificato.",
@@ -9042,11 +9066,14 @@
     "Super Agent finished making the kit.": "Super Agent ha completato il kit.",
     "Super Agent stopped before the kit was finished.": "Super Agent si è fermato prima di completare il kit.",
     "Review in Super Agent": "Approva in Super Agent",
-    "See the process": "Vedi il processo"
+    "See the process": "Vedi il processo",
+    "Generate consistent character frames from reference photos, or upload your own.": "Genera immagini coerenti del personaggio a partire da foto di riferimento o carica le tue.",
+    "Workflows are coming in Phase 2.": "I flussi di lavoro arriveranno nella Fase 2.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "I flussi di lavoro per scenari sono previsti nella Fase 2 di OpenMotion Cloud."
   },
   "tr": {
-    "Supported formats \u00b7 {formats}": "Desteklenen biçimler · {formats}",
-    "Images ({images}) \u00b7 Video ({video}) \u00b7 Audio ({audio})": "Görseller ({images}) · Video ({video}) · Ses ({audio})",
+    "Supported formats · {formats}": "Desteklenen biçimler · {formats}",
+    "Images ({images}) · Video ({video}) · Audio ({audio})": "Görseller ({images}) · Video ({video}) · Ses ({audio})",
     "Choose a first frame to continue.": "Devam etmek için bir ilk kare görseli seçin.",
     "Changed fields ({count})": "Değişen alanlar ({count})",
     "No field changes": "Hiçbir alan değişmedi.",
@@ -10047,6 +10074,9 @@
     "Super Agent finished making the kit.": "Super Agent seti tamamladı.",
     "Super Agent stopped before the kit was finished.": "Super Agent set bitmeden durdu.",
     "Review in Super Agent": "Super Agent’ta onayla",
-    "See the process": "Süreci gör"
+    "See the process": "Süreci gör",
+    "Generate consistent character frames from reference photos, or upload your own.": "Referans fotoğraflardan tutarlı karakter kareleri üretin veya kendi fotoğraflarınızı yükleyin.",
+    "Workflows are coming in Phase 2.": "İş akışları Faz 2’de gelecek.",
+    "Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.": "Senaryo iş akışları OpenMotion Cloud’da Faz 2 için planlanmıştır."
   }
 }

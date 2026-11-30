@@ -2,6 +2,7 @@ import {
   getStudioSaveErrorMessage,
   getStudioSaveStatusCode,
   StudioFileConflictError,
+  wasDiscardedStudioEdit,
   type StudioSaveDrainResult,
 } from "./studioSaveDiagnostics";
 
@@ -72,6 +73,7 @@ export function createDomEditSaveQueue(options: DomEditSaveQueueOptions = {}): D
       }
       return result;
     } catch (error) {
+      if (wasDiscardedStudioEdit(error)) throw error;
       drainError = error;
       consecutiveFailures += 1;
       if (getStudioSaveStatusCode(error) === 409 || consecutiveFailures >= failureThreshold)

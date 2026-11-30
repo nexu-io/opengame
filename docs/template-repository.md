@@ -51,19 +51,19 @@ Add or edit the unpacked project under `<id>/source/`, retaining its relative as
 
 Repository and hosted entries do not require a `url` on each project file, an `indexUrl`, a `projectFileUrl` ZIP download or a new `sourceArchive`. Do not upload revised source or ZIPs to `r.open-design.ai` to complete a repository contribution. Existing CMS links can remain for imported content, but changing source does not require publishing replacements there. Tests of repository/hosted contributions should verify registered paths, hashes and copying from the selected source; only CMS-mode tests require CMS file URLs.
 
-Validate through local Studio and MCP using the checkout files; fetch optional LFS media first when needed. After final review, maintainers use **Prepare and merge PR** to transfer eligible media and merge the prepared PR. After merge, main synchronization publishes registered source files and hosted metadata automatically. It does not generate a replacement CMS ZIP or publish the website's CMS catalog.
+Validate through local Studio and MCP using the checkout files; fetch optional LFS media first when needed. Merge the reviewed PR normally with large media in Git LFS. The main workflow automatically uploads and verifies resources, publishes the catalog, and proposes and merges its verified cleanup through normal branch checks. It does not generate a replacement CMS ZIP or publish the website's CMS catalog.
 
 ## Contribute media without CMS access
 
-Add media under `<id>/source/assets/` and reference it by a relative path from the template's HTML/Markdown. No CMS or S3 account is required. Keep small images/fonts at most 100 KB in ordinary Git. For a larger file, commit the actual file (at most 50 MiB), or use the existing LFS path under `assets/lfs/`. Refresh the source manifest and open the original PR normally. Optional `template.json.localMedia` selects a logical preview/poster path:
+Add media under `<id>/source/assets/` and reference it by a relative path from the template's HTML/Markdown. No CMS or S3 account is required. Keep small images/fonts at most 100 KB in ordinary Git. For larger files and video/audio, use Git LFS under `assets/lfs/` (at most 50 MiB per file). Refresh the source manifest and open the original PR normally. Optional `template.json.localMedia` selects a logical preview/poster path:
 
 ```json
-"localMedia": { "preview": "assets/reference.mp4", "poster": "assets/poster.webp" }
+"localMedia": { "preview": "assets/lfs/reference.mp4", "poster": "assets/poster.webp" }
 ```
 
-When the final content is reviewed, a maintainer runs **Actions → Prepare and merge PR** on `main` in `nexu-io/opengame` for that PR. It uploads changed media, verifies public downloads, replaces the files with links/identities and adds a cleanup commit to the same PR. A separate job then waits for CI and review of that exact commit before Squash merging through GitHub. The original author is retained. Personal forks must enable **Allow edits from maintainers**. There is no upload on every draft push, no replacement PR and no patch for the contributor to apply.
+Merge the reviewed PR normally. A push to `main` triggers upload, public hash verification and catalog publication. An automatic cleanup PR replaces eligible media with R2 references, refreshes source manifests and `entry.files`, then merges after the repository's checks and review requirements pass. No manual Actions entry or contributor fork edit is needed.
 
-Raw large files can fail CI before preparation. After cleanup, the workflow waits for the new commit's CI and required review before Squash merge. If the contributor pushes another commit, the run stops; no new content is merged implicitly. If the contributor later revises media, prepare that revision again. See [the maintainer entry, one-time setup and failure behavior](repository-storage.md#prepare-final-pr-media-before-merging).
+Large raw Git files remain invalid; contribute them through LFS. Upload or verification failures leave main's source intact. Cleanup failures leave the automation PR visible. See [automatic publication, configuration and retry behavior](repository-storage.md#automatic-publication-after-merging).
 
 Transferred media is publicly linked in HTML/Markdown, catalog previews and MCP detail. The original path, bytes and SHA-256 remain in `remoteAssets` and `source/manifest.json`. Public R2 bytes retain the original hash; existing CMS rendition/original pairs retain their separate identities. Network access is required to view linked media. Existing LFS-only contributions remain readable after their scoped pull:
 
@@ -75,7 +75,7 @@ git lfs pull --include="library/templates/catalog/<id>/source/assets/lfs/**" --e
 
 The final tree permits source text at most 1 MiB, ordinary images/fonts at most 100 KB, media at most 50 MiB per file and 150 MiB total assets per template. The repository-wide ordinary Git total has an advisory target of 128 MiB; exceeding it reports a warning without blocking the PR or media preparation. There is no separate catalog-wide total cap. Metadata, manifests, small assets, LFS pointers/attributes and remote identities must agree. Archives, generated output, symlinks, disguised binary source and unregistered files fail validation. A transferred asset must not also remain in Git.
 
-CI validates the final merge tree without media downloads or upload credentials, and requires Squash-only repository settings. Local checks with an explicit base SHA still provide a stricter intermediate-history audit. Technical checks do not replace rights review, actual media playback or visual acceptance. Configuring branch protection remains a separate repository decision.
+CI validates the final merge tree without media downloads or upload credentials. Local checks with an explicit base SHA still provide a stricter intermediate-history audit. Technical checks do not replace rights review, actual media playback or visual acceptance. Configuring branch protection remains a separate repository decision.
 
 ## Source to publication
 
@@ -89,7 +89,7 @@ Source Studio and MCP consume repository edits locally. NPM installations withou
 
 ## Hosted catalog publication
 
-Merging template changes into `main` in `nexu-io/opengame` runs `publish-template-catalog.yml`. It fetches catalog LFS bytes, uploads source objects keyed by SHA-256, reuses existing objects, and publishes immutable metadata under `https://releases.open-design.ai/open-game/templates/snapshots/<commit>/`. Only after those uploads succeed does it update `https://releases.open-design.ai/open-game/templates/main/catalog.json`.
+Merging template changes into `main` in `nexu-io/opengame` runs `publish-template-catalog.yml`. The unified media, game and catalog job fetches LFS bytes, uploads source objects keyed by SHA-256, reuses existing objects, and publishes immutable metadata under `https://releases.open-design.ai/open-game/templates/snapshots/<commit>/`. Only after those uploads succeed does it update `https://releases.open-design.ai/open-game/templates/main/catalog.json`.
 
 The publisher preserves `template.json` and `source/manifest.json` bytes and generates a separate `hosted-files.json` for logical-path-to-object lookup. It does not rewrite contributed files or existing CMS media URLs. Newly added source files are registered by `npm run templates:manifest -- <id>`; the same file manifest supports local and hosted reads. Editable project files in `template.json.entry.files` retain their path, size and hash fields; a download URL is optional for repository/hosted entries, which read the registered source file. CMS entries still require their CMS download URL.
 

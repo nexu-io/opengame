@@ -34,6 +34,356 @@ export function runtimeEnv(): NodeJS.ProcessEnv {
 }
 
 export type CommandResult = { code: number; signal?: NodeJS.Signals; stdout: string; stderr: string };
+
+export interface IsolatedExecuteOptions {
+  readonly env: Record<string, string>;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+  readonly onStdoutLine?: (line: string) => void;
+  readonly onStderrLine?: (line: string) => void;
+}
+
+/**
+ * Execute a subprocess inside `worker-render` using ONLY the strictly allowlisted `options.env`.
+ * Unlike `execute()`, this NEVER inherits `process.env` or `runtimeEnv()` and enforces
+ * `assertRenderSubprocessEnvClean(options.env)` before spawning Chromium / Hyperframes.
+ */
+export async function executeIsolated(
+  command: string,
+  args: string[],
+  cwd: string,
+  options: IsolatedExecuteOptions,
+): Promise<CommandResult> {
+  const { assertRenderSubprocessEnvClean } = await import('./src/workers/render-env.ts');
+  assertRenderSubprocessEnvClean(options.env);
+  const timeout = options.timeoutMs ?? 25 * 60_000;
+  const signal = options.signal;
+
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('COMMAND_CANCELLED'));
+      return;
+    }
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...options.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    });
+    commands.add(child);
+    let stdout = '';
+    let stderr = '';
+    let stdoutLineBuf = '';
+    let stderrLineBuf = '';
+    let timedOut = false;
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminate(child);
+    }, timeout);
+    const killer = setTimeout(() => terminate(child, 'SIGKILL'), timeout + 5000);
+    let cancellationKiller: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+      terminate(child);
+      cancellationKiller = setTimeout(() => terminate(child, 'SIGKILL'), 5000);
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+
+    const flushLines = (chunk: string, buf: string, callback?: (line: string) => void): string => {
+      if (!callback) return '';
+      let combined = buf + chunk;
+      let idx = combined.indexOf('\n');
+      while (idx >= 0) {
+        const line = combined.slice(0, idx).replace(/\r$/, '');
+        combined = combined.slice(idx + 1);
+        try {
+          callback(line);
+        } catch {
+          // Never allow progress listener error to crash subprocess lifecycle handling.
+        }
+        idx = combined.indexOf('\n');
+      }
+      return combined;
+    };
+
+    const cleanup = () => {
+      commands.delete(child);
+      clearTimeout(timer);
+      clearTimeout(killer);
+      clearTimeout(cancellationKiller);
+      signal?.removeEventListener('abort', cancel);
+    };
+
+    child.stdout.on('data', (data) => {
+      const text = String(data);
+      stdout = (stdout + text).slice(-4 * 1024 * 1024);
+      stdoutLineBuf = flushLines(text, stdoutLineBuf, options.onStdoutLine);
+    });
+    child.stderr.on('data', (data) => {
+      const text = String(data);
+      stderr = (stderr + text).slice(-64 * 1024);
+      stderrLineBuf = flushLines(text, stderrLineBuf, options.onStderrLine);
+    });
+    child.on('error', (error) => {
+      cleanup();
+      reject(error);
+    });
+    child.on('close', (code) => {
+      if (stdoutLineBuf.length > 0 && options.onStdoutLine) {
+        try {
+          options.onStdoutLine(stdoutLineBuf.replace(/\r$/, ''));
+        } catch {
+          // Ignore trailing callback error.
+        }
+      }
+      if (stderrLineBuf.length > 0 && options.onStderrLine) {
+        try {
+          options.onStderrLine(stderrLineBuf.replace(/\r$/, ''));
+        } catch {
+          // Ignore trailing callback error.
+        }
+      }
+      cleanup();
+      if (signal?.aborted) {
+        reject(new Error('COMMAND_CANCELLED'));
+      } else if (timedOut) {
+        reject(Object.assign(new Error('Hyperframes render timed out: ' + stderr.slice(-1000)), { code: 'COMMAND_TIMEOUT' }));
+      } else {
+        resolve({ code: code ?? 1, stdout, stderr });
+      }
+    });
+  });
+}
+
+export async function runHyperframesIsolated(
+  runtimeRoot: string,
+  directory: string,
+  args: string[],
+  options: IsolatedExecuteOptions,
+): Promise<CommandResult> {
+  return executeIsolated(process.execPath, [cliPath(runtimeRoot), ...args], directory, options);
+}
+
+export async function inspectProjectIsolated(
+  runtimeRoot: string,
+  directory: string,
+  view: 'info' | 'lint' | 'timeline',
+  options: IsolatedExecuteOptions,
+): Promise<{ exitCode: number; result: unknown }> {
+  const result =
+    view === 'lint'
+      ? await executeIsolated(
+          process.execPath,
+          [path.join(pluginRoot, 'scripts/lint-project.mjs'), runtimeRoot, directory],
+          directory,
+          options,
+        )
+      : await runHyperframesIsolated(runtimeRoot, directory, [view, '.', '--json'], options);
+  try {
+    return { exitCode: result.code, result: JSON.parse(result.stdout) };
+  } catch {
+    throw new Error(`Hyperframes ${view} failed: ${(result.stderr || result.stdout).slice(-1500)}`);
+  }
+}
+
+function readHtmlAttribute(element: Element, name: string): string | undefined {
+  return Array.from(element.attributes).find((item) => item.name.toLowerCase() === name)?.value;
+}
+
+function findRootCompositionInDocument(
+  document: Document,
+  parseHTMLContent: (html: string) => Document,
+): { root: Element; fromTemplate: boolean } | undefined {
+  const pickRoot = (doc: Document): Element | undefined => {
+    const compositions = Array.from(doc.querySelectorAll('*')) as Element[];
+    const roots = compositions.filter((element) => readHtmlAttribute(element, 'data-composition-id') !== undefined);
+    return roots.find((element) => readHtmlAttribute(element, 'data-root') === 'true') || roots[0];
+  };
+
+  const direct = pickRoot(document);
+  if (direct) return { root: direct, fromTemplate: false };
+
+  for (const template of Array.from(document.querySelectorAll('template')) as Element[]) {
+    const innerHtml = template.innerHTML;
+    if (!innerHtml) continue;
+    const innerRoot = pickRoot(parseHTMLContent(innerHtml));
+    if (innerRoot) return { root: innerRoot, fromTemplate: true };
+  }
+
+  return undefined;
+}
+
+function parsePositiveNumberAttr(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const parsed = Number(raw.trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseDurationSecondsAttr(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+))(ms|s)?$/i.exec(trimmed);
+  if (!match) return undefined;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return undefined;
+  return match[2]?.toLowerCase() === 'ms' ? value / 1000 : value;
+}
+
+async function resolveSnapshotCompositionContext(
+  runtimeRoot: string,
+  directory: string,
+  compositionPath: string,
+) {
+  const coreRoot = path.join(runtimeRoot, 'node_modules/@hyperframes/core');
+  const core = JSON.parse(await readFile(path.join(coreRoot, 'package.json'), 'utf8'));
+  const [
+    { parseHTMLContent, isTemplateEntry, extractStandaloneEntryFromIndex },
+    { parseFps, fpsToNumber, CANVAS_DIMENSIONS },
+  ] = await Promise.all([
+    import(pathToFileURL(path.join(coreRoot, core.exports['./compiler'].import)).href),
+    import(pathToFileURL(path.join(coreRoot, core.exports['.'].import)).href),
+  ]);
+
+  const entryHtml = await readFile(path.join(directory, compositionPath), 'utf8');
+  const entryDoc = parseHTMLContent(entryHtml);
+  const found = findRootCompositionInDocument(entryDoc, parseHTMLContent);
+  if (!found) {
+    return {
+      sceneRoot: undefined,
+      fromTemplate: false,
+      shellRoot: undefined,
+      parseFps,
+      fpsToNumber,
+      CANVAS_DIMENSIONS,
+    };
+  }
+
+  // Match hyperframes@0.9.7 producer: a <template>-wrapped sub-scene is rendered inside
+  // the host shell extracted from index.html (inheriting root canvas width/height and
+  // falling back to the host mount's data-duration when the scene omits data-duration).
+  let shellRoot: Element | undefined;
+  if (compositionPath !== 'index.html' && isTemplateEntry(entryHtml)) {
+    const indexHtml = await readFile(path.join(directory, 'index.html'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (indexHtml !== null) {
+      const standaloneHtml = extractStandaloneEntryFromIndex(indexHtml, compositionPath, entryHtml);
+      if (standaloneHtml) {
+        shellRoot = findRootCompositionInDocument(parseHTMLContent(standaloneHtml), parseHTMLContent)?.root;
+      }
+    }
+  }
+
+  return {
+    sceneRoot: found.root,
+    fromTemplate: found.fromTemplate,
+    shellRoot,
+    parseFps,
+    fpsToNumber,
+    CANVAS_DIMENSIONS,
+  };
+}
+
+/**
+ * Resolve the authored default `data-fps` for a `<template>`-wrapped sub-scene (falling back to
+ * its `index.html` host shell's `data-fps`). Needed because `hyperframes@0.9.7` CLI's
+ * `readCompositionFps` only scans top-level elements and falls back to 30 fps unless `--fps`
+ * is passed explicitly.
+ */
+export async function resolveTemplateDefaultFps(
+  runtimeRoot: string,
+  directory: string,
+  compositionPath: string,
+): Promise<string | undefined> {
+  if (compositionPath === 'index.html') return undefined;
+  const ctx = await resolveSnapshotCompositionContext(runtimeRoot, directory, compositionPath);
+  if (!ctx.sceneRoot || !ctx.fromTemplate) return undefined;
+  const rawFps =
+    readHtmlAttribute(ctx.sceneRoot, 'data-fps')?.trim() ||
+    (ctx.shellRoot ? readHtmlAttribute(ctx.shellRoot, 'data-fps')?.trim() : undefined);
+  if (!rawFps) return undefined;
+  const parsed = ctx.parseFps(rawFps);
+  return parsed.ok ? rawFps : undefined;
+}
+
+async function resolveSnapshotExportExpectation(
+  runtimeRoot: string,
+  directory: string,
+  compositionPath: string,
+  infoResult: Record<string, unknown>,
+  messages: { missingRoot: string; invalidFpsPrefix: string },
+) {
+  const { sceneRoot, shellRoot, parseFps, fpsToNumber, CANVAS_DIMENSIONS } =
+    await resolveSnapshotCompositionContext(runtimeRoot, directory, compositionPath);
+  if (!sceneRoot) throw new Error(messages.missingRoot);
+
+  const dimensionsMap = (CANVAS_DIMENSIONS ?? {}) as Record<string, { readonly width: number; readonly height: number }>;
+  const declaredResolution =
+    (shellRoot ? readHtmlAttribute(shellRoot, 'data-resolution')?.trim() : undefined) ||
+    readHtmlAttribute(sceneRoot, 'data-resolution')?.trim();
+  const resolutionFallback = declaredResolution ? dimensionsMap[declaredResolution] : undefined;
+
+  const width =
+    (typeof infoResult.width === 'number' ? infoResult.width : undefined) ??
+    parsePositiveNumberAttr(shellRoot ? readHtmlAttribute(shellRoot, 'data-width') : undefined) ??
+    parsePositiveNumberAttr(readHtmlAttribute(sceneRoot, 'data-width')) ??
+    resolutionFallback?.width ??
+    Number.NaN;
+  const height =
+    (typeof infoResult.height === 'number' ? infoResult.height : undefined) ??
+    parsePositiveNumberAttr(shellRoot ? readHtmlAttribute(shellRoot, 'data-height') : undefined) ??
+    parsePositiveNumberAttr(readHtmlAttribute(sceneRoot, 'data-height')) ??
+    resolutionFallback?.height ??
+    Number.NaN;
+  const duration =
+    (typeof infoResult.duration === 'number' ? infoResult.duration : undefined) ??
+    parseDurationSecondsAttr(
+      shellRoot
+        ? (readHtmlAttribute(shellRoot, 'data-duration') ?? readHtmlAttribute(shellRoot, 'data-composition-duration'))
+        : undefined,
+    ) ??
+    parseDurationSecondsAttr(
+      readHtmlAttribute(sceneRoot, 'data-duration') ?? readHtmlAttribute(sceneRoot, 'data-composition-duration'),
+    ) ??
+    Number.NaN;
+
+  const rawFps =
+    readHtmlAttribute(sceneRoot, 'data-fps')?.trim() ||
+    (shellRoot ? readHtmlAttribute(shellRoot, 'data-fps')?.trim() : undefined) ||
+    '30';
+  const fps = parseFps(rawFps);
+  if (!fps.ok) throw new Error(messages.invalidFpsPrefix + fps.reason);
+
+  return validateExportExpectation({
+    width,
+    height,
+    duration,
+    fps: fpsToNumber(fps.value),
+    audio: 'optional',
+  });
+}
+
+export async function snapshotExportExpectationIsolated(
+  runtimeRoot: string,
+  directory: string,
+  compositionPath: string,
+  options: IsolatedExecuteOptions,
+) {
+  const info =
+    compositionPath === 'index.html'
+      ? await inspectProjectIsolated(runtimeRoot, directory, 'info', options)
+      : null;
+  if (info?.exitCode) throw new Error('Failed to inspect export snapshot: ' + JSON.stringify(info.result));
+  const infoResult = (info?.result ?? {}) as Record<string, unknown>;
+  return resolveSnapshotExportExpectation(runtimeRoot, directory, compositionPath, infoResult, {
+    missingRoot: 'Export snapshot is missing a root composition',
+    invalidFpsPrefix: 'Export snapshot has invalid fps: ',
+  });
+}
+
 export function execute(command: string, args: string[], cwd: string, timeout = 120_000, environment: NodeJS.ProcessEnv = {}, signal?: AbortSignal): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new Error('COMMAND_CANCELLED')); return; }
@@ -123,22 +473,11 @@ export async function inspectProject(runtimeRoot: string, directory: string, vie
 export async function snapshotExportExpectation(runtimeRoot: string, directory: string, compositionPath = 'index.html') {
   const info = compositionPath === 'index.html' ? await inspectProject(runtimeRoot, directory, 'info') : null;
   if (info?.exitCode) throw new Error('无法读取导出快照规格：' + JSON.stringify(info.result));
-  const coreRoot = path.join(runtimeRoot, 'node_modules/@hyperframes/core');
-  const core = JSON.parse(await readFile(path.join(coreRoot, 'package.json'), 'utf8'));
-  const [{ parseHTMLContent }, { parseFps, fpsToNumber }] = await Promise.all([
-    import(pathToFileURL(path.join(coreRoot, core.exports['./compiler'].import)).href),
-    import(pathToFileURL(path.join(coreRoot, core.exports['.'].import)).href),
-  ]);
-  const document = parseHTMLContent(await readFile(path.join(directory, compositionPath), 'utf8'));
-  const attribute = (element: Element, name: string) => Array.from(element.attributes).find(item => item.name.toLowerCase() === name)?.value;
-  const compositions = Array.from(document.querySelectorAll('*')) as Element[];
-  const roots = compositions.filter(element => attribute(element, 'data-composition-id') !== undefined);
-  const root = roots.find(element => attribute(element, 'data-root') === 'true') || roots[0];
-  if (!root) throw new Error('导出快照缺少根 composition');
-  const fps = parseFps(attribute(root, 'data-fps')?.trim() || '30');
-  if (!fps.ok) throw new Error('导出快照帧率无效：' + fps.reason);
-  return validateExportExpectation({ width: info?.result.width ?? Number(attribute(root, 'data-width')), height: info?.result.height ?? Number(attribute(root, 'data-height')),
-    duration: info?.result.duration ?? Number(attribute(root, 'data-duration')), fps: fpsToNumber(fps.value), audio: 'optional' });
+  const infoResult = (info?.result ?? {}) as Record<string, unknown>;
+  return resolveSnapshotExportExpectation(runtimeRoot, directory, compositionPath, infoResult, {
+    missingRoot: '导出快照缺少根 composition',
+    invalidFpsPrefix: '导出快照帧率无效：',
+  });
 }
 
 export type Studio = { url: string; projectDirectory: string; alive: () => boolean; close: () => Promise<void>; openProject?: (id: string) => Promise<void> };
@@ -192,6 +531,7 @@ export async function startStudio(runtimeRoot: string, projectDirectory: string,
       const fail = (error: Error) => { clearTimeout(timer); reject(error); };
       child.once('error', fail);
       child.once('exit', code => fail(new Error(`Hyperframes Studio 已退出 (${code})，请查看 studio.log`)));
+      if (!child.stdout) return fail(new Error('Studio startup requires a stdout pipe'));
       child.stdout.on('data', data => {
         buffer += data;
         let newline;

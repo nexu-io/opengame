@@ -736,6 +736,7 @@
   "Code": "Kod",
   "Catalog": "Bileşen kitaplığı",
   "Preview": "Önizleme",
+  "Preview builders are busy. Try again shortly.": "Önizleme hizmeti meşgul. Biraz sonra yeniden deneyin.",
   "Timeline": "Zaman çizelgesi",
   "Design": "Tasarım",
   "Layers": "Katmanlar",
@@ -1820,5 +1821,7 @@
   "Moves with the selected main track clip": "Seçili ana parça klibiyle birlikte taşınır",
   "Trim left to playhead": "Oynatma kafasına kadar solu kırp",
   "Trim right to playhead": "Oynatma kafasına kadar sağı kırp",
-  "Screen too small to expand this panel": "Ekran bu paneli açmak için çok küçük"
+  "Screen too small to expand this panel": "Ekran bu paneli açmak için çok küçük",
+  "{label} picker": "{label} seçici",
+  "Pick {value0}": "{value0} seç"
 }

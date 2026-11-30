@@ -151,7 +151,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "本地链接已复制，仅限本机打开——点击“分享”即可发布到线上。",
     "Local link copied. It only opens on this computer.": "本地链接已复制，仅限本机打开。",
     "Art style": "画风",
-    "Playing": "试玩中"
+    "Playing": "试玩中",
+    "Game Studio is coming in Phase 2.": "游戏工作室将在第二阶段上线。",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "游戏工作室依赖本地游戏运行工具，计划在 OpenMotion Cloud 第二阶段提供。"
   },
   "ja": {
     "3D": "3D",
@@ -305,7 +307,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "ローカルリンクをコピーしました。このパソコンでのみ開けます。オンライン公開には「共有」を使用してください。",
     "Local link copied. It only opens on this computer.": "ローカルリンクをコピーしました。このパソコンでのみ開けます。",
     "Art style": "画風",
-    "Playing": "プレイ中"
+    "Playing": "プレイ中",
+    "Game Studio is coming in Phase 2.": "ゲームスタジオはフェーズ 2 で提供予定です。",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "ゲームスタジオはローカルのゲーム実行ツールを必要とするため、OpenMotion Cloud のフェーズ 2 で提供予定です。"
   },
   "ko": {
     "3D": "3D",
@@ -459,7 +463,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "로컬 링크를 복사했습니다. 이 컴퓨터에서만 열 수 있으며, 온라인 게시는 공유를 사용하세요.",
     "Local link copied. It only opens on this computer.": "로컬 링크를 복사했습니다. 이 컴퓨터에서만 열 수 있습니다.",
     "Art style": "화풍",
-    "Playing": "플레이 중"
+    "Playing": "플레이 중",
+    "Game Studio is coming in Phase 2.": "게임 스튜디오는 Phase 2에서 제공될 예정입니다.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "게임 스튜디오는 로컬 게임 런타임 도구가 필요하며 OpenMotion Cloud의 Phase 2에 제공될 예정입니다."
   },
   "de": {
     "3D": "3D",
@@ -613,7 +619,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "Lokaler Link kopiert. Er öffnet sich nur auf diesem Computer – nutze Teilen zum Veröffentlichen im Web.",
     "Local link copied. It only opens on this computer.": "Lokaler Link kopiert. Er öffnet sich nur auf diesem Computer.",
     "Art style": "Grafikstil",
-    "Playing": "Läuft"
+    "Playing": "Läuft",
+    "Game Studio is coming in Phase 2.": "Spielestudio folgt in Phase 2.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "Spielestudio erfordert lokale Spiel-Laufzeitwerkzeuge und ist für Phase 2 in OpenMotion Cloud geplant."
   },
   "fr": {
     "3D": "3D",
@@ -767,7 +775,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "Lien local copié. Il ne s’ouvre que sur cet ordinateur : utilisez Partager pour le publier en ligne.",
     "Local link copied. It only opens on this computer.": "Lien local copié. Il ne s’ouvre que sur cet ordinateur.",
     "Art style": "Style visuel",
-    "Playing": "En cours"
+    "Playing": "En cours",
+    "Game Studio is coming in Phase 2.": "Studio de jeux arrive en phase 2.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "Studio de jeux nécessite des outils d’exécution locaux et est prévu pour la phase 2 dans OpenMotion Cloud."
   },
   "ru": {
     "3D": "3D",
@@ -921,7 +931,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "Локальная ссылка скопирована. Она открывается только на этом компьютере — используйте «Поделиться» для публикации онлайн.",
     "Local link copied. It only opens on this computer.": "Локальная ссылка скопирована. Она открывается только на этом компьютере.",
     "Art style": "Стиль графики",
-    "Playing": "Игра запущена"
+    "Playing": "Игра запущена",
+    "Game Studio is coming in Phase 2.": "Игровая студия появится во 2-й фазе.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "Игровая студия требует локальных инструментов запуска игр и запланирована на 2-ю фазу в OpenMotion Cloud."
   },
   "es": {
     "3D": "3D",
@@ -1075,7 +1087,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "Enlace local copiado. Solo se abre en este ordenador; usa Compartir para publicarlo en línea.",
     "Local link copied. It only opens on this computer.": "Enlace local copiado. Solo se abre en este ordenador.",
     "Art style": "Estilo visual",
-    "Playing": "Jugando"
+    "Playing": "Jugando",
+    "Game Studio is coming in Phase 2.": "Estudio de juegos llegará en la fase 2.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "Estudio de juegos requiere herramientas locales de ejecución de juegos y está previsto para la fase 2 en OpenMotion Cloud."
   },
   "pt-BR": {
     "3D": "3D",
@@ -1229,7 +1243,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "Link local copiado. Ele só abre neste computador — use Compartilhar para publicar online.",
     "Local link copied. It only opens on this computer.": "Link local copiado. Ele só abre neste computador.",
     "Art style": "Estilo visual",
-    "Playing": "Jogando"
+    "Playing": "Jogando",
+    "Game Studio is coming in Phase 2.": "O Estúdio de jogos chegará na Fase 2.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "O Estúdio de jogos requer ferramentas locais de execução de jogos e está previsto para a Fase 2 no OpenMotion Cloud."
   },
   "it": {
     "3D": "3D",
@@ -1383,7 +1399,9 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "Link locale copiato. Si apre solo su questo computer: usa Condividi per pubblicarlo online.",
     "Local link copied. It only opens on this computer.": "Link locale copiato. Si apre solo su questo computer.",
     "Art style": "Stile grafico",
-    "Playing": "In gioco"
+    "Playing": "In gioco",
+    "Game Studio is coming in Phase 2.": "Studio giochi arriverà nella Fase 2.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "Studio giochi richiede strumenti locali di esecuzione dei giochi ed è previsto nella Fase 2 di OpenMotion Cloud."
   },
   "tr": {
     "3D": "3D",
@@ -1537,6 +1555,8 @@
     "Local link copied. It only opens on this computer — use Share to publish online.": "Yerel bağlantı kopyalandı. Yalnızca bu bilgisayarda açılır — çevrimiçi yayınlamak için Paylaş’ı kullanın.",
     "Local link copied. It only opens on this computer.": "Yerel bağlantı kopyalandı. Yalnızca bu bilgisayarda açılır.",
     "Art style": "Görsel stil",
-    "Playing": "Oynanıyor"
+    "Playing": "Oynanıyor",
+    "Game Studio is coming in Phase 2.": "Oyun Stüdyosu Faz 2’de gelecek.",
+    "Game Studio requires local game runtime tools and is scheduled for Phase 2 in OpenMotion Cloud.": "Oyun Stüdyosu yerel oyun çalıştırma araçları gerektirir ve OpenMotion Cloud’da Faz 2 için planlanmıştır."
   }
 }

@@ -1,0 +1,41 @@
+import { isSpaRoutePath } from '../../../shared/spa-routes';
+import {
+  initializeWorkspaceHistory,
+  navigateWorkspaceHistory,
+  workspaceHistoryIndex,
+  workspaceSettingsSource,
+} from './workspaceHistory';
+
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+const presentationKeys = ['embed', 'sidebar', 'conversation', 'hostChrome'];
+
+export function resolveWorkspaceLink(href: string, currentHref: string): URL | null {
+  let target: URL;
+  let current: URL;
+  try {
+    current = new URL(currentHref);
+    target = new URL(href, current);
+  } catch { return null; }
+  if (!/^https?:$/.test(target.protocol) || target.username || target.password || href.startsWith('#')) return null;
+  const sameLocalServer = loopbackHosts.has(target.hostname) && loopbackHosts.has(current.hostname)
+    && target.port === current.port && target.protocol === current.protocol;
+  if ((target.origin !== current.origin && !sameLocalServer) || !isSpaRoutePath(target.pathname)) return null;
+  const result = new URL(target.pathname + target.search + target.hash, current.origin);
+  // Agent handoff URLs may request an embedded view; navigation keeps the current app shell.
+  for (const key of presentationKeys) {
+    result.searchParams.delete(key);
+    if (current.searchParams.has(key)) result.searchParams.set(key, current.searchParams.get(key)!);
+  }
+  return result;
+}
+
+export function openWorkspaceLink(target: URL): Promise<void> {
+  initializeWorkspaceHistory();
+  const index = workspaceHistoryIndex();
+  const source = index === null ? null : { href: location.href, index };
+  const isSettings = (url: URL) => /^\/settings(?:\/|$)/.test(url.pathname)
+    || (url.pathname === '/' && url.searchParams.get('page') === 'settings');
+  let settings = null;
+  if (isSettings(target)) settings = isSettings(new URL(location.href)) ? workspaceSettingsSource() : source;
+  return navigateWorkspaceHistory(target, false, { page: source, settings });
+}

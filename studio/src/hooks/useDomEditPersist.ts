@@ -1,5 +1,15 @@
+import { mountedCanvasVersion, isolatedSourceVersion } from "../components/editor/isolatedSourceTarget";
+import { confirmedSource } from "../utils/confirmedTextSources";
+import { scheduleCommittedPreview } from "../player/committedPreview";
+import { isolatedEditVersion } from "../utils/isolatedEditVersions";
+import { savePreparedDomEdit } from "./orderedDomEdit";
+import type { ProjectEditCommand } from "../../../packages/edit-core/commands";
+import { submitStudioCommands } from "../utils/projectEditBatch";
+import { submitIsolatedCanvasEdit } from "./submitIsolatedCanvasEdit";
+import type { SdkSessionHandle } from "./useSdkSession";
 import { useCallback, useRef } from "react";
 import { findUnsafeDomPatchValues } from "@hyperframes/core/studio-api/finite-mutation";
+import { trackStudioPendingEdit } from "../utils/studioPendingEdits";
 import { trackStudioEvent } from "../utils/studioTelemetry";
 import { buildDomEditPatchTarget, type DomEditSelection } from "../components/editor/domEditing";
 import type { PersistDomEditOperations } from "./domEditCommitTypes";
@@ -21,7 +31,8 @@ import { countStudioManualEditSave } from "../components/editor/manualEditsDom";
 import type { CutoverResult } from "../utils/sdkCutover";
 import { reseekPreviewRuntime } from "./timelineTrackVisibility";
 import { serializeStudioFileMutations } from "../utils/studioFileMutationCoordinator";
-import { readProjectFileContent } from "../utils/studioFileHistory";
+import { getCachedCloudDisklessMode } from "../utils/cloudRuntime";
+import { readProjectFileContent, studioHistoryForWrite, type ProjectFileWriter } from "../utils/studioFileHistory";
 import { applyUndoRestoreToPreview } from "../utils/gsapUndoRestore";
 import { syncRestoredTimelineFromPreview } from "../player/lib/timelineRestoreSync";
 import { usePlayerStore } from "../player/store/playerStore";
@@ -34,11 +45,11 @@ export interface UseDomEditPersistParams {
   previewIframeRef: React.MutableRefObject<HTMLIFrameElement | null>;
   showToast: (message: string, tone?: "error" | "info") => void;
   queueDomEditSave: <T>(save: () => Promise<T>) => Promise<T>;
-  writeProjectFile: (path: string, content: string, expectedContent?: string) => Promise<void>;
+  writeProjectFile: ProjectFileWriter;
   editHistory: { recordEdit: (entry: RecordEditInput) => Promise<void> };
   projectIdRef: React.MutableRefObject<string | null>;
-  reloadPreview: () => void;
-  forceReloadSdkSession?: () => void;
+  reloadPreview: (changedPaths?: string | readonly string[]) => void;
+  forceReloadSdkSession?: SdkSessionHandle["forceReload"];
   onTrySdkPersist?: (
     selection: DomEditSelection,
     operations: PatchOperation[],
@@ -80,7 +91,7 @@ export function useDomEditPersist({
 
       const targetPath = selection.sourceFile || activeCompPath || "index.html";
       const completePersistence = <T>(result: T, changed: boolean): T => {
-        if (options?.skipRefresh && changed && !options.deferRender)
+        if (!selection.isolatedTarget && options?.skipRefresh && changed && !options.deferRender)
           reseekPreviewRuntime(previewIframeRef.current);
         return result;
       };
@@ -113,9 +124,37 @@ export function useDomEditPersist({
         });
       }
 
-      // An imported font or prepareContent takes the server patch; the SDK serializes only the patched
-      // DOM. The SDK re-reads in the file queue; this read is its fallback.
-      if (onTrySdkPersist && !font && !options?.prepareContent && !options?.validateContent) {
+      const history = {
+        label: options?.label ?? "Edit layer",
+        coalesceKey: options?.coalesceKey,
+        coalesceMs: options?.coalesceMs,
+      };
+      if (getCachedCloudDisklessMode()) {
+        const command: ProjectEditCommand = options?.projectEdit ?? (options?.canvasPosition
+          ? { kind: "moveCanvasElement", target: patchTarget, time: usePlayerStore.getState().currentTime, ...options.canvasPosition }
+          : { kind: "editElements", patches: [patchBody] });
+        const edit = { ...command, compositionPath: targetPath };
+        const writeHistory = studioHistoryForWrite(writeProjectFile, history.label, history.coalesceKey, history.coalesceMs, options?.continuous);
+        const shown = selection.isolatedTarget ? isolatedSourceVersion(selection.isolatedTarget)
+          : selection.element && mountedCanvasVersion(selection.element.ownerDocument, pid, targetPath);
+        if (options?.prepareContent || options?.validateContent) {
+          return savePreparedDomEdit(pid, edit, shown, options, writeHistory, editHistory.recordEdit, {
+            frame: previewIframeRef, projectId: projectIdRef, activePath: activeCompPath, refresh: reloadPreview,
+          });
+        }
+        const versions = shown ? { [targetPath]: shown } : {};
+        const result = selection.isolatedTarget
+          ? await submitIsolatedCanvasEdit(pid, [edit], versions, writeHistory, previewIframeRef, reloadPreview, options?.coalesceKey)
+          : { ...await submitStudioCommands(pid, [edit], versions, writeHistory), presentChanged: true, deferPresentation: false };
+        const changed = result.changedPaths.includes(targetPath);
+        if (changed) await editHistory.recordEdit({ ...history, files: {} });
+        if (projectIdRef.current === pid && changed && result.presentChanged && !result.divergent.length && !result.deferPresentation) {
+          forceReloadSdkSession?.({ projectId: pid, versions: result.versions });
+          if (!selection.isolatedTarget && !options?.skipRefresh) reloadPreview(targetPath);
+        }
+        return completePersistence({ sourceFile: targetPath, version: result.versions[targetPath], changed }, changed);
+      }
+      if (onTrySdkPersist && !selection.isolatedTarget && !font && !options?.prepareContent && !options?.validateContent) {
         const originalContent = await readTarget();
         if (originalContent === null) return;
         const cutover = await onTrySdkPersist(selection, operations, originalContent, targetPath, {
@@ -134,14 +173,10 @@ export function useDomEditPersist({
         }
       }
 
-      const history = {
-        label: options?.label ?? "Edit layer",
-        coalesceKey: options?.coalesceKey,
-        coalesceMs: options?.coalesceMs,
-      };
       const prepare = options?.prepareContent;
       let preparedWriteFailed = false;
       // Read, server patch, follow-up write and history hold the file's queue, so no save lands between them.
+      const originalVersion = selection.isolatedTarget && isolatedEditVersion(pid, targetPath, isolatedSourceVersion(selection.isolatedTarget));
       const saved = await serializeStudioFileMutations(writeProjectFile, [targetPath], async () => {
         const originalContent = await readTarget();
         if (originalContent === null) return null;
@@ -163,7 +198,8 @@ export function useDomEditPersist({
           if (changed) await writeProjectFile(targetPath, content, originalContent);
           patchData = { matched, changed, content, path: targetPath };
         } else {
-          patchData = await postPatchElement(pid, targetPath, patchBody, showToast);
+          patchData = await postPatchElement(pid, targetPath, patchBody, showToast,
+            selection.isolatedTarget && isolatedSourceVersion(selection.isolatedTarget));
         }
         if (!patchData.changed) return { patchData, originalContent, patchedContent: null, finalContent: null };
 
@@ -174,7 +210,7 @@ export function useDomEditPersist({
               targetPath,
               patchedContent,
               prepare,
-              writeProjectFile,
+              async (path, content, expected) => { await writeProjectFile(path, content, expected); },
               showToast,
             )
           : { content: patchedContent, failed: false };
@@ -225,17 +261,26 @@ export function useDomEditPersist({
       }
       forceReloadSdkSession?.();
 
-      if (options?.syncTimingInPlace) {
+      if (selection.isolatedTarget) {
+        const frame = previewIframeRef.current;
+        const current = confirmedSource(pid, targetPath);
+        if (frame && projectIdRef.current === pid) {
+          scheduleCommittedPreview(frame, pid, [{ path: targetPath,
+            previous: originalVersion ? {content: originalContent, version: originalVersion} : undefined,
+            current: current?.content === finalContent ? current : undefined,
+          }], reloadPreview, options?.coalesceKey ? {gestureId: options.coalesceKey} : undefined);
+        }
+      } else if (options?.syncTimingInPlace) {
         // Reuse the same attribute-only diff and runtime rebind as soft undo.
         // Keep the iframe, media decoder, thumbnails and ruler alive during a slider drag.
         const strategy = applyUndoRestoreToPreview(
           previewIframeRef.current, activeCompPath,
           { [targetPath]: { previous: originalContent, restored: finalContent } },
-          usePlayerStore.getState().currentTime, reloadPreview,
+          usePlayerStore.getState().currentTime, () => reloadPreview(targetPath),
         );
         if (strategy === "soft") syncRestoredTimelineFromPreview(previewIframeRef.current?.contentDocument);
       } else if (!options?.skipRefresh) {
-        reloadPreview();
+        reloadPreview(targetPath);
       }
       const outcome = completePersistence(
         finalContent === patchedContent &&
@@ -266,10 +311,14 @@ export function useDomEditPersist({
       const expectedProjectId = projectIdRef.current;
       if (!expectedProjectId) return Promise.reject(new Error("No active project"));
       // Counted, so a preview reload requested before this save settles is not shown over it.
-      const save = () =>
-        queueDomEditSave(() =>
-          performPersistDomEditOperations(selection, operations, options, expectedProjectId),
-        );
+      const perform = () => performPersistDomEditOperations(selection, operations, options, expectedProjectId);
+      const ordered = getCachedCloudDisklessMode();
+      const save = () => {
+        if (!ordered) return queueDomEditSave(perform);
+        const result = perform();
+        trackStudioPendingEdit(result);
+        return result;
+      };
       return selection.element ? countStudioManualEditSave(selection.element, save) : save();
     },
     [performPersistDomEditOperations, projectIdRef, queueDomEditSave],

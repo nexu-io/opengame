@@ -106,6 +106,7 @@ export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerD
 
 /** Where the click happened: top banner, header Pricing, or a monetization gate/touchpoint. */
 export type CampaignEntrySource =
+  | 'openmotion_onetap'
   | 'openmotion_bf_banner'
   | 'openmotion_header_pricing'
   | 'opengame_balance_gate'
@@ -117,7 +118,8 @@ export type CampaignEntrySource =
   | 'opengame_model_hub_bf_pill'
   | 'opengame_explore_bf_hero';
 /** Canonical semantic touchpoint (`EntitlementHookId`) for each Pricing link source. */
-const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
+const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId | 'onetap'> = {
+  openmotion_onetap: 'onetap',
   openmotion_bf_banner: 'bf_banner',
   openmotion_header_pricing: 'header_pricing',
   opengame_balance_gate: 'balance_gate_topup',
@@ -131,6 +133,7 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 };
 
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
+  openmotion_onetap: 'header',
   openmotion_bf_banner: 'header',
   openmotion_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
@@ -181,6 +184,34 @@ export function campaignPricingUrl(
     ...(campaign ? { od_campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
   }).toString();
   return url.toString();
+}
+
+export function campaignPricingHref(
+  locale: string,
+  source: CampaignEntrySource,
+  entryId: string,
+  useUpgradeHandoff: boolean,
+  signedInBinding?: { requireAuth: boolean; expectedAppUserId?: string | null },
+): string {
+  const direct = campaignPricingUrl(locale, source, entryId);
+  if (!useUpgradeHandoff) return direct;
+  const parsedDirect = new URL(direct);
+  const baseOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://app.open-design.ai';
+  const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+  handoff.searchParams.set('targetPath', locale.startsWith('zh') ? '/zh/pricing' : '/pricing');
+  if (signedInBinding?.requireAuth) {
+    handoff.searchParams.set('requireAuth', '1');
+    if (signedInBinding.expectedAppUserId) {
+      handoff.searchParams.set('expectedAppUserId', signedInBinding.expectedAppUserId);
+    }
+  }
+  for (const [key, value] of parsedDirect.searchParams.entries()) {
+    handoff.searchParams.set(key, value);
+  }
+  return handoff.href;
 }
 
 /**

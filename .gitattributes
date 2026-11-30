@@ -12,8 +12,9 @@ docs/readme/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
 examples/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
 library/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
 library/**/*.motion filter=lfs diff=lfs merge=lfs -text
-# Short, size-limited Game Studio clips are transferred by the PR media workflow.
-library/game-previews/*.mp4 -filter -diff -merge -text
+library/game-previews/*.mp4 filter=lfs diff=lfs merge=lfs -text
+studio/src/motion/skill-covers/* filter=lfs diff=lfs merge=lfs -text
+studio/preview-media/* filter=lfs diff=lfs merge=lfs -text
 
 # Preserve exact hash-pinned upstream license bytes, including original whitespace.
 tests/fixtures/fonts/OFL.txt -text -whitespace

@@ -95,7 +95,7 @@ button.om-game-chip:hover, .om-game-chip[aria-expanded="true"] { background: var
 
 /* Project view: details on the left, the playable game on the right. */
 /* Detail page: the game is the main area, details sit in a narrow column on the right (below on small screens). */
-.om-game-project { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr) 264px; grid-template-rows: auto minmax(0, 1fr);
+.om-game-project { position: fixed; inset: var(--om-desktop-safe-top, 0px) 0 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr) 264px; grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas: "top top" "preview side"; gap: var(--motion-space-12); background: var(--motion-bg);
   /* Covers the whole window; the content stays centred at up to 1360px. */
   padding: var(--motion-space-12) max(var(--motion-space-24), calc((100% - 1360px) / 2)) var(--motion-space-24); }

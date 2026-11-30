@@ -14,6 +14,7 @@ import { checkReleaseVersion, releaseTemplateEnvironment } from './release-versi
 import { onboardingSourceFiles } from '../shared/onboarding-templates.ts';
 import { buildGameTemplateBundles, offlineGame } from './game-template-publication.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
+import { localPackageManifests } from './local-package-manifest.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // GitHub serves the full showcase. npm ships the application and its technical documentation.
@@ -80,9 +81,11 @@ export async function packageNpm(output = path.join(root, 'dist/npm-local'), ver
   const explicitVersion = version !== undefined;
   if (explicitVersion) checkReleaseVersion(version);
   const templateConfig = packageTemplateConfig(templateEnvironment ?? (explicitVersion ? releaseTemplateEnvironment(version) : 'prod'), 'hosted');
-  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-  const lockfile = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
+  const sourcePackage = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  const sourceLock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
   const runtime = JSON.parse(await readFile(path.join(root, 'scripts/runtime-lock.json'), 'utf8'));
+  checkReleaseLocks(sourcePackage, sourceLock, runtime);
+  const { pkg, lockfile } = await localPackageManifests(sourcePackage, sourceLock);
   checkReleaseLocks(pkg, lockfile, runtime);
   const { checkTemplateCardsBuild } = await import('./build-template-cards.mjs');
   await checkTemplateCardsBuild();

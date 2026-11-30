@@ -13,6 +13,8 @@ import { assetRequest } from './assetClient';
 import { IconButton } from 'open-design-ui/icon-button';
 import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
+import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { useAccountSummary } from './AccountSettings';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
 import { GenerationParameters, emptyParameters, parameterInputImageRatio, requestParameters, shotParameters, type ParameterDraft } from './GenerationParameters';
@@ -38,9 +40,10 @@ import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
-export interface AssetDraft { modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
-export function AssetComposer({ active, studio, draft, setDraft, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose }: {
-  active: boolean; studio?: StudioCreation; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
+export interface AssetDraftSource { hubId?: string; templateId?: string; promptEdited?: boolean; initialPrompt?: string }
+export interface AssetDraft { source?: AssetDraftSource; modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
+export function AssetComposer({ active, studio, draft, setDraft, promptAppliedToken = 0, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose }: {
+  active: boolean; studio?: StudioCreation; promptAppliedToken?: number; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
   agentReferences: AssetDraft['references']; setAgentReferences: (references: AssetDraft['references']) => void;
   mode: AssetTaskMode; onMode: (mode: AssetTaskMode) => void; taskIds: { direct?: string; agent?: string };
   history: Omit<ComponentProps<typeof AssetTaskHistory>, 'trigger'>; selectingTask: boolean; onNew: () => void;
@@ -53,6 +56,9 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
+  const cloudWeb = useCloudWebMode();
+  const { account } = useAccountSummary({ eager: cloudWeb });
+  const hostedGuest = cloudWeb && (studio?.guestPreview || account?.state === 'signed-out');
   const scene = studio?.destination.scene;
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const offerWorkspace = imageWorkspace || studio?.destination.studio.id === 'cinema';
@@ -70,6 +76,21 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
   const videoFeatureRule = videoFeature ? videoFeatures[videoFeature] : undefined;
   const activeCapabilityId = feature ?? videoFeature ?? scene?.id;
   const promptId = useId();
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const [promptHighlight, setPromptHighlight] = useState<'a' | 'b'>();
+  useEffect(() => {
+    if (!promptAppliedToken) return;
+    const input = promptRef.current;
+    if (input) {
+      input.scrollIntoView?.({ block: 'nearest' });
+      input.focus();
+      const end = input.value.length;
+      input.setSelectionRange?.(end, end);
+    }
+    setPromptHighlight(promptAppliedToken % 2 === 1 ? 'a' : 'b');
+    const timer = window.setTimeout(() => setPromptHighlight(undefined), 900);
+    return () => window.clearTimeout(timer);
+  }, [promptAppliedToken]);
   const libraryCatalog = useMediaCatalog(active && !studio);
   const { catalog: gateway, failed, retry } = studio?.catalog ?? libraryCatalog;
   const runtimeCapabilities = gateway?.capabilities ?? defaultCapabilities;
@@ -234,7 +255,7 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
   const invalidReferences = draft.references.length < minimumReferences || draft.references.length > maximumReferences;
   const missingBlendReferences = feature === 'image-blend' && minimumReferences >= 2 && draft.references.length < minimumReferences;
   const shotPreferences = draft.shotPreferences ?? (studio?.destination.studio.id === 'shorts' ? { aspect: '9:16' } : undefined);
-  const parameterModel = selected;
+  const parameterModel = selected ?? (studio?.guestPreview ? preferred : undefined);
   const parameterKey = parameterModel ? `${scene?.id ?? 'direct'}:${parameterModel.id}` : '';
   const studioDefaultValues = (model?: typeof parameterModel): Record<string, unknown> | undefined => {
     if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !/^gpt-image-2\.6-/.test(model.modelId)) return undefined;
@@ -262,6 +283,12 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
     const studioContext = studio
       ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) }
       : undefined;
+    const sourceContext = draft.source && {
+      hubId: draft.source.hubId,
+      templateId: draft.source.templateId,
+      promptEdited: Boolean(draft.source.promptEdited ||
+        (draft.source.initialPrompt !== undefined && draft.prompt.trim() !== draft.source.initialPrompt.trim())),
+    };
     try {
       const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected));
       const prompt = activeCapability
@@ -280,12 +307,12 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
         ...(Object.keys(effectiveCapabilityOptions).length ? { capabilityOptions: effectiveCapabilityOptions } : {}),
         ...(draft.target ? { assetId: draft.target.asset.id, parentVersionId: draft.target.versionId } : {}), references: draft.references.map(r => r.reference) });
       if (mounted.current) {
-        setDraft(current => current === draft ? { ...current, model: selected.id, parameters: parsed } : current);
+        setDraft(current => current === draft ? { ...current, model: selected.id, parameters: parsed, source: undefined } : current);
         onCreated(result.job);
       }
-      tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
+      tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
     } catch (error) {
-      tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext);
+      tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
       const gate = detectMonetizationGateFromError(error as { status?: number; code?: string; message?: string });
       if (gate) openMonetizationGate({ ...gate, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
       if (mounted.current) onError((error as Error).message);
@@ -309,12 +336,12 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
   };
   const promptField = mediaWorkspace ? <div className="om-label">
     <label className="om-eyebrow" htmlFor={promptId}>{t('Detailed description')}</label>
-    <div className="om-field" data-form-field="intrinsic">
-      <FieldTextarea {...promptInput} appearance="embedded" className="om-media-prompt" />
+    <div className="om-field" data-form-field="intrinsic" data-prompt-applied={promptHighlight}>
+      <FieldTextarea ref={promptRef} {...promptInput} appearance="embedded" className="om-media-prompt" />
     </div>
-  </div> : <div className="om-creation-prompt">
+  </div> : <div className="om-creation-prompt" data-prompt-applied={promptHighlight}>
     <label className="om-eyebrow" htmlFor={promptId}><RemixIcon name="pen-nib-line" size={14} />{t(speechPrompt ? 'Speech text' : 'Your idea')}</label>
-    <textarea {...promptInput} />
+    <textarea ref={promptRef} {...promptInput} />
     {!scene && (maximumReferences > 0 || draft.references.length > 0) && references}
     {!mediaWorkspace && <div className="om-creation-prompt-footer">
       <span className="om-eyebrow">{t(draft.references.length ? 'References stay linked to their versions' : 'Start with a few words. Make it your own.')}</span>
@@ -391,7 +418,9 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
       )}
       {gateway && modelId && !selected && !unconfiguredPreferred && !openDesignMissing && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
-  const modelPicker = gateway && !failed && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
+  const modelPicker = studio?.guestPreview
+    ? <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
+    : gateway && !failed && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance}
       accountPrompt={accountPrompt} providerNotice={providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
@@ -411,7 +440,10 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
       try { setDraft({ ...draft, model: parameterModel.id, parameters: requestParameters(value, parameterModel, draft.references.length > 0, activeDefaultValues) }); }
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
-  const generate = !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
+  const generate = hostedGuest ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary
+    disabled={busy || uploadingReferences} onClick={() => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' })}>
+    <RemixIcon name="sparkling-fill" size={19} />{t(featureRule?.actionLabel ?? kind.action)}<RemixIcon name="arrow-right-line" size={18} />
+  </Button> : !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className="om-button om-creation-submit-button" data-primary
     disabled={busy || uploadingReferences || !selected || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
@@ -428,13 +460,12 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
       <p className="om-muted">{t(scene.hint)}</p>
     </header> : <header className="om-task-toolbar">
       <h2 className="om-sr-only">{t(draft.target ? 'Create a new version' : 'Creative studio')}</h2>
-      {/* Temporarily hide the Agent tab; existing conversations remain available in Tasks. */}
-      <div className="om-choice-tabs om-task-modes" role="group" aria-label={t('Task type')}>{(['direct'] as const).map(value => <Tooltip label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} wrap key={value}><Button variant="plain" className="om-nav-item" aria-pressed={mode === value} aria-label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} disabled={switching} onClick={() => onMode(value)}><RemixIcon name={value === 'direct' ? 'sparkling-line' : 'chat-1-line'} size={15} /><span>{t(value === 'direct' ? 'Generate' : 'Agent')}</span></Button></Tooltip>)}</div>
+      <div className="om-choice-tabs om-task-modes" role="group" aria-label={t('Task type')}>{(cloudWeb ? ['direct'] as const : ['direct', 'agent'] as const).map(value => <Tooltip label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} wrap key={value}><Button variant="plain" className="om-nav-item" aria-pressed={mode === value} aria-label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} disabled={switching} onClick={() => onMode(value)}><RemixIcon name={value === 'direct' ? 'sparkling-line' : 'chat-1-line'} size={15} /><span>{t(value === 'direct' ? 'Generate' : 'Agent')}</span></Button></Tooltip>)}</div>
       <AssetTaskHistory tooltip={selectedTask?.title ?? t('New task')} {...history} trigger={<Button variant="plain" className="om-nav-item om-task-picker" aria-label={t('Select task')} disabled={switching}><span>{selectingTask ? t('Loading tasks…') : selectedTask?.title ?? t('New task')}</span><RemixIcon name="arrow-down-s-line" size={14} /></Button>} />
       <Tooltip label={t('New task')} wrap><IconButton aria-label={t('New task')} icon={<RemixIcon name="add-line" size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
       <Tooltip label={t('Close creator')} wrap><IconButton aria-label={t('Close creator')} icon={<RemixIcon name="close-line" size={17} />} onClick={onClose} /></Tooltip>
     </header>}
-    {!scene && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={referenceControls(agentReferences, setAgentReferences)} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onError={onError} /></div>}{mode === 'direct' && <><div className="om-asset-direct-scroll">
+    {!scene && !cloudWeb && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={referenceControls(agentReferences, setAgentReferences)} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onError={onError} /></div>}{mode === 'direct' && <><div className="om-asset-direct-scroll">
       {showCurrentJob && latest && <div className="om-asset-current-job"><AssetGenerationCard job={latest} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} /></div>}
       <div className="om-asset-direct">
       {draft.target && <div className="om-card om-asset-edit-target"><span><RemixIcon name="history-line" size={16} />{draft.target.asset.name} · V{draft.target.asset.versions.findIndex(v => v.id === draft.target!.versionId) + 1}</span><Button variant="plain" className="om-nav-item" onClick={() => setDraft({ ...draft, target: undefined })}>{t('Create separately')}</Button></div>}
@@ -515,7 +546,7 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
       </section>}
       {!scene && <div className="om-creation-scene"><span className="om-badge"><RemixIcon name={selected?.mode === 'text-to-speech' ? 'voiceprint-line' : kind.icon} size={14} />{t(selected?.mode === 'text-to-speech' ? 'Text to speech' : draft.modality === 'audio' ? 'Music & sound' : draft.modality === 'video' ? draft.references.length ? 'Image to video' : 'Create video' : draft.references.length && selected?.supportsImageReference ? 'Edit image' : 'Create image')}</span><span className="om-eyebrow">{t('Settings follow your model')}</span></div>}
       {promptField}
-      {!mediaWorkspace && <><div className="om-creation-model">{modelPicker}</div>{setup}{modelNotice}</>}
+      {!mediaWorkspace && <><div className="om-creation-model">{modelPicker}</div>{!hostedGuest && setup}{!hostedGuest && modelNotice}</>}
       {inputImageRatio && <p className="om-muted" role="status">{t('Aspect ratio follows the first frame.')} {t('Fixed ratio choices are unavailable while a first frame is attached. Remove it to restore your text-to-video ratio.')}</p>}
 
       {!mediaWorkspace && generationSettings}
@@ -524,7 +555,7 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
       <div className="om-creation-submit om-media-parameters">
         {generationSettings}
         <div className="om-creation-model">{modelPicker}</div>
-        {setup}
+        {!hostedGuest && setup}
         {modelNotice}
       </div>
       <div className="om-media-submit">{generate}</div>

@@ -18,6 +18,13 @@ node_modules/
 .motion-data-dev/
 .artifacts/
 studio/build/
+desktop/release/
+desktop/build/AppIcon.icon/
+desktop/build/Assets.car
+desktop/build/icon.icns
+desktop/build/icon.ico
+desktop/build/icon.png
+desktop/build/icon.svg
 
 # Duplicate download archives are not contribution source.
 library/templates/catalog/**/*.zip
@@ -437,3 +444,6 @@ desktop/build/icon.ico
 /library/game-previews/ultimate-stress-box.mp4
 /library/game-previews/whack-a-mole-2d.mp4
 /library/game-previews/wooden-puzzle-pack.mp4
+/studio/src/motion/skill-covers/*.mp4
+/studio/src/motion/skill-covers/*.webp
+/studio/src/motion/skill-covers/*.gif

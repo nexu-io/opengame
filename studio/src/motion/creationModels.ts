@@ -1,10 +1,59 @@
 import { capabilitySupportsModel, findCapability, type CapabilityDefinition } from '../../../shared/capability-registry';
-import { modelReferenceLimit, type Modality, type Model } from '../../../shared/gateway';
+import { modelReferenceLimit, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
 import { videoFeatures } from '../../../shared/video-features';
 import { isFeatureScene, sceneFeature, sceneVideoFeature, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import type { loadGateway } from './gatewayClient';
 import { generationAccountPrompt, isOpenDesignProvider, modelFamilyLabel, providerRank, providerReady, studioModelRank, withOpenDesignModels } from './imageMenuModels';
+import { hubIdForModelSpec, isModelHubId, matchesModelHubText, prefersModelHubText, type ModelHubId } from './modelHubMeta';
+
+/**
+ * Picks the highest-priority live backend model matching a ModelHub for an optional scene.
+ * Strictly reads from `models` returned by the gateway — returns `undefined` when no matching
+ * model is present so callers never force-select an unavailable model.
+ */
+export function selectModelForHub(
+  hubId: string,
+  models: readonly Model[],
+  scene?: StudioScene,
+  providers: readonly ProviderState[] = [],
+): Model | undefined {
+  if (!isModelHubId(hubId) || !models.length) return undefined;
+  const availableProviders = new Set(
+    providers
+      .filter(item => item.available && item.mediaEntitlement !== 'not-included')
+      .map(item => item.id),
+  );
+  const matches = models.filter(model =>
+    (!scene || supportsScene(model, scene))
+    && matchesModelHubText(hubId, [model.id, model.modelId, model.label]),
+  );
+  if (!matches.length) return undefined;
+  return [...matches].sort((a, b) =>
+    Number(prefersModelHubText(hubId, [b.id, b.modelId, b.label])) - Number(prefersModelHubText(hubId, [a.id, a.modelId, a.label]))
+    || Number(availableProviders.has(b.provider)) - Number(availableProviders.has(a.provider))
+    || Number(isOpenDesignProvider(b.provider)) - Number(isOpenDesignProvider(a.provider))
+    || providerRank(a.provider) - providerRank(b.provider)
+    || studioModelRank(a) - studioModelRank(b)
+    || modelFamilyLabel(a).localeCompare(modelFamilyLabel(b)),
+  )[0];
+}
+
+function findPreferredTemplateModel(
+  models: readonly Model[],
+  templateModelSpec?: string,
+  scene?: StudioScene,
+  providers: readonly ProviderState[] = [],
+): Model | undefined {
+  if (!templateModelSpec || !models.length) return undefined;
+  if (templateModelSpec.startsWith('hub:')) {
+    return selectModelForHub(templateModelSpec.slice(4), models, scene, providers);
+  }
+  const exact = models.find(model => model.id === templateModelSpec || model.modelId === templateModelSpec);
+  if (exact) return exact;
+  const hubId: ModelHubId | undefined = hubIdForModelSpec(templateModelSpec);
+  return hubId ? selectModelForHub(hubId, models, scene, providers) : undefined;
+}
 
 /**
  * Resolves eligible models for Studio scenes and ordinary Assets library generation.
@@ -31,7 +80,7 @@ export function creationModels(
   const accountPrompt = mediaStudio ? generationAccountPrompt(providers) : undefined;
   // Every Studio scene follows the live gateway catalog without static model-ID allowlists; flagship rank orders display only.
   // Keep unconfigured third-party BYOK presets out of Studio pickers unless that provider is ready or explicitly pinned.
-  const listed = (gateway ? (scene ? withOpenDesignModels(gateway.models, providers, accountPrompt === 'upgrade') : gateway.models).filter(model => model.modality === modality
+  const listed = (gateway ? (scene && !gateway.mode ? withOpenDesignModels(gateway.models, providers, accountPrompt === 'upgrade') : gateway.models).filter(model => model.modality === modality
     && (!scene || isOpenDesignProvider(model.provider) || (model.provider === 'codex' && model.modelId === 'image-generation') || providerReady(providers, model.provider) || model.id === modelId)
     && (!scene || supportsScene(model, scene))
     && (!strictCapabilityFilter || !activeCap || capabilitySupportsModel(activeCap, model))
@@ -49,11 +98,15 @@ export function creationModels(
   const recommendedId = capRecommended ?? (feature ? imageFeatures[feature].recommended : videoFeature ? videoFeatures[videoFeature].recommended : undefined);
   const recommended = (models: typeof listed) => recommendedId ? models.find(model => model.modelId === recommendedId) : undefined;
   const accountPreviews = accountPrompt ? compatible.filter(model => model.provider === 'account') : [];
+  const liveIds = new Set(gateway?.models.map(model => model.id));
+  const templateMatch = (models: Model[]) => templateModelId
+    ? findPreferredTemplateModel(models.filter(model => liveIds.has(model.id)), templateModelId, scene, providers)
+    : undefined;
   const preferred = pinned ?? (modelId && !featureScene ? undefined
-    : available.find(model => model.modelId === templateModelId) ?? recommended(available)
+    : templateMatch(available) ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
-      ?? accountPreviews.find(model => model.modelId === templateModelId) ?? recommended(accountPreviews) ?? accountPreviews[0]
-      ?? (scene ? recommended(compatible) ?? compatible[0] : undefined));
+      ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]
+      ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined));
   const selected = available.find(model => model.id === preferred?.id);
   const choices = scene ? compatible : available;
   return { available, selected, choices, compatible, preferred, accountPrompt };

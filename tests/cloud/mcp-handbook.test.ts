@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { projectFileExample, projectFileInstruction } from '../../shared/project-file-guide.ts';
+import { clipMoveExample, projectEditExample } from '../../shared/clip-move-guide.ts';
+import { validateInput } from '../../shared/phase1-tools.ts';
+import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
+import { agentGuide, buildCloudIntegrationInfo } from '../../shared/integration.ts';
+import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq } from '../../studio/src/motion/mcpCloudGuide.ts';
+
+const cloudTools = cloudPhase1Tools('https://motion.example.com');
+
+test('cloud clip move example uses the public edit contract in the handbook and guide', () => {
+  const card = cloudMcpCapabilities.find(item => item.id === 'clip-move')!;
+  const locales = JSON.parse(readFileSync(new URL('../../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  for (const strings of Object.values(locales) as Record<string, string>[]) {
+    for (const key of [card.title, card.description, card.prompt]) assert.ok(strings[key]);
+  }
+  const guide = agentGuide(buildCloudIntegrationInfo({
+    publicOrigin: 'https://motion.example.com', version: '1', workspaceId: 'w', authMode: 'dev', tools: cloudTools,
+  }), 'codex');
+  for (const text of [card.prompt, card.description, clipMoveExample]) assert.ok(guide.includes(text));
+  const args = JSON.parse(clipMoveExample.slice('openmotion_edit_project('.length, -1));
+  assert.deepEqual(Object.keys(args).sort(), ['edit', 'expectedRevision', 'expectedVersionId', 'projectId', 'requestId']);
+  assert.deepEqual(args.edit, { kind: 'moveClip', compositionPath: 'index.html', hfId: '<data-hf-id>', start: 5 });
+  const reference = readFileSync(new URL('../../docs/mcp-phase1-tools.md', import.meta.url), 'utf8');
+  assert.ok(reference.includes(clipMoveExample));
+});
+
+test('the single-file handbook example covers pinned pages, syncing and download renewal', () => {
+  const card = cloudMcpCapabilities.find(item => item.id === 'project-file')!;
+  assert.deepEqual(card.tools, ['openmotion_get_project']);
+  assert.equal(card.prompt, projectFileInstruction);
+  const info = buildCloudIntegrationInfo({ publicOrigin: 'https://motion.example.com', version: '1', workspaceId: 'w', authMode: 'dev', tools: cloudTools });
+  const guide = agentGuide(info, 'codex');
+  const reference = readFileSync(new URL('../../docs/mcp-phase1-tools.md', import.meta.url), 'utf8');
+  assert.ok(guide.includes(card.prompt) && guide.includes(projectFileExample()) && reference.includes(projectFileExample()));
+  const schema = cloudTools.find(tool => tool.name === 'openmotion_get_project')!.inputSchema;
+  const files = projectFileExample('project').split('\n').map(call => {
+    const args = JSON.parse(call.slice('openmotion_get_project('.length, -1));
+    validateInput(schema, args);
+    assert.equal(args.projectId, 'project');
+    return args.file;
+  });
+  assert.deepEqual(files.map(file => file.mode), ['read', 'read', 'sync', 'download']);
+  assert.equal(files[1].offset, files[0].length);
+  assert.equal(files[1].atFileVersion, '<first page fileVersion>');
+  assert.equal(files[2].fromFileVersion, '<local fileVersion>');
+  assert.equal(files[3].atFileVersion, '<target fileVersion>');
+  assert.match(card.prompt, /baseline.*before applying the patches in order/);
+  assert.match(card.prompt, /link expires.*same atFileVersion/);
+  const translations = JSON.parse(readFileSync(new URL('../../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  for (const values of Object.values(translations) as Record<string, string>[]) {
+    for (const key of [card.title, card.description, card.prompt]) assert.ok(values[key]?.trim() && values[key] !== key);
+  }
+});
+
+test('the documented element edit works alone or inside one atomic batch', () => {
+  const guide = agentGuide(buildCloudIntegrationInfo({
+    publicOrigin: 'https://motion.example.com', version: '1', workspaceId: 'w', authMode: 'dev', tools: cloudTools,
+  }), 'codex');
+  assert.ok(guide.includes(projectEditExample));
+  const args = { ...JSON.parse(projectEditExample.slice('openmotion_edit_project('.length, -1)),
+    projectId: 'project', expectedRevision: 'a'.repeat(64) };
+  const tool = cloudTools.find(tool => tool.name === 'openmotion_edit_project')!;
+  assert.ok(tool.description.includes(projectEditExample), 'Remote agents must be able to see the validated example in tools/list');
+  const schema = tool.inputSchema;
+  validateInput(schema, args);
+  const batch = (commands: unknown[]) => ({ ...args, edit: { kind: 'batch', commands } });
+  validateInput(schema, batch([args.edit, { ...args.edit, compositionPath: 'compositions/title.html' }]));
+  assert.throws(() => validateInput(schema, batch([{ ...args.edit, patches: [] }])));
+  assert.throws(() => validateInput(schema, batch([batch([args.edit]).edit])));
+});
+
+test('Streamable HTTP client comparison and final-video recovery are localized across all interface languages', () => {
+  const answer = cloudMcpFaq.find(([question]) => question === 'What if the final video cannot load?')![1];
+  const matrix = cloudMcpClientComparison.find(([capability]) => capability === 'Inline template cards and final video')!;
+  const connectionRow = cloudMcpClientComparison.find(([capability]) => capability === 'Connection')!;
+  const translations = JSON.parse(readFileSync(new URL('../../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  assert.match(connectionRow[1], /Streamable HTTP \(\/mcp\)/);
+  assert.match(connectionRow[3], /HTTPS \+ OAuth 2\.1/);
+  assert.match(answer, /Codex normally shows it in the final reply/);
+  assert.match(answer, /never both for the same video/);
+  assert.match(answer, /without rendering again/);
+  for (const [language, values] of Object.entries(translations) as [string, Record<string, string>][]) {
+    for (const key of [answer, matrix[1], matrix[2], connectionRow[3]]) {
+      assert.ok(values[key]?.trim(), `${language}: missing localized guidance for "${key}"`);
+      assert.notEqual(values[key], key, `${language}: English fallback for "${key}"`);
+    }
+  }
+});
+
+test('media example uses unified OpenDesign Model Gateway and preserves setup continuation across languages', () => {
+  const media = cloudMcpCapabilities.find(capability => capability.id === 'media')!;
+  const assets = cloudMcpCapabilities.find(capability => capability.id === 'assets')!;
+  const translations = JSON.parse(readFileSync(new URL('../../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
+  assert.match(media.prompt, /inspect/);
+  assert.match(media.prompt, /Plus or above/);
+  assert.match(media.prompt, /mediaEntitlement/);
+  assert.match(media.prompt, /OpenDesign Cloud/);
+  assert.match(media.prompt, /OpenDesign Model Gateway/);
+  assert.doesNotMatch(media.prompt, /BYOK API key/);
+  assert.match(media.prompt, /target=providers/);
+  assert.match(media.prompt, /inspect again/);
+  assert.match(media.prompt, /original request/);
+  assert.match(assets.description, /prepare_upload \+ upload_ticket.*HTTPS URL.*library_asset/);
+  for (const [locale, values] of Object.entries(translations) as [string, Record<string, string>][]) {
+    assert.ok(values[media.prompt]?.trim(), locale);
+    assert.ok(values[assets.description]?.trim(), locale);
+  }
+});

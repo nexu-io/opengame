@@ -11,6 +11,7 @@ import { AssetUploadError } from './assetUploadError';
 import { matchingSkillsForQuery, templateSearchBrief, validReferenceLink } from './templateSearch';
 import * as tracking from './templateLibraryTracking';
 import type { ListContext } from './templateLibraryTracking';
+import { copyTextToClipboard } from '../utils/clipboard';
 import styles from './TemplateLibraryDialog.module.css';
 
 type Mode = 'reference' | 'describe';

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { releaseProfile } from '../shared/mcp-registry.ts';
 import { checkDesign } from './design-check.ts';
 import { checkI18n } from './check-i18n.ts';
+import { checkLayout } from './check-layout.ts';
 import { checkRouting } from './check-routing.ts';
 import { checkGameDownloadIndex } from './game-template-publication.ts';
 import { getWorkflow, markdownAnchors, markdownHrefs, workflowLinkAnchors, workflowRegistry, phase1WorkflowNames, packagedSkills } from '../shared/workflow.ts';
@@ -24,6 +25,19 @@ export function assertSkillFrontmatterYaml(frontmatter: string, skill: string) {
     if (!value || /^[>|][+-]?$/.test(value) || /^'[^']*'$|^"(?:[^"\\]|\\.)*"$/.test(value)) continue;
     assert.ok(!/^[-?:,[\]{}#&*!|>'"%@`]/.test(value) && !/: | #|:$/.test(value),
       `${skill} frontmatter ${field[1]} is not a valid plain YAML value; use a folded block (>-) or quotes`);
+  }
+}
+
+async function stripTypeScriptRecursive(folder: string): Promise<void> {
+  const entries = await readdir(folder, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'build') continue;
+    const full = path.join(folder, entry.name);
+    if (entry.isDirectory()) {
+      await stripTypeScriptRecursive(full);
+    } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+      stripTypeScriptTypes(await readFile(full, 'utf8'), { mode: 'strip' });
+    }
   }
 }
 
@@ -45,12 +59,12 @@ export async function check() {
   assert.equal(mcp.mcpServers.openmotion.cwd, '.');
   assert.ok(!JSON.stringify(mcp).includes('${'), 'MCP launch paths cannot depend on placeholder expansion');
   assert.equal(marketplace.plugins[0].source.path, './');
-  for (const folder of ['web', 'shared', 'scripts', 'tests', 'gateway', 'tracking']) {
-    for (const file of await readdir(path.join(root, folder))) {
-      if (file.endsWith('.ts')) stripTypeScriptTypes(await readFile(path.join(root, folder, file), 'utf8'), { mode: 'strip' });
-    }
+  for (const folder of ['src', 'web', 'shared', 'scripts', 'tests', 'gateway', 'tracking']) {
+    await stripTypeScriptRecursive(path.join(root, folder));
   }
-  for (const file of ['server.ts', 'browser.ts', 'workspace.ts', 'mcp.ts', 'mcp-tools.ts', 'editor-runtime.ts', 'phase1.ts', 'phase1-versions.ts', 'project-archive.ts', 'project-management.ts', 'design-projects.ts', 'game-projects.ts', 'inline-video.ts', 'preview.ts', 'hyperframes.ts', 'template-library.ts', 'template-catalog.ts', 'prism-templates.ts', 'editor-server.ts']) stripTypeScriptTypes(await readFile(path.join(root, file), 'utf8'), { mode: 'strip' });
+  for (const file of ['server.ts', 'browser.ts', 'workspace.ts', 'mcp.ts', 'mcp-tools.ts', 'editor-runtime.ts', 'phase1.ts', 'phase1-versions.ts', 'project-archive.ts', 'project-management.ts', 'design-projects.ts', 'game-projects.ts', 'review-comments.ts', 'inline-video.ts', 'preview.ts', 'hyperframes.ts', 'template-library.ts', 'template-catalog.ts', 'prism-templates.ts', 'editor-server.ts', 'drizzle.config.ts']) {
+    stripTypeScriptTypes(await readFile(path.join(root, file), 'utf8'), { mode: 'strip' });
+  }
   for (const folder of ['skills', 'library/skills']) for (const entry of await readdir(path.join(root, folder), { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const document = await readFile(path.join(root, folder, entry.name, 'SKILL.md'), 'utf8');
@@ -134,6 +148,7 @@ export async function check() {
   await checkI18n();
   await checkRouting();
   await checkDesign();
-  console.log('Plugin manifest, marketplace, skill, i18n, routing and TypeScript syntax checks passed.');
+  await checkLayout();
+  console.log('Plugin manifest, marketplace, skill, i18n, routing, layout and TypeScript syntax checks passed.');
 }
 if (isMain(import.meta.url)) await check();

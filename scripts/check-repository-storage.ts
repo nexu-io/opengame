@@ -46,9 +46,9 @@ export function checkRepositoryStorage(cwd: string, base?: string, options: { fi
   for (const entry of entries) {
     const size = sizes.get(entry.oid)!;
     gitBytes += size;
-    if (skillPreviewMedia.test(entry.name)) errors.push(`${entry.name}: Skill previews are hosted. Use Prepare and merge PR to transfer skill cover media.`);
-    if (size > maxGitFileBytes && changed.has(entry.name)) errors.push(`${entry.name}: staged ordinary Git file exceeds 1 MiB; use LFS or Prepare and merge PR`);
+    if (size > maxGitFileBytes && changed.has(entry.name)) errors.push(`${entry.name}: staged ordinary Git file exceeds 1 MiB; use Git LFS before merging`);
     const bytes = contents.get(entry.oid), pointer = bytes && lfsPointer(bytes);
+    if (skillPreviewMedia.test(entry.name) && !pointer) errors.push(`${entry.name}: Skill previews must use Git LFS until automatic R2 publication`);
     if (filters.get(entry.name) !== 'lfs' && !pointer && !bytes?.toString().startsWith('version https://git-lfs.github.com/spec/v1')) continue;
     if (!pointer || filters.get(entry.name) !== 'lfs' || !['100644', '100755'].includes(entry.mode)) {
       errors.push(`${entry.name}: require a canonical LFS pointer and staged LFS attributes`);

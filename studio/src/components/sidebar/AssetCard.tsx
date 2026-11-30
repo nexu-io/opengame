@@ -8,9 +8,20 @@ import { useI18n } from "../../i18n/I18n";
  * AssetCard and FontRow — visual asset tile / row components for the Assets panel.
  * Extracted from AssetsTab.tsx to keep that file under the 600-line CI gate.
  */
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Tooltip } from "../ui/Tooltip";
-import { VideoFrameThumbnail } from "../ui/VideoFrameThumbnail";
+import { ItemLoadErrorBadge } from "../ui/ItemLoadErrorBadge";
+import { triggerEditorAssetRetry } from "../EditorAssetLoadingOverlay";
+import { useDockPanelVisible } from "../dock/Dock";
+import { useNearViewport } from "../../hooks/useNearViewport";
+import { useThumbnailLease } from "../../hooks/useThumbnailLease";
+import { createVideoThumbnailRequest } from "../../player/lib/videoThumbnailRequest";
+import { thumbnailScheduler } from "../../player/lib/thumbnailScheduler";
+import {
+  matchesFailedPreviewAsset,
+  withRetryQueryParam,
+} from "../../player/lib/previewAssetReadiness";
+import { mediaThumbnailRevisionOf } from "../../player/store/thumbnailSlice";
 import { VIDEO_EXT, IMAGE_EXT } from "../../utils/mediaTypes";
 import { TIMELINE_ASSET_MIME } from "../../utils/timelineAssetDrop";
 import { ContextMenu } from "./AssetContextMenu";
@@ -21,6 +32,8 @@ import { useAssetPreviewStore } from "../../utils/assetPreviewStore";
 import { findClipForAsset, isPointerClick } from "../../utils/assetClickBehavior";
 import { basename, ext, type CopyFeedback } from "./assetHelpers";
 import { resolveMediaPreviewUrl } from "../../player/components/thumbnailUtils";
+import { useCloudDisklessMode } from "../../utils/cloudRuntime";
+import { clearLocalUploadPreview, useLocalUploadPreview } from "../../utils/localUploadPreviewStore";
 
 /** Drag payload writer shared by the asset tile and the font row: copy effect
  *  plus the timeline-asset MIME and a plain-text path fallback. */
@@ -110,12 +123,53 @@ function useProbedDuration(src: string, skip: boolean): number | null | undefine
   return duration;
 }
 
+function useAssetVideoPoster({
+  enabled,
+  projectId,
+  src,
+  duration,
+}: {
+  enabled: boolean;
+  projectId: string;
+  src: string;
+  duration?: number;
+}) {
+  const sessionEpoch = usePlayerStore((state) => state.timelineSessionEpoch);
+  const request = useMemo(
+    () =>
+      enabled
+        ? createVideoThumbnailRequest(
+            {
+              projectId,
+              sessionEpoch,
+              videoSrc: src,
+              duration: duration ?? 1,
+              priority: "visible",
+            },
+            1,
+            false,
+          )
+        : null,
+    [duration, enabled, projectId, sessionEpoch, src],
+  );
+  const snapshot = useThumbnailLease(request);
+  const decoded =
+    snapshot.status === "ready" && snapshot.value.kind === "image" ? snapshot.value.url : null;
+  const loading = enabled && (snapshot.status === "queued" || snapshot.status === "loading");
+  const error = enabled && snapshot.status === "error";
+  const reload = useCallback(() => {
+    thumbnailScheduler.retryEntry(request);
+  }, [request]);
+  return { decoded, loading, error, reload };
+}
+
 export interface AssetCardProps {
   projectId: string;
   asset: string;
   displayName?: string;
   used: boolean;
   duration?: number;
+  optimizing?: boolean;
   onCopy: (path: string) => void;
   copyFeedback: CopyFeedback;
   onDelete?: (path: string) => void;
@@ -139,6 +193,7 @@ export function AssetCard({
   displayName,
   used,
   duration,
+  optimizing = false,
   onCopy,
   copyFeedback,
   onDelete,
@@ -147,19 +202,77 @@ export function AssetCard({
 }: AssetCardProps) {
   const mvp = useMvpEditor();
   const { t } = useI18n();
+  const panelVisible = useDockPanelVisible();
+  const isCloudMode = useCloudDisklessMode();
+  const localPreview = useLocalUploadPreview(projectId, asset);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [hovered, setHovered] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [card, setCard] = useState<HTMLDivElement | null>(null);
+  const visible = useNearViewport(card, panelVisible);
+  const [imgLoaded, setImgLoaded] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [imgRetryAttempt, setImgRetryAttempt] = useState(0);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const isCopied = copyFeedback?.path === asset && copyFeedback.ok;
   const fullName = displayName ?? asset.split("/").pop() ?? asset;
   const name = displayName ?? basename(asset);
   const extension = ext(asset);
-  const serveUrl = resolveMediaPreviewUrl(asset, projectId);
+  const sourceUrl = resolveMediaPreviewUrl(asset, projectId);
+  const revision = usePlayerStore((state) => mediaThumbnailRevisionOf(state.thumbnailRevisions, asset));
+  const serveUrl = revision ? `${sourceUrl}?revision=${revision}` : sourceUrl;
+  const imgSrc = useMemo(() => {
+    if (imgRetryAttempt <= 0) return serveUrl;
+    const baseHref = typeof window !== "undefined" ? window.location.href : undefined;
+    return withRetryQueryParam(serveUrl, imgRetryAttempt, baseHref) ?? serveUrl;
+  }, [imgRetryAttempt, serveUrl]);
   const isVideo = VIDEO_EXT.test(asset);
   const isImage = IMAGE_EXT.test(asset);
-  const probedDuration = useProbedDuration(serveUrl, !isVideo || duration != null);
+  useEffect(() => {
+    if (!panelVisible) setHovered(false);
+  }, [panelVisible]);
+  useEffect(() => {
+    setImgError(false);
+    setImgLoaded(false);
+    setImgRetryAttempt(0);
+  }, [serveUrl, localPreview]);
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setImgLoaded(true);
+    }
+  }, [imgSrc]);
+  // In cloud mode, duration comes from PG metadata; only fall back to <video> probe in local mode.
+  const probedDuration = useProbedDuration(serveUrl, !visible || !isVideo || duration != null || isCloudMode);
   const resolvedDuration = duration ?? probedDuration ?? undefined;
+  const videoPoster = useAssetVideoPoster({
+    enabled: isVideo && visible,
+    projectId,
+    src: serveUrl,
+    duration: resolvedDuration,
+  });
+  const videoPosterUrl = videoPoster.decoded ?? localPreview;
+  const previewAssetFailed = usePlayerStore((s) =>
+    matchesFailedPreviewAsset(s.assetReadinessFailed, asset),
+  );
+  const previewAssetRetrying = usePlayerStore((s) => s.assetReadinessRetrying);
+  const itemError =
+    (isImage && imgError && !localPreview) ||
+    (isVideo && !videoPosterUrl && videoPoster.error) ||
+    previewAssetFailed;
+  const handleReloadItem = useCallback(() => {
+    if (isImage && imgError) {
+      setImgError(false);
+      setImgLoaded(false);
+      setImgRetryAttempt((attempt) => attempt + 1);
+    }
+    if (isVideo && videoPoster.error) {
+      videoPoster.reload();
+    }
+    if (previewAssetFailed) {
+      void triggerEditorAssetRetry();
+    }
+  }, [imgError, isImage, isVideo, previewAssetFailed, videoPoster]);
 
   // Drag-threshold click gate: track pointer-down position so we can ignore
   // pointer-up events that followed a real drag gesture.
@@ -221,6 +334,7 @@ export function AssetCard({
   return (
     <>
       <div
+        ref={setCard}
         draggable
         role="button"
         tabIndex={0}
@@ -236,28 +350,59 @@ export function AssetCard({
         }}
         onDragStart={(e) => writeAssetDragData(e, asset, resolvedDuration)}
         onContextMenu={(e) => openAssetContextMenu(e, setContextMenu)}
-        onPointerEnter={() => setHovered(true)}
+        onPointerEnter={() => {
+          if (panelVisible) setHovered(true);
+        }}
         onPointerLeave={() => setHovered(false)}
         className={`cursor-pointer rounded-md overflow-hidden bg-neutral-900 transition-colors outline-hidden focus-visible:bg-neutral-800/60 ${
           isCopied ? "bg-studio-accent/10" : "hover:bg-neutral-800"
         }`}
       >
         {/* Thumbnail */}
-        <div className="motion-asset-thumbnail w-full aspect-video overflow-hidden bg-neutral-900 relative">
+        <div
+          className="motion-asset-thumbnail w-full aspect-video overflow-hidden bg-neutral-900 relative"
+          data-item-error={itemError ? "true" : undefined}
+        >
+          {((isImage && !imgLoaded && !imgError && !localPreview) ||
+            (isVideo && !videoPosterUrl && videoPoster.loading)) && (
+            <div
+              className="pointer-events-none absolute inset-0 animate-pulse motion-reduce:animate-none"
+              style={{ background: "var(--timeline-thumbnail-shimmer)" }}
+              aria-hidden="true"
+            />
+          )}
+          {isImage && localPreview && <img src={localPreview} alt="" draggable={false} className="absolute inset-0 w-full h-full object-cover" />}
           {isImage && !imgError && (
             <img
-              src={serveUrl}
+              ref={imgRef}
+              src={imgSrc}
               alt={name}
               draggable={false}
               loading="lazy"
               className="w-full h-full object-cover"
+              onLoad={() => {
+                setImgLoaded(true);
+                if (localPreview) clearLocalUploadPreview(projectId, asset);
+              }}
               onError={() => setImgError(true)}
             />
           )}
           {isVideo && (
             <>
-              <VideoFrameThumbnail src={serveUrl} />
-              {hovered && (
+              {videoPosterUrl && (
+                <img
+                  src={videoPosterUrl}
+                  alt=""
+                  draggable={false}
+                  className="w-full h-full object-cover"
+                  onLoad={() => {
+                    if (videoPoster.decoded && localPreview) {
+                      clearLocalUploadPreview(projectId, asset);
+                    }
+                  }}
+                />
+              )}
+              {hovered && panelVisible && (
                 <video
                   src={serveUrl}
                   autoPlay
@@ -269,7 +414,7 @@ export function AssetCard({
               )}
             </>
           )}
-          {((!isImage && !isVideo) || (isImage && imgError)) && (
+          {((!isImage && !isVideo) || (isImage && imgError && !localPreview)) && (
             <div className="w-full h-full flex items-center justify-center">
               <span className="text-[10px] font-medium text-neutral-600">{extension}</span>
             </div>
@@ -281,9 +426,39 @@ export function AssetCard({
               {t("In use")}</span>
           )}
 
+          {/* Background optimization badge — bottom-left while proxy/sprite derives on worker-media */}
+          {optimizing && (
+            <Tooltip
+              label={
+                isVideo
+                  ? t("Optimizing preview & timeline frames in the background — ready to edit now")
+                  : t("Optimizing high-res preview in the background — ready to edit now")
+              }
+              wrap
+            >
+              <span
+                data-asset-optimizing="true"
+                role="status"
+                className="absolute bottom-1 left-1 inline-flex items-center gap-1 text-[9px] font-medium leading-none px-1.5 py-[3px] rounded-sm bg-neutral-950/80 text-panel-text-2"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-2 h-2 rounded-full border border-border border-t-panel-text-1 animate-spin motion-reduce:animate-none"
+                />
+                {t("Optimizing")}
+              </span>
+            </Tooltip>
+          )}
+
           {/* Duration badge — top-right, media only */}
           <MediaDurationBadge duration={resolvedDuration} className="absolute top-1 right-1" />
           {onAddAssetToTimeline && <AssetQuickAdd asset={asset} onAdd={onAddAssetToTimeline} />}
+          {itemError && (
+            <ItemLoadErrorBadge
+              reloading={previewAssetFailed && previewAssetRetrying}
+              onReload={handleReloadItem}
+            />
+          )}
         </div>
 
         {/* Match catalog caption spacing and typography; keep actions beside the name. */}

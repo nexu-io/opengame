@@ -3,6 +3,7 @@ import { isAudioKind } from '../../../shared/audio-kind';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getFreshCachedAssetList, runCachedAssetList, type AssetListResult } from './assetCache';
 import { assetRequest } from './assetClient';
@@ -18,7 +19,8 @@ export function SoundSceneTabs({
   onSelectTab: (tabId: SoundTabId) => void;
 }) {
   const { t } = useI18n();
-  const tabs = resolveSoundTabs(capabilities);
+  const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
+  const tabs = resolveSoundTabs(capabilities).filter(tab => soundEffectsEnabled || tab.id !== 'sfx');
   const liveTabs = tabs.filter(tab => tab.status === 'live');
   const soonTabs = tabs.filter(tab => tab.status === 'soon');
 

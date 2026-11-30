@@ -1,16 +1,37 @@
+import { trackSourceReadStream } from "../utils/confirmedTextSources";
+import { hasEditorOpeningPreload, leaveEditorOpening, noteOpeningConnection, noteOpeningFileChange, watchOpeningDeadline } from "../utils/editorOpeningValidation";
+import { extractIndexHeadMarkup } from '../../../shared/preview-impact';
+import { orderedFileChange, projectOrderedFile } from './orderedFileChanges';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
+  changedFilePaths,
+  changedFileVersion,
+  changedFileVersions,
   mergeFileChangePayloads,
   readFileChangeAffectedCompositions,
   readFileChangeAffectsPreview,
+  readFileChangeIndexHeadHash,
+  readFileTreeChanged,
   readFileChangeField,
   readStudioFileChangePath,
-} from "../components/editor/manualEdits";
+} from "../components/editor/manualEditsParsing";
+import { updateCachedCompositionRevisions } from "../player/lib/clientCompositionCapture";
 import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
 import type { ExternalConflictSnapshot } from "../utils/externalConflictStorage";
 import { isSelfWriteEcho } from "./sdkSelfWriteRegistry";
-import { consumeStudioWriteToken } from "../utils/studioFileVersion";
+import { onRebasedFileEdit } from "../utils/rebasedFileEdit";
+import { studioContentHash, consumeStudioWriteToken, invalidateLatestSourceWrite, isLatestSourceWrite } from "../utils/studioFileVersion";
+import { useCloudDisklessMode } from "../utils/cloudRuntime";
 import { logReload } from "../utils/reloadDebug";
+import { invalidatePendingSourceReads } from "../utils/readCurrentProjectSource";
+import { ExternalPreviewUpdates } from "./externalPreviewUpdates";
+import { notifyProjectActivity } from "../motion/workspaceRefresh";
+import {
+  emitMediaDerived,
+  emitMediaIngestStatus,
+  isMediaDerivedReadyEvent,
+  isMediaIngestStatusEvent,
+} from "../utils/mediaDerivedBus";
 
 type ExternalChangeDrainResult =
   | { status: "clean" }
@@ -42,8 +63,9 @@ interface ExternalFileChangeCoordinatorOptions {
   drainPendingChanges: () => Promise<ExternalChangeDrainResult>;
   getPendingCandidate?: () => { path: string; content: string } | null;
   discardPendingChanges: () => void;
-  reloadPreview: () => void;
-  reloadSdkSession: (path: string) => void;
+  reloadPreview: (path?: string | readonly string[]) => void;
+  /** Accept synchronously after capturing the displayed source and before opening the next revision. */
+  refreshFileViews: (payload: unknown, acceptChange: (unaffectedPreview?: string) => void) => Promise<boolean> | "unaffected" | void;
   persistConflictSnapshot: (projectId: string, conflict: StudioFileConflictError) => Promise<void>;
   persistFailureSnapshot?: (
     projectId: string,
@@ -65,9 +87,10 @@ interface ExternalFileChangeCoordinatorOptions {
   onAcceptedPersistedFileChange: (
     path: string,
     affectedCompositions: readonly string[] | null,
+    ownWrite?: { token: string; version: string },
   ) => void;
   /**
-   * Called alongside `reloadPreview`/`reloadSdkSession` on every accepted
+   * Called alongside `reloadPreview`/`refreshFileViews` on every accepted
    * external change. The file tree (`useFileTree`) is only ever refreshed
    * from Studio's OWN file operations (create/delete/rename/upload) — an
    * external change (an agent writing outside Studio) reloads the preview
@@ -77,6 +100,10 @@ interface ExternalFileChangeCoordinatorOptions {
    * that can never resolve (`reason: "absent"`, proven stale-tree 2026-09-23).
    */
   refreshFileTree?: () => void | Promise<void>;
+  /** Refresh the server-backed history view when another actor changes history without a file event. */
+  onHistoryChanged?: (writeToken?: string) => void | Promise<void>;
+  onFileVersionNotice?: (writeToken?: string, paths?: readonly string[]) => void;
+  presentPendingPeerChange?: (payload: unknown) => void;
 }
 
 export interface ExternalFileChangeCoordinatorHandle {
@@ -128,19 +155,113 @@ function decodeFileChange(delivery: unknown): unknown {
 export function sseFileChangeChannel(
   onDelivery: (delivery: unknown) => void,
   onReconnect: () => void,
+  onHistoryChanged: (delivery: unknown) => void = () => {},
+  needsCatchUp = false,
 ): () => void {
-  const eventSource = new EventSource(studioProjectUrl('/api/events'));
-  eventSource.addEventListener("file-change", onDelivery);
-  // Reopening the stream does not replay changes missed during a disconnect.
-  let opened = false;
-  eventSource.addEventListener("open", () => {
-    if (opened) onReconnect();
-    opened = true;
-  });
-  return () => eventSource.close();
+  const url = studioProjectUrl('/api/events?orderedEdits=1');
+  const project = new URLSearchParams(url.split("?")[1]).get("projectId");
+  let stopTrackingSources: (() => void) | undefined;
+  function connect() {
+    let revision: string | null = null;
+    const bootstrap = project && hasEditorOpeningPreload(project);
+    const eventSource = new EventSource(bootstrap ? url + "&openingHead=1" : url);
+    // Ignore queued deliveries from a replaced stream (offline, project switch,
+    // or StrictMode replay), even when the new editor has the same project ID.
+    const listen = (type: string, handler: (delivery: Event) => void) => eventSource.addEventListener(type, event => {
+      if (stream === eventSource) handler(event);
+    });
+    stopTrackingSources = trackSourceReadStream(project, eventSource);
+    listen("file-change", delivery => {
+      const payload = decodeFileChange(delivery);
+      const deliveredProject = readFileChangeField(payload, "projectId");
+      if (project && deliveredProject && deliveredProject !== project) return;
+      if (bootstrap) noteOpeningFileChange(project);
+      const ordered = orderedFileChange(payload);
+      const next = readFileChangeField(payload, 'revision');
+      if (ordered && revision && revision !== ordered.fromRevision) {
+        // Concurrent commits can publish in reverse order. The HTTP readers know the current head.
+        if (revision !== next) { revision = next; onReconnect(); }
+        return;
+      }
+      revision = next;
+      onDelivery(delivery);
+      if (ordered) onHistoryChanged(delivery);
+    });
+    listen("history-changed", delivery => {
+      // An older SSE gateway may relay the legacy notification over a negotiated stream.
+      if ((decodeFileChange(delivery) as {includedInOrderedEdit?: boolean} | null)?.includedInOrderedEdit) return;
+      onHistoryChanged(delivery);
+    });
+    listen("connected", event => {
+      const connected = decodeFileChange(event);
+      const projectId = readFileChangeField(connected, "projectId");
+      if (bootstrap && project === projectId) {
+        const head = readFileChangeField(connected, "revision");
+        revision ??= head;
+        if (noteOpeningConnection(projectId, head)) onReconnect();
+      }
+      if (projectId) notifyProjectActivity(projectId, "connected");
+    });
+    listen("catalog-changed", (event) => {
+      const projectId = readFileChangeField(decodeFileChange(event), "projectId");
+      if (projectId) notifyProjectActivity(projectId, "catalog-changed");
+    });
+    listen("render-updated", (event) => {
+      const projectId = readFileChangeField(decodeFileChange(event), "projectId");
+      if (projectId) notifyProjectActivity(projectId, "render-updated");
+    });
+    // Derived media (sprite/waveform/thumbnail/proxy/metadata) notifications update
+    // timeline & sidebar caches without reloading the preview iframe.
+    listen("media-derived-ready", (event) => {
+      const decoded = decodeFileChange(event);
+      if (isMediaDerivedReadyEvent(decoded)) {
+        emitMediaDerived(decoded);
+      }
+    });
+    // External / MCP media ingest placeholder & stage updates (never reload preview iframe).
+    listen("media-ingest-status", (event) => {
+      const decoded = decodeFileChange(event);
+      if (isMediaIngestStatusEvent(decoded)) {
+        emitMediaIngestStatus(decoded);
+      }
+    });
+    listen("error", () => { needsCatchUp = true; revision = null; });
+    listen("open", () => {
+      if (needsCatchUp) onReconnect();
+      needsCatchUp = true;
+    });
+    return eventSource;
+  }
+
+  let stream: EventSource | null = connect();
+  const stopOpeningDeadline = project ? watchOpeningDeadline(project, onReconnect) : undefined;
+  // Chrome can retain an open EventSource across an offline interval while its
+  // dependent preview/file requests fail. Reopen it before reconciling the project.
+  function offline() {
+    needsCatchUp = true;
+    stopTrackingSources?.();
+    stream?.close();
+    stream = null;
+  }
+  function online() {
+    if (!stream || stream.readyState === EventSource.CLOSED) stream = connect();
+  }
+  globalThis.addEventListener?.("offline", offline);
+  globalThis.addEventListener?.("online", online);
+  return () => {
+    stopOpeningDeadline?.();
+    globalThis.removeEventListener?.("offline", offline);
+    globalThis.removeEventListener?.("online", online);
+    stopTrackingSources?.();
+    stream?.close();
+    stream = null;
+    if (project) leaveEditorOpening(project);
+  };
 }
 
 function eventIdentity(path: string, payload: unknown): string | null {
+  const revision = readFileChangeField(payload, "revision");
+  if (revision) return `${path}\0${revision}\0${readFileChangeWriteToken(payload) ?? ""}`;
   const version = readFileChangeVersion(payload);
   if (version) return `${path}\0${version}`;
   const content = readFileChangeContent(payload);
@@ -153,10 +274,11 @@ export function useExternalFileChangeCoordinator({
   recoveryFilePath = activeCompPath,
   pendingTimelineEditPathRef,
   drainPendingChanges,
+  presentPendingPeerChange,
   getPendingCandidate,
   discardPendingChanges,
   reloadPreview,
-  reloadSdkSession,
+  refreshFileViews,
   persistConflictSnapshot,
   persistFailureSnapshot,
   loadConflictSnapshot,
@@ -166,10 +288,16 @@ export function useExternalFileChangeCoordinator({
   onUseExternalFile,
   resetSaveQueues,
   onAcceptedPersistedFileChange,
+  onFileVersionNotice,
   refreshFileTree,
+  onHistoryChanged,
 }: ExternalFileChangeCoordinatorOptions): ExternalFileChangeCoordinatorHandle {
+  const cloud = useCloudDisklessMode();
+  // Vite can serve a cloud project through its development proxy. That backend publishes SSE.
+  const useHotChannel = !cloud && Boolean(import.meta.hot || testHotAdapter());
   const [blocked, setBlockedState] = useState<ExternalFileChangeBlockedState | null>(null);
   const generationRef = useRef(0);
+  const [previewUpdates] = useState(() => new ExternalPreviewUpdates());
   const mountedRef = useRef(true);
   const lastEventIdentityRef = useRef<string | null>(null);
   const blockedRef = useRef<ExternalFileChangeBlockedState | null>(null);
@@ -203,7 +331,8 @@ export function useExternalFileChangeCoordinator({
     generationRef.current += 1;
     setBlocked(null);
     lastEventIdentityRef.current = null;
-  }, [projectId, activeCompPath, setBlocked]);
+    return () => previewUpdates.clear();
+  }, [projectId, activeCompPath, setBlocked, previewUpdates]);
 
   useEffect(() => {
     if (!projectId || !recoveryFilePath || !loadConflictSnapshot) return;
@@ -249,26 +378,57 @@ export function useExternalFileChangeCoordinator({
     };
   }, [loadConflictSnapshot, projectId, recoveryFilePath, setBlocked]);
 
+  const rootThumbnailEvent = useRef(0);
+  const updateThumbnails = useCallback((project: string, payload: unknown) => {
+    const versions = changedFileVersions(payload);
+    const changedPaths = readFileChangeAffectsPreview(payload) ? changedFilePaths(payload) ?? undefined : undefined;
+    const indexHeadHash = readFileChangeIndexHeadHash(payload);
+    if (!versions && !changedPaths?.length && !indexHeadHash) return;
+    if (indexHeadHash || (versions && 'index.html' in versions)) rootThumbnailEvent.current++;
+    const missingHead = !indexHeadHash && versions?.['index.html'];
+    const source = missingHead ? projectOrderedFile(project, 'index.html', payload) : undefined;
+    updateCachedCompositionRevisions(project, versions, {
+      changedPaths, indexHeadHash, indexHeadChanged: Boolean(missingHead && !source),
+    });
+    if (source) {
+      // Only the head goes through SHA-256. Receipt and preview processing can proceed
+      // immediately; an older digest must never replace a newer thumbnail dependency.
+      const event = rootThumbnailEvent.current;
+      const apply = (options: {indexHeadHash?: string; indexHeadChanged?: boolean}) => {
+        if (rootThumbnailEvent.current === event) updateCachedCompositionRevisions(project, null, options);
+      };
+      void studioContentHash(extractIndexHeadMarkup(source.content)).then(
+        digest => apply({ indexHeadHash: digest.slice(0, 12) }),
+        () => apply({ indexHeadChanged: true }),
+      );
+    }
+  }, []);
+
   // What a settled change owes: thumbnails (unless its own write's echo brings them), then reloads.
   const deliverOwed = useCallback(
     (owed: unknown, accept = true) => {
       const path = readStudioFileChangePath(owed) ?? ".";
-      const affectsPreview = readFileChangeAffectsPreview(owed);
-      if (accept) onAcceptedPersistedFileChange(path, readFileChangeAffectedCompositions(owed));
+      const changedPaths = readFileChangeAffectsPreview(owed) ? changedFilePaths(owed) ?? undefined : undefined;
+      if (projectId) updateThumbnails(projectId, owed);
+      const inPlace = refreshFileViews(owed, unaffectedPreview => {
+        const compositions = readFileChangeAffectedCompositions(owed);
+        if (accept) onAcceptedPersistedFileChange(path, unaffectedPreview && compositions
+          ? compositions.filter(item => item !== unaffectedPreview) : compositions);
+      });
+      const affectsPreview = readFileChangeAffectsPreview(owed) && inPlace !== "unaffected";
       logReload(affectsPreview ? "reload" : "file-tree only", {
         path,
         by: "external-change coordinator",
       });
-      if (affectsPreview) reloadPreview();
-      reloadSdkSession(path);
+      if (affectsPreview) previewUpdates.track(changedPaths, inPlace, reloadPreview);
       // Fire-and-forget: a failed refresh leaves the tree as stale as it was,
       // which is the status quo this exists to improve on, not a new failure
       // mode to surface. The `absent`-triggered fallback in useSdkSession
       // covers the case where this call is missed entirely (server restart,
       // a watcher event the SSE never delivered).
-      void refreshFileTree?.();
+      if (readFileTreeChanged(owed)) void refreshFileTree?.();
     },
-    [onAcceptedPersistedFileChange, reloadPreview, reloadSdkSession, refreshFileTree],
+    [projectId, onAcceptedPersistedFileChange, previewUpdates, reloadPreview, refreshFileViews, refreshFileTree, updateThumbnails],
   );
 
   const persistSnapshotInOrder = useCallback(async (write: () => Promise<void>) => {
@@ -446,11 +606,23 @@ export function useExternalFileChangeCoordinator({
         return;
       }
       lastEventIdentityRef.current = identity;
+      invalidatePendingSourceReads(projectId, changedFilePaths(payload), changedFileVersions(payload));
 
+      // All steps in an ordered delivery came from one sender. Retire every echo token.
+      for (const step of orderedFileChange(payload)?.steps ?? []) {
+        if (step.id !== token) consumeStudioWriteToken(step.id);
+      }
       const ownWriteToken = consumeStudioWriteToken(token);
+      // A peer change can supersede a provisional Undo before its HTTP response arrives.
+      // Release its preview hold before entering the ordinary save drain.
+      onFileVersionNotice?.(ownWriteToken && token ? token : undefined, changedFilePaths(payload) ?? undefined);
       const ownContentEcho = content != null && isSelfWriteEcho(path, content);
+      if (!ownWriteToken) invalidateLatestSourceWrite();
       if (ownWriteToken || ownContentEcho) {
-        onAcceptedPersistedFileChange(path, readFileChangeAffectedCompositions(payload));
+        updateThumbnails(projectId, payload);
+        const version = changedFileVersion(payload, path);
+        const ownWrite = ownWriteToken && token && version && isLatestSourceWrite(token) ? { token, version } : undefined;
+        onAcceptedPersistedFileChange(path, readFileChangeAffectedCompositions(payload), ownWrite);
         logReload("suppressed", {
           path,
           why: ownWriteToken ? "own write token" : "own content echo",
@@ -458,38 +630,64 @@ export function useExternalFileChangeCoordinator({
         return;
       }
 
+      presentPendingPeerChange?.(payload);
       const waiting = pendingPayloadRef.current?.payload;
-      const waitingChangeOutranksThis =
-        waiting != null &&
-        readFileChangeAffectsPreview(waiting) &&
-        !readFileChangeAffectsPreview(payload);
-      if (!waitingChangeOutranksThis) {
-        pendingPayloadRef.current = {
-          payload: waiting == null ? payload : mergeFileChangePayloads(waiting, payload),
-        };
-      }
+      pendingPayloadRef.current = {
+        payload: waiting == null ? payload : mergeFileChangePayloads(waiting, payload),
+      };
       void startDrainLoop();
     },
-    [projectId, pendingTimelineEditPathRef, startDrainLoop, onAcceptedPersistedFileChange],
+    [projectId, pendingTimelineEditPathRef, startDrainLoop, onAcceptedPersistedFileChange, onFileVersionNotice, presentPendingPeerChange, updateThumbnails],
   );
 
   const processChangeRef = useRef(processChange);
   processChangeRef.current = processChange;
+  // Our own SSE echo can arrive before the command receipt and is suppressed.
+  // A divergent receipt needs the same scoped refresh as another editor's write.
+  useEffect(() => onRebasedFileEdit((pid, file) => {
+    processChangeRef.current({ projectId: pid, path: file.path, fileTreeChanged: false });
+  }), []);
+  const processHistoryChange = useCallback(
+    (delivery?: unknown, publishActivity = true) => {
+      const payload = decodeFileChange(delivery);
+      if (!payload || !projectId) return;
+      const deliveredProjectId = readFileChangeField(payload, "projectId");
+      if (deliveredProjectId && deliveredProjectId !== projectId) return;
+      if (publishActivity) notifyProjectActivity(projectId, "history-changed");
+      void Promise.resolve(onHistoryChanged?.(readFileChangeField(payload, "writeToken") ?? undefined)).catch((error) => {
+        console.warn("Studio could not refresh project history after an external change.", error);
+      });
+    },
+    [onHistoryChanged, projectId],
+  );
+  const processHistoryChangeRef = useRef(processHistoryChange);
+  processHistoryChangeRef.current = processHistoryChange;
   useEffect(() => {
     // One decoder for all three transports; the rungs only choose the channel.
     const handler = (delivery?: unknown) => processChangeRef.current(decodeFileChange(delivery));
-    const adapter = testHotAdapter();
+    const historyHandler = (delivery?: unknown) => processHistoryChangeRef.current(delivery);
+    const adapter = useHotChannel && testHotAdapter();
     if (adapter) {
       adapter.on("hf:file-change", handler);
       return () => adapter.off("hf:file-change", handler);
     }
-    if (import.meta.hot) {
+    if (useHotChannel && import.meta.hot) {
       import.meta.hot.on("hf:file-change", handler);
-      return () => import.meta.hot?.off?.("hf:file-change", handler);
+      import.meta.hot.on("hf:history-changed", historyHandler);
+      return () => {
+        import.meta.hot?.off?.("hf:file-change", handler);
+        import.meta.hot?.off?.("hf:history-changed", historyHandler);
+      };
     }
-    const catchUp = () => processChangeRef.current({ path: "." });
-    return sseFileChangeChannel(handler, catchUp);
-  }, []);
+    const catchUp = () => {
+      if (projectId) notifyProjectActivity(projectId, "reconnected");
+      processChangeRef.current({ path: "." });
+      processHistoryChangeRef.current({ projectId }, false);
+    };
+    // If ownership switches during a drain, the replacement stream's first
+    // open queues recovery for the current project, not the retired stream.
+    return sseFileChangeChannel(handler, catchUp, historyHandler, drainingRef.current);
+  }, [projectId, useHotChannel]);
 
   const retry = useCallback(async () => {
     const current = blockedRef.current;

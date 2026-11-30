@@ -4,6 +4,7 @@ import type { GenerationJob } from '../../../shared/gateway';
 import { MAX_ASSET_BYTES } from '../../../shared/asset-limits';
 import type { AssetChatSummary } from './assetTasks';
 import { AssetUploadError, uploadResponseError } from './assetUploadError';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import {
   assetListCacheKey,
@@ -48,6 +49,7 @@ export function prefetchAssetList(args: AssetListArgs): void {
 }
 
 export function prefetchAssetHistory(): void {
+  if (getCachedCloudDisklessMode()) return;
   runCachedAssetHistory(async (): Promise<AssetHistorySnapshot> => {
     const [jobResult, chatResult] = await Promise.allSettled([
       assetRequest<{ jobs: GenerationJob[] }>({ action: 'jobs' }),
@@ -71,7 +73,7 @@ export async function assetRequest<T>(args: Record<string, unknown>): Promise<T>
     invalidateAssetListCache();
     invalidateAssetHistoryCache();
   }
-  return gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' });
+  return gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' }, isRead ? { suppressAuthRecovery: true } : undefined);
 }
 
 export async function uploadLibraryAsset(file: File, { assetId, parentVersionId, modality }: { assetId?: string; parentVersionId?: string; modality?: 'video' } = {}) {

@@ -5,12 +5,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: motion-${{ github.event.pull_request.number || github.ref }}
+  group: motion-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -36,15 +37,6 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node .github/scripts/ci-scope.mjs
-      - name: Require Squash merges for sanitized media history
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # GraphQL variables are passed through gh fields, not expanded by the shell.
-          # shellcheck disable=SC2016
-          gh api graphql -f owner="$GITHUB_REPOSITORY_OWNER" -f repo="${GITHUB_REPOSITORY#*/}" \
-            -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed } }' \
-            --jq '.data.repository | if .squashMergeAllowed == true and .mergeCommitAllowed == false and .rebaseMergeAllowed == false then "Squash-only merge policy confirmed" else error("Enable Squash merge only before accepting cleaned media PRs") end'
       - name: Check the final merge tree and media policy
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -53,6 +45,7 @@ jobs:
           npm run templates:check -- --final-tree
           npm run storage:check -- --final-tree
           node --test tests/repository-storage.test.ts tests/media-transfer.test.ts
+          node --test tests/repository-publication.test.ts
           node --test tests/template-library.test.ts tests/ci-scope.test.mjs
       - name: Install scanner
         run: node .github/scripts/motion-scan.mjs install "$RUNNER_TEMP/scanner"
@@ -79,6 +72,15 @@ jobs:
           node --test tests/source-build-state.test.ts
           npm run typecheck:studio
           npm run typecheck:backend
+          npm run typecheck:cloud
+          npm run build:observability
+      - name: Check desktop contracts, connection and release policy
+        if: steps.scope.outputs.full == 'true'
+        run: |
+          node --test tests/connect-script.test.ts tests/connect-script-e2e.test.ts tests/local-atoms.test.ts tests/signed-config.test.ts
+          npm run desktop:build:hosted
+          node --test tests/desktop-contracts.test.ts tests/desktop-security-audit.test.ts tests/desktop-showcase-e2e.test.ts
+          node --test tests/studio-preview-release.test.ts tests/orbit-cloud-test-sync.test.mjs
       - name: Measure component adoption and detached styles
         if: steps.scope.outputs.full == 'true'
         env:

@@ -26,13 +26,15 @@ it('animates queued and running tasks and stops when their state changes', async
     expect(icon.classList.contains('motion-reduce:animate-none')).toBe(spinning);
   }
 });
-it('hides the Agent filter while keeping generation filtering and existing conversations accessible', async () => {
+it('filters direct generation and Agent conversations independently', async () => {
   await render();
   expect(document.querySelector('.om-task-history')).toBeNull();
   await click(button('Tasks'));
   expect(document.querySelectorAll('.om-task-item')).toHaveLength(2);
   expect(container.querySelector('.om-task-history')).toBeNull(); // portal, not an inline disclosure
-  expect(button('Agent')).toBeUndefined();
+  await click(button('Agent'));
+  expect(document.querySelectorAll('.om-task-item')).toHaveLength(1);
+  expect(document.querySelector('.om-task-item')?.textContent).toContain('Build a soundtrack');
   await click(button('Generate'));
   expect(document.querySelectorAll('.om-task-item')).toHaveLength(1);
   expect(document.querySelector('.om-task-item')?.textContent).toContain('Paint the forest');

@@ -1,3 +1,4 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { HorizontalRail } from './HorizontalRail';
 import { collectionFacet, industryCollection } from './templateCollections';
@@ -85,7 +86,7 @@ type ExploreProps = {
   onModelHub: (id: string) => void;
   onCreators: (trigger: HTMLElement) => void;
   onOpenBlackFriday: (trigger: HTMLButtonElement) => void;
-  onBrandKit: () => void;
+  onBrandKit?: () => void;
   onMcp: (client?: 'claude', example?: string) => void;
   onSelectDesignScene?: (scene: DesignTabId) => void;
   onOpenDesignProject?: (projectId: string) => void;
@@ -292,6 +293,8 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
   const [skillCategory, setSkillCategory] = useState<SkillCategory | null>(null);
   const [modelsFor, setModelsFor] = useState<StudioScene['modality'] | null>(null);
   const gateway = useMediaCatalog(active && modelsFor !== null);
+  const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const designEnabled = useCloudFeatureEnabled('designStudio');
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
   const primaryMediaStudios = mediaStudios.filter(studio => studio.primaryModality !== 'audio');
   const audioStudio = mediaStudios.find(studio => studio.primaryModality === 'audio');
@@ -333,12 +336,12 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
         }}>{t('All workflows')}</Button>}
       </div>}
       {primaryMediaStudios.map(renderMediaColumn)}
-      <div><h3>{t('Studios')}</h3>{creativeStudios.map(studio => <Button variant="plain" className="om-nav-item" key={studio.id} onClick={() => { track('capability_index', 'open_studio', { studio: studio.id }); onChooseStudio(studio); }}>{t(studio.title)}</Button>)}</div>
+      <div><h3>{t('Studios')}</h3>{creativeStudios.filter(studio => (gamesEnabled || studio.id !== 'game') && (designEnabled || studio.id !== 'design')).map(studio => <Button variant="plain" className="om-nav-item" key={studio.id} onClick={() => { track('capability_index', 'open_studio', { studio: studio.id }); onChooseStudio(studio); }}>{t(studio.title)}</Button>)}</div>
       <div className="om-capability-column-stack">
         {audioStudio && renderMediaColumn(audioStudio)}
         <div><h3>{t('Workspace')}</h3>
           <Button variant="plain" className="om-nav-item" onClick={event => { track('capability_index', 'template_library'); openLibrary(event.currentTarget); }}>{t('Template library')}</Button>
-          <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_brand_kit'); onBrandKit(); }}>{t('Brand Kit')}</Button>
+          {onBrandKit && <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_brand_kit'); onBrandKit(); }}>{t('Brand Kit')}</Button>}
           <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_assets'); openAssets(); }}>{t('Workspace assets')}</Button>
           <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_providers'); openModelSettings(); }}>{t('Model providers')}</Button>
           <Button variant="plain" className="om-nav-item" onClick={() => { track('capability_index', 'open_mcp'); onMcp(); }}>{t('MCP · Connect Agent')}</Button>
@@ -416,6 +419,8 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
 
 function ExploreCollection({ community, root, firstPages, blackFridayHero, ...props }: ExploreProps & { firstPages: Map<string, TemplatePage>; community?: ExploreCommunity; root: RefObject<HTMLElement | null>; blackFridayHero: boolean }) {
   const { t, locale } = useI18n();
+  const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const designEnabled = useCloudFeatureEnabled('designStudio');
   const { active, onNavigate, onChooseStudio, onSkill, filters, onOpenGameStudio, onBuildGameInSuperAgent } = props;
   const { openLibrary, openSkills } = useWorkspaceChrome();
   const [templateFilter, setTemplateFilter] = useState<ExploreTemplateFilter>(props.initialTemplateCollection ?? 'all');
@@ -432,7 +437,7 @@ function ExploreCollection({ community, root, firstPages, blackFridayHero, ...pr
     (community.source === 'templates' && community.scenes.some(id => id === scene.id))));
   const showMotion = !medium || medium === 'video';
   const showTemplates = showMotion && !specialty;
-  const templates = useExploreTemplates(community?.source === 'techniques' ? undefined : community?.category ?? 'all', locale, '', community ? templatePreviewLimit : templatePreviewLimit + 2, firstPages);
+  const templates = useExploreTemplates(community?.source === 'techniques' ? undefined : community?.category ?? 'all', locale, { limit: community ? templatePreviewLimit : templatePreviewLimit + 2, firstPages });
   const showShelves = !community && showMotion;
   const shelf = useExploreTemplateShelf(templateFilter, locale, showShelves, active, templates, templatePreviewLimit);
   const shelfItems = shelf.items;
@@ -521,7 +526,7 @@ function ExploreCollection({ community, root, firstPages, blackFridayHero, ...pr
         <ScenarioHighlights onStartScenario={props.onStartScenario} onOpenHub={props.onOpenScenarioHub} />
       )}
       <ExploreHighlights onChooseStudio={onChooseStudio} onOpenBlackFriday={props.onOpenBlackFriday} />
-      <GameStories onOpenGameStudio={openGameStudio} onBuildGameInSuperAgent={openGameInSuperAgent} />
+      {gamesEnabled && <GameStories onOpenGameStudio={openGameStudio} onBuildGameInSuperAgent={openGameInSuperAgent} />}
       <ClaudeStories onClaude={example => props.onMcp('claude', example)} />
     </>}
     {showCommunityPicks && <section aria-labelledby="explore-community">
@@ -595,7 +600,7 @@ function ExploreCollection({ community, root, firstPages, blackFridayHero, ...pr
           onSkill={onSkill} playback={playback} />)}</div>
       </ExploreShelf>
     </>}
-    {!community && discoveryStudios.filter(studio => !home || studio.id !== 'design').map(studioSection)}
+    {!community && discoveryStudios.filter(studio => (!home || studio.id !== 'design') && (gamesEnabled || studio.id !== 'game') && (designEnabled || studio.id !== 'design')).map(studioSection)}
   </>;
 }
 

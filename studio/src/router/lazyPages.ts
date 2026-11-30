@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { lazyWithChunkReload } from '../utils/chunkReload';
+import { cachedPageImport, loadExplorePage, loadSuperAgentPage } from './pageImports';
 
 /**
  * Canonical source paths (relative to `studio/src/`) for lazy-loaded workspace
@@ -25,11 +26,12 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/McpConnectionPage.tsx',
   'motion/BrandKitPage.tsx',
   'motion/ConnectionDialog.tsx',
+  'motion/NotFoundPage.tsx',
 ] as const;
 
 export type LazyPageKey =
-  | 'explore'
   | 'agent'
+  | 'explore'
   | 'motion'
   | 'cinema'
   | 'creative'
@@ -45,7 +47,8 @@ export type LazyPageKey =
   | 'settings'
   | 'mcp'
   | 'brandKit'
-  | 'connectionDialog';
+  | 'connectionDialog'
+  | 'notFound';
 
 const preloaders = new Map<LazyPageKey, () => Promise<unknown>>();
 
@@ -54,19 +57,13 @@ function shouldSkipPrefetch(): boolean {
   return Boolean(connection?.saveData);
 }
 
-function lazyPage<T extends ComponentType<any>>(key: LazyPageKey, importer: () => Promise<{ default: T }>) {
-  let pending: Promise<{ default: T }> | null = null;
-  const load = () => {
-    if (!pending) {
-      pending = importer().catch(error => {
-        pending = null;
-        throw error;
-      });
-    }
-    return pending;
-  };
+function registerPage<T extends ComponentType<any>>(key: LazyPageKey, load: () => Promise<{ default: T }>) {
   preloaders.set(key, load);
   return lazyWithChunkReload(load);
+}
+
+function lazyPage<T extends ComponentType<any>>(key: LazyPageKey, importer: () => Promise<{ default: T }>) {
+  return registerPage(key, cachedPageImport(importer));
 }
 
 /** Warm a single lazy page chunk on user navigation intent (hover / focus). */
@@ -80,11 +77,10 @@ export function preloadWorkspacePage(key: LazyPageKey): void {
 /** Map a top-bar studio or navigation id to its lazy chunk(s) and warm them. */
 export function preloadStudioRoute(target: string): void {
   if (target === 'explore') { preloadWorkspacePage('explore'); return; }
-  if (target === 'agent') { preloadWorkspacePage('agent'); return; }
   if (target === 'design') { preloadWorkspacePage('design'); return; }
   if (target === 'motion') { preloadWorkspacePage('motion'); return; }
   if (target === 'cinema') { preloadWorkspacePage('cinema'); return; }
-  if (target === 'game') { preloadWorkspacePage('agent'); return; }
+  if (target === 'agent' || target === 'game') { preloadWorkspacePage('agent'); return; }
   if (target === 'workflows') { preloadWorkspacePage('scenarioHub'); preloadWorkspacePage('scenario'); return; }
   if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }
   if (target === 'assets') { preloadWorkspacePage('assets'); return; }
@@ -99,13 +95,9 @@ export function preloadAllWorkspacePages(): Promise<unknown[]> {
   return Promise.all(Array.from(preloaders.values(), load => load()));
 }
 
-export const LazyExploreStudios = lazyPage('explore', () =>
-  import('../motion/ExploreStudios').then(module => ({ default: module.ExploreStudios })),
-);
+export const LazyExploreStudios = registerPage('explore', loadExplorePage);
 
-export const LazySuperAgentWorkspace = lazyPage('agent', () =>
-  import('../super-agent/SuperAgentWorkspace').then(module => ({ default: module.SuperAgentWorkspace })),
-);
+export const LazySuperAgentWorkspace = registerPage('agent', loadSuperAgentPage);
 
 export const LazyMotionStudioPage = lazyPage('motion', () =>
   import('../motion/MotionStudioPage').then(module => ({ default: module.MotionStudioPage })),
@@ -169,4 +161,8 @@ export const LazyBrandKitPage = lazyPage('brandKit', () =>
 
 export const LazyConnectionDialog = lazyPage('connectionDialog', () =>
   import('../motion/ConnectionDialog').then(module => ({ default: module.ConnectionDialog })),
+);
+
+export const LazyNotFoundPage = lazyPage('notFound', () =>
+  import('../motion/NotFoundPage').then(module => ({ default: module.NotFoundPage })),
 );

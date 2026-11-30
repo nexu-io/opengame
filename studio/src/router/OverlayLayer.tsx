@@ -18,6 +18,8 @@ export type OverlayLayerProps = {
   detailOnly: boolean;
   libraryBusy: boolean;
   switchingDisabled: boolean;
+  guestMode?: boolean;
+  onGuestTemplateSignIn?: (templateId: string, requestId: string) => void;
   workspaceError: string;
   cardPreview: RefObject<{ template: GalleryTemplate; locale: string } | null>;
   libraryTrigger: RefObject<HTMLElement | null>;
@@ -27,7 +29,7 @@ export type OverlayLayerProps = {
   closeStandalonePreview: () => void;
   returnToExplore: () => void;
   openSkill: (skill: string) => void;
-  openScenario: (scenario: 'black-friday', runId?: string, fromPage?: boolean) => void;
+  openScenario?: (scenario: 'black-friday', runId?: string, fromPage?: boolean) => void;
   openProject: (id: string) => Promise<boolean>;
   openTemplate: (id: string) => void;
   placement: 'in-workspace' | 'portal';
@@ -42,6 +44,8 @@ export function OverlayLayer({
   detailOnly,
   libraryBusy,
   switchingDisabled,
+  guestMode,
+  onGuestTemplateSignIn,
   workspaceError,
   cardPreview,
   libraryTrigger,
@@ -70,7 +74,8 @@ export function OverlayLayer({
         {shouldRenderLibrary && (
           <LazyConnectionDialog
             collection={page.templateCollection}
-            onCollectionChange={templateCollection => navigatePage({ templateCollection }, true)}
+            industry={page.templateIndustry}
+            onCollectionChange={templateCollection => navigatePage({ templateCollection, templateIndustry: undefined }, true)}
             collectionSkillOpen={page.templateCollection === 'black-friday' && Boolean(page.skill)}
             detailOnly={detailOnly}
             initialTemplate={
@@ -92,7 +97,7 @@ export function OverlayLayer({
               collectionSkillTrigger.current = trigger;
               navigatePage({ skill });
             }}
-            onStartScenario={() => openScenario('black-friday', undefined, true)}
+            onStartScenario={openScenario ? () => openScenario('black-friday', undefined, true) : undefined}
             inWorkspace={templatesPage}
             open
             projectId={projectId}
@@ -109,6 +114,8 @@ export function OverlayLayer({
             }}
             busy={libraryBusy}
             openingDisabled={switchingDisabled}
+            guestMode={guestMode}
+            onGuestTemplateSignIn={onGuestTemplateSignIn}
             error={workspaceError}
             onClose={
               detailOnly

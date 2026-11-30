@@ -23,7 +23,6 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
   const sequence = useRef(0);
   const retry = useCallback(() => {
     sequence.current++;
-    invalidateGatewayCache();
     setCatalog(undefined);
     setFailed(false);
     setAttempt(value => value + 1);

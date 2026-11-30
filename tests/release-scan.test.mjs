@@ -16,6 +16,10 @@ test('privacy rules reject internal URLs, employee paths and private files witho
   assert.deepEqual(privacyFindings('README.md', url).map(x => x.rule), ['internal-link']);
   assert.deepEqual(privacyFindings('README.md', text).map(x => x.rule), ['personal-path']);
   assert(!JSON.stringify(privacyFindings('README.md', url)).includes('private'));
+  for (const file of ['desktop/src/auth-handoff.ts', 'desktop/tests/one-tap-handoff.test.mjs']) {
+    assert(privacyFindings(file, url, 'source').some(finding => finding.rule === 'internal-link'));
+    assert(privacyFindings(file, url, 'package').some(finding => finding.rule === 'internal-link'));
+  }
   for (const name of ['../escape', '/absolute', 'C:/drive', 'safe/../../outside', 'bad\\file', 'bad\tname']) assert.throws(() => archivePaths(name));
 });
 
@@ -66,6 +70,22 @@ test('the shared Studio community link may carry the same approved invitation in
     }
     for (const name of ['studio/src/motion/Other.tsx', 'studio/build/index.js', 'studio/build/editor-assets/index-9f1c2d3e.css', 'nested/studio/src/motion/CommunityLink.tsx', 'nested/package/studio/build/editor-assets/index-9f1c2d3e.js']) {
       assert(privacyFindings(prefix + name, invite, kind).some(hit => hit.rule === 'internal-link'));
+    }
+  }
+});
+
+test('the approved public Tracert collector URL is permitted only inside bundled Studio JS assets', () => {
+  const collectorUrl = 'https://' + 'tracert.' + 'powerformer.net/t/events';
+  const otherInternal = 'https://' + 'admin.' + 'powerformer.net/internal';
+  for (const kind of ['source', 'package']) {
+    const prefix = kind === 'package' ? 'package/' : '';
+    const bundlePath = `${prefix}studio/build/editor-assets/tracert-a1b2c3d4.js`;
+    assert.deepEqual(privacyFindings(bundlePath, `const DEFAULT_COLLECTOR_ENDPOINT = "${collectorUrl}";`, kind), []);
+    for (const bad of [collectorUrl + '?debug=1', collectorUrl + '/extra', collectorUrl.replace('https:', 'http:'), otherInternal]) {
+      assert(privacyFindings(bundlePath, bad, kind).some(hit => hit.rule === 'internal-link'));
+    }
+    for (const nonBundle of ['studio/src/motion/tracertClient.ts', 'deploy/.env.example', 'studio/build/index.html', 'studio/build/editor-assets/tracert-a1b2c3d4.css']) {
+      assert(privacyFindings(prefix + nonBundle, collectorUrl, kind).some(hit => hit.rule === 'internal-link'));
     }
   }
 });

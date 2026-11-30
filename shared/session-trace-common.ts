@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { VERSION } from '../preview.ts';
+import { VERSION } from './version.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { deviceContext, uuid } from '../tracking/core.ts';
 import { loadDeviceIdentity, unknownDevice, type DeviceIdentity } from '../tracking/device.ts';

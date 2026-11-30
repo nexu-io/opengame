@@ -12,25 +12,30 @@ import { AssetsPage } from './AssetsPage';
 import type { CinemaTemplate } from './cinemaTemplates';
 import type { AssetDraft } from './AssetComposer';
 import { useMediaCatalog } from './useMediaCatalog';
+import { guestMediaCatalog } from './guestMediaCatalog';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { mediaEditorDestination, mediaLabels, sceneFeature, scenesForStudio, studioIconTone, studioDestination, studioDraftKey, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { SoundSceneTabs } from './SoundSceneTabs';
-import { findSoundTab, isSfxModel, type SoundTabId } from './soundTabs';
+import { findSoundTab, isSfxModel, type SoundLiveTabId, type SoundTabId } from './soundTabs';
+import { readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
 export type StudioCreation = {
+  guestPreview?: boolean;
   destination: StudioDestination;
   catalog: ReturnType<typeof useMediaCatalog>;
   initialDraft?: AssetDraft;
   draftKey?: string;
   soundTab?: SoundTabId;
   selectSoundTab?: (tabId: SoundTabId, nextDraft?: AssetDraft, model?: string | null) => void;
-  remember: (draft: AssetDraft) => void;
+  remember: (draft: AssetDraft, options?: { persist?: boolean }) => void;
   useAsFirstFrame?: (reference: AssetDraft['references'][number]) => void;
   reuseInScene?: (sceneId: StudioScene['id'], draft: AssetDraft, model?: string | null) => void;
   chooseModel: (model: string) => void;
   /** Opens the scene's generation page, optionally with a prompt already filled in. */
-  openCreate?: (prompt?: string, scene?: StudioScene['id']) => void;
+  openCreate?: (prompt?: string, tab?: SoundLiveTabId) => void;
 };
 
 export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate }: {
@@ -42,10 +47,13 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
   skill: string | null; onCollection: (studio: TechniqueStudio, replace?: boolean) => void; onExplore: () => void; drafts: RefObject<Map<string, AssetDraft>>; destination: StudioDestination | null; active: boolean; visit: number; onNavigate: (next: StudioDestination, nextSoundTab?: SoundTabId | null) => void; hasProject: boolean;
 }) {
   const { t, locale } = useI18n();
+  const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
   const landingTabsRef = useRef<HTMLElement>(null);
   const comingSoon = studioComingSoon(destination?.studio);
-  const catalog = useMediaCatalog(active && Boolean(destination) && !comingSoon,
+  const guestPreview = Boolean(useOptionalWorkspaceChrome()?.guestMode);
+  const liveCatalog = useMediaCatalog(active && Boolean(destination) && !comingSoon && !guestPreview,
     destination?.studio.id === 'design' || destination?.studio.id === 'cinema');
+  const catalog = guestPreview ? { ...liveCatalog, failed: false, catalog: guestMediaCatalog } : liveCatalog;
   const landingSceneId = destination?.landing ? destination.scene.id : null;
   useEffect(() => {
     if (!landingSceneId) return;
@@ -56,11 +64,15 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
   const { scene, studio } = destination;
   if (comingSoon && studio.surface === 'techniques') return <div className="om-assets-host om-creative-workspace"><WorkspaceBack fallback={onExplore} /><StudioComingSoon studio={studio} onExploreSkills={() => onCollection(studio, true)} /></div>;
   const isSoundStudio = studio.id === 'sound';
+  const effectiveSoundTab: SoundTabId | null | undefined = !soundEffectsEnabled && soundTab === 'sfx' ? null : soundTab;
   const activeSoundTab: SoundTabId | undefined = isSoundStudio
-    ? (destination.landing ? (scene.id === 'speech' ? 'speech' : 'music') : (soundTab ?? (scene.id === 'speech' ? 'speech' : 'music')))
+    ? (destination.landing ? (scene.id === 'speech' ? 'speech' : 'music') : (effectiveSoundTab ?? (scene.id === 'speech' ? 'speech' : 'music')))
     : undefined;
   const draftKey = activeSoundTab ? `sound/${activeSoundTab}` : studioDraftKey(destination, skill) + (cinemaTemplate ? '/' + cinemaTemplate.id : '');
-  const initialDraft: AssetDraft | undefined = drafts.current.get(draftKey) ?? (cinemaTemplate && {
+  const persistedDraft = !drafts.current.has(draftKey)
+    ? readPersistedStudioDrafts<AssetDraft>()[draftKey]
+    : undefined;
+  const initialDraft: AssetDraft | undefined = drafts.current.get(draftKey) ?? persistedDraft ?? (cinemaTemplate && {
     modality: 'video',
     prompt: (locale === 'zh-CN' ? cinemaTemplate.zh : cinemaTemplate.en).prompt,
     preferredModel: cinemaTemplate.model.id,
@@ -81,30 +93,32 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     onNavigate(next);
   };
   const pinned = catalog.catalog?.models.find(model => model.id === destination.model);
-  const openCreate = destination.home ? (prompt?: string, sceneId?: StudioScene['id']) => {
-    const target = scenesForStudio(studio).find(item => item.id === (sceneId ?? scene.id)) ?? scene;
-    const next: StudioDestination = { ...studioDestination(studio, target.id, destination.model), mediaTab: true };
+  const openCreate = destination.home ? (prompt?: string, targetTab: SoundLiveTabId = scene.id === 'speech' ? 'speech' : 'music') => {
+    const resolvedTab: SoundLiveTabId = !soundEffectsEnabled && targetTab === 'sfx' ? 'music' : targetTab;
+    const next = mediaEditorDestination(findSoundTab(resolvedTab)!.backingScene, prompt === undefined ? destination.model : null);
     if (prompt !== undefined) {
-      const targetTab = target.id === 'speech' ? 'speech' : 'music';
-      const key = `sound/${targetTab}`;
-      const previous = drafts.current.get(key);
-      drafts.current.set(key, { ...previous, modality: next.scene.modality, prompt, references: previous?.references ?? [] });
+      const key = `sound/${resolvedTab}`;
+      const previous = drafts.current.get(key) ?? readPersistedStudioDrafts<AssetDraft>()[key];
+      const draft: AssetDraft = { ...previous, modality: 'audio', prompt, references: previous?.references ?? [] };
+      drafts.current.set(key, draft);
+      savePersistedStudioDraft(key, draft);
     }
-    onNavigate(next, null);
+    onNavigate(next, resolvedTab === 'sfx' ? resolvedTab : null);
   } : undefined;
   const selectSoundTab = isSoundStudio ? (tabId: SoundTabId, nextDraft?: AssetDraft, model?: string | null) => {
-    const tabDef = findSoundTab(tabId);
+    const resolvedTab: SoundTabId = !soundEffectsEnabled && tabId === 'sfx' ? 'music' : tabId;
+    const tabDef = findSoundTab(resolvedTab);
     if (!tabDef) return;
-    if (nextDraft) drafts.current.set(`sound/${tabId}`, nextDraft);
+    if (nextDraft) drafts.current.set(`sound/${resolvedTab}`, nextDraft);
     const targetScene = scenesForStudio(studio).find(item => item.id === tabDef.backingScene) ?? scene;
     const keepPinned = model !== undefined
       ? model
-      : pinned && supportsScene(pinned, targetScene) && (tabId === 'sfx' ? isSfxModel(pinned) : tabId === 'music' ? !isSfxModel(pinned) : true)
+      : pinned && supportsScene(pinned, targetScene) && (resolvedTab === 'sfx' ? isSfxModel(pinned) : resolvedTab === 'music' ? !isSfxModel(pinned) : true)
         ? pinned.id
         : null;
     const next: StudioDestination = { studio, scene: targetScene, model: keepPinned, ...(destination.mediaTab ? { mediaTab: true as const } : {}) };
     reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
-    onNavigate(next, tabId === 'music' || tabId === 'speech' ? null : tabId);
+    onNavigate(next, resolvedTab === 'music' || resolvedTab === 'speech' ? null : resolvedTab);
   } : undefined;
   const showSoundBar = isSoundStudio && !destination.landing && !destination.home;
   const isImageStudio = studio.id === 'design' && scene.modality === 'image';
@@ -115,8 +129,8 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
   const hideHeading = showSoundBar || isImageStudio || showVideoBar;
   const heading = destination.landing ? scene.label : destination.mediaTab ? mediaLabels[scene.modality] : studio.title;
   return <div className="om-assets-host om-creative-workspace">
+    {!destination.home && <>
     {breadcrumb}
-    {destination.home ? (onBackToExplore ? <BackToExploreButton onClick={onBackToExplore} /> : !breadcrumb && <WorkspaceBack fallback={onExplore} />) : <>
     <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined}>
       {!showSoundBar && (onBackToExplore ? <BackToExploreButton onClick={onBackToExplore} />
         : !breadcrumb && !destination.landing && studio.id === 'cinema' ? <WorkspaceBack inline fallback={onExplore} />
@@ -150,7 +164,7 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : draftKey + visit} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft,
+    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : draftKey + visit} active={active} hasProject={hasProject} studio={{ destination, catalog, guestPreview, draftKey, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft,
       remember: draft => drafts.current.set(draftKey, draft), chooseModel: model => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab), openCreate }} />
     </div>
   </div>;

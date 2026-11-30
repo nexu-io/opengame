@@ -77,6 +77,8 @@ Keep technical identifiers needed for setup, supported agent/model names and exp
 
 Use an inline link for a chat reference whose only action opens a file or website. Follow the [UI craft checklist](docs/design-system.md#ui-craft-and-anti-patterns-checklist) for link sizing and preview selection feedback.
 
+Chat links to recognized application routes must navigate within the current app and preserve a return path to the conversation. Do not open Settings or other app pages in the artifact browser. Preserve the current shell presentation instead of applying embed flags from generated handoff links; keep external sites and resource files on their existing preview paths.
+
 Check the [component library registry and contribution guide](packages/open-design-ui/README.md) before adding a shared Studio control. Use the listed source import and update the live example when its recommended usage or behavior changes.
 
 Record an exercised Studio consumer and an explicit adoption decision for each registered control. Follow the [contribution steps](packages/open-design-ui/README.md#contribute-a-control) when deciding whether to enforce reuse.
@@ -150,6 +152,17 @@ Follow [Studio routing and lazy-loading architecture](docs/routing.md) whenever 
 
 `AGENTS.md` owns this requirement; `CLAUDE.md` links here. Apply it to all Studio routing and shell work.
 
+## Desktop and viewport layout contract
+
+Follow [Desktop & Responsive Layout Contract](docs/layout-contract.md) whenever modifying Studio shells, overlays, dialogs, drawers, or desktop window chrome.
+
+1. **Consume shared desktop safe-area variables.** Default variables live in `packages/design-system/base.css` (`--om-desktop-safe-top`, `--om-desktop-inset-left`, `--om-desktop-inset-right`, `--om-desktop-titlebar-height`) and `--om-workspace-top` is maintained by `WorkspaceFrame.tsx`. Never add `position: fixed` full-viewport overlays (`inset: 0`, `top: 0`) or centered modals (`top: 50%`) without `--om-desktop-safe-top` / `--om-workspace-top` clearance and `dvh` bounds.
+2. **Keep `.om-application` a flex column.** Never replace it with hardcoded `grid-template-rows` counts; optional banners (promo, auth recovery, status) must stack cleanly below `.om-app-header` in desktop windowed mode.
+3. **Preserve platform & zoom invariants.** In-flow Linux custom window controls keep `insetRight: 0`; OS-overlaid insets (macOS traffic lights, Windows `titleBarOverlay`) scale inversely with `zoomFactor`; never target a size container directly inside its own `@container` rule.
+4. **Verify layout regressions.** Run `npm run check` (`scripts/check-layout.ts`) after any layout, modal, drawer, or desktop chrome edit; do not bypass or weaken the guard.
+
+`AGENTS.md` owns this requirement; `CLAUDE.md` links here. Apply it to all Studio and desktop layout work.
+
 ## Studio internationalization (i18n)
 
 Follow [Studio internationalization architecture and developer guide](docs/i18n.md) whenever adding or changing Studio copy or localization files.
@@ -194,7 +207,7 @@ Run `tests/mcp-onboarding.test.ts` to verify public-tool coverage and the affect
 
 For changes under `library/templates/catalog/`, follow [the contributor workflow](docs/template-repository.md#contributor-loop). Commit editable project source under the template's `source/` directory, refresh `source/manifest.json`, and keep `template.json.entry.files` paths, byte lengths and SHA-256 hashes aligned. Repository and hosted project files do not require `r.open-design.ai` URLs, a ZIP upload or a new `sourceArchive`; do not make those a contribution or test prerequisite. Existing CMS URLs remain migration inputs, and CMS-mode tests retain their separate download contract.
 
-Local Studio/MCP read registered source files from the checkout; fetch optional LFS bytes for local validation. After final review, maintainers use **Prepare and merge PR** for media transfer and merge. After merging, the main catalog workflow publishes source objects and metadata to R2 automatically. Website CMS publication is a separate internal operation, only performed when explicitly requested. Do not ask contributors to upload revised project files or ZIPs to the old CMS service to complete a repository PR.
+Local Studio/MCP read registered source files from the checkout; fetch optional LFS bytes for local validation. Contribute large media through Git LFS and merge the reviewed PR normally. After merging, the main publication workflow automatically uploads and verifies media and game bundles, publishes the catalog, and opens a cleanup PR that merges only after normal checks and review requirements pass. Preserve source on failure and keep consumers aligned with the generated R2 references; do not restore a manual upload entry. Website CMS publication is a separate internal operation, only performed when explicitly requested. Do not ask contributors to upload revised project files or ZIPs to the old CMS service to complete a repository PR.
 
 The `template-to-video` workflow under `openmotion-video` implements the default template route and reuses shared context/edit and managed-project revision protection. Unchanged requests are delivered by opening the template in the editor; edited content is checked by playing it in the editor preview, with native snapshots only for layout; completed video creation/content edits follow the shared final-video delivery flow; unchanged template opening and explicit draft, editor-only or review-only work do not render unless requested. The `video-to-template` workflow under `openmotion-video` separately produces a portable reusable template from a video; it does not replace ordinary video recreation. Visual acceptance belongs to the user. Repository work does not invoke production Skills.
 

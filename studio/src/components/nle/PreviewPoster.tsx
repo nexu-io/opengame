@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { useCloudDisklessMode } from "../../utils/cloudRuntime";
 import { buildProjectApiPath } from "../../utils/projectRouting";
 import {
   createThumbnailKey,
@@ -63,9 +64,11 @@ export function usePreviewPoster(
   activeKey: string,
   directUrl: string | undefined,
 ) {
+  const cloud = useCloudDisklessMode();
   const visit = useVisitNumber(activeKey);
   const [coverDoneFor, setCoverDoneFor] = useState<number | null>(null);
   const [posterSettledFor, setPosterSettledFor] = useState<number | null>(null);
+  const [posterLoadedFor, setPosterLoadedFor] = useState<number | null>(null);
   const missingForRef = useRef<number | null>(null);
   const liveReadyForRef = useRef<number | null>(null);
   const renderMissingPoster = useCallback(() => {
@@ -82,12 +85,18 @@ export function usePreviewPoster(
     },
     [visit, renderMissingPoster],
   );
+  const mountPoster = !cloud && !directUrl && (coverDoneFor !== visit || posterSettledFor !== visit);
+  const hidePoster = coverDoneFor === visit;
   return {
-    mountPoster: !directUrl && (coverDoneFor !== visit || posterSettledFor !== visit),
-    hidePoster: coverDoneFor === visit,
+    mountPoster,
+    hidePoster,
+    posterVisible: mountPoster && !hidePoster && posterLoadedFor === visit,
     onLiveReadyToShowChange,
     onPreviewError: () => setCoverDoneFor(visit),
-    onPosterLoaded: () => setPosterSettledFor(visit),
+    onPosterLoaded: () => {
+      setPosterLoadedFor(visit);
+      setPosterSettledFor(visit);
+    },
     onPosterMissing: () => {
       setCoverDoneFor(visit);
       setPosterSettledFor(visit);

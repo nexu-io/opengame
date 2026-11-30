@@ -19,6 +19,7 @@ import { createEditingModeSlice, type EditingModeSlice } from "./editingModeSlic
 import { createPreviewQualitySlice, type PreviewQualitySlice } from "./previewQualitySlice";
 import { createTimelineFocusRequest, type TimelineFocusRequest } from "./timelineFocusState";
 import { createThumbnailSlice, type ThumbnailSlice } from "./thumbnailSlice";
+import { invalidateLatestSourceWrite } from "../../utils/studioFileVersion";
 import { createPlaybackReadinessSlice } from "./readinessSlice";
 import { createRangeSelectionSlice, type RangeSelectionSlice } from "./rangeSelectionSlice";
 import { createTimelineResetState } from "./timelineResetState";
@@ -72,6 +73,9 @@ interface PlayerState extends PlayerStoreSlices {
   timelineSessionEpoch: number;
   /** Project owning the current timeline session; null outside a project-scoped reset. */
   timelineProjectId: string | null;
+  timelineSourceProjected: boolean;
+  /** Path whose confirmed source supplied the editable rows before preview discovery. */
+  authoredTimelinePath: string | null;
   /** True while a beat dot is being dragged — hides the playhead guideline. */
   beatDragging: boolean;
   elements: TimelineElement[];
@@ -108,6 +112,9 @@ interface PlayerState extends PlayerStoreSlices {
 
   /** Multi-select: additional selected elements beyond selectedElementId. */
   selectedElementIds: Set<string>;
+  /** Surface that originated the current selection, used to arbitrate Delete/Backspace. */
+  selectionOrigin: "timeline" | "canvas" | null;
+  setSelectionOrigin: (origin: "timeline" | "canvas" | null) => void;
   clearSelectedElementIds: () => void;
   /** Replace the whole multi-selection at once (marquee live updates). */
   setSelectedElementIds: (ids: Set<string>) => void;
@@ -265,6 +272,7 @@ function selectAroundPlayhead(
   const ids = state.elements.filter((el) => keep(el, playhead)).map((el) => el.key ?? el.id);
   state.setSelectedElementId(ids[0] ?? null);
   state.setSelectedElementIds(new Set(ids));
+  state.setSelectionOrigin(ids.length > 0 ? "timeline" : null);
 }
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
@@ -273,6 +281,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   duration: 0,
   timelineSessionEpoch: 0,
   timelineProjectId: null,
+  timelineSourceProjected: false,
+  authoredTimelinePath: null,
   beatDragging: false,
   elements: [],
   pendingAssetDrops: [],
@@ -311,6 +321,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setActiveKeyframePct: (pct) => set({ activeKeyframePct: pct }),
 
   selectedElementIds: new Set<string>(),
+  selectionOrigin: null,
+  setSelectionOrigin: (origin) =>
+    set((state) => (state.selectionOrigin === origin ? state : { selectionOrigin: origin })),
   setSelection: (ids, anchor) => set(resolveElementSelection(ids, anchor)),
   addSelectedElementId: (id: string) =>
     set((s) => {
@@ -325,7 +338,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       else next.add(id);
       return resolveElementSelection(next, s.selectedElementId);
     }),
-  clearSelection: () => set({ selectedElementId: null, selectedElementIds: new Set() }),
+  clearSelection: () =>
+    set({ selectedElementId: null, selectedElementIds: new Set(), selectionOrigin: null }),
 
   requestedSeekTime: null,
   requestSeek: (time) => set({ requestedSeekTime: time }),
@@ -528,16 +542,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       // `sourceFile#domId`. A direct `===` was silently never true — the exact
       // shape of failure the id-space split produces.
       const revealSurvives = revealTargetsSelection(s.revealedAudioFxTarget, id);
+      const originPatch = id === null && selectedElementIds.size === 0 ? { selectionOrigin: null } : {};
       return id !== s.selectedElementId
         ? {
             selectedElementId: id,
             selectedElementIds,
+            ...originPatch,
             activeKeyframePct: null,
             motionPathArmed: false,
             focusedEaseSegment: null,
             ...(revealSurvives ? {} : { revealedAudioFxTarget: null }),
           }
-        : { selectedElementId: id, selectedElementIds };
+        : { selectedElementId: id, selectedElementIds, ...originPatch };
     }),
   // Move the anchor within an active multi-selection WITHOUT collapsing it — used by
   // DOM->store sync echoes while a group gesture re-patches the preview. A non-member
@@ -566,6 +582,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   beginTimelineSession: (projectId) =>
     set((state) => {
       if (state.timelineProjectId === projectId) return state;
+      invalidateLatestSourceWrite();
       return {
         ...createTimelineResetState(),
         timelineSnapEnabled: readStudioUiPreferences(undefined, projectId).timelineSnapEnabled ?? true,
@@ -585,6 +602,11 @@ export function isPreviewBooted(projectId: string): boolean {
   return previewBooted && timelineProjectId === projectId;
 }
 
+export function isEditorInteractive(projectId: string): boolean {
+  const { previewBooted, editorInputLocked, timelineProjectId } = usePlayerStore.getState();
+  return previewBooted && !editorInputLocked && timelineProjectId === projectId;
+}
+
 /** True once projectId's live preview has booted, false once another project replaces it.
  * Open-time work the first frame does not need (server parses, lint) waits on it. */
 export function whenPreviewBooted(projectId: string): Promise<boolean> {
@@ -594,6 +616,33 @@ export function whenPreviewBooted(projectId: string): Promise<boolean> {
     if (state.timelineProjectId === projectId) {
       seen = true;
       return state.previewBooted ? true : null;
+    }
+    return seen || state.timelineProjectId !== openedFrom ? false : null;
+  };
+  return new Promise((resolve) => {
+    const now = settle(usePlayerStore.getState());
+    if (now !== null) return resolve(now);
+    const stop = usePlayerStore.subscribe((state) => {
+      const result = settle(state);
+      if (result === null) return;
+      stop();
+      resolve(result);
+    });
+  });
+}
+
+/**
+ * True once projectId's live preview has booted and the initial opening gate has released,
+ * false once another project replaces it. Background work (lint, GSAP AST parses) waits here
+ * so it never competes with initial filmstrip hydration or server CPU while the cover is up.
+ */
+export function whenEditorInteractive(projectId: string): Promise<boolean> {
+  const openedFrom = usePlayerStore.getState().timelineProjectId;
+  let seen = false;
+  const settle = (state: PlayerState): boolean | null => {
+    if (state.timelineProjectId === projectId) {
+      seen = true;
+      return state.previewBooted && !state.editorInputLocked ? true : null;
     }
     return seen || state.timelineProjectId !== openedFrom ? false : null;
   };

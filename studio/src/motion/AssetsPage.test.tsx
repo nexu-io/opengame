@@ -19,7 +19,8 @@ let lastComposerUploadingReferences: boolean | undefined;
 vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[]) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} /><button onClick={onReference}>References</button></>; } }));
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: async () => ({ conversations: [] }) }));
+let accountState = 'signed-in';
+vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState } : { conversations: [] } }));
 vi.mock('./game/gameCatalog', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalog')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: vi.fn(async () => ({ games: [] })) } };
@@ -45,6 +46,7 @@ let pendingList: ReturnType<typeof deferred<{ assets: LibraryAsset[]; total: num
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks(); pendingWrite = undefined; pendingRead = undefined; pendingList = undefined;
+  accountState = 'signed-in';
   records = new Map(['A', 'B'].map(id => [id, fixture(id)]));
   vi.mocked(assetRequest).mockImplementation(async args => {
     if (args.action === 'jobs') return { jobs: [] };
@@ -86,6 +88,50 @@ async function uploadBatch(count: number) {
   Object.defineProperty(input, 'files', { configurable: true, value: files });
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true }))); await flush();
 }
+it('offers sign-in on an empty local library while keeping upload and creation available', async () => {
+  accountState = 'signed-out';
+  records.clear();
+  await render();
+  expect(container.querySelector('.om-assets-guest-empty button')?.textContent).toBe('Sign in with OpenDesign');
+  expect(button('Upload').disabled).toBe(false);
+  await click('Trash');
+  expect(container.textContent).toContain('Trash is empty');
+  await click('All');
+  await click('AI Create');
+  expect(container.querySelector('[aria-label="Creation draft"]')).not.toBeNull();
+});
+
+it('shows existing local assets to a signed-out user', async () => {
+  accountState = 'signed-out';
+  await render();
+  expect(container.querySelector('.om-assets-guest-empty')).toBeNull();
+  await click('Picture A');
+  expect(previewName()).toBe('Picture A');
+});
+
+it('clears a refused library and restores its rows after the account changes', async () => {
+  let authorized = true;
+  const request = vi.mocked(assetRequest).getMockImplementation()!;
+  vi.mocked(assetRequest).mockImplementation(async args => {
+    if (!authorized && args.action === 'list') throw Object.assign(new Error('Sign in required'), { status: 401 });
+    return request(args);
+  });
+  await render();
+  expect(button('Picture A')).toBeDefined();
+  const accountChanged = async () => {
+    await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+    await flush();
+  };
+  authorized = false;
+  await accountChanged();
+  expect(button('Picture A')).toBeUndefined();
+  expect(container.querySelector('.om-assets-guest-empty h2')?.textContent).toBe('Sign in to access your asset library');
+  authorized = true;
+  await accountChanged();
+  expect(container.querySelector('.om-assets-guest-empty')).toBeNull();
+  expect(button('Picture A')).toBeDefined();
+});
+
 it('summarizes four failures and one success once and displays the successful asset in the library', async () => {
   await render();
   vi.mocked(uploadLibraryAsset).mockRejectedValue(new AssetUploadError('rejected', 'size'))
@@ -229,7 +275,7 @@ it('extracts a gallery video cover from the current immutable version using the 
 
   await render();
   expect(videos).toHaveLength(1);
-  expect(videos[0].getAttribute('src')).toBe('/motion-api/assets/video/versions/video-v1/file');
+  expect(videos[0].getAttribute('src')).toBe('/motion-api/assets/video/versions/video-v1/file?frame=1');
   await act(async () => videos[0].dispatchEvent(new Event('loadedmetadata')));
   expect(videos[0].currentTime).toBe(2);
   await act(async () => videos[0].dispatchEvent(new Event('seeked')));
@@ -561,7 +607,7 @@ it('hands the selected still version to the Cinema first-frame draft', async () 
 it('prepares a first-frame draft from a guide and an uploaded image without submitting it', async () => {
   const { findMediaStudio } = await import('../../../shared/studio-catalog');
   const { studioDestination } = await import('./creativeStudios');
-  const { skillPreviewSnapshot } = await import('./skillCatalog');
+  const { motionSkills } = await import('./skillCatalog');
   const fetchPreview = vi.fn(async () => new Response('sample', { headers: { 'Content-Type': 'application/octet-stream' } }));
   vi.stubGlobal('fetch', fetchPreview);
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
@@ -582,9 +628,9 @@ it('prepares a first-frame draft from a guide and an uploaded image without subm
   expect(container.querySelector('.om-scene-guide')).toBeTruthy();
   expect(fetchPreview).not.toHaveBeenCalled();
   await act(async () => setGuideVisibility(true));
-  expect(fetchPreview).toHaveBeenCalledWith(skillPreviewSnapshot + 'light-shadow-product.mp4', expect.anything());
+  expect(fetchPreview).not.toHaveBeenCalled();
   const video = container.querySelector<HTMLVideoElement>('.om-scene-example-media video')!;
-  expect(video.src).toMatch(/^blob:/);
+  expect(video.src).toBe(motionSkills.find(skill => skill.id === 'openmotion-light-shadow-product')!.cover!.video);
   expect(video.muted).toBe(true);
   expect(video.controls).toBe(true);
   expect(video.loop).toBe(true);

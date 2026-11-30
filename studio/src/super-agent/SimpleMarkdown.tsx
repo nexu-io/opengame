@@ -1,6 +1,7 @@
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { IconButton } from 'open-design-ui/icon-button';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
+import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { PreviewLink } from './PreviewLink';
@@ -176,7 +177,8 @@ function parseBlocks(source: string): Block[] {
 
 function isInternalAppHref(raw: string): boolean {
   const trimmed = raw.trim();
-  return trimmed.startsWith('/api/') || trimmed.startsWith('/motion-api/');
+  return trimmed.startsWith('/api/') || trimmed.startsWith('/motion-api/')
+    || (trimmed.startsWith('/') && !trimmed.startsWith('//') && isSpaRoutePath(trimmed.split(/[?#]/)[0]));
 }
 
 function safeHref(raw: string): string | null {

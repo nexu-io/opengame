@@ -487,3 +487,10 @@ test('thin routers obey size budget, isolate model scaffolding, and video helper
     assert.doesNotMatch(text, /skills\/openmotion-(?:director|production|recreate|template-to-video|video-to-template)\b/, name);
   }
 });
+
+test('native preview guidance handles OAuth workspace recovery in a built-in browser', async () => {
+  const native = await getWorkflow('native');
+  assert.match(native.content, /Auth\/workspace gate in built-in browser/);
+  assert.match(native.content, /do not misreport the project as broken or loop on retries/);
+  assert.match(native.content, /Never volunteer this cookie-isolation detail unprompted/);
+});

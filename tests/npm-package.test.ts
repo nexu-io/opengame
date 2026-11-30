@@ -216,6 +216,9 @@ test('test npm artifacts contain their application, locked manifest and no bundl
     }
     assert.equal((await json(path.join(application, 'package-lock.json'))).packages[''].version, version);
     const installedLock = await json(path.join(application, 'package-lock.json'));
+    for (const name of ['@aws-sdk/client-s3', 'bullmq', 'drizzle-orm', 'ioredis', 'pg']) {
+      assert(!Object.hasOwn(installedLock.packages[''].dependencies, name), `Hosted service dependency in local manifest: ${name}`);
+    }
     for (const name of ['@phosphor-icons/react', '@base-ui/react', '@codemirror/view', 'dockview-react', 'mediabunny']) {
       assert.equal(installedLock.packages['node_modules/' + name].dev, true,
         'Prebuilt Studio must not redownload its build-only dependency at setup: ' + name);
@@ -283,7 +286,14 @@ test('test npm artifacts contain their application, locked manifest and no bundl
     assert(entries.includes('skills/openmotion-video/assets/reconstruction.js'));
     assert(entries.includes('studio/build/index.html'));
     assert.doesNotMatch(entries, /studio\/build\/editor-assets\/three-js-.*\.webp/);
-    assert.doesNotMatch(entries, /studio\/build\/.*\.(?:mp4|webm|gif)$/m);
+    assert.doesNotMatch(entries, /studio\/(?:public|build)\/editor-assets\/epm-/);
+    const studioClips = entries.match(/studio\/build\/[^\r\n]*\.(?:mp4|webm|gif)$/gm) ?? [];
+    assert.equal(studioClips.length, 2, 'Only the offline MCP handbook demonstrations may ship');
+    for (const name of ['studio-editing', 'template-brief']) {
+      const clip = studioClips.find(file => new RegExp(`^studio/build/editor-assets/${name}-[\\w-]+\\.mp4$`).test(file));
+      assert(clip, `Missing offline MCP handbook clip: ${name}`);
+      assert.deepEqual(await readFile(path.join(application, clip)), await readFile(`studio/src/motion/mcp-gallery/${name}.mp4`));
+    }
     assert(entries.includes('studio/skill-cover-attribution.md'));
     assert(entries.includes('scripts/inline-onboarding.mjs'));
     assert(entries.includes('mcp-ui/template-recommendations/inline.fragment.html'));

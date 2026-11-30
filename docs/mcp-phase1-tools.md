@@ -180,11 +180,28 @@ openmotion_edit_project and openmotion_restore_version accept the same optional 
 
 有 projectId：返回工程原生目录、入口源码/文件清单、需求/来源、assets、revision、当前版本、所属 sessionId、导出及审阅记录。读取会 flush 已保存原生历史的 metadata，不修改源文件。file={path,offset?,length?} 分段读文本；expectedRevision 可固定读取快照；exportJobId 查指定历史导出。导出结果包含真实状态/阶段、错误和校验；完成后才有 path/downloadUrl。错误项目、版本冲突或不属于该项目的任务明确失败。
 
+**Read a single cloud file.** In Studio, open **MCP · Connect Agent → Read one project file → Copy an example**. A reader needs access to the project. Omit `file.atFileVersion` to start at the current file, or supply `file.atProjectVersion` to select a saved project version. Reuse the exact returned version token, including its quotes, on later pages. Here the first page has 4,096 UTF-16 code units when truncated. Use the returned `file.nextOffset` on each subsequent call. Editable text files have a 16 MiB limit. For incremental reads, the server produces a complete baseline before the chain would exceed 32 patches or 256 KiB of patch data. Downloads also support binary files.
+
+```text
+openmotion_get_project({"projectId":"<projectId>","file":{"path":"index.html","mode":"read","length":4096}})
+openmotion_get_project({"projectId":"<projectId>","file":{"path":"index.html","mode":"read","atFileVersion":"<first page fileVersion>","offset":4096,"length":4096}})
+openmotion_get_project({"projectId":"<projectId>","file":{"path":"index.html","mode":"sync","fromFileVersion":"<local fileVersion>"}})
+openmotion_get_project({"projectId":"<projectId>","file":{"path":"index.html","mode":"download","atFileVersion":"<target fileVersion>"}})
+```
+
+For sync, use the complete local bytes of the same path and version. When `file.baseline` is present, start from its downloaded bytes. Apply `file.patches` in order, matching each `from` and `to` token. An empty patch list with a baseline means the baseline already contains the target version. To renew an expired download, request `mode=download` for the same project, path and target `atFileVersion`. This also retrieves the full target if a baseline link expires mid-sync. Use download for binary files.
+
 ### openmotion_edit_project
 
 必填 projectId、requestId、expectedRevision、expectedVersionId、files=[{path,content}]；可选 requirements、summary。只保存宿主已生成的文本，不启动第二个创作 Agent。requirements 存在工程受版本管理的元数据中，与文件一起提交。
 
 返回 projectId、version、revision、changed、changedFiles、previewSync。无内容变化返回 changed=false，不造空版本。Studio 已打开时返回 file_watcher_notified，这不是已观测到每个画面刷新完成的证明。路径/类型/体积/并发失败时拒绝或回滚整批；恢复冲突保留现场并阻塞覆盖。
+
+For the hosted edit service, move a clip using its composition path and `data-hf-id`. Read the current project revision and version before submitting the edit.
+
+```text
+openmotion_edit_project({"projectId":"<projectId>","expectedRevision":"<revision>","expectedVersionId":"<currentVersionId>","requestId":"<unique-request-id>","edit":{"kind":"moveClip","compositionPath":"index.html","hfId":"<data-hf-id>","start":5}})
+```
 
 ### openmotion_export_request
 

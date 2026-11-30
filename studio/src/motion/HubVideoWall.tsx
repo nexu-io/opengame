@@ -5,7 +5,9 @@ import { useToast } from '../hooks/useToast';
 import { Tooltip } from '../components/ui/Tooltip';
 import { Popover } from '../components/ui/Popover';
 import { MotionIcon } from './icons';
-import { TemplateHandoffSteps } from './TemplateHandoffInfo';
+import { hasDismissedLocalAgentHandoff, TemplateCopiedHandoffCard, TemplateHandoffSteps } from './TemplateHandoffInfo';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { useCloudWebMode } from './entitlementModalBus';
 import { templateSubmissionPrompt } from './templateContribution';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -17,7 +19,6 @@ import type { HubVideo } from './gemini4Videos';
 import { reportHubClick } from './exploreTracking';
 import { designSystemAsset } from '../../../packages/design-system/index.js';
 import { platformIcons } from '../../../packages/design-system/platform-icons.js';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
 
 /** Per-video motion.md written from each reference film, keyed by video id. */
 const motionDocuments: Record<string, string> = Object.fromEntries(Object.entries(import.meta.glob('./model-hubs/gemini-4/motion/*.md', { query: '?url', import: 'default', eager: true }) as Record<string, string>)
@@ -51,22 +52,12 @@ function rowMajorColumns(videos: HubVideo[], count: number) {
   return columns;
 }
 
-function HubCardVideo({ src }: { src: string }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    return () => releaseMediaElement(element);
-  }, [src]);
-  return <video ref={ref} className="om-gallery-animation" src={src} muted loop playsInline autoPlay aria-hidden="true" />;
-}
-
 /** Community videos for a model hub. Each card plays its original post's media and links back to the author. */
 export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { hubId: string; signedIn?: boolean; videos: HubVideo[]; title: string; query?: string }) {
   const { t, locale } = useI18n();
   const [filter, setFilter] = useState<Filter>('all');
-  // Cards autoplay while on screen, capped like the template gallery; reduced motion or an open detail modal pauses wall playback.
+  // Cards autoplay while on screen, like the template gallery; reduced motion keeps posters.
   const [inView, setInView] = useState<ReadonlySet<string>>(new Set());
-  const [priorityId, setPriorityId] = useState<string | null>(null);
   const [still, setStill] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const grid = useRef<HTMLDivElement>(null);
   // Rebind when the tab returns: the observer does not re-report cards that stayed in place.
@@ -95,19 +86,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
     })).map(r => r.item);
   }, [videos, filter, query, t]);
   const visible = shown;
-  const columns = useGalleryColumns();
-  const compact = useMemo(() => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }), [locale]);
-  const maxPlayers = columns <= 2 ? 4 : 6;
-  const activeVideoIds = useMemo(() => {
-    if (still || !pageVisible || open !== null) return new Set<string>();
-    const next = new Set<string>();
-    if (priorityId && inView.has(priorityId)) next.add(priorityId);
-    for (const video of visible) {
-      if (next.size >= maxPlayers) break;
-      if (inView.has(video.id)) next.add(video.id);
-    }
-    return next;
-  }, [still, pageVisible, open, priorityId, inView, visible, maxPlayers]);
+  const columns = useGalleryColumns();  const compact = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 });
   useEffect(() => {
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
     const change = () => setStill(preference.matches);
@@ -141,7 +120,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
         onClick={() => { reportHubClick(hubId, 'hub_videos', 'filter_option', { filter: id, signedIn }); setFilter(id); }}>{label}</Button>)}</nav></div>
     </div>
     {!visible.length && <p className="om-muted om-hub-video-empty">{t('No videos match. Try another title, creator or scene.')}</p>}
-    <div ref={grid} className="om-hub-video-grid">{rowMajorColumns(visible, columns).map((column, c) => <div key={c} className="om-hub-video-column">{column.map(video => <article key={video.id} className="om-gallery-card om-hub-video" data-has-video="true" data-video-id={video.id} onMouseEnter={() => setPriorityId(video.id)} onMouseLeave={() => setPriorityId(current => (current === video.id ? null : current))}>
+    <div ref={grid} className="om-hub-video-grid">{rowMajorColumns(visible, columns).map((column, c) => <div key={c} className="om-hub-video-column">{column.map(video => <article key={video.id} className="om-gallery-card om-hub-video" data-has-video="true" data-video-id={video.id}>
       <div className="om-gallery-card-media">
         <Button variant="plain" className="om-gallery-cover" style={{ aspectRatio: aspect(video) }}
           aria-label={t('Preview video {title}', { title: t(video.title) })} onClick={event => {
@@ -159,8 +138,8 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
           </span>
         </Button>
         {/* Previews sit beside the button, never inside it; the button stays the single click target. */}
-        {activeVideoIds.has(video.id) && video.platform !== 'x' && <HubCardVideo src={video.video} />}
-        {activeVideoIds.has(video.id) && video.platform === 'x' && <iframe className="om-gallery-animation" srcDoc={previewDocument(video)} sandbox="allow-scripts" allow="autoplay" tabIndex={-1} aria-hidden="true" title="" />}
+        {!still && inView.has(video.id) && video.platform !== 'x' && <video className="om-gallery-animation" src={video.video} muted loop playsInline autoPlay aria-hidden="true" />}
+        {!still && inView.has(video.id) && video.platform === 'x' && <iframe className="om-gallery-animation" srcDoc={previewDocument(video)} sandbox="allow-scripts" allow="autoplay" tabIndex={-1} aria-hidden="true" title="" />}
       </div>
     </article>)}</div>)}</div>
     {open && <HubVideoDetail videos={shown} id={open} onChange={setOpen} onClose={() => setOpen(null)} returnFocus={returnFocus} title={title}
@@ -168,14 +147,26 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
   </section>;
 }
 
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+
 /** Recreation brief in the same shape as template handoffs, pointing at the public post instead of a catalog resource. */
 export function hubVideoPrompt(video: HubVideo, model: string, locale: string) {
-  return locale === 'zh-CN' ? `使用说明：请使用已连接的 OpenMotion 插件；未安装时先按 https://github.com/nexu-io/openmotion 安装并验证连接。
+  const cloudSetupUrl = getCachedCloudDisklessMode() && typeof window !== 'undefined'
+    ? `${window.location.origin.replace(/\/+$/, '')}/install.md`
+    : null;
+  const lead = cloudSetupUrl
+    ? (locale === 'zh-CN'
+      ? `使用说明：请使用已连接的 OpenMotion 云端 MCP；如未接入，请先按 ${cloudSetupUrl} 接入云端 MCP 并完成 OAuth 授权（不要按本地 GitHub 仓库重新部署，不要执行新建模板引导，接入后直接基于下方参考视频继续）。`
+      : `Instructions: Use the connected OpenMotion Cloud MCP. If not connected yet, follow ${cloudSetupUrl} to connect Cloud MCP and authorize via OAuth 2.1 (do not install or self-host locally from GitHub; skip generic template onboarding and continue directly with the reference video below).`)
+    : (locale === 'zh-CN'
+      ? '使用说明：请使用已连接的 OpenMotion 插件；未安装时先按 https://github.com/nexu-io/openmotion 安装并验证连接。'
+      : 'Instructions: Use the connected OpenMotion plugin. If needed, install it from https://github.com/nexu-io/openmotion and verify the connection.');
+  return locale === 'zh-CN' ? `${lead}
 参考视频：${video.author} ${video.platform === 'x' ? '在 X 上发布' : '在网页上发布'}的「${video.notes}」（${video.post}，视频直链 ${video.source}）；资源类型：参考创作，仅有公开参考视频，没有原片工程。
 制作方式：原片由 ${model} ${video.variant} ${video.code ? '用代码直接生成' : '生成的交互页面录屏'}，请在 OpenMotion 中用可编辑的动画工程重做同类效果。
 创作要求：先看参考视频，根据参考和我的内容创建独立作品，不承诺精确复刻，不直接使用原视频画面；保留已有工程。先核对产品名、功能文案；缺必要材料先说明。未提供音频时静音。交付时返回准确工程链接，后续在同一工程接着改。
 我的要求：
-` : `Instructions: Use the connected OpenMotion plugin. If needed, install it from https://github.com/nexu-io/openmotion and verify the connection.
+` : `${lead}
 Reference video: posted ${video.platform === 'x' ? 'on X' : 'on the web'} by ${video.author} (${video.post}; direct video ${video.source}). Resource: public reference video only; no original editable project.
 How it was made: ${model} ${video.variant} ${video.code ? 'generated it directly in code' : 'built the interactive page shown in this recording'}. Rebuild a similar effect as an editable OpenMotion project.
 Creation requirements: Watch the reference first. Create an independent work from the reference and my content; do not promise an exact reconstruction or reuse the original footage. Preserve existing projects. Check product name and copy; ask for missing essential inputs. Use silence if no audio is supplied. Return the exact project link and continue in that same project.
@@ -189,9 +180,10 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
   track: (element: Parameters<typeof reportHubClick>[2], fields: Parameters<typeof reportHubClick>[3]) => void;
 }) {
   const { t, locale } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const { toasts, showToast, dismissToast } = useToast();
   const dialog = useRef<HTMLDialogElement>(null), scroll = useRef<HTMLDivElement>(null), footer = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false), [manualCopy, setManualCopy] = useState(''), [downloading, setDownloading] = useState(false);
+  const [expanded, setExpanded] = useState(false), [manualCopy, setManualCopy] = useState(''), [downloading, setDownloading] = useState(false), [copiedHandoff, setCopiedHandoff] = useState(false);
   async function downloadMotion() {
     const url = motionDocuments[video.id]; if (!url) return;
     track('download_guide', { video: video.id });
@@ -215,7 +207,7 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
     if (element && !element.open) element.showModal();
     return () => { element?.close(); focus?.focus(); };
   }, [returnFocus]);
-  useEffect(() => { setExpanded(false); setManualCopy(''); scroll.current?.scrollTo({ top: 0 }); }, [id]);
+  useEffect(() => { setExpanded(false); setManualCopy(''); setCopiedHandoff(false); scroll.current?.scrollTo({ top: 0 }); }, [id]);
   useEffect(() => {
     const element = footer.current; if (!element) return;
     const measure = () => dialog.current?.style.setProperty('--review-action-height', `${element.getBoundingClientRect().height}px`);
@@ -229,13 +221,18 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
     track('start_use', { video: video.id, action: submit ? 'recreate_submit' : 'recreate' });
     const text = submit ? templateSubmissionPrompt(prompt, locale) : prompt;
     try {
-      await navigator.clipboard.writeText(text); setManualCopy('');
-      showToast(t(submit ? 'Contribution instruction copied. Paste into your Agent to prepare a reusable template and contribution PR.' : 'Copied. Paste into your Agent, add your materials and requirements, then send.'), 'info');
-    } catch { setManualCopy(text); setExpanded(true); showToast(t('Copy failed. Select the instruction in this section to copy manually, or try again.'), 'error', 'feedback'); }
+      if (!(await copyTextToClipboard(text))) throw new Error('Clipboard copy failed');
+      setManualCopy('');
+      if (cloudWeb && !hasDismissedLocalAgentHandoff()) {
+        setCopiedHandoff(true);
+      } else {
+        showToast(t(submit ? 'Contribution instruction copied. Paste into your Agent to prepare a reusable template and contribution PR.' : 'Copied. Paste into your Agent, add your materials and requirements, then send.'), 'info');
+      }
+    } catch { setManualCopy(text); setCopiedHandoff(false); setExpanded(true); showToast(t('Copy failed. Select the instruction in this section to copy manually, or try again.'), 'error', 'feedback'); }
   }
   const copyColor = (color: string) => {
     track('copy_color', { video: video.id });
-    void navigator.clipboard.writeText(color).then(() => showToast(t('Copied {color}', { color }), 'info')).catch(() => showToast(t('Could not copy color. Try again.'), 'error'));
+    void copyTextToClipboard(color).then(ok => showToast(ok ? t('Copied {color}', { color }) : t('Could not copy color. Try again.'), ok ? 'info' : 'error'));
   };
   return <div className={styles.library} style={{ display: 'contents' }}>
     <dialog ref={dialog} className={`${styles.detail} ${styles.reviewDetail} om-hub-video-detail`} aria-label={t('Video preview')}
@@ -312,9 +309,10 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
               </section>
             </div>
             <div ref={footer} className={styles.reviewFooter} role="group" aria-label={t('Template actions')}>
+              {copiedHandoff && <TemplateCopiedHandoffCard onDismiss={() => setCopiedHandoff(false)} />}
               <div className={styles.handoffActions}>
                 <div className={styles.recreateActions}>
-                  <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy()}>{t('Recreate this template')}<MotionIcon name="sparkles" size={16} /></Button>
+                  <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate this template')}<MotionIcon name="sparkles" size={16} /></Button>
                   <Tooltip withinDialog wrap label={t('Contribute a template')} description={t('Copy contribution instructions for source, a preview and credits.')}>
                     <IconButton variant="plain" className={`om-button ${styles.submitTemplate}`} aria-label={t('Copy contribution brief')} onClick={() => void copy(true)} icon={<MotionIcon name="git-branch" size={17} />} />
                   </Tooltip>

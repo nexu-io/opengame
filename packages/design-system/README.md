@@ -13,7 +13,7 @@ It is a private source package in the standalone root application. The visual wo
 | `ui.css` | Scoped styles for ordinary HTML pages: tokens, fonts, base, controls and materials. |
 | `tailwind.css` | Studio's token/utility adapter; import after Tailwind, with source discovery owned by the consumer. |
 | [`open-design-ui`](../open-design-ui/README.md) | Shared React controls, live examples and Agent integration. |
-| `studio.css` | Editor control states, materials, feedback and adapter recipes. |
+| `studio-shell.css`, `studio-editor.css` | Shell and discovery styles load on startup. Editor styles load with the project editor. `studio.css` imports both entries for consumers that need the complete set. |
 | `loading.css` | Startup shell and loading-boundary appearance. |
 | `inline-feedback.ts`, `studio/feedback.css` | Floating, localized action feedback for isolated non-React host documents; shares the package tokens and avoids layout changes. |
 | `index.js` | Shared brand identity, asset URLs, icon sprite and positive public-asset list. |
@@ -52,7 +52,7 @@ Ordinary HTML pages load `/design-system/ui.css` and set `data-motion-ui` on the
 
 Use `ui-text-link` for quiet inline resource actions such as source links and document downloads. It shares the theme, focus and disabled roles with the other portable controls.
 
-Studio imports `tailwind.css` from its stylesheet and `studio.css` from its application entry. Its existing `data-motion-studio` root maps `paper` to light and the default to dark. Both adapters consume the same `--motion-*` roles. For example, `--color-surface`, catalog surfaces and ordinary control backgrounds derive from shared surface roles; they do not carry separate palettes. Theme-specific recipes belong here, not in component overrides.
+Studio imports `tailwind.css` from its stylesheet, `studio-shell.css` from `main.tsx`, and `studio-editor.css` from the lazy editor entry in `App.tsx`. Its existing `data-motion-studio` root maps `paper` to light and the default to dark. Both adapters consume the same `--motion-*` roles. For example, `--color-surface`, catalog surfaces and ordinary control backgrounds derive from shared surface roles; they do not carry separate palettes. Theme-specific recipes belong here, not in component overrides.
 
 `studio/application.css`, included by `studio.css`, supplies the reusable `om-*` navigation, buttons, fields, cards, badges, avatars, switches and dialogs used by the application shell and settings. Load consumer geometry after this entry so responsive visibility and measured sizes can override the primitive defaults. The `shell` role supplies the continuous top/left backdrop; `workspace` supplies the inset content surface. The `chrome-icon`, `chrome-hover` and `chrome-active` roles distinguish quiet navigation from the main content; shared transition recipes respect reduced motion. Provider artwork uses a neutral `brand-surface` tile, with identical local assets shared by lists, details and model choices. Keep colors, materials, focus and disabled states in the package. Composite fields indicate focus with their existing border. Keyboard focus on other controls uses a one-pixel outline from the shared `focus` role; selected options use a soft surface and neutral border.
 

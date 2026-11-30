@@ -2,9 +2,12 @@
 
 import React, { act, useRef } from "react";
 import type { Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomEditSelection } from "../components/editor/domEditing";
 import { usePlayerStore } from "../player/store/playerStore";
+import { useCaptionStore } from "../captions/store";
+import { registerCaptionIframe } from "../captions/components/CaptionOverlayUtils";
+import { buildCaptionModel } from "../captions/parser";
 import { useAppHotkeys } from "./useAppHotkeys";
 import { mountReactHarness } from "./domSelectionTestHarness";
 import { trackStudioEvent } from "../utils/studioTelemetry";
@@ -35,12 +38,14 @@ function selection(): DomEditSelection {
 function Harness() {
   const selectionRef = useRef<DomEditSelection | null>(selection());
   const hotkeys = useAppHotkeys({
+    projectId: "current",
     handleTimelineElementsDelete: vi.fn(async () => undefined),
     handleTimelineElementSplit: vi.fn(async () => undefined),
     handleDomEditElementDelete: domDelete,
     domEditSelectionRef: selectionRef,
     clearDomSelectionRef: useRef<() => void>(() => undefined),
     editHistory: {
+      projectWide: true,
       canUndo: true,
       canRedo: true,
       undo: historyUndo,
@@ -63,6 +68,11 @@ function Harness() {
   sync = hotkeys.syncPreviewHotkeys;
   return null;
 }
+
+beforeEach(() => {
+  usePlayerStore.getState().beginTimelineSession("current");
+  usePlayerStore.getState().setTimelineReady(true);
+});
 
 afterEach(() => {
   if (root) act(() => root?.unmount());
@@ -101,6 +111,77 @@ describe("preview iframe hotkey forwarding", () => {
     expect(domDelete).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks editing shortcuts from the visible canvas until its timeline is ready", () => {
+    const inner = mountWithPreview();
+    usePlayerStore.getState().setTimelineReady(false);
+    const pressDelete = () => inner.document.body.dispatchEvent(new inner.KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    pressDelete();
+    expect(domDelete).not.toHaveBeenCalled();
+    usePlayerStore.getState().setTimelineReady(true);
+    pressDelete();
+    expect(domDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows timeline-owned Backspace deletion once authoredTimelinePath is loaded even before timelineReady", () => {
+    const timelineDelete = vi.fn(async () => undefined);
+    const clip = { id: "clip-1", key: "clip-1", tag: "video", start: 0, duration: 4, track: 0 };
+    function AuthoredHarness() {
+      const selectionRef = useRef<DomEditSelection | null>(selection());
+      const hotkeys = useAppHotkeys({
+        projectId: "current",
+        handleTimelineElementsDelete: timelineDelete,
+        handleTimelineElementSplit: vi.fn(async () => undefined),
+        handleDomEditElementDelete: domDelete,
+        domEditSelectionRef: selectionRef,
+        clearDomSelectionRef: useRef<() => void>(() => undefined),
+        editHistory: {
+          projectWide: true,
+          canUndo: true,
+          canRedo: true,
+          undo: historyUndo,
+          redo: historyRedo,
+          state: { undo: [], redo: [] },
+        },
+        readOptionalProjectFile: vi.fn(async () => ""),
+        readProjectFile: vi.fn(async () => ""),
+        writeProjectFile: vi.fn(async () => undefined),
+        showToast: vi.fn(),
+        syncHistoryPreviewAfterApply: vi.fn(async () => undefined),
+        settlePendingEdits: settle,
+        handleCopy: vi.fn(() => false),
+        handlePaste: vi.fn(() => false),
+        handleCut: vi.fn(() => false),
+        onResetKeyframes: vi.fn(() => false),
+        onDeleteSelectedKeyframes: vi.fn(),
+        onAfterUndoRedo: vi.fn(),
+      } as unknown as Parameters<typeof useAppHotkeys>[0]);
+      sync = hotkeys.syncPreviewHotkeys;
+      return null;
+    }
+
+    root = mountReactHarness(<AuthoredHarness />);
+    usePlayerStore.setState({
+      timelineReady: false,
+      authoredTimelinePath: "timeline.json",
+      elements: [clip],
+      selectedElementId: "clip-1",
+      selectedElementIds: new Set(["clip-1"]),
+      selectionOrigin: "canvas",
+    });
+
+    // Canvas-owned Delete stays blocked until timelineReady flips true.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    expect(domDelete).not.toHaveBeenCalled();
+    expect(timelineDelete).not.toHaveBeenCalled();
+
+    // Timeline-owned Backspace works as soon as authoredTimelinePath makes the timeline interactive.
+    usePlayerStore.getState().setSelectionOrigin("timeline");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }));
+    expect(timelineDelete).toHaveBeenCalledTimes(1);
+    expect(timelineDelete).toHaveBeenCalledWith([clip]);
+    expect(domDelete).not.toHaveBeenCalled();
+  });
+
   function mountWithPreview(): Window & typeof globalThis {
     root = mountReactHarness(<Harness />);
     const iframe = document.createElement("iframe");
@@ -119,19 +200,36 @@ describe("preview iframe hotkey forwarding", () => {
     });
   }
 
-  it('ignores editing shortcuts only while the project is initializing', async () => {
+  it("blocks a previous project's ready timeline even when the timeline dock is hidden", async () => {
     const inner = mountWithPreview();
-    const loading = document.body.appendChild(document.createElement('div'));
-    loading.setAttribute('data-editor-initializing', 'true');
-    await press(inner, { key: 'z', ctrlKey: true });
-    await press(inner, { key: 'Delete' });
+    usePlayerStore.getState().beginTimelineSession("previous");
+    usePlayerStore.getState().setTimelineReady(true);
+    await press(inner, { key: "z", ctrlKey: true });
+    await press(inner, { key: "Delete" });
     expect(historyUndo).not.toHaveBeenCalled();
     expect(domDelete).not.toHaveBeenCalled();
-    loading.setAttribute('data-editor-initializing', 'false');
-    await press(inner, { key: 'z', ctrlKey: true });
-    await press(inner, { key: 'Delete' });
-    expect(historyUndo).toHaveBeenCalledTimes(1);
-    expect(domDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("undoes a visible caption draft before stepping cloud project history", async () => {
+    const inner = mountWithPreview();
+    const iframe = document.createElement("iframe");
+    document.body.append(iframe);
+    Object.defineProperty(iframe, "offsetParent", {value: document.body});
+    const unregister = registerCaptionIframe({current: iframe});
+    const prior = useCaptionStore.getState();
+    const model = buildCaptionModel([], { width: 640, height: 360, duration: 5 });
+    const changed = { ...model };
+    try {
+      useCaptionStore.setState({ isEditMode: true, model: changed, past: [model], future: [] });
+      await press(inner, {key: "z", ctrlKey: true});
+      expect(useCaptionStore.getState().model).toBe(model);
+      expect(historyUndo).not.toHaveBeenCalled();
+      await press(inner, {key: "z", ctrlKey: true});
+      expect(historyUndo).toHaveBeenCalledOnce();
+    } finally {
+      unregister();
+      useCaptionStore.setState(prior);
+    }
   });
 
   it("takes one tracked undo step per Cmd+Z pressed inside the preview", async () => {

@@ -736,6 +736,7 @@
   "Code": "Código",
   "Catalog": "Biblioteca de componentes",
   "Preview": "Vista previa",
+  "Preview builders are busy. Try again shortly.": "El servicio de vista previa está ocupado. Vuelve a intentarlo en unos instantes.",
   "Timeline": "Línea de tiempo",
   "Design": "Diseño",
   "Layers": "Capas",
@@ -1856,5 +1857,7 @@
   "Moves with the selected main track clip": "Se mueve con el clip seleccionado de la pista principal",
   "Trim left to playhead": "Recortar izquierda al cabezal",
   "Trim right to playhead": "Recortar derecha al cabezal",
-  "Screen too small to expand this panel": "La pantalla es demasiado pequeña para expandir este panel"
+  "Screen too small to expand this panel": "La pantalla es demasiado pequeña para expandir este panel",
+  "{label} picker": "Selector de {label}",
+  "Pick {value0}": "Elegir {value0}"
 }

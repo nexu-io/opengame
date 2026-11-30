@@ -35,7 +35,8 @@ export type ProviderState = { id: ProviderId; label: string; enabled: boolean; c
   verification: 'unverified' | 'verified' | 'rejected'; reason: string; checkedAt?: number; baseUrl?: string } & Partial<AccountMediaEntitlement>;
 export type GatewayStatus = { providers: ProviderState[]; agents: Agent[];
   routes: Partial<Record<Modality, string>>;
-  capabilities: { modality: Modality; available: boolean; modelIds: string[]; selectedModelId?: string }[] };
+  capabilities: { modality: Modality; available: boolean; modelIds: string[]; selectedModelId?: string }[];
+  consoleUrl?: string };
 export type GenerateInput = { modality: Modality; prompt: string; model?: string;
   mode?: string;
   projectId?: string; parameters?: Record<string, unknown>; idempotencyKey?: string;
@@ -50,7 +51,7 @@ export type GeneratedAsset = { path: string; mimeType: string; bytes: number; av
 export type GenerationJob = { id: string; projectId?: string; library?: LibraryGeneration & { assetId: string; createNew?: boolean }; libraryAssets?: { assetId: string; versionId: string }[]; state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   /** New generation results also belong to the local workspace library. */
   saveToLibrary?: boolean;
-  /** Durable local outputs remain; retry_save never invokes a model. */
+  /** Existing outputs are eligible for retry_save without another generation. */
   savePending?: boolean;
   providerOrigin?: string;
   providerRevision?: string;
@@ -103,7 +104,14 @@ export function resumableJob(job: GenerationJob): boolean {
   return (job.model.provider === 'opendesign' || accountResumableMedia(job))
     && typeof job.remoteId === 'string' && /^[a-zA-Z0-9_-]{1,180}$/.test(job.remoteId)
     && job.state === 'failed' && !job.savePending && !job.remoteTerminal
+    && !confirmedRemoteTerminal(job)
     && !legacyRemoteTerminal(job);
+}
+function confirmedRemoteTerminal(job: GenerationJob): boolean {
+  const err = job.result && typeof job.result === 'object' && !Array.isArray(job.result)
+    ? (job.result as { error?: unknown }).error
+    : undefined;
+  return Boolean(err && typeof err === 'object' && !Array.isArray(err) && (err as { outcomeUnknown?: unknown }).outcomeUnknown === false);
 }
 /** Earlier adapters recorded a Cloud-confirmed failure/cancellation only in the error message. */
 export function legacyRemoteTerminal(job: GenerationJob): boolean {

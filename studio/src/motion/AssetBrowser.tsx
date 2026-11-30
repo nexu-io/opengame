@@ -1,3 +1,4 @@
+import './assets.css';
 import { Button } from 'open-design-ui/button';
 import { CreationEmblem, creationKinds } from './AssetCreationVisuals';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -16,7 +17,8 @@ import { AssetHoverVideo } from './AssetHoverVideo';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import { SettingsDialog } from './settingsPrimitives';
 import { assetRequest } from './assetClient';
-import { peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
+import { invalidateAssetListCache, peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
+import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
 export const assetKinds = [{ id: 'all', label: 'All assets', icon: 'folder-open-line' }, { id: 'image', label: 'Images', icon: 'image-line' }, { id: 'video', label: 'Videos', icon: 'movie-line' }, { id: 'audio', label: 'Audio', icon: 'music-2-line' }] as const;
 export type AssetKind = typeof assetKinds[number]['id'] | 'trash';
 export const AssetPreview = memo(function AssetPreview({ asset, version = assetVersion(asset)!, controls = false, previewing = false, autoPlay = false }: { asset: LibraryAsset; version?: AssetVersion; controls?: boolean; previewing?: boolean; autoPlay?: boolean }) {
@@ -39,6 +41,35 @@ function AssetPreviewContent({ asset, version, controls, previewing, autoPlay }:
       : <>{asset.modality === 'video' ? <><VideoFrameThumbnail src={src} fallbackLabel={t('Preview unavailable')} />{previewing && <AssetHoverVideo src={src} />}</> : <div className="om-asset-media-symbol"><RemixIcon name="music-2-line" size={40} /></div>}<MediaDurationBadge duration={version.duration} className="absolute top-2 right-2" /></>}
   </div>;
 }
+const assetTitleListeners = new Map<HTMLElement, (overflow: boolean) => void>();
+let sharedTitleResizeObserver: { ctor: typeof ResizeObserver; observer: ResizeObserver } | null = null;
+
+function flushAssetTitleMeasurements(targets?: Iterable<Element>) {
+  const nodes: HTMLElement[] = [];
+  if (targets) {
+    for (const target of targets) {
+      if (target instanceof HTMLElement && assetTitleListeners.has(target)) nodes.push(target);
+    }
+  }
+  const items = nodes.length > 0 ? nodes : [...assetTitleListeners.keys()];
+  // Batch all DOM layout reads before dispatching any React state updates.
+  const results = items.map(el => [el, el.scrollWidth > el.clientWidth] as const);
+  for (const [el, isOverflow] of results) {
+    assetTitleListeners.get(el)?.(isOverflow);
+  }
+}
+
+function getSharedTitleResizeObserver(): ResizeObserver {
+  if (!sharedTitleResizeObserver || sharedTitleResizeObserver.ctor !== ResizeObserver) {
+    sharedTitleResizeObserver?.observer.disconnect();
+    const observer = new ResizeObserver(entries => {
+      flushAssetTitleMeasurements(entries.length > 0 ? entries.map(entry => entry.target) : undefined);
+    });
+    sharedTitleResizeObserver = { ctor: ResizeObserver, observer };
+  }
+  return sharedTitleResizeObserver.observer;
+}
+
 function AssetTitle({ name }: { name: string }) {
   const ref = useRef<HTMLElement>(null), [overflow, setOverflow] = useState(false);
   useEffect(() => {
@@ -46,10 +77,19 @@ function AssetTitle({ name }: { name: string }) {
     if (!element) return;
     const measure = () => setOverflow(element.scrollWidth > element.clientWidth);
     measure();
-    const observer = new ResizeObserver(measure);
+    assetTitleListeners.set(element, setOverflow);
+    const observer = getSharedTitleResizeObserver();
     observer.observe(element);
     document.fonts?.addEventListener('loadingdone', measure);
-    return () => { observer.disconnect(); document.fonts?.removeEventListener('loadingdone', measure); };
+    return () => {
+      assetTitleListeners.delete(element);
+      observer.unobserve(element);
+      if (assetTitleListeners.size === 0 && sharedTitleResizeObserver?.observer === observer) {
+        observer.disconnect();
+        sharedTitleResizeObserver = null;
+      }
+      document.fonts?.removeEventListener('loadingdone', measure);
+    };
   }, [name]);
   return <Tooltip label={name} disabled={!overflow} wrap withinDialog><strong ref={ref}>{name}</strong></Tooltip>;
 }
@@ -79,6 +119,17 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
     initialCached ? { ...initialCached, key: requestKey } : undefined,
   );
   const [error, setError] = useState(false), [loading, setLoading] = useState(() => !initialCached), [retry, setRetry] = useState(0);
+  const [authRequired, setAuthRequired] = useState(false);
+  useEffect(() => {
+    const onAccountChanged = () => {
+      invalidateAssetListCache();
+      setResult(undefined);
+      setAuthRequired(false);
+      setRetry(value => value + 1);
+    };
+    window.addEventListener('motion:account-changed', onAccountChanged);
+    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+  }, []);
   // Keep the last settled collection visible while a new filter or tab request
   // is in flight. Skeleton cards are reserved for the initial load, so tab
   // changes do not flash a second loading surface over the existing gallery.
@@ -101,13 +152,27 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
         normalized => assetRequest<AssetListResult>({ action: 'list', ...normalized }),
         { force: revision > 0 || retry > 0 },
       )
-        .then(result => { if (!cancelled) setResult({ ...result, key: requestKey }); })
-        .catch(() => { if (!cancelled && !cached) setError(true); })
+        .then(result => {
+          if (cancelled) return;
+          setAuthRequired(false);
+          setResult({ ...result, key: requestKey });
+        })
+        .catch((failure: unknown) => {
+          if (cancelled) return;
+          if ((failure as { status?: number } | null)?.status === 401) {
+            invalidateAssetListCache();
+            setResult(undefined);
+            setAuthRequired(true);
+          } else if (!cached) {
+            setAuthRequired(false);
+            setError(true);
+          }
+        })
         .finally(() => { if (!cancelled) setLoading(false); });
     }, query ? 180 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [active, listArgs, query, revision, retry, requestKey]);
-  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error), error, page, setPage, retry: () => setRetry(v => v + 1) };
+  return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, source, setSource, sort, setSort, data, stale, loading: loading || (stale && !error && !authRequired), error, authRequired, page, setPage, retry: () => setRetry(v => v + 1) };
 }
 type BrowserActions = {
   onOpen: (asset: LibraryAsset) => void;
@@ -160,7 +225,7 @@ export function AssetBrowserContent({ browser, onOpen, onCreate, compact = false
       {(query || source !== 'all') && <Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button>}
     </div>}
     <div className="om-asset-results" aria-busy={loading} inert={stale && !error}>
-      {error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
+      {browser.authRequired ? <AssetsGuestEmptyState /> : error && !leadingTiles ? <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load assets')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
         : !data && !leadingTiles ? <div className="om-asset-grid">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="om-asset-loading-card" />)}</div>
         : !data?.assets.length && !leadingTiles && emptyContent && !query && source === 'all' ? emptyContent
         : !data?.assets.length && !leadingTiles && onCreate && !query && source === 'all' && kind !== 'trash' ? <div className="om-asset-welcome"><span className="om-creation-kicker">{t('YOUR NEXT CREATION STARTS HERE')}</span><h2 className="om-title">{t('One idea. Endless possibilities.')}</h2><p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p><div className="om-asset-starters">{creationKinds.filter(k => kind === 'all' || kind === k.id).map(item => <Button variant="plain" className="om-creation-suggestion om-asset-starter" key={item.id} onClick={() => onCreate(item.id)}><CreationEmblem kind={item.id} /><strong>{t(item.title)}</strong><span className="om-muted">{t(item.hint)}</span><span className="om-asset-starter-action">{t(item.action)}<RemixIcon name="arrow-right-line" size={16} /></span></Button>)}</div></div>

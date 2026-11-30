@@ -1,24 +1,19 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { AudioNavMenu, ImageMegaMenu, MediaChoices, VideoMegaMenu, ScenarioMegaMenu } from './workspaceFeatureImports';
 import { McpClientAvatar } from './McpClientAvatar';
 import { Button } from 'open-design-ui/button';
 import type { CreativeStudio, MediaStudio, TechniqueStudio } from '../../../shared/studio-catalog';
-import { useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { Model, Modality } from '../../../shared/gateway';
+import { Suspense, useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { Modality } from '../../../shared/gateway';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { creativeStudios, studioIconTone, mediaLabels, modelDestination, sceneDestination, scenesForStudio, supportsScene, type StudioDestination } from './creativeStudios';
+import { creativeStudios, studioIconTone, mediaLabels, sceneDestination, scenesForStudio, type StudioDestination } from './creativeStudios';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
 import { useMediaCatalog } from './useMediaCatalog';
-import speakerStudio from './scene-art/speaker-studio.webp';
-import { imageScene, menuFamilies, withOpenDesignModels } from './imageMenuModels';
-import { ImageMegaMenu, ModelMenuColumn } from './ImageMegaMenu';
-import { VideoMegaMenu } from './VideoMegaMenu';
-import { sceneExamples } from './sceneShowcase';
 import { destinationTarget, reportCreativeClick, type CreativePage, type CreativeTarget } from './exploreTracking';
-import { AudioNavMenu } from './AudioNavMenu';
 import type { SoundTabId } from './soundTabs';
 import type { ScenarioId } from '../../../shared/scenarios';
-import { ScenarioMegaMenu } from './ScenarioMegaMenu';
 import { prefetchStudioTarget } from '../router/routePrefetch';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
 import type { SuperAgentRouteMode } from './workspacePageRouting';
@@ -43,50 +38,6 @@ export type CreativeNavigationProps = {
   trackingPage: CreativePage;
 };
 
-function MediaChoices({ studio, destination, onNavigate, onSelectModel, catalog }: { destination: StudioDestination | null; onNavigate: (destination: StudioDestination) => void; onSelectModel: (target: StudioDestination) => void; catalog?: ReturnType<typeof useMediaCatalog>['catalog']; studio: MediaStudio }) {
-  const { t } = useI18n();
-  const kind = studio.primaryModality;
-  const scenes = scenesForStudio(studio);
-  const pinned = catalog?.models.find(model => model.id === destination?.model);
-  const landingDestination = destination?.landing ? destination : null;
-  const families = catalog ? menuFamilies(withOpenDesignModels(catalog.models, catalog.status.providers).filter(model => model.modality === kind && scenes.some(scene => supportsScene(model, scene))), catalog.status.providers) : [];
-  return <div className="om-media-mega">
-    <div className="om-media-menu-grid om-media-mega-entries">
-      {scenes.map(scene => {
-        const example = sceneExamples[scene.id][0];
-        return <Button variant="plain" key={scene.id} className="om-scene-tile" aria-current={destination?.landing && destination.scene.id === scene.id ? 'page' : undefined}
-          onClick={() => onNavigate(sceneDestination(scene, landingDestination, pinned && supportsScene(pinned, scene) ? pinned.id : null))}>
-          {scene.id === 'text-to-image' ? (
-            <span className="om-scene-tile-art om-media-demo om-image-demo" aria-hidden="true">
-              <span className="om-media-demo-frame">
-                <img src={example.poster} alt="" />
-                <span className="om-image-demo-input">
-                  <span className="om-image-demo-lines"><i /><i /><i /></span>
-                  <span className="om-image-demo-send">↑</span>
-                </span>
-              </span>
-            </span>
-          ) : scene.id === 'image-edit' ? (
-            <span className="om-scene-tile-art om-media-demo om-edit-demo" aria-hidden="true">
-              <span className="om-media-demo-frame">
-                <img src={speakerStudio} alt="" />
-                <img className="om-edit-demo-result" src={example.poster} alt="" />
-              </span>
-            </span>
-          ) : (
-            <span className="om-scene-tile-art"><img src={example.poster} alt="" style={{ objectPosition: example.posterPosition }} /></span>
-          )}
-          <strong>{t(scene.label)}</strong>
-        </Button>;
-      })}
-    </div>
-    <div className="om-media-mega-columns" data-single>
-      <ModelMenuColumn families={families}
-        onOpen={model => onSelectModel(modelDestination(model, landingDestination))} />
-    </div>
-  </div>;
-}
-
 export function CreativeNavigation({ specialty, onChooseStudio, destination, soundTab, motionActive, designActive, cinemaActive, scenarioActive, onOpenScenario, onOpenScenarioHub, onNavigate, onNavigateSound, currentPage, onOpenPage, onOpenAgentStart, overflowActions, trackingPage }: CreativeNavigationProps & { overflowActions?: (close: () => void) => ReactNode }) {
   const { t } = useI18n();
   const [open, setOpen] = useState<Modality | 'mcp' | 'workflows' | 'agent' | null>(null);
@@ -94,6 +45,9 @@ export function CreativeNavigation({ specialty, onChooseStudio, destination, sou
   const navId = useId();
   const rail = useRef<HTMLElement>(null);
   const catalog = useMediaCatalog(open === 'image' || open === 'video' || open === 'audio', open === 'image' || open === 'video');
+  const designEnabled = useCloudFeatureEnabled('designStudio');
+  const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const visibleStudios = creativeStudios.filter(studio => (designEnabled || studio.id !== 'design') && (gamesEnabled || studio.id !== 'game'));
   const trackPage = trackingPage;
   const track = (element: Parameters<typeof reportCreativeClick>[2], target: CreativeTarget) => reportCreativeClick(trackPage, 'creative_nav', element, target);
 
@@ -152,7 +106,7 @@ export function CreativeNavigation({ specialty, onChooseStudio, destination, sou
   const studioStart = agentIndex + 1 + (hasWorkflows ? 1 : 0);
   const destinationAt = (index: number) => menuDestinations[index === workflowsIndex ? menuDestinations.length - 1 : index - splitStart];
   const indexOfDestination = (id: string) => id === 'workflows' ? workflowsIndex : splitStart + menuDestinations.findIndex(entry => entry.id === id);
-  const count = studioStart + creativeStudios.length;
+  const count = studioStart + visibleStudios.length;
   const hasMore = visibleCount < count || Boolean(overflowActions);
 
   useLayoutEffect(() => {
@@ -221,7 +175,7 @@ export function CreativeNavigation({ specialty, onChooseStudio, destination, sou
             aria-label={menuLabel} align="start" className={id === 'mcp' ? 'om-selection-panel om-creative-client-menu' : `om-selection-panel om-creative-menu om-creative-mega om-creative-menu-${id}`}
             primaryAction={<Button variant="plain" className="om-nav-item om-nav-row-link" aria-label={id === 'workflows' ? label : undefined} aria-current={current} onPointerEnter={() => prefetchStudioTarget(id)} onPointerDown={() => prefetchStudioTarget(id)} onFocus={() => prefetchStudioTarget(id)} onClick={() => { track(id === 'mcp' ? 'nav_mcp' : id === 'workflows' ? 'nav_studio' : 'nav_media', where); choose(onActivate); }}>{label}</Button>}
             trigger={<Button variant="plain" className="om-nav-item om-nav-row-action" aria-label={menuLabel} aria-expanded={expanded}><RemixIcon name="arrow-down-s-line" size={12} /></Button>}>
-            {id === 'mcp' ? <>
+            {expanded && <Suspense fallback={null}>{id === 'mcp' ? <>
               <h2 lang="en">{menuLabel}</h2>
               <div className="om-mcp-client-grid">
                 {mcpClients.filter(supportsLocalConnection).map(client => <Button variant="plain" className="om-nav-item" key={client.id} onClick={() => { track('select_client', { ...where, client: client.id }); choose(() => onOpenPage('mcp', client.id)); }}>
@@ -251,7 +205,7 @@ export function CreativeNavigation({ specialty, onChooseStudio, destination, sou
                 : id === 'video'
                   ? <VideoMegaMenu catalog={catalog.catalog} destination={destination} onNavigate={selectScene} />
                   : <MediaChoices catalog={catalog.catalog} studio={studio} destination={destination} onNavigate={selectScene}
-                    onSelectModel={next => { track('select_model', { ...where, ...destinationTarget(next) }); choose(() => onNavigate(next)); }} />)}
+                    onSelectModel={next => { track('select_model', { ...where, ...destinationTarget(next) }); choose(() => onNavigate(next)); }} />)}</Suspense>}
           </Popover>
         </div>;
   }
@@ -282,7 +236,7 @@ export function CreativeNavigation({ specialty, onChooseStudio, destination, sou
         </Popover>
       </div>;
     }
-    const studio = creativeStudios[index - studioStart];
+    const studio = visibleStudios[index - studioStart];
     const isCurrent = studio.surface === 'editor' ? motionActive
       : (studio.id === 'design' && Boolean(designActive)) || (studio.id === 'cinema' && Boolean(cinemaActive))
         || (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;

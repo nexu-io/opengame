@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEve
 import { useI18n } from '../i18n/I18n';
 import styles from './ExploreBlackFridayHero.module.css';
 import { MODEL_LOGO_ASSETS, type ModelLogoAsset } from './exploreModelLogos';
-import { buildCorridorArtworks } from './model-hubs/curatedCases';
 import {
   BLACK_FRIDAY_CAMPAIGN,
   blackFridayHeroActive,
@@ -26,7 +25,7 @@ const BASE_CRUISE_SPEED = 56; // px/sec forward glide along +Z
 const AUTO_COLLAPSE_DELAY_MS = 3200; // hold full-screen opening briefly, then glide to reveal Explore cards
 
 // High-resolution covers sourced directly from the curated Seedance 2.5 + GPT Image 2.6 templates (8 rings x 9 tiles = 72 unique artworks)
-const CORRIDOR_ARTWORKS = buildCorridorArtworks();
+const loadCorridorArtworks = () => import('./model-hubs/curatedCases').then(module => module.buildCorridorArtworks());
 
 type TileSpec = {
   id: string;
@@ -54,7 +53,7 @@ function pickArtSlots(slotCount: number, artCount: number, seed: number): Set<nu
   return chosen;
 }
 
-function buildCorridorRings(topCols: number) {
+function buildCorridorRings(topCols: number, artworks: readonly string[]) {
   // Deterministic non-repeating deal: 9 artwork tiles per ring * 8 rings = 72 unique curated template covers.
   return Array.from({ length: RING_COUNT }, (_, ringIdx) => {
     const baseDeckOffset = ringIdx * 9;
@@ -69,7 +68,7 @@ function buildCorridorRings(topCols: number) {
     const topSlots = pickArtSlots(topCols, topArtCount, ringIdx * 3 + 1);
     const bottomSlots = pickArtSlots(topCols, bottomArtCount, ringIdx * 3 + 3);
 
-    const ringDeck = Array.from({ length: 9 }, (_, k) => CORRIDOR_ARTWORKS[(baseDeckOffset + k) % CORRIDOR_ARTWORKS.length] ?? null);
+    const ringDeck = Array.from({ length: 9 }, (_, k) => artworks[(baseDeckOffset + k) % artworks.length] ?? null);
 
     let cursor = 0;
     let logoCursor = ringIdx * 5;
@@ -390,7 +389,13 @@ export function ExploreBlackFridayHero({ active = true, onExpire }: { active?: b
     return { width, height, tileZ, topCols, perspective, totalDepth };
   }, [stageSize]);
 
-  const rings = useMemo(() => buildCorridorRings(geometry.topCols), [geometry.topCols]);
+  const [artworks, setArtworks] = useState<readonly string[]>([]);
+  useEffect(() => {
+    let mounted = true;
+    void loadCorridorArtworks().then(covers => { if (mounted) setArtworks(covers); }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+  const rings = useMemo(() => buildCorridorRings(geometry.topCols, artworks), [geometry.topCols, artworks]);
 
   // 60fps infinite ring-recycling + signature opening camera choreography + mouse parallax + wheel inertia
   useEffect(() => {

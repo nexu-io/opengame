@@ -5,7 +5,8 @@ import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildGameTemplateBundles } from '../scripts/game-template-publication.ts';
+import { buildGameTemplateBundles, readGameDownloadIndex } from '../scripts/game-template-publication.ts';
+import { downloadVerifiedBytes } from '../shared/repository-media.ts';
 import { extractArchive, runFile } from '../scripts/runtime-assets.mjs';
 import { gameBundleUrl } from '../shared/hosted-game-templates.ts';
 import puppeteer from 'puppeteer-core';
@@ -25,15 +26,22 @@ try {
   await extractArchive(path.join(payload, path.basename(release.application.url)), app);
   await assert.rejects(readFile(path.join(app, 'templates/games/sky-runner/index.html')), { code: 'ENOENT' });
   const service = await import(pathToFileURL(path.join(app, 'game-projects.ts')).href);
-  await cp('templates/games/sky-runner', path.join(root, 'origin/sky-runner'), { recursive: true });
   let bytes;
-  const objects = await buildGameTemplateBundles(path.join(root, 'origin'), async (_lock, data) => { bytes = data; });
-  assert.deepEqual(objects['sky-runner'], release.gameTemplates.games['sky-runner']);
+  const lock = release.gameTemplates.games['sky-runner'];
+  const hosted = await readGameDownloadIndex('templates/game-downloads.json');
+  if (hosted['sky-runner']) {
+    assert.deepEqual(hosted['sky-runner'], lock);
+    bytes = await downloadVerifiedBytes(gameBundleUrl(lock.sha256), lock);
+  } else {
+    await cp('templates/games/sky-runner', path.join(root, 'origin/sky-runner'), { recursive: true });
+    const objects = await buildGameTemplateBundles(path.join(root, 'origin'), async (_lock, data) => { bytes = data; });
+    assert.deepEqual(objects['sky-runner'], lock);
+  }
   let offline = false, downloads = 0;
   globalThis.fetch = async (input, init) => {
     if (String(input).startsWith('http://127.0.0.1:')) return original(input, init);
     assert.equal(offline, false, 'No external requests after caching');
-    assert.equal(String(input), gameBundleUrl(objects['sky-runner'].sha256));
+    assert.equal(String(input), gameBundleUrl(lock.sha256));
     downloads++; return new Response(bytes);
   };
   const workspace = path.join(root, 'workspace');

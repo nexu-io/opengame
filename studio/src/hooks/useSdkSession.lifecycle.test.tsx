@@ -14,6 +14,9 @@ import type { Composition } from "@hyperframes/sdk";
 import { useSdkSession, type SdkSessionHandle } from "./useSdkSession";
 import { usePlayerStore } from "../player/store/playerStore";
 import { notifyExternalFileReload } from "./externalFileReloadBus";
+import { createRemoteFileReader } from "./remoteFileReads";
+import { confirmedSource, forgetSource, rememberSource, trackSourceReadStream } from "../utils/confirmedTextSources";
+import { knownCompositionSource } from "../player/lib/compositionPosterSource";
 
 vi.mock("../utils/studioTelemetry", () => ({ trackStudioEvent: vi.fn() }));
 
@@ -193,6 +196,43 @@ describe("useSdkSession ownership", () => {
     expect(openComposition).toHaveBeenCalledTimes(2);
     act(() => root.unmount());
   });
+
+  it("uses the same SSE delta read for the SDK, source view and poster, then revalidates its new ETag", async () => {
+    const project = "sdk-peer";
+    const path = "index.html";
+    const base = '"sha256:' + "1".repeat(64) + '"';
+    const next = '"patch:' + "2".repeat(64) + '"';
+    const headers = (version: string) => ({ ETag: version, "X-OpenMotion-Text-Edits": "1" });
+    const fetch = vi.fn<Readonly<typeof globalThis>["fetch"]>()
+      .mockResolvedValueOnce(Response.json({ content: "old" }, { headers: headers(base) }))
+      .mockResolvedValueOnce(Response.json({ baseVersion: base, version: next, patch: [[0, 3, "new"]] },
+        { headers: { ...headers(next), "X-OpenMotion-Representation": "text-patch" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304, headers: headers(next) }));
+    vi.stubGlobal("fetch", fetch);
+    openComposition.mockImplementation(async () => fakeSession());
+    usePlayerStore.setState({ timelineProjectId: project, previewBooted: true });
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => root.render(<Probe projectId={project} />));
+      await flushAsyncEffects();
+      const shared = createRemoteFileReader()(project, { path, fileVersions: { [path]: next } });
+      const peerRead = shared(project, path);
+      await act(async () => notifyExternalFileReload(path, shared));
+      await flushAsyncEffects();
+      expect(await peerRead).toEqual({ content: "new", version: next, missing: false });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(new Headers(fetch.mock.calls[1]![1]?.headers).get("X-OpenMotion-Base-Version")).toBe(base);
+      expect(confirmedSource(project, path)).toEqual({ content: "new", version: next });
+      expect(knownCompositionSource(usePlayerStore.getState(), project, path)).toEqual({ content: "new", version: next });
+      await act(async () => notifyExternalFileReload(path));
+      await flushAsyncEffects();
+      expect(new Headers(fetch.mock.calls[2]![1]?.headers).get("If-None-Match")).toBe(next);
+      expect(openComposition.mock.calls.map(([content]) => content)).toEqual(["old", "new", "new"]);
+    } finally {
+      act(() => root.unmount());
+      forgetSource(project, path);
+    }
+  });
 });
 
 describe("useSdkSession unreachable project", () => {
@@ -219,6 +259,77 @@ describe("useSdkSession unreachable project", () => {
     }
     return { captured, HandleProbe };
   }
+
+  it("revisits a verified clip locally until any file event or stream interruption", async () => {
+    class Stream extends EventTarget { static OPEN = 1; readyState = 1; }
+    vi.stubGlobal("EventSource", Stream);
+    const stream = new Stream();
+    const project = "sdk-revisit";
+    const stop = trackSourceReadStream(project, stream as unknown as EventSource);
+    stream.dispatchEvent(new Event("open"));
+    const headers = { "X-OpenMotion-Text-Edits": "1", "X-OpenMotion-Ordered-Edits": "1" };
+    let version = "v1";
+    const read = vi.fn(async () => Response.json({ content: version, version }, { headers }));
+    vi.stubGlobal("fetch", read);
+    usePlayerStore.setState({ timelineProjectId: project, previewBooted: true });
+    openComposition.mockImplementation(async () => fakeSession());
+    const root = createRoot(document.createElement("div"));
+    function Clip({ path }: { path: string }) { useSdkSession(project, path); return null; }
+    async function open(path: string) {
+      await act(async () => root.render(<Clip path={path} />));
+      await flushAsyncEffects();
+    }
+    try {
+      await open("a.html"); await open("b.html"); await open("a.html");
+      expect(read).toHaveBeenCalledTimes(2);
+      version = "v2";
+      stream.dispatchEvent(new Event("file-change"));
+      await open("b.html");
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(openComposition.mock.calls.at(-1)?.[0]).toBe("v2");
+      stream.dispatchEvent(new Event("error"));
+      await open("a.html");
+      stream.dispatchEvent(new Event("open"));
+      await open("b.html");
+      expect(read).toHaveBeenCalledTimes(5);
+    } finally {
+      stop?.();
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("reuses only the active file's acknowledged source and still checks independent updates", async () => {
+    const projectId = "sdk-local-save";
+    const path = "index.html";
+    const version = (digit: string) => "sha256:" + digit.repeat(64);
+    const read = vi.fn(async () => Response.json({ content: "from server" }, { headers: { ETag: version("a") } }));
+    openComposition.mockImplementation(async () => fakeSession());
+    const { captured, unmount } = await readOutcome(projectId, read);
+    try {
+      rememberSource(projectId, path, { content: "saved here", version: version("b") });
+      const receipt = { projectId, versions: { [path]: version("b") } };
+      await act(async () => captured.handle?.forceReload({ projectId, versions: { "intro.html": version("c") } }));
+      await act(async () => captured.handle?.forceReload({ ...receipt, projectId: "another-project" }));
+      expect(openComposition).toHaveBeenCalledTimes(1);
+      await act(async () => captured.handle?.forceReload(receipt));
+      await flushAsyncEffects();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(openComposition.mock.calls.at(-1)?.[0]).toBe("saved here");
+      await act(async () => {
+        captured.handle?.forceReload(receipt);
+        notifyExternalFileReload(path);
+      });
+      await flushAsyncEffects();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(openComposition.mock.calls.at(-1)?.[0]).toBe("from server");
+      await act(async () => captured.handle?.forceReload(receipt));
+      await flushAsyncEffects();
+      expect(read).toHaveBeenCalledTimes(3);
+    } finally {
+      await unmount();
+      forgetSource(projectId, path);
+    }
+  });
 
   const failedRead = (status: number) => async () =>
     ({ ok: false, status, json: async () => ({}) }) as Response;

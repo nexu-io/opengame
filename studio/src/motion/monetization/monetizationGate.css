@@ -9,12 +9,12 @@
 
 .om-mg-popup {
   position: fixed;
-  top: 50%;
+  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 121;
   width: min(460px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 48px);
   display: flex;
   flex-direction: column;
   border-radius: var(--motion-radius-xl);

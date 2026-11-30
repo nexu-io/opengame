@@ -105,6 +105,7 @@
 .om-generation-picker { display: grid; grid-template-rows: 1fr auto; align-items: center; gap: var(--motion-space-4); min-width: 0; }
 .om-creation-model { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); container: model-controls / inline-size; gap: var(--motion-space-4); }
 .om-creation-prompt > textarea, .om-media-prompt { min-height: 112px; max-height: 240px; }
+.om-eyebrow[data-invalid="true"] { color: var(--motion-danger); }
 .om-creation-chat-input > textarea { min-height: 56px; max-height: 140px; }
 .om-creation-ideas { display: flex; flex-wrap: wrap; gap: var(--motion-space-8); margin-top: calc(var(--motion-space-8) * -1); }
 .om-creation-options > label { margin-top: var(--motion-space-12); }
@@ -541,7 +542,7 @@
 .om-placeholder-center { display: grid; justify-items: center; text-align: center; gap: var(--motion-space-6); color: var(--motion-strong); margin: auto; max-width: 100%; padding-inline: var(--motion-space-8); }
 .om-placeholder-status-line { font-size: var(--motion-text-xs); font-weight: var(--motion-weight-medium); color: var(--motion-strong); font-variant-numeric: tabular-nums; }
 .om-placeholder-download { font-size: var(--motion-text-step-10); color: var(--motion-muted); font-variant-numeric: tabular-nums; }
-.om-placeholder-error { font-size: var(--motion-text-step-10); color: var(--motion-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 28ch; }
+.om-placeholder-error { font-size: var(--motion-text-step-10); color: var(--motion-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: min(42ch, 100%); text-wrap: balance; }
 .om-placeholder-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--motion-space-6); margin-top: var(--motion-space-4); }
 .om-placeholder-progress { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--motion-space-2); height: 2px; }
 .om-placeholder-segment { display: block; height: 100%; background: var(--motion-border-subtle); }
@@ -625,8 +626,8 @@
 [data-motion-studio] .om-gen-action-pill:hover { border-color: var(--motion-border-strong); background: var(--motion-hover); }
 
 /* Shared Lightbox modal (Image 100% zoom + Video Cinema playback, zero vertical clipping) */
-.om-gen-lightbox { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: var(--motion-space-20); background: color-mix(in srgb, var(--motion-panel) 92%, transparent); }
-.om-gen-lightbox-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(1180px, 100%); height: min(92vh, 900px); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-xl); background: var(--motion-panel); box-shadow: var(--motion-shadow-md); overflow: hidden; }
+.om-gen-lightbox { position: fixed; inset: var(--om-desktop-safe-top, 0px) 0 0 0; z-index: 60; display: grid; place-items: center; padding: var(--motion-space-20); background: color-mix(in srgb, var(--motion-panel) 92%, transparent); }
+.om-gen-lightbox-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(1180px, 100%); height: min(calc(100dvh - var(--om-desktop-safe-top, 0px) - 40px), 900px); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-xl); background: var(--motion-panel); box-shadow: var(--motion-shadow-md); overflow: hidden; }
 .om-gen-lightbox-header, .om-gen-lightbox-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--motion-space-12); padding: var(--motion-space-12) var(--motion-space-16); }
 .om-gen-lightbox-header { border-bottom: 1px solid var(--motion-border-subtle); }
 .om-gen-lightbox-footer { border-top: 1px solid var(--motion-border-subtle); }
@@ -799,6 +800,50 @@
 .om-canvas-ideas h2.om-title strong { display: block; color: var(--motion-accent); font-weight: var(--motion-weight-bold); text-transform: uppercase; letter-spacing: -.02em; }
 .om-canvas-ideas p { max-width: 52ch; font-size: var(--motion-text-body); }
 [data-motion-studio] .om-canvas-idea-prompt { width: auto; padding: 0 var(--motion-space-14); margin-top: var(--motion-space-4); }
+[data-motion-studio] .om-canvas-idea-prompt[data-applied="true"] {
+  color: var(--motion-accent);
+  background: var(--motion-accent-soft);
+  border-color: var(--motion-accent);
+}
+[data-motion-studio] .om-canvas-idea-prompt[data-applied="true"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--motion-accent-soft) 80%, var(--motion-hover));
+  border-color: var(--motion-accent);
+}
+[data-motion-studio] :is(.om-creation-prompt, .om-field)[data-prompt-applied="a"] {
+  animation: om-prompt-applied-a 850ms ease-out;
+}
+[data-motion-studio] :is(.om-creation-prompt, .om-field)[data-prompt-applied="b"] {
+  animation: om-prompt-applied-b 850ms ease-out;
+}
+@keyframes om-prompt-applied-a {
+  0% {
+    border-color: var(--motion-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--motion-accent) 34%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@keyframes om-prompt-applied-b {
+  0% {
+    border-color: var(--motion-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--motion-accent) 34%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion-ui][data-motion-studio] .om-creation-prompt[data-prompt-applied] {
+    animation: none;
+    border-color: var(--motion-accent);
+  }
+  :root[data-motion-ui][data-motion-studio] .om-field[data-prompt-applied] {
+    animation: none;
+    outline: 1px solid var(--motion-accent);
+    outline-offset: 1px;
+  }
+}
 .om-canvas-deck { display: flex; width: 100%; justify-content: center; align-items: center; padding: var(--motion-space-16) var(--motion-space-8); }
 .om-canvas-deck button { position: relative; width: clamp(104px, 14vw, 178px); aspect-ratio: 1.32; overflow: hidden; padding: 0; border: 2px solid var(--motion-border); border-radius: var(--motion-radius-xl); background: var(--motion-panel); cursor: pointer; box-shadow: var(--motion-shadow-md); transition: transform var(--motion-duration-fast) ease, border-color var(--motion-duration-fast) ease; }
 .om-canvas-deck button + button { margin-left: -4%; }
@@ -816,15 +861,16 @@
 @container model-controls (max-width: 300px) {
   .om-generation-pickers[data-paired] { grid-template-columns: minmax(0, 1fr); }
 }
-/* Sound Studio landing: the technique-studio banner and template grid, with audio previews. */
-.om-audio-landing { display: grid; gap: var(--motion-space-32); container-type: inline-size; }
+/* The Sound Studio landing supplies its own page padding. */
+.om-assets-main:has(> .om-audio-landing) { padding: 0; }
+.om-audio-landing { display: grid; gap: var(--motion-space-32); }
 .om-audio-card .om-gallery-poster img { opacity: 1; }
-.om-audio-card[data-current="true"] .om-gallery-cover { outline: 2px solid var(--motion-accent); outline-offset: 2px; }
 .om-audio-card-prompt { display: grid; justify-items: start; gap: var(--motion-space-8); padding-block-start: var(--motion-space-12); }
 .om-audio-card-prompt p { margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .om-audio-card-prompt p span { display: block; color: var(--motion-text); font-weight: var(--motion-weight-medium); }
 
 .om-audio-card .om-gallery-card-top { opacity: 1; }
+.om-audio-card .om-gallery-card-arrow { display: grid; opacity: 1; }
 
 /* Games made in Game Studio, merged into Assets (game/GameAssetsSection.tsx). Covers are 16:9 artwork. */
 .om-asset-games { display: grid; gap: var(--motion-space-12); margin-bottom: var(--motion-space-24); }

@@ -13,6 +13,7 @@ export interface TimelineViewportBudgets {
   concurrentVideoDecodes: number;
   concurrentMetadataJobs: number;
   concurrentCompositionFetches: number;
+  concurrentClientCompositionCaptures: number;
   concurrentServerPages: number;
   thumbnailLoadTimeoutMs: number;
   thumbnailCacheBytes: number;
@@ -76,6 +77,7 @@ export const TIMELINE_VIEWPORT_BUDGETS: Readonly<TimelineViewportBudgets> = Obje
   concurrentMetadataJobs: 4,
   // Keep the two server capture slots fed while a request waits or decodes.
   concurrentCompositionFetches: 4,
+  concurrentClientCompositionCaptures: 3,
   concurrentServerPages: 2,
   thumbnailLoadTimeoutMs: 30_000,
   thumbnailCacheBytes: 64 * MEBIBYTE,

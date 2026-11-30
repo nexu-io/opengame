@@ -31,6 +31,8 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/design-system/brand/apple-touch-icon.png" />
 <meta name="theme-color" content="#0c0d0e" data-light="#f4f4f4" data-dark="#0c0d0e" />
 <!-- /openmotion:metadata -->
+    <!-- openmotion:observability-config -->
+    <!-- openmotion:tracking-config -->
     <script>
       // Standalone defaults to Dark; embedded (embed=1) defaults to System and follows
       // the host until the user picks a theme. Resolve before paint; main.tsx binds live changes.
@@ -84,10 +86,10 @@
     <div id="root">
       <div class="motion-loading" role="status">
         <span class="motion-loading-mark" aria-hidden="true"></span>
-        <span class="motion-loading-label">正在打开项目…</span>
+        <span class="motion-loading-label">正在准备项目素材</span>
       </div>
     </div>
     <script type="module" src="/src/bootLoading.ts"></script>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/startStudio.ts"></script>
   </body>
 </html>

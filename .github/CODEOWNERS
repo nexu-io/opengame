@@ -1,0 +1,13 @@
+# Protect CI/CD workflows, container build/deploy definitions, release tooling,
+# and dependency/runtime lockfiles that control automated releases.
+/.github/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/deploy/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/.dockerignore @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/package.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/package-lock.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/scripts/runtime-lock.json @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/scripts/runtime-*.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/scripts/release-version.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/scripts/install-guide.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/scripts/package-npm.mjs @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao
+/integrations/dsh/ @mrcfps @lefarcen @nettee @pftom @heggria @PerishCode @alchemistklk @luogao

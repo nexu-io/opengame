@@ -15,7 +15,7 @@
 
 .viewport {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   z-index: 1201;
   display: grid;
   place-items: center;
@@ -44,8 +44,8 @@
   isolation: isolate;
   contain: layout style paint;
   width: min(960px, calc(100vw - 36px));
-  min-height: min(448px, calc(100dvh - 48px));
-  max-height: calc(100dvh - 32px);
+  min-height: min(448px, calc(100dvh - var(--om-desktop-safe-top, 0px) - 48px));
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px);
   background: var(--om-m2-bg);
   color: var(--om-m2-ink);
   border: none;
@@ -418,7 +418,7 @@
   .modal {
     width: min(560px, calc(100vw - 32px));
     min-height: 0;
-    max-height: calc(100dvh - 32px);
+    max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px);
     grid-template-columns: 1fr;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -459,7 +459,7 @@
 
   .modal {
     width: calc(100vw - 24px);
-    max-height: calc(100dvh - 28px);
+    max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 28px);
     border-radius: 20px;
   }
 

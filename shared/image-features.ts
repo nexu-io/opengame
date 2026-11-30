@@ -82,13 +82,15 @@ export type RelightChoices = Partial<Record<typeof relightControls[number]['key'
 /** The prompt sent to the model: the feature's fixed instruction, then what the user wrote. */
 export function imageFeaturePrompt(feature: ImageFeatureId, prompt: string, relight: RelightChoices = {}): string {
   const note = prompt.trim();
+  const prefix = imageFeaturePromptPrefix(feature, relight);
+  return note ? prefix + note : prefix.trimEnd();
+}
+
+export function imageFeaturePromptPrefix(feature: ImageFeatureId, relight: RelightChoices = {}): string {
+  if (feature === 'image-blend') return 'Combine the provided reference images (Image 1, Image 2, and any additional images in order) seamlessly into a single cohesive image with unified lighting, perspective, shadows, and color harmony. ';
   if (feature === 'remove-background') return 'Remove the entire background and isolate only the main subject cleanly on a transparent background. '
-    + 'Keep the subject identical in shape, texture, and lighting.' + (note ? ' ' + note : '');
-  if (feature === 'relight') {
-    const light = relightControls.map(control => (control.choices.find(choice => choice.value === relight[control.key]) ?? control.choices[0]).prompt).join(', ');
-    return 'Relight this image. Keep the subject, composition, pose and every detail unchanged; change only the lighting, shadows and reflections. '
-      + `Lighting: ${light}.` + (note ? ' ' + note : '');
-  }
-  return 'Combine the provided reference images (Image 1, Image 2, and any additional images in order) seamlessly into a single cohesive image with unified lighting, perspective, shadows, and color harmony. '
-    + note;
+    + 'Keep the subject identical in shape, texture, and lighting. ';
+  const light = relightControls.map(control => (control.choices.find(choice => choice.value === relight[control.key]) ?? control.choices[0]).prompt).join(', ');
+  return 'Relight this image. Keep the subject, composition, pose and every detail unchanged; change only the lighting, shadows and reflections. '
+    + `Lighting: ${light}. `;
 }

@@ -1,3 +1,5 @@
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { CloudModelSettings } from './CloudModelSettings';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
@@ -60,7 +62,12 @@ function providerSubtitle(provider: ProviderConnection, t: ReturnType<typeof use
   return proto;
 }
 
-export function ModelSettings({ onClose, openAccount, initialCategory = 'all', providerId, onProviderChange }: { onClose?: () => void; openAccount?: () => void; initialCategory?: string; providerId?: string | null; onProviderChange?: (id: string | null) => void }) {
+export function ModelSettings(props: Parameters<typeof LocalModelSettings>[0] & { openSubscription?: () => void }) {
+  const cloud = useCloudDisklessMode();
+  return cloud ? <CloudModelSettings {...props} /> : <LocalModelSettings {...props} />;
+}
+
+function LocalModelSettings({ onClose, openAccount, initialCategory = 'all', providerId, onProviderChange }: { onClose?: () => void; openAccount?: () => void; initialCategory?: string; providerId?: string | null; onProviderChange?: (id: string | null) => void }) {
   const { t, locale } = useI18n(), directory = useProviderDirectory(), toast = useToast();
   const [localSelected, setSelected] = useState(initialCategory === 'local' ? 'codex' : 'account'), [query, setQuery] = useState(''), [category, setCategory] = useState(initialCategory);
   const [status, setStatus] = useState('all'), [protocol, setProtocol] = useState('all');

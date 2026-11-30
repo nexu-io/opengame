@@ -94,7 +94,8 @@ test('resolveDesktopChrome computes safe insets across macOS, Windows, and Linux
   const linuxCustom = resolveDesktopChrome({ platform: 'linux', fullscreen: false });
   assert.equal(linuxCustom.titleBarStyle, 'custom');
   assert.equal(linuxCustom.customWindowControls, true);
-  assert.equal(linuxCustom.insetRight, 132);
+  assert.equal(linuxCustom.insetRight, 0);
+  assert.equal(linuxCustom.safeTop, 46);
 
   const linuxNative = resolveDesktopChrome({ platform: 'linux', linuxCustomTitleBar: false });
   assert.equal(linuxNative.titleBarStyle, 'native');
@@ -400,6 +401,7 @@ test('splash.html contains retry, log export, and WebGL disposal controls and st
     writeFileSync(path.join(fakeRepo, 'studio', 'build', 'index.html'), '<html></html>');
     writeFileSync(path.join(fakeRepo, 'studio', 'build', 'editor-assets', 'app.js'), 'console.log(1);\n');
     writeFileSync(path.join(fakeRepo, 'studio', 'build', 'editor-assets', 'app.js.map'), '{"version":3}');
+    writeFileSync(path.join(fakeRepo, 'studio', 'build', 'editor-assets', 'epm-animated-ui-kit.webm'), 'hosted-only');
     writeFileSync(path.join(fakeRepo, 'shared', 'sample.ts'), 'export const x = 1;\n');
     writeFileSync(path.join(fakeRepo, 'shared', 'sample.test.ts'), 'export const skip = true;\n');
     const sourceIcon = path.resolve(desktopRoot, '..', 'packages', 'design-system', 'brand', 'apple-touch-icon.png');
@@ -417,6 +419,7 @@ test('splash.html contains retry, log export, and WebGL disposal controls and st
     assert.ok(existsSync(path.join(staged.targetDir, 'studio', 'build', 'index.html')));
     assert.ok(existsSync(path.join(staged.targetDir, 'studio', 'build', 'editor-assets', 'app.js')));
     assert.equal(existsSync(path.join(staged.targetDir, 'studio', 'build', 'editor-assets', 'app.js.map')), false);
+    assert.equal(existsSync(path.join(staged.targetDir, 'studio', 'build', 'editor-assets', 'epm-animated-ui-kit.webm')), false);
     assert.ok(existsSync(path.join(staged.targetDir, 'shared', 'sample.ts')));
     assert.equal(existsSync(path.join(staged.targetDir, 'shared', 'sample.test.ts')), false);
   } finally {

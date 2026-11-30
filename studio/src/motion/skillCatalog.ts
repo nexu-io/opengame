@@ -8,34 +8,10 @@ import type { AssetReference } from '../../../shared/asset-library';
  * an editable native project through MCP.
  */
 import skillPrompts from './skill-prompts.json';
-import repositoryMedia from '../../../repository-media.json';
 import type { SkillCategory } from './skillCategories';
+import { archivedSkillCover, archivedSkillPoster } from './skillCoverMedia';
 export { skillCategories, type SkillCategory } from './skillCategories';
-
-const previewDirectory = 'studio/src/motion/skill-covers/';
-const hostedPreviews = new Map(repositoryMedia.files.filter(file => file.path.startsWith(previewDirectory)).map(file => [file.path, file.url]));
-
-// Existing preview bytes remain available at this public source snapshot.
-export const skillPreviewSnapshot = 'https://raw.githubusercontent.com/nexu-io/openmotion/242dbd99d41e349ea43c3d8d48a1e06f6cece81a/' + previewDirectory;
-// Existing WebP posters remain available at this public source snapshot.
-export const skillPosterSnapshot = 'https://raw.githubusercontent.com/nexu-io/openmotion/008e46e896a72f4e5bd743fe1c4a5752240d2e8f/' + previewDirectory;
-
-export function archivedSkillPoster(name: string) {
-  const filename = name + '.webp';
-  return hostedPreviews.get(previewDirectory + filename) ?? skillPosterSnapshot + filename;
-}
-
-function skillCover(name: string, format: 'mp4' | 'webm' | 'gif' = 'mp4', snapshot = false) {
-  const filename = name + '.' + format;
-  const posterFilename = name + '.webp';
-  const animation = hostedPreviews.get(previewDirectory + filename)
-    ?? (snapshot ? skillPreviewSnapshot + filename : import.meta.env.DEV ? '/src/motion/skill-covers/' + filename : undefined);
-  const poster = hostedPreviews.get(previewDirectory + posterFilename)
-    ?? (snapshot ? skillPosterSnapshot + posterFilename : import.meta.env.DEV ? '/src/motion/skill-covers/' + posterFilename : undefined);
-  return format === 'gif' ? { gif: animation, poster } : { video: animation, poster };
-}
-
-const archivedSkillCover = (name: string, format?: 'gif') => skillCover(name, format, true);
+export { archivedSkillPoster } from './skillCoverMedia';
 
 export type SkillMotif = 'agent' | 'scene' | 'layout' | 'curve' | 'stagger' | 'math' | 'vector' | 'playback' | 'depth' | 'frames' | 'canvas' | 'particles'
   | 'icon' | 'sequence' | 'character' | 'globe' | 'levelup' | 'orbit' | 'promo'
@@ -87,17 +63,17 @@ export const motionSkills: MotionSkill[] = [
     technique: 'Follow the OpenMotion sale-carousel Skill: collect 3 to 7 products with real photos, regular prices and one form of discount each, write carousel.json, run build.mjs --check and read the prices back, then build and render the reel.', example: 'A gift guide under $100 with our five best deals' },
   { id: 'gifenc', title: 'Looping GIF sticker', useWhen: 'When the result should loop as a GIF, like a sticker or emoji', name: 'gifenc', output: 'A short seamless loop that also works as an animated GIF sticker', tagline: 'Animated GIF encoding.', category: 'Motion techniques', motif: 'frames', repository: 'https://github.com/mattdesl/gifenc', license: 'MIT', cover: { ...archivedSkillCover('gifenc'), aspect: 1.78, source: 'OpenMotion sample' },
     technique: 'Design a short seamless loop with a limited palette that also works as an animated GIF.', example: 'A 3-second looping sticker for social media' },
-  { id: 'higgsfield-product-photoshoot', title: 'Product showcase reel', useWhen: 'When you have a product and need studio, lifestyle and banner shots in one reel', name: 'Product Photoshoot', output: 'A short product reel: studio shot, lifestyle shot and hero banner of your product', tagline: 'Studio and lifestyle product shots.', category: 'Product ads', motif: 'photo', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-product-photoshoot', license: 'MIT', cover: { video: 'https://static.higgsfield.ai/public/marketing-studio/hero-banners/marketing-studio-slider-poster-Product.mp4', aspect: 1.78, source: 'https://higgsfield.ai/marketing-studio' }, media: true,
+  { id: 'higgsfield-product-photoshoot', title: 'Product showcase reel', useWhen: 'When you have a product and need studio, lifestyle and banner shots in one reel', name: 'Product Photoshoot', output: 'A short product reel: studio shot, lifestyle shot and hero banner of your product', tagline: 'Studio and lifestyle product shots.', category: 'Product ads', motif: 'photo', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-product-photoshoot', license: 'MIT', cover: { ...archivedSkillCover('higgsfield-product-photoshoot'), aspect: 1.78, source: 'https://higgsfield.ai/marketing-studio' }, media: true,
     technique: 'Follow its product-photoshoot modes (studio, lifestyle, hero banner, floating/splash, seasonal variation) to generate product stills, then animate them into a short product reel with camera moves and captions.', example: 'A 10-second reel of my headphones: studio shot, lifestyle shot, hero banner' },
-  { id: 'higgsfield-marketplace-cards', title: 'Listing video', useWhen: 'When listing a product on Amazon, Taobao or another store', name: 'Marketplace Cards', output: 'An e-commerce listing video: main image, selling points, specs and comparison cards', tagline: 'Listing images and A+ modules.', category: 'Product ads', motif: 'listing', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-marketplace-cards', license: 'MIT', cover: { video: 'https://static.higgsfield.ai/public/marketing-studio/hero-banners/marketing-studio-slider-poster-Marketplace.mp4', aspect: 1.78, source: 'https://higgsfield.ai/marketing-studio' }, media: true,
+  { id: 'higgsfield-marketplace-cards', title: 'Listing video', useWhen: 'When listing a product on Amazon, Taobao or another store', name: 'Marketplace Cards', output: 'An e-commerce listing video: main image, selling points, specs and comparison cards', tagline: 'Listing images and A+ modules.', category: 'Product ads', motif: 'listing', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-marketplace-cards', license: 'MIT', cover: { ...archivedSkillCover('higgsfield-marketplace-cards'), aspect: 1.78, source: 'https://higgsfield.ai/marketing-studio' }, media: true,
     technique: 'Follow its marketplace listing structure: a clean main image, secondary feature images and A+ style modules (benefits, specs, comparison). Turn them into a listing video that walks through each card.', example: 'An Amazon-style listing video for a stainless steel water bottle' },
-  { id: 'higgsfield-faceless-video', title: 'Faceless explainer', useWhen: 'When you want to explain a topic or tell a story without filming anyone', name: 'Faceless Video', output: 'A narrated explainer or story video with no presenter on camera', tagline: 'Narrated explainers and stories.', category: 'Explainers', motif: 'narration', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-faceless-video', license: 'MIT', cover: { video: 'https://static.higgsfield.ai/mcp-landing/skills/faceless-watercolor-chronicle.mp4', poster: 'https://static.higgsfield.ai/mcp-landing/skills/faceless-watercolor-chronicle-thumbnail.webp', aspect: 1.78, source: 'https://higgsfield.ai/skills/faceless' }, media: true,
+  { id: 'higgsfield-faceless-video', title: 'Faceless explainer', useWhen: 'When you want to explain a topic or tell a story without filming anyone', name: 'Faceless Video', output: 'A narrated explainer or story video with no presenter on camera', tagline: 'Narrated explainers and stories.', category: 'Explainers', motif: 'narration', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-faceless-video', license: 'MIT', cover: { ...archivedSkillCover('higgsfield-faceless-video'), aspect: 1.78, source: 'https://higgsfield.ai/skills/faceless' }, media: true,
     technique: 'Follow its faceless-video workflow: write the narration first, keep one consistent visual style, use deliberate diagram-led scenes for explainers (not rapid cuts), and sync scenes to the voiceover.', example: 'A narrated explainer: why the sky is blue' },
-  { id: 'higgsfield-brandkit', title: 'Brand intro', useWhen: 'When a brand, shop or event needs an intro with its logo', name: 'Brand Kit', output: 'A brand intro: animated logo reveal plus reusable branded title cards', tagline: 'Logo, palette and brand motion.', category: 'Brand & covers', motif: 'brand', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-brandkit', license: 'MIT', cover: { video: 'https://static.higgsfield.ai/public/marketing-studio/hero-banners/marketing-studio-slider-poster-poster.mp4', poster: 'https://static.higgsfield.ai/public/marketing-studio/hero-banners/marketing-studio-slider-poster-poster.webp', aspect: 1.78, source: 'https://higgsfield.ai/marketing-studio' }, media: true,
+  { id: 'higgsfield-brandkit', title: 'Brand intro', useWhen: 'When a brand, shop or event needs an intro with its logo', name: 'Brand Kit', output: 'A brand intro: animated logo reveal plus reusable branded title cards', tagline: 'Logo, palette and brand motion.', category: 'Brand & covers', motif: 'brand', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-brandkit', license: 'MIT', cover: { ...archivedSkillCover('higgsfield-brandkit'), aspect: 1.78, source: 'https://higgsfield.ai/marketing-studio' }, media: true,
     technique: 'Follow its brand-system approach: treat supplied logos and colors as fixed, define palette, typography and logo mark, then apply them consistently. Deliver a brand intro with logo animation and reusable branded title cards.', example: 'A brand intro for a coffee shop called North Bean' },
-  { id: 'higgsfield-youtube-thumbnail', title: 'Video cover', useWhen: 'When a video is ready and needs a cover that gets clicks', name: 'YouTube Thumbnail', output: 'A video cover image plus a 3-second animated version for the intro', tagline: 'High-click covers for videos.', category: 'Brand & covers', motif: 'thumbnail', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-youtube-thumbnail', license: 'MIT', cover: { poster: 'https://a.storyblok.com/f/291136904311624/d49dc637e5/hero.webp', aspect: 1.78, source: 'https://higgsfield.ai/ai-thumbnail-generator' }, media: true,
+  { id: 'higgsfield-youtube-thumbnail', title: 'Video cover', useWhen: 'When a video is ready and needs a cover that gets clicks', name: 'YouTube Thumbnail', output: 'A video cover image plus a 3-second animated version for the intro', tagline: 'High-click covers for videos.', category: 'Brand & covers', motif: 'thumbnail', repository: 'https://github.com/higgsfield-ai/skills/tree/main/higgsfield-youtube-thumbnail', license: 'MIT', cover: { poster: archivedSkillPoster('higgsfield-youtube-thumbnail'), aspect: 1.78, source: 'https://higgsfield.ai/ai-thumbnail-generator' }, media: true,
     technique: 'Follow its thumbnail method: a truthful information-gap concept, one dominant subject, at most three words of large text and strong contrast. Make the cover and a 3-second animated version for the video intro.', example: 'Cover for my video “I rebuilt my app in 7 days”' },
-  { id: 'video-shotcraft', title: 'Product promo', useWhen: 'When launching a product or feature and you have real page screenshots', name: 'video-shotcraft', output: 'A product promo cut from your real page screenshots, with beat-synced shots and sound effects', tagline: 'Product promos from shot recipes.', category: 'Product promos', motif: 'promo', repository: 'https://github.com/Vincentwei1021/video-shotcraft', license: 'Apache-2.0', cover: { video: 'https://vincentwei1021.github.io/video-shotcraft/media/assemble-then-type-flyin.mp4#t=2', aspect: 1.78, source: 'https://vincentwei1021.github.io/video-shotcraft/' },
+  { id: 'video-shotcraft', title: 'Product promo', useWhen: 'When launching a product or feature and you have real page screenshots', name: 'video-shotcraft', output: 'A product promo cut from your real page screenshots, with beat-synced shots and sound effects', tagline: 'Product promos from shot recipes.', category: 'Product promos', motif: 'promo', repository: 'https://github.com/Vincentwei1021/video-shotcraft', license: 'Apache-2.0', cover: { ...archivedSkillCover('video-shotcraft'), aspect: 1.78, source: 'https://vincentwei1021.github.io/video-shotcraft/' },
     technique: 'Follow its product-promo workflow: capture real product pages, pick shot recipe cards, storyboard, cut to the beat with sound design and check every frame. Build it as native OpenMotion HTML instead of Remotion.', example: 'A promo for my product built from real page screenshots' },
   { id: 'anatomy-reveal', title: 'Product teardown reveal', useWhen: 'When showing a physical product and what is inside it', name: 'Anatomy Reveal', output: 'A product reveal film: the object tumbles in, macro shots of its details, one feature working, then an exploded view that snaps back together', tagline: 'Exploded-view product films.', category: 'Product promos', motif: 'orbit', repository: 'https://github.com/annnguyentt/anatomy-reveal-skill', license: 'MIT', cover: { ...archivedSkillCover('anatomy-reveal'), aspect: 1.78, source: 'https://github.com/annnguyentt/anatomy-reveal-skill/blob/main/demo/espresso-machine.mp4' },
     technique: 'Follow its reveal-film structure: rebuild the product from real dimensions as many small solid parts on a paper background, tumble it in, cut to macro shots of its details, show one feature working, explode it into parts and snap it back. Never trace a photo.', example: 'An exploded-view reveal of a Moka pot' },
@@ -109,15 +85,15 @@ export const motionSkills: MotionSkill[] = [
     technique: 'Follow its motion-director checklist before animating: pick the emotional intent and a motion personality, choose durations and easing from its tables, apply the 12 animation principles, and choreograph elements in a clear order. Then review the result against its quality checklist.', example: 'Choreograph a dashboard entrance: hero chart first, then stats, then sidebar' },
   { id: 'motion-canvas', title: 'Diagram explainer', useWhen: 'When you need to explain how something works with a diagram', name: 'Motion Canvas', output: 'An explainer that walks through a diagram step by step with synced captions', tagline: 'Animated explainers.', category: 'Explainers', motif: 'scene', repository: 'https://github.com/motion-canvas/motion-canvas', license: 'MIT', cover: { ...archivedSkillCover('motion-canvas'), aspect: 1.78, source: 'OpenMotion sample' },
     technique: 'Use its explainer style: sequential scenes, code-driven tweens, highlighted diagrams and synchronized captions.', example: 'Explain how an API request travels through a system' },
-  { id: 'remotion-skills', title: 'Multi-scene short', useWhen: 'When a short video has several distinct scenes, like a launch', name: 'Remotion Skills', output: 'A multi-scene video with clean scene timing, e.g. a 3-scene launch with logo reveal', tagline: 'Agent guidance for video.', category: 'Motion techniques', motif: 'agent', repository: 'https://github.com/remotion-dev/skills', license: 'See repository', cover: { video: 'https://www.remotion.dev/img/homepage-assets-master.mp4', aspect: 1.78, source: 'https://www.remotion.dev/' },
+  { id: 'remotion-skills', title: 'Multi-scene short', useWhen: 'When a short video has several distinct scenes, like a launch', name: 'Remotion Skills', output: 'A multi-scene video with clean scene timing, e.g. a 3-scene launch with logo reveal', tagline: 'Agent guidance for video.', category: 'Motion techniques', motif: 'agent', repository: 'https://github.com/remotion-dev/skills', license: 'See repository', cover: { ...archivedSkillCover('remotion-skills'), aspect: 1.78, source: 'https://www.remotion.dev/' },
     technique: 'Follow its Agent guidance for structuring a video as scenes, timing with frames, and reusing typed components.', example: 'A 3-scene product launch with a logo reveal' },
-  { id: 'motion', title: 'UI motion demo', useWhen: 'When showing an app or dashboard interface changing smoothly', name: 'Motion', output: 'A UI demo where cards and panels smoothly rearrange, expand and morph', tagline: 'Layout transitions.', category: 'Motion techniques', motif: 'layout', repository: 'https://github.com/motiondivision/motion', license: 'MIT', cover: { video: 'https://images.motion.dev/examples/stage/react/app-store/v-85ef4ca3e814/thumb.mp4', poster: 'https://images.motion.dev/examples/stage/react/app-store/v-85ef4ca3e814/thumb.webp', aspect: 1.78, source: 'https://motion.dev/examples' },
+  { id: 'motion', title: 'UI motion demo', useWhen: 'When showing an app or dashboard interface changing smoothly', name: 'Motion', output: 'A UI demo where cards and panels smoothly rearrange, expand and morph', tagline: 'Layout transitions.', category: 'Motion techniques', motif: 'layout', repository: 'https://github.com/motiondivision/motion', license: 'MIT', cover: { ...archivedSkillCover('motion'), aspect: 1.78, source: 'https://motion.dev/examples' },
     technique: 'Use shared-layout transitions: cards that morph position and size, spring physics and smooth enter/exit.', example: 'A dashboard where cards rearrange to reveal a new feature' },
   { id: 'ola', title: 'Animated numbers', useWhen: 'When showing growth: revenue, users, progress or chart numbers', name: 'Ola', output: 'Animated numbers: counters, progress rings and charts that glide to new values', tagline: 'Smooth value interpolation.', category: 'Motion techniques', motif: 'curve', repository: 'https://github.com/franciscop/ola', license: 'MIT', cover: { ...archivedSkillCover('ola'), aspect: 1.78, source: 'OpenMotion sample' },
     technique: 'Interpolate numbers smoothly: counters, progress bars and chart values that glide to new targets.', example: 'Revenue counter climbing from 0 to 1M with a progress ring' },
   { id: 'anime-js', title: 'Staggered entrance', useWhen: 'When a list, icon grid or title should appear in rhythm', name: 'Anime.js', output: 'A rhythmic sequence where icons, text or grid items appear one after another', tagline: 'Timelines and stagger.', category: 'Motion techniques', motif: 'stagger', repository: 'https://github.com/juliangarnier/anime', license: 'MIT', cover: { ...archivedSkillCover('anime-js', 'gif'), aspect: 1.78, source: 'https://github.com/juliangarnier/anime#readme' },
     technique: 'Build one master timeline with staggered elements, offsets and expressive easing.', example: 'A grid of icons that ripple in from the center' },
-  { id: 'manim', title: 'Math animation', useWhen: 'When explaining a formula, a curve or a math idea', name: 'Manim', output: 'A math or science animation: plotted curves, transforming formulas, step-by-step proof', tagline: 'Math in motion.', category: 'Explainers', motif: 'math', repository: 'https://github.com/ManimCommunity/manim', license: 'MIT', cover: { video: 'https://docs.manim.community/en/stable/OpeningManim-1.mp4#t=3', aspect: 1.78, source: 'https://docs.manim.community/en/stable/examples.html' },
+  { id: 'manim', title: 'Math animation', useWhen: 'When explaining a formula, a curve or a math idea', name: 'Manim', output: 'A math or science animation: plotted curves, transforming formulas, step-by-step proof', tagline: 'Math in motion.', category: 'Explainers', motif: 'math', repository: 'https://github.com/ManimCommunity/manim', license: 'MIT', cover: { ...archivedSkillCover('manim'), aspect: 1.78, source: 'https://docs.manim.community/en/stable/examples.html' },
     technique: 'Recreate its mathematical style in HTML/SVG: plotted functions, transforming equations and step-by-step proofs. Do not install Python or Manim.', example: 'Visualize how a sine wave builds from a rotating circle' },
   { id: 'shifty', title: 'Loading animation', useWhen: 'When you need a loading screen or a transition between scenes', name: 'Shifty', output: 'A loading or transition sequence with distinct easing on each step', tagline: 'Tween playback and easing.', category: 'Motion techniques', motif: 'playback', repository: 'https://github.com/jeremyckahn/shifty', license: 'MIT', cover: { ...archivedSkillCover('shifty'), aspect: 1.78, source: 'OpenMotion sample' },
     technique: 'Treat each property change as a tween with explicit easing, pause/seek points and chained steps.', example: 'A loading sequence with three chained easing styles' },
@@ -135,7 +111,7 @@ export const motionSkills: MotionSkill[] = [
     technique: 'Borrow character-animation principles: anticipation, follow-through and posed keyframes. Use rendered Blender clips as assets when provided; do not install Blender.', example: 'A mascot that waves and points to a headline' },
   { id: 'three-js', title: '3D showcase', useWhen: 'When showing a product, globe or object in rotating 3D', name: 'Three.js', output: 'A 3D scene such as a rotating globe or product with camera moves', tagline: 'Animated 3D scenes.', category: 'Motion techniques', motif: 'globe', repository: 'https://github.com/mrdoob/three.js', license: 'MIT', cover: { ...archivedSkillCover('three-js'), aspect: 1.78, source: 'Three.js example webgl_animation_keyframes (https://threejs.org/examples/#webgl_animation_keyframes); model Littlest Tokyo by Glen Fox, CC BY 4.0' },
     technique: 'Render a WebGL 3D scene with camera moves, materials and lighting, driven by the composition timeline.', example: 'A rotating 3D globe with connection arcs' },
-  { id: 'godot', title: 'Game level-up', useWhen: 'When the video should feel like a game: rewards, levels, combos', name: 'Godot', output: 'A game-style screen: level up, rewards, state changes and camera shake', tagline: 'Game animation systems.', category: 'Motion techniques', motif: 'levelup', repository: 'https://github.com/godotengine/godot', license: 'MIT', cover: { video: 'https://godotengine.org/storage/releases/4.7/images/arealightfhd.webm#t=2', aspect: 1.78, source: 'https://godotengine.org/releases/4.7/' },
+  { id: 'godot', title: 'Game level-up', useWhen: 'When the video should feel like a game: rewards, levels, combos', name: 'Godot', output: 'A game-style screen: level up, rewards, state changes and camera shake', tagline: 'Game animation systems.', category: 'Motion techniques', motif: 'levelup', repository: 'https://github.com/godotengine/godot', license: 'MIT', cover: { ...archivedSkillCover('godot'), aspect: 1.78, source: 'https://godotengine.org/releases/4.7/' },
     technique: 'Borrow game-animation patterns: state transitions, tweens and camera shake. Recreate them in HTML; do not install Godot.', example: 'A game-style level-up screen with rewards' },
   { id: 'babylon-js', title: '3D product turntable', useWhen: 'When showing a physical product on a lit 3D turntable', name: 'Babylon.js', output: 'A lit 3D product turntable or scene with smooth camera paths', tagline: '3D animation and rendering.', category: 'Motion techniques', motif: 'orbit', repository: 'https://github.com/BabylonJS/Babylon.js', license: 'Apache-2.0', cover: { ...archivedSkillCover('babylon-js'), aspect: 1.78, source: 'Babylon.js engine; model AntiqueCamera by UX3D, CC0 (KhronosGroup/glTF-Sample-Assets)' },
     technique: 'Render a physically lit 3D scene with animation groups and smooth camera paths.', example: 'A 3D product turntable with reflections' },
@@ -374,8 +350,8 @@ export function skillShotPrompt(skill: MotionSkill, parameters: SkillParameters,
   ].filter(Boolean).join('\n');
 }
 
-export function localizedSkillPrompt(skill: MotionSkill, parameters: SkillParameters, locale: string, installUrl: string, t: (key: string) => string) {
-  return skillPrompt({ ...skill, output: t(skill.output), example: t(skill.example), technique: t(skill.technique) }, parameters, locale, installUrl);
+export function localizedSkillPrompt(skill: MotionSkill, parameters: SkillParameters, locale: string, installUrl: string, t: (key: string) => string, cloud = false) {
+  return skillPrompt({ ...skill, output: t(skill.output), example: t(skill.example), technique: t(skill.technique) }, parameters, locale, installUrl, cloud);
 }
 
 function referenceInstruction(reference?: BriefReference) {
@@ -384,25 +360,33 @@ function referenceInstruction(reference?: BriefReference) {
 }
 
 /** installUrl comes from the running installation (setupGuideUrl), matching template instructions. */
-export function skillPrompt(skill: MotionSkill, parameters: SkillParameters, locale: string, installUrl: string) {
+export function skillPrompt(skill: MotionSkill, parameters: SkillParameters, locale: string, installUrl: string, cloud = false) {
   const say = promptText(locale), style = parameters.style.trim();
   const values = { installUrl, id: skill.id, name: skill.name, repository: skill.repository ?? '', license: skill.license, output: skill.output,
     subject: parameters.subject.trim() || skill.example, duration: parameters.duration, aspect: parameters.aspect, style, technique: skill.technique };
   return [
-    say('intro', values),
+    say(cloud ? 'introCloud' : 'intro', values),
     say(skill.repository ? 'borrow' : 'own', values),
     say(skill.repository ? 'reference' : 'ownSource', values),
     '',
     say('brief'), say('deliverable', values), say('content', values), say('format', values), ...(style ? [say('style', values)] : []), say('technique', values),
     '',
-    say('steps'), say('step1'), say('step2'), ...(skill.media ? [say('media')] : []), ...(isLibrarySkill(skill) ? [say('libraryStep3', values), say(skill.generator ? 'generatorStep4' : 'libraryStep4')] : [say('step3'), say('step4')]), say('step5'),
+    say('steps'), say('step1'), say('step2'), ...(skill.media ? [say('media')] : []), ...(isLibrarySkill(skill) ? [say(cloud ? 'libraryStep3Cloud' : 'libraryStep3', values), say(skill.generator ? 'generatorStep4' : 'libraryStep4')] : [say('step3'), say('step4')]), say('step5'),
   ].join('\n') + referenceInstruction(parameters.reference);
 }
 
 /** A short command for any Agent chat, like a share code: names the skill, the brief and how to install OpenMotion. */
-export function skillShortcut(skill: MotionSkill, parameters: SkillParameters, locale: string, installUrl: string) {
+export function skillShortcut(skill: MotionSkill, parameters: SkillParameters, locale: string, installUrl: string, cloud = false) {
   const say = promptText(locale), style = parameters.style.trim();
-  return say('shortcut', { title: skill.title, duration: parameters.duration, aspect: parameters.aspect, subject: parameters.subject.trim() || skill.example,
-    style: style ? say('shortcutStyle', { style }) : '', repository: skill.repository ?? 'OpenMotion', installUrl })
+  const base = say(cloud ? 'shortcutCloud' : 'shortcut', {
+    title: skill.title,
+    duration: parameters.duration,
+    aspect: parameters.aspect,
+    subject: parameters.subject.trim() || skill.example,
+    style: style ? say('shortcutStyle', { style }) : '',
+    repository: skill.repository ?? 'OpenMotion',
+    installUrl,
+  });
+  return base
     + (isLibrarySkill(skill) ? say('shortcutLibrary', { id: skill.id }) : '') + (skill.generator ? say('shortcutGenerator') : '') + referenceInstruction(parameters.reference);
 }

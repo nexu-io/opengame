@@ -167,18 +167,36 @@ function describeExpectedPattern(pattern: string): string {
   return `must match ${pattern}`;
 }
 
-export function validateInput(schema: any, value: any, field = 'arguments', knownField = 'arguments'): void {
+export function validateInput(schema: any, value: any, field = 'arguments', knownField = 'arguments', definitions = schema.$defs): void {
+  if (schema.$ref) {
+    const key = String(schema.$ref).slice('#/$defs/'.length);
+    if (!String(schema.$ref).startsWith('#/$defs/') || !definitions || !Object.hasOwn(definitions, key)) throw new Error('Unknown tool schema reference');
+    return validateInput(definitions[key], value, field, knownField, definitions);
+  }
   const childField = (key: string) => knownField === 'arguments' ? key : knownField === 'unknown_field' ? knownField : knownField + '.' + key;
+  if (schema.anyOf && !schema.anyOf.some((variant: Record<string, unknown>) => {
+    try {
+      validateInput(variant.properties || variant.required ? { type: 'object', additionalProperties: true, ...variant } : variant,
+        value, field, knownField, definitions);
+      return true;
+    } catch (error) {
+      if (!(error instanceof ToolInputError)) throw error;
+      return false;
+    }
+  })) throw new ToolInputError(field + ' must match an allowed form', knownField, 'invalid_combination');
   if (schema.oneOf) {
     const variants: any[] = schema.oneOf;
+    const discriminator = ['kind', 'action', 'command', 'operation'].find(key =>
+      variants.every(variant => variant.properties?.[key]?.enum?.length === 1));
     const failures = variants.map(variant => {
-      try { validateInput(variant, value, field, knownField); return undefined; }
+      if (discriminator && variant.properties[discriminator].enum[0] !== value?.[discriminator]) {
+        return new ToolInputError(field, childField(discriminator), 'invalid_enum');
+      }
+      try { validateInput(variant, value, field, knownField, definitions); return undefined; }
       catch (error) { if (error instanceof ToolInputError) return error; throw error; }
     });
     const valid = failures.filter(error => !error).length;
     if (valid !== 1) {
-      const discriminator = ['action', 'command', 'operation'].find(key =>
-        variants.every(variant => variant.properties?.[key]?.enum?.length === 1));
       const allowedCommands = discriminator ? variants.map(v => v.properties[discriminator].enum[0]).join(', ') : '';
       const message = allowedCommands
         ? `${field} must match one ${discriminator} (${allowedCommands}) and its required fields`
@@ -199,11 +217,18 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
       throw new ToolInputError(detailMessage, failure?.invalid_field ?? childField(discriminator), failure?.validation_rule ?? 'invalid_enum');
     }
   }
+  if (Array.isArray(schema.type)) {
+    const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    if (!schema.type.includes(actual)) throw new ToolInputError(field, knownField, 'invalid_type');
+    return validateInput({ ...schema, type: actual }, value, field, knownField, definitions);
+  }
+  if (schema.const !== undefined && schema.const !== value) throw new ToolInputError(field, knownField, 'invalid_enum');
   if (schema.enum && !schema.enum.includes(value)) {
     throw new ToolInputError(`${field} must be one of [${schema.enum.join(', ')}]`, knownField, 'invalid_enum');
   }
   if (schema.type === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ToolInputError(field + ' must be an object', knownField, 'invalid_type');
+    if (Object.keys(value).length < (schema.minProperties ?? 0)) throw new ToolInputError(field, knownField, 'out_of_range');
     for (const key of schema.required ?? []) {
       if (!Object.hasOwn(value, key)) {
         const enumHint = Array.isArray(schema.properties?.[key]?.enum) ? ` (${schema.properties[key].enum.join(', ')})` : '';
@@ -212,9 +237,9 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
     }
     const allowedKeys = Object.keys(schema.properties ?? {});
     for (const [key, child] of Object.entries(value)) {
-      if (Object.hasOwn(schema.properties ?? {}, key)) validateInput(schema.properties[key], child, field + '.' + key, childField(key));
+      if (Object.hasOwn(schema.properties ?? {}, key)) validateInput(schema.properties[key], child, field + '.' + key, childField(key), definitions);
       else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
-        validateInput(schema.additionalProperties, child, field + '.' + key, 'unknown_field');
+        validateInput(schema.additionalProperties, child, field + '.' + key, 'unknown_field', definitions);
       } else if (schema.additionalProperties !== true) {
         const hint = allowedKeys.length && allowedKeys.length <= 14 ? `; allowed keys: ${allowedKeys.join(', ')}` : '';
         throw new ToolInputError('unknown ' + field + '.' + key + hint, 'unknown_field', 'unknown_field');
@@ -225,7 +250,8 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
     if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) {
       throw new ToolInputError(`${field} length must be ${schema.minItems ?? 0}..${schema.maxItems ?? 'unlimited'}`, knownField, 'out_of_range');
     }
-    value.forEach((item, i) => validateInput(schema.items, item, field + '[' + i + ']', knownField === 'unknown_field' ? knownField : knownField + '[]'));
+    if (schema.uniqueItems && new Set(value.map(item => JSON.stringify(item))).size !== value.length) throw new ToolInputError(field, knownField, 'invalid_combination');
+    value.forEach((item, i) => validateInput(schema.prefixItems?.[i] ?? schema.items, item, field + '[' + i + ']', knownField === 'unknown_field' ? knownField : knownField + '[]', definitions));
   } else if (schema.type === 'string') {
     if (typeof value !== 'string') throw new ToolInputError(field + ' must be a string', knownField, 'invalid_type');
     if (value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? Infinity)) {
@@ -239,7 +265,7 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
     if (typeof value !== 'number' || !Number.isFinite(value) || schema.type === 'integer' && !Number.isSafeInteger(value)) {
       throw new ToolInputError(`${field} must be a${schema.type === 'integer' ? 'n integer' : ' finite number'}`, knownField, 'invalid_type');
     }
-    if (value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity)) {
+    if (value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity) || value <= (schema.exclusiveMinimum ?? -Infinity)) {
       throw new ToolInputError(`${field} must be between ${schema.minimum ?? '-Infinity'} and ${schema.maximum ?? 'Infinity'}`, knownField, 'out_of_range');
     }
   }

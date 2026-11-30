@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { isIntegrationInfo, type IntegrationInfo } from '../../../shared/integration';
+import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 
 const INTEGRATION_CACHE_TTL_MS = 30_000;
@@ -19,18 +20,30 @@ export function prefetchIntegrationInfo(): void {
   void subscribeIntegration(false).promise.catch(() => {});
 }
 
+async function fetchIntegration(signal: AbortSignal): Promise<IntegrationInfo> {
+  const cloud = await resolvePendingCloudDisklessMode();
+  const endpoints = cloud
+    ? ['/motion-api/account/integration', '/motion-api/integration', '/connect/integration']
+    : ['/motion-api/integration', '/connect/integration'];
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, { signal: requestSignal });
+      if (!response.ok) continue;
+      const value = await response.json() as IntegrationInfo;
+      if (isIntegrationInfo(value)) return value;
+    } catch {
+      requestSignal.throwIfAborted();
+    }
+  }
+  throw new Error('Unavailable');
+}
+
 function subscribeIntegration(forceRefresh: boolean): { promise: Promise<IntegrationInfo>; cancel: () => void } {
   const cacheEnabled = isClientCacheEnabled();
   if (!cacheEnabled) {
     const controller = new AbortController();
-    const promise = (async () => {
-      const response = await fetch('/motion-api/integration', { signal: controller.signal });
-      if (!response.ok) throw new Error('Unavailable');
-      const value = await response.json() as IntegrationInfo;
-      if (!isIntegrationInfo(value)) throw new Error('Invalid integration');
-      return value;
-    })();
-    return { promise, cancel: () => controller.abort() };
+    return { promise: fetchIntegration(controller.signal), cancel: () => controller.abort() };
   }
   if (!forceRefresh && cachedIntegration && cachedIntegration.expiresAt > Date.now()) {
     return { promise: Promise.resolve(cachedIntegration.value), cancel: () => {} };
@@ -40,21 +53,16 @@ function subscribeIntegration(forceRefresh: boolean): { promise: Promise<Integra
     const entry = {
       controller,
       subscribers: 0,
-      promise: (async () => {
-        const response = await fetch('/motion-api/integration', { signal: controller.signal });
-        if (!response.ok) throw new Error('Unavailable');
-        const value = await response.json() as IntegrationInfo;
-        if (!isIntegrationInfo(value)) throw new Error('Invalid integration');
-        if (isClientCacheEnabled()) {
+      promise: fetchIntegration(controller.signal).then(value => {
+        if (inflightIntegration?.controller === controller && isClientCacheEnabled()) {
           cachedIntegration = { value, expiresAt: Date.now() + INTEGRATION_CACHE_TTL_MS };
         }
         return value;
-      })(),
+      }).finally(() => {
+        if (inflightIntegration?.controller === controller) inflightIntegration = null;
+      }),
     };
     inflightIntegration = entry;
-    void entry.promise.finally(() => {
-      if (inflightIntegration === entry) inflightIntegration = null;
-    });
   }
   const active = inflightIntegration!;
   active.subscribers++;

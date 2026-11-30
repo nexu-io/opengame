@@ -10,7 +10,9 @@ import mcpUi from './mcp-ui.json';
 import studioNavigationUi from './studio-navigation-ui.json';
 import gameStudioUi from './game-studio-ui.json';
 import { gameGenreLabels } from '../../../shared/game-contract';
+import editorLoadingUi from './editor-loading-ui.json';
 import { mcpFaq } from '../motion/mcpCapabilities';
+import { cloudMcpCapabilities, cloudMcpFaq } from '../motion/mcpCloudGuide';
 import { creativeStudios } from '../../../shared/studio-catalog';
 import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { historyEntryLabel } from './historyMessages';
@@ -83,14 +85,26 @@ describe('editor language resources', () => {
     }
   });
 
-  it('translates the current recreation FAQ without retaining its superseded answer', () => {
-    const answer = mcpFaq.find(([question]) => question === 'Can I recreate a reference video?')![1];
+  it('localizes the component placement example and preserves the public field names', () => {
+    const prompt = cloudMcpCapabilities.find(item => item.id === 'motion-components')!.prompt;
+    for (const { locale } of languages.filter(language => language.locale !== 'en')) {
+      const translation = translate(locale, prompt);
+      expect(translation, locale).not.toBe(prompt);
+      for (const field of ['hostFile', 'baseVersion', 'compositionFile']) expect(translation, locale).toContain(field);
+    }
+  });
+
+  it('translates the active local and cloud recreation answers across supported locales', () => {
+    const answers = [mcpFaq, cloudMcpFaq].map(faq => faq.find(([question]) => question === 'Can I recreate a reference video?')![1]);
+    expect(new Set(answers).size).toBe(2);
     for (const { locale } of languages.filter(language => language.locale !== 'en')) {
       const messages = mcpUi[locale as keyof typeof mcpUi] as Record<string, string>;
-      expect(Object.keys(messages).filter(key => key.startsWith('Yes. Give your Agent the reference and your brand.')), locale).toEqual([answer]);
-      expect(messages[answer]?.trim(), locale).toBeTruthy();
-      expect(translate(locale, answer), locale).toBe(messages[answer]);
-      expect(translate(locale, answer), locale).not.toBe(answer);
+      expect(Object.keys(messages).filter(key => key.startsWith('Yes. Give your Agent the reference and your brand.')).sort(), locale).toEqual([...answers].sort());
+      for (const answer of answers) {
+        expect(messages[answer]?.trim(), locale).toBeTruthy();
+        expect(translate(locale, answer), locale).toBe(messages[answer]);
+        expect(translate(locale, answer), locale).not.toBe(answer);
+      }
     }
   });
 
@@ -144,13 +158,18 @@ describe('editor language resources', () => {
 });
 
 it('keeps Chinese additions interpolated and preserves fallback for unexposed advanced controls', () => {
+  const otherLocales = languages.filter(language => language.locale !== 'zh-CN').map(({ locale }) => {
+    const entries = [errorUi, templateUi, settingsUi, superAgentUi].map(resource =>
+      resource[locale as keyof typeof resource]);
+    const additions: Record<string, string> = Object.assign({}, ...entries);
+    return { locale, additions };
+  });
   for (const [source, translated] of Object.entries(mvpMessages['zh-CN']!)) {
     expect(isKnownMessage(source)).toBe(true);
     expect(typeof translated).toBe('string');
     const values = Object.fromEntries([...source.matchAll(/\{(\w+)\}/g)].map(match => [match[1], 'sample']));
     expect(translate('zh-CN', source, values)).not.toMatch(/\{\w+\}/);
-    for (const { locale } of languages.filter(language => language.locale !== 'zh-CN')) {
-      const additions: Record<string, string> = { ...errorUi[locale as keyof typeof errorUi], ...templateUi[locale as keyof typeof templateUi], ...settingsUi[locale as keyof typeof settingsUi], ...superAgentUi[locale as keyof typeof superAgentUi] };
+    for (const { locale, additions } of otherLocales) {
       if (!additions[source] && !mvpMessages[locale]?.[source] && (locale === 'en' || !dictionaries[locale]?.[source])) expect(translate(locale, source, values)).toBe(translate('en', source, values));
     }
   }
@@ -253,6 +272,34 @@ it('localizes the Visual novel game genre across all supported locales', () => {
     for (const label of Object.values(gameGenreLabels)) {
       expect(entries[label]?.trim(), `${locale}: ${label}`).toBeTruthy();
       expect(translate(locale, label), `${locale}: ${label}`).toBe(entries[label]);
+    }
+  }
+});
+
+it('keeps editor asset-loading messages complete and placeholder-safe across all locales', () => {
+  const keys = Object.keys(editorLoadingUi['zh-CN']).sort();
+  for (const { locale } of languages) {
+    if (locale === 'en') continue;
+    const entries = editorLoadingUi[locale];
+    expect(Object.keys(entries).sort(), locale).toEqual(keys);
+    for (const [source, translation] of Object.entries(entries)) {
+      expect(translation.trim(), `${locale}: ${source}`).not.toBe('');
+      if (locale === 'zh-CN') expect(translation, source).not.toContain('工程');
+      const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map(m => m[0]).sort();
+      expect(placeholders(translation), `${locale}: ${source}`).toEqual(placeholders(source));
+    }
+  }
+});
+
+it('localizes the game, design and workflow browsing entry points', () => {
+  for (const { locale } of languages) {
+    if (locale === 'en') continue;
+    for (const label of ['Explore games', 'Open Game Studio', 'Design Studio', 'Workflows', 'Continue in Super Agent']) {
+      expect(isKnownMessage(label), label).toBe(true);
+      const entries = label === 'Continue in Super Agent' ? gameStudioUi[locale] : studioNavigationUi[locale];
+      const translated = (entries as Record<string, string>)[label];
+      expect(translated?.trim(), `${locale}: ${label}`).toBeTruthy();
+      expect(translate(locale, label), `${locale}: ${label}`).toBe(translated);
     }
   }
 });

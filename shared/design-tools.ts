@@ -9,7 +9,7 @@ const read = { readOnlyHint: true, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 
-const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
+const obj = <T extends Record<string, unknown>>(properties: T, required: string[] = []) => ({
   type: 'object', properties, required, additionalProperties: false,
 });
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
@@ -150,3 +150,17 @@ export const designTools = [
     annotations: write,
   },
 ] as const;
+
+/** The cloud project adapter does not implement local publishing operations. */
+export const cloudDesignTools = designTools.map(tool => {
+  if (tool.name !== 'openmotion_design_project') return tool;
+  const { deployMode, refresh, workspaceId, ...properties } = tool.inputSchema.properties;
+  return {
+    ...tool,
+    description: 'Create, inspect, organize, preview, open in a local app, export (zip, open-design round-trip zip, standalone html, pdf, png, pptx) and import (Open Design / Claude Design / OpenMotion ZIP or folder) HTML Design Studio projects. Call action=open after editing so the user gets the live previewUrl and Studio editorUrl. Export with outputPath writes the artifact to disk; delete requires the project to be in Trash first.',
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: { ...properties, action: { enum: properties.action.enum.filter(action => !['deploy', 'deploy_status', 'unpublish'].includes(action)) } },
+    },
+  };
+});

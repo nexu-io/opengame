@@ -2,6 +2,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync } from 'n
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDesktopIcons } from './build-icons.mjs';
+import { isHostedOnlyFile } from '../../scripts/local-package-manifest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
@@ -48,6 +49,8 @@ export const RUNTIME_DIRECTORIES = [
   'templates',
   'template-library',
   'packages/design-system',
+  'packages/edit-core',
+  'packages/multimodal-models',
   'packages/motion-package',
   'mcp-ui/storyboard',
   'mcp-ui/template-recommendations/build',
@@ -94,7 +97,8 @@ export function stageDesktopApp({
     if (!existsSync(src)) continue;
     const dest = path.join(targetDir, dir);
     mkdirSync(path.dirname(dest), { recursive: true });
-    cpSync(src, dest, { recursive: true, filter: shouldIncludePath });
+    cpSync(src, dest, { recursive: true, filter: entry => shouldIncludePath(entry)
+      && !isHostedOnlyFile(path.relative(repoRoot, entry).split(path.sep).join('/')) });
     copied.push(dir);
   }
 
@@ -104,7 +108,8 @@ export function stageDesktopApp({
     mkdirSync(path.dirname(dest), { recursive: true });
     cpSync(studioBuildSrc, dest, {
       recursive: true,
-      filter: srcPath => includeMaps || !srcPath.endsWith('.map'),
+      filter: srcPath => (includeMaps || !srcPath.endsWith('.map'))
+        && !isHostedOnlyFile(path.relative(repoRoot, srcPath).split(path.sep).join('/')),
     });
     copied.push('studio/build');
   }

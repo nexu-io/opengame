@@ -1,0 +1,48 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795168497490,
+      "tag": "0000_yellow_caretaker",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795254897490,
+      "tag": "0001_cloud_auth_amr_alignment",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795435300000,
+      "tag": "0002_project_text_revisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795435400000,
+      "tag": "0003_text_boundary_blocks",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795435500000,
+      "tag": "0004_history_undo_group",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795435600000,
+      "tag": "0005_async_text_checkpoints",
+      "breakpoints": true
+    }
+  ]
+}

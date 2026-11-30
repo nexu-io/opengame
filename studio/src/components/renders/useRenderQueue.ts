@@ -1,6 +1,7 @@
 import { classifyRenderFailure } from '../../../../shared/render-failure.ts';
 import { useEmptyPreview } from "../nle/useEmptyPreview";
 import { useMvpEditor } from "../../motion/StudioHost";
+import { useOptionalWorkspaceChrome } from "../../motion/WorkspaceChromeContext";
 import { buildProjectApiPath } from "../../utils/projectRouting";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import type { CanvasResolution } from "@hyperframes/parsers";
@@ -16,6 +17,15 @@ import { blocksProjectWork, isPendingRender, mergeRenderJobs, readRenderStatus, 
 import { useRenderProgress } from "./useRenderProgress";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
 import { usePlayerStore } from "../../player/store/playerStore";
+import { usePreviewIframeStore } from "../../player/store/previewIframeStore";
+import {
+  evaluateBrowserExportEligibility,
+  isBrowserWebCodecsSupported,
+  isIsolatedPreviewIframe,
+  isPreviewExportBlockedByIsolation,
+} from "../../render/browserExportPreflight";
+import { isolatedPreviewOrigin } from "../../player/lib/previewLease";
+import { getBrowserExportEnabled } from "./renderSettings";
 import { durationBucket, exportRejection, exportSettings, openTemplateFields, projectScaleFields, projectFields,
   reportExportRequest, reportExportResult, type ExportOrigin } from "../../motion/editorTracking";
 
@@ -23,6 +33,8 @@ export interface RenderJob {
   id: string;
   nativeJobId?: string;
   requestId?: string;
+  browserLocal?: boolean;
+  localBlobUrl?: string;
   workerActive?: boolean;
   requestNotFound?: boolean;
   status: "rendering" | "cancelling" | "unknown" | "complete" | "failed" | "cancelled";
@@ -63,6 +75,7 @@ export interface StartRenderOptions {
    */
   variables?: Record<string, unknown>;
   origin?: ExportOrigin;
+  engine?: "server" | "browser";
 }
 
 // "Hide" (formerly "Clear") is a view operation, not a delete: hidden ids are
@@ -92,6 +105,15 @@ function writeHiddenIds(projectId: string, ids: Set<string>): void {
 }
 
 
+function sanitizeExportFilename(title: string | null | undefined): string {
+  if (!title) return "";
+  return title
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s.-]+|[\s.-]+$/g, "")
+    .slice(0, 80);
+}
+
 export function useRenderQueue(
   projectId: string | null,
   // A ref, not the value: the render target has to be read at click time, and
@@ -100,6 +122,12 @@ export function useRenderQueue(
   activeCompPathRef: { current: string | null },
 ) {
   const mvp = useMvpEditor();
+  const workspaceChrome = useOptionalWorkspaceChrome();
+  const projectTitleRef = useRef<string | undefined>(undefined);
+  projectTitleRef.current =
+    workspaceChrome?.workspace.projects.find((item) => item.id === projectId)?.title ||
+    workspaceChrome?.workspace.status?.projectTitle ||
+    undefined;
   const emptyComposition = useEmptyPreview(projectId ?? "", mvp);
   const currentProject = useRef(projectId);
   currentProject.current = projectId;
@@ -114,6 +142,8 @@ export function useRenderQueue(
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
   const closeActiveEventSource = useRenderProgress(projectId, jobs, setJobs);
+  const browserExportsRef = useRef(new Map<string, AbortController>());
+  const blobUrlsRef = useRef(new Set<string>());
   const startingRef = useRef<string | null>(null);
   const [startingProject, setStartingProject] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -163,6 +193,10 @@ export function useRenderQueue(
   }, [setJobs]);
 
   useEffect(() => {
+    for (const controller of browserExportsRef.current.values()) controller.abort();
+    browserExportsRef.current.clear();
+    for (const blobUrl of blobUrlsRef.current) URL.revokeObjectURL(blobUrl);
+    blobUrlsRef.current.clear();
     sessionJobs.current.clear();
     promptedJobIds.current.clear();
     requestSettings.current.clear();
@@ -171,6 +205,13 @@ export function useRenderQueue(
     setActionError(null);
     setChecking(false);
   }, [projectId]);
+
+  useEffect(() => () => {
+    for (const controller of browserExportsRef.current.values()) controller.abort();
+    browserExportsRef.current.clear();
+    for (const blobUrl of blobUrlsRef.current) URL.revokeObjectURL(blobUrl);
+    blobUrlsRef.current.clear();
+  }, []);
 
   const loadRenders = useCallback(async () => {
     if (!projectId) return;
@@ -214,8 +255,8 @@ export function useRenderQueue(
       const target = jobId ? incoming?.find(job => job.id === jobId || Boolean(requestId && requestId === job.requestId))
         : incoming?.toSorted((a, b) => b.createdAt - a.createdAt)[0];
       if (incoming && jobId && !target) {
-        setJobs(previous => previous.map(job => job.id === jobId && job.status === "unknown" && !job.nativeJobId
-          ? { ...job, requestNotFound: true } : job));
+        setJobs(previous => previous.map(job => job.id === jobId && job.status === "unknown"
+          ? { ...job, workerActive: false, requestNotFound: true, lastCheckedAt: Date.now() } : job));
       }
       finish({ outcome: incoming ? "success" : "unknown", ...(target ? { state_after: target.status } : {}) });
     } finally { rechecking.current = false; }
@@ -233,7 +274,8 @@ export function useRenderQueue(
       }
       const exportId = generateId();
       const player = usePlayerStore.getState();
-      const openComposition = !opts.composition || opts.composition === activeCompPathRef.current;
+      const openComposition =
+        !opts.composition || opts.composition === (activeCompPathRef.current || "index.html");
       const timeline = openComposition && player.timelineReady;
       const tracked = { ...exportSettings(opts.origin, opts),
         video_duration_bucket: durationBucket(timeline ? player.duration : undefined), ...openTemplateFields() };
@@ -252,10 +294,25 @@ export function useRenderQueue(
           else if (pending) pending.reported = true;
         }
       };
+      const requestedFormat = opts.format ?? "mp4";
+      const previewIframe = usePreviewIframeStore.getState().iframe;
+      const previewOrigin = isolatedPreviewOrigin();
+      // Browser export captures the mounted preview iframe and player store, so it
+      // can only render the currently open composition; other compositions always
+      // fall back to the server render pipeline.
+      const useBrowserEngine =
+        openComposition &&
+        (opts.engine === "browser" ||
+          (opts.engine === undefined &&
+            getBrowserExportEnabled() &&
+            isBrowserWebCodecsSupported() &&
+            !isPreviewExportBlockedByIsolation(previewIframe, previewOrigin) &&
+            (requestedFormat === "mp4" || requestedFormat === "webm")));
+
       // The server would answer this with a 503 anyway. Refusing here keeps
       // the reason and the fix in the message, and keeps a control that
       // forgot to disable itself from producing a mystery failure.
-      if (ffmpegMissing) {
+      if (!useBrowserEngine && ffmpegMissing) {
         requestResult("rejected", ffmpeg?.runtime ? "RUNTIME_NOT_READY" : "FFMPEG_MISSING");
         if (ffmpeg?.runtime) return;
         addSessionJob(
@@ -331,6 +388,124 @@ export function useRenderQueue(
         render_composition: composition ?? "index.html",
         render_has_variables: Boolean(opts.variables && Object.keys(opts.variables).length > 0),
       };
+
+      if (useBrowserEngine) {
+        const iframe = previewIframe;
+        const eligibility = evaluateBrowserExportEligibility({
+          format,
+          elements: player.elements,
+          duration: player.duration,
+          iframe,
+          previewOrigin,
+        });
+        if (!eligibility.eligible) {
+          requestResult("rejected", "REQUEST_REJECTED");
+          const message = eligibility.reasons[0] ?? "Browser export is unavailable for this project.";
+          addSessionJob(
+            {
+              id: generateId(),
+              browserLocal: true,
+              status: "failed",
+              progress: 0,
+              error: message,
+              filename: "Export blocked",
+              createdAt: startTime,
+              settings,
+            },
+            settings,
+          );
+          return;
+        }
+        const jobId = exportId;
+        const controller = new AbortController();
+        browserExportsRef.current.set(jobId, controller);
+        requestResult("accepted");
+        const baseName = sanitizeExportFilename(projectTitleRef.current);
+        const filename = `${baseName || `OpenMotion-${jobId.slice(0, 8)}`}.${format}`;
+        addSessionJob(
+          {
+            id: jobId,
+            requestId,
+            browserLocal: true,
+            status: "rendering",
+            progress: 0,
+            stage: "Preparing browser export",
+            filename,
+            createdAt: startTime,
+            settings,
+          },
+          settings,
+        );
+        void (async () => {
+          try {
+            const commonOptions = {
+              projectId,
+              format: format as "mp4" | "webm",
+              quality,
+              fps,
+              resolution,
+              duration: player.duration,
+              elements: player.elements,
+              keyframeCache: player.keyframeCache,
+              iframe,
+              signal: controller.signal,
+              onProgress: ({ progress, stage }: { progress: number; stage: string }) => {
+                if (currentProject.current !== projectId) return;
+                setJobs((prev) =>
+                  prev.map((j) => (j.id === jobId && j.status === "rendering" ? { ...j, progress, stage } : j)),
+                );
+              },
+            };
+            const useIsolatedBridge = Boolean(previewOrigin && (!iframe || isIsolatedPreviewIframe(iframe)));
+            const result = useIsolatedBridge
+              ? await import("../../render/isolatedBrowserExport").then(({ runIsolatedBrowserExport }) => runIsolatedBrowserExport({
+                  ...commonOptions,
+                  previewOrigin: previewOrigin!,
+                  activeCompPath: activeCompPathRef.current,
+                }))
+              : await import("../../render/browserExport").then(({ runBrowserExport }) => runBrowserExport(commonOptions));
+            blobUrlsRef.current.add(result.blobUrl);
+            if (currentProject.current !== projectId) return;
+            const fpsInfo = result.stats
+              ? ` · ${result.stats.effectiveFps.toFixed(1)} fps (${result.stats.htmlMode}, snapdom ×${result.stats.snapdomCaptures})`
+              : "";
+            setJobs((prev) =>
+              prev.map((j) =>
+                j.id === jobId
+                  ? {
+                      ...j,
+                      status: "complete",
+                      progress: 100,
+                      stage: `Completed${fpsInfo}`,
+                      localBlobUrl: result.blobUrl,
+                      fileAvailable: true,
+                      durationMs: result.durationMs,
+                    }
+                  : j,
+              ),
+            );
+          } catch (err) {
+            if (currentProject.current !== projectId) return;
+            const aborted = controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError");
+            setJobs((prev) =>
+              prev.map((j) =>
+                j.id === jobId
+                  ? aborted
+                    ? { ...j, status: "cancelled", stage: "cancelled" }
+                    : {
+                        ...j,
+                        status: "failed",
+                        error: err instanceof Error ? err.message : "Browser export failed",
+                      }
+                  : j,
+              ),
+            );
+          } finally {
+            browserExportsRef.current.delete(jobId);
+          }
+        })();
+        return jobId;
+      }
       // "auto" / undefined means "render at the composition's authored size".
       // Omit the field entirely — sending "auto" would trip the route's
       // enum validation set.
@@ -466,18 +641,37 @@ export function useRenderQueue(
 
   const cancelRender = useCallback(async (jobId: string) => {
     const job = jobsRef.current.find(candidate => candidate.id === jobId);
-    if (!projectId || !job?.nativeJobId || !isPendingRender(job)) return;
+    if (!projectId || !job || !isPendingRender(job)) return;
+    if (job.browserLocal) {
+      setActionError(null);
+      setJobs(previous => previous.map(candidate => candidate.id === jobId ? { ...candidate, status: "cancelling" } : candidate));
+      browserExportsRef.current.get(jobId)?.abort();
+      return;
+    }
+    if (!job.nativeJobId) return;
     setActionError(null);
     setJobs(previous => previous.map(candidate => candidate.id === jobId ? { ...candidate, status: "cancelling" } : candidate));
     try {
       const res = await studioApiFetch(studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/cancel`, projectId), { method: "POST" });
       if (currentProject.current !== projectId) return;
+      if (res.status === 404) {
+        closeActiveEventSource(jobId);
+        setJobs(previous => previous.map(candidate => candidate.id === jobId && isPendingRender(candidate)
+          ? { ...candidate, status: "unknown", workerActive: false, requestNotFound: true, lastCheckedAt: Date.now() } : candidate));
+        return;
+      }
       if (!res.ok) throw new Error("Couldn't confirm cancellation. Check the original export.");
       const data = await res.json();
       const status = readRenderStatus(data.status);
       if (!status) throw new Error("Couldn't confirm cancellation. Check the original export.");
+      if (status === "cancelled" || status === "complete" || status === "failed") closeActiveEventSource(jobId);
       setJobs(previous => previous.map(candidate => candidate.id === jobId && isPendingRender(candidate)
-        ? { ...candidate, status, lastCheckedAt: Date.now() } : candidate));
+        ? {
+            ...candidate,
+            status,
+            ...(typeof data.workerActive === "boolean" ? { workerActive: data.workerActive } : {}),
+            lastCheckedAt: Date.now(),
+          } : candidate));
     } catch (error) {
       if (currentProject.current !== projectId) return;
       const message = error instanceof Error ? error.message : "Couldn't confirm cancellation. Check the original export.";
@@ -485,15 +679,30 @@ export function useRenderQueue(
         ? { ...candidate, status: "unknown", error: message } : candidate));
       setActionError(message);
     }
-  }, [projectId, setJobs]);
+  }, [closeActiveEventSource, projectId, setJobs]);
 
   const deleteRender = useCallback(
     async (jobId: string) => {
       setActionError(null);
+      const target = jobsRef.current.find((j) => j.id === jobId);
+      if (target?.browserLocal) {
+        browserExportsRef.current.get(jobId)?.abort();
+        browserExportsRef.current.delete(jobId);
+        if (target.localBlobUrl) {
+          URL.revokeObjectURL(target.localBlobUrl);
+          blobUrlsRef.current.delete(target.localBlobUrl);
+        }
+        setJobs((prev) => prev.filter((j) => j.id !== jobId));
+        return;
+      }
       closeActiveEventSource(jobId);
+      if (target?.status === "unknown" && target.requestNotFound) {
+        setJobs((prev) => prev.filter((j) => j.id !== jobId));
+        return;
+      }
       try {
         const res = await studioApiFetch(studioProjectUrl(`/api/render/${encodeURIComponent(jobId)}`, projectId), { method: "DELETE" });
-        if (!res.ok) {
+        if (!res.ok && res.status !== 404) {
           setActionError("Couldn't delete the render. It's still on disk.");
           return;
         }

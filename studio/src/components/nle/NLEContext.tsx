@@ -1,7 +1,27 @@
+import { beginTimelineSourceRead, openTimelineSource } from "../../player/lib/peerTimeline";
+import { readCurrentProjectSource } from "../../utils/readCurrentProjectSource";
 import { buildProjectApiPath } from "../../utils/projectRouting";
-import { useContext, useState, useCallback, useRef, useEffect, type ReactNode } from "react";
+import {
+  useContext,
+  useState,
+  useCallback,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useTimelinePlayer } from "../../player/hooks/useTimelinePlayer";
 import { usePlayerStore, type TimelineElement } from "../../player/store/playerStore";
+import { thumbnailRevisionOf } from "../../player/store/thumbnailSlice";
+import {
+  getCompositionCacheKeyRevision,
+  subscribeCompositionCacheRevision,
+} from "../../player/lib/clientCompositionCapture";
+import {
+  getCachedCompositionTimeline,
+  saveCachedCompositionTimeline,
+} from "../../player/lib/compositionTimelineCache";
 import type { PreviewIframeSlot } from "../../player/hooks/useTimelineSyncCallbacks";
 import type { CompositionLevel } from "./CompositionBreadcrumb";
 import { useCompositionStack } from "./useCompositionStack";
@@ -9,7 +29,8 @@ import { setCompositionSourceMap } from "../editor/domEditingDom";
 import { ensureMotionPathPluginLoaded } from "../../utils/gsapSoftReload";
 import { useAssetPreviewStore } from "../../utils/assetPreviewStore";
 import { createStableContext } from "../../utils/hmrStableContext";
-import { studioApiFetch } from "../../utils/studioApiFetch";
+import { cancelPendingRemoteFilmstripUploads } from "../../player/lib/remoteCompositionFilmstrip";
+import { thumbnailScheduler } from "../../player/lib/thumbnailScheduler";
 import { previewReloadBegun } from "../../player/previewReloading";
 
 export function shouldDisableTimelineWhileCompositionLoading(compositionLoading: boolean): boolean {
@@ -40,6 +61,9 @@ export interface NLEContextValue {
   handleNavigateComposition: (index: number) => void;
   handleDrillDown: (element: TimelineElement) => void;
   compIdToSrc: Map<string, string>;
+  initialTimelineElements?: TimelineElement[];
+  initialTimelineDuration?: number;
+  hasCachedTimelineSnapshot?: boolean;
   // layout state
   // composition loading
   compositionLoading: boolean;
@@ -105,20 +129,14 @@ export function NLEProvider({
     onPreviewReloadFailed,
   });
 
-  // Reset timeline state when the project changes. Done in an effect, not during
-  // render: reset() updates the player store, and updating another store/component
-  // mid-render triggers React's "Cannot update a component while rendering a
-  // different component" warning. The effect runs right after commit, so the new
-  // project's first frame may briefly show prior timeline state before it clears.
-  //
-  // Also clears the asset preview overlay store: it is project-scoped (see its
-  // doc-comment) but nothing else clears it on project change — EditorShell isn't
-  // keyed by projectId and the overlay stays mounted, so a preview opened in one
-  // project would otherwise keep rendering (and re-fetching from) the old project
-  // after switching.
-  useEffect(() => {
+  // Switch both project-scoped stores before the browser paints the new editor.
+  useLayoutEffect(() => {
     usePlayerStore.getState().beginTimelineSession(projectId);
     useAssetPreviewStore.getState().clearPreviewAsset();
+    return () => {
+      thumbnailScheduler.endBackgroundCaptures(projectId);
+      cancelPendingRemoteFilmstripUploads(projectId);
+    };
   }, [projectId]);
 
   // Authored composition size measured from the loaded preview — drives drop
@@ -168,6 +186,9 @@ export function NLEProvider({
     onCompositionChange,
   });
 
+  const activeSource = compositionStack.length > 1 ? compositionStack[compositionStack.length - 1]!.id : "index.html";
+  useLayoutEffect(() => openTimelineSource(projectId, activeSource), [projectId, activeSource]);
+
   // Wrap handleDrillDown to also scan the iframe DOM for data-composition-src
   const iframeRef_ = iframeRef;
   const handleDrillDown = useCallback(
@@ -210,22 +231,17 @@ export function NLEProvider({
 
   useEffect(() => {
     const controller = new AbortController();
-    let current = true;
     const emptyMap = new Map<string, string>();
     setCompIdToSrc(emptyMap);
     setCompositionSourceMap(emptyMap);
     onCompIdToSrcChangeRef.current?.(emptyMap);
 
-    studioApiFetch(buildProjectApiPath(projectId, `/files/index.html`), {
-      signal: controller.signal,
-    })
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then((data: { content?: string }) => {
-        if (!current) return;
-        const html = data.content || "";
+    const rememberSource = beginTimelineSourceRead(projectId, "index.html");
+    readCurrentProjectSource(projectId, "index.html", buildProjectApiPath(projectId, "/files/index.html"), undefined, controller.signal)
+      .then(({ response, data }) => {
+        if (controller.signal.aborted) return;
+        if (!response.ok || typeof data?.content !== "string") throw new Error(`Invalid source response (${response.status})`);
+        const html = data.content;
         const map = new Map<string, string>();
         const re =
           /data-composition-id=["']([^"']+)["'][^>]*data-composition-src=["']([^"']+)["']|data-composition-src=["']([^"']+)["'][^>]*data-composition-id=["']([^"']+)["']/g;
@@ -240,17 +256,15 @@ export function NLEProvider({
         // (the runtime drops the linkage when inlining — see getSourceFileForElement).
         setCompositionSourceMap(map);
         onCompIdToSrcChangeRef.current?.(map);
+        rememberSource(html, { version: data.version ?? response.headers?.get("etag") });
       })
       .catch((err: unknown) => {
-        if (!current || controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
         // Non-fatal: drill-down still works via the iframe DOM scan; without
         // the map only source-file resolution for sub-comps degrades.
         console.warn("[studio] Couldn't load composition source map from index.html:", err);
       });
-    return () => {
-      current = false;
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [projectId, setCompIdToSrc]);
 
   // Patch elements with compositionSrc whenever elements or compIdToSrc change.
@@ -288,6 +302,19 @@ export function NLEProvider({
 
   const hasLoadedOnceRef = useRef(false);
   const [compositionLoading, setCompositionLoadingRaw] = useState(true);
+  const activePreviewScope =
+    compositionStack.length > 1
+      ? `${projectId}::${compositionStack[compositionStack.length - 1]?.previewUrl ?? ""}`
+      : `${projectId}::master`;
+  const loadedScopeRef = useRef(activePreviewScope);
+  useLayoutEffect(() => {
+    if (loadedScopeRef.current === activePreviewScope) return;
+    loadedScopeRef.current = activePreviewScope;
+    // Allow the newly mounted Player for the switched project/composition to report
+    // loading again without forcing compositionLoading=true out-of-band (which would
+    // strand the timeline disabled if Player already settled before this effect ran).
+    hasLoadedOnceRef.current = false;
+  }, [activePreviewScope]);
   const setCompositionLoading = useCallback((loading: boolean) => {
     if (!loading) hasLoadedOnceRef.current = true;
     if (loading && hasLoadedOnceRef.current) return;
@@ -295,6 +322,78 @@ export function NLEProvider({
   }, []);
   const timelineDisabled = shouldDisableTimelineWhileCompositionLoading(compositionLoading);
   const timelineSessionEpoch = usePlayerStore((state) => state.timelineSessionEpoch);
+  const timelineReady = usePlayerStore(
+    (state) => state.timelineProjectId === projectId && state.timelineReady,
+  );
+  const activeCompPreviewUrl =
+    compositionStack.length > 1
+      ? compositionStack[compositionStack.length - 1]!.previewUrl
+      : buildProjectApiPath(projectId, "/preview");
+  const activeThumbRevision = usePlayerStore((state) =>
+    thumbnailRevisionOf(state.thumbnailRevisions, activeSource),
+  );
+  const subscribeActiveCompRev = useCallback(
+    (listener: () => void) => subscribeCompositionCacheRevision(projectId, listener),
+    [projectId],
+  );
+  const getActiveCompRev = useCallback(
+    () => getCompositionCacheKeyRevision(projectId, activeCompPreviewUrl, activeThumbRevision),
+    [activeCompPreviewUrl, activeThumbRevision, projectId],
+  );
+  const activeCacheRev = useSyncExternalStore(subscribeActiveCompRev, getActiveCompRev, () => "");
+  const activeRevisionKey = `${activeCacheRev}|t:${activeThumbRevision}`;
+
+  // Persist settled timeline structure per composition so switching back renders tracks
+  // and cached thumbnails immediately while the live preview iframe boots.
+  useEffect(() => {
+    if (
+      compositionLoading ||
+      !timelineReady ||
+      !hasLoadedOnceRef.current ||
+      loadedScopeRef.current !== activePreviewScope
+    ) {
+      return;
+    }
+    const saveCurrent = () => {
+      const state = usePlayerStore.getState();
+      if (
+        state.timelineProjectId !== projectId ||
+        !state.timelineReady ||
+        state.elements.length === 0 ||
+        !(state.duration > 0)
+      ) {
+        return;
+      }
+      saveCachedCompositionTimeline({
+        projectId,
+        compPath: activeSource,
+        revisionKey: activeRevisionKey,
+        elements: state.elements,
+        duration: state.duration,
+      });
+    };
+    saveCurrent();
+    return usePlayerStore.subscribe((state, prev) => {
+      if (state.elements === prev.elements && state.duration === prev.duration) return;
+      saveCurrent();
+    });
+  }, [
+    activePreviewScope,
+    activeRevisionKey,
+    activeSource,
+    compositionLoading,
+    projectId,
+    timelineReady,
+  ]);
+
+  const stackMatchesActiveComp =
+    !activeCompositionPath ||
+    (activeCompositionPath === "index.html"
+      ? activeSource === "index.html"
+      : activeSource === activeCompositionPath);
+  const cachedTimeline = stackMatchesActiveComp
+    ? getCachedCompositionTimeline(projectId, activeSource, activeRevisionKey)
+    : null;
 
   useEffect(() => {
     onCompositionLoadingChange?.(compositionLoading);
@@ -327,6 +426,9 @@ export function NLEProvider({
     handleNavigateComposition,
     handleDrillDown,
     compIdToSrc,
+    initialTimelineElements: cachedTimeline?.elements,
+    initialTimelineDuration: cachedTimeline?.duration,
+    hasCachedTimelineSnapshot: Boolean(cachedTimeline),
     compositionLoading,
     setCompositionLoading,
     timelineDisabled,

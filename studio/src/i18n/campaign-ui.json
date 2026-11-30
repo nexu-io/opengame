@@ -35,7 +35,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "全新 1080p 电影级视频模型现已上线 OpenDesign，支持原生音画同步。**任意年付套餐**均享 **7 天无限用**，黑五订阅**低至 5 折**。",
     "Start Unlimited": "立即无限使用",
     "Ends in (MAGI-2 modal)": "黑五限时",
-    "Close MAGI-2 launch popup": "关闭活动弹窗"
+    "Close MAGI-2 launch popup": "关闭活动弹窗",
+    "Ends in (magi2 launch modal)": "黑五限时"
   },
   "ja": {
     "Black Friday campaign banner": "ブラックフライデーキャンペーンバナー",
@@ -73,7 +74,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "ネイティブ音声対応の1080pシネマ動画モデルがOpenDesignに登場。**すべての年間プラン**で**7日間無制限**、ブラックフライデー**最大50%オフ**。",
     "Start Unlimited": "今すぐ無制限で使う",
     "Ends in (MAGI-2 modal)": "期間限定",
-    "Close MAGI-2 launch popup": "キャンペーンポップアップを閉じる"
+    "Close MAGI-2 launch popup": "キャンペーンポップアップを閉じる",
+    "Ends in (magi2 launch modal)": "期間限定"
   },
   "ko": {
     "Black Friday campaign banner": "블랙프라이데이 캠페인 배너",
@@ -111,7 +113,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "네이티브 사운드를 지원하는 1080p 시네마 영상 모델이 OpenDesign에 출시되었습니다. **모든 연간 플랜**에서 **7일 무제한**, 블랙프라이데이 **최대 50% 할인**.",
     "Start Unlimited": "무제한 시작하기",
     "Ends in (MAGI-2 modal)": "한정 특가",
-    "Close MAGI-2 launch popup": "프로모션 팝업 닫기"
+    "Close MAGI-2 launch popup": "프로모션 팝업 닫기",
+    "Ends in (magi2 launch modal)": "한정 특가"
   },
   "de": {
     "Black Friday campaign banner": "Black-Friday-Aktionsbanner",
@@ -149,7 +152,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "1080p-Kinovideos mit nativem Audio sind live auf OpenDesign. **7 Tage unbegrenzt** mit **jedem Jahresabo** – zum Black Friday **bis zu 50 % Rabatt**.",
     "Start Unlimited": "Unbegrenzt starten",
     "Ends in (MAGI-2 modal)": "Endet in",
-    "Close MAGI-2 launch popup": "Aktions-Popup schließen"
+    "Close MAGI-2 launch popup": "Aktions-Popup schließen",
+    "Ends in (magi2 launch modal)": "Endet in"
   },
   "fr": {
     "Black Friday campaign banner": "Bannière de la campagne Black Friday",
@@ -187,7 +191,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "La vidéo cinéma 1080p avec audio natif arrive sur OpenDesign. Débloquez **7 jours illimités** sur **tout abonnement annuel**, avec **jusqu’à -50 %** au Black Friday.",
     "Start Unlimited": "Démarrer en illimité",
     "Ends in (MAGI-2 modal)": "Offre limitée",
-    "Close MAGI-2 launch popup": "Fermer la fenêtre Black Friday"
+    "Close MAGI-2 launch popup": "Fermer la fenêtre Black Friday",
+    "Ends in (magi2 launch modal)": "Offre limitée"
   },
   "ru": {
     "Black Friday campaign banner": "Баннер акции «Чёрная пятница»",
@@ -225,7 +230,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "Кинематографическое видео 1080p с нативным звуком уже в OpenDesign. **7 дней безлимита** на **любом годовом тарифе** и **скидки до 50%** в Чёрную пятницу.",
     "Start Unlimited": "Начать безлимит",
     "Ends in (MAGI-2 modal)": "До конца",
-    "Close MAGI-2 launch popup": "Закрыть окно акции"
+    "Close MAGI-2 launch popup": "Закрыть окно акции",
+    "Ends in (magi2 launch modal)": "До конца"
   },
   "es": {
     "Black Friday campaign banner": "Banner de la campaña Black Friday",
@@ -263,7 +269,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "Vídeo cinematográfico 1080p con audio nativo ya en OpenDesign. Desbloquea **7 días ilimitados** en **cualquier plan anual**, con **hasta 50 % dto.** en Black Friday.",
     "Start Unlimited": "Empezar sin límites",
     "Ends in (MAGI-2 modal)": "Termina en",
-    "Close MAGI-2 launch popup": "Cerrar ventana de Black Friday"
+    "Close MAGI-2 launch popup": "Cerrar ventana de Black Friday",
+    "Ends in (magi2 launch modal)": "Termina en"
   },
   "pt-BR": {
     "Black Friday campaign banner": "Banner da campanha Black Friday",
@@ -301,7 +308,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "Vídeo cinematográfico 1080p com áudio nativo chegou ao OpenDesign. Libere **7 dias ilimitados** em **qualquer plano anual**, com **até 50% OFF** na Black Friday.",
     "Start Unlimited": "Começar ilimitado",
     "Ends in (MAGI-2 modal)": "Termina em",
-    "Close MAGI-2 launch popup": "Fechar janela da Black Friday"
+    "Close MAGI-2 launch popup": "Fechar janela da Black Friday",
+    "Ends in (magi2 launch modal)": "Termina em"
   },
   "it": {
     "Black Friday campaign banner": "Banner della campagna Black Friday",
@@ -339,7 +347,8 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "Video cinema 1080p con audio nativo ora su OpenDesign. Sblocca **7 giorni illimitati** su **qualsiasi piano annuale**, con **fino al 50% di sconto** per il Black Friday.",
     "Start Unlimited": "Inizia senza limiti",
     "Ends in (MAGI-2 modal)": "Scade tra",
-    "Close MAGI-2 launch popup": "Chiudi finestra Black Friday"
+    "Close MAGI-2 launch popup": "Chiudi finestra Black Friday",
+    "Ends in (magi2 launch modal)": "Scade tra"
   },
   "tr": {
     "Black Friday campaign banner": "Black Friday kampanya banner'ı",
@@ -377,6 +386,7 @@
     "1080p cinema video with native audio is live on OpenDesign. Unlock **7 days unlimited** on **any annual plan**, with Black Friday plans **up to 50% OFF**.": "Doğal sesli 1080p sinematik video artık OpenDesign’da. **Tüm yıllık planlarda** **7 gün sınırsız** erişim ve Black Friday’de **%50’ye varan indirim**.",
     "Start Unlimited": "Sınırsız Başla",
     "Ends in (MAGI-2 modal)": "Süre sonu",
-    "Close MAGI-2 launch popup": "Kampanya penceresini kapat"
+    "Close MAGI-2 launch popup": "Kampanya penceresini kapat",
+    "Ends in (magi2 launch modal)": "Süre sonu"
   }
 }

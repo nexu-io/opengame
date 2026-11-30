@@ -1,15 +1,14 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { gemini4Spotlight as geminiHub } from './gemini4Spotlight';
 import { Button } from 'open-design-ui/button';
 import { ExploreCoverImage } from './ExploreCoverImage';
-import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { mediaEditorDestination, motionStudio, type StudioDestination, type StudioScene } from './creativeStudios';
+import { mediaEditorDestination, mediaLabels, motionStudio, type StudioDestination, type StudioScene } from './creativeStudios';
 import { studioExamples } from './sceneShowcase';
-import { findModelHub } from './modelHubs';
 import { motionSkills, motionStudioCover } from './skillCatalog';
-import { useSkillPreview } from './useSkillPreview';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
 import type { ScenarioId } from '../../../shared/scenarios';
 import aiInfluencerMarketing from './scene-art/ai-influencer-marketing.webp';
 import lanternfallPoster from './game/community/lanternfall.jpg';
@@ -33,8 +32,7 @@ interface FeaturedSlide {
   /** Highlights Game Studio with both Super Agent and direct Game Studio entry points. */
   game?: true;
 }
-const geminiHub = findModelHub('gemini-4')!;
-const slides: FeaturedSlide[] = [{
+const allSlides: FeaturedSlide[] = [{
   id: 'game',
   title: 'Game Studio',
   subtitle: 'Playable web games',
@@ -69,25 +67,37 @@ const slides: FeaturedSlide[] = [{
   scenario: 'ai-influencer',
 }];
 
-function FeaturedClip({ src, playing }: { src: string; playing: boolean }) {
-  const player = useRef<HTMLVideoElement>(null);
-  const [failed, setFailed] = useState(false);
+function playClip(video: HTMLVideoElement, src: string) {
+  // The pinned MP4 supports byte ranges. Let the player buffer it directly.
+  if (!video.hasAttribute('src') || video.error) video.src = src;
+  void video.play().catch(() => { /* Keep the poster if playback is blocked. */ });
+}
+
+function FeaturedClip({ src, playing, player, onManualPlayback }: {
+  src: string; playing: boolean; player: RefObject<HTMLVideoElement | null>; onManualPlayback?: (playing: boolean) => void;
+}) {
   const [ready, setReady] = useState(false);
-  const [started, setStarted] = useState(playing);
-  const videoSource = useSkillPreview(src, (started || playing) && !failed);
-  useEffect(() => { if (playing) setStarted(true); }, [playing]);
+  useEffect(() => {
+    const video = player.current;
+    return () => {
+      // Removing a playing video from the DOM alone need not stop its request.
+      if (video?.hasAttribute('src')) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+      onManualPlayback?.(false);
+    };
+  }, [player, src, onManualPlayback]);
   useEffect(() => {
     const video = player.current;
     if (!video) return;
-    if (playing) void video.play().catch(() => { /* The poster remains available if autoplay is blocked. */ });
+    if (playing) playClip(video, src);
     else video.pause();
-  }, [playing, videoSource]);
-  useEffect(() => {
-    const video = player.current;
-    return () => releaseMediaElement(video);
-  }, [videoSource, failed]);
-  return videoSource && !failed ? <video ref={player} src={videoSource} muted loop playsInline preload="none" aria-hidden="true"
-    style={{ opacity: ready ? 1 : 0 }} onLoadedData={() => setReady(true)} onError={() => setFailed(true)} /> : null;
+  }, [playing, player, src]);
+  return <video ref={player} muted loop playsInline preload="none" aria-hidden="true" style={{ opacity: ready ? 1 : 0 }}
+    onPlaying={() => setReady(true)} onPlay={() => onManualPlayback?.(true)} onPause={() => onManualPlayback?.(false)}
+    onError={() => { setReady(false); onManualPlayback?.(false); }} />;
 }
 
 export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavigate, onOpenMotionEditor, motionEditorDisabled, onOpenBlackFriday, onModelHub, onStartScenario, onOpenGameStudio, onBuildGameInSuperAgent }: {
@@ -100,12 +110,27 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
 }) {
   const { t } = useI18n();
   const root = useRef<HTMLElement>(null);
-  const [index, setIndex] = useState(0);
+  const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const slides = allSlides.filter(slide => (gamesEnabled || !slide.game) && ((workflowsEnabled && onStartScenario) || slide.game || slide.hub || slide.scene || slide.id === 'black-friday' || slide.id === motionStudio.id));
+  const [selectedIndex, setIndex] = useState(0);
+  const index = Math.min(selectedIndex, slides.length - 1);
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [visible, setVisible] = useState(false);
   const [readingSlide, setReadingSlide] = useState(false);
+  const player = useRef<HTMLVideoElement>(null);
+  const connection = (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }).connection;
+  const [saveData, setSaveData] = useState(Boolean(connection?.saveData));
+  const [manualPlayback, setManualPlayback] = useState(false);
   const clock = useRef({ index: 0, remaining: slideDuration });
-  const playing = active && visible && !paused && !readingSlide;
+  const playing = active && visible && !paused && !readingSlide && !manualPlayback;
+
+  useEffect(() => {
+    const change = () => setSaveData(Boolean(connection?.saveData));
+    connection?.addEventListener?.('change', change);
+    return () => connection?.removeEventListener?.('change', change);
+  }, [connection]);
 
   useEffect(() => {
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
@@ -137,7 +162,7 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
       window.clearTimeout(timer);
       clock.current.remaining = Math.max(0, clock.current.remaining - (performance.now() - started));
     };
-  }, [index, playing]);
+  }, [index, playing, slides.length]);
 
 
   return <section ref={root} className="om-discovery-hero om-feature-carousel" data-scene={slides[index].id} aria-label={t('Featured')}
@@ -150,6 +175,9 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
       const motionSlide = slide.id === motionStudio.id;
       const gameSlide = Boolean(slide.game);
       const showWorkflowPrimary = Boolean(slide.scenario && onStartScenario);
+      const subtitle = !designStudioEnabled && scene?.target.studio.id === 'design'
+        ? mediaLabels[scene.target.scene.modality]
+        : slide.subtitle;
       const slideClickHandler = slide.hub
         ? (event: MouseEvent<HTMLDivElement>) => {
             if ((event.target as Element).closest('button')) return;
@@ -168,11 +196,12 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
         onClick={slideClickHandler}>
         <div className="om-feature-art" aria-hidden="true"><div className="om-feature-camera">
           <ExploreCoverImage src={slide.poster} eager={current} />
-          {current && active && visible && slide.clip && <FeaturedClip src={slide.clip} playing={playing} />}
+          {current && active && visible && slide.clip && <FeaturedClip key={saveData ? 'manual' : 'auto'} src={slide.clip} player={player}
+            playing={!saveData && playing} onManualPlayback={saveData ? setManualPlayback : undefined} />}
         </div></div>
         {slide.credit && <small className="om-scene-credit">{slide.credit}</small>}
         <div className="om-discovery-hero-copy">
-          <span><RemixIcon name={slide.icon} size={16} />{t(slide.subtitle)}</span>
+          <span><RemixIcon name={slide.icon} size={16} />{t(subtitle)}</span>
           <h2>{t(slide.title)}</h2><p>{t(slide.hint)}</p>
           <div className="om-hero-actions">
             {showWorkflowPrimary && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="workflow" data-primary="media" onClick={() => {
@@ -207,6 +236,11 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
             }}>
               {t('Open in Motion Editor')}<RemixIcon name="arrow-right-line" size={16} />
             </Button> : null}
+            {current && saveData && slide.clip && <Button variant="ghost" type="button" className="om-button h-auto" disabled={!active || !visible} onClick={() => {
+              const video = player.current;
+              if (!video) return;
+              if (video.paused || video.error) playClip(video, slide.clip!); else video.pause();
+            }}><RemixIcon name={manualPlayback ? 'pause-fill' : 'play-fill'} size={16} />{t(manualPlayback ? 'Pause' : 'Play')}</Button>}
           </div>
         </div>
       </div>;

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { distributionFiles, requireDownloadedMedia } from './distribution.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
+import { localPackageManifests } from './local-package-manifest.mjs';
 import { zip } from './zip.mjs';
 export { zip } from './zip.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -65,7 +66,11 @@ async function main() {
   let commit: string | null;
   try { commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch { commit = JSON.parse(await readFile(path.join(root, 'shared/build-info.json'), 'utf8')).commit; }
-  const overrides: Record<string, unknown> = { 'shared/mcp-release.json': { profile }, 'shared/template-config.json': templateConfig,
+  const { pkg, lockfile } = await localPackageManifests(
+    JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')),
+    JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8')),
+  );
+  const overrides: Record<string, unknown> = { 'package.json': pkg, 'package-lock.json': lockfile, 'shared/mcp-release.json': { profile }, 'shared/template-config.json': templateConfig,
     'shared/build-info.json': { commit, product: resolveNodeProductId() },
     'templates/game-downloads.json': { schemaVersion: 1, games } };
   const entries = await Promise.all(files.sort().map(async file => ({ name: manifest.name + '/' + file,

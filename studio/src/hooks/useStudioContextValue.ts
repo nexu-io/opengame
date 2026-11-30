@@ -25,6 +25,9 @@ interface StudioContextInput {
   };
   handleUndo: StudioContextValue["handleUndo"];
   handleRedo: StudioContextValue["handleRedo"];
+  writeProjectFile: StudioContextValue["writeProjectFile"];
+  recordEdit: StudioContextValue["recordEdit"];
+  reloadPreview: StudioContextValue["reloadPreview"];
   // Was a second copy of the same shape, which meant every field added to the
   // context had to be added here too or the build broke. Same idiom as the
   // fields around it: the context type owns it.
@@ -32,8 +35,10 @@ interface StudioContextInput {
   compositionDimensions: { width: number; height: number } | null;
   /** Message from `usePreviewPersistence` when auto-save is paused. */
   domEditSaveQueuePaused: string | null;
-  /** True when an external edit to the open file is awaiting the user's decision. */
+  /** True when an external edit conflict to the open file is awaiting the user's decision. */
   externalFileConflict: boolean;
+  /** Specific write-blocking reason from the external-change coordinator (e.g. non-conflict save failure). */
+  externalFileBlockedReason?: string | null;
   waitForPendingDomEditSaves: () => Promise<void>;
   handlePreviewIframeRef: (iframe: HTMLIFrameElement | null) => void;
   refreshPreviewDocumentVersion: () => void;
@@ -55,13 +60,18 @@ export function buildStudioContextValue(input: StudioContextInput): StudioContex
     timelineElements: input.timelineElements,
     isPlaying: input.isPlaying,
     editHistory: input.editHistory,
-    // Conflict first: when both are true the conflict is the one the user has
-    // been asked to decide, and resolving it is what unblocks the queue.
-    writeBlockedReason: input.externalFileConflict
-      ? "an external change to this file is waiting to be resolved"
-      : input.domEditSaveQueuePaused,
+    // Conflict/coordinator block first: when both are set, resolving the blocked
+    // file state is what unblocks the save queue.
+    writeBlockedReason:
+      input.externalFileBlockedReason ??
+      (input.externalFileConflict
+        ? "an external change to this file is waiting to be resolved"
+        : input.domEditSaveQueuePaused),
     handleUndo: input.handleUndo,
     handleRedo: input.handleRedo,
+    writeProjectFile: input.writeProjectFile,
+    recordEdit: input.recordEdit,
+    reloadPreview: input.reloadPreview,
     renderQueue: input.renderQueue,
     compositionDimensions: input.compositionDimensions,
     waitForPendingDomEditSaves: input.waitForPendingDomEditSaves,

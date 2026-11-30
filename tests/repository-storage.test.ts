@@ -6,6 +6,7 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { checkRepositoryStorage } from '../scripts/check-repository-storage.ts';
+import { lfsPointer } from '../shared/repository-template-catalog.ts';
 import { requireDownloadedMedia } from '../scripts/distribution.ts';
 
 function git(root: string, args: string[]) {
@@ -132,4 +133,11 @@ test('repository LFS defaults keep a normal clone small and a scoped pull restor
   const downloaded = readFileSync(path.join(clone, 'docs/readme/demo.mp4'));
   assert.equal(downloaded.length, bytes.length);
   assert.equal(createHash('sha256').update(downloaded).digest('hex'), createHash('sha256').update(bytes).digest('hex'));
+});
+
+test('LFS pointer detection distinguishes pointer stubs from downloaded media bytes', t => {
+  const f = fixture(t); f.write('demo.mp4', pointer());
+  assert.ok(lfsPointer(readFileSync(path.join(f.root, 'demo.mp4'))), 'pointer stub must be detected');
+  f.write('demo.mp4', Buffer.from([0, 1, 2, 255]));
+  assert.equal(lfsPointer(readFileSync(path.join(f.root, 'demo.mp4'))), null, 'real media bytes are not a pointer');
 });

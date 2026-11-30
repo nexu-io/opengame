@@ -1,3 +1,4 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import type { McpEntry } from './pageTracking';
@@ -9,6 +10,7 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { Select } from '../components/ui/Select';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ModelSettings, modelKindLabel } from './ModelSettings';
+import { ModelSettingsSignInGuide, useModelSettingsSignedOut } from './CloudModelSettings';
 import { AccountSettings } from './AccountSettings';
 import { PrivacySettings } from './PrivacySettings';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
@@ -29,9 +31,14 @@ import type { SuperAgentFollowUpMode } from '../../../shared/super-agent';
 
 import type { SettingsSection } from './workspacePageRouting';
 export type { SettingsSection } from './workspacePageRouting';
-import { settingsCenterSections as sections, settingsSectionLabel } from './settingsMeta';
+import { visibleSettingsCenterSections, settingsSectionLabel } from './settingsMeta';
+
+const cloudModelKinds = ['image', 'video', 'audio'] as const;
 
 export function SettingsCenter({ section, onSection: onSectionRaw, onBack, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
+  const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  const sections = visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled);
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const filtered = rankSearchResults(sections, search, item => ({
@@ -54,10 +61,11 @@ export function SettingsCenter({ section, onSection: onSectionRaw, onBack, openC
       <label className="om-field"><RemixIcon name="search-line" size={16} /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={t('Search settings…')} aria-label={t('Search settings')} /></label>
       <nav aria-label={t('Settings')} className="om-settings-sections">{filtered.map((item, index) => <div key={item.id}>{filtered[index - 1]?.group !== item.group && <p className="om-eyebrow">{t(item.group)}</p>}<Button variant="plain" className="om-nav-item" aria-current={section === item.id ? 'page' : undefined} onClick={event => { if (item.id === 'privacy' && section !== 'privacy') trackStudioClick('settings', 'privacy_settings', undefined, clickMethod(event)); onSection(item.id); }}><RemixIcon name={item.icon} size={16} /><span>{t(item.label)}</span></Button></div>)}{!filtered.length && <p className="om-muted">{t('No matching settings')}</p>}</nav>
     </aside></div></div>
-    <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section))}>
+    <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled))}>
       <SettingsSurfaceBoundary>
       {section === 'mcp' ? mcp : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
         : section === 'account' || section === 'subscription' ? <AccountSettings key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} />
+        : section === 'models' && !localAgentsEnabled ? <CloudDefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} openAccount={() => onSection('subscription')} openSignIn={() => onSection('account')} />
         : section === 'models' ? <DefaultModels openProviders={() => onSection('providers')} />
         : section === 'appearance' ? <AppearanceSettings />
         : section === 'privacy' ? <div className="om-settings-page"><h1 className="om-title">{t('Privacy & data')}</h1><PrivacySettings embedded onClose={() => {}} /></div>
@@ -67,6 +75,64 @@ export function SettingsCenter({ section, onSection: onSectionRaw, onBack, openC
     </main>
   </div>;
 }
+function CloudDefaultModels({ openProviders, openAccount, openSignIn }: { openProviders?: () => void; openAccount: () => void; openSignIn: () => void }) {
+  const { t, locale } = useI18n();
+  const directory = useProviderDirectory();
+  const signedOut = useModelSettingsSignedOut(directory.authRequired);
+  const hasModels = (directory.data?.models.length ?? 0) > 0;
+  return (
+    <div className="om-settings-page">
+      <h1 className="om-title">{t('Default models')}</h1>
+      <p className="om-muted">{t('Choose the workspace default model for each media capability on the OpenDesign Model Gateway.')}</p>
+      {signedOut ? <ModelSettingsSignInGuide openAccount={openSignIn} /> : directory.error ? <SettingsError retry={directory.refresh} /> : !directory.data ? <SettingsLoading /> : (
+        <>
+          {!hasModels && (
+            <section className="om-card om-plan-guide" data-empty-models="true">
+              <div className="om-plan-guide-head">
+                <h2 className="om-subtitle">{t('No media models available yet')}</h2>
+                <span className="om-badge" data-active="true">{t('Plus and above')}</span>
+              </div>
+              <p className="om-muted">
+                {t('Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.')}
+              </p>
+              <div className="om-settings-actions">
+                <Button variant="ghost" className="om-button h-auto" data-primary onClick={openAccount}>
+                  {t('Check account & plan')}
+                </Button>
+                {openProviders && (
+                  <Button variant="ghost" className="om-button h-auto" onClick={openProviders}>
+                    {t('Model gateway')}
+                  </Button>
+                )}
+              </div>
+            </section>
+          )}
+          <div className="om-card">
+            {cloudModelKinds.map(kind => {
+              const model = directory.data?.models.find(item => item.id === directory.data?.defaults[kind]);
+              const provider = directory.data?.providers.find(item => item.id === model?.provider);
+              return (
+                <div className="om-preference-row" key={kind}>
+                  <div>
+                    <h2 className="om-subtitle">{modelKindLabel(kind, t, locale)}</h2>
+                    <p className="om-muted">
+                      {model
+                        ? `${provider?.label ?? 'OpenDesign'} · ${model.label}${!provider?.available || !model.enabled ? ' · ' + t('Unavailable') : ''}`
+                        : t(directory.data?.defaults[kind] ? 'Unavailable model' : hasModels ? 'No default selected' : 'No models available')}
+                    </p>
+                  </div>
+                  <ModelSwitcher capability={kind} label={t('Choose model')} openSettings={openProviders} />
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      <p className="om-muted">{t('External MCP Agents use these workspace defaults when a generation request omits an explicit model.')}</p>
+    </div>
+  );
+}
+
 function DefaultModels({ openProviders }: { openProviders: () => void }) {
   const { t, locale } = useI18n(), directory = useProviderDirectory();
   return <div className="om-settings-page"><h1 className="om-title">{t('Default Agent & models')}</h1><p className="om-muted">{t('Choose a provider and model for each capability. Account models and BYOK work together.')}</p><DefaultAgentCard />

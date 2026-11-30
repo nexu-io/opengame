@@ -1,4 +1,3 @@
-import { WorkspaceBack } from './WorkspaceBack';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CategoryStrip } from './CategoryStrip';
@@ -17,12 +16,16 @@ import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { StudioTemplateShelf } from './StudioTemplateShelf';
+import { WorkspaceBack } from './WorkspaceBack';
 import { SkillMedia } from './SkillMedia';
 import { ComingSoonGuide } from './ComingSoonGuide';
 import { GitHubMark } from '../../../packages/design-system/react/GitHubMark';
 import { MotionIcon } from './icons';
 import { motionApi } from './useWorkspace';
-import { setupGuideUrl, type IntegrationInfo } from '../../../shared/integration';
+import { isStreamableHttpTransport, setupGuideUrl, type IntegrationInfo } from '../../../shared/integration';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { hasDismissedLocalAgentHandoff, TemplateAiMediaPrepStrip, TemplateCopiedHandoffCard } from './TemplateHandoffInfo';
+import { useCloudWebMode } from './entitlementModalBus';
 import { AssetPicker } from './AssetBrowser';
 import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -63,11 +66,28 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
   const detailClose = useRef<HTMLButtonElement>(null);
   const studioDefaults = useMemo<SkillParameters>(() => studioSkillDefaults(studio?.id), [studio]);
   const [parameters, setParameters] = useState<SkillParameters>(studioDefaults), [manualCopy, setManualCopy] = useState<{ text: string; surface: 'instruction' | 'command' } | null>(null);
-  // Same install guide as template instructions; the repository guide is the fallback until the service answers.
-  const [installUrl, setInstallUrl] = useState(() => setupGuideUrl(null));
+  // Same install guide as template instructions; cloud web points at /install.md, local falls back to the repository guide.
+  const [cloudMcp, setCloudMcp] = useState(() => getCachedCloudDisklessMode());
+  const [installUrl, setInstallUrl] = useState(() => (
+    getCachedCloudDisklessMode() && typeof window !== 'undefined'
+      ? `${window.location.origin.replace(/\/+$/, '')}/install.md`
+      : setupGuideUrl(null)
+  ));
   useEffect(() => {
     let cancelled = false;
-    motionApi<IntegrationInfo>('/integration').then(info => { if (!cancelled) setInstallUrl(setupGuideUrl(info)); }).catch(() => {});
+    motionApi<IntegrationInfo>('/integration')
+      .catch(async () => {
+        const res = await fetch('/connect/integration');
+        if (!res.ok) throw new Error('Unavailable');
+        return res.json() as Promise<IntegrationInfo>;
+      })
+      .then(info => {
+        if (cancelled) return;
+        const isCloud = isStreamableHttpTransport(info.transport);
+        setCloudMcp(isCloud);
+        setInstallUrl(setupGuideUrl(info));
+      })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, []);
   const instruction = useRef<HTMLPreElement>(null), command = useRef<HTMLPreElement>(null), search = useRef<HTMLInputElement>(null);
@@ -138,14 +158,16 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     tracking.reportSkillCategory(value, matching(value, query).length);
   };
   // The instruction follows the interface language, including the example brief and borrowed technique.
-  const prompt = selected ? localizedSkillPrompt(selected, parameters, locale, installUrl, t) : '';
-  const shortcut = selected ? skillShortcut({ ...selected, title: displayName(selected), example: t(selected.example) }, parameters, locale, installUrl) : '';
+  const prompt = selected ? localizedSkillPrompt(selected, parameters, locale, installUrl, t, cloudMcp) : '';
+  const shortcut = selected ? skillShortcut({ ...selected, title: displayName(selected), example: t(selected.example) }, parameters, locale, installUrl, cloudMcp) : '';
   const latest = useRef({ instruction: prompt, command: shortcut }); latest.current = { instruction: prompt, command: shortcut };
   const open = (skill: MotionSkill, position: number) => { if (!selected) captureLayout(); tracking.reportSkillCardOpened(skill, position, searchId.current); onSkillChange(skill.id); };
+  const [copiedHandoff, setCopiedHandoff] = useState(false);
+  const cloudWeb = useCloudWebMode();
   // A failed copy keeps its exact text for manual copying only until the brief changes; then show the live text again.
   useEffect(() => { setManualCopy(null); }, [prompt, shortcut]);
   // The brief belongs to one skill; any route change (card, history, link) starts a fresh brief.
-  useEffect(() => { setPicking(false); setParameters((skillId && briefs?.get(skillId)) || studioDefaults); setManualCopy(null); setCommandOpen(false); }, [skillId, studioDefaults, briefs]);
+  useEffect(() => { setPicking(false); setParameters((skillId && briefs?.get(skillId)) || studioDefaults); setManualCopy(null); setCopiedHandoff(false); setCommandOpen(false); }, [skillId, studioDefaults, briefs]);
   async function copy(surface: 'instruction' | 'command' = 'instruction') {
     if (!selected) return;
     const text = surface === 'command' ? shortcut : prompt, attempt = tracking.newTrackingId(), brief = parameters, view = detailView.current;
@@ -154,13 +176,16 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
     try {
       const method = await copyTextWithMethod(text);
       if (!method) throw new Error('Clipboard copy failed');
-      setManualCopy(null); toast.showToast(t('Copied. Paste into your Agent.'), 'info');
+      setManualCopy(null);
+      if (surface === 'instruction' && latest.current[surface] === text) setCopiedHandoff(!hasDismissedLocalAgentHandoff());
+      toast.showToast(t('Copied. Paste into your Agent.'), 'info');
       tracking.reportSkillCopyResult(selected, surface, 'clipboard_written', attempt, brief, view, method);
     }
     catch {
       // A late failure for a brief that has since changed must not restore stale text.
       if (latest.current[surface] !== text) return;
       tracking.reportSkillCopyResult(selected, surface, 'manual_fallback_shown', attempt, brief, view);
+      setCopiedHandoff(false);
       setManualCopy({ text, surface }); toast.showToast(t(surface === 'command' ? 'Copy failed. Select and copy the command below.' : 'Copy failed. Select and copy the instruction below.'), 'error', 'feedback');
     }
   }
@@ -200,6 +225,8 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
           </div>
           <p>{t('Pick a skill, fill in the brief and copy the instruction. Your Agent builds an editable project in OpenMotion.')}</p>
         </section>}
+        {studio && chrome && !query.trim() && <StudioTemplateShelf key={studio.id + locale} studio={studio.id} root={main} active={previewsEnabled && !selected} />}
+        {studio && <header className="om-studio-skills-heading"><h2 className="om-title om-studio-techniques-title">{t(studio.id === '3d' ? '3D Creative Skills' : 'Creative Skills')}</h2>{comingSoon && <p className="om-muted">{t('While the Studio is coming soon, choose a Skill below and copy its brief to your Agent to start creating.')}</p>}</header>}
         <div className="om-gallery-sticky-header">
           <div className="om-gallery-toolbar om-skills-toolbar">
             {!studio && <CategoryStrip label="Skill category" selection={category} neutral>
@@ -209,8 +236,6 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
             {!chrome && <label className="om-field om-search-field"><MotionIcon name="search" size={18} /><input ref={search} type="search" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} placeholder={t('Search skills...')} aria-label={t('Search skills')} /></label>}
           </div>
         </div>
-        {studio && chrome && !query.trim() && <StudioTemplateShelf key={studio.id + locale} studio={studio.id} root={main} active={previewsEnabled && !selected} />}
-        {studio && <header className="om-studio-skills-heading"><h2 className="om-title om-studio-techniques-title">{t(studio.id === '3d' ? '3D Creative Skills' : 'Creative Skills')}</h2>{comingSoon && <p className="om-muted">{t('While the Studio is coming soon, choose a Skill below and copy its brief to your Agent to start creating.')}</p>}</header>}
         <div className="om-gallery-masonry om-skills-grid">
           {cards.map((skill, index) => <SkillCard key={skill.id} skill={skill} name={displayName(skill)} useWhen={t(skill.useWhen)} selected={skill.id === skillId} onSelect={() => open(skill, index + (featureInHero ? 2 : 1))} />)}
         </div>
@@ -253,6 +278,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         : selected.cover.source}</p>}
       </div>
       <footer className="om-skill-footer">
+        {copiedHandoff && <TemplateCopiedHandoffCard mode={cloudWeb ? 'cloud' : 'local'} kind="skill" onOpenConnections={chrome ? () => chrome.openConnections('home_composer') : undefined} onDismiss={() => setCopiedHandoff(false)} />}
         {studio && !comingSoon && onCreate && (recording
           ? <p className="om-muted">{t('Use the Agent brief to work with this recording. Clip generation accepts a still image as its first frame.')}</p>
           : <Button variant="ghost" className="om-button h-auto" data-primary onClick={startShot}><RemixIcon name="film-line" size={16} />{t('Create a shot from this brief')}</Button>)}
@@ -267,6 +293,10 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
             <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy('command')}><RemixIcon name="file-copy-line" size={16} />{t('Copy command')}</Button>
           </Popover>
         </div>
+        {(chrome || onCreate) && <TemplateAiMediaPrepStrip pageName="skills" skillId={selected.id} onGenerate={() => {
+          if (onCreate) { onCreate(mediaEditorDestination('text-to-image')); return; }
+          chrome?.openAssets();
+        }} />}
       </footer>
       </> : null}</RetainedDetailContent>
     </Collapsible.Panel>

@@ -5,11 +5,11 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { commitCleanup, finalizeMediaCleanup, prepareMediaCleanup, preparePullRequest, publishMedia, readGitTreePair, type GitTreeResponse, type TreeFile } from '../scripts/prepare-pr-media.ts';
+import { prepareMediaCleanup, publishMedia, type TreeFile } from '../scripts/repository-media-publication.ts';
+import { publishBeforeCleanup } from '../scripts/publish-repository-assets.ts';
 import { pullMedia } from '../scripts/repository-media.ts';
 import { downloadMedia, mediaDigest, mediaKey, mediaOrigin, validateMediaManifest, type MediaLock } from '../shared/repository-media.ts';
 import { refreshManifest } from '../scripts/template-library.ts';
-import { mergePreparedPullRequest, preparedMergeStatus } from '../scripts/merge-prepared-pr.ts';
 import { checkRepositoryStorage } from '../scripts/check-repository-storage.ts';
 
 const sourceSHA = 'a'.repeat(40), prefix = 'library/templates/catalog/motion-demo/';
@@ -29,7 +29,7 @@ function fixture(mediaBytes = 128) {
   contents.set(prefix + 'source/manifest.json', Buffer.from(JSON.stringify({ files: [...contents].filter(([name]) => name.startsWith(prefix + 'source/')).map(([name, bytes]) => ({ path: name.slice((prefix + 'source/').length), bytes: bytes.length, sha256: mediaDigest(bytes) })) })));
   const tree = (): TreeFile[] => [...contents].map(([name, bytes]) => ({ path: name, type: 'blob', mode: '100644', sha: createHash('sha1').update(bytes).digest('hex'), size: bytes.length }));
   const read = async (file: TreeFile) => contents.get(file.path)!;
-  const inputs = () => ({ head: tree(), base: [], sourceSHA, pullNumber: 42 });
+  const inputs = () => ({ head: tree(), base: [], sourceSHA });
   return { bytes, video, contents, tree, read, inputs };
 }
 
@@ -44,10 +44,10 @@ function git(directory: string, args: string[], input?: string): string {
   assert.equal(result.status, 0, result.stderr); return result.stdout.trim();
 }
 
-test('final preparation keeps the PR, original media identity and roles while replacing guide links', async () => {
+test('cleanup preserves original media identity and roles while replacing guide links', async () => {
   const f = fixture();
   const plan = await prepareMediaCleanup(f.inputs(), f.read);
-  assert.equal(plan.pullNumber, 42); assert.equal(plan.sourceSHA, sourceSHA); assert.equal(plan.media.length, 1);
+  assert.equal(plan.sourceSHA, sourceSHA); assert.equal(plan.media.length, 1);
   assert.equal(plan.changes.find(change => change.path === f.video)!.content, null);
   const value = (name: string) => Buffer.from(plan.changes.find(change => change.path === name)!.content!, 'base64').toString();
   const record = JSON.parse(value(prefix + 'template.json'));
@@ -88,8 +88,8 @@ test('prepares Skill preview animations and WebP posters for the hosted workflow
   }
   git(directory, ['add', '.']);
   const storageErrors = checkRepositoryStorage(directory).errors.join('\n');
-  assert.match(storageErrors, /animated-card\.gif: Skill previews are hosted/);
-  assert.match(storageErrors, /animated-card\.webp: Skill previews are hosted/);
+  assert.match(storageErrors, /animated-card\.gif: Skill previews must use Git LFS/);
+  assert.match(storageErrors, /animated-card\.webp: Skill previews must use Git LFS/);
   for (const change of plan.changes) {
     const file = path.join(directory, change.path);
     if (change.content === null) await rm(file);
@@ -138,15 +138,16 @@ test('invalid input and a failed transfer cannot publish cleanup or mutate the i
   assert(f.contents.has(f.video));
 });
 
-test('failed upload, changed PR head and rejected write never report a completed PR update', async () => {
+test('failed upload, changed main and rejected cleanup never report completion', async () => {
   const f = fixture(), plan = await prepareMediaCleanup(f.inputs(), f.read); let pushed = false;
   const push = async () => { pushed = true; };
-  await assert.rejects(finalizeMediaCleanup(plan, async () => { throw Error('Upload failed'); }, async () => sourceSHA, push), /Upload failed/);
+  const finalize = (upload: () => Promise<void>, currentHead: () => Promise<string>, cleanup = push) => publishBeforeCleanup({ upload, currentHead, cleanup, sourceSHA: plan.sourceSHA });
+  await assert.rejects(finalize(async () => { throw Error('Upload failed'); }, async () => sourceSHA), /Upload failed/);
   assert.equal(pushed, false);
-  await assert.rejects(finalizeMediaCleanup(plan, async () => {}, async () => 'b'.repeat(40), push), /PR changed/);
+  await assert.rejects(finalize(async () => {}, async () => 'b'.repeat(40)), /main advanced/);
   assert.equal(pushed, false);
-  await assert.rejects(finalizeMediaCleanup(plan, async () => {}, async () => sourceSHA, async () => { throw Error('Write access denied'); }), /Write access denied/);
-  await finalizeMediaCleanup(plan, async () => {}, async () => sourceSHA, push); assert.equal(pushed, true);
+  await assert.rejects(finalize(async () => {}, async () => sourceSHA, async () => { throw Error('Write access denied'); }), /Write access denied/);
+  await finalize(async () => {}, async () => sourceSHA); assert.equal(pushed, true);
 });
 
 test('public writes are conditional, confined to the media prefix and verified before success', async () => {
@@ -165,7 +166,8 @@ test('public writes are conditional, confined to the media prefix and verified b
   assert.deepEqual(await downloadMedia(inherited, options.fetcher), f.bytes);
   await assert.rejects(publishMedia(inherited, f.bytes, options), /OpenGame namespace/);
   assert.equal(puts, 1);
-  await assert.rejects(publishMedia(lock, Buffer.alloc(f.bytes.length), options), /Assertion/);
+  await assert.rejects(publishMedia(lock, Buffer.alloc(f.bytes.length), options),
+    (error: Error) => error.message.startsWith(`Media SHA-256 mismatch: ${lock.path}`));
   await assert.rejects(publishMedia(lock, f.bytes, { ...options, fetcher: (async () => new Response(new Uint8Array(Buffer.alloc(lock.bytes)), { status: 200 })) as typeof fetch }), /SHA-256 mismatch/);
 });
 
@@ -214,312 +216,4 @@ test('optional media pulls restore exact bytes, reuse valid files and reject cor
   await rm(path.join(directory, lock.path));
   await symlink(path.join(directory, 'repository-media.json'), path.join(directory, lock.path));
   await assert.rejects(pullMedia(directory, undefined, fetcher), /symlinks/);
-});
-
-for (const oversized of [false, true]) test(`a real cleanup commit passes policy and Squash excludes raw media (over-budget base: ${oversized})`, async t => {
-  const directory = await isolated(t), f = fixture(16 * 1024);
-  git(directory, ['-c', 'init.templateDir=', 'init', '-b', 'main']);
-  git(directory, ['config', 'user.name', 'Contributor']); git(directory, ['config', 'user.email', 'contributor@example.invalid']);
-  const write = async (name: string, bytes: Buffer) => { await mkdir(path.dirname(path.join(directory, name)), { recursive: true }); await writeFile(path.join(directory, name), bytes); };
-  // The base already has the template; the contributor adds its final media in the PR.
-  for (const [name, bytes] of f.contents) if (name !== f.video) await write(name, bytes);
-  git(directory, ['add', '.']);
-  if (oversized) {
-    await write('obsolete.txt', Buffer.alloc(16 * 1024, 43)); git(directory, ['add', 'obsolete.txt']);
-    await write('shared.bin', Buffer.alloc(1024 * 1024, 42)); git(directory, ['add', 'shared.bin']);
-    const oid = git(directory, ['rev-parse', ':shared.bin']);
-    for (let index = 0; index < 128; index++)
-      git(directory, ['update-index', '--add', '--cacheinfo', '100644', oid, `copy-${index}.bin`]);
-  }
-  git(directory, ['commit', '-qm', 'Template source']);
-  const base = git(directory, ['rev-parse', 'HEAD']);
-  git(directory, ['checkout', '-qb', 'contribution']);
-  if (oversized) git(directory, ['rm', 'obsolete.txt']);
-  await write(f.video, f.bytes); git(directory, ['add', f.video]); git(directory, ['commit', '-qm', 'Add reviewed reference']);
-  const original = git(directory, ['rev-parse', 'HEAD']), rawOID = git(directory, ['rev-parse', 'HEAD:' + f.video]);
-  const plan = await prepareMediaCleanup({ ...f.inputs(), sourceSHA: original }, f.read);
-  const commit = await commitCleanup(plan, async (args, input) => git(directory, args, input), directory, { login: 'Maintainer', id: 123 }, base);
-  const storage = checkRepositoryStorage(directory, base, { finalTreeOnly: true });
-  assert.deepEqual(storage.errors, []);
-  if (oversized) assert(storage.gitBytes > 128 * 1024 * 1024);
-  assert.equal(git(directory, ['rev-parse', commit + '^']), original);
-  git(directory, ['update-ref', 'refs/heads/contribution', commit]);
-  git(directory, ['reset', '--hard', commit]);
-  git(directory, ['checkout', 'main']); git(directory, ['merge', '--squash', 'contribution']); git(directory, ['commit', '-qm', 'Accept original contribution']);
-  assert.equal(git(directory, ['rev-parse', 'HEAD^']), base);
-  assert(!git(directory, ['rev-list', '--objects', 'main']).split('\n').some(line => line.startsWith(rawOID)), 'Raw PR media must not be reachable from main');
-  assert.equal(git(directory, ['show', original + ':library/templates/catalog/motion-demo/template.json']).includes('Demo'), true);
-});
-
-test('cleanup accepts a large final checkout with an advisory size warning', async t => {
-  const directory = await isolated(t), f = fixture(16 * 1024);
-  git(directory, ['-c', 'init.templateDir=', 'init', '-b', 'main']);
-  git(directory, ['config', 'user.name', 'Contributor']); git(directory, ['config', 'user.email', 'contributor@example.invalid']);
-  for (const [name, bytes] of f.contents) {
-    await mkdir(path.dirname(path.join(directory, name)), { recursive: true });
-    if (name !== f.video) await writeFile(path.join(directory, name), bytes);
-  }
-  git(directory, ['add', '.']); git(directory, ['commit', '-qm', 'Template source']);
-  const base = git(directory, ['rev-parse', 'HEAD']);
-  await writeFile(path.join(directory, f.video), f.bytes);
-  await writeFile(path.join(directory, 'shared.bin'), Buffer.alloc(1024 * 1024, 42));
-  git(directory, ['add', f.video, 'shared.bin']);
-  const oid = git(directory, ['rev-parse', ':shared.bin']);
-  for (let index = 0; index < 128; index++)
-    git(directory, ['update-index', '--add', '--cacheinfo', '100644', oid, `copy-${index}.bin`]);
-  git(directory, ['commit', '-qm', 'Add media and ordinary files']);
-  const original = git(directory, ['rev-parse', 'HEAD']);
-  const plan = await prepareMediaCleanup({ ...f.inputs(), sourceSHA: original }, f.read);
-  let created = false;
-  const commit = await commitCleanup(plan, async (args, input) => {
-    if (args.includes('commit-tree')) created = true;
-    return git(directory, args, input);
-  }, directory, { login: 'Maintainer', id: 123 }, base);
-  assert.equal(created, true);
-  assert.equal(git(directory, ['rev-parse', commit + '^']), original);
-  const storage = checkRepositoryStorage(directory, base, { finalTreeOnly: true });
-  assert.deepEqual(storage.errors, []);
-  assert.match(storage.warnings.join('\n'), /checkout exceeds 128 MiB/);
-});
-
-test('fork write access and workflow trust are checked before any media transfer', async t => {
-  const oldActions = process.env.GITHUB_ACTIONS;
-  process.env.GITHUB_ACTIONS = 'false';
-  t.after(() => { if (oldActions === undefined) delete process.env.GITHUB_ACTIONS; else process.env.GITHUB_ACTIONS = oldActions; });
-  const old = process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN;
-  process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN = 'test-token';
-  t.after(() => { if (old === undefined) delete process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN; else process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN = old; });
-  const f = fixture();
-  t.mock.method(globalThis, 'fetch', async input => {
-    const url = String(input);
-    if (url.endsWith('/pulls/42')) return Response.json({ state: 'open', draft: false, base: { ref: 'main', sha: 'b'.repeat(40) }, head: { sha: sourceSHA, repo: { full_name: 'contributor/fork' } }, maintainer_can_modify: false });
-    if (url === 'https://api.github.com/repos/nexu-io/opengame') return Response.json({ permissions: { push: true }, allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false });
-    if (url.includes('/git/trees/')) return Response.json({ tree: url.includes(sourceSHA) ? f.tree() : [] });
-    const file = f.tree().find(file => url.endsWith('/git/blobs/' + file.sha));
-    assert(file, 'No storage or other API call is allowed before fork authorization: ' + url);
-    return new Response(new Uint8Array(await f.read(file)));
-  });
-  await assert.rejects(preparePullRequest(42, true), /Allow edits by maintainers/);
-});
-
-test('the dry run checks Squash-only settings in the canonical repository before reading trees', async t => {
-  const token = process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN;
-  process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN = 'test-token';
-  t.after(() => { if (token === undefined) delete process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN; else process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN = token; });
-  const repo = 'https://api.github.com/repos/nexu-io/opengame';
-  t.mock.method(globalThis, 'fetch', async input => {
-    if (String(input) === `${repo}/pulls/42`) return Response.json({ state: 'open', base: { ref: 'main' }, head: { repo: { full_name: 'contributor/fork' } } });
-    assert.equal(String(input), repo);
-    return Response.json({ permissions: { push: true }, allow_squash_merge: true });
-  });
-  await assert.rejects(preparePullRequest(42, false), /Configure Squash merge only/);
-});
-
-test('ordinary fork PRs skip uploads and cleanup without requiring contributor edit permission', async t => {
-  const directory = await isolated(t), output = path.join(directory, 'output');
-  await writeFile(output, '');
-  const before = { actions: process.env.GITHUB_ACTIONS, token: process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN, output: process.env.GITHUB_OUTPUT };
-  process.env.GITHUB_ACTIONS = 'false';
-  process.env.OPENGAME_MEDIA_MAINTAINER_TOKEN = 'test-token';
-  process.env.GITHUB_OUTPUT = output;
-  t.after(() => {
-    for (const [key, value] of Object.entries({ GITHUB_ACTIONS: before.actions, OPENGAME_MEDIA_MAINTAINER_TOKEN: before.token, GITHUB_OUTPUT: before.output })) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
-  });
-  t.mock.method(globalThis, 'fetch', async input => {
-    const url = String(input);
-    if (url.endsWith('/pulls/42')) return Response.json({ state: 'open', draft: false, base: { ref: 'main', sha: 'b'.repeat(40) }, head: { sha: sourceSHA, repo: { full_name: 'contributor/fork' } }, maintainer_can_modify: false });
-    if (url === 'https://api.github.com/repos/nexu-io/opengame') return Response.json({ permissions: { push: true }, allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false });
-    assert(url.includes('/git/trees/'), 'No media download, upload or cleanup write is allowed: ' + url);
-    return Response.json({ tree: url.includes(sourceSHA) ? [{ path: 'server.ts', mode: '100644', sha: 'c'.repeat(40), size: 100, type: 'blob' }] : [] });
-  });
-  const plan = await preparePullRequest(42, true);
-  assert.equal(plan.media.length, 0);
-  assert.equal(plan.changes.length, 0);
-  assert.equal(await readFile(output, 'utf8'), `head_sha=${sourceSHA}\n`);
-});
-
-function mergeState() {
-  const page = (nodes: any[]) => ({ nodes, pageInfo: { hasNextPage: false } });
-  return { state: 'OPEN', isDraft: false, baseRefName: 'main', headRefOid: sourceSHA, mergeable: 'MERGEABLE', reviewDecision: 'APPROVED',
-    labels: page([]), latestReviews: page([{ state: 'APPROVED' }]), reviewThreads: page([]),
-    commits: { nodes: [{ commit: { oid: sourceSHA, statusCheckRollup: { contexts: page([
-      { name: 'standalone', status: 'COMPLETED', conclusion: 'SUCCESS' },
-      { name: 'controls', status: 'COMPLETED', conclusion: 'SKIPPED' },
-    ]) } } }] } };
-}
-
-test('the merge entry waits for new-head CI and then sends only a SHA-guarded Squash merge', async () => {
-  let polls = 0, merges = 0, waits = 0;
-  await mergePreparedPullRequest(42, sourceSHA, { token: 'test-token', wait: async () => { waits++; },
-    request: async (input, init) => {
-      const url = String(input);
-      if (url.endsWith('/graphql')) {
-        const { query, variables } = JSON.parse(String(init?.body));
-        assert.match(query, /repository\(owner:\$owner,name:\$name\)/);
-        assert.deepEqual(variables, { owner: 'nexu-io', name: 'opengame', number: 42 });
-        const pr = mergeState();
-        if (++polls === 1) {
-          const contexts = pr.commits.nodes[0].commit.statusCheckRollup.contexts;
-          contexts.nodes = contexts.nodes.filter(check => check.name !== 'standalone');
-        }
-        return Response.json({ data: { repository: { pullRequest: pr } } });
-      }
-      assert.equal(url, 'https://api.github.com/repos/nexu-io/opengame/pulls/42/merge');
-      assert.equal(init?.method, 'PUT');
-      assert.deepEqual(JSON.parse(String(init.body)), { merge_method: 'squash', sha: sourceSHA });
-      merges++;
-      return Response.json({ merged: true });
-    },
-  });
-  assert.equal(polls, 2); assert.equal(waits, 1); assert.equal(merges, 1);
-});
-
-test('a prepared PR can merge when the controls check is absent', () => {
-  const pr = mergeState();
-  const contexts = pr.commits.nodes[0].commit.statusCheckRollup.contexts;
-  contexts.nodes = contexts.nodes.filter(check => check.name !== 'controls');
-  assert.equal(preparedMergeStatus(pr, sourceSHA), 'ready');
-});
-
-test('merge guards stop changed PRs, failed checks, requested changes, conflicts and holds without any merge write', async () => {
-  const scenarios: [string, (pr: any) => void, RegExp][] = [
-    ['contributor push', pr => { pr.headRefOid = 'b'.repeat(40); }, /changed after preparation/],
-    ['wrong check SHA', pr => { pr.commits.nodes[0].commit.oid = 'b'.repeat(40); }, /prepared commit/],
-    ['CI failure', pr => { pr.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[0].conclusion = 'FAILURE'; }, /CI failed/],
-    ['change request', pr => { pr.latestReviews.nodes = [{ state: 'CHANGES_REQUESTED' }]; }, /requested changes/],
-    ['conflict', pr => { pr.mergeable = 'CONFLICTING'; }, /conflicts/],
-    ['hold', pr => { pr.labels.nodes = [{ name: 'do-not-merge' }]; }, /hold/],
-    ['closed', pr => { pr.state = 'CLOSED'; }, /no longer open/],
-  ];
-  for (const [name, change, expected] of scenarios) {
-    const pr = mergeState(); change(pr);
-    await assert.rejects(mergePreparedPullRequest(42, sourceSHA, { token: 'test-token', request: async input => {
-      assert(String(input).endsWith('/graphql'), name + ' must not write');
-      return Response.json({ data: { repository: { pullRequest: pr } } });
-    } }), expected, name);
-  }
-});
-
-test('unresolved threads and renewed review wait; timeout leaves the PR open', async () => {
-  const pr = mergeState();
-  pr.reviewThreads.nodes = [{ isResolved: false }];
-  assert.equal(preparedMergeStatus(pr, sourceSHA), 'waiting');
-  pr.reviewThreads.nodes = []; pr.reviewDecision = 'REVIEW_REQUIRED';
-  assert.equal(preparedMergeStatus(pr, sourceSHA), 'waiting');
-  let clock = 0;
-  await assert.rejects(mergePreparedPullRequest(42, sourceSHA, { token: 'test-token', timeout: 20, now: () => clock,
-    wait: async () => { clock += 25; }, request: async input => {
-      assert(String(input).endsWith('/graphql'), 'Unreviewed PR must not merge');
-      return Response.json({ data: { repository: { pullRequest: pr } } });
-    },
-  }), /Timed out/);
-});
-
-test('media preparation and merging are maintainer-dispatched and storage credentials never reach the merge job', async () => {
-  const workflow = await readFile(new URL('../.github/workflows/prepare-pr-media.yml', import.meta.url), 'utf8');
-  const triggers = workflow.split('\npermissions:')[0];
-  assert.match(triggers, /workflow_dispatch:/);
-  assert.doesNotMatch(triggers, /(?:^|\n)  (?:push|pull_request|pull_request_target|pull_request_review|merge_group):/);
-  const merge = workflow.split('\n  merge:\n')[1];
-  assert(merge.includes('needs: prepare') && merge.includes('needs.prepare.outputs.head_sha'));
-  assert(!merge.includes('CLOUDFLARE_R2') && !merge.includes('AWS_'));
-  for (const job of [workflow.split('\n  merge:\n')[0], merge]) {
-    assert.match(job, /^    if: github\.ref == 'refs\/heads\/main' && github\.repository == 'nexu-io\/opengame'$/m);
-  }
-  assert(workflow.includes('ref: ${{ github.sha }}'));
-  const result = spawnSync(process.execPath, ['scripts/merge-prepared-pr.ts', '42', sourceSHA], {
-    encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request' },
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /maintainer-started workflow/);
-});
-
-test('both media entry points reject dispatch from another repository or workflow ref before requesting credentials', () => {
-  const repository = 'nexu-io/opengame';
-  const workflow = '/.github/workflows/prepare-pr-media.yml@refs/heads/main';
-  const dispatch = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
-    GITHUB_REPOSITORY: repository, GITHUB_WORKFLOW_REF: repository + workflow };
-  for (const args of [['scripts/prepare-pr-media.ts', '42', '--apply'], ['scripts/merge-prepared-pr.ts', '42', sourceSHA]]) {
-    for (const overrides of [{ GITHUB_REPOSITORY: 'contributor/opengame' }, { GITHUB_WORKFLOW_REF: 'contributor/opengame' + workflow }]) {
-      const result = spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...dispatch, ...overrides } });
-      assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /contributor\/opengame/);
-    }
-    const result = spawnSync(process.execPath, args, { encoding: 'utf8', env: dispatch });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Configure OPENGAME_MEDIA_MAINTAINER_TOKEN|Missing maintainer token/);
-  }
-});
-
-test('readGitTreePair walks subtrees when GitHub recursive tree hits the 100k truncation limit', async () => {
-  const blob = (name: string, sha: string, size = 128): TreeFile => ({ path: name, mode: '100644', sha, size, type: 'blob' });
-  const dir = (name: string, sha: string): TreeFile => ({ path: name, mode: '040000', sha, size: 0, type: 'tree' });
-  const fetched: string[] = [];
-  const trees: Record<string, { shallow: TreeFile[]; recursive?: GitTreeResponse }> = {
-    'head-root': {
-      shallow: [blob('repository-media.json', 'm1'), dir('docs', 'docs-same'), dir('library', 'lib-head'), dir('templates', 'tpl-head')],
-      recursive: { truncated: true, tree: [] },
-    },
-    'base-root': {
-      shallow: [blob('repository-media.json', 'm1'), dir('docs', 'docs-same'), dir('library', 'lib-base'), dir('templates', 'tpl-base')],
-      recursive: { truncated: true, tree: [] },
-    },
-    'docs-same': {
-      shallow: [blob('guide.md', 'd1')],
-      recursive: { truncated: false, tree: [blob('guide.md', 'd1')] },
-    },
-    'lib-head': {
-      shallow: [dir('game-previews', 'gp-head')],
-      recursive: { truncated: false, tree: [blob('game-previews/demo.mp4', 'vid1', 2048)] },
-    },
-    'lib-base': {
-      shallow: [],
-      recursive: { truncated: false, tree: [] },
-    },
-    'tpl-head': {
-      shallow: [dir('games', 'games-head')],
-      recursive: { truncated: true, tree: [] },
-    },
-    'tpl-base': {
-      shallow: [dir('games', 'games-base')],
-      recursive: { truncated: true, tree: [] },
-    },
-    'games-head': {
-      shallow: [dir('unchanged-game', 'ug-same'), dir('edited-game', 'eg-head')],
-      recursive: { truncated: true, tree: [] },
-    },
-    'games-base': {
-      shallow: [dir('unchanged-game', 'ug-same'), dir('edited-game', 'eg-base')],
-      recursive: { truncated: true, tree: [] },
-    },
-    'eg-head': {
-      shallow: [blob('big.bin', 'b2', 2 * 1024 * 1024)],
-      recursive: { truncated: false, tree: [blob('big.bin', 'b2', 2 * 1024 * 1024)] },
-    },
-    'eg-base': {
-      shallow: [blob('big.bin', 'b1', 64)],
-      recursive: { truncated: false, tree: [blob('big.bin', 'b1', 64)] },
-    },
-  };
-  const fetcher = async (sha: string, recursive: boolean): Promise<GitTreeResponse> => {
-    fetched.push(`${sha}:${recursive ? 'rec' : 'flat'}`);
-    const entry = trees[sha];
-    assert(entry, 'Unexpected subtree fetch: ' + sha);
-    return recursive && entry.recursive ? entry.recursive : { truncated: false, tree: entry.shallow };
-  };
-  const { head, base } = await readGitTreePair('head-root', 'base-root', fetcher, fetcher);
-  assert(!fetched.some(call => call.startsWith('ug-same:')), 'Unchanged game subtrees should be skipped');
-  assert.deepEqual(head.map(f => f.path).sort(), [
-    'docs/guide.md',
-    'library/game-previews/demo.mp4',
-    'repository-media.json',
-    'templates/games/edited-game/big.bin',
-  ]);
-  assert.deepEqual(base.map(f => f.path).sort(), [
-    'docs/guide.md',
-    'repository-media.json',
-    'templates/games/edited-game/big.bin',
-  ]);
 });

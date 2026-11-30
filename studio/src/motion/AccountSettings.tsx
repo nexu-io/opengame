@@ -1,10 +1,15 @@
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { markAuthenticatedSession } from './authRecoveryStore';
+import { setPrivateSwrIdentity } from './swrCache';
+import { isBrowserTrackingSuppressed } from './tracking';
+import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import * as tracking from './pageTracking';
 import type { StudioDestination } from './creativeStudios';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { Tooltip } from "../components/ui/Tooltip";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -17,7 +22,7 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import { createOfferVisit, reportOfferClick, useOfferImpression, type OfferVisit } from './offerTracking';
 import { AccountOfferBadge } from './AccountOfferBadge';
 import { MultimodalUpgradeButton } from './MultimodalOfferCard';
-import { activeAccountOffer, MULTIMODAL_CAPABILITIES } from './accountOffer';
+import { activeAccountOffer, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES } from './accountOffer';
 import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitives';
 import offerStyles from './GenerationOffer.module.css';
 import { consumePendingAttribution, evaluateEntitlementRefresh, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
@@ -27,6 +32,192 @@ type GuideArea = 'account' | 'provider_detail' | StudioDestination;
 type ShowToast = ReturnType<typeof useToast>['showToast'];
 
 /** Free and Go accounts are guided to Plus; other plans, unknown billing and signed-out accounts are not. */
+export interface CloudWorkspaceSummary {
+  id: string;
+  slug: string;
+  name: string;
+  role: 'owner' | 'admin' | 'editor' | 'viewer';
+  externalWorkspaceId?: string | null;
+}
+
+export interface CloudAccountSummary extends AccountSummary {
+  userId?: string;
+  appUserId?: string | null;
+  authMode?: 'oidc' | 'dev';
+  authMethod?: 'session_cookie' | 'pat' | 'oauth_bearer' | 'oidc_jwt' | 'dev_bypass';
+  upgradeHandoffEnabled?: boolean;
+  activeWorkspace?: CloudWorkspaceSummary | null;
+  workspaces?: CloudWorkspaceSummary[];
+  mediaEntitlement?: 'included' | 'not-included' | 'unknown';
+  modelGateway?: {
+    provider: string;
+    mode: 'opendesign' | 'mock';
+    availableModelCount?: number;
+  };
+}
+
+interface CloudSummaryApiResponse {
+  authenticated?: boolean;
+  authMode?: 'oidc' | 'dev';
+  authMethod?: CloudAccountSummary['authMethod'];
+  upgradeHandoffEnabled?: boolean;
+  consoleUrl?: string;
+  user?: {
+    id?: string;
+    appUserId?: string | null;
+    email?: string | null;
+    displayName?: string | null;
+    name?: string | null;
+    avatarUrl?: string | null;
+    planTier?: string | null;
+  } | null;
+  activeWorkspace?: CloudWorkspaceSummary | null;
+  workspaces?: CloudWorkspaceSummary[];
+  billing?: {
+    plan?: string;
+    mediaEntitlement?: 'included' | 'not-included' | 'unknown';
+    hasBalance?: boolean;
+    balanceUsd?: number | null;
+    unavailable?: boolean;
+  };
+  modelGateway?: {
+    provider: string;
+    mode: 'opendesign' | 'mock';
+    availableModelCount?: number;
+  };
+  // Legacy AccountSummary fields (accepted for mocked unit tests)
+  state?: AccountSummary['state'];
+  plan?: string;
+  balance?: string | number | null;
+  billingUnavailable?: boolean;
+  billingError?: { status: number; code?: string };
+  error?: string;
+  errorCode?: AccountSummary['errorCode'];
+}
+
+function normalizeBalance(value: string | number | null | undefined): string | null | undefined {
+  if (value === undefined || value === null) return value;
+  return typeof value === 'number' ? String(value) : value;
+}
+
+function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSummary {
+  const consoleUrl = raw.consoleUrl || DEFAULT_CONSOLE_URL;
+  if (raw.state) {
+    return {
+      state: raw.state,
+      userId: raw.user?.id,
+      appUserId: raw.user?.appUserId ?? null,
+      consoleUrl,
+      user: raw.user ? { name: raw.user.name ?? raw.user.displayName ?? undefined, email: raw.user.email ?? undefined } : undefined,
+      plan: raw.plan,
+      balance: normalizeBalance(raw.balance),
+      billingUnavailable: raw.billingUnavailable,
+      billingError: raw.billingError,
+      error: raw.error,
+      errorCode: raw.errorCode,
+      authMode: raw.authMode,
+      authMethod: raw.authMethod,
+      upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
+      activeWorkspace: raw.activeWorkspace,
+      workspaces: raw.workspaces,
+      modelGateway: raw.modelGateway,
+    };
+  }
+  const authenticated = Boolean(raw.authenticated && raw.user);
+  const plan = raw.billing?.plan ?? raw.user?.planTier ?? undefined;
+  return {
+    state: authenticated ? 'signed-in' : 'signed-out',
+    userId: raw.user?.id,
+    appUserId: raw.user?.appUserId ?? null,
+    consoleUrl,
+    user: raw.user
+      ? {
+          name: raw.user.displayName ?? raw.user.name ?? undefined,
+          email: raw.user.email ?? undefined,
+        }
+      : undefined,
+    plan,
+    balance: normalizeBalance(raw.billing?.balanceUsd),
+    billingUnavailable: raw.billing?.unavailable,
+    billingError: raw.billingError,
+    authMode: raw.authMode ?? 'oidc',
+    authMethod: raw.authMethod,
+    upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
+    activeWorkspace: raw.activeWorkspace ?? null,
+    workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
+    mediaEntitlement: raw.billing?.mediaEntitlement,
+    modelGateway: raw.modelGateway,
+  };
+}
+
+export function buildLoginUrl(returnTo?: string, attribution?: { hookId?: string; entryId?: string; deviceId?: string }): string {
+  const target = returnTo ?? (typeof window !== 'undefined'
+    ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+    : '/');
+  const params = new URLSearchParams({ returnTo: target || '/' });
+  if (attribution?.hookId) params.set('hook_id', attribution.hookId);
+  if (attribution?.entryId) params.set('entry_id', attribution.entryId);
+  const deviceId = attribution?.deviceId
+    ?? (typeof window !== 'undefined' && !isBrowserTrackingSuppressed() ? getBrowserTrackingDeviceId() : undefined);
+  if (deviceId) params.set('device_id', deviceId);
+  return `/auth/login?${params.toString()}`;
+}
+
+export type ResolutionTier = '1K' | '2K' | '4K';
+
+const RESOLUTION_RANK: Record<ResolutionTier, number> = { '1K': 1, '2K': 2, '4K': 4 };
+
+export function parseResolutionScore(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().toUpperCase();
+  const kMatch = /^(\d+(?:\.\d+)?)K$/.exec(trimmed);
+  if (kMatch) {
+    const score = Number.parseFloat(kMatch[1]!);
+    return Number.isFinite(score) && score > 0 ? score : undefined;
+  }
+  const dimMatch = /^(\d{3,5})\s*[X×]\s*(\d{3,5})$/.exec(trimmed);
+  if (dimMatch) {
+    const longest = Math.max(Number.parseInt(dimMatch[1]!, 10), Number.parseInt(dimMatch[2]!, 10));
+    if (Number.isFinite(longest) && longest > 0) return longest / 1024;
+  }
+  return undefined;
+}
+
+export function parseResolutionTier(value: unknown): ResolutionTier | undefined {
+  if (typeof value !== 'string') return undefined;
+  const upper = value.trim().toUpperCase();
+  if (upper === '1K' || upper === '2K' || upper === '4K') return upper;
+  return undefined;
+}
+
+export function imageResolutionCap(account: CloudAccountSummary | null | undefined, modelId?: string): ResolutionTier | undefined {
+  if (account?.state !== 'signed-in' || account.billingUnavailable) return undefined;
+  const plan = account.plan?.trim().toLowerCase();
+  if (!plan) return undefined;
+  if (plan === 'plus' || plan === 'go plus' || plan === 'go_plus') {
+    return modelId && /gpt[-_\s]?image[-_\s]?2\.0|gpt[-_\s]?2\.0/i.test(modelId) ? '2K' : '1K';
+  }
+  if (plan === 'pro' || plan === 'go pro' || plan === 'go_pro') return '2K';
+  if (plan === 'max' || plan === 'go max' || plan === 'go_max') return '4K';
+  return undefined;
+}
+
+export function exceedsResolutionCap(selectedResolution: unknown, cap: ResolutionTier | undefined): boolean {
+  if (!cap) return false;
+  const score = parseResolutionScore(selectedResolution);
+  return Boolean(score !== undefined && score > RESOLUTION_RANK[cap]);
+}
+
+export function isInsufficientBalanceError(error: string | null | undefined): boolean {
+  if (!error) return false;
+  // Never show top-up CTA for rate limits, concurrency limits, timeouts, or 503/5xx outages.
+  if (/\b(429|503|502|504)\b|rate[\s_-]?limit|too many requests|concurrent|service unavailable|timed?\s?out/i.test(error)) {
+    return false;
+  }
+  return /\b402\b|insufficient[\s_-]?(balance|credit|credits|funds|quota)|balance is too low|low[\s_-]?balance|out of credits|not enough credits|余额不足|额度不足/i.test(error);
+}
+
+
 export function upgradePlan(account: AccountSummary | null | undefined): 'free' | 'go' | undefined {
   const plan = account?.state === 'signed-in' && !account.billingUnavailable ? account.plan?.trim().toLowerCase() : undefined;
   return plan === 'free' || plan === 'go' ? plan : undefined;
@@ -111,21 +302,56 @@ export function UpgradeGuide({ plan, subscription }: UpgradeGuideProps) {
   </section>;
 }
 
+let hostedAccountSummary: CloudAccountSummary | null = null;
+const hostedAccountListeners = new Set<() => void>();
+function publishHostedAccount(value: CloudAccountSummary | null) {
+  hostedAccountSummary = value;
+  for (const listener of hostedAccountListeners) listener();
+}
+function subscribeHostedAccount(listener: () => void) {
+  hostedAccountListeners.add(listener);
+  return () => { hostedAccountListeners.delete(listener); };
+}
+export function resetAccountSummaryCacheForTest() { publishHostedAccount(null); }
+
 export function useAccountSummary(options?: { eager?: boolean }) {
+  const cloud = useCloudDisklessMode();
   const eager = options?.eager ?? true;
-  const [account, updateAccount] = useState<AccountSummary | null>(null), [error, setError] = useState(false);
+  const [localAccount, setLocalAccount] = useState<CloudAccountSummary | null>(null), [error, setError] = useState(false);
+  const hostedAccount = useSyncExternalStore(subscribeHostedAccount, () => hostedAccountSummary, () => null);
+  const account = cloud ? hostedAccount : localAccount;
+  const updateAccount = cloud ? publishHostedAccount : setLocalAccount;
   const request = useRef(0);
-  const setAccount = useCallback((value: AccountSummary) => { request.current++; setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, []);
+  const setAccount = useCallback((value: AccountSummary) => { request.current++; setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
   const refresh = useCallback(async (billing = false) => {
     const current = ++request.current;
     try {
-      const value = await gatewayRequest<AccountSummary>('settings/account' + (billing ? '?refresh=true' : ''));
+      const query = billing ? '?refresh=true' : '';
+      const value = cloud
+        ? normalizeAccountSummary(await gatewayRequest<CloudSummaryApiResponse>('account/summary' + query))
+        : await gatewayRequest<CloudAccountSummary>('settings/account' + query);
       if (current !== request.current) return;
       setMotionSignedIn(value.state === 'signed-in');
+      if (cloud) {
+        if (value.state === 'signed-in') markAuthenticatedSession(true);
+        const changed = setPrivateSwrIdentity(value.state === 'signed-in' ? {
+          userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
+        } : null);
+        if (changed) window.dispatchEvent(new Event('motion:account-changed'));
+      }
       updateAccount(value); setError(false);
       return value;
-    } catch { if (current === request.current) setError(true); }
-  }, []);
+    } catch (error) {
+      if (current !== request.current) return;
+      if (cloud && error instanceof Error && 'status' in error && error.status === 401) {
+        setPrivateSwrIdentity(null);
+        const guest: CloudAccountSummary = { state: 'signed-out', consoleUrl: DEFAULT_CONSOLE_URL, authMode: 'oidc' };
+        setAccount(guest);
+        return guest;
+      }
+      setError(true);
+    }
+  }, [cloud, setAccount, updateAccount]);
   useEffect(() => { if (eager) void refresh(); const update = () => void refresh(); window.addEventListener('motion:account-changed', update); return () => { request.current++; window.removeEventListener('motion:account-changed', update); }; }, [eager, refresh]);
   useEffect(() => {
     if (account?.state !== 'authorizing') return;

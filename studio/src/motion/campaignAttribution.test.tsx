@@ -1,3 +1,5 @@
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { consumeExternalCheckoutPending } from './entitlementModalBus';
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -15,6 +17,13 @@ import { loadReportingTransport } from './reporting';
 import { trackMotion } from './tracking';
 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+const accountSummaryHook = vi.hoisted(() => ({
+  account: null as Record<string, unknown> | null,
+  error: false,
+}));
+vi.mock('./AccountSettings', () => ({
+  useAccountSummary: () => ({ account: accountSummaryHook.account, error: accountSummaryHook.error }),
+}));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const tracked = () => vi.mocked(trackMotion).mock.calls.map(([event, properties]) => ({ event, properties: properties as Record<string, unknown> }));
@@ -22,17 +31,20 @@ let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
   // Inside the campaign window unless a test moves the clock.
+  accountSummaryHook.account = null;
+  accountSummaryHook.error = false;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   // Keep account status reads local to the test; individual cases override this response as needed.
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
   resetBlackFridayImpression();
+  consumeExternalCheckoutPending();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear(); resetBannerDismissal(); });
+afterEach(() => { act(() => root.unmount()); setCachedCloudDisklessMode(null); container.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear(); resetBannerDismissal(); });
 
 const render = (node: React.ReactNode) => act(() => root.render(<I18nProvider initialLocale="zh-CN">{node}</I18nProvider>));
 const params = (href: string) => new URL(href).searchParams;
@@ -69,6 +81,8 @@ it('reports one banner impression per page load and joins each claim click to it
 
   const cta = container.querySelector<HTMLAnchorElement>('a[href*="pricing"]')!;
   cta.addEventListener('click', event => event.preventDefault());
+  expect(cta.getAttribute('target')).toBeNull();
+  expect(cta.getAttribute('rel')).toBeNull();
   const firstEntry = params(cta.href).get('od_entry_id');
   expect(firstEntry).toMatch(entryIdPattern());
   expect(params(cta.href).get('od_origin')).toBe(currentProductId());
@@ -90,6 +104,7 @@ it('reports the header Pricing click with the entry id on its link', async () =>
   render(<PricingEntry trackingPage="studio" />);
   const link = container.querySelector<HTMLAnchorElement>('a')!;
   link.addEventListener('click', event => event.preventDefault());
+  expect(link.getAttribute('target')).toBeNull();
   const entry = params(link.href).get('od_entry_id');
   expect(entry).toMatch(entryIdPattern());
   expect(params(link.href).get('od_origin')).toBe(currentProductId());
@@ -98,6 +113,60 @@ it('reports the header Pricing click with the entry id on its link', async () =>
   expect(params(link.href).has('utm_source')).toBe(false);
   await act(async () => { link.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(tracked()).toEqual([{ event: 'ui_click', properties: expect.objectContaining({ page_name: 'studio', area: 'header', element: 'open_pricing', campaign_id: 'black_friday_2026', entry_id: stripProductPrefix(entry!) }) }]);
+});
+
+it('always routes browser cloud OIDC Pricing clicks through /auth/upgrade-handoff (even when cached probe was signed-out) and keeps direct Pricing only in dev/desktop mode', async () => {
+  setCachedCloudDisklessMode(true);
+  // 1. Account probe still in-flight (account === null) -> MUST route through same-origin /auth/upgrade-handoff
+  accountSummaryHook.account = null;
+  accountSummaryHook.error = false;
+  render(<PricingEntry trackingPage="studio" />);
+  let url = new URL(container.querySelector<HTMLAnchorElement>('a')!.href);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('targetPath')).toBe('/zh/pricing');
+
+  // 2. Account probe failed (error === true) -> MUST NOT bypass upgrade handoff
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'oidc', consoleUrl: 'https://open-design.ai/cloud' };
+  accountSummaryHook.error = true;
+  render(<PricingEntry trackingPage="studio" />);
+  url = new URL(container.querySelector<HTMLAnchorElement>('a')!.href);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('targetPath')).toBe('/zh/pricing');
+
+  // 3. Cached signed-out state in browser OIDC mode -> STILL routes through /auth/upgrade-handoff
+  // so a stale guest tab cannot bypass billing handoff after another tab signed in.
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'oidc', consoleUrl: 'https://open-design.ai/cloud' };
+  accountSummaryHook.error = false;
+  render(<PricingEntry trackingPage="studio" />);
+  url = new URL(container.querySelector<HTMLAnchorElement>('a')!.href);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('targetPath')).toBe('/zh/pricing');
+
+  // 3b. Local dev auth mode keeps direct public Pricing URL
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'dev', consoleUrl: 'https://open-design.ai/cloud' };
+  accountSummaryHook.error = false;
+  render(<PricingEntry trackingPage="studio" />);
+  url = new URL(container.querySelector<HTMLAnchorElement>('a')!.href);
+  expect(url.origin + url.pathname).toBe('https://open-design.ai/zh/pricing/');
+
+  // 4. Signed-in OIDC user -> /auth/upgrade-handoff with aligned /zh/pricing targetPath
+  accountSummaryHook.account = {
+    state: 'signed-in',
+    authMode: 'oidc',
+    userId: 'u-b',
+    appUserId: 'usr_app_b',
+    consoleUrl: 'https://open-design.ai/cloud',
+  };
+  accountSummaryHook.error = false;
+  render(<PricingEntry trackingPage="studio" />);
+  const link = container.querySelector<HTMLAnchorElement>('a')!;
+  url = new URL(link.href);
+  expect(url.pathname).toBe('/auth/upgrade-handoff');
+  expect(url.searchParams.get('targetPath')).toBe('/zh/pricing');
+  expect(url.searchParams.get('requireAuth')).toBe('1');
+  expect(url.searchParams.get('expectedAppUserId')).toBe('usr_app_b');
+  expect(url.searchParams.get('od_entry_source')).toBe('header_pricing');
+  expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
 });
 
 it('registers every reported campaign event in the closed schema', () => {
@@ -309,6 +378,7 @@ it('reports checkout-return plan upgrades and billing failures for PricingEntry 
 
 it('reads Upgrade once the visitor is signed in, on any plan', async () => {
   for (const plan of ['free', 'plus']) {
+    accountSummaryHook.account = { state: 'signed-in', plan, consoleUrl: 'https://open-design.ai' };
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan, user: { email: 'ada@example.com' } })));
     await act(async () => { root.render(<I18nProvider key={plan} initialLocale="zh-CN"><PricingEntry trackingPage="explore" /></I18nProvider>); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesignComment, DesignEditorApp, DesignProjectDetail, DesignVersion } from '../../../shared/design-project';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
+import { isDeferredP2Error } from '../motion/p2Deferred';
 import { designClient } from './designClient';
 
 export type DesignProjectState = {
@@ -11,6 +12,7 @@ export type DesignProjectState = {
   editors: DesignEditorApp[];
   loading: boolean;
   error: string | null;
+  deferred: boolean;
   refresh: () => Promise<void>;
   setProject: (next: DesignProjectDetail) => void;
   setComments: (next: DesignComment[]) => void;
@@ -27,6 +29,7 @@ export function useDesignProject(projectId: string): DesignProjectState {
   const [editors, setEditors] = useState<DesignEditorApp[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [deferred, setDeferred] = useState(false);
   const revRef = useRef<string | null>(null);
   const versionRef = useRef<string | null>(null);
   const commentsCountRef = useRef<number | null>(null);
@@ -46,12 +49,15 @@ export function useDesignProject(projectId: string): DesignProjectState {
         designClient.listVersions(projectId).catch(() => ({ versions: [] as DesignVersion[], currentVersionId: null })),
         designClient.listComments(projectId).catch(() => ({ comments: [] as DesignComment[] })),
       ]);
+      setDeferred(false);
       applyProject(detail);
       setVersions(Array.isArray(verRes?.versions) ? verRes.versions : []);
       setComments(Array.isArray(comRes?.comments) ? comRes.comments : []);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load design project');
+      const unavailable = isDeferredP2Error(err);
+      setDeferred(unavailable);
+      setError(unavailable ? null : err instanceof Error ? err.message : 'Failed to load design project');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -70,11 +76,11 @@ export function useDesignProject(projectId: string): DesignProjectState {
         await loadAll(true);
       }
     },
-    { enabled: Boolean(projectId), intervalMs: 2500, immediate: false, resetKey: projectId },
+    { enabled: Boolean(projectId) && !deferred, intervalMs: 2500, immediate: false, resetKey: projectId },
   );
 
   return {
-    project, versions, currentVersionId: project?.versionId ?? null, comments, editors, loading, error,
+    project, versions, currentVersionId: project?.versionId ?? null, comments, editors, loading, error, deferred,
     refresh: () => loadAll(true),
     setProject: applyProject,
     setComments,

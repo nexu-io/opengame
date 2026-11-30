@@ -104,6 +104,46 @@ describe("toggleTimelineTrackHidden", () => {
     ]);
   });
 
+  it("refreshes an isolated preview once after commit and preserves it on write conflict", async () => {
+    const iframe = document.createElement("iframe");
+    const files = new Map([["index.html", '<div id="hero" data-duration="2"></div>']]);
+    stubProjectFiles(files);
+    const hero = element({ id: "hero", domId: "hero" });
+    usePlayerStore.getState().setElements([hero]);
+    const reloadPreview = vi.fn();
+    const recordEdit = vi.fn();
+    const input = {
+      projectId: "project-1",
+      activeCompPath: "index.html",
+      timelineElements: [hero],
+      track: 0,
+      previewIframe: iframe, // no accessible document
+      reloadPreview,
+      recordEdit,
+      pendingTimelineEditPathRef: { current: new Set<string>() },
+    };
+
+    await toggleTimelineTrackHidden({
+      ...input,
+      hidden: true,
+      writeProjectFile: async (path, content) => {
+        expect(reloadPreview).not.toHaveBeenCalled();
+        files.set(path, content);
+      },
+    });
+    expect(files.get("index.html")).toContain('data-hidden=""');
+    expect(usePlayerStore.getState().elements[0].hidden).toBe(true);
+    expect(reloadPreview).toHaveBeenCalledTimes(1);
+    await expect(toggleTimelineTrackHidden({
+      ...input,
+      hidden: false,
+      writeProjectFile: async () => { throw new Error("Conflict"); },
+    })).rejects.toThrow("Conflict");
+    expect(usePlayerStore.getState().elements[0].hidden).toBe(true);
+    expect(reloadPreview).toHaveBeenCalledTimes(1);
+    expect(recordEdit).toHaveBeenCalledTimes(1);
+  });
+
   it("removes data-hidden from every element on the track", async () => {
     const files = new Map([
       [
@@ -636,4 +676,22 @@ describe("createAudioGroupAndAssignMembers", () => {
       iframe.contentDocument?.getElementById("interview-guest")?.hasAttribute("data-audio-group"),
     ).toBe(false);
   });
+});
+
+it("keeps the last click visible across earlier receipts and restores the last saved value on failure", async () => {
+  const { projectTimelineControl } = await import("./timelineControlPreview");
+  const hero = element({ id: "hero", domId: "hero", hidden: false });
+  usePlayerStore.getState().setElements([hero]);
+  const apply = (enabled: boolean) => projectTimelineControl("p", "index.html", null, "data-hidden", [{ element: hero, value: enabled ? "" : null }]);
+  const hidden = () => usePlayerStore.getState().elements[0]?.hidden;
+  const hide = apply(true), show = apply(false);
+  expect(hidden()).toBe(false);
+  hide(true);
+  expect(hidden()).toBe(false);
+  show(false);
+  expect(hidden()).toBe(true);
+  const first = apply(false), second = apply(true);
+  first(false);
+  second(false);
+  expect(hidden()).toBe(true);
 });

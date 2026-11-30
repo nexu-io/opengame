@@ -1,45 +1,113 @@
 import { useEffect, useRef, useState } from 'react';
-import { canvasPresets, canvasRatio, type CanvasRatio, type CanvasFit } from '../../../shared/composition-canvas';
+import { canvasPresets, canvasRatio, canvasFrameTransform, type CanvasRatio, type CanvasFit } from '../../../shared/composition-canvas';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { useLivePreviewIframe } from '../player/store/previewIframeStore';
 import { useI18n } from '../i18n/I18n';
 import { Button } from 'open-design-ui/button';
 import { Menu, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
 import { CaretDown } from '../icons/RemixIcons';
-import { gatewayRequest } from './gatewayClient';
+import { projectPreviewAdapter } from '../player/lib/projectPreviewAdapter';
+import { onPreviewContentReplaced } from '../player/sceneSwap';
+import { compositionPathOfPreviewUrl } from '../utils/projectCompositionPath';
+import { paintCanvasFraming, type CanvasFramingDraft } from '../../../shared/preview-canvas-framing';
+import { editPanelComposition } from './compositionPanelEdits';
 
+type Framing = { ratio: CanvasRatio; fit: CanvasFit };
+type FrameRequest = Framing & { id: string; project: string; path: string; saved: boolean };
+
+function present(frame: HTMLIFrameElement | null, project: string, path: string, draft: CanvasFramingDraft) {
+  if (!frame) return;
+  const adapter = projectPreviewAdapter(frame, project);
+  if (adapter) { adapter.send('canvas-framing', { path, draft }); return; }
+  const doc = frame.contentDocument;
+  if (doc?.URL.includes('/preview') && compositionPathOfPreviewUrl(doc.URL) !== path) return;
+  const size = doc && paintCanvasFraming(doc, draft, canvasFrameTransform);
+  const host = (frame.getRootNode() as ShadowRoot).host;
+  if (size && host?.localName === 'hyperframes-player') {
+    host.setAttribute('width', String(size.width));
+    host.setAttribute('height', String(size.height));
+  }
+}
+
+function presentRequest(frame: HTMLIFrameElement | null, request: FrameRequest) {
+  const preset = canvasPresets.find(value => value.ratio === request.ratio)!;
+  present(frame, request.project, request.path, { ...preset, fit: request.fit, id: request.id });
+}
 export function PreviewCanvasMenu() {
   const shell = useStudioShellContext(), { t } = useI18n(), iframe = useLivePreviewIframe();
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
-  const running = useRef(false), alive = useRef(true), latest = useRef(shell); latest.current = shell;
-  const pending = useRef<{ signature: string; payload: Record<string, unknown> } | null>(null);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  let root: Element | null = null;
-  try { root = iframe?.contentDocument?.querySelector('[data-composition-id]') ?? null; } catch { /* A new preview is still loading. */ }
+  const { projectId } = shell, path = shell.activeCompPath || 'index.html';
   const dimensions = shell.compositionDimensions;
-  const ratio = dimensions ? canvasRatio(dimensions.width, dimensions.height) : '';
-  const fit: CanvasFit = root?.getAttribute('data-canvas-fit') === 'cover' ? 'cover' : 'contain';
-  const disabled = busy || !root || !dimensions || Boolean(shell.writeBlockedReason) || shell.renderQueue.isRendering;
+  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState<{ frame: WeakRef<HTMLIFrameElement>; path: string; fit: CanvasFit; ratio: string } | null>(null);
+  const [requested, setRequested] = useState<FrameRequest | null>(null);
+  const latest = useRef<FrameRequest | null>(null);
+  const current = useRef({ projectId, path, iframe }); current.current = { projectId, path, iframe };
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  useEffect(() => {
+    if (!iframe) return;
+    const frameRef = new WeakRef(iframe);
+    let sequence = 0;
+    async function read(replaced: boolean) {
+      const id = ++sequence, request = latest.current;
+      const adapter = projectPreviewAdapter(iframe, projectId);
+      let root: Element | null = null;
+      try { root = iframe!.contentDocument?.querySelector('[data-composition-id]') ?? null; } catch { /* Isolated preview. */ }
+      const data = root ? {
+        sourceFile: root.ownerDocument.URL.includes('/preview') ? compositionPathOfPreviewUrl(root.ownerDocument.URL) : path,
+        fit: root.getAttribute('data-canvas-fit') === 'cover' ? 'cover' as const : 'contain' as const,
+        width: Number(root.getAttribute('data-width')), height: Number(root.getAttribute('data-height')),
+      } : await adapter?.request<{sourceFile: string; fit: CanvasFit; width?: number; height?: number} | null>('canvas-framing').catch(() => null);
+      if (id !== sequence) return;
+      if (data?.sourceFile !== path || !['contain', 'cover'].includes(data.fit)) { setMounted(null); return; }
+      const width = data.width || dimensions?.width, height = data.height || dimensions?.height;
+      if (!width || !height) return;
+      const ratio = canvasRatio(width, height);
+      setMounted({ frame: frameRef, path, fit: data.fit, ratio });
+      if (!request || request !== latest.current || request.project !== projectId || request.path !== path) return;
+      if ((ratio === request.ratio && data.fit === request.fit) || (replaced && request.saved)) {
+        present(iframe, projectId, path, { id: request.id, clear: true });
+        latest.current = null;
+        setRequested(null);
+      } else if (replaced) presentRequest(iframe, request);
+    }
+    void read(false);
+    const unsubscribe = onPreviewContentReplaced(iframe, () => void read(true));
+    return () => { ++sequence; unsubscribe(); };
+  }, [iframe, path, projectId, dimensions?.width, dimensions?.height]);
+  const shown = mounted?.frame.deref() === iframe && mounted?.path === path ? mounted : null;
+  const local = requested?.project === projectId && requested.path === path ? requested : null;
+  const ratio = local?.ratio ?? shown?.ratio ?? (dimensions ? canvasRatio(dimensions.width, dimensions.height) : '');
+  const fit = local?.fit ?? shown?.fit ?? 'contain';
+  const disabled = !shown || Boolean(shell.writeBlockedReason) || shell.renderQueue.isRendering;
+
   async function change(nextRatio: CanvasRatio, nextFit: CanvasFit) {
-    if (running.current || disabled) return;
-    running.current = true; setBusy(true);
-    const projectId = shell.projectId, compositionPath = shell.activeCompPath || 'index.html';
-    const valid = () => alive.current && latest.current.projectId === projectId && (latest.current.activeCompPath || 'index.html') === compositionPath && !latest.current.writeBlockedReason && !latest.current.renderQueue.isRendering;
+    if (disabled) return;
+    const request = { id: crypto.randomUUID(), project: projectId, path, ratio: nextRatio, fit: nextFit, saved: false };
+    latest.current = request;
+    setRequested(request);
+    setOpen(false);
+    presentRequest(iframe, request);
     try {
-      await shell.waitForPendingDomEditSaves(); if (!valid()) return;
-      const canvas = { compositionPath, ratio: nextRatio, fit: nextFit }, signature = JSON.stringify({ projectId, canvas });
-      if (pending.current?.signature !== signature) {
-        const detail = await gatewayRequest<{ revision: string; currentVersionId: string }>('phase1/call', 'POST', { name: 'openmotion_get_project', arguments: { projectId } });
-        pending.current = { signature, payload: { projectId, canvas, expectedRevision: detail.revision, expectedVersionId: detail.currentVersionId, requestId: crypto.randomUUID(), summary: 'Change canvas framing' } };
+      await editPanelComposition(shell, 'Change canvas framing', async html => {
+        const { reframeCanvas } = await import('../../../packages/edit-core/reframe-canvas.js');
+        return reframeCanvas(html, request).content;
+      });
+      request.saved = true;
+      if (alive.current && latest.current === request && current.current.projectId === projectId && current.current.path === path) {
+        shell.showToast(t('Canvas updated'), 'info');
       }
-      if (!valid()) return;
-      await gatewayRequest('phase1/call', 'POST', { name: 'openmotion_edit_project', arguments: pending.current.payload });
-      pending.current = null;
-      if (valid()) { setOpen(false); shell.showToast(t('Canvas updated'), 'info'); }
     } catch (error) {
-      if (error instanceof Error && /CONFLICT/.test(error.message)) pending.current = null;
-      if (valid()) shell.showToast(t(error instanceof Error ? error.message : 'Canvas update failed'), 'error');
-    } finally { running.current = false; if (alive.current) setBusy(false); }
+      if (!alive.current) return;
+      const sameComposition = current.current.projectId === projectId && current.current.path === path;
+      if (latest.current === request) {
+        latest.current = null;
+        setRequested(null);
+        if (sameComposition) present(current.current.iframe, projectId, path, { id: request.id, clear: true });
+      }
+      if (sameComposition) shell.showToast(t(error instanceof Error ? error.message : 'Canvas update failed'), 'error');
+    }
   }
   return <Menu open={open} onOpenChange={setOpen} modal={false} side="bottom" align="end" className="w-28 min-w-0" tooltip={t('Aspect ratio')} aria-label={t('Aspect ratio')} trigger={<Button size="sm" variant="ghost" className="shrink-0 font-normal tabular-nums text-text-0" aria-label={t('Aspect ratio')} disabled={disabled} onPointerDown={event => event.stopPropagation()}>{ratio || '—'}<CaretDown size={12} /></Button>}>
     <div className="om-menu-caption" data-tone="subtle">{t('Aspect ratio')}</div>

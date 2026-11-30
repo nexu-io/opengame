@@ -72,7 +72,11 @@ test('the shipped snapshot and grouped variants retain per-post counts and prove
   assert.equal(group.social!.views, expected); assert.ok(group.variants!.length > 1);
   assert.ok(group.variants!.every(item => item.social!.views === expected));
   assert.equal(getTemplate('hf-reference-jake-figma-draw').social, undefined);
-  assert.ok(listTemplates({ query: 'A-roll Cuts', limit: 60 }).items.every(item => templateCategoryLabel(item) === 'A-roll Cuts'));
+  const spoken = listTemplates({ category: 'script', limit: 60 });
+  assert.ok(spoken.items.some(item => item.id === 'hf-reference-aroll-careerwithriya'));
+  assert.ok(spoken.items.every(item => templateCategoryLabel(item) === 'A-roll Cuts'));
+  const found = new Set(listTemplates({ query: 'A-roll Cuts', limit: 60 }).items.map(item => item.id));
+  assert.ok(spoken.items.every(item => found.has(item.id)), 'Searching the category label finds its templates');
   assert.ok(listTemplates({ query: 'Instagram', limit: 60 }).items.some(item => item.id === 'hf-reference-aroll-careerwithriya' && !item.social));
 });
 

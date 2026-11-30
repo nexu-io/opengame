@@ -122,3 +122,14 @@ test('DSH can reuse an existing npm tree only when required locked identities an
   await rm(path.join(root, 'node_modules/fixture'), { recursive: true });
   assert.equal(await dependenciesCurrent(root, { inspectInstalledLock: true }), false);
 });
+
+test('changing only shared clip editing invalidates the Studio build', async t => {
+  const root = await fixture(t);
+  const core = path.join(root, 'packages/edit-core');
+  await mkdir(core, { recursive: true });
+  await writeFile(path.join(core, 'index.ts'), 'original rule');
+  await recordSourceBuild(root);
+  assert.equal(await sourceBuildCurrent(root), true);
+  await writeFile(path.join(core, 'index.ts'), 'updated rule');
+  assert.equal(await sourceBuildCurrent(root), false);
+});

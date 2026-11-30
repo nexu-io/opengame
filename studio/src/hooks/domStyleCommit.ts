@@ -1,6 +1,9 @@
 import type { PatchOperation } from "../utils/sourcePatcher";
+import { createPreviewAdapter } from "../player/lib/previewAdapter";
+import { isolatedSourceVersion } from "../components/editor/isolatedSourceTarget";
 import { styleEditKind, withEditKind } from "../motion/editorTracking";
-import { styleHistoryLabel } from "../i18n/styleHistory";
+import { opacityPercent, styleHistoryLabel } from "../i18n/styleHistory";
+import { LAYER_OPACITY_PROPERTY } from "../components/editor/layerOpacity";
 import {
   cssPropertyName,
   isImageBackgroundValue,
@@ -87,6 +90,10 @@ export async function commitDomStyles(
     }
   }
   const editedElements = new Map<HTMLElement, Map<string, string>>();
+  const target = selection.isolatedTarget;
+  const frame = previewIframeRef.current;
+  const bridge = target && frame && !doc ? createPreviewAdapter({ iframe: frame }) : null;
+  const editId = bridge && crypto.randomUUID();
 
   return runReportedDomEditCommit({
     capture: () => {
@@ -96,6 +103,10 @@ export async function commitDomStyles(
       }
     },
     apply: () => {
+      if (bridge && target && editId) {
+        bridge.send("inspector-styles", { phase: "show", editId, elementId: target.elementId, hfId: target.hfId,
+          sourceFile: target.sourceFile, fileVersion: isolatedSourceVersion(target), styles: liveStyles });
+      }
       for (const el of editedElements.keys()) {
         for (const [property, value] of liveStyles) el.style.setProperty(property, value);
       }
@@ -103,19 +114,24 @@ export async function commitDomStyles(
         if (importedFont) injectPreviewImportedFont(doc, importedFont);
       }
     },
-    persist: () =>
-      {
-        const label = styleHistoryLabel(selection.textContent || selection.label || selection.id || selection.tagName, Object.fromEntries(entries.map(([property, value]) => [property, normalizeDomEditStyleValue(property, value)])));
-        // The label only pairs this commit with its history entry in memory; the reported value is the kind.
-        return withEditKind(label, styleEditKind(entries.map(([property]) => property)), () =>
-          persistDomEditOperations(selection, operations, {
-            label,
-            // Inline styles are already live, so a reload would only blank the preview.
-            skipRefresh: true,
-            importedFont: importedFont ?? undefined,
-          }),
-        );
-      },
+    persist: async () => {
+      const label = styleHistoryLabel(selection.textContent || selection.label || selection.id || selection.tagName,
+        Object.fromEntries(entries.map(([property, value]) => [property, normalizeDomEditStyleValue(property, value)])));
+      const result = await withEditKind(label, styleEditKind(entries.map(([property]) => property)), () =>
+        persistDomEditOperations(selection, operations, {
+          label,
+          // Inline styles are already live, so a reload would only blank the preview.
+          skipRefresh: true,
+          importedFont: importedFont ?? undefined,
+        }),
+      );
+      const opacity = owned.find(({ property }) => property === 'opacity' || property === LAYER_OPACITY_PROPERTY);
+      if (result?.changed && opacity?.isLatest()) {
+        const percent = opacityPercent(styles[opacity.property]);
+        if (percent) showToast(`Set layer opacity to ${percent}`, 'info');
+      }
+      return result;
+    },
     shouldRevert: ownsAny,
     revert: () => {
       // ponytail: background-image fit styles are not reverted here.
@@ -129,6 +145,7 @@ export async function commitDomStyles(
       }
     },
     onError: (error) => reportDomEditPersistFailure(selection, operations, error, showToast),
+    onSettled: (saved) => bridge?.send("inspector-styles", { phase: "settle", editId, saved }),
     shouldResync: ownsAny,
     resync: () => context.resync?.(selection),
     onFinally: () => owned.forEach(({ isLatest }) => isLatest.release()),

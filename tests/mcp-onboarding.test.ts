@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mcpCapabilities, mcpScenarios, platformExportExample, mcpBenefits, mcpReviewGuide, mcpFaq, mcpClientComparison } from '../studio/src/motion/mcpCapabilities.ts';
 import { assetNamingInstruction } from '../shared/asset-names.ts';
 import { phase1Tools } from '../shared/phase1-tools.ts';
-import { agentGuide, type IntegrationInfo } from '../shared/integration.ts';
+import { agentGuide, buildCloudIntegrationInfo, claudeDesktopManualConnection, integrationConfig, isIntegrationInfo, isStreamableHttpTransport, manualConnection, setupPrompt, supportsChatgptCloud, type IntegrationInfo } from '../shared/integration.ts';
 import { imageFeaturePrompt } from '../shared/image-features.ts';
 import { videoFeatureParameters, videoFeaturePrompt } from '../shared/video-features.ts';
 import { findScenario, scenarioAgentPrompt, scenarioRecipeTools } from '../shared/scenarios.ts';
@@ -14,6 +14,49 @@ test('MCP onboarding covers every public domain tool and scenarios only compose 
   const described = mcpCapabilities.flatMap(capability => [...capability.tools]);
   assert.deepEqual([...new Set(described)].sort(), phase1Tools.map(tool => tool.name).sort());
   for (const capability of mcpCapabilities) assert.equal(new Set(capability.tools).size, capability.tools.length);
+});
+
+test('Streamable HTTP /mcp integration info validates and configures all clients including ChatGPT Cloud', () => {
+  const localHttp = buildCloudIntegrationInfo({
+    publicOrigin: 'http://127.0.0.1:4173',
+    version: '1.0.0',
+    workspaceId: 'ws-dev',
+    authMode: 'dev',
+    tools: phase1Tools,
+  });
+  assert.equal(isIntegrationInfo(localHttp), true);
+  assert.equal(isStreamableHttpTransport(localHttp.transport), true);
+  assert.equal(localHttp.transport.type === 'streamable-http' && localHttp.transport.url, 'http://127.0.0.1:4173/mcp');
+  assert.equal(supportsChatgptCloud(localHttp), false);
+  assert.throws(() => integrationConfig(localHttp, 'chatgpt'), /HTTPS/);
+  assert.match(manualConnection(localHttp, 'codex', 'en'), /codex mcp add openmotion --url 'http:\/\/127\.0\.0\.1:4173\/mcp'/);
+  assert.match(manualConnection(localHttp, 'claude', 'en'), /claude mcp add --transport http --scope user openmotion 'http:\/\/127\.0\.0\.1:4173\/mcp'/);
+  assert.match(claudeDesktopManualConnection(localHttp, 'en'), /public HTTPS Streamable HTTP URL/);
+  assert.match(integrationConfig(localHttp, 'mcp').text, /"type": "http"/);
+  assert.match(integrationConfig(localHttp, 'deepseek').text, /transport: streamable-http/);
+  assert.doesNotMatch(setupPrompt(localHttp, 'codex', 'en'), /docker exec -i/);
+  assert.match(setupPrompt(localHttp, 'codex', 'en'), /upload_ticket/);
+  assert.match(setupPrompt(localHttp, 'codex', 'en'), /Wait for my creative brief/);
+  assert.doesNotMatch(setupPrompt(localHttp, 'codex', 'en', undefined, { waitForBrief: false }), /Wait for my creative brief/);
+
+  const cloudHttps = buildCloudIntegrationInfo({
+    publicOrigin: 'https://app.open-design.ai',
+    version: '1.0.0',
+    workspaceId: 'ws-prod',
+    authMode: 'oidc',
+    oauth2Enabled: true,
+    patEnabled: true,
+    tools: phase1Tools,
+  });
+  assert.equal(isIntegrationInfo(cloudHttps), true);
+  assert.equal(supportsChatgptCloud(cloudHttps), true);
+  const chatgptCfg = integrationConfig(cloudHttps, 'chatgpt');
+  assert.equal(chatgptCfg.filename, 'openmotion-chatgpt.json');
+  assert.match(chatgptCfg.text, /"authentication": "oauth2"/);
+  assert.match(chatgptCfg.text, /https:\/\/app\.open-design\.ai\/mcp/);
+  assert.match(manualConnection(cloudHttps, 'chatgpt', 'en'), /OAuth 2\.1/);
+  assert.match(claudeDesktopManualConnection(cloudHttps, 'en'), /Settings -> Connectors -> Add custom connector/);
+  assert.match(claudeDesktopManualConnection(cloudHttps, 'en'), /https:\/\/app\.open-design\.ai\/mcp/);
 });
 
 test('every capability and benefit has a real shared icon', () => {
@@ -347,4 +390,31 @@ test('export handbook localizes the guarded recovery example', () => {
     assert.ok(locale[entry.description]);
     assert.match(locale[entry.prompt], /openmotion_edit_project .*expectedRevision, expectedVersionId/);
   }
+});
+
+test('cloud Streamable HTTP guidance describes cloud media import and deferred operations', () => {
+  const cloudInfo = buildCloudIntegrationInfo({
+    publicOrigin: 'https://app.open-design.ai',
+    version: '1.0.0',
+    workspaceId: 'ws-1',
+    authMode: 'oidc',
+    tools: [{ name: 'openmotion_get_project', description: 'Read a workspace project.' }],
+  });
+  const cloudGuide = agentGuide(cloudInfo, 'codex');
+  assert.ok(cloudGuide.includes(reviewCommentsPrompt({ dataDirectory: cloudInfo.dataDirectory, previewUrl: cloudInfo.previewUrl })));
+  for (const token of [
+    'https://app.open-design.ai/mcp',
+    'prepare_upload',
+    'upload_ticket',
+    'library_asset',
+    'OpenDesign Model Gateway',
+    'openmotion_media_use',
+    'openmotion_assets_use generate',
+    'FEATURE_DEFERRED_P2',
+    'action=scenario',
+    '/motion-api/games/*',
+  ]) {
+    assert.ok(cloudGuide.includes(token), token);
+  }
+  assert.doesNotMatch(cloudGuide, /openmotion_game_create|action=batch|action=trigger/);
 });

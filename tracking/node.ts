@@ -159,9 +159,18 @@ export async function postPosthogBatch(options: {
   }
 }
 
+export type PosthogEventIdentity = {
+  distinct_id?: string;
+  device_id?: string;
+  device_id_source?: DeviceIdentity['device_id_source'] | 'browser';
+  user_id?: string;
+};
+
 export function createPosthogSender(options: {
   host: string; token: string; identity: Identity; appVersion: string; device?: () => Promise<DeviceIdentity>;
   env: 'development' | 'test' | 'production'; testRunId?: string; timeoutMs?: number; fetch?: typeof fetch; geoip?: boolean; source?: () => string | null;
+  channel?: 'standalone' | 'cloud_web';
+  resolveEventIdentity?: (event: PendingEvent) => PosthogEventIdentity | undefined;
   isEnabled?: () => boolean;
 }) {
   const endpoint = parsePosthogEndpoint(options);
@@ -169,28 +178,36 @@ export function createPosthogSender(options: {
     const device = options.device ? await options.device() : unknownDevice;
     if (signal.aborted || (options.isEnabled && !options.isEnabled())) return 'drop';
     const source = options.source?.() ?? options.identity.utm_source;
-    const batch = events.map(event => ({
-      event: event.event,
-      uuid: event.event_id,
-      timestamp: event.occurred_at,
-      properties: {
-        ...event.properties,
-        ...posthogCommonProperties({
-          endpoint,
-          identity: options.identity,
-          device,
-          appVersion: options.appVersion,
-          source,
-          eventId: event.event_id,
-          occurredAt: event.occurred_at,
-          entrypoint: event.entrypoint,
-          hostContext: event.host_context,
-          deviceTimezone: event.device_timezone,
-          utcOffsetMinutes: event.utc_offset_minutes,
-          channel: typeof event.properties.channel === 'string' ? event.properties.channel : undefined,
-        }),
-      },
-    }));
+    const batch = events.map(event => {
+      const identity = options.resolveEventIdentity?.(event);
+      const utmSource = typeof event.properties.utm_source === 'string' && event.properties.utm_source
+        ? event.properties.utm_source : source;
+      return {
+        event: event.event,
+        uuid: event.event_id,
+        timestamp: event.occurred_at,
+        properties: {
+          ...event.properties,
+          ...posthogCommonProperties({
+            endpoint,
+            identity: options.identity,
+            device,
+            appVersion: options.appVersion,
+            source: utmSource,
+            eventId: event.event_id,
+            occurredAt: event.occurred_at,
+            entrypoint: event.entrypoint,
+            hostContext: event.host_context,
+            deviceTimezone: event.device_timezone,
+            utcOffsetMinutes: event.utc_offset_minutes,
+            channel: options.channel ?? (typeof event.properties.channel === 'string' ? event.properties.channel : undefined),
+          }),
+          ...(identity?.distinct_id ? { distinct_id: identity.distinct_id } : {}),
+          ...(identity?.device_id ? { device_id: identity.device_id, device_id_source: identity.device_id_source ?? 'browser' } : {}),
+          ...(identity?.user_id ? { user_id: identity.user_id, amr_user_id: event.properties.amr_user_id || identity.user_id } : {}),
+        },
+      };
+    });
     return postPosthogBatch({
       endpoint,
       batch,

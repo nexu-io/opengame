@@ -35,6 +35,7 @@ import {
   type ZOrderPatch,
 } from "./canvasContextMenuZOrder";
 import { menuClasses } from "../ui/menuStyle";
+import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
 
 interface CanvasContextMenuProps {
   /** Viewport x of the right-click event. */
@@ -75,6 +76,7 @@ interface CanvasContextMenuProps {
    * Absent when the caller wires no delete persist path (e.g. a legacy mount):
    * the Delete item is then hidden rather than shown as a silent no-op.
    */
+  isolatedZActions?: Partial<Record<ZOrderAction, () => void>>;
   onDelete?: (selection: DomEditSelection) => void;
 }
 
@@ -146,8 +148,10 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
   onApplyZIndex,
   onZOrderCrossed,
   onDelete,
+  isolatedZActions,
 }: CanvasContextMenuProps) {
   const { t } = useI18n();
+  const keys = useStudioKeys();
   const menuRef = useContextMenuDismiss(onClose);
 
   // Gate each item group on the presence of its persist handler. Without the
@@ -155,7 +159,7 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
   // a z-write reverts on reload and Delete silently no-ops. Hide the group
   // instead. If nothing is actionable (a legacy mount with no handlers at all),
   // don't render the menu — an empty menu is itself a dead-end.
-  const hasZActions = Boolean(onApplyZIndex);
+  const hasZActions = Boolean(onApplyZIndex || isolatedZActions);
   const hasDelete = Boolean(onDelete);
   const hasDivider = hasZActions && hasDelete;
 
@@ -171,6 +175,7 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
   const el = selection.element;
 
   function handleZAction(action: ZAction) {
+    if (isolatedZActions) { isolatedZActions[action]?.(); onClose(); return; }
     if (!onApplyZIndex) return;
     // Resolved BEFORE the commit path mutates live styles. `crossed` is always
     // resolved (not only for the flash): the host mirrors it into a lane move.
@@ -225,7 +230,7 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
     >
       {hasZActions &&
         Z_ACTIONS.map(({ action, label }) => {
-          const enabled = isZOrderActionEnabled(el, action);
+          const enabled = isolatedZActions ? Boolean(isolatedZActions[action]) : isZOrderActionEnabled(el, action);
           return (
             <button
               key={action}
@@ -269,7 +274,7 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
           }}
         >
           <span>{t("Delete")}</span>
-          <span className="text-neutral-500 text-[10px] ml-3">⌫</span>
+          <span className="text-neutral-500 text-[10px] ml-3">{keyHint("deleteSelectedAlt", keys)}</span>
         </button>
       )}
     </div>,

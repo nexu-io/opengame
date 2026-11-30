@@ -1,5 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { OverflowText } from "../ui/OverflowText";
+import { previewBlockColor } from "./blockColorDraft";
 import { ColorField } from "./propertyPanelColor";
 import { FieldInput, NativeSelect } from "../ui/FormField";
 import { RemixIcon } from "../../icons/RemixIcons";
@@ -10,13 +11,17 @@ import type { BlockParam } from "@hyperframes/core/registry";
 import { useFileManagerContextOptional } from "../../contexts/FileManagerContext";
 import { useStudioPlaybackContext } from "../../contexts/StudioContext";
 import { trackBlockParamCommit } from "../../telemetry/events";
+import { StudioFileConflictError } from "../../utils/studioSaveDiagnostics";
+import { createTypingSave } from "../../utils/typingSave";
 import { serializeStudioFileMutation } from "../../utils/studioFileMutationCoordinator";
+const loadParameterEditor = () => import("../../../../packages/edit-core/composition-variable");
 
 interface BlockParamsPanelProps {
   blockName: string;
   blockTitle: string;
   params: BlockParam[];
   compositionPath: string;
+  previewIframeRef?: React.RefObject<HTMLIFrameElement | null>;
   onClose: () => void;
 }
 
@@ -27,6 +32,7 @@ export const BlockParamsPanel = memo(function BlockParamsPanel({
   blockTitle,
   params,
   compositionPath,
+  previewIframeRef,
   onClose,
 }: BlockParamsPanelProps) {
   const { t } = useI18n();
@@ -45,104 +51,114 @@ export const BlockParamsPanel = memo(function BlockParamsPanel({
     Object.fromEntries(params.map((p) => [p.key, p.default])),
   );
   const [commitState, setCommitState] = useState<CommitState>({ tone: "idle" });
-  // Per-param debounce timers: a single shared timer would let a second
-  // param's edit silently cancel the first param's pending commit.
-  const commitTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const queues = useRef(new Map<string, ReturnType<typeof createTypingSave>>());
+
+  const previewable = useRef(new Set<string>());
+  const needsRefresh = useRef(false);
+  const drafts = useRef(new Map<string, { submitted: boolean; settle?: (saved: boolean) => void }>());
+  const edited = useRef(new Set<string>());
+  const read = fileManager?.readProjectFile;
+  useEffect(() => {
+    if (!read) return;
+    let current = true;
+    void Promise.all([read(compositionPath), loadParameterEditor()]).then(([content, editor]) => {
+      if (!current) return;
+      const { values: declared, cssKeys } = editor.readCompositionParameters(content, params.map(param => param.key));
+      // Canvas and GPU textures may capture colors once during startup. Rebuild these after saving.
+      previewable.current = /<canvas\b/i.test(content) ? new Set() :
+        new Set(params.filter(param => param.type === "color" && cssKeys.has(param.key)).map(param => param.key));
+      const saved: Record<string, string> = {};
+      for (const param of params) {
+        const id = editor.declaredParameterId(declared.keys(), param.key);
+        if (id && !edited.current.has(param.key)) saved[param.key] = declared.get(id)!;
+      }
+      Object.assign(appliedRef.current, saved);
+      setValues(existing => ({ ...existing, ...saved }));
+    }).catch(() => { /* A commit retries the versioned read and reports a failure. */ });
+    return () => { current = false; };
+  }, [compositionPath, params, read]);
 
   const commitParamNow = useCallback(
-    async (key: string, nextValue: string) => {
-      if (!fileManager) return;
+    async (key: string, nextValue: string, isCurrent: () => boolean) => {
+      if (!fileManager) return false;
       const previous = appliedRef.current[key];
-      if (previous === undefined || previous === nextValue || !nextValue.trim()) return;
+      if (previous === undefined) return false;
       setCommitState({ tone: "saving" });
       try {
-        const content = await fileManager.readProjectFile(compositionPath);
-        // Token-boundary match so "#0c0c0c" never rewrites part of "#0c0c0cff".
-        const matcher = new RegExp(
-          `(?<![-\\w#])${previous.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![-\\w])`,
-          "g",
-        );
-        const matches = content.match(matcher)?.length ?? 0;
-        if (matches === 0) {
-          setCommitState({
-            tone: "error",
-            message: `Couldn't find the current value in ${compositionPath}. It may have been edited by hand.`,
+        const [content, editor] = await Promise.all([fileManager.readProjectFile(compositionPath), loadParameterEditor()]);
+        const after = editor.setBlockParameter(content, key, nextValue, compositionPath, previous);
+        if (after !== content) {
+          await fileManager.writeProjectFile(compositionPath, after, content, {
+            kind: "setBlockParameter", compositionPath, key, previous, value: nextValue,
           });
-          trackBlockParamCommit({ tone: "error", blockName, key });
-          return;
         }
-        // The panel maps a param to a bare literal, with no per-occurrence
-        // binding metadata. At the string level it cannot tell "both of these
-        // belong to this param" from "one is unrelated adjacent content" (a
-        // sibling block, a decoration, a comment). A blind replace of a literal
-        // that appears more than once could silently mutate that unrelated
-        // content — so refuse and tell the user to disambiguate by hand. Only a
-        // unique single occurrence is safe to rewrite automatically.
-        if (matches > 1) {
-          setCommitState({
-            tone: "error",
-            message: `"${previous}" appears ${matches}× in ${compositionPath}. The panel can't tell which one belongs to this parameter, so it won't risk changing unrelated content. Edit the file directly to disambiguate.`,
-          });
-          trackBlockParamCommit({ tone: "error", blockName, key });
-          return;
-        }
-        await fileManager.writeProjectFile(
-          compositionPath,
-          content.replace(matcher, () => nextValue),
-          content,
-        );
         appliedRef.current[key] = nextValue;
-        setCommitState({ tone: "saved" });
+        if (isCurrent()) setCommitState({ tone: "saved" });
         trackBlockParamCommit({ tone: "saved", blockName, key });
-        setRefreshKey((k) => k + 1);
-      } catch {
-        setCommitState({ tone: "error", message: "Couldn't save the block file. Retry?" });
+        return true;
+      } catch (error) {
+        let confirmed = previous;
+        if (error instanceof StudioFileConflictError && error.filePath === compositionPath) {
+          try {
+            const [source, editor] = await Promise.all([
+              error.currentContent ?? fileManager.readProjectFile(compositionPath), loadParameterEditor(),
+            ]);
+            const values = editor.compositionVariableValues(source, [key]);
+            const id = values && editor.declaredParameterId(values.keys(), key);
+            if (values && id) confirmed = values.get(id) ?? previous;
+          } catch { /* Keep the last known value if the current file is unavailable. */ }
+          appliedRef.current[key] = confirmed;
+        }
+        if (isCurrent()) {
+          setValues(drafts => ({ ...drafts, [key]: confirmed }));
+          setCommitState({ tone: "error", message: error instanceof Error ? error.message : "Couldn't save the block file. Retry?" });
+        }
         trackBlockParamCommit({ tone: "error", blockName, key });
+        return false;
       }
     },
-    [fileManager, compositionPath, setRefreshKey, blockName],
+    [fileManager, compositionPath, blockName],
   );
 
   // Commits join the file's queue: two read-modify-writes of one file must not interleave.
   const commitParam = useCallback(
-    (key: string, nextValue: string) =>
+    (key: string, nextValue: string, isCurrent: () => boolean) =>
       fileManager
         ? serializeStudioFileMutation(fileManager.writeProjectFile, compositionPath, () =>
-            commitParamNow(key, nextValue),
+            commitParamNow(key, nextValue, isCurrent),
           )
         : Promise.resolve(),
     [commitParamNow, compositionPath, fileManager],
   );
 
-  const handleChange = useCallback(
-    (key: string, value: string) => {
-      setValues((prev) => ({ ...prev, [key]: value }));
-      const timers = commitTimersRef.current;
-      const existing = timers.get(key);
-      if (existing) clearTimeout(existing);
-      timers.set(
-        key,
-        setTimeout(() => {
-          timers.delete(key);
-          void commitParam(key, value);
-        }, 300),
-      );
-    },
-    [commitParam],
-  );
-
-  // Flush (not discard) pending commits on unmount so closing the panel
-  // within the debounce window doesn't silently drop the last edit.
-  const flushRef = useRef<() => void>(() => {});
-  flushRef.current = () => {
-    for (const [key, timer] of commitTimersRef.current) {
-      clearTimeout(timer);
-      const value = values[key];
-      if (value !== undefined) void commitParam(key, value);
-    }
-    commitTimersRef.current.clear();
+  const handleChange = (key: string, value: string, composing = false) => {
+    edited.current.add(key);
+    setValues(prev => ({ ...prev, [key]: value }));
+    if (composing) return;
+    let queue = queues.current.get(key);
+    if (!queue) queues.current.set(key, queue = createTypingSave(300));
+    const prior = drafts.current.get(key);
+    const draft = { submitted: false, settle: previewable.current.has(key)
+      ? previewBlockColor(previewIframeRef?.current, compositionPath, key, value) : undefined };
+    drafts.current.set(key, draft);
+    if (prior && !prior.submitted) prior.settle?.(false);
+    queue.schedule(async () => {
+      draft.submitted = true;
+      const saved = await commitParam(key, value, () => drafts.current.get(key) === draft);
+      draft.settle?.(saved === true);
+      if (saved) needsRefresh.current = true;
+      if (drafts.current.get(key) !== draft) return;
+      drafts.current.delete(key);
+      if (needsRefresh.current && !drafts.current.size) {
+        needsRefresh.current = false;
+        setRefreshKey((k) => k + 1);
+      }
+    });
   };
-  useEffect(() => () => flushRef.current(), []);
+
+  useEffect(() => () => {
+    for (const queue of queues.current.values()) void queue.flush();
+  }, []);
 
   return (
     <div className="flex flex-col h-full">
@@ -173,7 +189,8 @@ export const BlockParamsPanel = memo(function BlockParamsPanel({
             param={param}
             value={values[param.key] ?? param.default}
             disabled={!fileManager}
-            onChange={(v) => handleChange(param.key, v)}
+            onChange={(v, composing) => handleChange(param.key, v, composing)}
+            onFlush={() => { void queues.current.get(param.key)?.flush(); }}
           />
         ))}
         {commitState.tone === "saving" && (
@@ -195,17 +212,21 @@ export const BlockParamsPanel = memo(function BlockParamsPanel({
   );
 });
 
+
 function ParamControl({
   param,
   value,
   disabled,
   onChange,
+  onFlush,
 }: {
   param: BlockParam;
   value: string;
   disabled?: boolean;
-  onChange: (value: string) => void;
+  onChange: (value: string, composing?: boolean) => void;
+  onFlush: () => void;
 }) {
+  const composing = useRef(false);
   const { t } = useI18n();
   if (param.type === "color") {
     return (
@@ -245,7 +266,11 @@ function ParamControl({
           value={value}
           disabled={disabled}
           aria-label={t(param.label)}
-          onChange={(e) => onChange(e.target.value)}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={(e) => { composing.current = false; onChange(e.currentTarget.value); }}
+          onChange={(e) => onChange(e.currentTarget.value, composing.current)}
+          onBlur={() => { if (!composing.current) onFlush(); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !composing.current && !e.nativeEvent.isComposing) onFlush(); }}
           className="w-full bg-neutral-900 border border-neutral-800 rounded-sm px-2 py-1 text-[10px] text-neutral-200 focus:outline-hidden focus:border-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
         />
       )}

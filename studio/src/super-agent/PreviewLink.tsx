@@ -4,6 +4,7 @@ import { assetMediaUrl } from '../../../shared/asset-library';
 import { SUPER_AGENT_API, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { LocalPreviewFile } from '../../../shared/platform-host';
 import { getDesktopBridge } from '../utils/platformHost';
+import { openWorkspaceLink, resolveWorkspaceLink } from '../utils/workspaceLink';
 import { useI18n } from '../i18n/I18n';
 
 export const PreviewLinkContext = createContext<{
@@ -60,6 +61,8 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
     target = { href, file: linkedFile(href, chatId) };
   }
   const props = { className, title, 'aria-label': label, 'aria-current': current || undefined };
+  const workspaceTarget = target && !target.file && typeof window !== 'undefined'
+    ? resolveWorkspaceLink(target.href, window.location.href) : null;
   function handleClick(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.button !== 0) return;
     if (event.ctrlKey || event.metaKey) {
@@ -70,10 +73,16 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
       }
       return;
     }
-    if (event.shiftKey || event.altKey || !onOpen) return;
+    if (event.shiftKey || event.altKey) return;
+    if (workspaceTarget) {
+      event.preventDefault();
+      void openWorkspaceLink(workspaceTarget).catch(() => onNotify?.(t('Could not open web page'), 'error'));
+      return;
+    }
+    if (!onOpen) return;
     event.preventDefault();
     onOpen();
   }
   if (!target) return <Button type="button" variant="plain" {...props} onClick={handleClick}>{children}</Button>;
-  return <a {...props} href={target.href} target="_blank" rel="noopener noreferrer" onClick={handleClick}>{children}</a>;
+  return <a {...props} href={workspaceTarget?.href ?? target.href} target={workspaceTarget ? undefined : '_blank'} rel="noopener noreferrer" onClick={handleClick}>{children}</a>;
 }

@@ -1,3 +1,4 @@
+import type { PatchTarget } from "./sourcePatcher";
 import { ensureHfIds, isCompositionTemplate } from "@hyperframes/parsers/hf-ids";
 import {
   PREVIEW_ONLY_ATTRS,
@@ -28,72 +29,23 @@ function findByAttribute(doc: Document, name: string, value: string): Element | 
   return null;
 }
 
+export type AuthoredIdentity = Pick<PatchTarget, "id" | "hfId">;
+
+/** Look up the stable identity in the owning source file, including composition templates.
+ *  When an explicit DOM id is present, never fall back via a stale data-hf-id to a sibling
+ *  element if that DOM id was removed from the saved source. */
+export function findAuthoredIdentity(doc: Document, { id, hfId }: AuthoredIdentity): Element | null {
+  if (id) return findByAttribute(doc, "id", id);
+  return hfId ? findByAttribute(doc, "data-hf-id", hfId) : null;
+}
+
 export function findAuthoredElement(doc: Document, live: Element): Element | null {
   const hfId = live.getAttribute("data-hf-id");
   if (hfId) return findByAttribute(doc, "data-hf-id", hfId);
   return live.id ? findByAttribute(doc, "id", live.id) : null;
 }
 
-export function findAuthoredElementById(doc: Document, live: Element): Element | null {
-  return live.id ? findByAttribute(doc, "id", live.id) : null;
-}
-
-const PATH_ATTRS = ["src", "href"];
-const CSS_URL = /\burl\(\s*(["']?)([^)"'\s](?:[^)"']*[^)"'\s])?)\1\s*\)/g;
-
-function isRelative(path: string): boolean {
-  return !!path && !/^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(path);
-}
-
-function toProjectPath(sourceFile: string, path: string): string {
-  const parts = sourceFile.split("/").slice(0, -1);
-  for (const part of path.split("/")) {
-    if (part === "..") parts.pop();
-    else if (part !== "." && part !== "") parts.push(part);
-  }
-  return parts.join("/");
-}
-
-function livePathsOf(live: Element): Set<string> {
-  const paths = new Set<string>();
-  for (const el of [live, ...Array.from(live.querySelectorAll("*"))]) {
-    for (const attr of PATH_ATTRS) paths.add(el.getAttribute(attr) ?? "");
-    for (const match of (el.getAttribute("style") ?? "").matchAll(CSS_URL)) paths.add(match[2]);
-  }
-  return paths;
-}
-
-// The preview inlines a sub-composition with its relative asset paths rebased to the project
-// root (rewriteAssetPath in @hyperframes/parsers, which is not browser-safe); copy does the same.
-export function authoredMarkup(authored: Element, live: Element, sourceFile: string): string {
-  if (!sourceFile.includes("/")) return authored.outerHTML;
-  const livePaths = livePathsOf(live);
-  const rebase = (path: string): string => {
-    if (!isRelative(path)) return path;
-    const cut = path.search(/[?#]/);
-    const suffix = cut < 0 ? "" : path.slice(cut);
-    const rebased = toProjectPath(sourceFile, cut < 0 ? path : path.slice(0, cut)) + suffix;
-    return path.startsWith("../") || livePaths.has(rebased) ? rebased : path;
-  };
-  const copy = authored.cloneNode(true) as Element;
-  for (const el of [copy, ...Array.from(copy.querySelectorAll("*"))]) {
-    for (const attr of PATH_ATTRS) {
-      const value = el.getAttribute(attr);
-      if (value) el.setAttribute(attr, rebase(value.trim()));
-    }
-    const style = el.getAttribute("style");
-    if (style) {
-      el.setAttribute(
-        "style",
-        style.replace(
-          CSS_URL,
-          (_, quote: string, url: string) => `url(${quote}${rebase(url)}${quote})`,
-        ),
-      );
-    }
-  }
-  return copy.outerHTML;
-}
+export { authoredMarkup } from "../../../packages/edit-core/clipboard-paths";
 
 export function liveMarkupWithoutPreviewMarks(live: Element): string {
   const copy = live.cloneNode(true) as Element;

@@ -7,9 +7,21 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
+import {
+  createSentryVitePlugins,
+  resolveStudioSourcemapOption,
+} from '../packages/observability/vite.ts';
 import { openmotionI18nPlugin } from './vite-i18n-plugin';
+import { studioPreviewAssets } from '../scripts/studio-preview-assets';
 
 const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
+const previewAssets = [...studioPreviewAssets(local('..'))];
+const skillPreviewUrls = Object.fromEntries(
+  previewAssets.filter(([name]) => !name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
+);
+const modelHubPreviewUrls = Object.fromEntries(
+  previewAssets.filter(([name]) => name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
+);
 
 function openmotionBootLoadingPlugin() {
   return {
@@ -75,14 +87,18 @@ export default defineConfig({
         } catch (error) { next(error); }
       });
     },
-  }],
+  }, ...createSentryVitePlugins(process.env)],
   define: {
     __STUDIO_VERSION__: JSON.stringify('0.9.7'),
+    __STUDIO_PREVIEW_URLS__: JSON.stringify(skillPreviewUrls),
+    __MODEL_HUB_PREVIEW_URLS__: JSON.stringify(modelHubPreviewUrls),
     __OM_BUILD_PRODUCT__: JSON.stringify(resolveNodeProductId()),
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),
   },
   resolve: { alias: [
     { find: 'open-design-ui', replacement: local('../packages/open-design-ui') },
+    { find: /^@openmotion\/observability\/(.+)$/, replacement: local('../packages/observability/$1.ts') },
+    { find: '@openmotion/observability', replacement: local('../packages/observability/index.ts') },
     { find: 'canvas', replacement: local('./src/shims/canvasBrowserStub.js') },
     { find: /^\/design-system\//, replacement: local('../packages/design-system/') },
   ] },
@@ -90,9 +106,14 @@ export default defineConfig({
     outDir: 'build',
     assetsDir: 'editor-assets',
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: resolveStudioSourcemapOption(process.env),
     chunkSizeWarningLimit: 4500,
     rollupOptions: {
+      treeshake: {
+        // HyperFrames 0.9.7 emits unused imports of these CJS parser entry points.
+        // Their APIs stay available to consumers that actually invoke the parsers.
+        moduleSideEffects: id => !/\/node_modules\/(?:@babel\/parser\/lib\/index|recast\/main)\.js(?:\?|$)/.test(id),
+      },
       output: {
         manualChunks(id) {
           if (
@@ -135,6 +156,9 @@ export default defineConfig({
             || id.includes('/node_modules/acorn/')
           ) {
             return 'vendor-ast';
+          }
+          if (id.includes('/node_modules/@hyperframes/player/')) {
+            return 'vendor-hyperframes-player';
           }
           if (id.includes('/node_modules/@hyperframes/')) {
             return 'vendor-hyperframes';

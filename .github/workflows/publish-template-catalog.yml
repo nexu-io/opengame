@@ -1,43 +1,41 @@
-name: Publish hosted template catalog
-run-name: Hosted template catalog · ${{ github.sha }}
+name: Publish and clean repository assets
+run-name: Automatic R2 publication · ${{ github.sha }}
 
 on:
   push:
     branches: [main]
-    paths:
-      - 'library/templates/**'
-      - 'library/skills/**'
-      - 'studio/src/motion/skillCatalog.ts'
-      - 'shared/library-skill-catalog.ts'
-      - '.github/scripts/publish-template-catalog.mjs'
-      - '.github/workflows/publish-template-catalog.yml'
-  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 concurrency:
-  group: hosted-template-catalog-main
+  group: repository-r2-main
   cancel-in-progress: false
 
 jobs:
   publish:
     if: github.repository == 'nexu-io/opengame' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
-      - name: Checkout trusted main source
+      - name: Checkout latest merged main without LFS downloads
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ github.sha }}
+          ref: main
           fetch-depth: 0
-          persist-credentials: false
+          lfs: false
+          token: ${{ secrets.OPENGAME_MEDIA_MAINTAINER_TOKEN }}
       - uses: actions/setup-node@v6
         with:
           node-version: '26.11.1'
-      - name: Fetch catalog LFS sources only
-        run: git lfs pull --include="library/templates/catalog/**,library/skills/**" --exclude=""
-      - name: Publish the content-addressed main catalog
+      - name: Fetch publication sources from Git LFS
+        run: git lfs pull --include="templates/games/**,library/**,docs/readme/**,examples/**,studio/src/motion/skill-covers/**" --exclude=""
+      - name: Check source before publication
+        run: |
+          node .github/scripts/motion-scan.mjs install "$RUNNER_TEMP/scanner"
+          node .github/scripts/motion-scan.mjs source . "$RUNNER_TEMP/source-scan.json" "$RUNNER_TEMP/scanner/gitleaks"
+      - name: Upload, verify, clean merged sources and publish the catalog
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.OPENGAME_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.OPENGAME_R2_SECRET_ACCESS_KEY }}
@@ -45,4 +43,5 @@ jobs:
           AWS_PAGER: ''
           MOTION_R2_ENDPOINT: ${{ vars.OPENGAME_R2_ENDPOINT }}
           MOTION_R2_BUCKET: ${{ vars.OPENGAME_R2_BUCKET }}
-        run: node .github/scripts/publish-template-catalog.mjs main
+          OPENGAME_MEDIA_MAINTAINER_TOKEN: ${{ secrets.OPENGAME_MEDIA_MAINTAINER_TOKEN }}
+        run: node scripts/publish-repository-assets.ts

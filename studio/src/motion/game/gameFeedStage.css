@@ -26,10 +26,10 @@
 .om-gf-container[data-fallback-fullscreen="true"] {
   container-type: normal;
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   z-index: 9999;
   width: 100vw;
-  height: 100vh;
+  height: calc(100dvh - var(--om-desktop-safe-top, 0px));
   background: var(--motion-bg);
 }
 
@@ -48,9 +48,9 @@
 
 .om-gf-shell:fullscreen {
   position: fixed;
-  inset: 0;
+  inset: var(--om-desktop-safe-top, 0px) 0 0;
   width: 100vw;
-  height: 100vh;
+  height: calc(100dvh - var(--om-desktop-safe-top, 0px));
   background: var(--motion-bg);
 }
 
@@ -73,7 +73,7 @@
 
 .om-gf-viewport:fullscreen {
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   background: var(--motion-bg);
 }
 

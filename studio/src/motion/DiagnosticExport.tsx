@@ -7,6 +7,12 @@ import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { RemixIcon } from '../icons/RemixIcons';
 import { exportDesktopDiagnosticBundle, isDesktopApp } from '../utils/platformHost';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
+
+export function useDiagnosticExportAvailable() {
+  const cloud = useCloudDisklessMode();
+  return !cloud || isDesktopApp();
+}
 
 export function DiagnosticExport() {
   const { t } = useI18n();
@@ -24,6 +30,8 @@ export function DiagnosticExport() {
         } else if (!result.canceled) {
           toast.showToast(result.error || t('Could not export diagnostics. Use the command line if Studio cannot connect.'), 'error', 'feedback');
         }
+      } catch (error) {
+        toast.showToast(error instanceof Error ? error.message : t('Could not export diagnostics. Use the command line if Studio cannot connect.'), 'error', 'feedback');
       } finally {
         pending.current = false; setBusy(false);
       }

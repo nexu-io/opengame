@@ -6,8 +6,25 @@
 // default therefore lives in startRender, which every control routes through.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startRenderAndReadBody, type MountedQueue } from "./renderQueueTestHarness";
+import { mountRenderQueue, renderPosts, startRenderAndReadBody, stubRenderFetch, type MountedQueue } from "./renderQueueTestHarness";
+import { setBrowserExportEnabled } from "./renderSettings";
+import { usePreviewIframeStore } from "../../player/store/previewIframeStore";
+import { usePlayerStore } from "../../player/store/playerStore";
+import { act } from "react";
 
+const runIsolatedBrowserExportMock = vi.fn(async () => ({
+  blobUrl: "blob:isolated-result",
+  mimeType: "video/mp4",
+  bytes: 1024,
+  durationMs: 42,
+  frameCount: 30,
+  width: 1920,
+  height: 1080,
+}));
+
+vi.mock("../../render/isolatedBrowserExport", () => ({
+  runIsolatedBrowserExport: runIsolatedBrowserExportMock,
+}));
 vi.mock("../../telemetry/policy", () => ({ browserTelemetryAllowed: () => false }));
 vi.mock("../../telemetry/config", () => ({ getAnonymousId: () => "unused" }));
 vi.mock("../../telemetry/events", () => ({ trackStudioRenderStart: vi.fn() }));
@@ -29,7 +46,11 @@ async function renderBody(
 afterEach(() => {
   queue?.unmount();
   queue = null;
+  localStorage.clear();
+  usePreviewIframeStore.getState().setIframe(null);
+  document.head.querySelectorAll('meta[name="openmotion-preview-origin"]').forEach((el) => el.remove());
   document.body.innerHTML = "";
+  runIsolatedBrowserExportMock.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -76,5 +97,90 @@ describe("GIF export transport", () => {
   it("omits GIF options for video exports", async () => {
     const body = await renderBody(null, { format: "mp4", gifLoop: 3 });
     expect(body).not.toHaveProperty("gifLoop");
+  });
+});
+
+describe("browser export composition & isolation gates", () => {
+  it("falls back to server export when rendering a composition other than the open preview", async () => {
+    vi.stubGlobal("VideoEncoder", class {});
+    vi.stubGlobal("VideoFrame", class {});
+    setBrowserExportEnabled(true);
+
+    const persistedFallback = await renderBody("parts/part-1.html", {
+      composition: "parts/part-4.html",
+      format: "mp4",
+      origin: "composition_card",
+    });
+    expect(persistedFallback["composition"]).toBe("parts/part-4.html");
+
+    queue?.unmount();
+    queue = null;
+
+    const explicitFallback = await renderBody("parts/part-1.html", {
+      composition: "parts/part-4.html",
+      format: "mp4",
+      engine: "browser",
+    });
+    expect(explicitFallback["composition"]).toBe("parts/part-4.html");
+  });
+
+  it("falls back to server export on persisted browser-export flag when preview is cross-origin isolated", async () => {
+    vi.stubGlobal("VideoEncoder", class {});
+    vi.stubGlobal("VideoFrame", class {});
+    setBrowserExportEnabled(true);
+
+    const isolatedIframe = document.createElement("iframe");
+    isolatedIframe.setAttribute("src", "https://preview.example.com/api/projects/demo/preview");
+    Object.defineProperty(isolatedIframe, "contentDocument", {
+      get: () => {
+        throw new Error("Blocked a frame with origin");
+      },
+    });
+    usePreviewIframeStore.getState().setIframe(isolatedIframe);
+
+    const body = await renderBody("parts/part-1.html", { format: "mp4", origin: "header" });
+    expect(body["composition"]).toBe("parts/part-1.html");
+  });
+
+  it("routes isolated preview browser export through the preview bridge when openmotion-preview-origin is configured", async () => {
+    vi.stubGlobal("VideoEncoder", class {});
+    vi.stubGlobal("VideoFrame", class {});
+    setBrowserExportEnabled(true);
+
+    const meta = document.createElement("meta");
+    meta.name = "openmotion-preview-origin";
+    meta.content = "https://preview.example.com";
+    document.head.appendChild(meta);
+
+    const isolatedIframe = document.createElement("iframe");
+    isolatedIframe.setAttribute("src", "https://preview.example.com/api/projects/demo/preview?pt=tok");
+    isolatedIframe.setAttribute("sandbox", "allow-scripts allow-same-origin");
+    Object.defineProperty(isolatedIframe, "contentDocument", {
+      get: () => {
+        throw new Error("Blocked a frame with origin");
+      },
+    });
+    usePreviewIframeStore.getState().setIframe(isolatedIframe);
+    usePlayerStore.setState({
+      duration: 2,
+      elements: [{ id: "t1", tag: "p", start: 0, duration: 2, track: 0, text: { value: "Hello" } }],
+      timelineReady: true,
+    });
+
+    const fetchMock = stubRenderFetch();
+    queue = mountRenderQueue(useRenderQueue, "demo", "index.html");
+    await act(async () => {
+      await queue!.api().startRender({ format: "mp4", engine: "browser", origin: "export_panel" });
+    });
+
+    expect(renderPosts(fetchMock)).toHaveLength(0);
+    expect(runIsolatedBrowserExportMock).toHaveBeenCalledTimes(1);
+    expect(runIsolatedBrowserExportMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "demo",
+        previewOrigin: "https://preview.example.com",
+        format: "mp4",
+      }),
+    );
   });
 });

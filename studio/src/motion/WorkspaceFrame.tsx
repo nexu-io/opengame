@@ -1,3 +1,13 @@
+import { queueSuperAgentHandoff } from './superAgentHandoff';
+import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { DesktopUpdatePrompt } from './DesktopUpdatePrompt';
+import { AuthRecoveryNotice } from './authRecovery';
+import { clearAuthPendingDraft, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { buildLoginUrl, useAccountSummary } from './AccountSettings';
+import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { parseProjectIdFromHash } from '../utils/projectRouting';
+import type { WorkspaceRoute } from './workspaceRouting';
+import isMobile from 'ismobilejs';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
 import type { SkillCategory } from './skillCategories';
@@ -15,8 +25,6 @@ import type { SkillParameters } from './skillCatalog';
 import { findCinemaTemplate } from './cinemaTemplates';
 import { useState, useRef, useCallback, useEffect, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
-import { queueSuperAgentHandoff } from './superAgentHandoff';
-import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -28,17 +36,27 @@ import { ErrorNotice } from '../components/ui/ErrorNotice';
 import { isConnectionFailure } from '../components/ui/errorNoticeMessage';
 import { preservePresentation, workspacePresentation, type ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { DesktopMenuAction } from '../../../shared/platform-host';
-import { exportDesktopDiagnosticBundle, getDesktopBridge, openExternalUrl } from '../utils/platformHost';
+import { HOST_CAPABILITIES } from '../../../shared/desktop-contract';
+import {
+  exportDesktopDiagnosticBundle,
+  getDesktopHostBridge,
+  isDesktopApp,
+  openExternalUrl,
+  startDesktopBrowserLogin,
+  subscribeDesktopMenuActions,
+} from '../utils/platformHost';
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
+import { setObservabilityContext } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
 import { ApplicationHeader, WorkspaceUtilityActions } from './ApplicationChrome';
+import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
-import { Magi2LaunchModal } from './Magi2LaunchModal';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import type { McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
+import { MobileEditorDesktopGuide } from './MobileEditorDesktopGuide';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
@@ -53,11 +71,15 @@ import type { ScenarioId } from '../../../shared/scenarios';
 import { isWorkspacePageOpen, resolveNavTrackingPage, resolveRouteArrival, routeArrivalTarget } from '../router/routeRegistry';
 import { RouteViewport } from '../router/RouteViewport';
 import { OverlayLayer } from '../router/OverlayLayer';
+import { EntitlementModalHost } from './EntitlementModalHost';
+import { Magi2LaunchModal } from './Magi2LaunchModal';
+import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { StudioRouterProvider } from '../router/createAppRouter';
 import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
 import { preloadAllWorkspacePages, preloadStudioRoute } from '../router/lazyPages';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
+import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
 export function preloadWorkspaceSurface(surface: WorkspaceSurfaceKey): void {
@@ -68,11 +90,14 @@ export async function preloadAllWorkspaceSurfaces(): Promise<void> {
   await preloadAllWorkspacePages();
 }
 
-import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type WorkspaceSurfaceKey, type EditorGuard } from './WorkspaceChromeContext';
 export { useWorkspaceChrome, useOptionalWorkspaceChrome, type EditorGuard } from './WorkspaceChromeContext';
 
+// Right after sign-in the API can briefly answer 503 (for example while a new pod loads the
+// template catalog). Retry the saved intent with its idempotency key before asking the user.
+const AUTO_RESUME_RETRY_DELAYS_MS = [1_000, 3_000, 6_000] as const;
+
 type WorkspaceFrameProps = {
-  children: ReactNode; waitForSaves: () => Promise<void>; projectId?: string; sessionId?: string; blocked?: boolean; message?: string; saveState?: string; onLibraryClose?: () => void; onNavigate?: (targetHref?: string) => void;
+  children: ReactNode; waitForSaves: () => Promise<void>; projectId?: string; sessionId?: string; blocked?: boolean; message?: string; saveState?: string; onLibraryClose?: () => void; onNavigate?: (targetHref?: string, opened?: WorkspaceRoute) => void; onInvalidProject?: (projectId: string) => void;
 };
 
 export function WorkspaceFrame(props: WorkspaceFrameProps) {
@@ -87,8 +112,15 @@ export function WorkspaceFrame(props: WorkspaceFrameProps) {
   return <WorkspaceFrameInner {...props} />;
 }
 
-function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate }: WorkspaceFrameProps) {
+function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
   const { t, locale } = useI18n();
+  const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
+  const workflowsEnabled = useCloudFeatureEnabled('workflows');
+  const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const brandKitEnabled = useCloudFeatureEnabled('brandKit');
+  const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
   const routerLocation = useLocation();
   const pendingCreateScene = unresolvedCreateSceneId(routerLocation.search, routerLocation.hash, routerLocation.pathname);
   const dynamicRouteCatalog = useMediaCatalog(Boolean(pendingCreateScene));
@@ -111,6 +143,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const templatesPage = libraryRequested && !hostChrome;
   // Resource pages cover the editor without unmounting it.
   const pageOpen = isWorkspacePageOpen(page, templatesPage);
+  const editorRoute = !settings && !pageOpen;
   const lastExplore = useRef({ community: page.community, medium: page.medium });
   if (page.explore) lastExplore.current = { community: page.community, medium: page.medium };
   const lastAgentChat = useRef<string | null>(page.superAgentChat);
@@ -172,6 +205,34 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     writeWorkspaceHistory(target, replace, { page: nextSource, settings: settingsSource });
   }, []);
+  useEffect(() => {
+    if (readWorkspacePage(routerLocation.search, routerLocation.hash, routerLocation.pathname, routeCapabilities).notFound && !(pendingCreateScene && !dynamicRouteCatalog.catalog && !dynamicRouteCatalog.failed)) {
+      if (routerLocation.pathname !== '/404') {
+        navigatePage({ notFound: true, templates: false }, true);
+      }
+      return;
+    }
+    if (
+      (page.settings === 'providers' && !modelProvidersEnabled)
+      || (page.settings === 'local' && !localAgentsEnabled)
+    ) {
+      const fallbackSection: SettingsSection = modelProvidersEnabled ? 'providers' : 'models';
+      navigatePage({ settings: fallbackSection, provider: null, mcpInSettings: false, assets: false, skills: false, templates: false }, true);
+      return;
+    }
+    if (page.studio?.studio.id === 'sound' && page.soundTab === 'sfx' && !soundEffectsEnabled) {
+      navigatePage({ soundTab: null }, true);
+      return;
+    }
+    if (
+      (page.settings === 'brand-kit' && !brandKitEnabled)
+      || (page.designScene && !designStudioEnabled)
+      || ((page.scenarioHub || page.scenario) && !workflowsEnabled)
+      || (page.specialty?.id === 'game' && !gameStudioEnabled)
+    ) {
+      navigatePage({ explore: true, templates: false, ...lastExplore.current }, true);
+    }
+  }, [routerLocation.pathname, routerLocation.search, routerLocation.hash, routeCapabilities, pendingCreateScene, dynamicRouteCatalog.catalog, dynamicRouteCatalog.failed, page.settings, page.designScene, page.scenarioHub, page.scenario, page.specialty, page.studio?.studio.id, page.soundTab, localAgentsEnabled, modelProvidersEnabled, brandKitEnabled, designStudioEnabled, workflowsEnabled, gameStudioEnabled, soundEffectsEnabled, navigatePage]);
   const presentation = workspacePresentation(location.search);
   const guard = useRef<EditorGuard | null>(null);
   const [editorState, setEditorState] = useState<Pick<EditorGuard, 'blocked' | 'saveState' | 'message'> | null>(null);
@@ -183,14 +244,18 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (guard.current?.blocked) throw new Error(guard.current.message || t('Working…'));
     await (guard.current?.waitForSaves ?? waitForSaves)();
   }, [waitForSaves, t]);
-  const navigate = useCallback((url: string, replace = false) => {
+  const navigate = useCallback((url: string, replace = false, opened?: WorkspaceRoute) => {
     if (!onNavigate) { navigateWorkspace(url, replace); return; }
     const target = preservePresentation(url, location.search);
     void navigateWorkspaceHistory(target, replace).then(() => {
-      onNavigate(target);
+      onNavigate(target, opened);
     });
   }, [onNavigate]);
-  const workspace = useWorkspace(beforeViewChange, projectId, sessionId, navigate, { externalHistoryGuard: Boolean(onNavigate) });
+  const workspace = useWorkspace(beforeViewChange, projectId, sessionId, navigate, {
+    externalHistoryGuard: Boolean(onNavigate),
+    allowUnscopedStatusFallback: !editorRoute,
+    onStaleProjectId: onInvalidProject,
+  });
   const fallbackActingRef = useRef(false);
   const [blockerError, setBlockerError] = useState<{ message: string } | null>(null);
   useEffect(() => { setBlockerError(null); }, [projectId, sessionId]);
@@ -237,6 +302,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     collectionSkillTrigger.current = null;
   }, [page.templateCollection, page.skill]);
   const [narrow, setNarrow] = useState(() => window.innerWidth < 768);
+  const [mobileViewport, setMobileViewport] = useState(() => window.innerWidth < 640);
+  const [phone] = useState(() => isMobile(window.navigator).phone);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
@@ -245,8 +312,39 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
-  const editorRoute = !settings && !pageOpen;
+  useEffect(() => {
+    const activePage = settings
+      ? `settings:${settings}`
+      : assetsOpen
+        ? 'assets'
+        : skillsOpen
+          ? 'skills'
+          : templatesPage
+            ? 'templates'
+            : page.notFound
+              ? 'not_found'
+              : page.motion
+              ? 'motion'
+              : page.explore
+                ? 'explore'
+                : page.modelOverview
+                  ? 'model_overview'
+                  : page.modelHub
+                    ? 'model_hub'
+                    : page.designScene
+                      ? 'design_scene'
+                      : page.studio
+                        ? 'creative_studio'
+                        : 'editor';
+    setObservabilityContext({
+      projectId: projectId ?? null,
+      sessionId: sessionId ?? null,
+      page: activePage,
+    });
+  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio]);
   const editorActive = editorRoute && !connectionsOpen;
+  const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
+  const desktopEditorVisible = editorRoute && !mobileEditorGate;
   const motionTemplatesOpen = page.motion && !templatesPage && !settings;
   const previousOperationError = useRef('');
   useEffect(() => {
@@ -260,7 +358,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => setSidebarOpen(editorRoute && !narrow), [editorRoute, narrow]);
   const navigationCollapsed = !editorActive;
   const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), []);
-  const openEditor = () => { navigatePage({ motion: false, templates: false }); if (narrow) setSidebarOpen(false); };
+  const openEditor = useCallback(() => { navigatePage({ motion: false, templates: false }); if (narrow) setSidebarOpen(false); }, [navigatePage, narrow]);
   const openAssets = useCallback(() => { navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false }); }, [navigatePage]);
   const openSkills = useCallback((skillCategory: SkillCategory | null = null, trigger?: HTMLElement) => {
     skillsTrigger.current = trigger ?? null;
@@ -268,7 +366,15 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [navigatePage]);
   const openSettings = useCallback((section: SettingsSection, entry?: McpEntry) => {
     if (entry) connectionEntry.current = entry;
-    navigatePage({ settings: section, mcpInSettings: section === 'mcp', assets: false, skills: false, templates: false },
+    const localEnabled = isCloudFeatureEnabled('localAgents');
+    const providersEnabled = isCloudFeatureEnabled('modelProviders');
+    const resolvedSection: SettingsSection =
+      section === 'providers' && !providersEnabled
+        ? 'models'
+        : section === 'local' && !localEnabled
+          ? (providersEnabled ? 'providers' : 'models')
+          : section;
+    navigatePage({ settings: resolvedSection, mcpInSettings: resolvedSection === 'mcp', assets: false, skills: false, templates: false },
       false, entry ? 'from-page' : undefined);
   }, [navigatePage]);
   const applicationRef = useRef<HTMLDivElement>(null);
@@ -281,19 +387,50 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (!settingsSource || !restoreWorkspaceSource(settingsSource)) openHome();
   };
   useEffect(() => {
-    const open = () => openSettings('local');
+    const open = () => openSettings(
+      isCloudFeatureEnabled('localAgents')
+        ? 'local'
+        : isCloudFeatureEnabled('modelProviders')
+          ? 'providers'
+          : 'models',
+    );
     window.addEventListener('motion:agents-open', open);
     return () => window.removeEventListener('motion:agents-open', open);
   }, [openSettings]);
   useEffect(() => {
     const query = window.matchMedia('(max-width: 767px)');
+    const mobileQuery = window.matchMedia('(max-width: 639px)');
     const update = () => {
       // Close the desktop list in the same render that enables the modal drawer.
       if (query.matches) setSidebarOpen(false);
       setNarrow(query.matches);
+      setMobileViewport(mobileQuery.matches);
     };
-    query.addEventListener('change', update); return () => query.removeEventListener('change', update);
+    query.addEventListener('change', update);
+    mobileQuery.addEventListener('change', update);
+    return () => {
+      query.removeEventListener('change', update);
+      mobileQuery.removeEventListener('change', update);
+    };
   }, []);
+  useEffect(() => {
+    const appEl = applicationRef.current;
+    if (!appEl) return;
+    const syncWorkspaceTop = () => {
+      const workspaceEl = appEl.querySelector<HTMLElement>(':scope > .motion-workspace');
+      if (!workspaceEl) return;
+      const top = Math.max(0, Math.round(workspaceEl.getBoundingClientRect().top));
+      document.documentElement.style.setProperty('--om-workspace-top', `${top}px`);
+    };
+    syncWorkspaceTop();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncWorkspaceTop);
+    observer.observe(appEl);
+    for (const child of appEl.children) {
+      if (child instanceof HTMLElement) observer.observe(child);
+    }
+    return () => observer.disconnect();
+  }, [bfBannerVisible, hostChrome]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings('general'); }
@@ -301,21 +438,166 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, [editorActive, openSettings, toggleSidebar]);
+  const cloudWeb = useCloudWebMode();
+  const guestMode = cloudWeb && Boolean(workspace.authRequired);
+  useEffect(() => {
+    if (!guestMode || typeof window === 'undefined') return;
+    if (!window.location.hash.startsWith('#project/')) return;
+    if (!page.explore && !page.motion && !page.settings && !page.assets && !page.studio) return;
+    const hashProject = parseProjectIdFromHash(window.location.hash);
+    if (hashProject && onInvalidProject) {
+      onInvalidProject(hashProject);
+      return;
+    }
+    const cleanUrl = `${window.location.pathname}${window.location.search}`;
+    try {
+      window.history.replaceState(window.history.state, '', cleanUrl);
+    } catch {
+      // Ignore history API restrictions in embedded frames.
+    }
+  }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
+  const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
+    const returnTo = currentReturnToPath();
+    saveAuthPendingDraft({
+      action: intent.action,
+      templateId: intent.templateId,
+      instruction: intent.instruction,
+      idempotencyKey: intent.idempotencyKey,
+      returnTo,
+      autoResume: true,
+    });
+    if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: intent.action === 'use_template' ? 'template_use' : 'header_signin',
+        returnTo,
+      });
+      return;
+    }
+    const loginUrl = buildLoginUrl(returnTo);
+    if (isDesktopApp()) {
+      void startDesktopBrowserLogin({ loginUrl, returnTo });
+    } else {
+      window.location.assign(loginUrl);
+    }
+  }, [cloudWeb]);
+  const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
+    if (draft.action === 'use_template' && draft.templateId) {
+      return sessionId
+        ? workspace.createArtifact(sessionId, draft.templateId, draft.idempotencyKey)
+        : workspace.startSession(draft.instruction, draft.templateId, 'motion', draft.idempotencyKey);
+    }
+    if (draft.action === 'create_project') {
+      return workspace.create(draft.instruction, draft.idempotencyKey);
+    }
+    if (draft.action === 'open_editor') {
+      const target = workspace.projects[0];
+      if (target) {
+        if (target.id === projectId) {
+          openEditor();
+          return true;
+        }
+        return workspace.open('projects', target.id);
+      }
+      return workspace.create(undefined, draft.idempotencyKey);
+    }
+    if (draft.templateId) {
+      return sessionId
+        ? workspace.createArtifact(sessionId, draft.templateId, draft.idempotencyKey)
+        : workspace.startSession(draft.instruction, draft.templateId, 'motion', draft.idempotencyKey);
+    }
+    if (draft.instruction) {
+      return workspace.startSession(draft.instruction, undefined, 'motion', draft.idempotencyKey);
+    }
+    return true;
+  }, [sessionId, workspace.createArtifact, workspace.startSession, workspace.create, workspace.open, workspace.projects, projectId, openEditor]);
+  const autoResumeRef = useRef<{ key: string; failures: number; waiting: boolean } | null>(null);
+  const autoResumeTimer = useRef<number | undefined>(undefined);
+  const [autoResumeRetry, setAutoResumeRetry] = useState(0);
+  useEffect(() => () => window.clearTimeout(autoResumeTimer.current), []);
+  useEffect(() => {
+    if (!workspace.status || guestMode || workspace.busy) return;
+    const pending = readAuthPendingDraft();
+    if (!pending?.autoResume) return;
+    if (pending.action === 'open_editor' && !workspace.catalogLoaded) return;
+    const previous = autoResumeRef.current?.key === pending.idempotencyKey ? autoResumeRef.current : null;
+    if (previous?.waiting) return;
+    const attempt = { key: pending.idempotencyKey, failures: previous?.failures ?? 0, waiting: true };
+    autoResumeRef.current = attempt;
+    // A finished chain must not block a later sign-in that re-saves the same intent and key.
+    const release = () => { if (autoResumeRef.current === attempt) autoResumeRef.current = null; };
+    void resumePendingDraft(pending).then(ok => {
+      const latest = readAuthPendingDraft();
+      if (!latest || latest.idempotencyKey !== pending.idempotencyKey) {
+        release();
+        return;
+      }
+      if (ok) {
+        release();
+        clearAuthPendingDraft();
+      } else if (latest.autoResume && attempt.failures < AUTO_RESUME_RETRY_DELAYS_MS.length) {
+        // A sign-in failure replaces the intent without autoResume, so only other failures retry here.
+        autoResumeTimer.current = window.setTimeout(() => {
+          attempt.failures += 1;
+          attempt.waiting = false;
+          setAutoResumeRetry(value => value + 1);
+        }, AUTO_RESUME_RETRY_DELAYS_MS[attempt.failures]);
+      } else {
+        release();
+        saveAuthPendingDraft({
+          action: latest.action,
+          returnTo: latest.returnTo,
+          idempotencyKey: latest.idempotencyKey,
+          templateId: latest.templateId,
+          instruction: latest.instruction,
+          projectId: latest.projectId,
+          homeDraftSnapshot: latest.homeDraftSnapshot,
+          autoResume: false,
+        });
+        // The template detail is a modal dialog that makes the Continue prompt behind it inert.
+        if (readWorkspacePage(location.search, location.hash, location.pathname).template) {
+          writeWorkspaceHistory(workspacePageHref(location.href, { template: null }), true);
+        }
+      }
+    });
+  }, [workspace.status, workspace.catalogLoaded, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry]);
   const libraryBusy = workspace.busy || blocked || Boolean(editorState?.blocked);
-  const switchingDisabled = libraryBusy || !workspace.status;
-  const motionEditorDisabled = switchingDisabled || workspace.projects.length === 0;
+  const switchingDisabled = libraryBusy || (!workspace.status && !guestMode);
+  const canReturnToBlockedEditor = Boolean(editorState?.blocked && projectId && !workspace.busy && !blocked);
+  const motionEditorBusy = workspace.busy || blocked || (Boolean(editorState?.blocked) && !canReturnToBlockedEditor);
+  const motionEditorDisabled =
+    motionEditorBusy
+    || (!guestMode && (!workspace.status || (!workspace.catalogLoaded && workspace.projects.length === 0)));
   const openMotionEditor = async (selection: 'first' | 'last') => {
     if (motionEditorDisabled) return;
+    if (guestMode) {
+      startGuestSignIn({ action: 'open_editor' });
+      return;
+    }
+    if (canReturnToBlockedEditor) {
+      openEditor();
+      return;
+    }
     const current = projectId ?? workspace.activeProjectId;
     const previous = selection === 'last' ? workspace.projects.find(project => project.id === current) : undefined;
     const target = previous ?? workspace.projects[0];
-    if (!target) return;
+    if (!target) {
+      if (!await workspace.create() && !motionTemplatesOpen) {
+        navigationToast.showToast(t('Could not open project'), 'error', 'feedback');
+      }
+      return;
+    }
     if (target.id === projectId) openEditor();
     else if (!await workspace.open('projects', target.id) && !motionTemplatesOpen) {
       navigationToast.showToast(t('Could not open project'), 'error', 'feedback');
     }
   };
-  const archives = useProjectArchives(workspace, beforeViewChange, switchingDisabled, () => { if (narrow) setSidebarOpen(false); });
+  const archives = useProjectArchives(
+    workspace,
+    beforeViewChange,
+    switchingDisabled,
+    () => { if (narrow) setSidebarOpen(false); },
+  );
   const reconnecting = Boolean(workspace.connectionError && isConnectionFailure(workspace.connectionError));
   const workspaceNotice = workspace.errorSource === 'connection' && reconnecting ? '' : workspace.error;
   const notice = workspaceNotice || message || editorState?.message || "";
@@ -324,13 +606,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   // Hiding a notice never clears an editor's write guard. New errors reset the dismissal.
   const visibleNotice = notice && dismissedNotice !== noticeKey;
   if (!notice && dismissedNotice !== null) setDismissedNotice(null);
-  const openLibrary: WorkspaceChrome['openLibrary'] = (trigger, template, collection) => {
-    if (templatesPage && !page.creators && page.templateCollection === (collection ?? null) && !template) return;
+  const openLibrary: WorkspaceChrome['openLibrary'] = (trigger, template, collection, industry) => {
+    if (templatesPage && !page.creators && page.templateCollection === (collection ?? null) && page.templateIndustry === industry && !template) return;
     libraryTrigger.current = trigger ?? null;
     workspace.clearError();
     const openCollection = Boolean(collection) || !template;
     cardPreview.current = !openCollection && template ? { template, locale } : null;
-    navigatePage({ templates: openCollection, template: template?.id ?? null, templateCollection: openCollection ? (collection ?? null) : null, creators: false, creator: null, ...(page.templateCollection === 'black-friday' && { skill: null }) },
+    navigatePage({ templates: openCollection, template: template?.id ?? null, templateCollection: openCollection ? (collection ?? null) : null, templateIndustry: industry, creators: false, creator: null, ...(page.templateCollection === 'black-friday' && { skill: null }) },
       false, collection === 'black-friday' && page.explore && !connectionsOpen ? 'from-page' : undefined);
   };
   const openMotionTemplates = (trigger?: HTMLElement) => {
@@ -354,7 +636,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     preloadWorkspaceSurface('agent');
     navigatePage({ superAgent: true, superAgentChat: chatId, settings: null, assets: false, skills: false, templates: false, template: null });
   }, [navigatePage]);
-  const value: WorkspaceChrome = { workspace, switchingDisabled, saveState: editorState?.saveState || saveState, registerEditor, beforeViewChange,
+  const value: WorkspaceChrome = { workspace, switchingDisabled, guestMode, startGuestSignIn, saveState: editorState?.saveState || saveState, registerEditor, beforeViewChange,
     openLibrary,
     openConnections: entry => {
       connectionEntry.current = entry;
@@ -374,7 +656,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         {close => <WorkspaceSidebar archives={archives} currentId={projectId} close={close} expand={() => { close(); toggleSidebar(); }} onNavigate={close} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />}
       </WorkspaceProjectsButton>
     </span> : null,
-    settingsOpen: Boolean(settings) || pageOpen };
+    settingsOpen: Boolean(settings) || pageOpen || mobileEditorGate };
   const openSkill = (skill: string) => {
     const specialty = creativeStudios.find((entry): entry is TechniqueStudio => entry.surface === 'techniques' && entry.techniques.some(id => id === skill));
     navigatePage({ ...(specialty ? { specialty } : { skills: true }), skill, templates: false, ...lastExplore.current });
@@ -386,9 +668,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     // A brief started from a technique studio keeps its Skill so its draft stays separate from other studios' briefs.
     const skill = typeof seed === 'object' && (studio?.studio.surface === 'techniques' || (studio?.landing && page.specialty)) ? page.skill : null;
     if (studio && seed) {
-      studioDrafts.current.set(studioDraftKey(studio, skill), typeof seed === 'string'
+      const key = studioDraftKey(studio, skill);
+      const existing = studioDrafts.current.get(key);
+      const nextDraft: AssetDraft = typeof seed === 'string'
         ? { modality: studio.scene.modality, prompt: seed, references: [] }
-        : seed);
+        : (!seed.prompt && !seed.guideExample && !seed.references.length && existing?.prompt
+          ? { ...existing, model: undefined, source: undefined, preferredModel: seed.preferredModel ?? existing.preferredModel }
+          : seed);
+      studioDrafts.current.set(key, nextDraft);
       setStudioVisit(number => number + 1);
     }
     navigatePage({ studio, skill, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
@@ -398,7 +685,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const chooseStudio = (entry: CreativeStudio, kind?: Modality, fromPage = false) => {
     if (entry.surface === 'techniques') navigatePage({ specialty: entry, skill: null, templates: false, ...lastExplore.current });
     else if (entry.surface === 'editor') navigatePage({ motion: true, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
-    else if (entry.id === 'design' && !kind) navigatePage({ designScene: defaultDesignScene, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
+    else if (entry.id === 'design' && !kind) {
+      if (designStudioEnabled) navigatePage({ designScene: defaultDesignScene, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
+      else openStudio(studioDestination(entry, 'text-to-image'), undefined, fromPage);
+    }
     else if (entry.id === 'cinema' && !kind) navigatePage({ cinemaLanding: true, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
     else if (!kind && hasStudioHome(entry)) openStudio({ ...studioDestination(entry, page.studio?.studio.id === entry.id ? page.studio.scene.id : null), home: true }, undefined, fromPage);
     else if (kind === 'audio') {
@@ -426,9 +716,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const openScenario = useCallback((scenario: ScenarioId, runId?: string, fromPage = false) => {
     navigatePage({ scenario, scenarioRun: runId ?? null, scenarioStep: null, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   }, [navigatePage]);
-  const visibleSettings = templatesPage || standaloneMcp ? null : settings;
-  const superAgentActive = page.superAgent && !visibleSettings && !templatesPage;
-  const currentPage = templatesPage || page.explore || skillsOpen ? 'explore' : standaloneMcp ? 'mcp' : superAgentActive ? 'agent' : null;
+  const currentPage = templatesPage || page.explore || skillsOpen ? 'explore' : standaloneMcp ? 'mcp' : null;
   // Count arrivals to template and discovery pages. Media forms report their own scene views.
   const routeView = resolveRouteArrival(page, templatesPage);
   useEffect(() => {
@@ -477,7 +765,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     else if (action === 'open-mcp-connect') openMcp();
     else if (action === 'new-project') navigatePage({ explore: true, templates: false });
     else if (action === 'check-updates') {
-      void getDesktopBridge()?.checkForUpdates();
+      void getDesktopHostBridge()?.invoke(HOST_CAPABILITIES.UPDATER, 'checkForUpdates');
       openSettings('about');
     } else if (action === 'export-logs') {
       void exportDesktopDiagnosticBundle().then(result => {
@@ -492,7 +780,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         }
       });
     } else if (action === 'report-issue') {
-      void openExternalUrl(`${GITHUB_REPOSITORY}/issues/new/choose`);
+      void openExternalUrl(`${GITHUB_REPOSITORY}/issues`);
     } else if (action === 'join-community-feishu') {
       void openExternalUrl(feishu.href);
     } else if (action === 'join-community-discord') {
@@ -501,14 +789,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       window.location.reload();
     }
   };
-  useEffect(() => {
-    const bridge = getDesktopBridge();
-    if (!bridge || typeof bridge.subscribeMenuActions !== 'function') return;
-    return bridge.subscribeMenuActions(action => desktopMenuHandlerRef.current(action));
-  }, []);
+  useEffect(() => subscribeDesktopMenuActions(action => desktopMenuHandlerRef.current(action)), []);
+  const visibleSettings = templatesPage || standaloneMcp ? null : settings;
   const showStudioBackToExplore = page.studio?.scene.modality === 'image' && fromExplore && !sourcePage.community && !sourcePage.medium;
   const openTemplateFromOverlay = (id: string) => {
-    if (!switchingDisabled) void (sessionId ? workspace.createArtifact(sessionId, id) : workspace.startSession(undefined, id));
+    if (switchingDisabled) return;
+    if (guestMode) {
+      startGuestSignIn({ action: 'use_template', templateId: id });
+      return;
+    }
+    void (sessionId ? workspace.createArtifact(sessionId, id) : workspace.startSession(undefined, id));
   };
   const overlaySharedProps = {
     page,
@@ -520,7 +810,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     detailOnly,
     libraryBusy,
     switchingDisabled,
-    workspaceError: workspace.error,
+    guestMode,
+    onGuestTemplateSignIn: (templateId: string, requestId: string) =>
+      startGuestSignIn({ action: 'use_template', templateId, idempotencyKey: requestId }),
+    workspaceError: guestMode && workspace.errorSource === 'connection' ? '' : workspace.error,
     cardPreview,
     libraryTrigger,
     collectionSkillTrigger,
@@ -529,7 +822,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     closeStandalonePreview,
     returnToExplore,
     openSkill,
-    openScenario,
+    openScenario: workflowsEnabled ? openScenario : undefined,
     openProject: (id: string) => workspace.open('projects', id),
     openTemplate: openTemplateFromOverlay,
   };
@@ -543,10 +836,17 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
 
   return <WorkspaceChromeContext.Provider value={value}>
+    {cloudWeb && <WorkspaceGoogleOneTap
+      bfBannerVisible={bfBannerVisible}
+      hostChrome={hostChrome}
+      showToast={navigationToast.showToast}
+      dismissToast={navigationToast.dismissToast}
+    />}
     <StudioToastViewport {...navigationToast} />
     <StudioConnectionToast reconnecting={reconnecting} />
+    <DesktopUpdatePrompt />
     {archives.manager}
-    <Dialog.Root open={sidebarOpen && narrow && editorActive} onOpenChange={setSidebarOpen}>
+    <Dialog.Root open={sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
       {bfBannerVisible && <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />}
       <ApplicationHeader atExploreHome={navPage.explore && !navPage.community && !navPage.medium && !navConnectionsOpen}
@@ -556,8 +856,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         onOpenAgentStart={openAgentStart}
         designActive={!navTemplatesPage && Boolean(navPage.designScene)} cinemaActive={!navTemplatesPage && navPage.cinemaLanding}
         scenarioActive={!navTemplatesPage && !navSettings ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null)) : null}
-        onOpenScenario={(id, runId) => openScenario(id, runId)}
-        onOpenScenarioHub={() => openScenarioHub()}
+        onOpenScenario={workflowsEnabled ? (id, runId) => openScenario(id, runId) : undefined}
+        onOpenScenarioHub={workflowsEnabled ? () => openScenarioHub() : undefined}
         onNewAgentChat={() => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, settings: null, assets: false, skills: false, templates: false, template: null })}
         onAgentChat={chatId => navigatePage({ superAgent: true, superAgentChat: chatId, superAgentMode: null, settings: null, assets: false, skills: false, templates: false, template: null })}
         onOpenDesignScene={designScene => navigatePage({ designScene, designProject: null, templates: false, ...lastExplore.current })}
@@ -571,6 +871,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         onOpenMcp={() => openMcp(undefined, undefined, false)}
         onNotify={(msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback')}
         onNavigate={openStudio} onNavigateSound={openAudioNav} />
+      {cloudWeb && <AuthRecoveryNotice
+        signedIn={!guestMode && Boolean(workspace.status)}
+        onRetry={workspace.retryConnection}
+        onResumePendingDraft={resumePendingDraft}
+      />}
       <div className="motion-workspace">
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
@@ -582,11 +887,20 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       {!narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
-      <div className="motion-workspace-content" hidden={!editorRoute} aria-hidden={!editorRoute} inert={!editorRoute}>
+      <div className="motion-workspace-content" hidden={!desktopEditorVisible} aria-hidden={!desktopEditorVisible} inert={!desktopEditorVisible}>
         {visibleNotice && <ErrorNotice key={noticeKey} message={notice}
           onDismiss={() => { setDismissedNotice(noticeKey); if (workspaceNotice) workspace.clearError(); }} />}
         {children}
       </div>
+      {mobileEditorGate && (
+        <div className="om-explore-host">
+          <MobileEditorDesktopGuide
+            href={location.href}
+            onExplore={openHome}
+            onCopyFeedback={(feedbackMessage, tone) => navigationToast.showToast(feedbackMessage, tone, 'feedback')}
+          />
+        </div>
+      )}
       <RouteViewport
         page={page}
         projectId={projectId}
@@ -636,9 +950,81 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    <MonetizationGateModal />
+    {cloudWeb ? <EntitlementModalHost /> : <MonetizationGateModal />}
     <Magi2LaunchModal trackingPage={navTrackingPage} suppressed={hostChrome || presentation.embedded} />
   </WorkspaceChromeContext.Provider>;
+}
+
+export function WorkspaceGoogleOneTap({
+  bfBannerVisible,
+  hostChrome,
+  showToast,
+  dismissToast,
+  navigateToLogin,
+}: {
+  bfBannerVisible: boolean;
+  hostChrome: boolean;
+  showToast: ReturnType<typeof useToast>['showToast'];
+  dismissToast: ReturnType<typeof useToast>['dismissToast'];
+  navigateToLogin?: (url: string) => void;
+}) {
+  const { locale, t } = useI18n();
+  const { account, error, refresh } = useAccountSummary();
+  const oneTapErrorToastIdRef = useRef<number | null>(null);
+  const handleOneTapError = useCallback(
+    (_errorMessage: string, errorCode?: RegisteredLoginErrorCode) => {
+      if (oneTapErrorToastIdRef.current !== null) {
+        dismissToast(oneTapErrorToastIdRef.current);
+        oneTapErrorToastIdRef.current = null;
+      }
+      const displayMessage =
+        errorCode === 'ACCOUNT_BANNED'
+          ? t('Account temporarily suspended. We detected abnormal payment risk on this account and have temporarily suspended account access. If you believe this is a mistake, please contact support@open-design.ai and we will help investigate.')
+          : errorCode === 'ACCOUNT_FROZEN'
+            ? t('This account is frozen or scheduled for deletion.')
+            : errorCode === 'LINK_CONFIRM_REQUIRED'
+              ? t('An account with this email already exists. Sign in with your existing method to verify and link your account.')
+              : errorCode === 'EMAIL_DOMAIN_BLOCKED'
+                ? t('This email domain is not eligible for quick sign-in. Please sign in with another method.')
+                : t('Sign-in failed. Please try again or choose another sign-in method.');
+      oneTapErrorToastIdRef.current = showToast(
+        displayMessage,
+        'error',
+        'feedback',
+        {
+          key: 'onetap-go-login',
+          label: t('Go to sign in'),
+          onClick: () => {
+            const loginUrl = buildLoginUrl();
+            if (navigateToLogin) {
+              navigateToLogin(loginUrl);
+            } else {
+              window.location.assign(loginUrl);
+            }
+          },
+        },
+      );
+    },
+    [dismissToast, showToast, t, navigateToLogin],
+  );
+  const handleOneTapSuccess = useCallback(() => {
+    if (oneTapErrorToastIdRef.current !== null) {
+      dismissToast(oneTapErrorToastIdRef.current);
+      oneTapErrorToastIdRef.current = null;
+    }
+  }, [dismissToast]);
+  return (
+    <MotionGoogleOneTap
+      account={account}
+      accountError={error}
+      bfBannerVisible={bfBannerVisible}
+      hostChrome={hostChrome}
+      refreshAccount={async () => { await refresh(false); }}
+      onError={handleOneTapError}
+      onSuccess={handleOneTapSuccess}
+      locale={locale}
+    />
+  );
 }
 
 function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery, onNavigate, openSettings, openTemplates }: {
@@ -647,10 +1033,10 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
   openTemplates: (trigger?: HTMLElement) => void;
 }) {
   const { t } = useI18n();
-  const { workspace, switchingDisabled } = useWorkspaceChrome();
+  const { workspace, switchingDisabled, guestMode, startGuestSignIn } = useWorkspaceChrome();
   const projects = workspace.projects;
   const filtered = rankSearchResults(projects, query, project => ({ id: project.id, title: project.title })).map(r => r.item);
-  const loadingProjects = !workspace.status && !workspace.error && projects.length === 0;
+  const loadingProjects = !guestMode && !workspace.status && !workspace.error && projects.length === 0;
   return <aside className="motion-sidebar" aria-label={t('Workspace navigation')}>
     <div className="motion-sidebar-brand">
       <strong className="om-subtitle">{t('Workspace')}</strong>
@@ -666,7 +1052,11 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
         <Tooltip label={t('New project')}>
           <IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('New project')} disabled={switchingDisabled} onClick={event => {
             void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
-            void workspace.create();
+            if (guestMode && startGuestSignIn) {
+              startGuestSignIn({ action: 'create_project' });
+            } else {
+              void workspace.create();
+            }
             onNavigate?.();
           }} icon={<MotionIcon name="plus-thin" size={20} />} />
         </Tooltip>
@@ -677,6 +1067,10 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
       {loadingProjects && ['75%', '55%', '65%'].map(width => <div key={width} className="motion-session pointer-events-none" data-testid="project-list-skeleton" aria-hidden="true">
         <Skeleton style={{ width, height: 'var(--motion-space-16)' }} />
       </div>)}
+      {guestMode && !filtered.length && <div className="motion-session-empty" data-testid="project-list-guest">
+        <p>{t('Sign in with OpenDesign to view your projects.')}</p>
+        {startGuestSignIn && <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={() => { startGuestSignIn({ action: 'open_editor' }); onNavigate?.(); }}>{t('Sign in with OpenDesign')}</Button>}
+      </div>}
       {workspace.status && !filtered.length && <p className="motion-session-empty">{t(query ? 'No matching projects' : 'Create a project with your Agent to start editing.')}</p>}
       {filtered.map(project => <DisclosureRow key={project.id} className="om-project-sidebar-row" active={currentId === project.id}
         action={<ProjectArchiveMenu projectId={project.id} title={project.title} archives={archives} />}>

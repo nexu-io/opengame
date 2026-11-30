@@ -7,6 +7,13 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { McpEntry } from './pageTracking';
 
+export type GuestSignInIntent = {
+  action: 'use_template' | 'create_project' | 'open_editor';
+  templateId?: string;
+  instruction?: string;
+  idempotencyKey?: string;
+};
+
 export type WorkspaceSurfaceKey =
   | 'explore'
   | 'agent'
@@ -25,8 +32,10 @@ export type WorkspaceSurfaceKey =
 export type WorkspaceChrome = {
   workspace: ReturnType<typeof useWorkspace>;
   switchingDisabled: boolean;
+  guestMode?: boolean;
+  startGuestSignIn?: (intent: GuestSignInIntent) => void;
   saveState: string;
-  openLibrary: (trigger?: HTMLElement, template?: GalleryTemplate, collection?: TemplateCollection) => void;
+  openLibrary: (trigger?: HTMLElement, template?: GalleryTemplate, collection?: TemplateCollection, industry?: string) => void;
   /** Opens the MCP connection page; `entry` records which control opened it. */
   openConnections: (entry: McpEntry) => void;
   openModelSettings: () => void;

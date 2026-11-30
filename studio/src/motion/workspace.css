@@ -1,12 +1,16 @@
 /* Workspace navigation, project conversation and native editing are separate surfaces. */
+.om-assets-host { container: asset-workspace / inline-size; flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.om-assets-host[hidden] { display: none; }
+.om-skills-host { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.om-skills-host[hidden] { display: none; }
+.om-asset-pagination { display: flex; justify-content: center; align-items: center; gap: var(--motion-space-16); margin-block: var(--motion-space-24); }
 .motion-workspace { position: relative; display: flex; height: 100%; min-height: 0; width: 100%; overflow: hidden; color: var(--motion-text); background: var(--motion-bg); }
 /* The workspace is fixed; focusing portaled dock controls must not scroll it. */
 .motion-workspace-content { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; background: var(--motion-panel); overflow: clip; }
 .motion-workspace-content:has(.om-gf-container[data-fallback-fullscreen="true"]) { container-type: normal; overflow: visible; }
 .motion-workspace-content > .h-full { flex: 1; min-height: 0; height: auto; }
-.motion-project-surface, .motion-project-presentation { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.motion-project-surface { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .motion-project-editor { position: absolute; inset: 0; display: flex; flex-direction: column; }
-.motion-project-presentation[data-editor-initializing="true"] > .motion-project-editor { visibility: hidden; }
 .motion-editor-loading { position: absolute; inset: 0; }
 .motion-editor-placeholder { position: absolute; inset: 0; display: grid; }
 .motion-editor-placeholder-header { display: flex; align-items: center; padding-inline: var(--motion-space-12); }
@@ -41,8 +45,8 @@
 .motion-sidebar-footer strong, .motion-sidebar-footer small { display: block; font-size: var(--motion-text-sm); font-weight: var(--motion-weight-medium); }
 .motion-sidebar-footer small { font-size: var(--motion-text-step-10); margin-top: 4px; color: var(--motion-dim); }
 .motion-workspace-menu { display: inline-flex; flex-shrink: 0; }
-.motion-sidebar-backdrop { position: fixed; inset: 0; background: var(--motion-overlay); z-index: 100; }
-.motion-sidebar-drawer { position: fixed; inset: 0 auto 0 0; width: min(260px, calc(100vw - 32px)); z-index: 101; outline: none; box-shadow: var(--motion-shadow-md); }
+.motion-sidebar-backdrop { position: fixed; inset: var(--om-desktop-safe-top, 0px) 0 0 0; background: var(--motion-overlay); z-index: 100; }
+.motion-sidebar-drawer { position: fixed; inset: var(--om-desktop-safe-top, 0px) auto 0 0; width: min(260px, calc(100vw - 32px)); z-index: 101; outline: none; box-shadow: var(--motion-shadow-md); }
 .motion-sidebar-drawer .motion-sidebar { width: 100%; height: 100%; padding-top: 11.5px; }
 .motion-workspace-notice { display: flex; gap: 16px; justify-content: space-between; align-items: center; padding: 8px 18px; color: var(--motion-danger); background: var(--motion-danger-soft); font-size: var(--motion-text-sm); flex-shrink: 0; }
 /* Project navigation overlays the editor at every viewport size. */
@@ -113,6 +117,26 @@
 .motion-route-state h1 { font-size: var(--motion-text-title); }
 .motion-route-state p { font-size: var(--motion-text-md); }
 .motion-route-state > div { display: flex; justify-content: center; gap: 12px; }
+.om-not-found { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; min-width: 0; min-height: 100%; padding: clamp(56px, 10vh, 128px) var(--motion-space-32) clamp(88px, 16vh, 180px); overflow: auto; background: var(--motion-workspace); color: var(--motion-text); }
+.om-not-found-content { display: flex; flex-direction: column; align-items: center; width: min(560px, 100%); margin-inline: auto; text-align: center; }
+.om-not-found-code { display: block; color: var(--motion-brand); font-family: var(--motion-font-display); font-size: clamp(64px, 7.5vw, 84px); font-weight: var(--motion-weight-bold); line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; user-select: none; }
+.om-not-found-title { margin: var(--motion-space-20) 0 0; color: var(--motion-strong); font-family: var(--motion-font-display); font-size: clamp(28px, 3vw, 36px); font-weight: var(--motion-weight-bold); letter-spacing: -0.03em; line-height: 1.2; }
+.om-not-found-copy { margin: var(--motion-space-14) 0 0; max-width: 440px; color: var(--motion-muted); font-size: var(--motion-text-step-15); line-height: 1.65; }
+.om-not-found-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--motion-space-12); margin-top: var(--motion-space-32); }
+.om-not-found-action { height: 44px; padding-inline: var(--motion-space-24); border-radius: var(--motion-radius-full); font-size: var(--motion-text-body); gap: var(--motion-space-8); }
+.om-not-found-arrow { display: inline-block; transition: transform var(--motion-duration-fast) var(--motion-ease-out); }
+.om-not-found-action:hover .om-not-found-arrow { transform: translateX(3px); }
+@media (prefers-reduced-motion: reduce) { .om-not-found-arrow { transition: none; } .om-not-found-action:hover .om-not-found-arrow { transform: none; } }
+.om-mobile-editor-guide { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; min-width: 0; min-height: 100%; padding: var(--motion-space-32) var(--motion-space-20) var(--motion-space-48); overflow: auto; background: var(--motion-workspace); color: var(--motion-text); }
+.om-mobile-editor-guide-content { display: flex; flex-direction: column; align-items: center; width: min(400px, 100%); margin-inline: auto; text-align: center; }
+.om-mobile-editor-guide-badge { display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: var(--motion-radius-lg); background: var(--motion-panel); border: 1px solid var(--motion-border); color: var(--motion-brand); }
+.om-mobile-editor-guide-title { margin: var(--motion-space-20) 0 0; color: var(--motion-strong); font-family: var(--motion-font-display); font-size: clamp(22px, 6vw, 28px); font-weight: var(--motion-weight-bold); letter-spacing: -0.02em; line-height: 1.25; }
+.om-mobile-editor-guide-copy { margin: var(--motion-space-12) 0 0; max-width: 340px; color: var(--motion-muted); font-size: var(--motion-text-body); line-height: 1.6; }
+.om-mobile-editor-guide-url { display: flex; align-items: center; gap: var(--motion-space-8); width: 100%; max-width: 100%; margin-top: var(--motion-space-20); padding: var(--motion-space-10) var(--motion-space-12); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-md); background: var(--motion-inset); color: var(--motion-muted); font-size: var(--motion-text-xs); text-align: left; }
+.om-mobile-editor-guide-url-icon { flex-shrink: 0; color: var(--motion-muted); }
+.om-mobile-editor-guide-url-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.om-mobile-editor-guide-actions { display: flex; flex-direction: column; width: 100%; gap: var(--motion-space-10); margin-top: var(--motion-space-24); }
+.om-mobile-editor-guide-action { width: 100%; height: 44px; justify-content: center; border-radius: var(--motion-radius-full); font-size: var(--motion-text-body); gap: var(--motion-space-8); }
 .motion-route-skeleton { display: grid; place-items: center; width: 100%; min-height: 100%; padding: var(--motion-space-28) var(--motion-space-32); background: var(--motion-bg); opacity: 0; animation: motion-route-fade-in 180ms ease-out 250ms forwards; }
 .motion-route-progress { position: absolute; top: 0; left: 0; right: 0; height: 2px; z-index: 40; pointer-events: none; overflow: hidden; opacity: 0; animation: motion-route-fade-in 140ms ease-out 200ms forwards; }
 .motion-route-progress::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 38%; background: linear-gradient(90deg, transparent, var(--motion-accent), transparent); animation: motion-route-progress-sweep 1.1s ease-in-out infinite; }
@@ -202,7 +226,7 @@
 .motion-artifact-editor { display: flex; flex: 1; min-width: 0; min-height: 0; width: 100%; container-type: inline-size; }
 .motion-artifact-editor > .h-full { flex: 1; min-width: 0; }
 .motion-web-browser { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--motion-panel); }
-.motion-web-page { display: block; width: 100%; height: 100%; object-fit: contain; object-position: top left; user-select: none; touch-action: none; }
+.motion-web-page { display: block; width: 100%; height: 100%; user-select: none; touch-action: none; }
 .motion-web-page[hidden] { display: none; }
 .motion-browser-keyboard { position: absolute; width: 1px; height: 1px; opacity: 0; bottom: 0; left: 0; resize: none; padding: 0; border: 0; }
 .motion-browser-feedback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 16px; padding: 32px; overflow-wrap: anywhere; background: var(--motion-panel); font-size: var(--motion-text-md); }

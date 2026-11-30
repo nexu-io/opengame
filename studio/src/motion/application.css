@@ -1,8 +1,8 @@
 /* Application geometry; all presentation primitives come from the design system. */
-.om-application { --om-project-navigation-width: 200px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px minmax(0, 1fr); height: 100%; width: 100%; min-height: 0; overflow: hidden; }
-.om-application[data-has-bf-banner="true"] { grid-template-rows: auto 46px minmax(0, 1fr); }
-.om-app-header { position: relative; z-index: 30; container-type: inline-size; grid-column: 1 / -1; display: flex; align-items: center; gap: var(--motion-space-16); padding: 0 var(--motion-space-8); min-width: 0; }
-.om-application > .motion-workspace { grid-column: 1; width: auto; height: auto; margin: 0 var(--motion-space-4) var(--motion-space-4); }
+.om-application { --om-project-navigation-width: 200px; display: flex; flex-direction: column; height: 100%; width: 100%; min-height: 0; overflow: hidden; }
+.om-app-header { position: relative; z-index: 30; flex: 0 0 var(--om-desktop-titlebar-height, 46px); height: var(--om-desktop-titlebar-height, 46px); container-type: inline-size; display: flex; align-items: center; gap: var(--motion-space-16); padding: 0 var(--motion-space-8); min-width: 0; }
+.om-application > :not(.om-app-header):not(.motion-workspace) { flex: 0 0 auto; }
+.om-application > .motion-workspace { flex: 1 1 0; min-height: 0; width: auto; height: auto; margin: 0 var(--motion-space-4) var(--motion-space-4); }
 .om-app-brand { display: flex; align-items: center; gap: var(--motion-space-8); flex: 0 0 auto; }
 .om-app-brand .motion-brand-lockup { height: var(--motion-space-16); }
 @container (width > 700px) {
@@ -194,7 +194,7 @@
 .om-provider-back { display: none !important; }
 .om-provider-list-state { display: none; }
 .om-settings-backdrop { position: fixed; inset: 0; z-index: 150; }
-.om-settings-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 151; width: min(540px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
+.om-settings-dialog { position: fixed; top: calc(50% + var(--om-desktop-safe-top, 0px) / 2); left: 50%; transform: translate(-50%, -50%); z-index: 151; width: min(540px, calc(100vw - 32px)); max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px); overflow: auto; }
 .om-settings-dialog > header { margin-bottom: var(--motion-space-24); }
 .om-provider-avatar-preview { display: flex; justify-content: center; }
 .om-provider-avatar-preview .om-avatar { width: 64px; height: 64px; font-size: var(--motion-text-title); border-radius: var(--motion-radius-full); }
@@ -216,6 +216,42 @@
 .om-account-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: var(--motion-space-16); }
 .om-account-metrics > .om-card { display: grid; gap: var(--motion-space-8); }
 .om-account-metrics p { margin-bottom: 0; }
+.om-plan-usage { display: grid; gap: 0; overflow: hidden; }
+.om-plan-usage-identity { min-width: 0; }
+.om-plan-usage-identity h2 { margin: 0; font-size: var(--motion-text-section); font-weight: var(--motion-weight-semibold); line-height: 32px; letter-spacing: -.4px; }
+.om-plan-usage-identity p { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0; }
+.om-plan-usage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.om-plan-usage-quota { display: grid; align-content: start; min-width: 0; }
+.om-plan-usage-quota .om-subtitle { margin: 0; }
+.om-plan-usage-quota > .om-settings-row { gap: var(--motion-space-8); }
+.om-plan-usage-figure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--motion-space-8); }
+.om-plan-usage-figure strong { font-size: var(--motion-text-display-sm); font-weight: var(--motion-weight-semibold); line-height: 40px; font-variant-numeric: tabular-nums; }
+[data-motion-studio] .om-plan-usage :is(.om-plan-usage-console, .om-plan-usage-upgrade, .om-plan-usage-recharge) { font-size: var(--motion-text-body); font-weight: var(--motion-weight-medium); line-height: 20px; text-decoration: none; }
+/* Light: the OpenDesign console plan card (AMR seats overview). */
+[data-motion-studio] .om-plan-usage[data-look="console"] { padding: 12px 12px 0; }
+.om-plan-usage[data-look="console"] .om-plan-usage-head { gap: 24px; min-height: 112px; padding: 25px 24px; border-radius: 8px; background-image: linear-gradient(var(--motion-console-plan-veil), var(--motion-console-plan-veil)), var(--om-plan-art); background-position: center; background-repeat: no-repeat; background-size: cover; }
+.om-plan-usage[data-look="console"] .om-plan-usage-identity h2 { color: var(--motion-console-plan-ink); }
+.om-plan-usage[data-look="console"] .om-plan-usage-identity p { margin-top: 8px; color: var(--motion-console-plan-muted); font-size: 13px; line-height: 22px; }
+.om-plan-usage[data-look="console"] .om-plan-usage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+[data-motion-studio] .om-plan-usage[data-look="console"] .om-plan-usage-console { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 8px 16px; border: 1px solid var(--motion-console-plan-secondary-border); border-radius: 10px; background: var(--motion-console-plan-secondary-bg); color: var(--motion-console-plan-secondary-ink); }
+[data-motion-studio] .om-plan-usage[data-look="console"] .om-plan-usage-console:hover { background: var(--motion-console-plan-secondary-hover); }
+[data-motion-studio] .om-plan-usage[data-look="console"] :is(.om-plan-usage-upgrade, .om-plan-usage-recharge) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; min-width: 84px; padding: 8px 16px; border-radius: 10px; }
+[data-motion-studio] .om-plan-usage[data-look="console"] .om-plan-usage-upgrade { background: var(--motion-console-plan-upgrade); color: var(--motion-console-plan-upgrade-ink); }
+[data-motion-studio] .om-plan-usage[data-look="console"] .om-plan-usage-upgrade:hover { background: var(--motion-console-plan-upgrade-hover); }
+[data-motion-studio] .om-plan-usage[data-look="console"] .om-plan-usage-recharge { background: var(--motion-console-plan-action); color: var(--motion-console-plan-action-ink); }
+[data-motion-studio] .om-plan-usage[data-look="console"] .om-plan-usage-recharge:hover { background: var(--motion-console-plan-action-hover); }
+.om-plan-usage[data-look="console"] .om-plan-usage-quotas { display: grid; padding: 28px 24px; }
+.om-plan-usage[data-look="console"] .om-plan-usage-quota { gap: var(--motion-space-12); }
+/* Dark: the Studio plan card. */
+[data-motion-studio] .om-plan-usage[data-look="studio"] { padding: 0; }
+.om-plan-usage[data-look="studio"] .om-plan-usage-head { gap: var(--motion-space-16); margin: var(--motion-space-8); padding: var(--motion-space-20) var(--motion-space-24); border-radius: var(--motion-radius-lg); background: var(--motion-dark-card-bg); border: 1px solid var(--motion-border-subtle); }
+.om-plan-usage[data-look="studio"] .om-plan-usage-identity { display: grid; gap: var(--motion-space-6); }
+.om-plan-usage[data-look="studio"] .om-plan-usage-identity p { color: var(--motion-muted); }
+[data-motion-studio] .om-plan-usage[data-look="studio"] .om-plan-usage-console { border-color: color-mix(in srgb, var(--motion-text) 28%, var(--motion-panel)); background: color-mix(in srgb, var(--motion-text) 12%, var(--motion-panel)); color: var(--motion-text); }
+[data-motion-studio] .om-plan-usage[data-look="studio"] .om-plan-usage-console:hover { background: color-mix(in srgb, var(--motion-text) 20%, var(--motion-panel)); }
+.om-plan-usage[data-look="studio"] .om-plan-usage-quotas { display: grid; padding: var(--motion-space-20) var(--motion-space-24); }
+.om-plan-usage[data-look="studio"] .om-plan-usage-quota { gap: var(--motion-space-8); }
+.om-plan-usage[data-look="studio"] [data-quota="balance"] > .om-subtitle { font-weight: var(--motion-weight-medium); color: var(--motion-neutral-n5); }
 .om-account-code { display: block; margin-top: var(--motion-space-12); font-family: var(--motion-font-mono); font-size: var(--motion-text-heading); }
 .om-preference-row { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-24); padding-block: var(--motion-space-20); }
 .om-preference-row + .om-preference-row { border-top: 1px solid var(--motion-border-subtle); }
@@ -313,7 +349,7 @@
 .om-project-sidebar-row .motion-session, .om-project-manager-row > .om-nav-row-link, .om-project-trashed-label { flex: 1; min-width: 0; }
 .om-project-manager-row { gap: var(--motion-space-4); padding-inline-start: var(--motion-space-4); }
 .om-project-trashed-label { padding-inline: var(--motion-space-10); font-size: var(--motion-text-md); }
-.om-settings-dialog.om-project-manager-dialog { display: flex; flex-direction: column; width: min(620px, calc(100vw - var(--motion-space-24))); max-height: min(72dvh, 560px); padding: var(--motion-space-16); overflow: clip; }
+.om-settings-dialog.om-project-manager-dialog { display: flex; flex-direction: column; width: min(620px, calc(100vw - var(--motion-space-24))); max-height: min(72dvh, 560px, calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-24))); padding: var(--motion-space-16); overflow: clip; }
 .om-settings-dialog.om-project-manager-dialog > header { flex: none; margin-bottom: var(--motion-space-12); }
 .om-project-manager, .om-project-manager-panel { min-height: 0; display: flex; flex-direction: column; gap: var(--motion-space-8); }
 .om-project-manager-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--motion-space-8); }
@@ -325,14 +361,14 @@
 .om-project-edit-form > p, .om-project-import-help > p { margin: 0; }
 .om-project-import-help { width: min(340px, calc(100vw - var(--motion-space-24))); max-height: var(--available-height); overflow: auto; padding: var(--motion-space-12); }
 @media (max-height: 430px) {
-  .om-settings-dialog.om-project-manager-dialog { max-height: calc(100dvh - var(--motion-space-24)); }
+  .om-settings-dialog.om-project-manager-dialog { max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-24)); }
 }
 
 /* Opt-in host-owned navigation when an embedding host provides navigation. */
-.om-application[data-host-chrome="true"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.om-application[data-host-chrome="true"] { display: flex; flex-direction: column; }
 [data-motion-studio] .om-application[data-host-chrome="true"] { background: var(--motion-panel); }
 .om-application[data-host-chrome="true"] > :is(.om-app-header, .om-app-rail), .om-application[data-host-chrome="true"] > .motion-workspace > .om-project-navigation { display: none; }
-.om-application[data-host-chrome="true"] > .motion-workspace { grid-column: 1; grid-row: 1; margin: 0; }
+.om-application[data-host-chrome="true"] > .motion-workspace { flex: 1 1 0; min-height: 0; margin: 0; }
 [data-motion-studio] .om-application[data-host-chrome="true"] > .motion-workspace { border-radius: 0; box-shadow: none; border: 0; }
 
 /* Measure the actual space between the brand and tools, including in library dialogs. */
@@ -501,6 +537,7 @@
 .om-upscale-tag { position: absolute; bottom: var(--motion-space-6); padding: 1px var(--motion-space-6); border-radius: var(--motion-radius-full); background: var(--motion-video-overlay); color: var(--motion-overlay-ink); font-size: var(--motion-text-step-10); font-weight: var(--motion-weight-semibold); line-height: 1.3; }
 .om-upscale-tag[data-side="low"] { left: var(--motion-space-6); opacity: .75; }
 .om-upscale-tag[data-side="high"] { right: var(--motion-space-6); }
+.om-scene-tile-art.om-image-feature-demo > img { width: 92%; height: 86%; object-fit: contain; }
 @media (prefers-reduced-motion: no-preference) {
   .om-edit-demo .om-media-demo-frame { animation: om-edit-sweep 5.6s ease-in-out infinite; }
   .om-edit-demo-result { clip-path: inset(0 calc(100% - var(--om-edit-edge)) 0 0); }
@@ -667,6 +704,7 @@
 .om-search-result-copy strong { font-weight: var(--motion-weight-medium); }
 .om-search-result-copy small { font-size: var(--motion-text-xs); }
 .om-search-results .om-badge { flex: none; }
+.om-search-shortcuts { display: flex; flex-wrap: wrap; gap: var(--motion-space-4); margin-block: var(--motion-space-8); }
 /* Sign-in and plan guides: a plan card with what Plus unlocks, its capabilities and the campaign note. */
 [data-motion-studio] .om-card.om-plan-guide { display: grid; justify-items: start; gap: var(--motion-space-12); border-color: transparent; background: linear-gradient(var(--motion-bg), var(--motion-bg)) padding-box, linear-gradient(120deg, var(--motion-brand), var(--motion-accent) 45%, var(--motion-border-subtle)) border-box; }
 .om-plan-guide-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--motion-space-12); }
@@ -681,6 +719,10 @@
 .om-account-capabilities svg { color: var(--motion-accent); }
 .om-account-offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--motion-space-6); margin: 0; font-size: var(--motion-text-sm); }
 .om-account-offer svg, .om-account-offer strong { color: var(--motion-accent); }
+.om-project-grants { display: flex; flex-direction: column; gap: var(--motion-space-16); }
+.om-auth-recovery-banner { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-12); padding: 10px var(--motion-space-16); border-bottom: 1px solid var(--motion-border-subtle); font-size: var(--motion-text-sm); background: var(--motion-danger-soft); }
+.om-auth-recovery-banner[data-kind="auth_unavailable"] { background: var(--motion-warning-soft); }
+.om-auth-recovery-banner[data-kind="pending_draft"] { background: var(--motion-accent-soft); }
 .om-account-offer-callout { position: relative; min-width: 0; padding: var(--motion-space-8) var(--motion-space-12); }
 .om-account-offer-callout[data-size="compact"] {
   flex: none;
@@ -948,4 +990,175 @@
   [data-motion-studio] .om-account-summary p[role="status"]::before {
     animation: none;
   }
+}
+
+/* Desktop updater prompt: non-intrusive floating banner, release notes modal, and mandatory update gate */
+.om-desktop-update-banner {
+  position: fixed;
+  right: var(--motion-space-16);
+  bottom: var(--motion-space-16);
+  z-index: 120;
+  width: min(380px, calc(100vw - 32px));
+  display: grid;
+  gap: var(--motion-space-12);
+  padding: var(--motion-space-14) var(--motion-space-16);
+  border-radius: var(--motion-radius-lg);
+  border: 1px solid var(--motion-border);
+  background: var(--motion-raised);
+  color: var(--motion-strong);
+  box-shadow: var(--motion-shadow-lg);
+}
+.om-desktop-update-banner-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--motion-space-10);
+  min-width: 0;
+}
+.om-desktop-update-banner-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-accent-soft);
+  color: var(--motion-accent);
+}
+.om-desktop-update-banner-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--motion-space-2);
+}
+.om-desktop-update-banner-title {
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-strong);
+  overflow-wrap: anywhere;
+}
+.om-desktop-update-banner-desc {
+  font-size: var(--motion-text-xs);
+  color: var(--motion-muted);
+  line-height: 1.45;
+}
+.om-desktop-update-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--motion-space-8);
+}
+.om-desktop-update-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--motion-radius-pill);
+  background: var(--motion-panel);
+  border: 1px solid var(--motion-border-subtle);
+  overflow: hidden;
+}
+.om-desktop-update-progress-bar {
+  height: 100%;
+  border-radius: var(--motion-radius-pill);
+  background: var(--motion-accent);
+  transition: width var(--motion-duration-fast) var(--motion-ease-out);
+}
+.om-desktop-update-dialog {
+  display: grid;
+  gap: var(--motion-space-16);
+}
+.om-desktop-update-dialog > header {
+  margin-bottom: 0;
+}
+.om-desktop-update-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  color: var(--motion-muted);
+}
+.om-desktop-update-notes {
+  display: grid;
+  gap: var(--motion-space-10);
+  max-height: min(360px, 46dvh);
+  overflow-y: auto;
+  padding: var(--motion-space-12) var(--motion-space-14);
+  border-radius: var(--motion-radius-md);
+  border: 1px solid var(--motion-border-subtle);
+  background: var(--motion-panel);
+  font-size: var(--motion-text-sm);
+  line-height: 1.55;
+  color: var(--motion-strong);
+}
+.om-desktop-update-notes-heading {
+  margin: var(--motion-space-4) 0 0;
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-semibold);
+  color: var(--motion-strong);
+}
+.om-desktop-update-notes-heading:first-child {
+  margin-top: 0;
+}
+.om-desktop-update-notes-list {
+  margin: 0;
+  padding-left: var(--motion-space-20);
+  display: grid;
+  gap: var(--motion-space-4);
+}
+.om-desktop-update-notes-paragraph {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.om-desktop-mandatory-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+}
+.om-desktop-mandatory-dialog {
+  z-index: 261;
+  display: grid;
+  gap: var(--motion-space-16);
+}
+.om-desktop-mandatory-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--motion-space-6);
+  padding: var(--motion-space-4) var(--motion-space-10);
+  border-radius: var(--motion-radius-pill);
+  background: var(--motion-warning-soft);
+  color: var(--motion-warning);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
+}
+.om-desktop-mandatory-reason {
+  padding: var(--motion-space-10) var(--motion-space-12);
+  border-radius: var(--motion-radius-md);
+  border: 1px solid var(--motion-border-subtle);
+  background: var(--motion-panel);
+  color: var(--motion-strong);
+  font-size: var(--motion-text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.om-desktop-mandatory-status {
+  display: grid;
+  gap: var(--motion-space-8);
+}
+.om-desktop-update-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-accent);
+  border: 1.5px solid var(--motion-raised);
+  pointer-events: none;
+}
+.om-desktop-update-menu-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-accent);
 }

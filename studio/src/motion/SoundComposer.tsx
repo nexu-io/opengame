@@ -1,3 +1,8 @@
+import { CloudEmptyModelsNotice, isCloudEmptyCatalog, isUnifiedCloudGateway } from './ProviderSetupNotice';
+import { upgradePlan, useAccountSummary } from './AccountSettings';
+import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { FreePlanGenerationGate } from './EntitlementTouchpointCards';
+import { isOpenDesignProvider } from './imageMenuModels';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
@@ -20,7 +25,7 @@ import type { AssetDraft } from './AssetComposer';
 import { assetRequest } from './assetClient';
 import { supportsScene } from './creativeStudios';
 import type { StudioCreation } from './CreativeWorkspace';
-import { CreationModelPicker } from './GenerationModelPickers';
+import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
@@ -39,6 +44,7 @@ import {
 import { isSfxModel, type SoundLiveTabId, type SoundTabId } from './soundTabs';
 import type { VoicePreviewController } from './voicePreviews';
 import { useWorkspaceChrome } from './WorkspaceFrame';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
 export function resolveSoundModels(studio: StudioCreation, tabId: SoundLiveTabId) {
   const gateway = studio.catalog.catalog;
@@ -127,6 +133,7 @@ export function SoundComposer({
   onError: (message: string) => void;
 }) {
   const { t, locale } = useI18n();
+  const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
   const { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
   const effectiveTab: SoundTabId = capabilityTabId ?? tabId;
   const modelId = studio.destination.model;
@@ -147,8 +154,33 @@ export function SoundComposer({
     return () => { mounted.current = false; };
   }, []);
 
+  const cloudWeb = useCloudWebMode();
+  const { account } = useAccountSummary({ eager: cloudWeb });
+  const cloudGuestSubmit = cloudWeb && (studio.guestPreview || account?.state === 'signed-out');
+  const isHostedSelected = Boolean(selected && (cloudWeb || isOpenDesignProvider(selected.provider) || selected.provider === 'account'));
+  const hostedPlanUpgrade = (cloudWeb || isHostedSelected) ? upgradePlan(account) : undefined;
+  const cloudFreeUpgradeSubmit = Boolean(hostedPlanUpgrade && cloudWeb && hasEntitlementModalListeners());
+  const entitlementGate = hostedPlanUpgrade
+    ? (
+      <FreePlanGenerationGate
+        onOpenProviders={cloudWeb ? undefined : openModelSettings}
+        hookId="studio_free_gate"
+        attribution={{
+          modelId: selected?.modelId,
+          modelProvider: selected?.provider,
+          modality: 'audio',
+          gateReason: 'plan_locked',
+          userPlan: account?.plan ?? undefined,
+        }}
+      />
+    )
+    : null;
+  const cloudEmptyCatalog = isCloudEmptyCatalog(gateway, compatible.length);
+  const unifiedCloudOnly = isUnifiedCloudGateway(gateway?.status.providers);
+  const openSubscription = () => (openSubscriptionSettings ?? openAccountSettings ?? openModelSettings)();
   const unconfiguredPreferred = Boolean(gateway && preferred && !selected && preferredProvider && !preferredProvider.available);
   const accountNotIncluded = selected?.provider === 'account' && selectedProvider?.mediaEntitlement === 'not-included';
+  const accountBalanceLow = !accountNotIncluded && (selected?.provider === 'account' || selected?.provider === 'opendesign') && selectedProvider?.hasBalance === false;
   const studioId = studio.destination.studio.id;
   const signInGateReportedRef = useRef(false);
   useEffect(() => {
@@ -168,7 +200,7 @@ export function SoundComposer({
   const estimatedSeconds = effectiveTab === 'speech' ? estimateSpeechSeconds(draft.prompt, currentSpeed) : 0;
   const promptReady = Boolean(draft.prompt.trim()) || !promptRequired;
   const referencesReady = draft.references.length >= minReferences && (maxReferences === 0 || draft.references.length <= maxReferences);
-  const canSubmit = Boolean(selected && promptReady && referencesReady && !busy);
+  const canSubmit = !busy && (cloudGuestSubmit || cloudFreeUpgradeSubmit || Boolean(selected && promptReady && referencesReady));
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
@@ -225,9 +257,10 @@ export function SoundComposer({
   const handleParamChange = (model: Model, value: ParameterDraft) => {
     setParameterDrafts(current => ({ ...current, [model.id]: value }));
     try {
-      setDraft(current => ({ ...current, model: model.id, parameters: requestParameters(value, model, false) }));
+      const parsed = requestParameters(value, model, false);
+      setDraft(current => ({ ...current, model: model.id, parameters: parsed }));
     } catch {
-      /* Retain invalid JSON in the local editor until corrected. */
+      /* Retain incomplete parameters in the local editor until corrected. */
     }
   };
 
@@ -371,6 +404,18 @@ export function SoundComposer({
             onKeyDown={event => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSubmit) {
                 event.preventDefault();
+                if (cloudGuestSubmit) {
+                  if (hasEntitlementModalListeners()) {
+                    openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+                  } else {
+                    (openAccountSettings ?? openModelSettings)();
+                  }
+                  return;
+                }
+                if (cloudFreeUpgradeSubmit) {
+                  openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+                  return;
+                }
                 void submit();
               }
             }}
@@ -443,7 +488,9 @@ export function SoundComposer({
 
         <section className="om-sound-block om-sound-model-block">
           <div className="om-creation-model">
-            {gateway && !failed && compatible.length > 0 ? (
+            {studio.guestPreview ? (
+              <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={fallbackModelHeading} disabled={!compatible.length} onChoose={studio.chooseModel} />
+            ) : gateway && !failed && compatible.length > 0 ? (
               <CreationModelPicker
                 models={compatible}
                 providers={gateway.status.providers}
@@ -459,14 +506,47 @@ export function SoundComposer({
               />
             ) : (
               <>
-                {fallbackModelHeading}
-                {failed ? (
+                {!(cloudEmptyCatalog && hostedPlanUpgrade) && fallbackModelHeading}
+                {cloudGuestSubmit && (failed || cloudEmptyCatalog) ? (
+                  <div className="om-creation-setup" role="status" data-guest-model-guide="true">
+                    <RemixIcon name="lock-line" size={18} />
+                    <p className="om-muted">{t('Sign in with OpenDesign to continue.')}</p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="om-button h-auto"
+                      onClick={() => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' })}
+                    >
+                      {t('Sign in with OpenDesign')}
+                    </Button>
+                  </div>
+                ) : failed ? (
                   <Button type="button" variant="ghost" className="om-button h-auto" onClick={retry}>
                     <RemixIcon name="refresh-line" size={16} />
                     {t('Retry loading models')}
                   </Button>
                 ) : !gateway ? (
                   <Skeleton className="om-asset-model-skeleton" />
+                ) : cloudEmptyCatalog ? (
+                  hostedPlanUpgrade ? null : (
+                    <CloudEmptyModelsNotice
+                      consoleUrl={gateway.status.consoleUrl}
+                      onOpenSubscription={openSubscription}
+                    />
+                  )
+                ) : unifiedCloudOnly ? (
+                  <div className="om-creation-setup" role="status">
+                    <RemixIcon name="information-line" size={18} />
+                    <p className="om-muted">{t('No models available')}</p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="om-button h-auto"
+                      onClick={openModelSettings}
+                    >
+                      {t('Model gateway')}
+                    </Button>
+                  </div>
                 ) : (
                   <div className="om-creation-setup">
                     <RemixIcon name="plug-line" size={18} />
@@ -489,7 +569,7 @@ export function SoundComposer({
             )}
           </div>
 
-          {unconfiguredPreferred && (
+          {!studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && unconfiguredPreferred && (
             <div className="om-creation-setup" role="status">
               <RemixIcon name="plug-line" size={18} />
               <p className="om-muted">
@@ -527,7 +607,7 @@ export function SoundComposer({
             </div>
           )}
 
-          {gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && (
+          {!studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && (
             <Button type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
               {t('Configure a provider or sign in to use media models.')}
             </Button>
@@ -544,7 +624,22 @@ export function SoundComposer({
             />
           )}
 
-          {gateway && modelId && !selected && !unconfiguredPreferred && (
+          {!studio.guestPreview && accountBalanceLow && (
+            <div className="om-creation-setup" role="status" data-balance-warning="true">
+              <RemixIcon name="bank-card-line" size={18} />
+              <p className="om-muted">{t('Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.')}</p>
+              <Button
+                type="button"
+                variant="ghost"
+                className="om-button h-auto"
+                onClick={openSubscription}
+              >
+                {t('Top up balance')}
+              </Button>
+            </div>
+          )}
+
+          {!studio.guestPreview && gateway && modelId && !selected && !unconfiguredPreferred && !cloudEmptyCatalog && (
             <p className="om-muted" role="status">
               <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>
               {t('This task’s model is unavailable. Choose a model to continue.')}
@@ -564,13 +659,28 @@ export function SoundComposer({
       </div>
 
       <div className="om-creation-submit om-sound-submit">
+        {entitlementGate}
         <Button
           type="button"
           variant="plain"
           className="om-button om-creation-submit-button"
           data-primary
           disabled={!canSubmit}
-          onClick={() => void submit()}
+          onClick={() => {
+            if (cloudGuestSubmit) {
+              if (hasEntitlementModalListeners()) {
+                openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+              } else {
+                (openAccountSettings ?? openModelSettings)();
+              }
+              return;
+            }
+            if (cloudFreeUpgradeSubmit) {
+              openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+              return;
+            }
+            void submit();
+          }}
         >
           <RemixIcon
             name={busy ? 'loader-4-line' : 'sparkling-fill'}

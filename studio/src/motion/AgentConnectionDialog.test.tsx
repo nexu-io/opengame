@@ -3,6 +3,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { buildCloudIntegrationInfo } from '../../../shared/integration';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ConnectionDialog } from './ConnectionDialog';
 
 vi.mock('./StudioHost', () => ({ useMvpEditor: () => true }));
@@ -11,7 +13,7 @@ vi.mock('./TemplateLibraryDialog', () => ({ TemplateLibraryDialog: () => <div>Te
 const info = { name: 'OpenMotion', version: '1.2.3', previewUrl: 'http://127.0.0.1:4567', dataDirectory: '/fixture/data',
   transport: { type: 'stdio', command: 'node', args: ['/fixture/mcp.ts'], cwd: '/fixture', env: { MOTION_DATA_DIR: '/fixture/data' } }, tools: [] };
 let root: Root | undefined;
-afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals(); setCachedCloudDisklessMode(null); });
 async function mount(section: 'setup' | 'templates' = 'setup') {
   const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   const close = vi.fn();
@@ -34,6 +36,21 @@ it('opens connection setup in the MVP and copies public installation instruction
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(fetcher.mock.calls[0][0]).toBe('/motion-api/integration');
   await act(async () => button('Close').click()); expect(close).toHaveBeenCalledOnce();
+});
+
+it('falls back from account discovery to the public cloud connection guide for guests', async () => {
+  setCachedCloudDisklessMode(true);
+  const cloudInfo = buildCloudIntegrationInfo({
+    publicOrigin: 'https://studio.example.com', version: '1.2.3', authMode: 'oidc', tools: [],
+  });
+  const fetcher = vi.fn(async (url: string) => url === '/connect/integration'
+    ? Response.json(cloudInfo) : new Response('', { status: 401 }));
+  vi.stubGlobal('fetch', fetcher);
+  await mount();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    '/motion-api/account/integration', '/motion-api/integration', '/connect/integration',
+  ]);
+  expect(document.body.textContent).toContain('Workspace reachable');
 });
 
 it('keeps template browsing separate from connection setup', async () => {
@@ -69,7 +86,7 @@ it('updates manual setup with the selected client and explains unsupported cloud
   expect(document.querySelector('a[download]')?.getAttribute('href')).toBe('/connect/config?host=claude');
   expect(document.querySelector('details pre')?.textContent).toContain('claude mcp add');
   await select('ChatGPT');
-  expect(document.body.textContent).toContain('Remote connection unavailable');
+  expect(document.body.textContent).toContain('HTTPS required for ChatGPT Cloud');
   expect(button('Copy connection instruction')).toBeUndefined();
   expect(document.querySelector('a[download]')).toBeNull();
 });

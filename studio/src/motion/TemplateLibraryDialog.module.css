@@ -232,6 +232,19 @@
 .handoffRecovery { display: grid; justify-items: start; gap: var(--motion-space-8); padding: var(--motion-space-12); margin-block: var(--motion-space-16); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-md); background: var(--motion-panel); font-size: var(--motion-text-sm); }
 .handoffRecovery strong { color: var(--motion-text); font-weight: var(--motion-weight-semibold); }
 .handoffRecovery small { display: block; color: var(--motion-muted); }
+.copiedHandoff { margin: 0; border: 1px solid var(--motion-border); gap: var(--motion-space-6); background: var(--color-template-surface); }
+.reviewFooter > .copiedHandoff { margin-bottom: var(--motion-space-8); }
+@media (min-width: 700px) {
+  .reviewFooter > .copiedHandoff { position: absolute; inset: auto var(--detail-gutter) calc(100% + var(--motion-space-8)) var(--detail-gutter); z-index: 4; margin-bottom: 0; box-shadow: var(--motion-shadow-md); }
+}
+.copiedHandoffHeader { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); }
+.copiedHandoffHeader strong { display: inline-flex; align-items: center; gap: var(--motion-space-6); color: var(--motion-text); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); }
+.copiedHandoffClose { width: var(--motion-space-24); height: var(--motion-space-24); color: var(--motion-muted); }
+.copiedHandoffFooter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--motion-space-6); font-size: var(--motion-text-xs); color: var(--motion-muted); }
+.copiedHandoffFooter a, .copiedHandoffFooter button { display: inline-flex; align-items: center; gap: var(--motion-space-4); font-size: var(--motion-text-xs); }
+.copiedHandoffDivider { color: var(--motion-muted); opacity: 0.5; }
+.aiPrepStrip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--motion-space-8); padding: var(--motion-space-8) var(--motion-space-12); border-radius: var(--motion-radius-md); background: var(--motion-panel); font-size: var(--motion-text-xs); color: var(--motion-muted); }
+.aiPrepStrip button { display: inline-flex; align-items: center; gap: var(--motion-space-4); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-medium); }
 
 /* The local review changes detail only; shared gallery and player styles remain intact. */
 .library .reviewDetail { inset: var(--motion-space-16); width: calc(100% - var(--motion-space-32)); height: calc(100dvh - var(--motion-space-32)); border-radius: var(--motion-radius-xl); overflow-y: auto; overscroll-behavior: contain; }
@@ -246,7 +259,7 @@
 .reviewColors { display: flex; justify-content: space-between; gap: var(--motion-space-12); align-items: center; font-size: var(--motion-text-xs); color: var(--motion-muted); }
 .palette { display: flex; padding-left: var(--motion-space-6); }
 .palette > * { margin-left: calc(-1 * var(--motion-space-6)); }
-.library .colorSwatch { display: block; width: var(--motion-space-32); height: var(--motion-space-32); min-width: var(--motion-space-32); border-radius: var(--motion-radius-full); border: 2px solid var(--color-template-surface); transition: transform var(--motion-duration-normal) var(--motion-ease-out); }
+.library .colorSwatch { display: block; width: var(--motion-space-32); height: var(--motion-space-32); min-width: var(--motion-space-32); border-radius: var(--motion-radius-full); border: 2px solid var(--color-template-surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-strong) 24%, transparent); transition: transform var(--motion-duration-normal) var(--motion-ease-out); }
 .colorSwatch:hover { transform: translateY(-3px); }
 .reviewGuideEntry { margin-top: var(--motion-space-12); }
 .library .guideEntry { display: flex; width: 100%; justify-content: flex-start; gap: var(--motion-space-8); font-size: var(--motion-text-sm); }
@@ -296,7 +309,7 @@
 .reviewGrid .detailInfo { display: flex; flex-direction: column; overflow: hidden; }
 .reviewGrid .detailNav { flex: none; position: relative; }
 .reviewGrid .detailBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.reviewFooter { flex: none; padding: var(--motion-space-12) var(--detail-gutter); border-top: 1px solid var(--motion-border-subtle); background: var(--color-template-surface); }
+.reviewFooter { position: relative; flex: none; padding: var(--motion-space-12) var(--detail-gutter); border-top: 1px solid var(--motion-border-subtle); background: var(--color-template-surface); }
 .reviewFooter .handoffActions { margin-bottom: 0; }
 .reviewFooter .handoffRecovery { margin-block: var(--motion-space-8) 0; }
 .reviewResources { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--motion-space-8) var(--motion-space-16); margin-bottom: var(--motion-space-20); }

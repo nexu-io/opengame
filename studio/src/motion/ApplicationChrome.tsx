@@ -1,3 +1,9 @@
+import { setObservabilityContext } from '@openmotion/observability/browser';
+import { syncMotionTrackingIdentity, resetMotionTrackingIdentity } from './trackingIdentity';
+import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
+import { markAuthenticatedSession } from './authRecoveryStore';
+import { clearPrivateSwrCache } from './swrCache';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { ExploreCommunity } from '../../../shared/studio-catalog';
@@ -72,6 +78,7 @@ export function ApplicationHeader({
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
 }) {
   const { t } = useI18n();
+  const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const { openAssets, openHome } = useWorkspaceChrome();
   const homeHint = atExploreHome ? undefined : t('Back to Explore');
   const header = useRef<HTMLElement>(null);
@@ -113,7 +120,7 @@ export function ApplicationHeader({
 
   function workspaceActions(closeMenu?: () => void) {
     return (
-      <WorkspaceResourceActions onBrandKit={() => openSettings('brand-kit')} brandKitOpen={settings === 'brand-kit'} closeMenu={closeMenu} />
+      <WorkspaceResourceActions onBrandKit={brandKitEnabled ? () => openSettings('brand-kit') : undefined} brandKitOpen={settings === 'brand-kit'} closeMenu={closeMenu} />
     );
   }
 
@@ -175,6 +182,22 @@ export function ApplicationAccountMenu({ settings, openSettings, trackingPage }:
   const { t, locale, setLocale } = useI18n();
   const desktopApp = isDesktopApp();
   const { account, refresh } = useAccountSummary();
+  useEffect(() => {
+    if (!account?.authMode) return;
+    setObservabilityContext({
+      userId: account.state === 'signed-in' ? (account.userId ?? null) : null,
+      workspaceId: account.activeWorkspace?.id ?? null,
+      workspaceRole: account.activeWorkspace?.role ?? null,
+      authMode: account.authMode ?? null,
+    });
+    syncMotionTrackingIdentity({
+      signedIn: account.state === 'signed-in',
+      userId: account.state === 'signed-in' ? (account.appUserId ?? account.userId ?? null) : null,
+      workspaceId: account.activeWorkspace?.externalWorkspaceId ?? account.activeWorkspace?.id ?? null,
+      workspaceRole: account.activeWorkspace?.role ?? null,
+      planTier: account.state === 'signed-in' && !account.billingUnavailable ? (account.plan ?? null) : null,
+    });
+  }, [account]);
   const theme = useStudioThemePreference();
   const accountState = account?.state, previousState = useRef<string | undefined>(undefined);
   // A header sign-in finishes in the browser: announce it here, since Settings > Account is not open to do so.
@@ -197,6 +220,20 @@ export function ApplicationAccountMenu({ settings, openSettings, trackingPage }:
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   // Not signed in: the avatar becomes the sign-in call to action. While the account loads the avatar stays, so it never flashes.
   if (trackingPage && account && account.state !== 'signed-in') return <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />;
+  async function signOut() {
+    try {
+      const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Could not sign out');
+      suppressOneTapAfterConfirmedLogout();
+      markAuthenticatedSession(false);
+      clearPrivateSwrCache();
+      resetMotionTrackingIdentity();
+      window.dispatchEvent(new Event('motion:account-changed'));
+    } catch {
+      openSettings('account');
+    }
+  }
+
   const signedIn = account?.state === 'signed-in';
   const balance = signedIn && !account.billingUnavailable && account.balance != null ? account.balance : null;
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
@@ -235,6 +272,7 @@ export function ApplicationAccountMenu({ settings, openSettings, trackingPage }:
           </MenuItem>
         </>
       )}
+      {account?.authMode === 'oidc' && signedIn && <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>}
       <MenuItem onClick={() => openSettings('help')}><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}</span></MenuItem>
     </Menu>;
 }

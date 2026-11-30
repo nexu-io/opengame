@@ -1074,6 +1074,10 @@ test('OpenDesign Cloud API doc alignment: BytePlus 10 voices, music duration->mu
 
   // OpenDesign Cloud music converts duration (seconds) to music_length_ms and rejects empty prompt locally.
   const music: Model = { id: 'opendesign:elevenlabs-music-v2', provider: 'opendesign', modelId: 'elevenlabs-music-v2', label: 'Eleven Music v2', modality: 'audio', mode: 'text-to-audio', source: 'live' };
+  assert.doesNotThrow(() => validateGenerationOptions(music, { duration: 15 }));
+  assert.throws(() => validateGenerationOptions(music, { duration: -1 }), /duration/);
+  assert.doesNotThrow(() => validateGenerationOptions(music, { music_length_ms: 4000 }));
+  assert.throws(() => validateGenerationOptions(music, { music_length_ms: 2000 }), /music_length_ms/);
   const musicBodies: Record<string, unknown>[] = [];
   const runMusic = (prompt: string, parameters: Record<string, unknown>) => providerAdapters.opendesign.generate(
     { id: fixtureJobId, model: music, modality: 'audio', prompt, parameters } as GenerationJob,

@@ -1,5 +1,7 @@
+import { loadWorkspaceSearchResults, workspaceMenuImports } from './workspaceFeatureImports';
 // @vitest-environment happy-dom
 import { skillCategories } from './skillCategories';
+import repositoryMedia from '../../../repository-media.json';
 import { skillSubmissionUrl } from './SkillSubmissionLink';
 import { templateContributionUrl } from './templateContribution';
 import { act, useEffect } from 'react';
@@ -10,7 +12,7 @@ import type { StudioCreation } from './CreativeWorkspace';
 import { MotionApp } from './MotionApp';
 import { I18nProvider } from '../i18n/I18n';
 import { preloadAllWorkspaceSurfaces, useWorkspaceChrome } from './WorkspaceFrame';
-import { readWorkspacePage, settingsSections } from './workspacePageRouting';
+import { readWorkspacePage, settingsSections, workspacePageHref } from './workspacePageRouting';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
@@ -69,7 +71,7 @@ const returnThroughBreadcrumb = async (label: string) => {
 };
 async function mount(key = 0) { await act(async () => root.render(<I18nProvider initialLocale="en"><MotionApp key={key} /></I18nProvider>)); }
 beforeAll(async () => {
-  await preloadAllWorkspaceSurfaces();
+  await Promise.all([preloadAllWorkspaceSurfaces(), loadWorkspaceSearchResults(), ...Object.values(workspaceMenuImports).map(load => load())]);
 });
 
 beforeEach(() => {
@@ -278,7 +280,7 @@ it('uses browser history across settings, reloads and new navigation branches', 
 
 it('uses browser history between the template gallery, its preview and the originating page', async () => {
   const detail = 'dialog[aria-label="Template preview"]';
-  await mount(); await openMcp(); await click('Explore templates');
+  await mount(); await openMcp(); await click('All 30+ templates');
   const header = container.querySelector('dialog[aria-label="Template library"] header')!;
   expect(header.querySelector('button[aria-label="Back"], button[aria-label="Forward"]')).toBeNull();
   await act(async () => container.querySelector<HTMLButtonElement>('[data-template-id="product-promo"] button')!.click());
@@ -293,7 +295,7 @@ it('uses browser history between the template gallery, its preview and the origi
 });
 
 it('restores template details from a copied link and closes back to the originating MCP page', async () => {
-  await mount(); await openMcp(); await click('Claude Code'); await click('Explore templates');
+  await mount(); await openMcp(); await click('Claude Code'); await click('All 30+ templates');
   expect(page()).toMatchObject({ templates: true, settings: 'mcp' });
   await act(async () => container.querySelector<HTMLButtonElement>('[data-template-id="product-promo"] button')!.click());
   expect(page().template).toBe('product-promo');
@@ -307,10 +309,11 @@ it('restores template details from a copied link and closes back to the originat
   expect(container.querySelector('#mcp-title')?.textContent).toContain('Claude Code');
 });
 
-it('keeps an MCP showcase selection in the URL through history and reloads', async () => {
+it('restores an MCP template deep link through history and reloads', async () => {
   await mount(); await openMcp(); await click('Claude Code');
   const draft = container.querySelector<HTMLInputElement>('[aria-label="Editor draft"]');
-  await click('Preview template Product Promo');
+  const link = workspacePageHref(location.href, { template: 'product-promo' });
+  await act(async () => writeWorkspaceHistory(link));
   expect(page()).toMatchObject({ templates: false, template: 'product-promo', settings: 'mcp', client: 'claude' });
   expect(container.querySelector('dialog[aria-label="Template preview"] h2')?.textContent).toBe('Product Promo');
   await traverse(-1);
@@ -837,7 +840,7 @@ it('opens a collection with its filters and opens individual Explore cards direc
   fetcher.mockImplementation((input: string, options?: RequestInit) => {
     const url = new URL(input, location.origin);
     if (!url.pathname.endsWith('/template-catalog')) return fallback(input, options);
-    const firstPage = url.searchParams.get('limit') === '60' && url.searchParams.get('offset') === '0';
+    const firstPage = url.searchParams.get('offset') === '0';
     return Promise.resolve(Response.json({ items: firstPage ? entries.slice(0, 2) : entries.slice(2), next: firstPage ? 2 : null, catalogVersion: 'test' }));
   });
   await mount(); await click('Explore');
@@ -1218,7 +1221,9 @@ it('rotates the visible Explore spotlight and plays visible Skill previews witho
     for (const card of cards) expect(card.querySelector('video[src]')).toBeTruthy();
     await act(async () => { vi.advanceTimersByTime(6000); });
     expect(hero.dataset.scene).toBe('motion');
-    expect(hero.querySelector('video[src]')?.getAttribute('src')).toMatch(/^blob:/);
+    const clip = repositoryMedia.files.find(file => file.path === 'studio/src/motion/skill-covers/bubble-field.mp4');
+    expect(clip).toBeDefined();
+    expect(hero.querySelector('video[src]')?.getAttribute('src')).toBe(clip!.url);
     expect(hero.querySelectorAll('.om-feature-slide:not([inert])')).toHaveLength(1);
     act(() => { vi.advanceTimersByTime(2500); });
     const segment = hero.querySelector<HTMLButtonElement>('.om-media-segments [aria-current]')!;
@@ -1609,7 +1614,7 @@ it('returns from MCP client and setup tabs to Explore, and clears the source on 
   expect(button('Close settings')).toBeUndefined();
   await click('Claude Code'); await click('Manual setup');
   expect(breadcrumb()?.href).toBe(exploreUrl);
-  expect(container.querySelector('.om-mcp-page > .om-workspace-breadcrumb + .om-mcp-client-row')).not.toBeNull();
+  expect(container.querySelector('.om-mcp-page .om-workspace-breadcrumb a')).toBe(breadcrumb());
   await mount(1);
   await returnThroughBreadcrumb('Explore');
   expect(location.href).toBe(exploreUrl);

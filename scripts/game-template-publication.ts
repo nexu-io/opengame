@@ -13,6 +13,9 @@ import { writeAtomic, writeJSON } from './runtime-assets.mjs';
 import { zip } from './zip.mjs';
 
 export const offlineGame = 'tidebreaker';
+export function includedGameBundlePath(relative: string): boolean {
+  return !relative.split('/').some(part => part.startsWith('.')) && !/^(?:publish|trailer)(?:\/|$)/i.test(relative);
+}
 const run = promisify(execFile);
 const lfsHeader = 'version https://git-lfs.github.com/spec/v1';
 
@@ -141,8 +144,9 @@ export async function buildGameTemplateBundles(
     async function collect(prefix: string) {
       for (const name of (await readdir(path.join(dir, prefix))).sort()) {
         // Hidden paths and local publish records do not belong in a downloadable game.
-        if (name.startsWith('.') || (!prefix && /^(publish|trailer)$/i.test(name))) continue;
-        const relative = prefix + name, filename = path.join(dir, relative), stat = await lstat(filename);
+        const relative = prefix + name;
+        if (!includedGameBundlePath(relative)) continue;
+        const filename = path.join(dir, relative), stat = await lstat(filename);
         if (stat.isDirectory()) { await collect(relative + '/'); continue; }
         total += stat.size;
         assert(stat.isFile() && total <= maxGameBundleBytes && fileEntries.length < 5000, `Invalid game template source: ${id}/${relative}`);
@@ -228,7 +232,7 @@ async function publishStagedGameBundles(indexPath: string, directory: string) {
 }
 
 /** Upload immutable objects only. Each npm package carries its own small download index. */
-async function publish(lock: GameBundle, bytes: Buffer) {
+export async function publish(lock: GameBundle, bytes: Buffer) {
   const url = gameBundleUrl(lock.sha256);
   const response = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(30000) });
   if (response.status === 404) {
@@ -246,14 +250,14 @@ async function publish(lock: GameBundle, bytes: Buffer) {
   await verifyPublicGame(lock);
 }
 
-async function verifyPublicGame(lock: GameBundle) {
+export async function verifyPublicGame(lock: GameBundle) {
   const url = gameBundleUrl(lock.sha256);
   assert(Number.isSafeInteger(lock.bytes) && lock.bytes > 0 && lock.bytes <= maxGameBundleBytes);
   const stored = await boundedMediaBody(await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(120000) }), lock.bytes);
   assert.equal(mediaDigest(stored), lock.sha256, `Public game bundle verification failed: ${url}`);
 }
 
-async function verifyPublicGameHead(lock: GameBundle) {
+export async function verifyPublicGameHead(lock: GameBundle) {
   const url = gameBundleUrl(lock.sha256);
   assert(Number.isSafeInteger(lock.bytes) && lock.bytes > 0 && lock.bytes <= maxGameBundleBytes);
   const response = await fetch(url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(30000) });

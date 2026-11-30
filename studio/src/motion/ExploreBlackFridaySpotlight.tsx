@@ -2,7 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { motionStudio, type StudioDestination } from './creativeStudios';
-import { findModelHub } from './modelHubs';
+import { gemini4Spotlight as geminiHub } from './gemini4Spotlight';
 import { motionStudioCover } from './skillCatalog';
 import { useSkillPreview } from './useSkillPreview';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
@@ -33,11 +33,7 @@ interface FeaturedSlide {
   hub?: string;
 }
 
-const seedanceHub = findModelHub('seedance-2-5')!;
-const seedanceHeroClip = seedanceHub.cases?.find(item => item.id === 'sd-4')?.video
-  ?? 'https://cdn.higgsfield.ai/user_3Bu8iUt8Z18vHzF7CZ97RTvmPwE/hf_20260622_203156_b3512a1f-3311-4cd0-8ee1-9e80d09f656a_min.mp4';
-const gptImageHub = findModelHub('gpt-image-2-6')!;
-const geminiHub = findModelHub('gemini-4')!;
+const seedanceHeroClip = 'https://cdn.higgsfield.ai/user_3Bu8iUt8Z18vHzF7CZ97RTvmPwE/hf_20260622_203156_b3512a1f-3311-4cd0-8ee1-9e80d09f656a_min.mp4';
 
 const slides: FeaturedSlide[] = [{
   id: 'gpt-image-2-6',
@@ -49,7 +45,7 @@ const slides: FeaturedSlide[] = [{
 
   icon: 'image-line',
   poster: gptImageHeroPoster,
-  hub: gptImageHub.id,
+  hub: 'gpt-image-2-6',
 }, {
   id: 'seedance-2-5',
   title: 'Seedance 2.5',
@@ -61,7 +57,7 @@ const slides: FeaturedSlide[] = [{
   icon: 'film-line',
   poster: seedanceHeroPoster,
   clip: seedanceHeroClip,
-  hub: seedanceHub.id,
+  hub: 'seedance-2-5',
 }, {
   id: 'black-friday',
   title: 'Black Friday collection',

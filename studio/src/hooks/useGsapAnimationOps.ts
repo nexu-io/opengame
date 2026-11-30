@@ -1,10 +1,12 @@
 import { useCallback } from "react";
+import { getCachedCloudDisklessMode } from "../utils/cloudRuntime";
 import {
   serializeStudioFileMutation,
   type StudioProjectFileWriter,
 } from "../utils/studioFileMutationCoordinator";
 import type { Composition } from "@hyperframes/sdk";
 import type { DomEditSelection } from "../components/editor/domEditingTypes";
+import { cloudHistoryForWrite } from "../utils/studioFileHistory";
 import { roundTo3 } from "../utils/rounding";
 import {
   sdkGsapTweenPersist,
@@ -125,7 +127,11 @@ export function useGsapAnimationOps({
       const { autoId } = address;
       let selector = address.selector;
 
-      if (autoId) {
+      const label = `Add GSAP ${method} animation`;
+      // A new id must stay unique across compositions that are later inlined together.
+      const hostedId = autoId && getCachedCloudDisklessMode() ? `${autoId}-${crypto.randomUUID()}` : undefined;
+      const history = autoId && !hostedId ? cloudHistoryForWrite(writeProjectFile, { label }) : undefined;
+      if (autoId && !hostedId) {
         const pid = projectIdRef.current;
         if (!pid) return;
         const targetPath = selection.sourceFile || activeCompPath || "index.html";
@@ -135,6 +141,7 @@ export function useGsapAnimationOps({
             targetPath,
             selection,
             autoId,
+            history,
             showToast,
           });
         const savedId = await (writeProjectFile
@@ -172,7 +179,7 @@ export function useGsapAnimationOps({
           { kind: "add", target: selection.hfId, spec },
           sdkSession,
           sdkDeps,
-          { label: `Add GSAP ${method} animation` },
+          { label },
         );
         if (cutoverCommittedOrThrow(handled)) return;
       }
@@ -189,7 +196,7 @@ export function useGsapAnimationOps({
           properties: toDefaults[method] ?? { opacity: 1 },
           fromProperties: method === "fromTo" ? { opacity: 0 } : undefined,
         },
-        { label: `Add GSAP ${method} animation`, softReload: true },
+        { label, softReload: true, ...(history && { history }), ...(hostedId && { ensureTargetId: hostedId }) },
       );
     },
     [
