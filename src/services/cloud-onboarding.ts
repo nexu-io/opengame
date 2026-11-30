@@ -14,7 +14,7 @@ import {
 } from '../../shared/inline-onboarding-renderer.ts';
 import { CloudError } from '../contracts/errors.ts';
 
-export const DEFAULT_CLOUD_ORIGIN = 'https://app.open-design.ai';
+export const CLOUD_ORIGIN_PLACEHOLDER = '{{ORIGIN}}';
 export const MAX_DOCUMENT_CACHE_BYTES = 16 * 1024 * 1024;
 const MAX_RESOURCE_CACHE_VERSIONS = 2;
 
@@ -323,16 +323,27 @@ export function normalizePublicOrigin(rawOrigin: string): string {
   return rawOrigin.trim().replace(/\/+$/, '');
 }
 
+function requirePublicOrigin(rawOrigin: string): string {
+  const origin = normalizePublicOrigin(rawOrigin);
+  if (!origin) {
+    throw new CloudError('SERVICE_UNAVAILABLE', 'APP_PUBLIC_ORIGIN is required to render cloud onboarding resources', {
+      status: 503,
+      applied: false,
+    });
+  }
+  return origin;
+}
+
 /**
  * Renders `docs/cloud-install.md` bound to the active deployment's `APP_PUBLIC_ORIGIN`
- * so staging/test and local Docker deployments serve self-consistent cloud setup
- * instructions without committing non-public hostnames into the repository.
+ * so production, staging/test, and local Docker deployments serve self-consistent
+ * cloud setup instructions without hardcoding a specific deployment hostname.
  */
 export async function renderCloudInstallGuide(options: {
   runtimeRoot: string;
   publicOrigin: string;
 }): Promise<string> {
-  const origin = normalizePublicOrigin(options.publicOrigin || DEFAULT_CLOUD_ORIGIN);
+  const origin = requirePublicOrigin(options.publicOrigin);
   const guidePath = path.join(options.runtimeRoot, 'docs/cloud-install.md');
   let raw: string;
   try {
@@ -343,7 +354,7 @@ export async function renderCloudInstallGuide(options: {
       applied: false,
     });
   }
-  return raw.replaceAll(DEFAULT_CLOUD_ORIGIN, origin);
+  return raw.replaceAll(CLOUD_ORIGIN_PLACEHOLDER, origin);
 }
 
 export async function resolveOnboardingTemplateSelection(rawTemplates?: string | null): Promise<{
@@ -392,7 +403,7 @@ export async function renderCloudOnboardingDocument(options: {
   language: OnboardingLanguage;
   templateIds: readonly string[];
 }): Promise<RenderedOnboardingDocument> {
-  const origin = normalizePublicOrigin(options.publicOrigin || DEFAULT_CLOUD_ORIGIN);
+  const origin = requirePublicOrigin(options.publicOrigin);
   const directory = path.join(options.runtimeRoot, 'mcp-ui/template-recommendations');
   const [templatesMod, recMod, i18nMod] = await Promise.all([
     loadOnboardingTemplatesModule(),
@@ -559,7 +570,7 @@ export async function prepareCloudOnboarding(options: {
   language?: string | null;
   templates?: string | null;
 }): Promise<CloudOnboardingPreparePayload> {
-  const origin = normalizePublicOrigin(options.publicOrigin || DEFAULT_CLOUD_ORIGIN);
+  const origin = requirePublicOrigin(options.publicOrigin);
   const language = normalizeOnboardingLanguage(options.language);
   const { templateIds } = await resolveOnboardingTemplateSelection(options.templates);
   const [doc, i18nMod] = await Promise.all([

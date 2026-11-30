@@ -223,11 +223,13 @@ const cloudToolDefinitions = [
   ...designTools,
 ];
 
-export function cloudPhase1Tools(publicOrigin: string) {
-  const origin = publicOrigin.replace(/\/+$/, '');
-  const cloudGetProjectNote = ` Cloud Streamable HTTP workspace tool (${origin}/mcp). If a legacy local stdio OpenMotion MCP server or local plugin is also configured and conflicts with this cloud server, do not route cloud tasks to the local stdio server—advise removing the legacy local MCP/plugin registration (keeping local project files intact) per ${origin}/install.md.`;
+export function cloudPhase1Tools(publicOrigin?: string) {
+  const origin = publicOrigin?.trim().replace(/\/+$/, '') ?? '';
+  const mcpEndpoint = origin ? `${origin}/mcp` : '/mcp';
+  const installGuide = origin ? `${origin}/install.md` : '/install.md';
+  const cloudGetProjectNote = ` Cloud Streamable HTTP workspace tool (${mcpEndpoint}). If a legacy local stdio OpenMotion MCP server or local plugin is also configured and conflicts with this cloud server, do not route cloud tasks to the local stdio server—advise removing the legacy local MCP/plugin registration (keeping local project files intact) per ${installGuide}.`;
   return cloudToolDefinitions.map((tool) => {
-    if (tool.name === projectArchiveTool.name) return cloudProjectArchiveTool(publicOrigin);
+    if (tool.name === projectArchiveTool.name) return cloudProjectArchiveTool(origin);
     if (tool.name === 'openmotion_get_project') {
       return { ...tool, description: tool.description + cloudGetProjectNote };
     }

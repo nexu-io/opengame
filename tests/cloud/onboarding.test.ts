@@ -22,7 +22,7 @@ import { onboardingSourceFiles, onboardingTemplateIds } from '../../shared/onboa
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { createOnboardingRoutes } from '../../src/routes/onboarding.ts';
 import {
-  DEFAULT_CLOUD_ORIGIN,
+  CLOUD_ORIGIN_PLACEHOLDER,
   MAX_DOCUMENT_CACHE_BYTES,
   ONBOARDING_HTML_BUDGET_BYTES,
   SUPPORTED_ONBOARDING_LANGUAGES,
@@ -49,10 +49,17 @@ describe('Cloud install guide and stateless onboarding endpoints', () => {
     assert.match(res.headers.get('content-type') ?? '', /^text\/markdown/);
     const body = await res.text();
 
+    const rawTemplate = await readFile(path.join(REPO_ROOT, 'docs/cloud-install.md'), 'utf8');
+    assert.ok(rawTemplate.includes(CLOUD_ORIGIN_PLACEHOLDER), 'docs/cloud-install.md must use the origin placeholder');
+    assert.doesNotMatch(
+      rawTemplate,
+      /https?:\/\/[a-z0-9-]+\.open-design\.ai/i,
+      'docs/cloud-install.md must not hardcode a Studio production subdomain',
+    );
     assert.ok(body.includes(`${customOrigin}/mcp`), 'MCP endpoint must bind to APP_PUBLIC_ORIGIN');
     assert.ok(body.includes(`${customOrigin}/api/onboarding/prepare`), 'Onboarding API must bind to APP_PUBLIC_ORIGIN');
     assert.ok(body.includes(`${customOrigin}/?templates=1`), 'Template library URL must bind to APP_PUBLIC_ORIGIN');
-    assert.ok(!body.includes(DEFAULT_CLOUD_ORIGIN), 'No default prod origin should remain after override');
+    assert.ok(!body.includes(CLOUD_ORIGIN_PLACEHOLDER), 'No unresolved origin placeholder should remain');
     assert.ok(!body.includes('{{'), 'Cloud install.md must not contain unresolved template placeholders');
     assert.ok(body.includes('codex mcp add openmotion --url'));
     assert.ok(body.includes('codex mcp remove openmotion'));
@@ -117,12 +124,18 @@ describe('Cloud install guide and stateless onboarding endpoints', () => {
     const markers = [...body.matchAll(/<!-- installation-onboarding:start -->([\s\S]*?)<!-- installation-onboarding:end -->/g)];
     assert.equal(markers.length, 1, 'docs/cloud-install.md must retain one canonical onboarding contract block');
 
-    // Default production guide retains canonical production origin.
-    const prodGuide = await renderCloudInstallGuide({
+    // Any configured deployment origin is rendered cleanly, and empty origin fails fast.
+    const alternateOrigin = 'https://studio.example.test';
+    const renderedGuide = await renderCloudInstallGuide({
       runtimeRoot: REPO_ROOT,
-      publicOrigin: DEFAULT_CLOUD_ORIGIN,
+      publicOrigin: alternateOrigin,
     });
-    assert.ok(prodGuide.includes(`${DEFAULT_CLOUD_ORIGIN}/mcp`));
+    assert.ok(renderedGuide.includes(`${alternateOrigin}/mcp`));
+    assert.ok(!renderedGuide.includes(CLOUD_ORIGIN_PLACEHOLDER));
+    await assert.rejects(
+      () => renderCloudInstallGuide({ runtimeRoot: REPO_ROOT, publicOrigin: '   ' }),
+      /APP_PUBLIC_ORIGIN is required/,
+    );
   });
 
   it('serves /api/onboarding/prepare and /api/onboarding/cards.html with matching SHA-256 and < 1 MiB budget', async () => {
@@ -257,7 +270,7 @@ describe('Cloud install guide and stateless onboarding endpoints', () => {
   it('keeps all 4 three-of-four combinations across all 7 languages under the 1,000,000-byte budget and bounds cache memory', async () => {
     clearCloudOnboardingCaches();
     const app = createOnboardingRoutes({
-      config: { APP_PUBLIC_ORIGIN: DEFAULT_CLOUD_ORIGIN },
+      config: { APP_PUBLIC_ORIGIN: 'https://studio.example.test' },
       runtimeRoot: REPO_ROOT,
     });
     const combos = onboardingTemplateIds.map((_, dropIdx) =>

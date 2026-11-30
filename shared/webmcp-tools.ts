@@ -18,8 +18,10 @@ export function buildOpenMotionWebMcpTools(
   request: (url: string, init?: RequestInit) => Promise<Response>,
   options?: OpenMotionWebMcpToolOptions,
 ) {
+  const resolvedOrigin =
+    options?.publicOrigin ?? (typeof location !== 'undefined' && location.origin ? location.origin : undefined);
   const sourceTools = options?.cloud
-    ? cloudPhase1Tools(options.publicOrigin ?? (typeof location !== 'undefined' && location.origin ? location.origin : 'https://app.open-design.ai'))
+    ? cloudPhase1Tools(resolvedOrigin)
     : phase1Tools;
   // Game tools serve the user's external Agent over MCP; the in-page WebMCP surface does not expose them.
   return sourceTools.filter(tool => !tool.name.startsWith('openmotion_game_')).map(tool => ({

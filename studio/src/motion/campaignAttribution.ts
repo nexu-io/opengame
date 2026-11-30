@@ -211,22 +211,20 @@ export function campaignPricingHref(
   const direct = campaignPricingUrl(locale, source, entryId);
   if (!useUpgradeHandoff) return direct;
   const parsedDirect = new URL(direct);
-  const baseOrigin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://app.open-design.ai';
-  const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
-  handoff.searchParams.set('targetPath', locale.startsWith('zh') ? '/zh/pricing' : '/pricing');
+  const params = new URLSearchParams();
+  params.set('targetPath', locale.startsWith('zh') ? '/zh/pricing' : '/pricing');
   if (signedInBinding?.requireAuth) {
-    handoff.searchParams.set('requireAuth', '1');
+    params.set('requireAuth', '1');
     if (signedInBinding.expectedAppUserId) {
-      handoff.searchParams.set('expectedAppUserId', signedInBinding.expectedAppUserId);
+      params.set('expectedAppUserId', signedInBinding.expectedAppUserId);
     }
   }
   for (const [key, value] of parsedDirect.searchParams.entries()) {
-    handoff.searchParams.set(key, value);
+    params.set(key, value);
   }
-  return handoff.href;
+  const relative = `/auth/upgrade-handoff?${params.toString()}`;
+  const baseOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  return baseOrigin ? new URL(relative, baseOrigin).href : relative;
 }
 
 /**

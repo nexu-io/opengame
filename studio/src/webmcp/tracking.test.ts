@@ -124,6 +124,13 @@ describe('WebMCP registration and invocation tracking', () => {
     const rejected = await archiveTool.execute({ action: 'import', sourcePath: '/tmp/a.zip', requestId: 'req-1' });
     expect(rejected).toMatchObject({ isError: true, error: { code: 'INVALID_ARGUMENT', applied: false } });
     expect(request).not.toHaveBeenCalled();
+
+    const relativeTools = buildOpenMotionWebMcpTools(request, { cloud: true, publicOrigin: '' });
+    const relativeArchive = relativeTools.find(tool => tool.name === 'openmotion_project_archive')!;
+    const relativeGetProject = relativeTools.find(tool => tool.name === 'openmotion_get_project')!;
+    expect(relativeArchive.description).toContain('POST /motion-api/project-archives/import?requestId=<stable-id>');
+    expect(relativeGetProject.description).toContain('(/mcp)');
+    expect(relativeGetProject.description).not.toContain('open-design.ai');
   });
 
   it('reports export actions and closed error dimensions without forwarding arbitrary error fields', async () => {

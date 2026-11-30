@@ -16,12 +16,15 @@ const archiveRequiredProperties = ['action', 'requestId'];
 
 export const cloudProjectArchiveDownloadInstructions = 'To download, open downloadUrl in a browser signed in to the same OpenMotion workspace, or GET it with an OAuth access token or workspace PAT in the Authorization: Bearer header (projects:read). Follow the short-lived storage redirect and verify the ZIP bytes against sha256.';
 
-export function cloudProjectArchiveImportInstructions(publicOrigin: string) {
-  const url = new URL('/motion-api/project-archives/import', publicOrigin).href;
+export function cloudProjectArchiveImportInstructions(publicOrigin?: string) {
+  const trimmed = publicOrigin?.trim();
+  const url = trimmed
+    ? new URL('/motion-api/project-archives/import', trimmed).href
+    : '/motion-api/project-archives/import';
   return `To import a ZIP as independent copies, upload it in Studio or POST ${url}?requestId=<stable-id> with the ZIP bytes and Content-Type: application/zip. Use an OAuth access token or workspace PAT in the Authorization: Bearer header with projects:write and an editor or higher role in the target workspace. Studio uses its signed-in browser session.`;
 }
 
-export function cloudProjectArchiveTool(publicOrigin: string) {
+export function cloudProjectArchiveTool(publicOrigin?: string) {
   return {
     name: archiveName,
     title: archiveTitle,
