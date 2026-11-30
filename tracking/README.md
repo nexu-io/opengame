@@ -267,7 +267,7 @@ audio/geometry measurements; non-finite or out-of-range values are rejected.
 Every event has `host_agent` and `host_agent_source`. Known declared clients and
 supported local Agents map to a closed `hostAgents` enum (`codex`, `deepseek`
 (DeepSeek Harness/DSH), `claude`, `cursor`, `opencode`, `gemini`, `workbuddy`,
-`chatgpt`, `antigravity`, `hermes`, `qoder`, `trae`, `copilot`, plus the
+`chatgpt`, `antigravity`, `hermes`, `qoder`, `trae`, `copilot`, `zcode`, plus the
 supported local Agents in `shared/local-agents.ts`); any other declared client
 maps to `other`.
 Missing evidence is `unknown`, never inferred from an installed executable,
@@ -370,7 +370,7 @@ Every surface reports one `$ai_generation` event per completed user turn (never 
 #### Daily dashboard mapping contract
 
 For readable, zero-ambiguity daily reports:
-- **MCP Agent distribution**: group by `host_agent` as the primary dimension, and expose CLI bridge vs native MCP as a secondary transport breakdown (`mcp_client_name IN ('openmotion-cli', 'om-cli')` → `cli_bridge`, otherwise `native_mcp`) instead of listing `openmotion-cli` alongside real Agent products. Exclude internal/test probe clients (`openmotion-install-check`, `openmotion-poc-process-test`, `install-probe`, `probe`, `openmotion-smoke`, `om-xuat`) on historical versions prior to `_meta['openmotion/internalProbe']`.
+- **MCP Agent distribution**: group by `host_agent` as the primary dimension, and expose CLI bridge vs native MCP as a secondary transport breakdown (`mcp_client_name IN ('openmotion-cli', 'opengame-cli', 'om-cli')` → `cli_bridge`, otherwise `native_mcp`) instead of listing CLI bridges alongside real Agent products. Exclude internal/test probe clients (`openmotion-install-check`, `opengame-install-check`, `openmotion-poc-process-test`, `install-probe`, `probe`, `openmotion-smoke`, `opengame-smoke`, `om-xuat`) on historical versions prior to `_meta['openmotion/internalProbe']`.
 - **LLM Session traces (`$ai_generation`)**: slice by `trace_surface` (`external_mcp` vs `studio_super_agent`) × `host_agent`, joining distinct `$ai_session_id`, turn counts, `mcp_call_count` / `mcp_failure_count`, `has_completed_export`, `$ai_latency`, and `$ai_input_tokens` / `$ai_output_tokens`.
 
 ## Brand-story discovery and reuse
