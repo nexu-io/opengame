@@ -50,6 +50,7 @@ Source-checkout contributor Skills live under `.agents/skills/`. When adding or 
 
 When applying or migrating an existing shared control in Studio, follow the [ODUI apply Skill](.agents/skills/odui-apply/SKILL.md).
 For Open Design UI work, choose the repository-local Skill by intent. Use [odui-dev](.agents/skills/odui-dev/SKILL.md) for the local catalogue and live preview, [odui-build](.agents/skills/odui-build/SKILL.md) to create or evolve a component, [odui-apply](.agents/skills/odui-apply/SKILL.md) to adopt an existing component in Studio, and [odui-check](.agents/skills/odui-check/SKILL.md) before review. The component registry and component guide remain the shared source of truth.
+For restrained frontend page, modal, motion, and bundle performance reviews or before/after optimization benchmarks, use [web-perf-review](.agents/skills/web-perf-review/SKILL.md).
 
 ## Shared design system — required for every Agent
 
