@@ -40,11 +40,22 @@ export const gameTools = [
       appid:{type:'string',pattern:'^wx[0-9a-fA-F]{16}$'}, step:{enum:['account','testers','category','review','filing','release']},
       version:{type:'string',pattern:'^\\d+\\.\\d+\\.\\d+$'}, desc:{type:'string',maxLength:200},
       confirmMissing:{type:'boolean'}, present:{type:'boolean'} },['id','action']), annotations:{...writes,openWorldHint:true} },
+  { name:'openmotion_game_crazygames', title:'OpenMotion · CrazyGames Publish',
+    description:'Prepare, audit, and package an HTML5 game for CrazyGames following openmotion://workflow/game/crazygames (references/crazygames-publish.md). status and inspect are read-only; status returns the 5-step progress record (track, adapt, package, qa_tool, submit), persisted audit/export info, game metadata, and an English listing draft. set_mode records the chosen launch track (full or basic). export builds and audits the deflated multi-file CrazyGames ZIP (with optional non-destructive HTML5 SDK v3 bridge) under publish/crazygames/ so the publish panel can download it immediately. confirm records user-completed qa_tool or submit milestones. Never automate CrazyGames login, CAPTCHAs, or Developer Portal uploads, and never open developer.crazygames.com or crazygames.com/preview inside the embedded preview browser.',
+    inputSchema:object({ id, action:{enum:['status','set_mode','inspect','export','confirm']},
+      mode:{enum:['full','basic']}, injectSdkBridge:{type:'boolean'},
+      step:{enum:['qa_tool','submit','portal_upload','submitted']} },['id','action']), annotations:writes },
 ];
 
 /** MCP discovery describes the most permissive action; authorization uses the actual action. */
 export function gameToolAnnotations(name: string, args: unknown) {
-  if (name !== 'openmotion_game_wechat') return undefined;
-  const action = (args as { action?: unknown } | null)?.action;
-  return action === 'status' ? reads : { ...writes, openWorldHint: ['ip_check','preview','upload'].includes(String(action)) };
+  if (name === 'openmotion_game_wechat') {
+    const action = (args as { action?: unknown } | null)?.action;
+    return action === 'status' ? reads : { ...writes, openWorldHint: ['ip_check','preview','upload'].includes(String(action)) };
+  }
+  if (name === 'openmotion_game_crazygames') {
+    const action = (args as { action?: unknown } | null)?.action;
+    return action === 'status' || action === 'inspect' ? reads : writes;
+  }
+  return undefined;
 }

@@ -14,5 +14,6 @@ export const platformIcons = Object.freeze({
   'google-ads': 'platforms/google-ads.svg',
   unity: 'platforms/unity.svg',
   meta: 'platforms/meta.svg',
+  crazygames: 'platforms/crazygames.svg',
 });
 export const platformIconFiles = Object.freeze(Object.values(platformIcons));

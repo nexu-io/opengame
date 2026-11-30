@@ -449,11 +449,21 @@ export async function buildPublishBundle(input: {
   entryPath: string;
   virtualEntryHtml?: string;
   maxBytes?: number;
+  maxFiles?: number;
+  /** Default true for games: apply VFS packing / raster compression for cloud web share. Set false for standalone multi-file platform exports (e.g. CrazyGames). */
+  optimizeGameBundle?: boolean;
+  /** Default true for games: inject OpenGraph / OpenGame attribution metadata into index.html. Set false for third-party portal packages. */
+  injectShareMetadata?: boolean;
   title?: string;
   description?: string;
   coverImage?: string;
 }): Promise<PublishBundle> {
   const maxBytes = input.maxBytes ?? MAX_PUBLISH_BYTES;
+  const maxFiles = input.maxFiles ?? MAX_PUBLISH_FILES;
+  const optimizeGameBundle = input.optimizeGameBundle ?? true;
+  const injectShareMetadata = input.injectShareMetadata ?? true;
+  const rawMaxBytes = Math.max(MAX_RAW_COLLECT_BYTES, maxBytes);
+  const rawMaxFiles = Math.max(MAX_RAW_GAME_FILES, maxFiles);
   const product = currentProductId();
   const shouldUseCache = input.kind === 'game' && input.virtualEntryHtml === undefined && Boolean(input.sourcePath);
   const statSig = shouldUseCache ? await computeSourceStatSignature(input.sourcePath, input.kind).catch(() => null) : null;
@@ -464,6 +474,9 @@ export async function buildPublishBundle(input: {
         path.resolve(input.sourcePath),
         input.entryPath,
         maxBytes,
+        maxFiles,
+        optimizeGameBundle,
+        injectShareMetadata,
         product,
         input.title ?? '',
         input.description ?? '',
@@ -539,11 +552,11 @@ export async function buildPublishBundle(input: {
     }
 
     totalBytes += bytes.length;
-    if (!deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= MAX_PUBLISH_FILES || totalBytes > maxBytes)) {
+    if (!deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= maxFiles || totalBytes > maxBytes)) {
       throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
     }
-    if (deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= MAX_RAW_GAME_FILES || totalBytes > MAX_RAW_COLLECT_BYTES)) {
-      throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${MAX_RAW_COLLECT_BYTES / (1024 * 1024)} MiB raw limit`);
+    if (deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= rawMaxFiles || totalBytes > rawMaxBytes)) {
+      throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${rawMaxBytes / (1024 * 1024)} MiB raw limit`);
     }
 
     let targetPath = `_shared-assets/${assetId}-${versionId}${safeExt}`;
@@ -640,7 +653,7 @@ export async function buildPublishBundle(input: {
   let optimization: WebPublishOptimizationSummary | undefined;
   let extraAdvisories: string[] = [];
 
-  if (input.kind === 'game' && input.virtualEntryHtml === undefined) {
+  if (input.kind === 'game' && input.virtualEntryHtml === undefined && optimizeGameBundle) {
     const optResult = await optimizeGamePublishBundle({
       entryPath: input.entryPath,
       files: stagedFiles,
@@ -648,7 +661,7 @@ export async function buildPublishBundle(input: {
       originalFileCount: rawFiles.length + bundledAssets.size,
       optimizedGlbCount,
       optimizedRasterCount,
-      maxFiles: MAX_PUBLISH_FILES,
+      maxFiles,
       maxBytes,
     });
     finalFiles = optResult.files;
@@ -657,15 +670,22 @@ export async function buildPublishBundle(input: {
     optimization = optResult.optimization;
     extraAdvisories = optResult.advisories;
 
-    if (finalFiles.length > MAX_PUBLISH_FILES) {
-      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_FILES} files limit`);
+    if (finalFiles.length > maxFiles) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxFiles} files limit`);
+    }
+    if (totalBytes > maxBytes) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
+    }
+  } else if (input.kind === 'game' && input.virtualEntryHtml === undefined) {
+    if (finalFiles.length > maxFiles) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxFiles} files limit`);
     }
     if (totalBytes > maxBytes) {
       throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
     }
   }
 
-  if (input.kind === 'game') {
+  if (input.kind === 'game' && injectShareMetadata) {
     const gameMeta = input.virtualEntryHtml === undefined ? await readLocalGameMetadata(input.sourcePath) : {};
 
     // Open Graph and Twitter Card unfurlers require absolute HTTPS image URLs.

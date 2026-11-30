@@ -7,5 +7,6 @@ These local marks identify export destinations and the platforms where reference
 - WeChat Channels: [Remix Icon](https://github.com/Remix-Design/RemixIcon/tree/v4.9.1), 4.9.1, `wechat-channels-fill`, Remix Icon License v1.0. Vector is preserved with the Channels orange fill. See [license](remix-icon-LICENSE.txt).
 - WeChat Mini Program: [Remix Icon](https://github.com/Remix-Design/RemixIcon/tree/v4.9.1), 4.9.1, `mini-program-fill`, Remix Icon License v1.0. Vector is preserved with the WeChat green fill. See [license](remix-icon-LICENSE.txt).
 - QQ and Telegram: [Remix Icon](https://github.com/Remix-Design/RemixIcon/tree/v4.9.1), 4.9.1, `qq-fill` and `telegram-fill`, Remix Icon License v1.0. Vectors are preserved with the brand fills. See [license](remix-icon-LICENSE.txt).
+- CrazyGames: Mascot emblem extracted from [CrazyGames brand mark](https://commons.wikimedia.org/wiki/File:CrazyGames_New_Logo_Black.svg) (CC BY 4.0 / trademark of CrazyGames), rendered with CrazyGames purple fill `#6842FF` to identify the CrazyGames HTML5 destination.
 
 [sources.json](sources.json) records each mapping and source version. No runtime icon CDN or additional npm dependency is used.

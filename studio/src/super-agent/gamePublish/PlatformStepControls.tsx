@@ -26,7 +26,7 @@ export function PlatformStepFlow({ session, onNotify }: {
 }) {
   const { t } = useI18n();
   const platform = sessionPublishPlatform(session);
-  if (!platform || platform.id === 'wechat') return null;
+  if (!platform || platform.id === 'wechat' || platform.id === 'crazygames') return null;
 
   const total = platform.steps.length;
   const isResult = session.view === 'result' || session.stepIndex >= total;

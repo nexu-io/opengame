@@ -12,6 +12,7 @@ import { PLAYABLE_NETWORKS, type PlayableNetworkId } from './playableNetworks';
 import { ChoiceTiles } from '../../components/ui/ChoiceTiles';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import { CompactLink, WechatProgress } from './WechatProgress';
+import { CrazyGamesProgress } from './CrazyGamesProgress';
 import { PlatformStepFlow } from './PlatformStepControls';
 import { useOpenDesignPublishSignIn } from './useOpenDesignPublishSignIn';
 import { reportGamePublishClick } from './gamePublishTracking';
@@ -99,10 +100,26 @@ export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer'
   let head: ReactNode;
 
   if (platform?.id === 'wechat' && session.view !== 'list') {
-    // WeChat Mini Game runs end-to-end inside the right-hand publish panel (4-step stepper).
+    // WeChat Mini Game runs end-to-end inside the right-hand publish panel (3-step stepper).
     head = header(platformTitle, { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
     body = <WechatProgress session={session} onNotify={onNotify} />;
     foot = (
+      <>
+        <Button variant="plain" type="button" className="om-gp-secondary" onClick={close}>{t('Hide for now')}</Button>
+        <span className="om-gp-spacer" />
+      </>
+    );
+  } else if (platform?.id === 'crazygames' && session.view !== 'list') {
+    const cgSubmitted = session.crazygames?.status?.steps.find(step => step.key === 'submit')?.status === 'done';
+    head = header(platformTitle, { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
+    body = <CrazyGamesProgress session={session} onNotify={onNotify} />;
+    foot = cgSubmitted ? (
+      <>
+        <Button variant="plain" type="button" className="om-gp-secondary" onClick={() => gamePublishActions.showList(artifactId)}>{t('Publish to another platform')}</Button>
+        <span className="om-gp-spacer" />
+        <Button variant="plain" type="button" className="om-gp-secondary" onClick={close}>{t('Close')}</Button>
+      </>
+    ) : (
       <>
         <Button variant="plain" type="button" className="om-gp-secondary" onClick={close}>{t('Hide for now')}</Button>
         <span className="om-gp-spacer" />

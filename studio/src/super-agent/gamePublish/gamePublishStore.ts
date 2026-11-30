@@ -7,8 +7,10 @@
  * packages, and WeChat local-service actions (gateway/wechat-minigame.ts).
  */
 import { useSyncExternalStore } from 'react';
-import { buildPlatformPackage, buildPlayablePackage, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
+import { buildPlatformPackage, buildPlayablePackage, downloadPackage, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
 import { buildTaptapStoreArt } from './taptapStoreArt';
+import { buildCrazyGamesStoreArt } from './crazygamesStoreArt';
+import { crazygamesClient, type CrazyGamesConfirmStep, type CrazyGamesLaunchMode, type CrazyGamesPublishStatus, type CrazyGamesRevealTarget } from './crazygamesClient';
 import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishDevToolId } from './devTools';
 import { sessionPublishPlatform, storeLinkProblem, type GamePublishPlatform, type GamePublishPlatformId, type GamePublishStep } from './platforms';
@@ -20,6 +22,7 @@ import { deleteSuperAgentChat, getSuperAgentChat, SILENT_PUBLISH_CHAT_PREFIX, st
 import { wechatClient, type WechatConfirmStepKey, type WechatPublishStatus } from './wechatClient';
 import { readLocale, translate } from '../../i18n/I18n';
 import wechatPortGuide from '../../../../skills/openmotion-game/references/wechat-minigame-port.md?raw';
+import crazygamesPublishGuide from '../../../../skills/openmotion-game/references/crazygames-publish.md?raw';
 
 export type GamePublishView = 'list' | 'step' | 'result';
 
@@ -73,6 +76,37 @@ export interface GamePublishWechatState {
   selectedStep?: number;
 }
 
+export interface CrazyGamesAutoFixFailure {
+  kind: 'project' | 'transient';
+  reasonKey: string;
+  reasonVars?: Record<string, string | number>;
+  fixKey?: string;
+}
+
+export interface GamePublishCrazyGamesCoversState {
+  state: 'building' | 'ready' | 'failed';
+  result?: GamePackageResult;
+  error?: string;
+}
+
+export interface GamePublishCrazyGamesState {
+  status?: CrazyGamesPublishStatus;
+  error?: string;
+  busyAction?: 'mode' | 'export' | 'autofix' | 'native-sdk' | 'confirm' | 'media';
+  actionError?: string;
+  mediaError?: string;
+  autoFixAttempted?: boolean;
+  autoFixStatusKey?: string;
+  autoFixStatusVars?: Record<string, string | number>;
+  autoFixFailure?: CrazyGamesAutoFixFailure;
+  covers?: GamePublishCrazyGamesCoversState;
+  downloading?: boolean;
+  downloadingMedia?: boolean;
+  revealingTarget?: CrazyGamesRevealTarget;
+  /** Explicit step index chosen via the 3-step CrazyGames top stepper (0: Build, 1: Upload & QA, 2: Details & Submit). */
+  selectedStep?: number;
+}
+
 export interface GamePublishSession {
   artifactId: string;
   chatId: string | null;
@@ -108,6 +142,7 @@ export interface GamePublishSession {
   toolCheck?: { toolId: GamePublishDevToolId; state: 'checking' | 'missing' | 'ok'; path?: string };
   package?: GamePublishPackageState;
   wechat?: GamePublishWechatState;
+  crazygames?: GamePublishCrazyGamesState;
 }
 
 const sessions = new Map<string, GamePublishSession>();
@@ -161,6 +196,12 @@ function patchWechat(artifactId: string, patch: Partial<GamePublishWechatState>)
   const session = sessions.get(artifactId);
   if (!session?.wechat) return;
   update(artifactId, { wechat: { ...session.wechat, ...patch } });
+}
+
+function patchCrazyGames(artifactId: string, patch: Partial<GamePublishCrazyGamesState>) {
+  const session = sessions.get(artifactId);
+  if (!session?.crazygames) return;
+  update(artifactId, { crazygames: { ...session.crazygames, ...patch } });
 }
 
 /** Active background adaptation tasks per artifact so switching platforms cancels and cleans them up cleanly. */
@@ -303,6 +344,41 @@ function wechatPortInstructions(session: GamePublishSession) {
   ].join('\n');
 }
 
+/** Hidden instructions for silent background CrazyGames adaptation or native SDK v3 wiring. */
+function crazygamesBackgroundInstructions(session: GamePublishSession, kind: 'fix' | 'native-sdk') {
+  const cg = session.crazygames;
+  const status = cg?.status;
+  const mode = status?.mode ?? 'full';
+  const failedChecks = (status?.lastExport?.checks ?? status?.lastAudit?.checks ?? [])
+    .filter(check => check.tone === 'fail')
+    .map(check => `- ${check.label}: ${translate('en', check.value, check.vars)}`);
+  const baseLines = [
+    crazygamesPublishGuide,
+    '',
+    `Prepare game "${session.gameTitle}" (game ID: ${session.gameId}) for CrazyGames (${mode === 'basic' ? 'Basic Launch · 50 MB' : 'Full Launch · HTML5 SDK v3 · 250 MB'}) using openmotion_game_* tools.`,
+    NON_DESTRUCTIVE_ASSET_RULE,
+  ];
+  if (kind === 'fix') {
+    baseLines.push(
+      'The automatic CrazyGames compliance audit found blocking issue(s):',
+      ...(failedChecks.length > 0 ? failedChecks : ['- Export failed compliance checks; run openmotion_game_crazygames(id, action="inspect") to inspect details.']),
+      'Inspect the game files with openmotion_game_get / openmotion_game_read_file and fix every blocking issue cleanly in place (remove forbidden third-party ad SDKs such as mraid.js/Poki/GameDistribution/AdSense, inline or vendor disallowed external scripts/CDNs, fix broken local asset URLs, remove unapproved outbound promotional links, or trim non-essential bloat without cutting core art/gameplay).',
+    );
+  } else {
+    baseLines.push(
+      'Wire native CrazyGames HTML5 SDK v3 directly into the game source so it does not rely solely on the fallback bridge:',
+      '- Add <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script> in index.html.',
+      '- Create a safe helper (e.g. src/crazygames.js, graceful no-op locally when window.CrazyGames is absent) that calls SDK.init() once inside try/catch, SDK.game.loadingStart() / loadingStop(), SDK.game.gameplayStart() on active play/resume, SDK.game.gameplayStop() on menu/pause/level-end/game-over, SDK.game.happytime() on major wins, reads SDK.game.settings.muteAudio + registers addSettingsChangeListener to mute Web Audio / <audio> / new Audio(), and wires optional midgame/rewarded ad calls (SDK.ad.requestAd) cleanly at natural level transitions or retry/continue moments (pausing gameplay and muting audio in adStarted, resuming in adFinished/adError; never firing an ad on first load).',
+      '- Keep Arrow keys and Space from scrolling the host frame and preserve full desktop 16:9 + mobile responsiveness.',
+    );
+  }
+  baseLines.push(
+    'Validate with openmotion_game_validate (and restore openmotion_game_set_status(id, "ready") if the game was ready/published before editing), then run openmotion_game_crazygames(id, action="export", mode="' + mode + '").',
+    'Do not ask the user questions and never open developer.crazygames.com or crazygames.com/preview in the embedded preview browser; the right-hand publish panel handles download, QA Tool, covers, and submission links directly.',
+  );
+  return baseLines.join('\n');
+}
+
 function say(key: string, vars?: Record<string, string | number>) {
   return translate(readLocale(), key, vars);
 }
@@ -342,8 +418,9 @@ export const gamePublishActions = {
     if (existing) {
       // A checkpoint result (steps still to go) stays; a final result goes back to the list.
       const view: GamePublishView = existing.view === 'result' && !stepInProgress(existing) ? 'list' : existing.view === 'list' && stepInProgress(existing) ? 'step' : existing.view;
-      update(input.artifactId, { open: true, view: existing.platformId === 'wechat' && view !== 'list' ? 'step' : view, chatId: input.chatId ?? existing.chatId, link: input.link ?? existing.link, artifact: input.artifact ?? existing.artifact });
+      update(input.artifactId, { open: true, view: (existing.platformId === 'wechat' || existing.platformId === 'crazygames') && view !== 'list' ? 'step' : view, chatId: input.chatId ?? existing.chatId, link: input.link ?? existing.link, artifact: input.artifact ?? existing.artifact });
       if (existing.platformId === 'wechat' && existing.wechat) gamePublishActions.watchWechat(input.artifactId);
+      if (existing.platformId === 'crazygames' && existing.crazygames) void gamePublishActions.refreshCrazyGames(input.artifactId);
       return;
     }
     sessions.set(input.artifactId, {
@@ -458,6 +535,10 @@ export const gamePublishActions = {
     }
     if (platform.id === 'wechat') {
       gamePublishActions.startWechat(artifactId);
+      return;
+    }
+    if (platform.id === 'crazygames') {
+      gamePublishActions.startCrazyGames(artifactId);
       return;
     }
     if (platform.id === 'taptap') {
@@ -1196,6 +1277,499 @@ export const gamePublishActions = {
     } catch (error) {
       if (platformRuns.get(artifactId) !== run) return false;
       patchWechat(artifactId, { busyAction: undefined, actionError: error instanceof Error ? error.message : String(error) });
+      return false;
+    }
+  },
+  /**
+   * CrazyGames: runs completely inside the right-hand publish panel (3-step stepper: Build → QA Test → Submit)
+   * backed by gateway/crazygames-publish.ts, silent background Agent adaptation, and browser-built 3-ratio covers.
+   */
+  startCrazyGames(artifactId: string) {
+    const session = sessions.get(artifactId);
+    if (!session) return;
+    update(artifactId, {
+      crazygames: {
+        status: session.crazygames?.status,
+        covers: session.crazygames?.covers,
+      },
+      status: WAITING,
+    });
+    void gamePublishActions.refreshCrazyGames(artifactId, { autoExport: true });
+  },
+  setCrazyGamesStep(artifactId: string, stepIndex: number) {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames') return;
+    if (stepIndex < 0 || stepIndex > 2) return;
+    patchCrazyGames(artifactId, { selectedStep: stepIndex, actionError: undefined });
+    if (stepIndex === 2 && !session.crazygames.covers) {
+      void gamePublishActions.buildCrazyGamesCovers(artifactId);
+    }
+  },
+  async refreshCrazyGames(artifactId: string, options?: { autoExport?: boolean }): Promise<void> {
+    const session = sessions.get(artifactId);
+    if (!session || session.platformId !== 'crazygames') return;
+    const run = platformRuns.get(artifactId);
+    try {
+      const status = await crazygamesClient.state(session.gameId);
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return;
+      patchCrazyGames(artifactId, { status, error: undefined });
+      const submitDone = status.steps.find(step => step.key === 'submit')?.status === 'done';
+      const qaDone = status.steps.find(step => step.key === 'qa_tool')?.status === 'done';
+      if (submitDone) {
+        const latest = sessions.get(artifactId)!;
+        update(artifactId, {
+          published: latest.published.includes('crazygames') ? latest.published : [...latest.published, 'crazygames'],
+          status: { tone: 'done', key: 'Submitted to CrazyGames' },
+        });
+      } else {
+        update(artifactId, { status: WAITING });
+      }
+      if (options?.autoExport && !status.lastExport) {
+        void gamePublishActions.exportCrazyGamesPackage(artifactId, { mode: status.mode, allowAutoFix: true });
+      } else if (qaDone && !sessions.get(artifactId)?.crazygames?.covers) {
+        void gamePublishActions.buildCrazyGamesCovers(artifactId);
+      }
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return;
+      patchCrazyGames(artifactId, { error: error instanceof Error ? error.message : String(error) });
+    }
+  },
+  async setCrazyGamesMode(artifactId: string, mode: CrazyGamesLaunchMode): Promise<void> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames') return;
+    if (session.crazygames.busyAction) return;
+    const run = platformRuns.get(artifactId);
+    cancelAutoFix(artifactId);
+    patchCrazyGames(artifactId, {
+      busyAction: 'mode',
+      actionError: undefined,
+      autoFixAttempted: false,
+      autoFixFailure: undefined,
+      selectedStep: 0,
+    });
+    try {
+      const status = await crazygamesClient.setMode(session.gameId, mode);
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return;
+      patchCrazyGames(artifactId, { status, busyAction: undefined, error: undefined });
+      await gamePublishActions.exportCrazyGamesPackage(artifactId, { mode, allowAutoFix: true });
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return;
+      patchCrazyGames(artifactId, {
+        busyAction: undefined,
+        actionError: error instanceof Error ? error.message : String(error),
+      });
+    }
+  },
+  async exportCrazyGamesPackage(
+    artifactId: string,
+    options?: { mode?: CrazyGamesLaunchMode; allowAutoFix?: boolean; resetCovers?: boolean },
+  ): Promise<boolean> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames') return false;
+    const run = platformRuns.get(artifactId);
+    const mode = options?.mode ?? session.crazygames.status?.mode ?? 'full';
+    patchCrazyGames(artifactId, {
+      busyAction: 'export',
+      actionError: undefined,
+      error: undefined,
+      ...(options?.resetCovers ? { covers: undefined } : {}),
+    });
+    update(artifactId, { status: { tone: 'running', key: 'Building CrazyGames ZIP' } });
+    try {
+      const res = await crazygamesClient.exportPackage(session.gameId, { mode });
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      const status: CrazyGamesPublishStatus = {
+        gameId: res.gameId,
+        mode: res.mode,
+        modeConfirmed: res.modeConfirmed,
+        steps: res.steps,
+        current: res.current,
+        lastAudit: res.lastAudit,
+        lastExport: res.lastExport,
+        mediaKit: res.mediaKit ?? null,
+        listingDraft: res.listingDraft,
+        portalUrls: res.portalUrls,
+      };
+      const alreadyTriedAutoFix = Boolean(sessions.get(artifactId)?.crazygames?.autoFixAttempted);
+      patchCrazyGames(artifactId, {
+        status,
+        busyAction: undefined,
+        actionError: undefined,
+        ...(res.failedCount === 0 ? { autoFixFailure: undefined } : {}),
+      });
+      if (res.failedCount > 0 && options?.allowAutoFix !== false && !alreadyTriedAutoFix) {
+        void gamePublishActions.runCrazyGamesBackgroundAgent(artifactId, 'fix');
+        return false;
+      }
+      update(artifactId, {
+        status: res.failedCount === 0
+          ? WAITING
+          : { tone: 'error', key: 'CrazyGames compliance check found blocking issues' },
+      });
+      return res.failedCount === 0;
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      patchCrazyGames(artifactId, {
+        busyAction: undefined,
+        actionError: error instanceof Error ? error.message : String(error),
+      });
+      update(artifactId, { status: { tone: 'error', key: 'Could not build the CrazyGames ZIP' } });
+      return false;
+    }
+  },
+  async runCrazyGamesBackgroundAgent(artifactId: string, kind: 'fix' | 'native-sdk'): Promise<void> {
+    const initial = sessions.get(artifactId);
+    if (!initial?.crazygames || initial.platformId !== 'crazygames') return;
+    const run = platformRuns.get(artifactId);
+    const isCurrent = () => platformRuns.get(artifactId) === run && sessions.get(artifactId)?.platformId === 'crazygames';
+    const mode = initial.crazygames.status?.mode ?? 'full';
+    cancelAutoFix(artifactId);
+    patchCrazyGames(artifactId, {
+      busyAction: kind === 'fix' ? 'autofix' : 'native-sdk',
+      ...(kind === 'fix' ? { autoFixAttempted: true } : {}),
+      autoFixFailure: undefined,
+      actionError: undefined,
+      autoFixStatusKey: kind === 'fix'
+        ? 'Automatically fixing CrazyGames compliance issues in the background…'
+        : 'Wiring native CrazyGames SDK v3 and ad hooks in the background…',
+    });
+    update(artifactId, {
+      status: {
+        tone: 'running',
+        key: kind === 'fix' ? 'Adapting the game for CrazyGames' : 'Wiring native CrazyGames SDK v3',
+      },
+    });
+
+    let cancelled = false;
+    let activeCleanup: (() => void) | null = null;
+    autoFixCleanups.set(artifactId, () => {
+      cancelled = true;
+      activeCleanup?.();
+    });
+
+    try {
+      const started = await startBackgroundSuperAgentTask({
+        title: `${SILENT_PUBLISH_CHAT_PREFIX}crazygames-${kind}:${initial.gameId}`,
+        prompt: kind === 'fix'
+          ? say('Fix CrazyGames compliance blockers for “{title}”', { title: initial.gameTitle })
+          : say('Wire native CrazyGames SDK v3 into “{title}”', { title: initial.gameTitle }),
+        hiddenInstructions: crazygamesBackgroundInstructions(initial, kind),
+        mode: 'game',
+      });
+      if (cancelled || !isCurrent()) {
+        if (started.ok) {
+          void stopSuperAgentChat(started.chat.id).catch(() => {});
+          void deleteSuperAgentChat(started.chat.id).catch(() => {});
+        }
+        return;
+      }
+      if (!started.ok) {
+        patchCrazyGames(artifactId, {
+          busyAction: undefined,
+          autoFixStatusKey: undefined,
+          autoFixFailure: {
+            kind: 'transient',
+            reasonKey: 'No local Agent is available for automatic adaptation right now.',
+            fixKey: 'Check your local Agent connection in Settings, or ask the Agent in chat.',
+          },
+        });
+        update(artifactId, { status: WAITING });
+        return;
+      }
+
+      const tempChatId = started.chat.id;
+      const untrackSilentChat = trackSilentPublishChat(tempChatId);
+      const outcome = await new Promise<
+        | { kind: 'done' }
+        | { kind: 'cancelled' }
+        | { kind: 'fatal'; timedOut?: boolean; waiting?: boolean; errorMessage?: string }
+      >(resolve => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let polls = 0;
+        let settled = false;
+        const finishAttempt = (
+          stopRunning: boolean,
+          result:
+            | { kind: 'done' }
+            | { kind: 'cancelled' }
+            | { kind: 'fatal'; timedOut?: boolean; waiting?: boolean; errorMessage?: string },
+        ) => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          activeCleanup = null;
+          untrackSilentChat();
+          if (stopRunning) void stopSuperAgentChat(tempChatId).catch(() => {});
+          void deleteSuperAgentChat(tempChatId).catch(() => {});
+          resolve(result);
+        };
+        activeCleanup = () => finishAttempt(true, { kind: 'cancelled' });
+
+        const poll = async () => {
+          if (cancelled || !isCurrent()) { finishAttempt(true, { kind: 'cancelled' }); return; }
+          polls += 1;
+          try {
+            const { conversation } = await getSuperAgentChat(tempChatId, { fresh: true });
+            if (cancelled || !isCurrent()) { finishAttempt(true, { kind: 'cancelled' }); return; }
+            if (conversation.state === 'running' && polls < AUTO_FIX_MAX_POLLS) {
+              timer = setTimeout(() => void poll(), AUTO_FIX_POLL_MS);
+              return;
+            }
+            const timedOut = conversation.state === 'running' && polls >= AUTO_FIX_MAX_POLLS;
+            const waiting = conversation.state === 'waiting';
+            const errorMessage = conversation.error
+              || (conversation.state === 'failed' ? 'Agent task failed' : undefined);
+            if (timedOut || waiting || errorMessage) {
+              finishAttempt(timedOut || waiting, { kind: 'fatal', timedOut, waiting, errorMessage });
+            } else {
+              finishAttempt(false, { kind: 'done' });
+            }
+          } catch (error) {
+            if (cancelled || !isCurrent()) { finishAttempt(false, { kind: 'cancelled' }); return; }
+            if (polls < 3) {
+              timer = setTimeout(() => void poll(), AUTO_FIX_POLL_MS);
+              return;
+            }
+            finishAttempt(false, { kind: 'fatal', errorMessage: error instanceof Error ? error.message : String(error) });
+          }
+        };
+        timer = setTimeout(() => void poll(), AUTO_FIX_POLL_MS);
+      });
+
+      if (cancelled || !isCurrent() || outcome.kind === 'cancelled') return;
+
+      patchCrazyGames(artifactId, { autoFixStatusKey: undefined });
+
+      if (outcome.kind === 'fatal') {
+        const failure: CrazyGamesAutoFixFailure = outcome.timedOut
+          ? { kind: 'transient', reasonKey: 'Automatic adaptation timed out.', fixKey: 'Try rebuilding or ask the Agent in chat.' }
+          : outcome.waiting
+            ? { kind: 'transient', reasonKey: 'Automatic adaptation paused waiting for approval.', fixKey: 'Check Agent permissions in Settings or ask the Agent in chat.' }
+            : { kind: 'transient', reasonKey: 'Automatic adaptation stopped: {message}', reasonVars: { message: outcome.errorMessage ?? 'Unknown error' }, fixKey: 'Try again or ask the Agent in chat.' };
+        patchCrazyGames(artifactId, { busyAction: undefined, autoFixFailure: failure });
+        update(artifactId, { status: { tone: 'error', key: 'Could not adapt automatically' } });
+        return;
+      }
+
+      const ok = await gamePublishActions.exportCrazyGamesPackage(artifactId, { mode, allowAutoFix: false, resetCovers: true });
+      if (!isCurrent()) return;
+      if (!ok) {
+        patchCrazyGames(artifactId, {
+          autoFixFailure: {
+            kind: 'project',
+            reasonKey: 'Some CrazyGames compliance checks still need attention after automatic adaptation.',
+            fixKey: 'Ask the Agent in chat to review the remaining issues with you.',
+          },
+        });
+      }
+    } finally {
+      if (autoFixCleanups.has(artifactId)) autoFixCleanups.delete(artifactId);
+    }
+  },
+  cancelCrazyGamesAutoFix(artifactId: string) {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames') return;
+    cancelAutoFix(artifactId);
+    patchCrazyGames(artifactId, { busyAction: undefined, autoFixStatusKey: undefined });
+    update(artifactId, { status: WAITING });
+  },
+  askCrazyGamesHelp(artifactId: string, kind: 'fix' | 'qa' | 'native-sdk' = 'fix') {
+    const session = sessions.get(artifactId);
+    if (!session || session.platformId !== 'crazygames') return;
+    const status = session.crazygames?.status;
+    const mode = status?.mode ?? 'full';
+    const failedLines = (status?.lastExport?.checks ?? status?.lastAudit?.checks ?? [])
+      .filter(check => check.tone === 'fail')
+      .map(check => `- ${check.label}: ${translate('en', check.value, check.vars)}`);
+    const prompt = kind === 'qa'
+      ? say('Help me fix a CrazyGames QA Tool issue for “{title}”', { title: session.gameTitle })
+      : kind === 'native-sdk'
+        ? say('Wire native CrazyGames SDK v3 and ads into “{title}”', { title: session.gameTitle })
+        : say('Help me fix CrazyGames publish blockers for “{title}”', { title: session.gameTitle });
+    const hiddenInstructions = [
+      `The user asked for help publishing “${session.gameTitle}” (game ID ${session.gameId}) to CrazyGames (${mode === 'basic' ? 'Basic Launch · 50 MB' : 'Full Launch · HTML5 SDK v3 · 250 MB'}).`,
+      'Read openmotion://workflow/game/crazygames (openmotion_read_workflow(workflow="game", section="crazygames")) and call openmotion_game_crazygames(id, action="status").',
+      ...(kind === 'fix' && failedLines.length > 0 ? ['Current blocking compliance checks:', ...failedLines] : []),
+      ...(kind === 'qa' ? ['Ask the user for the QA Tool error/console log or screenshot if not already provided, fix the cause in the game source, validate, and run openmotion_game_crazygames(id, action="export") so the publish panel refreshes the ZIP.'] : []),
+      ...(kind === 'native-sdk' ? ['Inspect index.html and entry scripts, wire native CrazyGames HTML5 SDK v3 (init, loadingStart/Stop, gameplayStart/Stop, happytime, muteAudio listener, and optional midgame/rewarded ads at natural transitions), validate, and run openmotion_game_crazygames(id, action="export").'] : []),
+      'Never open developer.crazygames.com or crazygames.com/preview inside the embedded preview browser (Google OAuth blocks embedded headless browsers); direct the user to the external links in the right-hand publish panel.',
+    ].join('\n');
+    queueSuperAgentHandoff({
+      prompt,
+      hiddenInstructions,
+      mode: 'game',
+      newChat: !session.chatId,
+      autoSend: true,
+      ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
+      ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
+    });
+  },
+  async downloadCrazyGamesZip(artifactId: string, onNotify?: (message: string, tone?: 'info' | 'error') => void): Promise<boolean> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames' || session.crazygames.downloading) return false;
+    const run = platformRuns.get(artifactId);
+    const fileName = session.crazygames.status?.lastExport?.fileName ?? `${gameSlug(session.gameTitle, session.gameId)}-crazygames.zip`;
+    patchCrazyGames(artifactId, { downloading: true, actionError: undefined });
+    try {
+      const blob = await crazygamesClient.downloadZip(session.gameId);
+      if (platformRuns.get(artifactId) !== run) return false;
+      downloadPackage({ fileName, blob });
+      patchCrazyGames(artifactId, { downloading: false });
+      onNotify?.(say('Downloaded {file}', { file: fileName }));
+      return true;
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run) return false;
+      const message = error instanceof Error ? error.message : String(error);
+      patchCrazyGames(artifactId, { downloading: false, actionError: message });
+      onNotify?.(say('Could not download the ZIP: {message}', { message }), 'error');
+      return false;
+    }
+  },
+  async revealCrazyGamesFolder(
+    artifactId: string,
+    target: CrazyGamesRevealTarget,
+    onNotify?: (message: string, tone?: 'info' | 'error') => void,
+  ): Promise<boolean> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames' || session.crazygames.revealingTarget) return false;
+    const run = platformRuns.get(artifactId);
+    patchCrazyGames(artifactId, { revealingTarget: target, actionError: undefined });
+    try {
+      await crazygamesClient.revealFolder(session.gameId, target);
+      if (platformRuns.get(artifactId) !== run) return false;
+      patchCrazyGames(artifactId, { revealingTarget: undefined });
+      onNotify?.(target === 'media'
+        ? say('Opened the media folder on your computer')
+        : say('Opened the upload folder on your computer'));
+      return true;
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run) return false;
+      const message = error instanceof Error ? error.message : String(error);
+      patchCrazyGames(artifactId, { revealingTarget: undefined, actionError: message });
+      onNotify?.(message, 'error');
+      return false;
+    }
+  },
+  async generateCrazyGamesMedia(
+    artifactId: string,
+    onNotify?: (message: string, tone?: 'info' | 'error') => void,
+  ): Promise<boolean> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames' || session.crazygames.busyAction) return false;
+    const run = platformRuns.get(artifactId);
+    patchCrazyGames(artifactId, { busyAction: 'media', mediaError: undefined, actionError: undefined });
+    update(artifactId, { status: { tone: 'running', key: 'Recording CrazyGames covers & videos' } });
+    try {
+      const status = await crazygamesClient.generateMedia(session.gameId);
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      patchCrazyGames(artifactId, { status, busyAction: undefined, mediaError: undefined, actionError: undefined });
+      update(artifactId, { status: WAITING });
+      onNotify?.(say('Generated 3 covers and 2 muted preview videos'));
+      return true;
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      const message = error instanceof Error ? error.message : String(error);
+      patchCrazyGames(artifactId, { busyAction: undefined, mediaError: message });
+      update(artifactId, { status: WAITING });
+      onNotify?.(message, 'error');
+      return false;
+    }
+  },
+  async downloadCrazyGamesMediaZip(
+    artifactId: string,
+    onNotify?: (message: string, tone?: 'info' | 'error') => void,
+  ): Promise<boolean> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames' || session.crazygames.downloadingMedia) return false;
+    const run = platformRuns.get(artifactId);
+    const title = session.crazygames.status?.listingDraft.title || session.gameTitle;
+    const fileName = `${gameSlug(title, session.gameId)}-crazygames-media.zip`;
+    patchCrazyGames(artifactId, { downloadingMedia: true, mediaError: undefined });
+    try {
+      const blob = await crazygamesClient.downloadMediaZip(session.gameId);
+      if (platformRuns.get(artifactId) !== run) return false;
+      downloadPackage({ fileName, blob });
+      patchCrazyGames(artifactId, { downloadingMedia: false });
+      onNotify?.(say('Downloaded {file}', { file: fileName }));
+      return true;
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run) return false;
+      const message = error instanceof Error ? error.message : String(error);
+      patchCrazyGames(artifactId, { downloadingMedia: false, mediaError: message });
+      onNotify?.(message, 'error');
+      return false;
+    }
+  },
+  async buildCrazyGamesCovers(
+    artifactId: string,
+    options?: { download?: boolean; onNotify?: (message: string, tone?: 'info' | 'error') => void },
+  ): Promise<boolean> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames?.status || session.platformId !== 'crazygames') return false;
+    if (session.crazygames.covers?.state === 'ready' && session.crazygames.covers.result) {
+      if (options?.download) {
+        downloadPackage(session.crazygames.covers.result);
+        options.onNotify?.(say('Downloaded {file}', { file: session.crazygames.covers.result.fileName }));
+      }
+      return true;
+    }
+    if (session.crazygames.covers?.state === 'building') return false;
+    const run = platformRuns.get(artifactId);
+    patchCrazyGames(artifactId, { covers: { state: 'building' } });
+    try {
+      const result = await buildCrazyGamesStoreArt({
+        gameId: session.gameId,
+        slug: gameSlug(session.gameTitle, session.gameId),
+        listingDraft: session.crazygames.status.listingDraft,
+      });
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      patchCrazyGames(artifactId, { covers: { state: 'ready', result } });
+      if (options?.download) {
+        downloadPackage(result);
+        options.onNotify?.(say('Downloaded {file}', { file: result.fileName }));
+      }
+      return true;
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      const message = error instanceof Error ? error.message : String(error);
+      patchCrazyGames(artifactId, { covers: { state: 'failed', error: message } });
+      if (options?.download) options.onNotify?.(message, 'error');
+      return false;
+    }
+  },
+  async confirmCrazyGamesStep(artifactId: string, step: CrazyGamesConfirmStep): Promise<boolean> {
+    const session = sessions.get(artifactId);
+    if (!session?.crazygames || session.platformId !== 'crazygames' || session.crazygames.busyAction) return false;
+    const run = platformRuns.get(artifactId);
+    patchCrazyGames(artifactId, { busyAction: 'confirm', actionError: undefined });
+    try {
+      const status = await crazygamesClient.confirm(session.gameId, step);
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      const isSubmit = step === 'submit' || step === 'submitted' || step === 'portal_upload';
+      const isQa = step === 'qa_tool';
+      patchCrazyGames(artifactId, {
+        status,
+        busyAction: undefined,
+        actionError: undefined,
+        ...(isQa ? { selectedStep: 2 } : {}),
+      });
+      if (isQa && !sessions.get(artifactId)?.crazygames?.covers) {
+        void gamePublishActions.buildCrazyGamesCovers(artifactId);
+      }
+      if (isSubmit) {
+        const latest = sessions.get(artifactId)!;
+        update(artifactId, {
+          published: latest.published.includes('crazygames') ? latest.published : [...latest.published, 'crazygames'],
+          status: { tone: 'done', key: 'Submitted to CrazyGames' },
+        });
+      }
+      return true;
+    } catch (error) {
+      if (platformRuns.get(artifactId) !== run || sessions.get(artifactId)?.platformId !== 'crazygames') return false;
+      patchCrazyGames(artifactId, {
+        busyAction: undefined,
+        actionError: error instanceof Error ? error.message : String(error),
+      });
       return false;
     }
   },

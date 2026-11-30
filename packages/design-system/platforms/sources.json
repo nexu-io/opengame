@@ -67,5 +67,11 @@
   "meta": {
     "collection": "@iconify-json/logos@1.2.20",
     "icon": "meta-icon"
+  },
+  "crazygames": {
+    "collection": "crazygames-brand",
+    "source": "https://commons.wikimedia.org/wiki/File:CrazyGames_New_Logo_Black.svg",
+    "fill": "#6842FF",
+    "note": "CrazyGames mascot emblem for identifying the CrazyGames HTML5 publishing destination."
   }
 }

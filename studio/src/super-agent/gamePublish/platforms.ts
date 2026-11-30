@@ -17,7 +17,7 @@ import { PLAYABLE_NETWORKS, playableNetwork, type PlayableNetwork, type Playable
 import type { WechatStepKey } from './wechatClient';
 import type { platformIcons } from '../../../../packages/design-system/platform-icons.js';
 
-export type GamePublishPlatformId = 'wechat' | 'douyin-minigame' | 'qq' | 'taptap' | 'xiaohongshu' | 'douyin' | 'itch' | 'telegram' | 'playable-ad';
+export type GamePublishPlatformId = 'wechat' | 'douyin-minigame' | 'qq' | 'taptap' | 'xiaohongshu' | 'douyin' | 'crazygames' | 'itch' | 'telegram' | 'playable-ad';
 
 export interface GamePublishField {
   label: string;
@@ -62,7 +62,7 @@ export interface GamePublishPlatform {
 }
 
 /** Game platforms shown in the platform tiles, in order. Playable ads are shown as one tile per network (PLAYABLE_NETWORKS). */
-export const ENABLED_PUBLISH_PLATFORMS: readonly GamePublishPlatformId[] = ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu', 'douyin', 'itch', 'telegram'];
+export const ENABLED_PUBLISH_PLATFORMS: readonly GamePublishPlatformId[] = ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu', 'douyin', 'crazygames', 'itch', 'telegram'];
 
 const WECHAT_CONSOLE = { label: 'Open WeChat console', href: 'https://mp.weixin.qq.com/' };
 const DOUYIN_CONSOLE = { label: 'Open Douyin developer console', href: 'https://developer.open-douyin.com/console' };
@@ -312,6 +312,21 @@ export const GAME_PUBLISH_PLATFORMS: readonly GamePublishPlatform[] = [
     resultDetail: 'Douyin sends the review result as an in-app message',
     resultAction: 'Open Douyin creator platform',
     resultHref: 'https://vcreate.douyin.com/',
+  },
+  {
+    id: 'crazygames',
+    group: 'Global',
+    name: 'CrazyGames',
+    effort: 'SDK v3 zip, covers & QA Tool · upload in Developer Portal',
+    badge: 'CG',
+    icon: 'crazygames',
+    // Self-contained 3-step wizard inside the right-hand publish panel (CrazyGamesProgress.tsx),
+    // backed by gateway/crazygames-publish.ts, silent background Agent auto-fix, and 3-ratio cover art export.
+    steps: [],
+    resultTitle: 'Submitted to CrazyGames',
+    resultDetail: 'CrazyGames reviews submissions in your Developer Portal.',
+    resultAction: 'Open CrazyGames Developer Portal',
+    resultHref: 'https://developer.crazygames.com/',
   },
   {
     id: 'itch',

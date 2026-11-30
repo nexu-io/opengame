@@ -12,6 +12,7 @@ import { mcpHttpFor } from './gateway/mcp-http.ts';
 import { contentBatchesFor } from './gateway/content-batch.ts';
 import { triggersFor } from './gateway/triggers.ts';
 import { wechatMinigameFor } from './gateway/wechat-minigame.ts';
+import { crazygamesPublishFor } from './gateway/crazygames-publish.ts';
 import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
 import { closeDesignDeployFor } from './gateway/design-deploy.ts';
 import { AdaptivePoller } from './shared/lifecycle.ts';
@@ -813,6 +814,32 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const result = await service.handle(req.method || 'GET', url.pathname, () => input(req, 16 * 1024));
       if (result.contentType === 'image/png' && Buffer.isBuffer(result.data)) {
         res.writeHead(result.status, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+        return res.end(result.data);
+      }
+      return json(res, result.status, result.data);
+    }
+    if (motionRequest && (url.pathname === '/api/publish/crazygames' || url.pathname.startsWith('/api/publish/crazygames/'))) {
+      const service = crazygamesPublishFor((store.workspaceStore ?? store).directory);
+      const requestOrigin = `http://${req.headers.host || '127.0.0.1'}`;
+      const result = await service.handle(
+        req.method || 'GET',
+        url.pathname,
+        url.searchParams,
+        () => input(req, 16 * 1024),
+        {
+          playUrlFor: (gameId: string) => (context.localGamePreview
+            ? context.localGamePreview(gameId)
+            : `${requestOrigin}/api/games/${encodeURIComponent(gameId)}/play/index.html`),
+          runtimeRoot: context.runtimeRoot ?? process.cwd(),
+        },
+      );
+      if (result.contentType === 'application/zip' && Buffer.isBuffer(result.data)) {
+        const safeName = (result.filename || 'crazygames-game.zip').replace(/[^A-Za-z0-9._-]/g, '-');
+        res.writeHead(result.status, {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+          'Cache-Control': 'no-store',
+        });
         return res.end(result.data);
       }
       return json(res, result.status, result.data);
