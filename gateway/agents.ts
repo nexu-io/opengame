@@ -383,7 +383,8 @@ export async function generateCodexImage(
     const existing = await snapshotDirectoryFiles(directory);
     let failure = '', finalMessage = '', stdout = '', stderr = '', skipping = false, hasImageCall = false;
     let inlineImageBase64 = '';
-    // Keep only bounded, relevant diagnostics. Never persist the CLI transcript or stderr.
+    // Keep only bounded, relevant diagnostics. Never persist raw CLI transcripts; on non-zero exit only
+    // filtered, secret-redacted diagnostic lines from stderr are used for local error classification.
     const consume = (line: string) => {
       try {
         const event = JSON.parse(line);
@@ -438,7 +439,8 @@ export async function generateCodexImage(
       );
     }
     if (exitCode !== 0) {
-      const detail = failure || finalMessage;
+      const stderrDetail = extractCodexStderrDiagnostic(stderr);
+      const detail = failure || finalMessage || stderrDetail;
       throw withErrorMeta(
         new Error(codexImageFailure(detail, `Codex image generation exited (${exitCode ?? 'terminated'})`)),
         { upstreamCode: codexDetailUpstreamCode(detail, 'codex_exit_nonzero'), errorSource: 'local' },
@@ -498,11 +500,23 @@ function selectCodexImageCandidate(directory: string, candidates: string[]): str
   return preferred.length === 1 ? preferred[0] : undefined;
 }
 
+function extractCodexStderrDiagnostic(stderr: string): string {
+  const cleaned = stderr
+    .replace(/\u001b\[[0-9;]*m/g, '')
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => Boolean(line) && !/^warning:/i.test(line));
+  if (!cleaned.length) return '';
+  const errorLines = cleaned.filter(line => /error|fail|unauth|401|403|429|502|503|504|not logged in|login|quota|insufficient|credit|billing|balance|rate[_ ]?limit|timeout|timed out|econn|enotfound|bad gateway|proxy|denied|invalid/i.test(line));
+  const picked = (errorLines.length ? errorLines : cleaned).slice(-4).join('\n');
+  return picked.slice(0, 800);
+}
+
 function codexDetailUpstreamCode(detail: string, fallback: MediaGenerationUpstreamErrorCode): MediaGenerationUpstreamErrorCode {
   if (/personal engine key required/i.test(detail)) return 'codex_proxy_auth_required';
-  if (/401\s*Unauthorized|authentication_error/i.test(detail)) return 'codex_auth_required';
+  if (/401\s*Unauthorized|authentication_error|not logged in|run codex login|login required|invalid[_ ]api[_ ]key|token expired|expired token|refresh token|\bunauthorized\b/i.test(detail)) return 'codex_auth_required';
   if (isExplicitSafetyRejectionText(detail)) return 'content_policy_violation';
-  if (/\b429\b|rate[_ ]?limit/i.test(detail)) return 'rate_limit_exceeded';
+  if (/\b429\b|rate[_ ]?limit|too many requests|usage limit|high demand|overloaded/i.test(detail)) return 'rate_limit_exceeded';
   if (/insufficient|quota|credit|billing|balance/i.test(detail)) return 'insufficient_balance';
   return fallback;
 }

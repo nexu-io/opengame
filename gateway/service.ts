@@ -923,9 +923,40 @@ export class ModelGateway {
           await lstat(entry).catch(() => { failSubmit('PROJECT_NOT_OPEN', 'project_missing', 'Open a project before generating media'); });
         }
         const jobs = await this.listJobs();
-        const previous = input.idempotencyKey ? jobs.find(j => j.idempotencyKey === input.idempotencyKey && j.projectId === projectId) : undefined;
+        const libraryConversationId = input.library?.conversationId;
+        const inIdempotencyScope = (job: GenerationJob): boolean => {
+          if (Boolean(job.library) !== Boolean(input.library)) return false;
+          if (!input.library) return job.projectId === projectId;
+          const jobConversationId = job.library?.conversationId;
+          if (libraryConversationId || jobConversationId) {
+            return jobConversationId === libraryConversationId;
+          }
+          return true;
+        };
+        const matchingKeyJobs = input.idempotencyKey
+          ? jobs.filter(j => j.idempotencyKey === input.idempotencyKey && inIdempotencyScope(j))
+          : [];
+        const exactMatch = matchingKeyJobs.find(j => j.requestHash === requestHash);
+        const nowMs = Date.now();
+        const IDEMPOTENCY_CONFLICT_TTL_MS = 60 * 60_000;
+        const recentConflict = exactMatch
+          ? undefined
+          : matchingKeyJobs.find(j => {
+            if (j.state === 'queued' || j.state === 'running') return true;
+            // Failed or cancelled jobs have no completed output to protect from a different request.
+            if (j.state === 'failed' || j.state === 'cancelled') return false;
+            const refTime = Number(j.updatedAt || j.createdAt || 0);
+            return refTime > 0 ? (nowMs - refTime) < IDEMPOTENCY_CONFLICT_TTL_MS : true;
+          });
+        if (recentConflict) {
+          failSubmit(
+            'IDEMPOTENCY_CONFLICT',
+            'client_validation',
+            'Idempotency key (requestId) was already used for another request; generate a new unique requestId (e.g. a fresh UUID) for a different prompt or edit, and only reuse a requestId when retrying the identical request.',
+          );
+        }
+        const previous = exactMatch;
         if (previous) {
-          if (previous.requestHash !== requestHash) failSubmit('IDEMPOTENCY_CONFLICT', 'client_validation', 'Idempotency key was already used for another request');
           const prevFields = generationTrackingFields(previous);
           recordMediaGenerationReplayed(this.options.tracking, {
             modality: previous.modality,

@@ -869,3 +869,190 @@ test('runAcpAdapter waits for stderr flush on immediate non-zero exit so auth er
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('runAcpAdapter resets prompt idle timeout on streaming activity and times out when truly silent', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'acp-idle-test-'));
+  const scriptPath = path.join(dir, 'fake-acp.mjs');
+  await writeFile(scriptPath, `
+import readline from 'node:readline';
+const mode = process.env.FAKE_ACP_MODE || 'active';
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', line => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } }) + '\\n');
+  } else if (msg.method === 'session/new') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-1' } }) + '\\n');
+  } else if (msg.method === 'session/prompt') {
+    if (mode === 'active') {
+      let ticks = 0;
+      const iv = setInterval(() => {
+        ticks += 1;
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { update: { sessionUpdate: 'agent_message_chunk', content: { text: 'tick ' + ticks + ' ' } } },
+        }) + '\\n');
+        if (ticks >= 4) {
+          clearInterval(iv);
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }) + '\\n');
+        }
+      }, 60);
+    }
+    // In 'silent' mode, never respond so idle timeout fires.
+  }
+});
+`);
+
+  const noopCallbacks = {
+    onThreadId: () => {},
+    onStatus: () => {},
+    onReasoningDelta: () => {},
+    onReasoningComplete: () => {},
+    onMessageDelta: () => {},
+    onMessageComplete: () => {},
+    onToolStarted: () => {},
+    onToolUpdated: () => {},
+    onToolFinished: () => {},
+    onPlanUpdate: () => {},
+    onUsageUpdate: () => {},
+    onApprovalRequest: async () => true,
+  };
+  const agentDef: any = { id: 'hermes', label: 'Hermes', acpArgs: [scriptPath] };
+
+  try {
+    // 1. Active session runs ~240ms > 130ms idleTimeoutMs without timing out because updates keep resetting the idle timer.
+    process.env.FAKE_ACP_MODE = 'active';
+    let received = '';
+    await runAcpAdapter({
+      agentDef,
+      bin: process.execPath,
+      cwd: dir,
+      prompt: 'Build game',
+      permissionMode: 'auto',
+      mcpServers: [],
+      promptIdleTimeoutMs: 130,
+      promptMaxTimeoutMs: 2000,
+      signal: new AbortController().signal,
+      callbacks: { ...noopCallbacks, onMessageDelta: (_id, delta) => { received += delta; } },
+    });
+    assert.match(received, /tick 4/);
+
+    // 2. Truly silent session times out cleanly after promptIdleTimeoutMs.
+    process.env.FAKE_ACP_MODE = 'silent';
+    await assert.rejects(
+      runAcpAdapter({
+        agentDef,
+        bin: process.execPath,
+        cwd: dir,
+        prompt: 'Hang forever',
+        permissionMode: 'auto',
+        mcpServers: [],
+        promptIdleTimeoutMs: 100,
+        promptMaxTimeoutMs: 2000,
+        signal: new AbortController().signal,
+        callbacks: noopCallbacks,
+      }),
+      /timed out \(no activity\)/,
+    );
+
+    // 3. Hard max ceiling still terminates an endlessly streaming loop at promptMaxTimeoutMs.
+    process.env.FAKE_ACP_MODE = 'active';
+    await assert.rejects(
+      runAcpAdapter({
+        agentDef,
+        bin: process.execPath,
+        cwd: dir,
+        prompt: 'Stream past ceiling',
+        permissionMode: 'auto',
+        mcpServers: [],
+        promptIdleTimeoutMs: 130,
+        promptMaxTimeoutMs: 150,
+        signal: new AbortController().signal,
+        callbacks: noopCallbacks,
+      }),
+      /ACP "session\/prompt" timed out$/,
+    );
+  } finally {
+    delete process.env.FAKE_ACP_MODE;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('SuperAgentConversations Codex falls back to fresh thread/start with carried history if active writer lock persists', () => fixture(async store => {
+  let resumeCalls = 0;
+  let threadStartCalls = 0;
+  let carriedPrompt = '';
+
+  class LockedCodexRpc {
+    private onNotification: (msg: any) => void;
+    constructor(_bin: string, _cwd: string, onNotification: (msg: any) => void) {
+      this.onNotification = onNotification;
+    }
+    async request(method: string, params?: any) {
+      if (method === 'initialize') return { userAgent: 'codex-cli/0.120.0' };
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/resume') {
+        resumeCalls += 1;
+        throw new Error('thread thr-locked already has an active writer');
+      }
+      if (method === 'thread/start') {
+        threadStartCalls += 1;
+        const id = threadStartCalls === 1 ? 'thr-locked' : 'thr-fresh-fallback';
+        return { thread: { id, modelProvider: 'openai', model: 'gpt-5.3-codex' } };
+      }
+      if (method === 'turn/start') {
+        carriedPrompt = String(params?.input?.[0]?.text ?? '');
+        const tid = `t-${threadStartCalls}`;
+        setTimeout(() => {
+          this.onNotification({ method: 'turn/completed', params: { turn: { id: tid, status: 'completed' } } });
+        }, 10);
+        return { turn: { id: tid } };
+      }
+      return {};
+    }
+    send() {}
+    close() {}
+  }
+
+  const service = new SuperAgentConversations(store, {
+    resolve: async engine => `/usr/local/bin/${engine}`,
+    rpc: LockedCodexRpc as unknown as typeof AssetAgentRpc,
+  });
+
+  try {
+    const chat = await service.create({ engine: 'codex', model: 'gpt-5.3-codex', permissionMode: 'auto' });
+    // Turn 1: establishes threadId = 'thr-locked' and records conversation history.
+    await service.start(chat.id, {
+      requestId: 'req-active-writer-turn1',
+      text: 'Earlier turn context',
+      model: 'gpt-5.3-codex',
+    }, { origin: 'http://127.0.0.1:4173', phase1: () => fakePhase1(store) });
+    for (let i = 0; i < 100 && (await service.get(chat.id)).state === 'running'; i++) {
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.equal((await service.get(chat.id)).threadId, 'thr-locked');
+
+    // Turn 2: thread/resume persistently fails with 'already has an active writer'; falls back to thread/start with carried history.
+    await service.start(chat.id, {
+      requestId: 'req-active-writer-fallback',
+      text: 'Continue building',
+      model: 'gpt-5.3-codex',
+    }, { origin: 'http://127.0.0.1:4173', phase1: () => fakePhase1(store) });
+
+    for (let i = 0; i < 400 && (await service.get(chat.id)).state === 'running'; i++) {
+      await new Promise(r => setTimeout(r, 25));
+    }
+    const done = await service.get(chat.id);
+    assert.equal(done.state, 'idle');
+    assert.equal(done.error, undefined);
+    assert.equal(resumeCalls, 6);
+    assert.equal(threadStartCalls, 2);
+    assert.equal(done.threadId, 'thr-fresh-fallback');
+    assert.match(carriedPrompt, /<openmotion-compacted-history>/);
+    assert.match(carriedPrompt, /Earlier turn context/);
+  } finally {
+    await service.close();
+  }
+}));
