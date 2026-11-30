@@ -237,6 +237,31 @@ test('review comment tracking keeps closed action and error fields without revie
   }
 });
 
+test('scenario type-discriminated refs/outputs and skillId failures keep granular telemetry fields and SKILL_NOT_FOUND', () => {
+  const assetsSchema = phase1Tools.find(tool => tool.name === 'openmotion_assets_use')!.inputSchema;
+  const skillSchema = phase1Tools.find(tool => tool.name === 'openmotion_get_skill')!.inputSchema;
+  const runId = crypto.randomUUID();
+  const baseScenario = { runId, expectedRevision: 1, requestId: 'req-1' };
+
+  for (const [schema, toolName, args, field, rule] of [
+    [assetsSchema, legacyToolName('openmotion_assets_use'), { action: 'scenario', scenario: { command: 'add_pool', ...baseScenario, items: [{ source: 'agent', ref: { type: 'asset' } }] } }, 'scenario.items[].ref.assetId', 'missing'],
+    [assetsSchema, legacyToolName('openmotion_assets_use'), { action: 'scenario', scenario: { command: 'add_pool', ...baseScenario, items: [{ source: 'agent', ref: { type: 'unknown' } }] } }, 'scenario.items[].ref.type', 'invalid_enum'],
+    [assetsSchema, legacyToolName('openmotion_assets_use'), { action: 'scenario', scenario: { command: 'add_iteration', ...baseScenario, stepId: 'step-1', iteration: { source: 'agent', outputs: [{ type: 'pool' }] } } }, 'scenario.iteration.outputs[].poolItemId', 'missing'],
+    [skillSchema, legacyToolName('openmotion_get_skill'), {}, 'skillId', 'missing'],
+  ] as const) {
+    assert.throws(() => validateInput(schema, args), error => {
+      const normalized = toolFailureFields(error);
+      assert.deepEqual(normalized, { error_code: 'INVALID_ARGUMENT', invalid_field: field, validation_rule: rule });
+      assert(validProperties(omEvents, 'mcp_tool_finished', { tool_name: toolName, accepted: false, call_id: crypto.randomUUID(), outcome: 'failure', duration_ms: 1, ...normalized }));
+      return true;
+    });
+  }
+
+  const skillNotFound = toolFailureFields(Object.assign(new Error('SKILL_NOT_FOUND: PRIVATE'), { code: 'SKILL_NOT_FOUND' }));
+  assert.deepEqual(skillNotFound, { error_code: 'SKILL_NOT_FOUND' });
+  assert(validProperties(omEvents, 'mcp_tool_finished', { tool_name: 'motion_get_skill', accepted: true, call_id: crypto.randomUUID(), outcome: 'failure', duration_ms: 5, ...skillNotFound }));
+});
+
 test('bounded queue rejects private properties, preserves UUID/time on retries and serializes flushes', async () => {
   const batches: PendingEvent[][] = []; let attempts = 0;
   const tracker = core(async events => { batches.push(structuredClone([...events])); return ++attempts === 1 ? 'retry' : 'accepted'; }, 2);

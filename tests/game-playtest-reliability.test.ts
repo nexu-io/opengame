@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { browserExecutable, browserExecutableCandidates } from '../browser.ts';
-import { GameError, GameProjects, launchGameBrowser, startGameBrowserPage } from '../game-projects.ts';
+import { GameError, GameProjects, gameHttp, launchGameBrowser, startGameBrowserPage } from '../game-projects.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { handler } from '../server.ts';
 import { gameTools } from '../shared/game-tools.ts';
@@ -547,3 +547,146 @@ test('end-to-end stdio MCP propagates structured GAME_* codes, invalid_field tel
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 }, false));
+
+test('startGameBrowserPage skips hidden start buttons and falls back to window.__omGame.start()', async () => {
+  const order: string[] = [];
+  const state = { tick: 0, phase: 'title' };
+  const window = {
+    __omGame: {
+      getState: () => state,
+      start: () => { order.push('hook'); state.phase = 'playing'; },
+    },
+  };
+  const page = {
+    async evaluate(fn: Function) { return runInNewContext(`(${fn.toString()})()`, { window }); },
+    async $$(_selector: string) {
+      return [{
+        async evaluate() { return false; }, // hidden button (display:none / opacity:0)
+        async click() { order.push('click'); throw new Error('Node is either not clickable or not an Element'); },
+      }];
+    },
+    async $() { return null; },
+    async waitForFunction(fn: Function, _options: unknown, tick: number) {
+      order.push('wait');
+      state.tick = 1;
+      assert.equal(runInNewContext(`(${fn.toString()})(${tick})`, { window }), true);
+    },
+  };
+  const res = await startGameBrowserPage(page as any, false);
+  assert.deepEqual(res, { autoStarted: true, autoStartTimedOut: false });
+  assert.deepEqual(order, ['hook', 'wait']);
+});
+
+test('capture skips hidden/zero-size/ancestor-hidden canvases, picks largest visible canvas, and handles hidden-until-start & pure DOM games fast', async t => {
+  if (!await browserExecutable().catch(() => undefined)) { t.skip('Local Chrome is unavailable'); return; }
+  await withWorkspace(async (service) => {
+    try {
+      // 1. Permanently hidden auxiliary canvases (display:none, 0x0, ancestor opacity:0) alongside a visible #app DOM game
+      const domWithHiddenCanvas = (await service.create({ prompt: 'DOM game with hidden helper canvases', multiplayer: false })).game;
+      await service.write(domWithHiddenCanvas.id, [{
+        path: 'index.html',
+        content: `<!doctype html><html><body style="margin:0">
+          <canvas id="helper-none" width="400" height="300" style="display:none"></canvas>
+          <canvas id="helper-zero" width="0" height="0" style="width:0;height:0"></canvas>
+          <div style="opacity:0"><canvas id="helper-ancestor" width="400" height="300"></canvas></div>
+          <div id="app" style="width:800px;height:600px;background:#0f172a;color:#f8fafc;padding:24px">
+            <h1>Visible DOM Puzzle</h1><div id="board">Playable Board</div>
+          </div>
+        </body></html>`,
+      }]);
+      const t0 = performance.now();
+      const domCover = await service.captureCover(domWithHiddenCanvas.id, { delayMs: 100 });
+      const domElapsed = performance.now() - t0;
+      assert.equal(domCover.cover, 'assets/cover.png');
+      assert.equal(domCover.diagnostics.captureRootFallback, true);
+      assert.ok(domElapsed < 6000, `Expected fast DOM capture (<6s), took ${Math.round(domElapsed)}ms`);
+
+      // 2. Small minimap canvas vs larger primary canvas: capture must target the larger visible canvas
+      const multiCanvas = (await service.create({ prompt: 'Multi canvas HUD and main viewport', multiplayer: false })).game;
+      await service.write(multiCanvas.id, [{
+        path: 'index.html',
+        content: `<!doctype html><html><body style="margin:0">
+          <canvas id="minimap" width="80" height="80" style="width:80px;height:80px"></canvas>
+          <canvas id="main-stage" width="800" height="600" style="width:800px;height:600px"></canvas>
+          <script>
+            const m = document.getElementById('minimap').getContext('2d'); m.fillStyle = '#000'; m.fillRect(0,0,80,80);
+            const g = document.getElementById('main-stage').getContext('2d'); g.fillStyle = '#22c55e'; g.fillRect(0,0,800,600);
+          </script>
+        </body></html>`,
+      }]);
+      const multiCover = await service.captureCover(multiCanvas.id, { delayMs: 100 });
+      assert.equal(multiCover.cover, 'assets/cover.png');
+      assert.notEqual(multiCover.diagnostics.captureRootFallback, true);
+
+      // 3. Title screen hides canvas until #start is clicked
+      const titleHidden = (await service.create({ prompt: 'Title screen reveals canvas on start', multiplayer: false })).game;
+      await service.write(titleHidden.id, [{
+        path: 'index.html',
+        content: `<!doctype html><html><body style="margin:0">
+          <button id="start" style="padding:16px">Play</button>
+          <canvas id="game" width="800" height="600" style="display:none"></canvas>
+          <script>
+            let running = false;
+            window.__omGame = { getState: () => ({ phase: running ? 'playing' : 'title', running }) };
+            document.getElementById('start').onclick = () => {
+              running = true;
+              document.getElementById('start').style.display = 'none';
+              const c = document.getElementById('game');
+              c.style.display = 'block';
+              const g = c.getContext('2d'); g.fillStyle = '#38bdf8'; g.fillRect(0, 0, 800, 600);
+            };
+          </script>
+        </body></html>`,
+      }]);
+      const t1 = performance.now();
+      const run = await service.playtest(titleHidden.id, { durationMs: 200, scripts: [[]] });
+      const hiddenElapsed = performance.now() - t1;
+      assert.equal(run.clients[0].consoleErrors.length, 0);
+      assert.equal(run.clients[0].authoritative?.state?.running, true);
+      assert.equal(run.clients[0].authoritative?.state?.phase, 'playing');
+      assert.ok(hiddenElapsed < 5000, `Expected fast hidden-canvas start (<5s), took ${Math.round(hiddenElapsed)}ms`);
+
+      // 4. Completely invisible page throws 422 GAME_ROOT_NOT_FOUND instead of saving a blank cover
+      const invisibleGame = (await service.create({ prompt: 'Only hidden canvas', multiplayer: false })).game;
+      await service.write(invisibleGame.id, [{
+        path: 'index.html',
+        content: `<!doctype html><html><body style="margin:0"><canvas id="hidden" width="800" height="600" style="display:none"></canvas></body></html>`,
+      }]);
+      await assert.rejects(
+        service.captureCover(invisibleGame.id, { delayMs: 50, waitForReadyMs: 1000 }),
+        (error: any) => {
+          assert.ok(error instanceof GameError);
+          assert.equal(error.code, 'GAME_ROOT_NOT_FOUND');
+          assert.equal(error.status, 422);
+          return true;
+        },
+      );
+    } catch (error) {
+      if (/EPERM|EACCES|Operation not permitted|Failed to launch|sandbox|MachPortRendezvous|bootstrap_check_in/i.test(String(error))) {
+        t.skip('Sandbox blocks local Chrome or loopback: ' + String(error).slice(0, 300));
+        return;
+      }
+      throw error;
+    }
+  });
+});
+
+test('gameHttp REST errors preserve structured GameError code alongside status', () => withWorkspace(async (_service, workspace) => {
+  const srv = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    void gameHttp(req, res, url, workspace, async () => ({}));
+  });
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const address = srv.address();
+  assert.ok(address && typeof address !== 'string');
+  const origin = `http://127.0.0.1:${address.port}`;
+  try {
+    const res = await fetch(`${origin}/motion-api/games/nonexistent-game-id`);
+    assert.equal(res.status, 404);
+    const body = await res.json();
+    assert.equal(body.code, 'GAME_NOT_FOUND');
+  } finally {
+    srv.closeAllConnections();
+    await new Promise<void>(resolve => srv.close(() => resolve()));
+  }
+}));

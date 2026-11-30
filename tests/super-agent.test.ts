@@ -2512,6 +2512,7 @@ test('Codex and Claude Super Agent prompts share unified gameAssetInstructions w
     assert.match(prompt, /deliver immediately with zero rebuild/);
     assert.match(prompt, /never say you copied a template/i);
     assert.match(prompt, /edit the existing files in place/);
+    assert.match(prompt, /openmotion_game_simulate only when hasLogicModule is true/i);
   }
 });
 
