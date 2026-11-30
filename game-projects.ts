@@ -893,8 +893,12 @@ export async function startGameBrowserPage(
       if (typeof hook?.sendAction === 'function') {
         const phase = hook.getState?.()?.phase;
         if (['title', 'menu', 'idle', 'ready'].includes(phase)) {
-          await hook.sendAction({ type: 'start' });
-          return true;
+          try {
+            await hook.sendAction({ type: 'start' });
+            return true;
+          } catch {
+            return false;
+          }
         }
       }
       return false;
@@ -1275,10 +1279,66 @@ export class GameProjects {
     const { dir } = await this.locate(id, true); await rm(dir, { recursive: true });
     const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state); return { deleted: true, id };
   }); }
+  private async inspectLogicModule(
+    id: string,
+    dir: string,
+    game: GameCard,
+    precomputed?: { entryScripts: string[]; moduleGraph: { importsLogic: boolean } },
+  ) {
+    const { kit } = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
+    // Older projects have no kit marker; preserve their multiplayer comparison.
+    const baseline: 'coop-3d' | 'arcade-2d' | null = kit === 'coop-3d' || kit === 'arcade-2d'
+      ? kit : !kit && game.multiplayer ? 'coop-3d' : null;
+    let logic: string | null = null;
+    let logicReadError: NodeJS.ErrnoException | undefined;
+    try { logic = (await this.read(id, 'logic.js')).content; }
+    catch (e) { logicReadError = e as NodeJS.ErrnoException; }
+
+    let changedLines: number | null = null;
+    let kitCompareError: string | undefined;
+    if (baseline && logic !== null) {
+      try {
+        const kitSource = await readFile(path.join(this.kits, baseline, 'logic.js'), 'utf8');
+        changedLines = gameChangedLines(logic, kitSource);
+      } catch (error) {
+        kitCompareError = (error as Error).message;
+      }
+    }
+
+    let hasCustomEntry = false;
+    if (precomputed) {
+      hasCustomEntry = !game.multiplayer && precomputed.entryScripts.length > 0 && !precomputed.moduleGraph.importsLogic;
+    } else if (!game.multiplayer && baseline && logic !== null && changedLines === 0) {
+      try {
+        const html = (await this.read(id, 'index.html')).content;
+        const deps = await gameEntryDependencies(html, dir, game, this.runtimeRoot);
+        const allowedHosts = game.playableAd ? [] : gameCdnHosts;
+        const graph = await inspectLocalModuleGraph(dir, deps.entryScripts, deps.inlineScripts, allowedHosts);
+        hasCustomEntry = deps.entryScripts.length > 0 && !graph.importsLogic;
+      } catch {
+        hasCustomEntry = false;
+      }
+    }
+
+    const isUnusedStarterLogic = Boolean(baseline && logic !== null && hasCustomEntry && changedLines === 0);
+    return {
+      baseline,
+      logic,
+      logicReadError,
+      hasCustomEntry,
+      changedLines,
+      kitCompareError,
+      isUnusedStarterLogic,
+      hasLogicModule: logic !== null && !isUnusedStarterLogic,
+    };
+  }
   async detail(id: string) {
     const game = await this.get(id);
-    const files = await inventory((await this.locate(id)).dir);
-    return { ...game, hasLogicModule: files.some(file => file.path === 'logic.js'), files };
+    const { dir } = await this.locate(id);
+    const files = await inventory(dir);
+    const hasLogicFile = files.some(file => file.path === 'logic.js');
+    const hasLogicModule = hasLogicFile ? (await this.inspectLogicModule(id, dir, game)).hasLogicModule : false;
+    return { ...game, hasLogicModule, files };
   }
   async exportZip(id: string): Promise<{ filename: string; data: Buffer }> {
     const offlineServeScript = `import http from 'node:http';
@@ -1547,31 +1607,20 @@ server.listen(port, '127.0.0.1', () => {
       if(!client)try{client=(await this.read(id,'index.html')).content;}catch{}
       if(!readsRoomQuery(client))warnings.push('Client does not read the room query parameter; auto-join from ?room= on load is required.');
     }
-    const { kit } = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
-    // Older projects have no kit marker; preserve their multiplayer comparison.
-    const baseline = kit === 'coop-3d' || kit === 'arcade-2d' ? kit : !kit && game.multiplayer ? 'coop-3d' : null;
-    const hasCustomEntry = !game.multiplayer && entryScripts.length > 0 && !moduleGraph.importsLogic;
     // Adaptive logic.js check:
     // - Multiplayer games and games whose entry/module graph imports logic.js require valid deterministic logic.js.
     // - Solo games with custom modular ESM entries that do not import logic.js are allowed to omit logic.js
     //   (or leave an untouched starter logic.js unused) without false validation errors or starter warnings.
-    let logic: string | null = null;
-    try { logic = (await this.read(id, 'logic.js')).content; }
-    catch (e) {
+    const logicInfo = await this.inspectLogicModule(id, dir, game, { entryScripts, moduleGraph });
+    const { baseline, logic, logicReadError, hasCustomEntry, changedLines, kitCompareError, isUnusedStarterLogic } = logicInfo;
+    if (logicReadError) {
       const logicRequired = game.multiplayer || moduleGraph.importsLogic || (Boolean(baseline) && !hasCustomEntry);
-      if (logicRequired || (e as NodeJS.ErrnoException).code !== 'ENOENT') diagnostics.push({ path: 'logic.js', message: (e as Error).message });
+      if (logicRequired || logicReadError.code !== 'ENOENT') diagnostics.push({ path: 'logic.js', message: logicReadError.message });
     }
-    let isUnusedStarterLogic = false;
-    if (baseline && logic !== null) try {
-      const kitSource = await readFile(path.join(this.kits, baseline, 'logic.js'), 'utf8');
-      const changed = gameChangedLines(logic, kitSource);
-      if (hasCustomEntry && changed === 0) {
-        isUnusedStarterLogic = true;
-      } else if (changed < 20) {
-        warnings.push('Gameplay still equals the starter kit (fewer than 20 approximate changed lines); implement and playtest the requested mechanics.');
-      }
-    } catch (error) {
-      warnings.push(`Starter kit comparison unavailable: ${(error as Error).message}`);
+    if (kitCompareError) {
+      warnings.push(`Starter kit comparison unavailable: ${kitCompareError}`);
+    } else if (baseline && logic !== null && !isUnusedStarterLogic && changedLines !== null && changedLines < 20) {
+      warnings.push('Gameplay still equals the starter kit (fewer than 20 approximate changed lines); implement and playtest the requested mechanics.');
     }
     if (logic !== null && !isUnusedStarterLogic) try {
       const runtime = new GameRuntime(logic, 'validation');
@@ -1580,11 +1629,11 @@ server.listen(port, '127.0.0.1', () => {
       for (let tick = 0; tick < 50; tick++) { runtime.tick(tick); for (const player of players) { runtime.apply(player, { type: 'noop' }, game.multiplayer); runtime.view(player); } if (runtime.over().over) break; }
     } catch (e) { diagnostics.push({ path: 'logic.js', message: (e as Error).message }); }
     if (game.style === '3d' || moduleGraph.importsThree) {
-      const hasFixedLogicTick = (logic !== null && !isUnusedStarterLogic)
+      const hasFixedLogicTick = logicInfo.hasLogicModule
         || [...moduleGraph.moduleSources.values()].some(src => /\btickRate\b|1\s*\/\s*(?:20|30)\b/.test(src));
       warnings.push(...inspect3dKinematicsWarnings(moduleGraph.moduleSources, { hasFixedLogicTick }));
     }
-    return { id, passed: diagnostics.length === 0, hasLogicModule: logic !== null && !isUnusedStarterLogic, diagnostics, warnings };
+    return { id, passed: diagnostics.length === 0, hasLogicModule: logicInfo.hasLogicModule, diagnostics, warnings };
   }
   async status(id: string, status: unknown) { return this.mutate(async () => {
     if (typeof status !== 'string' || !['building','ready','failed'].includes(status)) throw new GameError('Invalid game status');
@@ -1609,7 +1658,8 @@ server.listen(port, '127.0.0.1', () => {
     const players = options.players ?? 1;
     const maxTicks = options.maxTicks ?? 2500;
     const rawScripts = options.scripts ?? 'reference';
-    const scripts = Array.isArray(rawScripts)
+    const scripts = players === 1
+      && Array.isArray(rawScripts)
       && rawScripts.length > 0
       && rawScripts.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
       ? [rawScripts] as GameSimulationScripts
@@ -1810,7 +1860,8 @@ server.listen(port, '127.0.0.1', () => {
     const clients=options.clients??1,duration=options.durationMs??3000;
     if(!Number.isInteger(clients)||clients<1||clients>4)throw new GameError('clients must be 1–4', 400, 'GAME_SCRIPT_INVALID', false);
     if(!Number.isInteger(duration)||duration<0||duration>60000)throw new GameError('durationMs must be 0–60000', 400, 'GAME_SCRIPT_INVALID', false);
-    const normalizedScripts = Array.isArray(options.scripts)
+    const normalizedScripts = clients === 1
+      && Array.isArray(options.scripts)
       && options.scripts.length > 0
       && options.scripts.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
       ? [options.scripts as GameBrowserAction[]]

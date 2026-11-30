@@ -193,6 +193,37 @@ test('startGameBrowserPage supports extended start selectors, sendAction fallbac
       return true;
     },
   );
+
+  // 3. Throwing/rejecting sendAction({ type: 'start' }) stays non-fatal for playtest/cover and triggers fallback + GAME_START_TIMEOUT for trailer recording
+  const fallbackKeys: string[] = [];
+  const rejectingWindow = {
+    __omGame: {
+      getState: () => ({ tick: 0, phase: 'title' }),
+      sendAction: async () => { throw new Error('Unknown action type: start'); },
+    },
+  };
+  const rejectingPage = {
+    async $() { return null; },
+    async evaluate(fn: Function) {
+      return runInNewContext(`(${fn.toString()})()`, { window: rejectingWindow });
+    },
+    async waitForFunction() { throw new Error('Waiting failed: 5000ms exceeded'); },
+    keyboard: { async press(key: string) { fallbackKeys.push(key); } },
+    mouse: { async click() { fallbackKeys.push('click'); } },
+  };
+  const rejectPlaytestRes = await startGameBrowserPage(rejectingPage as any, false);
+  assert.deepEqual(rejectPlaytestRes, { autoStarted: false, autoStartTimedOut: true });
+  assert.deepEqual(fallbackKeys, []);
+
+  await assert.rejects(
+    startGameBrowserPage(rejectingPage as any, true),
+    (error: any) => {
+      assert.ok(error instanceof GameError);
+      assert.equal(error.code, 'GAME_START_TIMEOUT');
+      return true;
+    },
+  );
+  assert.deepEqual(fallbackKeys, ['Enter', 'Space', 'click']);
 });
 
 test('playtest and simulate schemas accept defaults, wrap 1D single-player scripts, and pinpoint oneOf type field errors', () => {
@@ -218,6 +249,23 @@ test('playtest and simulate schemas accept defaults, wrap 1D single-player scrip
   }) as any;
   assert.deepEqual(normSim.scripts, [[{ fromTick: 1, toTick: 10, action: { type: 'score' } }]]);
   validateInput(simulateTool.inputSchema, normSim);
+
+  // Multi-client/multi-player calls must NOT auto-wrap flat 1D scripts (prevents silently dropping other clients/players)
+  const multiPlaytest = normalizeToolInput(playtestTool.inputSchema, {
+    id: 'demo-game',
+    clients: 2,
+    scripts: [{ type: 'key', key: 'd' }],
+  }) as any;
+  assert.deepEqual(multiPlaytest.scripts, [{ type: 'key', key: 'd' }]);
+  assert.throws(() => validateInput(playtestTool.inputSchema, multiPlaytest), ToolInputError);
+
+  const multiSim = normalizeToolInput(simulateTool.inputSchema, {
+    id: 'demo-game',
+    players: 2,
+    scripts: [{ fromTick: 1, toTick: 10, action: { type: 'score' } }],
+  }) as any;
+  assert.deepEqual(multiSim.scripts, [{ fromTick: 1, toTick: 10, action: { type: 'score' } }]);
+  assert.throws(() => validateInput(simulateTool.inputSchema, multiSim), ToolInputError);
 
   // oneOf discriminator "type" pinpoints exact missing/unknown field and maps cleanly into toolFailureFields
   const badPlaytest = normalizeToolInput(playtestTool.inputSchema, {
@@ -253,11 +301,17 @@ test('detail/validate report hasLogicModule and simulate/locateCard emit structu
     const created = await service.create({ prompt: 'Simple single-player canvas dodge game', multiplayer: false });
     const id = created.game.id;
 
-    // Remove starter logic.js to represent a solo modular ESM game without logic.js
+    // Solo modular ESM game leaving the untouched starter logic.js unused must report hasLogicModule=false in BOTH detail() and validate()
     await service.write(id, [
       { path: 'index.html', content: '<!doctype html><canvas id="game"></canvas><script type="module" src="./main.js"></script>' },
       { path: 'main.js', content: 'export const ready = true;' },
     ]);
+    const detailUnusedStarter = await service.detail(id);
+    const valUnusedStarter = await service.validate(id);
+    assert.equal(detailUnusedStarter.hasLogicModule, false);
+    assert.equal(valUnusedStarter.hasLogicModule, false);
+
+    // Removing logic.js altogether also reports hasLogicModule=false and rejects simulate() with GAME_NO_LOGIC_MODULE
     await rm(path.join(workspace, 'games', id, 'logic.js'), { force: true });
     const detailBefore = await service.detail(id);
     assert.equal(detailBefore.hasLogicModule, false);

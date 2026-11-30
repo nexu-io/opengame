@@ -148,7 +148,11 @@ export function normalizeToolInput<T = unknown>(schema: any, value: T): T {
         continue;
       }
       // Wrap single-player 1D action/step arrays into canonical 2D per-client/per-player routes before validation.
+      const obj = value as Record<string, unknown>;
+      const singleParticipant = (obj.clients === undefined || obj.clients === 1)
+        && (obj.players === undefined || obj.players === 1);
       const child = key === 'scripts'
+        && singleParticipant
         && Array.isArray(rawChild)
         && rawChild.length > 0
         && rawChild.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
