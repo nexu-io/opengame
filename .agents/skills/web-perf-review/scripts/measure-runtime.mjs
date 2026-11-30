@@ -210,10 +210,10 @@ function startStaticServer({ serveDir, spaFallback, stubApi, mockApiFile, noGzip
     const pathname = decodeURIComponent(urlObj.pathname);
     const acceptGzip = !noGzip && (req.headers['accept-encoding'] || '').includes('gzip');
 
-    if (stubApi && (pathname.startsWith('/api/') || pathname.startsWith('/motion-api/') || Object.prototype.hasOwnProperty.call(customMocks, pathname))) {
-      const payload = Object.prototype.hasOwnProperty.call(customMocks, pathname)
-        ? customMocks[pathname]
-        : defaultApiStub(pathname);
+    const hasCustomMock = Object.prototype.hasOwnProperty.call(customMocks, pathname);
+    const isDefaultStub = stubApi && (pathname.startsWith('/api/') || pathname.startsWith('/motion-api/'));
+    if (hasCustomMock || isDefaultStub) {
+      const payload = hasCustomMock ? customMocks[pathname] : defaultApiStub(pathname);
       const raw = Buffer.from(JSON.stringify(payload), 'utf8');
       if (acceptGzip && raw.length > 512) {
         const gz = gzipSync(raw, { level: 6 });
@@ -229,7 +229,8 @@ function startStaticServer({ serveDir, spaFallback, stubApi, mockApiFile, noGzip
     let rel = pathname.replace(/^\/+/, '');
     if (!rel || pathname.endsWith('/')) rel = path.join(rel, 'index.html');
     let candidate = path.resolve(serveDir, rel);
-    if (!candidate.startsWith(serveDir)) {
+    const relFromRoot = path.relative(serveDir, candidate);
+    if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -441,6 +442,7 @@ const INIT_PROBE_SCRIPT = `(() => {
     lcpMs: null,
     lcpElement: null,
     cls: 0,
+    clsCumulative: 0,
     clsSessionValue: 0,
     clsSessionEntries: [],
     longTasks: [],
@@ -486,6 +488,7 @@ const INIT_PROBE_SCRIPT = `(() => {
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         if (e.hadRecentInput) continue;
+        state.clsCumulative += e.value;
         const prev = state.clsSessionEntries[state.clsSessionEntries.length - 1];
         const first = state.clsSessionEntries[0];
         if (prev && e.startTime - prev.startTime < 1000 && e.startTime - first.startTime < 5000) {
@@ -963,7 +966,7 @@ async function runSingleIteration(args, chromeBin, targetUrl, saveScreenshot) {
       const mark = await cdp.evalJS(`({
         longTaskIdx: (window.__wpr?.longTasks || []).length,
         eventIdx: (window.__wpr?.eventTimings || []).length,
-        clsBefore: window.__wpr?.cls || 0,
+        clsCumulativeBefore: window.__wpr?.clsCumulative || 0,
       })`);
 
       let interactionToPaintMs = null;
@@ -1020,7 +1023,7 @@ async function runSingleIteration(args, chromeBin, targetUrl, saveScreenshot) {
           tbtMs: Math.round(tbt),
           maxEventDurationMs: maxEventDuration !== null ? Math.round(maxEventDuration) : null,
           maxEventProcessingMs: maxProcessing !== null ? Math.round(maxProcessing) : null,
-          clsDelta: Math.round(((wpr.cls || 0) - ${mark.clsBefore}) * 100000) / 100000,
+          clsDelta: Math.round(Math.max(0, (wpr.clsCumulative || 0) - ${mark.clsCumulativeBefore}) * 100000) / 100000,
         };
       })()`);
 
@@ -1295,8 +1298,10 @@ async function main() {
       label: args.label || args.mode,
       sha: args.sha || null,
       mode: args.mode,
-      target: args.serveDir ? `${args.path} (local static build: ${path.basename(args.serveDir)})` : targetUrl,
+      target: args.serveDir ? args.path : targetUrl,
+      serveDirName: args.serveDir ? path.basename(args.serveDir) : null,
       stubApi: args.stubApi,
+      hasCustomMocks: Boolean(args.mockApiFile),
       chromeVersion: runs[0]?.chromeVersion || 'unknown',
       config: {
         viewport: args.viewport,
@@ -1310,8 +1315,13 @@ async function main() {
         activeMs: args.activeMs,
         idleMs: args.idleMs,
         scrollY: args.scrollY,
+        triggerClick: args.triggerClick,
+        triggerUrlQuery: args.triggerUrlQuery,
+        modalSelector: args.mode === 'modal' ? args.modalSelector : null,
         clickSelector: args.clickSelector,
         typeSelector: args.typeSelector,
+        typeText: args.typeText,
+        interactionSettleMs: args.mode === 'interaction' ? args.interactionSettleMs : null,
       },
       median: aggregateRuns(args.mode, runs),
       runs,

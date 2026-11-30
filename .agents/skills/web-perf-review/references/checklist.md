@@ -47,7 +47,7 @@ Use the diff to pick only the applicable dimensions below. Do not run unrelated 
 
 ## 2. Severity Thresholds (Default Guide)
 
-Thresholds are practical defaults; respect stricter repository gates when configured.
+Thresholds are practical defaults; respect stricter repository gates when configured. Static byte-size flags from `scan-diff-payload.mjs` (`P0-candidate` / `P1-candidate`) are conservative pre-screens—confirm eager/above-fold usage and rendered slot ratios before classifying an item as a merge blocker.
 
 | Severity | Trigger signals (any of these) | Action |
 |---|---|---|

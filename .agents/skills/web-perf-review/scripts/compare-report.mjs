@@ -89,15 +89,56 @@ function fmtDelta(before, after, { unit, lowerIsBetter = true, noiseAbs = 0, noi
   };
 }
 
+function normalizeTargetForCompare(target) {
+  if (typeof target !== 'string' || !target) return target ?? null;
+  // Strip legacy " (local static build: ...)" suffix from earlier report schema versions
+  return target.replace(/\s+\(local static build:[^)]+\)$/, '');
+}
+
+function formatFieldVal(val) {
+  if (val === undefined) return 'missing';
+  if (val === null) return 'null';
+  return String(val);
+}
+
 function checkComparability(before, after) {
   const warnings = [];
-  if (before.mode !== after.mode) warnings.push(`mode differs (${before.mode} vs ${after.mode})`);
+  if (before.mode !== after.mode) warnings.push(`mode differs (${formatFieldVal(before.mode)} vs ${formatFieldVal(after.mode)})`);
   if (before.median?.documentStatus >= 400) warnings.push(`before returned HTTP ${before.median.documentStatus}`);
   if (after.median?.documentStatus >= 400) warnings.push(`after returned HTTP ${after.median.documentStatus}`);
-  const keys = ['viewport', 'dpr', 'throttleKbps', 'latencyMs', 'cpuRate', 'reducedMotion', 'runs'];
-  for (const k of keys) {
-    if (before.config?.[k] !== after.config?.[k]) {
-      warnings.push(`${k} differs (${before.config?.[k]} vs ${after.config?.[k]})`);
+
+  const topChecks = [
+    ['target', normalizeTargetForCompare(before.target), normalizeTargetForCompare(after.target)],
+    ['stubApi', before.stubApi, after.stubApi],
+    ['hasCustomMocks', before.hasCustomMocks, after.hasCustomMocks],
+    ['chromeVersion', before.chromeVersion, after.chromeVersion],
+  ];
+  for (const [name, bv, av] of topChecks) {
+    if (name === 'hasCustomMocks' && bv === undefined && av === undefined) continue;
+    if (bv === undefined || av === undefined) {
+      warnings.push(`${name} missing (${formatFieldVal(bv)} vs ${formatFieldVal(av)})`);
+    } else if (bv !== av) {
+      warnings.push(`${name} differs (${formatFieldVal(bv)} vs ${formatFieldVal(av)})`);
+    }
+  }
+
+  const mode = before.mode || after.mode || 'page';
+  const commonKeys = ['viewport', 'dpr', 'throttleKbps', 'latencyMs', 'cpuRate', 'reducedMotion', 'runs', 'settleMs'];
+  const modeKeys = mode === 'interaction'
+    ? ['clickSelector', 'typeSelector', 'typeText', 'interactionSettleMs']
+    : mode === 'modal'
+      ? ['activeMs', 'idleMs', 'triggerClick', 'triggerUrlQuery', 'modalSelector']
+      : ['activeMs', 'idleMs', 'scrollY'];
+
+  for (const k of [...commonKeys, ...modeKeys]) {
+    const bv = before.config?.[k];
+    const av = after.config?.[k];
+    const optionalNull = (k === 'clickSelector' || k === 'typeSelector' || k === 'typeText' || k === 'triggerClick' || k === 'triggerUrlQuery' || k === 'modalSelector');
+    if (optionalNull && (bv === undefined || bv === null) && (av === undefined || av === null)) continue;
+    if (bv === undefined || av === undefined) {
+      warnings.push(`config.${k} missing (${formatFieldVal(bv)} vs ${formatFieldVal(av)})`);
+    } else if (bv !== av) {
+      warnings.push(`config.${k} differs (${formatFieldVal(bv)} vs ${formatFieldVal(av)})`);
     }
   }
   return warnings;
@@ -227,10 +268,27 @@ function main() {
   const warnings = checkComparability(before, after);
   const lcpShift = before.mode === 'page' ? detectLcpShift(before, after) : null;
   const cfg = after.config || {};
+  const bCfg = before.config || {};
   const lines = [];
 
+  const windowSpec = before.mode === 'interaction'
+    ? `settle \`${cfg.settleMs ?? '?'}ms\`, interactionSettle \`${cfg.interactionSettleMs ?? '?'}ms\``
+    : `settle \`${cfg.settleMs ?? '?'}ms\`, active \`${cfg.activeMs ?? '?'}ms\`, idle \`${cfg.idleMs ?? '?'}ms\`${cfg.scrollY ? `, scrollY \`${cfg.scrollY}px\`` : ''}`;
+  const targetLabel = normalizeTargetForCompare(after.target) || normalizeTargetForCompare(before.target) || 'unknown';
+  const stubLabel = before.stubApi === after.stubApi
+    ? `\`${formatFieldVal(after.stubApi)}\``
+    : `\`${formatFieldVal(before.stubApi)}\` -> \`${formatFieldVal(after.stubApi)}\``;
+
   lines.push(`### Runtime Comparison (${before.mode} mode · ${cfg.runs || '?'} cold runs median)`);
-  lines.push(`- **Conditions:** \`${cfg.viewport}@${cfg.dpr}x\`, throttle \`${cfg.throttleKbps || 0} kbps / ${cfg.latencyMs || 0} ms\`, CPU \`${cfg.cpuRate || 1}x\`, reduced-motion \`${Boolean(cfg.reducedMotion)}\`, stubApi \`${Boolean(after.stubApi)}\``);
+  lines.push(`- **Target & Browser:** \`${targetLabel}\` · Chrome \`${after.chromeVersion || before.chromeVersion || 'unknown'}\` · stubApi ${stubLabel}`);
+  lines.push(`- **Conditions:** \`${cfg.viewport}@${cfg.dpr}x\`, throttle \`${cfg.throttleKbps || 0} kbps / ${cfg.latencyMs || 0} ms\`, CPU \`${cfg.cpuRate || 1}x\`, reduced-motion \`${Boolean(cfg.reducedMotion)}\`, ${windowSpec}`);
+  if (before.mode === 'interaction') {
+    const actionDesc = [cfg.clickSelector ? `click \`${cfg.clickSelector}\`` : null, cfg.typeSelector ? `type \`${cfg.typeText ?? ''}\` into \`${cfg.typeSelector}\`` : null].filter(Boolean).join(', ');
+    if (actionDesc) lines.push(`- **Interaction:** ${actionDesc}`);
+  }
+  if (bCfg.viewport && (bCfg.viewport !== cfg.viewport || bCfg.dpr !== cfg.dpr || bCfg.throttleKbps !== cfg.throttleKbps || bCfg.cpuRate !== cfg.cpuRate)) {
+    lines.push(`- **Before conditions:** \`${bCfg.viewport}@${bCfg.dpr}x\`, throttle \`${bCfg.throttleKbps || 0} kbps / ${bCfg.latencyMs || 0} ms\`, CPU \`${bCfg.cpuRate || 1}x\``);
+  }
   lines.push(`- **Versions:** Before \`${before.sha || before.label || 'before'}\` -> After \`${after.sha || after.label || 'after'}\``);
   if (warnings.length > 0) {
     lines.push(`- **⚠️ Comparability warning:** ${warnings.join('; ')}`);

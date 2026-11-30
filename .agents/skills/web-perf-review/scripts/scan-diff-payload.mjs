@@ -111,13 +111,25 @@ function getFileSizeAtRef(repo, ref, relPath) {
   return out !== null ? Number(out) : null;
 }
 
+function assertRefResolvable(repo, ref, flagName) {
+  const sha = git(repo, ['rev-parse', '--verify', `${ref}^{commit}`], true)
+    || git(repo, ['rev-parse', '--verify', ref], true);
+  if (!sha) {
+    throw new Error(`Invalid ${flagName} ref "${ref}": unable to resolve commit in ${repo}`);
+  }
+  return sha.slice(0, 10);
+}
+
 function collectDiffFiles(repo, base, head) {
-  const diffArgs = head === 'WORKTREE'
-    ? ['diff', '--name-status', '--no-renames', base]
-    : ['diff', '--name-status', '--no-renames', `${base}...${head}`];
-  let raw = git(repo, diffArgs, true);
-  if (raw === null && head !== 'WORKTREE') {
-    raw = git(repo, ['diff', '--name-status', '--no-renames', base, head], true) ?? '';
+  let raw = null;
+  if (head === 'WORKTREE') {
+    raw = git(repo, ['diff', '--name-status', '--no-renames', base], false);
+  } else {
+    // Prefer three-dot merge-base diff; fall back to two-dot only when commits share no merge-base
+    raw = git(repo, ['diff', '--name-status', '--no-renames', `${base}...${head}`], true);
+    if (raw === null) {
+      raw = git(repo, ['diff', '--name-status', '--no-renames', base, head], false);
+    }
   }
   const files = [];
   const seen = new Set();
@@ -245,6 +257,7 @@ function scanDiffSignals(repo, base, head, files, allowHosts) {
   const rawMedia = [];
   const stemCounts = new Map();
   const deletedStems = new Set();
+  const touchedMediaDirs = new Set();
 
   for (const f of files) {
     const ext = path.extname(f.path).toLowerCase();
@@ -260,7 +273,10 @@ function scanDiffSignals(repo, base, head, files, allowHosts) {
       rawMedia.push({ path: norm, status: f.status, kind, beforeBytes, afterBytes, deltaBytes: afterBytes - beforeBytes });
       if (f.status === 'D') {
         deletedStems.add(norm.slice(0, -ext.length));
+        const delRs = responsiveStem(norm);
+        if (delRs) deletedStems.add(delRs.stem);
       } else {
+        touchedMediaDirs.add(path.posix.dirname(norm));
         const rs = responsiveStem(norm);
         if (rs) stemCounts.set(rs.stem, (stemCounts.get(rs.stem) || 0) + 1);
       }
@@ -284,6 +300,33 @@ function scanDiffSignals(repo, base, head, files, allowHosts) {
     }
   }
 
+  // Also count untouched sibling media variants in the same directories at `head`
+  // so adding e.g. hero-4096.png next to an existing hero-2048.png is recognized as a srcset variant.
+  const touchedPaths = new Set(rawMedia.filter((m) => m.status !== 'D').map((m) => m.path));
+  for (const dir of touchedMediaDirs) {
+    let siblingFiles = [];
+    if (head === 'WORKTREE') {
+      const absDir = dir === '.' ? repo : path.join(repo, dir);
+      if (existsSync(absDir)) {
+        try {
+          siblingFiles = readdirSync(absDir, { withFileTypes: true })
+            .filter((e) => e.isFile())
+            .map((e) => (dir === '.' ? e.name : `${dir}/${e.name}`));
+        } catch {}
+      }
+    } else {
+      const treeOut = git(repo, ['ls-tree', '--name-only', head, '--', dir === '.' ? '.' : `${dir}/`], true) ?? '';
+      siblingFiles = treeOut.split('\n').filter(Boolean);
+    }
+    for (const sib of siblingFiles) {
+      const normSib = sib.replace(/\\/g, '/');
+      if (touchedPaths.has(normSib)) continue;
+      if (!IMAGE_EXTS.has(path.extname(normSib).toLowerCase())) continue;
+      const rs = responsiveStem(normSib);
+      if (rs) stemCounts.set(rs.stem, (stemCounts.get(rs.stem) || 0) + 1);
+    }
+  }
+
   let netMediaBytes = 0;
   for (const m of rawMedia) {
     netMediaBytes += m.deltaBytes;
@@ -291,16 +334,17 @@ function scanDiffSignals(repo, base, head, files, allowHosts) {
     const isResponsiveVariant = Boolean(rs && ((stemCounts.get(rs.stem) || 0) >= 2 || deletedStems.has(rs.stem)));
     let severity = 'info';
     if (m.deltaBytes > 0) {
+      // Static pre-screen candidate severities; confirm eager/above-fold/slot impact at runtime.
       if (m.kind === 'image' && m.afterBytes >= 500 * 1024) {
-        severity = isResponsiveVariant ? 'P1' : 'P0';
+        severity = isResponsiveVariant ? 'P1-candidate' : 'P0-candidate';
       } else if (m.kind === 'image' && m.afterBytes >= 200 * 1024) {
-        severity = isResponsiveVariant ? 'info' : 'P1';
-      } else if (m.kind === 'video' && m.afterBytes >= 3 * 1024 * 1024) {
-        severity = 'P0';
+        severity = isResponsiveVariant ? 'info' : 'P1-candidate';
       } else if (m.kind === 'video' && m.afterBytes >= 1024 * 1024) {
-        severity = 'P1';
+        severity = 'P0-candidate';
+      } else if (m.kind === 'video' && m.afterBytes >= 500 * 1024) {
+        severity = 'P1-candidate';
       } else if (m.kind === 'font' && m.afterBytes >= 150 * 1024) {
-        severity = 'P1';
+        severity = 'P1-candidate';
       }
     }
     mediaChanges.push({ ...m, isResponsiveVariant, severity });
@@ -839,10 +883,10 @@ function fmtSignedKB(bytes) {
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const base = args.base || resolveDefaultBase(args.repo);
-  const baseSha = git(args.repo, ['rev-parse', '--short', base], true) ?? base;
+  const baseSha = assertRefResolvable(args.repo, base, '--base');
   const headSha = args.head === 'WORKTREE'
-    ? `${git(args.repo, ['rev-parse', '--short', 'HEAD'], true) ?? 'HEAD'}+worktree`
-    : (git(args.repo, ['rev-parse', '--short', args.head], true) ?? args.head);
+    ? `${assertRefResolvable(args.repo, 'HEAD', 'HEAD')}+worktree`
+    : assertRefResolvable(args.repo, args.head, '--head');
 
   const files = collectDiffFiles(args.repo, base, args.head);
   const diffScan = scanDiffSignals(args.repo, base, args.head, files, args.allowHosts);
@@ -851,7 +895,7 @@ function main() {
   const buildComparison = compareBuilds(baseBuild, headBuild);
 
   const report = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     timestamp: new Date().toISOString(),
     repo: args.repo,
     base,
@@ -871,10 +915,15 @@ function main() {
   if (!args.quiet) {
     console.log(`=== Web Perf Static Diff Scan (${baseSha} -> ${headSha}) ===`);
     console.log(`Changed files: ${files.length} (frontend source: ${diffScan.frontendFileCount}, media/fonts: ${diffScan.mediaChanges.length})`);
-    console.log(`Applicable dimensions: ${diffScan.applicableDimensions.length ? diffScan.applicableDimensions.join(', ') : 'none (skip heavy perf audit)'}`);
+    const dimSummary = diffScan.applicableDimensions.length
+      ? diffScan.applicableDimensions.join(', ')
+      : (diffScan.frontendFileCount === 0 && diffScan.mediaChanges.length === 0
+        ? 'none (skip heavy perf audit)'
+        : 'general frontend change (no high-risk static patterns matched; review changed frontend files)');
+    console.log(`Applicable dimensions: ${dimSummary}`);
 
     if (diffScan.mediaChanges.length > 0) {
-      console.log(`\nMedia / Font changes (net ${fmtSignedKB(diffScan.netMediaBytes)}):`);
+      console.log(`\nMedia / Font changes (net ${fmtSignedKB(diffScan.netMediaBytes)}; *-candidate = static pre-screen, verify eager/slot usage at runtime):`);
       for (const m of diffScan.mediaChanges.sort((a, b) => Math.abs(b.deltaBytes) - Math.abs(a.deltaBytes)).slice(0, 15)) {
         const tag = m.isResponsiveVariant ? ' [srcset]' : '';
         console.log(`  [${m.severity}] ${m.path}${tag}: ${fmtKB(m.beforeBytes)} -> ${fmtKB(m.afterBytes)} (${fmtSignedKB(m.deltaBytes)})`);
@@ -892,7 +941,7 @@ function main() {
       if (diffScan.groupedSignals.length > 20) {
         console.log(`  ... and ${diffScan.groupedSignals.length - 20} more grouped rules (see --json output)`);
       }
-    } else if (diffScan.applicableDimensions.length > 0) {
+    } else if (diffScan.applicableDimensions.length > 0 || diffScan.frontendFileCount > 0) {
       console.log('\nDiff code signals: 0 high-risk static patterns found.');
     }
 
