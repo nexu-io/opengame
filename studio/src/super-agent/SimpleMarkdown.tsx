@@ -22,6 +22,33 @@ type Block =
   | { type: 'paragraph'; text: string };
 
 const TABLE_SEPARATOR_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/;
+const CODE_FENCE_OPEN_RE = /^(\s*)(`{3,})([^`]*)$/;
+const HR_RE = /^\s*(?:[-*_]\s*){3,}$/;
+const HEADING_RE = /^(#{1,4})\s+(\S.*)$/;
+const UL_ITEM_RE = /^\s*[-*]\s+(\S.*)$/;
+const OL_ITEM_RE = /^\s*\d+\.\s+(\S.*)$/;
+
+function isHrLine(line: string): boolean {
+  return HR_RE.test(line) && !/^\s*[-*]\s+\S/.test(line);
+}
+
+function isClosingCodeFence(line: string, fenceLength: number): boolean {
+  const trimmed = line.trim();
+  return trimmed.length >= fenceLength && /^`+$/.test(trimmed);
+}
+
+function isBlockStart(lines: string[], index: number): boolean {
+  const line = lines[index];
+  return (
+    CODE_FENCE_OPEN_RE.test(line)
+    || isHrLine(line)
+    || HEADING_RE.test(line)
+    || isTableStart(lines, index)
+    || line.startsWith('>')
+    || UL_ITEM_RE.test(line)
+    || OL_ITEM_RE.test(line)
+  );
+}
 
 function splitTableRow(line: string): string[] {
   let trimmed = line.trim();
@@ -62,7 +89,7 @@ function isTableStart(lines: string[], index: number): boolean {
   return lines[index].includes('|') && TABLE_SEPARATOR_RE.test(lines[index + 1]);
 }
 
-function parseBlocks(source: string): Block[] {
+export function parseBlocks(source: string): Block[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: Block[] = [];
   let i = 0;
@@ -74,13 +101,14 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
-    const fence = line.match(/^(\s*)```([\w-]*)\s*$/);
+    const fence = line.match(CODE_FENCE_OPEN_RE);
     if (fence) {
       const indent = fence[1] || '';
-      const lang = fence[2] || '';
+      const fenceLength = fence[2].length;
+      const lang = (fence[3] || '').trim().split(/\s+/)[0] || '';
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+      while (i < lines.length && !isClosingCodeFence(lines[i], fenceLength)) {
         const raw = lines[i];
         codeLines.push(indent && raw.startsWith(indent) ? raw.slice(indent.length) : raw);
         i++;
@@ -90,13 +118,13 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
-    if (/^\s*(?:[-*_]\s*){3,}$/.test(line) && !/^\s*[-*]\s+\S/.test(line)) {
+    if (isHrLine(line)) {
       blocks.push({ type: 'hr' });
       i++;
       continue;
     }
 
-    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    const heading = line.match(HEADING_RE);
     if (heading) {
       blocks.push({
         type: 'heading',
@@ -132,13 +160,13 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
-    const ul = line.match(/^\s*[-*]\s+(.+)$/);
-    const ol = line.match(/^\s*\d+\.\s+(.+)$/);
+    const ul = line.match(UL_ITEM_RE);
+    const ol = line.match(OL_ITEM_RE);
     if (ul || ol) {
       const ordered = Boolean(ol);
       const items: ListItem[] = [];
       while (i < lines.length) {
-        const match = ordered ? lines[i].match(/^\s*\d+\.\s+(.+)$/) : lines[i].match(/^\s*[-*]\s+(.+)$/);
+        const match = ordered ? lines[i].match(OL_ITEM_RE) : lines[i].match(UL_ITEM_RE);
         if (!match) break;
         const body = match[1];
         const taskMatch = !ordered ? body.match(/^\[( |x|X)\]\s+(.+)$/) : null;
@@ -154,16 +182,12 @@ function parseBlocks(source: string): Block[] {
     }
 
     const paraLines: string[] = [];
-    while (
-      i < lines.length
-      && lines[i].trim()
-      && !/^\s*```/.test(lines[i])
-      && !/^#{1,4}\s+/.test(lines[i])
-      && !lines[i].startsWith('>')
-      && !/^\s*(?:[-*]|\d+\.)\s+/.test(lines[i])
-      && !(/^\s*(?:[-*_]\s*){3,}$/.test(lines[i]) && !/^\s*[-*]\s+\S/.test(lines[i]))
-      && !isTableStart(lines, i)
-    ) {
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines, i)) {
+      paraLines.push(lines[i]);
+      i++;
+    }
+    if (paraLines.length === 0 && i < lines.length) {
+      // Defensive guard: always advance at least one line to prevent non-termination.
       paraLines.push(lines[i]);
       i++;
     }
