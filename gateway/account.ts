@@ -41,6 +41,7 @@ import {
   resolveOpenDesignUploadConstraints,
 } from './reference-upload.ts';
 import { resumableDownload, type DownloadProgress } from './resumable-download.ts';
+import { isCloudIntentTargetPath, OPENMOTION_CLOUD_ENTRY_SOURCE } from '../shared/workspace-collab.ts';
 import { accountDirectory } from './account-directory.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
 import { connectorAdvice, connectorRuntime, connectorVersion, ConnectorUnavailable, installConnector, manualInstallCommand, verifyConnector, type ConnectorProblem } from './account-connector.ts';
@@ -636,7 +637,8 @@ export class OpenDesignAccount {
         ? payload.workspaces
         : Array.isArray(payload?.items)
           ? payload.items
-          : [];
+          : null;
+    if (!items) throw new Error('Invalid workspace directory response');
     return items.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'));
   }
   async workspacePrincipal(signal?: AbortSignal): Promise<OpenDesignWorkspacePrincipal | null> {
@@ -688,6 +690,21 @@ export class OpenDesignAccount {
   }
   async isSignedIn(): Promise<boolean> {
     return signedInProfile(await this.profile());
+  }
+  async getControlSession(): Promise<{ apiUrl: string; controlKey: string; controlKeyId?: string; user?: Profile['user'] } | null> {
+    const profile = await this.profile();
+    if (!signedInProfile(profile) || !profile?.controlKey || !await this.identity()) return null;
+    return {
+      apiUrl: (profile.apiUrl?.trim() || productionApi).replace(/\/$/, ''),
+      controlKey: profile.controlKey,
+      ...(profile.controlKeyId ? { controlKeyId: profile.controlKeyId } : {}),
+      ...(profile.user ? { user: profile.user } : {}),
+    };
+  }
+  async listAllWorkspaceRecords(signal?: AbortSignal): Promise<Record<string, unknown>[]> {
+    const profile = await this.profile();
+    if (!signedInProfile(profile) || !profile?.controlKey) return [];
+    return this.fetchWorkspaceRecords(profile, signal, 15_000);
   }
   async listWorkspaces(signal?: AbortSignal): Promise<OpenDesignWorkspaceInfo[]> {
     const profile = await this.profile();
@@ -1065,26 +1082,58 @@ export class OpenDesignAccount {
   }
 
   /**
+   * Opens an OpenDesign Cloud destination in the system browser with a one-time account intent
+   * when signed into production so the browser session stays matched with the desktop client.
+   */
+  async openCloudUrl(
+    targetPath: string,
+    entrySource = OPENMOTION_CLOUD_ENTRY_SOURCE,
+    launch: ((url: string) => Promise<void>) | false = openSystemBrowser,
+    attribution?: { utmMedium?: string; entryId?: unknown },
+  ) {
+    const cleanPath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+    const [pathname, rawQuery = ''] = cleanPath.split('?', 2);
+    const params = new URLSearchParams(rawQuery);
+    params.set('od_origin', currentProductId());
+    params.set('od_entry_source', entrySource);
+    params.set('od_entry_id', attributedEntryId(validEntryId(attribution?.entryId) ?? randomUUID()));
+    params.set('od_entry_at', new Date().toISOString());
+    if (attribution?.utmMedium) {
+      params.set('utm_source', currentProductId());
+      params.set('utm_medium', attribution.utmMedium);
+    }
+    const target = `${pathname}?${params.toString()}`;
+    return this.openCloudTarget(target, launch, 2_500);
+  }
+  private async openCloudTarget(target: string, launch: ((url: string) => Promise<void>) | false, timeout: number) {
+    let url = consoleUrl + target;
+    const profile = await this.profile();
+    if (
+      isCloudIntentTargetPath(target.split('?', 1)[0]) &&
+      signedInProfile(profile) &&
+      profile!.apiUrl?.replace(/\/$/, '') === productionApi &&
+      await this.identity()
+    ) {
+      try {
+        const response = await (this.options.fetcher ?? fetch)(productionApi + '/api/v1/auth/intents', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + profile!.controlKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ target }), redirect: 'error', signal: AbortSignal.timeout(timeout),
+        });
+        const intentId = response.ok ? (await response.json().catch(() => null))?.intentId : undefined;
+        if (typeof intentId === 'string' && /^[\w-]{1,128}$/.test(intentId)) url = consoleUrl + '/login?' + new URLSearchParams({ intentId });
+      } catch { /* Without an intent the page still opens and asks the browser to sign in when needed. */ }
+    }
+    const opened = launch === false ? false : await launch(url).then(() => true, () => false);
+    return { url, opened };
+  }
+  /**
    * Opens the subscription page in the system browser, the one the connector used for sign-in, so its OpenDesign session
    * carries over. A one-time account intent makes the page confirm it is the account signed in here before any purchase.
    */
   async openSubscription(launch: (url: string) => Promise<void> = openSystemBrowser, attribution?: AccountAttribution) {
     const entryId = validEntryId(attribution?.entryId) ?? randomUUID();
     const target = '/dashboard?' + new URLSearchParams(consoleAttributionParams(entryId, attribution));
-    let url = consoleUrl + target;
-    const profile = await this.profile();
-    if (signedInProfile(profile) && profile!.apiUrl?.replace(/\/$/, '') === productionApi && await this.identity()) {
-      try {
-        const response = await (this.options.fetcher ?? fetch)(productionApi + '/api/v1/auth/intents', {
-          method: 'POST', headers: { Authorization: 'Bearer ' + profile!.controlKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ target }), redirect: 'error', signal: AbortSignal.timeout(10_000),
-        });
-        const intentId = response.ok ? (await response.json().catch(() => null))?.intentId : undefined;
-        if (typeof intentId === 'string' && /^[\w-]{1,128}$/.test(intentId)) url = consoleUrl + '/login?' + new URLSearchParams({ intentId });
-      } catch { /* Without an intent the page still opens and asks the browser to sign in when needed. */ }
-    }
-    const opened = await launch(url).then(() => true, () => false);
-    return { url, opened };
+    return this.openCloudTarget(target, launch, 10_000);
   }
   async cancel() {
     const connecting = this.connecting, attempt = this.attempt, generation = ++this.generation;
@@ -1210,6 +1259,12 @@ export class OpenDesignAccount {
     const mimeType = detectedMime ?? (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png');
     return [{ file: reference, mimeType, bytes: info.size }];
   }
+  private mediaHeaders(key: string, workspaceId?: string): Record<string, string> {
+    return {
+      Authorization: `Bearer ${key}`,
+      ...(workspaceId ? { 'x-vela-workspace-id': workspaceId } : {}),
+    };
+  }
   private async uploadMediaInputs(
     access: { baseUrl: string; key: string; keyId: string },
     job: GenerationJob,
@@ -1220,7 +1275,7 @@ export class OpenDesignAccount {
   ): Promise<string[]> {
     if (!references.length) return [];
     const fetcher = this.options.fetcher ?? fetch, api = access.baseUrl + '/api/v1/media';
-    const headers = { Authorization: `Bearer ${access.key}`, 'Content-Type': 'application/json' };
+    const headers = { ...this.mediaHeaders(access.key, job.workspaceId), 'Content-Type': 'application/json' };
     return uploadInputs(
       fetcher,
       api,
@@ -1249,7 +1304,7 @@ export class OpenDesignAccount {
     progress: (phase: string) => Promise<void>,
   ): Promise<{ task_id?: unknown }> {
     const fetcher = this.options.fetcher ?? fetch, api = access.baseUrl + '/api/v1/media';
-    const headers = { Authorization: `Bearer ${access.key}`, 'Content-Type': 'application/json' };
+    const headers = { ...this.mediaHeaders(access.key, job.workspaceId), 'Content-Type': 'application/json' };
     await progress('submitting');
     signal.throwIfAborted();
     const currentAccess = await this.mediaAccess();
@@ -1344,7 +1399,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/videos/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 3);
+          { headers: this.mediaHeaders(access.key, job.workspaceId), signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 3);
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -1381,7 +1436,7 @@ export class OpenDesignAccount {
         if (!access) throw withErrorMeta(new Error(jobMessages.resultUnauthorized), { status: 401, errorSource: 'local' });
         const contentUrl = `${access.baseUrl}/api/v1/media/videos/tasks/${encodeURIComponent(taskId)}/content`;
         const response = await (this.options.fetcher ?? fetch)(contentUrl, {
-          headers: { Authorization: `Bearer ${access.key}` }, redirect: 'manual', signal,
+          headers: this.mediaHeaders(access.key, job.workspaceId), redirect: 'manual', signal,
         });
         if ([301, 302, 303, 307, 308].includes(response.status) && response.headers.get('location')) {
           const targetUrl = new URL(response.headers.get('location')!, contentUrl).href;
@@ -1434,7 +1489,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/audio/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 3);
+          { headers: this.mediaHeaders(access.key, job.workspaceId), signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 3);
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -1505,7 +1560,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/images/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 3);
+          { headers: this.mediaHeaders(access.key, job.workspaceId), signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 3);
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;

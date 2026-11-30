@@ -19,6 +19,7 @@ export const assetLibraryTool = {
     modality: { enum: ['image', 'video', 'audio', '3d'] }, audioKind: { enum: ['music', 'sfx', 'speech', 'upload'] }, source: { enum: ['upload', 'generated'] }, query: { type: 'string', maxLength: 200 },
     trash: { type: 'boolean' }, sort: { enum: ['newest', 'oldest', 'name'] }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
     model: { type: 'string', minLength: 1, maxLength: 300 }, prompt: { type: 'string', minLength: 1, maxLength: 20000 },
+    workspaceId: { type: 'string', minLength: 1, maxLength: 128, description: 'Workspace selected when submitting an OpenDesign account generation. If omitted, the gateway uses the persisted workspace selection.' },
     mode: { enum: ['text-to-image', 'text-to-video', 'text-to-audio', 'text-to-speech'] }, parameters: { type: 'object', additionalProperties: true },
     capabilityId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,80}$' }, capabilityOptions: { type: 'object', additionalProperties: true },
     references: { type: 'array', items: reference, description: 'Pinned image versions in prompt order. The selected model limits the count: image edits up to its maxInputImages; video models with maxInputImages take one first frame.' }, conversationId: id,

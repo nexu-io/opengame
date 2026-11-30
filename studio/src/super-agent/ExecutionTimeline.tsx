@@ -2,6 +2,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
+  classifyBillingErrorCode,
+} from '../../../shared/workspace-collab';
+import {
   describeSuperAgentApproval,
   gameValidationPassed,
   type SuperAgentActionCard,
@@ -26,6 +29,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { useOptionalWorkspaceCollab } from '../motion/WorkspaceCollabContext';
+import { useOptionalGrowthSurfaces } from '../motion/collab/GrowthSurfacesContext';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
@@ -2092,6 +2097,9 @@ export function ExecutionTimeline({
       }
     }
   };
+  const collab = useOptionalWorkspaceCollab();
+  const growth = useOptionalGrowthSurfaces();
+  const billingKind = classifyBillingErrorCode(chat.error);
   const turns = useMemo(() => groupMessagesIntoTurns(chat), [chat]);
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
@@ -2548,6 +2556,34 @@ export function ExecutionTimeline({
               <strong>{t('Conversation paused')}</strong>
               <p className="om-muted" title={formattedErr.detail}>{formattedErr.summary}</p>
             </div>
+            {billingKind && collab && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-collab-tonal-btn"
+                onClick={() => void collab.handleBillingError(chat.error, { onRetry: onContinue })}
+              >
+                <RemixIcon
+                  name={
+                    billingKind === 'insufficient_balance'
+                      ? 'flashlight-line'
+                      : billingKind === 'tier_limit_exceeded'
+                        ? 'time-line'
+                        : 'sparkling-fill'
+                  }
+                  size={14}
+                />
+                <span>
+                  {t(
+                    billingKind === 'insufficient_balance'
+                      ? 'Resolve billing'
+                      : billingKind === 'tier_limit_exceeded'
+                        ? 'View concurrency'
+                        : 'View plans',
+                  )}
+                </span>
+              </Button>
+            )}
             {onContinue && (
               <Button
                 variant="plain"
@@ -2557,6 +2593,22 @@ export function ExecutionTimeline({
               >
                 <RemixIcon name="play-fill" size={14} />
                 <span>{t('Continue')}</span>
+              </Button>
+            )}
+            {growth && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-collab-tonal-btn om-support-trigger-btn"
+                onClick={() =>
+                  growth.openSupportDialog({
+                    summary: chat.error ?? undefined,
+                    source: 'Super Agent',
+                  })
+                }
+              >
+                <RemixIcon name="customer-service-2-line" size={14} />
+                <span>{t('Contact support')}</span>
               </Button>
             )}
           </div>

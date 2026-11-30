@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
@@ -144,7 +144,7 @@ export function Magi2LaunchModal({
     }
   }, [canOpen, forcePreview, mounted, trackingPage]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setMagi2ModalOpenSignal(mounted);
     return () => setMagi2ModalOpenSignal(false);
   }, [mounted]);

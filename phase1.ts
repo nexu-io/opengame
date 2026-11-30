@@ -26,6 +26,8 @@ import { contentBatchOperation, contentBatchesFor } from './gateway/content-batc
 import { triggerOperation, triggersFor } from './gateway/triggers.ts';
 import { webPublishOperation } from './gateway/web-publish-ops.ts';
 import { createAutomationHost } from './gateway/automation-host.ts';
+import { gatewayFor } from './gateway/service.ts';
+import { workspaceCollabFor } from './gateway/workspace-collab.ts';
 import { designProjectsFor, dispatchDesignTool } from './design-projects.ts';
 import { MAX_ASSET_BYTES, isAssetFileWithinLimit } from './shared/asset-limits.ts';
 import { createHash } from 'node:crypto';
@@ -418,6 +420,10 @@ export class Phase1Service {
     return { projectId: args.projectId, review: record, changed: false };
   }
   async dispatch(name: string, args: any, host?: HostContext, channel: 'gui' | 'mcp' = 'mcp', mcpChannel: McpChannel = 'mcp_stdio', emitUpgradeLinkResult = true): Promise<any> {
+    if ((name === 'motion_manage_project' || name === 'motion_design_project')
+        && typeof args.projectId === 'string' && ['rename', 'trash', 'restore', 'delete'].includes(args.action)) {
+      await workspaceCollabFor(gatewayFor(this.store, this.context.tracking).account).assertProjectOwner(args.projectId);
+    }
     if (name.startsWith('motion_game_')) return dispatchGameTool(name, args, this.store.directory, this.runtimeRoot);
     if (name === 'motion_design_catalog' || name === 'motion_design_project' || name === 'motion_design_edit' || name === 'motion_design_comments') {
       return dispatchDesignTool(name, args, this.store.directory, this.context.origin(), ref => new AssetLibrary(this.store).resolve(ref));

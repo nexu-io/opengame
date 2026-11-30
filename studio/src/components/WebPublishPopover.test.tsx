@@ -603,6 +603,9 @@ it('does not claim clipboard success when async post-publish copy is rejected, s
   expect(shareOnXLink).toBeTruthy();
   expect(shareOnXLink.classList.contains('om-button')).toBe(false);
   expect(shareOnXLink.textContent).toContain('Share on X');
+  const social = popover.querySelector('[data-testid="social-share-card"]');
+  expect(social?.querySelector('[data-platform="linkedin"]')).toBeTruthy();
+  expect(social?.querySelector('[data-platform="x"]')).toBeNull();
   const xIntent = new URL(shareOnXLink.href);
   expect(xIntent.origin + xIntent.pathname).toBe('https://x.com/intent/tweet');
   expect(xIntent.searchParams.get('url')).toBe(shareUrl);

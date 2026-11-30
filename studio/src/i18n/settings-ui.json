@@ -1,5 +1,7 @@
 {
   "zh-CN": {
+    "Share OpenDesign · Earn reset cards": "分享 OpenDesign · 赢取重置卡",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "邀请进度 {invited}/{target} · 可用重置卡 {cards} 张",
     "Go back": "返回",
     "Account": "账户",
     "Account menu": "账户菜单",
@@ -409,6 +411,8 @@
     "Sign-in failed repeatedly right away. Wait a moment, check your network or security settings, then try again.": "登录连续立即失败，请稍等片刻并检查网络或系统安全设置后重试。"
   },
   "ja": {
+    "Share OpenDesign · Earn reset cards": "OpenDesign を共有 · リセットカードを獲得",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "招待の進捗：{invited}/{target} · 利用可能なリセットカード：{cards} 枚",
     "Go back": "戻る",
     "Local Agents": "ローカル Agent",
     "Default Agent & models": "既定の Agent とモデル",
@@ -587,6 +591,8 @@
     "Or copy this link to open it in another browser:": "またはこのリンクをコピーして別のブラウザで開いてください："
   },
   "ko": {
+    "Share OpenDesign · Earn reset cards": "OpenDesign 공유 · 리셋 카드 받기",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "초대 진행률: {invited}/{target} · 사용 가능한 리셋 카드: {cards}장",
     "Go back": "뒤로",
     "What's new": "새로운 소식",
     "Feedback": "피드백",
@@ -660,6 +666,8 @@
     "Or copy this link to open it in another browser:": "또는 이 링크를 복사해 다른 브라우저에서 열어 보세요:"
   },
   "de": {
+    "Share OpenDesign · Earn reset cards": "OpenDesign teilen · Reset-Karten verdienen",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "Einladungsfortschritt: {invited}/{target} · Verfügbare Reset-Karten: {cards}",
     "Go back": "Zurück",
     "What's new": "Neuigkeiten",
     "Feedback": "Feedback",
@@ -733,6 +741,8 @@
     "Or copy this link to open it in another browser:": "Oder kopiere diesen Link, um ihn in einem anderen Browser zu öffnen:"
   },
   "fr": {
+    "Share OpenDesign · Earn reset cards": "Partager OpenDesign · Gagner des cartes",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "Progression des invitations : {invited}/{target} · Cartes de réinitialisation disponibles : {cards}",
     "Go back": "Retour",
     "What's new": "Nouveautés",
     "Feedback": "Commentaires",
@@ -806,6 +816,8 @@
     "Or copy this link to open it in another browser:": "Ou copiez ce lien pour l’ouvrir dans un autre navigateur :"
   },
   "ru": {
+    "Share OpenDesign · Earn reset cards": "Делитесь OpenDesign · Получайте карты сброса",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "Прогресс приглашений: {invited}/{target} · Доступно карт сброса: {cards}",
     "Go back": "Назад",
     "What's new": "Что нового",
     "Feedback": "Обратная связь",
@@ -879,6 +891,8 @@
     "Or copy this link to open it in another browser:": "Или скопируйте эту ссылку, чтобы открыть её в другом браузере:"
   },
   "es": {
+    "Share OpenDesign · Earn reset cards": "Comparte OpenDesign · Gana tarjetas de reinicio",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "Progreso de las invitaciones: {invited}/{target} · Tarjetas de reinicio disponibles: {cards}",
     "Go back": "Volver",
     "What's new": "Novedades",
     "Feedback": "Comentarios",
@@ -952,6 +966,8 @@
     "Or copy this link to open it in another browser:": "O copia este enlace para abrirlo en otro navegador:"
   },
   "pt-BR": {
+    "Share OpenDesign · Earn reset cards": "Compartilhe OpenDesign · Ganhe cartões",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "Progresso dos convites: {invited}/{target} · Cartões de redefinição disponíveis: {cards}",
     "Go back": "Voltar",
     "What's new": "Novidades",
     "Feedback": "Feedback",
@@ -1025,6 +1041,8 @@
     "Or copy this link to open it in another browser:": "Ou copie este link para abri-lo em outro navegador:"
   },
   "it": {
+    "Share OpenDesign · Earn reset cards": "Condividi OpenDesign · Guadagna carte reset",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "Progresso degli inviti: {invited}/{target} · Carte di ripristino disponibili: {cards}",
     "Go back": "Indietro",
     "What's new": "Novità",
     "Feedback": "Feedback",
@@ -1098,6 +1116,8 @@
     "Or copy this link to open it in another browser:": "Oppure copia questo link per aprirlo in un altro browser:"
   },
   "tr": {
+    "Share OpenDesign · Earn reset cards": "OpenDesign Paylaş · Sıfırlama kartı kazan",
+    "Invite progress: {invited}/{target} · Reset cards available: {cards}": "Davet ilerlemesi: {invited}/{target} · Kullanılabilir sıfırlama kartları: {cards}",
     "Go back": "Geri",
     "What's new": "Yenilikler",
     "Feedback": "Geri bildirim",

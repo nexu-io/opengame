@@ -18,6 +18,7 @@ import type {
   WebPublishTargetKind,
 } from '../shared/web-publish.ts';
 import { OpenDesignAccount, type OpenDesignWorkspaceInfo } from './account.ts';
+import { workspaceCollabFor } from './workspace-collab.ts';
 import { buildPublishBundle, stagePublishFiles, type PublishBundle } from './web-publish-bundle.ts';
 
 type ShareReservation = {
@@ -72,6 +73,7 @@ export interface WebPublishAccountClient {
 type PublishOptions = {
   filePath?: string;
   workspaceId?: string;
+  defaultToActiveWorkspace?: boolean;
   mode?: WebPublishMode;
   name?: string;
 };
@@ -689,7 +691,14 @@ export class WebPublishService {
     const displayName = (options.name || target.title || filePath).trim().slice(0, 120) || defaultBrandName;
 
     const workspaces = await this.account.listWorkspaces();
-    const workspace = selectTargetWorkspace(workspaces, options.workspaceId);
+    const collab = this.account instanceof OpenDesignAccount ? workspaceCollabFor(this.account) : undefined;
+    const projectWorkspaceId = target.kind === 'html' ? undefined : await collab?.projectPublishWorkspace(target.id);
+    if (projectWorkspaceId && options.workspaceId?.trim() && options.workspaceId.trim() !== projectWorkspaceId) {
+      throw new Error('INVALID_ARGUMENT: The selected workspace does not match the project team.');
+    }
+    const workspaceId = projectWorkspaceId ?? options.workspaceId
+      ?? (options.defaultToActiveWorkspace ? await collab?.getActiveWorkspaceId() ?? undefined : undefined);
+    const workspace = selectTargetWorkspace(workspaces, workspaceId);
 
     const existingState = await this.readState(target.kind, target.id);
     const existingPublication = existingState.publications[filePath];

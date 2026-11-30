@@ -1,8 +1,10 @@
+import { currentProductId } from '../../../shared/product-identity';
 import type { GalleryTemplate } from '../../../shared/catalog';
 export const GITHUB_REPOSITORY = 'https://github.com/nexu-io/openmotion';
+export const PRODUCT_REPOSITORY = currentProductId() === 'opengame' ? 'https://github.com/nexu-io/opengame' : GITHUB_REPOSITORY;
 export const repositorySupportLinks = [
-  { label: "What's new", href: `${GITHUB_REPOSITORY}/releases`, icon: 'history-line' },
-  { label: 'Feedback', href: `${GITHUB_REPOSITORY}/issues/new/choose`, icon: 'chat-1-line' },
+  { label: "What's new", href: `${PRODUCT_REPOSITORY}/releases`, icon: 'history-line' },
+  { label: 'Feedback', href: `${PRODUCT_REPOSITORY}/issues/new/choose`, icon: 'chat-1-line' },
 ] as const;
 const STARS_API = 'https://api.github.com/repos/nexu-io/openmotion';
 const CACHE_KEY = 'openmotion.github-stars';
@@ -13,6 +15,16 @@ export function templateRepositoryUrl(template: GalleryTemplate): string {
   if (['product-promo', 'nyt-graph', 'decision-tree'].includes(template.id)) return `${GITHUB_REPOSITORY}/tree/main/template-library/${template.id}`;
   if (/^motion-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(template.id)) return `${GITHUB_REPOSITORY}/tree/main/library/templates/catalog/${template.id}`;
   return `${GITHUB_REPOSITORY}/tree/main/library/templates`;
+}
+
+export function peekCachedRepositoryStars(): number | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as StarsCache | null;
+    if (value && Number.isSafeInteger(value.count) && value.count >= 0 && Number.isFinite(value.at) && value.at <= Date.now()) {
+      return value.count;
+    }
+  } catch { /* Unavailable or invalid storage must not affect navigation. */ }
+  return null;
 }
 
 /** One public request shared by both headers; persisted successes survive reloads. */

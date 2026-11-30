@@ -13,7 +13,7 @@ import { hasStudioHome, scenesForStudio, studioDestination, studioDraftKey, type
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
 import { findCinemaTemplate } from './cinemaTemplates';
-import { useState, useRef, useCallback, useEffect, useTransition, type ReactNode } from 'react';
+import { useState, useRef, useCallback, useEffect, useSyncExternalStore, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
@@ -30,12 +30,30 @@ import { preservePresentation, workspacePresentation, type ProviderSetupEntry } 
 import type { DesktopMenuAction } from '../../../shared/platform-host';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, openExternalUrl } from '../utils/platformHost';
 import { discord, feishu } from './CommunityLink';
-import { GITHUB_REPOSITORY } from './githubRepository';
+import { PRODUCT_REPOSITORY } from './githubRepository';
 import { trackMotion } from './tracking';
 import { ApplicationHeader, WorkspaceUtilityActions } from './ApplicationChrome';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { Magi2LaunchModal } from './Magi2LaunchModal';
+import { isMagi2ModalOpen, MAGI2_MODAL_OPEN_EVENT } from './magi2LaunchModalConfig';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
+import { useMonetizationGate } from './monetization/monetizationGateBus';
+import { WorkspaceCollabProvider, useOptionalWorkspaceCollab } from './WorkspaceCollabContext';
+import { WorkspaceCollabBanner, resolvePriorityBanner } from './collab/WorkspaceTopBanner';
+import { WorkspaceRemovalBoundary } from './collab/WorkspaceRemovalBoundary';
+import { InviteMembersDialog } from './collab/InviteMembersDialog';
+import { MoveToTeamDialog } from './collab/MoveToTeamDialog';
+import { ProjectSharingDialog } from './collab/ProjectSharingDialog';
+import { RemoveFromTeamDialog } from './collab/RemoveFromTeamDialog';
+import { TeamMembersDialog } from './collab/TeamMembersDialog';
+import { BillingGateDialog } from './collab/UpgradeCard';
+import { GrowthSurfacesProvider } from './collab/GrowthSurfacesContext';
+import { PriorityAnnouncementDialog } from './collab/PriorityAnnouncementDialog';
+import { ProductionCampaignModal } from './collab/ProductionCampaignModal';
+import { SupportDialog } from './collab/SupportDialog';
+import { WhatsNewCard } from './collab/WhatsNewCard';
+import { ExperienceSurveyCard } from './collab/ExperienceSurveyCard';
+import { gatewayRequest, loadModels } from './gatewayClient';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import type { McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
@@ -261,6 +279,22 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navigationCollapsed = !editorActive;
   const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), []);
   const openEditor = () => { navigatePage({ motion: false, templates: false }); if (narrow) setSidebarOpen(false); };
+  const openProjects = useCallback((options?: {
+    scope?: 'all' | 'personal' | 'team';
+    type?: 'all' | 'motion' | 'design' | 'game' | 'trash';
+    manageProject?: string;
+  }) => {
+    navigatePage({
+      projects: true,
+      projectScope: options?.scope ?? null,
+      projectType: options?.type ?? null,
+      manageProject: options?.manageProject ?? null,
+      settings: null,
+      assets: false,
+      skills: false,
+      templates: false,
+    });
+  }, [navigatePage]);
   const openAssets = useCallback(() => { navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false }); }, [navigatePage]);
   const openSkills = useCallback((skillCategory: SkillCategory | null = null, trigger?: HTMLElement) => {
     skillsTrigger.current = trigger ?? null;
@@ -368,7 +402,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     ),
     openAccountSettings: () => openSettings('account'),
     openSubscriptionSettings: () => openSettings('subscription'),
-    openHome, openAssets, openInSuperAgent, openSuperAgentChat, preloadSurface: preloadWorkspaceSurface, assetsOpen: assetsOpen && !settings && !templatesPage, openSkills, skillsOpen: skillsOpen && !settings, toggleSidebar, sidebarOpen, navigationCollapsed,
+    openHome, openProjects, projectsOpen: Boolean(page.projects) && !settings && !templatesPage, openBrandKit: () => openSettings('brand-kit'), brandKitOpen: settings === 'brand-kit' && !templatesPage, openAssets, openInSuperAgent, openSuperAgentChat, preloadSurface: preloadWorkspaceSurface, assetsOpen: assetsOpen && !settings && !templatesPage, openSkills, skillsOpen: skillsOpen && !settings, toggleSidebar, sidebarOpen, navigationCollapsed,
     projectNavigation: !hostChrome && editorActive ? <span className="motion-project-navigation-trigger" hidden={sidebarOpen && !narrow}>
       <WorkspaceProjectsButton applicationRef={applicationRef} expanded={sidebarOpen} previewEnabled={!narrow && !sidebarOpen} onToggle={toggleSidebar}>
         {close => <WorkspaceSidebar archives={archives} currentId={projectId} close={close} expand={() => { close(); toggleSidebar(); }} onNavigate={close} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />}
@@ -492,7 +526,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         }
       });
     } else if (action === 'report-issue') {
-      void openExternalUrl(`${GITHUB_REPOSITORY}/issues/new/choose`);
+      void openExternalUrl(`${PRODUCT_REPOSITORY}/issues/new/choose`);
     } else if (action === 'join-community-feishu') {
       void openExternalUrl(feishu.href);
     } else if (action === 'join-community-discord') {
@@ -541,15 +575,97 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navCurrentPage = navTemplatesPage || navPage.explore || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
+  const isExploreHome = Boolean(navPage.explore && !navPage.community && !navPage.medium && !navConnectionsOpen && !navSettings);
+  const isHomeSurface = Boolean(
+    !hostChrome &&
+      !presentation.embedded &&
+      (isExploreHome ||
+        (navEditorActive &&
+          !projectId &&
+          !navPage.projects &&
+          !navPage.superAgent &&
+          !navPage.motion &&
+          !navPage.designScene &&
+          !navPage.cinemaLanding)),
+  );
 
   return <WorkspaceChromeContext.Provider value={value}>
     <StudioToastViewport {...navigationToast} />
     <StudioConnectionToast reconnecting={reconnecting} />
+    <WorkspaceCollabProvider hasActiveTask={Boolean(editorState?.blocked || workspace.busy)}>
+    <GrowthFrameBridge
+      isHomeSurface={isHomeSurface}
+      onNavigateInternal={internalPath => {
+        try {
+          const parsed = new URL(internalPath, window.location.origin);
+          const target = readWorkspacePage(parsed.search, parsed.hash, parsed.pathname);
+          navigatePage({ ...target, settings: target.settings ?? null, assets: Boolean(target.assets), skills: Boolean(target.skills), templates: Boolean(target.templates) });
+        } catch {
+          // Ignore malformed internal action paths.
+        }
+      }}
+      onUseCampaignModel={async (modelId, modelLabel) => {
+        const displayModel = modelLabel || modelId;
+        try {
+          const models = await loadModels();
+          const matched = models.find(item => item.id === modelId || item.modelId === modelId);
+          if (!matched) {
+            navigationToast.showToast(
+              t('Could not switch to {model}', { model: displayModel }),
+              'error',
+              'feedback',
+            );
+            return;
+          }
+          await gatewayRequest(`models/routes/${matched.modality}`, 'PUT', { model: matched.id });
+          navigatePage({
+            superAgent: true,
+            superAgentChat: null,
+            settings: null,
+            assets: false,
+            skills: false,
+            templates: false,
+            template: null,
+          });
+          navigationToast.showToast(
+            t('Switched to {model}', { model: displayModel }),
+            'info',
+            'feedback',
+          );
+        } catch {
+          navigationToast.showToast(
+            t('Could not switch to {model}', { model: displayModel }),
+            'error',
+            'feedback',
+          );
+        }
+      }}
+    >
     {archives.manager}
+    <InviteMembersDialog />
+    <MoveToTeamDialog />
+    <RemoveFromTeamDialog />
+    <ProjectSharingDialog />
+    <TeamMembersDialog />
+    <BillingGateDialog />
+    <PriorityAnnouncementDialog />
+    <ProductionCampaignModal />
+    <WhatsNewCard />
+    <SupportDialog />
+    <ExperienceSurveyCard />
     <Dialog.Root open={sidebarOpen && narrow && editorActive} onOpenChange={setSidebarOpen}>
-    <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
-      {bfBannerVisible && <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />}
-      <ApplicationHeader atExploreHome={navPage.explore && !navPage.community && !navPage.medium && !navConnectionsOpen}
+    <WorkspaceApplicationShell
+      applicationRef={applicationRef}
+      embedded={presentation.embedded}
+      hostChrome={hostChrome}
+      navigationCollapsed={navigationCollapsed}
+      isExploreHome={isExploreHome}
+      bfBannerVisible={bfBannerVisible}
+      navTrackingPage={navTrackingPage}
+      closeBfBanner={closeBfBanner}
+      expireBfBanner={expireBfBanner}
+    >
+      <ApplicationHeader atExploreHome={isExploreHome}
         specialty={navPage.specialty} onChooseStudio={chooseStudio} openSettings={openSettings}
         openAsset={(assetId, assetVersion) => navigatePage({ assets: true, assetId, assetVersion, templates: false })}
         onCommunity={feed => navigatePage({ explore: true, community: feed.id, medium: null, templates: false })} onSkill={openSkill} currentPage={navCurrentPage} trackingPage={navTrackingPage} onOpenPage={openPage} settings={navSettings} destination={navTemplatesPage ? null : navPage.studio} soundTab={navTemplatesPage ? null : navPage.soundTab ?? null} motionActive={!navTemplatesPage && (navPage.motion || navEditorActive)}
@@ -572,6 +688,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         onNotify={(msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback')}
         onNavigate={openStudio} onNavigateSound={openAudioNav} />
       <div className="motion-workspace">
+      <WorkspaceRemovalBoundary />
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
         <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
@@ -628,17 +745,122 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         openScenario={openScenario}
         openMotionEditor={openMotionEditor}
         openMotionProject={id => workspace.open('projects', id)}
+        onCreateMotionProject={() => { void workspace.create(); }}
+        onImportMotionZip={() => archives.chooseImport()}
         returnToExplore={returnToExplore}
         selectAssetRoute={selectAssetRoute}
       />
       <OverlayLayer {...overlaySharedProps} placement="in-workspace" />
       </div>
-    </div>
+    </WorkspaceApplicationShell>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
     <MonetizationGateModal />
     <Magi2LaunchModal trackingPage={navTrackingPage} suppressed={hostChrome || presentation.embedded} />
+    </GrowthFrameBridge>
+    </WorkspaceCollabProvider>
   </WorkspaceChromeContext.Provider>;
+}
+
+function subscribeMagi2Modal(listener: () => void) {
+  window.addEventListener(MAGI2_MODAL_OPEN_EVENT, listener);
+  return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, listener);
+}
+
+function GrowthFrameBridge({
+  isHomeSurface,
+  onNavigateInternal,
+  onUseCampaignModel,
+  children,
+}: {
+  isHomeSurface: boolean;
+  onNavigateInternal: (internalPath: string) => void;
+  onUseCampaignModel: (modelId: string, modelLabel: string | null) => void;
+  children: ReactNode;
+}) {
+  const collab = useOptionalWorkspaceCollab();
+  const magi2ModalOpen = useSyncExternalStore(subscribeMagi2Modal, isMagi2ModalOpen, () => false);
+  const monetizationGate = useMonetizationGate();
+  const higherModalOpen = Boolean(
+    magi2ModalOpen || monetizationGate || collab?.snapshot?.removedFromWorkspace ||
+      collab?.billingGate ||
+      collab?.inviteDialogOpen ||
+      collab?.teamMembersDialogOpen ||
+      collab?.moveToTeamTarget ||
+      collab?.sharingProjectTarget ||
+      collab?.removeFromTeamTarget ||
+      collab?.switching,
+  );
+  return (
+    <GrowthSurfacesProvider
+      isHomeSurface={isHomeSurface}
+      higherModalOpen={higherModalOpen}
+      onNavigateInternal={onNavigateInternal}
+      onUseCampaignModel={onUseCampaignModel}
+    >
+      {children}
+    </GrowthSurfacesProvider>
+  );
+}
+
+function WorkspaceApplicationShell({
+  applicationRef,
+  embedded,
+  hostChrome,
+  navigationCollapsed,
+  isExploreHome,
+  bfBannerVisible,
+  navTrackingPage,
+  closeBfBanner,
+  expireBfBanner,
+  children,
+}: {
+  applicationRef: React.RefObject<HTMLDivElement | null>;
+  embedded: boolean;
+  hostChrome: boolean;
+  navigationCollapsed: boolean;
+  isExploreHome: boolean;
+  bfBannerVisible: boolean;
+  navTrackingPage: ReturnType<typeof resolveNavTrackingPage>;
+  closeBfBanner: () => void;
+  expireBfBanner: () => void;
+  children: ReactNode;
+}) {
+  const collab = useOptionalWorkspaceCollab();
+  const snapshot = collab?.snapshot;
+  const activeBanner = hostChrome
+    ? null
+    : resolvePriorityBanner({
+        signedIn: Boolean(snapshot?.signedIn),
+        isExploreHome,
+        bfBannerVisible,
+        lifecycleState: snapshot?.activeWorkspace?.lifecycleState,
+        weeklyLimitExhausted: snapshot?.quota?.weeklyLimitExhausted,
+        inviteeWindowActive: snapshot?.referral?.inviteeWindowActive,
+        canInviteMembers: snapshot?.permissions?.canInviteMembers,
+        workspaceType: snapshot?.activeWorkspace?.workspaceType,
+        workspaceId: snapshot?.activeWorkspace?.workspaceId,
+        dismissedBanners: snapshot?.preferences?.dismissedBanners,
+      });
+
+  return (
+    <div
+      ref={applicationRef}
+      className="om-application"
+      data-embedded={embedded}
+      data-host-chrome={hostChrome}
+      data-has-bf-banner={activeBanner?.kind === 'campaign' ? true : undefined}
+      data-has-top-banner={activeBanner && activeBanner.kind !== 'campaign' ? true : undefined}
+      data-navigation-collapsed={navigationCollapsed}
+    >
+      {activeBanner?.kind === 'campaign' ? (
+        <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
+      ) : activeBanner ? (
+        <WorkspaceCollabBanner banner={activeBanner} />
+      ) : null}
+      {children}
+    </div>
+  );
 }
 
 function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery, onNavigate, openSettings, openTemplates }: {
@@ -647,7 +869,13 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
   openTemplates: (trigger?: HTMLElement) => void;
 }) {
   const { t } = useI18n();
-  const { workspace, switchingDisabled } = useWorkspaceChrome();
+  const { workspace, switchingDisabled, openProjects } = useWorkspaceChrome();
+  const collab = useOptionalWorkspaceCollab();
+  const teamMap = new Map(
+    (collab?.snapshot?.workspaces ?? [])
+      .filter(w => w.workspaceType === 'team' && w.memberStatus === 'active')
+      .map(w => [w.workspaceId, w.workspaceName]),
+  );
   const projects = workspace.projects;
   const filtered = rankSearchResults(projects, query, project => ({ id: project.id, title: project.title })).map(r => r.item);
   const loadingProjects = !workspace.status && !workspace.error && projects.length === 0;
@@ -660,6 +888,11 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
     <div className="motion-session-heading">
       <span>{t('Projects')}</span>
       <div className="motion-session-heading-actions">
+        {openProjects && (
+          <Tooltip label={t('Open Projects hub')}>
+            <IconButton variant="ghost" type="button" className="motion-icon-button" onClick={() => { openProjects({ type: 'motion' }); onNavigate?.(); }} aria-label={t('Open Projects hub')} icon={<RemixIcon name="arrow-right-up-line" size={16} />} />
+          </Tooltip>
+        )}
         <Tooltip label={t(archives.busy === 'import' ? 'Importing…' : 'Import projects')}>
           <IconButton variant="ghost" type="button" className="motion-icon-button" disabled={archives.locked} onClick={archives.chooseImport} aria-label={t(archives.busy === 'import' ? 'Importing…' : 'Import projects')} icon={<RemixIcon name="upload-2-line" size={16} />} />
         </Tooltip>
@@ -678,18 +911,30 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
         <Skeleton style={{ width, height: 'var(--motion-space-16)' }} />
       </div>)}
       {workspace.status && !filtered.length && <p className="motion-session-empty">{t(query ? 'No matching projects' : 'Create a project with your Agent to start editing.')}</p>}
-      {filtered.map(project => <DisclosureRow key={project.id} className="om-project-sidebar-row" active={currentId === project.id}
-        action={<ProjectArchiveMenu projectId={project.id} title={project.title} archives={archives} />}>
-        <Tooltip label={project.title} wrap><Button variant="plain" aria-label={project.title} className="motion-session om-disclosure-row-label" aria-current={currentId === project.id ? 'page' : undefined}
-        disabled={switchingDisabled} onClick={event => {
-          if (project.id === currentId) return;
-          void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'open_project', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
-          void workspace.open('projects', project.id);
-          onNavigate?.();
-        }}>
-        <span className="motion-session-dot" aria-hidden="true" /><span><strong>{project.title}</strong></span>
-      </Button></Tooltip>
-      </DisclosureRow>)}
+      {filtered.map(project => {
+        const meta = collab?.snapshot?.projectMeta[project.id];
+        const sharedTeamName = meta?.workspaceId ? teamMap.get(meta.workspaceId) : undefined;
+        const isTeamSharedRow = Boolean(sharedTeamName && meta?.visibility !== 'private');
+        return (
+          <DisclosureRow key={project.id} className="om-project-sidebar-row" active={currentId === project.id}
+            action={<ProjectArchiveMenu projectId={project.id} title={project.title} archives={archives} />}>
+            <Tooltip label={isTeamSharedRow ? `${project.title} · ${t('Team · {name}', { name: sharedTeamName! })}` : project.title} wrap><Button variant="plain" aria-label={project.title} className="motion-session om-disclosure-row-label" aria-current={currentId === project.id ? 'page' : undefined}
+            disabled={switchingDisabled} onClick={event => {
+              if (project.id === currentId) return;
+              void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'open_project', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
+              void workspace.open('projects', project.id);
+              onNavigate?.();
+            }}>
+            <span className="motion-session-dot" aria-hidden="true" /><span><strong>{project.title}</strong></span>
+            {isTeamSharedRow && (
+              <span className="om-project-row-team-icon" aria-hidden="true">
+                <RemixIcon name="group-line" size={12} />
+              </span>
+            )}
+          </Button></Tooltip>
+          </DisclosureRow>
+        );
+      })}
     </nav>
     <div className="motion-sidebar-footer">
       <div className="motion-sidebar-footer-actions">

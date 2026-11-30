@@ -13,6 +13,7 @@ import { assetRequest } from './assetClient';
 import { IconButton } from 'open-design-ui/icon-button';
 import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
+import { useOptionalWorkspaceCollab } from './WorkspaceCollabContext';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
 import { GenerationParameters, emptyParameters, parameterInputImageRatio, requestParameters, shotParameters, type ParameterDraft } from './GenerationParameters';
@@ -53,6 +54,7 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
+  const collab = useOptionalWorkspaceCollab();
   const scene = studio?.destination.scene;
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const offerWorkspace = imageWorkspace || studio?.destination.studio.id === 'cinema';
@@ -263,6 +265,13 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
       ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) }
       : undefined;
     try {
+      const workspace = collab?.snapshot;
+      const workspaceId = selected.provider === 'account' ? workspace?.activeWorkspaceId ?? undefined : undefined;
+      if (selected.provider === 'account' && workspace?.directoryUnavailable) throw new Error(t('Workspace unavailable'));
+      if (selected.provider === 'account' && workspace?.activeWorkspace?.workspaceType === 'team' && workspace.quota?.hasAvailableFunds === false) {
+        const preflight = await collab?.checkPreflightNow({ model: selected.modelId, workspaceId });
+        if (preflight && !preflight.funded) return;
+      }
       const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected));
       const prompt = activeCapability
         ? buildCapabilityPrompt(activeCapability.id, draft.prompt, mergedCapabilityOptions, runtimeCapabilities)
@@ -276,6 +285,7 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
         ? buildCapabilityParameters(activeCapability, effectiveCapabilityOptions, { ...parsed, ...featureRule?.parameters })
         : { ...parsed, ...featureRule?.parameters };
       const result = await assetRequest<{ job: GenerationJob }>({ action: 'generate', requestId: crypto.randomUUID(), modality: draft.modality, prompt, model: selected.id, mode: selected.mode, parameters: submittedParameters,
+        ...(workspaceId ? { workspaceId } : {}),
         ...(activeCapability ? { capabilityId: activeCapability.id } : {}),
         ...(Object.keys(effectiveCapabilityOptions).length ? { capabilityOptions: effectiveCapabilityOptions } : {}),
         ...(draft.target ? { assetId: draft.target.asset.id, parentVersionId: draft.target.versionId } : {}), references: draft.references.map(r => r.reference) });
@@ -286,9 +296,11 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
       tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext);
     } catch (error) {
       tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext);
+      const message = (error as Error).message;
+      const handled = await collab?.handleBillingError(message);
       const gate = detectMonetizationGateFromError(error as { status?: number; code?: string; message?: string });
-      if (gate) openMonetizationGate({ ...gate, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
-      if (mounted.current) onError((error as Error).message);
+      if (gate && !handled) openMonetizationGate({ ...gate, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+      if (mounted.current && !handled) onError((error as Error).message);
     } finally { if (mounted.current) setBusy(false); }
   };
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={onReference} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;

@@ -14,6 +14,7 @@ import { ProviderConnections, type GatewayConfig } from './connections.ts';
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
 import { OpenDesignAccount } from './account.ts';
+import { workspaceCollabFor } from './workspace-collab.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
 import { requireLibraryMediaRuntime } from './asset-probe.ts';
@@ -459,6 +460,7 @@ export class ModelGateway {
       let params: Record<string, unknown>;
       try { params = parameters(input.parameters); } catch (error) { rejection = { reason: 'INVALID_PARAMETERS', category: 'client_validation' }; throw error; }
       if (input.library && input.projectId) failSubmit('INVALID_DESTINATION', 'client_validation', 'Choose either an asset library or a project destination');
+      if (input.workspaceId !== undefined && (typeof input.workspaceId !== 'string' || !input.workspaceId.trim() || input.workspaceId.length > 128)) failSubmit('INVALID_DESTINATION', 'client_validation', 'Invalid workspace ID');
       const library = new AssetLibrary(this.store);
       if (input.library?.references !== undefined && !Array.isArray(input.library.references)) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', 'Asset references must be an array');
       if (input.referenceAsset !== undefined && (typeof input.referenceAsset !== 'string' || !input.referenceAsset || input.referenceAsset.length > 1024)) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', 'Invalid reference image path');
@@ -484,7 +486,10 @@ export class ModelGateway {
       if (model && ['account', 'opendesign'].includes(model.provider) && input.mode && input.mode !== model.mode) failSubmit('INVALID_MODE', 'client_validation', `Generation mode does not match the selected ${model.provider === 'account' ? 'account' : 'Cloud'} model`);
       if (model && input.mode) { model = { ...model, mode: input.mode }; resolvedModel = model; }
       const projectId = input.library ? undefined : input.projectId ?? this.store.projectCatalog().activeId;
-      const requestHash = hash(JSON.stringify({ projectId, library: input.library, model: input.model ?? null, modality: input.modality, prompt: input.prompt, parameters: params, mode: input.mode, usage: input.usage, ...(input.referenceAsset ? { referenceAsset: input.referenceAsset } : {}) }));
+      const requestedWorkspaceId = input.workspaceId?.trim();
+      const requestHash = hash(JSON.stringify({ projectId, library: input.library, model: input.model ?? null, modality: input.modality, prompt: input.prompt, parameters: params, mode: input.mode, usage: input.usage, ...(input.referenceAsset ? { referenceAsset: input.referenceAsset } : {}), ...(requestedWorkspaceId ? { workspaceId: requestedWorkspaceId } : {}) }));
+      const collab = model?.provider === 'account' ? workspaceCollabFor(this.account) : undefined;
+      const generationWorkspaceId = requestedWorkspaceId ?? await collab?.getActiveWorkspaceId();
       return await this.store.lock(async () => {
         if (!input.library) {
           if (!this.store.projectCatalog().projects.some(p => p.id === projectId)) failSubmit('PROJECT_NOT_FOUND', 'project_missing', 'Project not found');
@@ -535,6 +540,9 @@ export class ModelGateway {
           if (effectiveState && !effectiveState.configured) failSubmit('PROVIDER_NOT_CONFIGURED', 'provider_unavailable', 'Selected model is unavailable; configure an available provider or choose a different model');
           failSubmit('MODEL_UNAVAILABLE', 'provider_unavailable', 'Selected model is unavailable; configure an available provider or choose a different model');
         }
+        const teamWorkspaceId = collab && generationWorkspaceId
+          ? await collab.assertTeamGenerationWorkspace(generationWorkspaceId, model.modelId)
+          : undefined;
         if (model.provider === 'opendesign' && (await this.cloudContext()).identity !== cloudIdentity) failSubmit('CONFIG_CHANGED', 'config_changed', 'Cloud configuration changed; reload models before generating');
         const referenceCount = (input.library?.references?.length ?? 0) + (input.referenceAsset ? 1 : 0);
         let resolvedParameters: Record<string, unknown>;
@@ -569,6 +577,7 @@ export class ModelGateway {
         const attemptId = randomUUID();
         const now = Date.now();
         const job: GenerationJob = { id: randomUUID(), saveToLibrary: true, ...(input.library ? { library: { ...input.library, createNew: !input.library.assetId, assetId: input.library.assetId ?? randomUUID() } } : { projectId }), state: 'queued', modality: input.modality, prompt: input.prompt.trim(), model,
+          ...(teamWorkspaceId ? { workspaceId: teamWorkspaceId } : {}),
           ...(model.provider === 'account' ? { providerOrigin: await this.account.identity() } : model.provider === 'opendesign' ? { providerOrigin: await this.cloudOrigin() }
             : !isGatewayProvider(model.provider) ? { providerOrigin: await this.connections.baseUrl(model.provider) } : {}),
           ...(!isGatewayProvider(model.provider) && model.provider !== 'account' ? { providerRevision: await this.connections.identity(model.provider) } : {}),
@@ -983,6 +992,9 @@ export class ModelGateway {
           await this.store.lock(async () => { const current = await this.getJob(job.id); if (current.state !== 'running') return; current.result = clean; if (remoteTerminal) current.remoteTerminal = true; current.updatedAt = Date.now(); await this.saveJob(current); });
         };
         if (job.model.provider === 'account') {
+          if (job.workspaceId && !job.remoteId) {
+            await workspaceCollabFor(this.account).assertTeamGenerationWorkspace(job.workspaceId, job.model.modelId);
+          }
           buffers = await this.account.generate(job, dir, controller.signal, progress, reference, inputs, keepResult);
         } else if (job.model.provider === 'codex') {
           await progress('generating');

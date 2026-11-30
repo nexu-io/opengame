@@ -6,7 +6,7 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { AccountSettings } from './AccountSettings';
 import { setPendingAttribution } from './entitlementAttribution';
-import { GITHUB_REPOSITORY } from './githubRepository';
+import { PRODUCT_REPOSITORY } from './githubRepository';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { trackMotion } from './tracking';
 
@@ -104,7 +104,7 @@ it('offers a retry after a connection failure, and sign-in again with a feedback
   act(() => root!.unmount()); document.body.innerHTML = '';
   page = await open({ state: 'signed-out', errorCode: 'credentials_rejected', error: 'Account credentials could not be verified. Sign in again, and contact us if this keeps happening.' });
   expect(actions(page)).toEqual(['Sign in again', 'Report an issue']);
-  expect((button(page, 'Report an issue') as HTMLAnchorElement).href).toBe(`${GITHUB_REPOSITORY}/issues/new/choose`);
+  expect((button(page, 'Report an issue') as HTMLAnchorElement).href).toBe(`${PRODUCT_REPOSITORY}/issues/new/choose`);
   act(() => root!.unmount()); document.body.innerHTML = '';
   page = await open({ state: 'signed-out', errorCode: 'authorization_expired', error: 'Browser authorization expired or was cancelled. Sign in again.' });
   expect(actions(page)).toEqual(['Sign in again']);

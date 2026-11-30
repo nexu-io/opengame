@@ -16,6 +16,9 @@ import { modelDisplayLabel } from '../motion/generationLabels';
 import { isMediaArtifact } from './assetPresentation';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
+import { SocialShareCard } from '../motion/collab/SocialShareCard';
+import { emitArtifactDelivered } from '../motion/collab/artifactDeliveryBus';
+import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 
 export type DeliverableTone = 'agent' | 'coding' | 'image' | 'video' | 'audio';
 
@@ -360,11 +363,18 @@ export function ArtifactDeliverableCard({
   const { t } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
 
   useEffect(() => {
     setCoverIdx(0);
   }, [artifact.id, artifact.revision, artifact.previewUrl, artifact.url]);
+
+  useEffect(() => {
+    const closeShare = () => setShareOpen(false);
+    window.addEventListener(WORKSPACE_LOCATION_CHANGED, closeShare);
+    return () => window.removeEventListener(WORKSPACE_LOCATION_CHANGED, closeShare);
+  }, []);
 
   const meta = artifactDeliverableMeta(artifact);
   const rawSub = (artifact.subtitle ?? '').trim();
@@ -429,6 +439,7 @@ export function ArtifactDeliverableCard({
         fallback,
       );
       onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      emitArtifactDelivered({ kind: 'deliverable', label: artifact.title, sourceId: artifact.id });
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
     } finally {
@@ -446,6 +457,7 @@ export function ArtifactDeliverableCard({
         filePath: artifact.entry ?? null,
       });
       onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      emitArtifactDelivered({ kind: 'deliverable', label: artifact.title, sourceId: artifact.id });
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
     } finally {
@@ -459,6 +471,7 @@ export function ArtifactDeliverableCard({
     try {
       const filename = await triggerFetchDownload(url, fallbackName);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
+      emitArtifactDelivered({ kind: 'deliverable', label: artifact.title, sourceId: artifact.id });
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
     } finally {
@@ -474,6 +487,11 @@ export function ArtifactDeliverableCard({
         : undefined;
 
   const isExternalWebUrl = artifact.kind === 'web' && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
+
+  const handleOpenPreview = () => {
+    emitArtifactDelivered({ kind: 'deliverable', label: artifact.title, sourceId: artifact.id });
+    onOpenArtifactId(artifact.id);
+  };
 
   const coverVisual = (
     <span
@@ -506,7 +524,7 @@ export function ArtifactDeliverableCard({
         className="om-sa-deliverable-btn"
         data-primary
         data-viewer-active={isActiveInViewer || undefined}
-        onClick={() => onOpenArtifactId(artifact.id)}
+        onClick={handleOpenPreview}
       >
         <RemixIcon name={primaryIcon} size={13} />
         <span>{primaryLabel}</span>
@@ -544,6 +562,36 @@ export function ArtifactDeliverableCard({
           onOpenAccount={onOpenAccountSettings}
           onNotify={onNotify}
         />
+      )}
+
+      {!cloudTarget && (
+        <Popover
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+          side="top"
+          align="end"
+          initialFocus={false}
+          className="om-social-share-popover om-selection-panel"
+          aria-label={t('Share to social')}
+          trigger={
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn"
+              data-active={shareOpen || undefined}
+              aria-label={t('Share')}
+            >
+              <RemixIcon name="share-forward-line" size={13} />
+              <span>{t('Share')}</span>
+            </Button>
+          }
+        >
+          <SocialShareCard
+            title={artifact.title}
+            shareUrl={isExternalWebUrl ? artifact.url : undefined}
+            onNotify={onNotify}
+          />
+        </Popover>
       )}
 
       {artifact.kind === 'game-project' && artifact.projectId && (

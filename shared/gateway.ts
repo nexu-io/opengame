@@ -38,6 +38,7 @@ export type GatewayStatus = { providers: ProviderState[]; agents: Agent[];
   capabilities: { modality: Modality; available: boolean; modelIds: string[]; selectedModelId?: string }[] };
 export type GenerateInput = { modality: Modality; prompt: string; model?: string;
   mode?: string;
+  workspaceId?: string;
   projectId?: string; parameters?: Record<string, unknown>; idempotencyKey?: string;
   capabilityId?: string; capabilityOptions?: Record<string, unknown>;
   /** Workspace assets can be generated without creating or selecting a film project. */
@@ -53,6 +54,8 @@ export type GenerationJob = { id: string; projectId?: string; library?: LibraryG
   /** Durable local outputs remain; retry_save never invokes a model. */
   savePending?: boolean;
   providerOrigin?: string;
+  /** Team billing scope captured when submitting the account job. */
+  workspaceId?: string;
   providerRevision?: string;
   modality: Modality; prompt: string; model: Model; parameters: Record<string, unknown>;
   capabilityId?: string; capabilityOptions?: Record<string, unknown>;

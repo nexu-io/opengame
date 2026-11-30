@@ -61,7 +61,7 @@ export async function assetOperation(
       }
       await requireNativeRuntime(pluginRoot, 'media');
       enteredGatewaySubmit = true;
-      const job = await gateway.submit({ modality: args.modality, prompt: args.prompt, model: args.model, mode: args.mode,
+      const job = await gateway.submit({ modality: args.modality, prompt: args.prompt, model: args.model, mode: args.mode, workspaceId: args.workspaceId,
         idempotencyKey: args.requestId, parameters: effectiveParameters,
         ...(args.capabilityId ? { capabilityId: args.capabilityId } : {}),
         ...(effectiveOptions ? { capabilityOptions: effectiveOptions } : {}),

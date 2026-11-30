@@ -33,6 +33,7 @@ export const RUNTIME_ROOT_FILES = [
   'template-catalog.ts',
   'prism-templates.ts',
   '.mcp.json',
+  'docs/whats-new.json',
   'docs/readme/opendesign-symbol.svg',
   'docs/readme/opendesign-symbol-dark.svg',
 ];
