@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './media-stability-hardening.cases.ts';
 import https from 'node:https';
 import { Readable } from 'node:stream';
 import { EventEmitter, once } from 'node:events';
