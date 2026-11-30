@@ -23,9 +23,9 @@ const CLOUD_MODEL_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 const ACCOUNT_MODEL_ID_PATTERN = /^[\w./:-]{1,180}$/;
 
 /** Custom Cloud gateways keep their existing idempotency protocol. */
-export function mediaSubmitHeaders(baseUrl: string, jobId: string): Record<string, string> {
+export function mediaSubmitHeaders(baseUrl: string, jobId: string, idempotencyKey = jobId): Record<string, string> {
   return {
-    'Idempotency-Key': jobId,
+    'Idempotency-Key': idempotencyKey,
     ...(baseUrl === productionApi ? { 'X-Source-Product': 'openmotion', 'X-OpenMotion-Job-Id': jobId } : {}),
   };
 }
@@ -279,24 +279,25 @@ export const opendesign: ProviderAdapter = {
       }
       // Validate image parameter geometry before uploading reference bytes.
       if (job.modality === 'image') cloudImageParameters(parameters);
+      const submitKey = job.submitIdempotencyKey ?? job.id;
       const inputs = audio ? [] : await uploadInputs(
         fetcher,
         api,
         headers,
-        job.id,
+        submitKey,
         ctx,
         resolveOpenDesignUploadConstraints(job, parameters),
       );
       await ctx.progress('submitting');
       const { endpoint, payload } = buildOpenDesignMediaRequest(job, parameters, inputs);
-      // On the official AMR origin (`productionApi`), every submission enforces `Idempotency-Key: job.id`,
+      // On the official AMR origin (`productionApi`), every submission enforces `Idempotency-Key`,
       // so retrying a transient network drop and waiting out HTTP 409 `request_in_progress` safely recovers
       // the original task ID without double-charging. Custom third-party origins are never auto-retried.
       const submitted = await retryIdempotentSubmit(
         () => apiJson(
           fetcher,
           api + endpoint,
-          { method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(ctx.baseUrl!, job.id) }, body: JSON.stringify(payload), signal: ctx.signal },
+          { method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(ctx.baseUrl!, job.id, submitKey) }, body: JSON.stringify(payload), signal: ctx.signal },
           { timeoutMs: 90_000 },
         ),
         ctx.signal,
@@ -351,9 +352,13 @@ export const opendesign: ProviderAdapter = {
       }
       if (['failed', 'expired', 'cancelled', 'canceled'].includes(result.status)) {
         const code = resolveRemoteTaskUpstreamCode(result.status, result.error, 'expired');
+        const retryable = typeof result.error?.retryable === 'boolean' ? result.error.retryable : undefined;
         await ctx.progress('remote_failed');
-        await ctx.result?.({ error: { ...(code ? { code } : {}), ...(typeof result.error?.retryable === 'boolean' ? { retryable: result.error.retryable } : {}) } }, true);
-        throw withErrorMeta(new Error(`OpenDesign Cloud task ${result.status}${code ? ` (${code})` : ''}; the remote task is terminal`), { upstreamCode: code });
+        await ctx.result?.({ error: { ...(code ? { code } : {}), ...(retryable !== undefined ? { retryable } : {}) } }, true);
+        throw withErrorMeta(
+          new Error(`OpenDesign Cloud task ${result.status}${code ? ` (${code})` : ''}; the remote task is terminal`),
+          { upstreamCode: code, ...(retryable !== undefined ? { retryable } : {}) },
+        );
       }
       if (!['queued', 'pending', 'running', 'processing', 'submitted'].includes(result.status)) throw new Error('OpenDesign Cloud returned an unknown task status');
       await ctx.progress('generating');

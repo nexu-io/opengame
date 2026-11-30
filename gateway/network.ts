@@ -18,7 +18,7 @@ export class ProviderError extends Error {
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
 }
-export type ErrorTelemetryMeta = { status?: number; upstreamCode?: string; errorSource?: ErrorSource };
+export type ErrorTelemetryMeta = { status?: number; upstreamCode?: string; errorSource?: ErrorSource; retryable?: boolean };
 const upstreamCodePattern = /^[A-Za-z0-9_-]{1,64}$/;
 /** Validate a bounded structured upstream error code for telemetry attribution. */
 export function boundedUpstreamCode(raw: unknown): string | undefined {
@@ -55,6 +55,9 @@ export function withErrorMeta<T extends Error>(error: T, meta: ErrorTelemetryMet
   if (meta.errorSource) {
     (error as T & { errorSource?: ErrorSource }).errorSource = meta.errorSource;
   }
+  if (typeof meta.retryable === 'boolean') {
+    (error as T & { retryable?: boolean }).retryable = meta.retryable;
+  }
   return error;
 }
 export type Fetcher = typeof fetch;
@@ -65,14 +68,14 @@ const TRANSIENT_TLS_CODE = /^ERR_TLS_(?!CERT_)/;
 const PERMANENT_TRANSPORT_CODE = /^(?:CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|ERR_TLS_|ERR_SSL_|UND_ERR_)/;
 const IN_PROGRESS_IDEMPOTENCY_CODES = new Set(['request_in_progress', 'output_recovery_pending']);
 
-export function parseRetryAfterMs(headerValue: string | null | undefined): number | undefined {
+export function parseRetryAfterMs(headerValue: string | null | undefined, maxMs = 15_000): number | undefined {
   if (!headerValue) return undefined;
   const secs = Number(headerValue.trim());
-  if (Number.isFinite(secs) && secs > 0) return Math.min(Math.max(Math.round(secs * 1000), 500), 15_000);
+  if (Number.isFinite(secs) && secs > 0) return Math.min(Math.max(Math.round(secs * 1000), 500), maxMs);
   const dateMs = Date.parse(headerValue);
   if (Number.isFinite(dateMs)) {
     const delta = dateMs - Date.now();
-    if (delta > 0) return Math.min(Math.max(delta, 500), 15_000);
+    if (delta > 0) return Math.min(Math.max(delta, 500), maxMs);
   }
   return undefined;
 }
@@ -163,7 +166,7 @@ export async function retryIdempotentSubmit<T>(
         inProgressRetries++;
         waitMs = options.baseDelayMs !== undefined
           ? options.baseDelayMs
-          : (retryAfterMs ?? Math.min(3000 * inProgressRetries, 10_000));
+          : (retryAfterMs !== undefined ? Math.min(retryAfterMs, 15_000) : Math.min(3000 * inProgressRetries, 10_000));
       } else if (status === undefined && isTransientNetworkError(error)) {
         if (networkRetries >= maxNetworkRetries) throw error;
         networkRetries++;
@@ -194,7 +197,7 @@ export async function apiJson(fetcher: Fetcher, url: string, init: RequestInit =
   // Extract only a bounded structured error code from JSON envelopes for telemetry attribution.
   if (!response.ok) {
     const upstreamCode = await readUpstreamErrorCode(response);
-    const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+    const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'), 60_000);
     throw new ProviderError(`Provider HTTP ${response.status}${response.status === 401 || response.status === 403 ? ': credentials or permissions rejected' : ''}`, response.status, upstreamCode, 'api', retryAfterMs);
   }
   const body = await readCappedText(response, maxBytes);

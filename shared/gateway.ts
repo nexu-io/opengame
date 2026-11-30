@@ -27,7 +27,9 @@ export type Model = {
   generationOptions?: GenerationOptions;
 };
 export type Agent = { id: string; label: string; installed: boolean; authenticated: boolean;
-  imageGeneration: boolean; available: boolean; reason: string };
+  imageGeneration: boolean; available: boolean; reason: string;
+  /** True when local CLI status detection timed out under load instead of reporting a definitive unavailable state. */
+  probeTimedOut?: boolean };
 /** Advisory hints for signed-in accounts only; absent for signed-out or expired sessions. */
 export type AccountMediaEntitlement = {
   mediaEntitlement: 'included' | 'not-included' | 'unknown';
@@ -70,6 +72,12 @@ export type GenerationJob = { id: string; projectId?: string; library?: LibraryG
   result?: Record<string, unknown>;
   /** Cloud confirmed failure/cancellation; polling cannot recover this task. */
   remoteTerminal?: boolean;
+  /** Earliest timestamp (ms) when a cooled-down queued job may be claimed again. */
+  nextAttemptAt?: number;
+  /** Number of automatic bounded requeues after confirmed server-busy / rate-limit rejections. */
+  busyRequeueCount?: number;
+  /** Rotated submission idempotency key used after a confirmed retryable terminal remote task so AMR creates a fresh task while X-OpenMotion-Job-Id stays job.id. */
+  submitIdempotencyKey?: string;
   /** Original account image transfer; signed URLs and credentials are never persisted. */
   download?: { assetId: string; receivedBytes: number; totalBytes: number };
   createdAt: number; updatedAt: number; startedAt?: number; workerPid?: number;
@@ -128,5 +136,5 @@ export function resumableJob(job: GenerationJob): boolean {
 }
 /** Earlier adapters recorded a Cloud-confirmed failure/cancellation only in the error message. */
 export function legacyRemoteTerminal(job: GenerationJob): boolean {
-  return /^OpenDesign Cloud task (failed|cancelled)\b|^Account media task failed\./.test(job.error ?? '');
+  return /^OpenDesign Cloud task (failed|cancelled)\b|^Account media task failed[.:]/.test(job.error ?? '');
 }
