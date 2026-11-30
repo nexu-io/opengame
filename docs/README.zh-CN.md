@@ -1,6 +1,6 @@
 <p align="center"><img src="readme/opengame-logo.svg" width="400" alt="OpenGame"></p>
 
-<p align="center"><strong>首个 Super Game Agent —— 开源全栈 AI 游戏创作工作台</strong></p>
+<p align="center"><strong>首个 Super Game Agent —— 做出你的第一款 10 万美金游戏</strong></p>
 
 <p align="center">
   <img src="readme/opengame-hero.webp" width="100%" alt="OpenGame —— 首个 Super Game Agent。用你的 AI Agent 制作、一键复刻并发布 3D 与 9:16 可玩游戏。">
@@ -35,7 +35,7 @@ OpenGame 是**首个开源全栈 Super Game Agent**——把 **DeepSeek（DSH）
 
 - 🚀 **用你的 Agent 打造 3A 级大作。** 直接用 **DeepSeek（DSH）**、**Claude**、**Codex**、**Gemini** 驱动代码、3D 场景、美术、配乐与配音全栈生产——从一句话想法到可玩的 3D 动作、竞速与大世界体验。
 - 🎮 **一键复刻 & 风格化任何游戏。** 内置 **25 款可玩游戏模板**（3D、体素、像素、动漫及 9:16 爆款小游戏 / 试玩广告），源码与设计文档全开放；保留成熟核心玩法，几分钟完成换皮与画风重构。
-- 💰 **做能赚钱的游戏：制作 → 验证 → 上架变现。** 自动完成规则校验、仿真试玩、封面截图与实机预告片；一键生成在线试玩链接或单文件 **9:16 试玩广告**，并打通 **微信小游戏 / 抖音 / TikTok** 等平台上架变现路径。
+- 💰 **做出你的第一款 10 万美金游戏：制作 → 验证 → 上架变现。** 自动完成规则校验、数值仿真、无头试玩、封面截图与实机预告片；一键生成公网试玩链接或单文件 **9:16 试玩广告**，打通 **微信小游戏、抖音、TikTok、Telegram、itch.io** 等分发与变现路径。
 - 🔓 **全栈开源（BYOA + BYOK）。** 代码、美术、视频、音乐、配音与 Three.js 3D 全部开源，支持接入你常用的 [本地 Agent](#agent-wall) 与自有 API Key，也可一键连接 [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_zh)（黑五期间享最低折扣，**DeepSeek V4.1 Flash**、**Seedream** 等模型免费用）。
 
 <a id="quick-start"></a> <a id="快速开始"></a>
@@ -320,7 +320,7 @@ OpenGame 在 [`templates/games/`](../templates/games/) 中内置了 **25 款开�
 
 ## 🚀 端到端分发与变现路径
 
-让做出来的游戏不止停留在本地——能玩、能分享、能上架、能赚钱。
+让做出来的游戏不止停留在本地，而是跑通真实变现——无论是 **微信 / 抖音 / TikTok / Telegram 小游戏广告与内购（IAA / IAP）**、买量投放用的 **9:16 试玩广告**，还是 **itch.io 等 Web 游戏平台**，OpenGame 旨在帮个人开发者从一句话跑通第一款 **10 万美金级游戏**。
 
 | 环节 | 当前已支持 | 路线图（推进中） |
 | --- | --- | --- |
