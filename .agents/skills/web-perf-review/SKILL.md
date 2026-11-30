@@ -78,7 +78,7 @@ node .agents/skills/web-perf-review/scripts/measure-runtime.mjs \
 # Example: modal / motion probe
 node .agents/skills/web-perf-review/scripts/measure-runtime.mjs \
   --mode modal --serve-dir studio/build --spa-fallback --stub-api \
-  --path / --trigger-url-query bf_modal_preview=1 \
+  --path / --trigger-click "#open-modal" \
   --modal-selector "[role='dialog']" --close-key Escape \
   --runs 3 --active-ms 3000 --idle-ms 1500 \
   --out /tmp/perf-modal-before.json

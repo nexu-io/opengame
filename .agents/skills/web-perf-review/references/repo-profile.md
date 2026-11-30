@@ -14,8 +14,8 @@ This profile maps `web-perf-review` to the OpenGame repository layout and valida
 | Surface | Key trigger / route | What to inspect |
 |---|---|---|
 | **Studio entry shell** | `/` (`studio/src/main.tsx`, `ExploreStudios.tsx`) | Initial `index.html` script/modulepreload gzip, static decoupling from heavy catalogs (`modelHubs.ts`, `curatedCases.ts`, `gemini4Videos.ts`, `@hyperframes/parsers`, `SettingsCenter`) |
-| **Explore Black Friday Hero & Spotlight** | `/` (when campaign active or forced) | Corridor artwork count/format/priority, `RecalcStyle`/`Layout` time during 3D motion, zero idle `rAF/s` in `ExploreBlackFridaySpotlight`, pause on `data-playing="false"` / tab hidden / modal open |
-| **Campaign / Launch Modals (e.g. MAGI-2)** | `/?bf_modal_preview=1` | Zero Portal mount and zero media fetch when suppressed; `open -> ready` latency with local WebP poster before MP4; compositor-only CTA animation; video/rAF release on close |
+| **Explore Hero & Featured Spotlight** | `/` or `/explore` | Hero artwork count/format/priority, `RecalcStyle`/`Layout` time during animated/3D surfaces, zero idle `rAF/s` when paused, offscreen, tab hidden, or covered by a modal |
+| **Feature / Promotional Modals** | Click trigger or preview query (`--trigger-url-query <param>=1`) | Zero Portal mount and zero media fetch when suppressed; `open -> ready` latency with local WebP poster before MP4; compositor-only CTA animation; video/rAF release on close |
 | **Game Feed / Hosted Game Previews** | Game Studio / Surprise Me feed | Bounded warm iframe pool, foreground load priority over prewarming, cover-first poster transitions, zero background playback when offscreen |
 | **Static Assets & Packaging** | `studio/src/**`, `templates/**`, `scripts/distribution.ts` | No multi-MB promo videos or unreferenced assets leaking into offline/npm packages (`npm run storage:check`) |
 

@@ -65,7 +65,7 @@ node .agents/skills/web-perf-review/scripts/measure-runtime.mjs \
   --mode modal \
   --serve-dir studio/build --spa-fallback --stub-api \
   --path / \
-  --trigger-url-query bf_modal_preview=1 \
+  --trigger-click "#open-modal" \
   --modal-selector "[role='dialog']" \
   --close-key Escape \
   --viewport 1440x900 --dpr 2 \

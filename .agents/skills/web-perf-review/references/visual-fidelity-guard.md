@@ -7,9 +7,20 @@ Performance optimizations fail when they quietly break product intent, degrade v
 - **Verify indexing and stride math:** When reducing repeated visual items (for example, 3D corridor rings `8 -> 6` or gallery batches), recompute deck strides and pinned slot indices so special brand tiles or featured cards are never silently skipped.
 - **Keep full-resolution paths where users zoom or download:** Resize thumbnails and cards to their rendered slot density (`1x`–`2x` physical pixels), while preserving full-resolution assets for lightbox/enlarge or download actions.
 
-## 2. Image Quality Restraint
-- **Inspect 1:1 visual detail before lowering resolution or quality:** High-frequency textures (painterly brushstrokes, subtle sky grain, crisp UI screenshots) soften visibly under aggressive downscaling or low WebP quality (`q < 75`). When a smaller variant visibly blurs, keep the higher-resolution/quality tier for Retina screens and use `srcset`/`sizes` so smaller/1x screens avoid downloading it.
-- **Never hide visual tradeoffs:** If removing blur, grain overlays, shadows, or animation rings changes appearance, take Before/After screenshots (`--screenshot`) and mark the item **Needs Design/PM sign-off**.
+## 2. Image & Static Asset Optimization Recipes (Quality-First)
+
+Reduce bytes without softening artwork, breaking transparency, or harming LCP:
+
+| Asset kind | Recommended format & recipe | Loading / delivery defaults |
+|---|---|---|
+| **Photos, gradients, rich artwork** | Prefer **WebP (`q=78–85`)** or **AVIF**; generate `1x`/`2x` slot-matched variants with `srcset`/`sizes` | **LCP hero:** never `loading="lazy"`; set `width`/`height` (or `aspect-ratio`) + `fetchpriority="high"`. **Below-fold:** `loading="lazy" decoding="async" fetchpriority="low"` |
+| **Transparent PNG / crisp UI captures** | Prefer **near-lossless / lossless WebP** (`q >= 85`) or 2x Retina tier via `srcset` instead of aggressive lossy compression | Keep full-resolution originals for lightbox zoom or download paths |
+| **Icons & flat vector graphics** | **SVGO-minified inline SVG** instead of multi-hundred-KB icon fonts; check that SVGs do not embed large base64 bitmaps | Inline critical UI icons; avoid duplicate raw SVG definitions inside large lists |
+| **Motion loops & short promos** | Replace GIFs with short **MP4 / WebM** (`preload="none"` or viewport-gated) paired with a lightweight **WebP first-frame `poster`** | Show poster immediately on mount; pause and release media sources on modal close, offscreen, or `document.hidden` |
+| **Webfonts & text static assets** | Serve **WOFF2**, subset display/CJK fonts to used glyphs, use `font-display: swap` (or `optional`) + metric-adjusted fallback | Enable **Brotli / gzip** on text responses (`>= 30 KB` JS/CSS/JSON/SVG/HTML) and immutable long-term caching on content-hashed assets |
+
+- **Inspect 1:1 visual detail before lowering resolution or quality:** High-frequency textures (painterly brushstrokes, subtle grain, crisp UI text) soften visibly under aggressive downscaling or low WebP quality (`q < 75`). When a smaller variant visibly blurs or introduces gradient banding, keep the higher-resolution/quality tier for Retina screens and use `srcset`/`sizes` so smaller/1x screens avoid downloading it.
+- **Never hide visual tradeoffs:** If removing blur, grain overlays, shadows, or animation layers changes appearance, capture Before/After screenshots (`--screenshot`) and mark the item **Needs Design/PM sign-off**.
 
 ## 3. Product Behavior, Tracking, and Accessibility
 - **Attribution and analytics:** Confirm campaign/CTA links keep all attribution, UTM, and product-source query parameters and event names intact.
