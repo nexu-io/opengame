@@ -899,6 +899,23 @@ rl.on('line', line => {
           process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }) + '\\n');
         }
       }, 60);
+    } else if (mode === 'long_tool' || mode === 'long_tool_then_silent') {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { update: { sessionUpdate: 'tool_call', toolCallId: 'tc-long-1', name: 'bash', status: 'in_progress', rawInput: { command: 'npm ci' } } },
+      }) + '\\n');
+      setTimeout(() => {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-long-1', name: 'bash', status: 'completed', rawOutput: { exitCode: 0, output: 'done' } } },
+        }) + '\\n');
+        if (mode === 'long_tool') {
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } }) + '\\n');
+        }
+        // In 'long_tool_then_silent', stay silent after tool finishes so idle timeout fires.
+      }, 220);
     }
     // In 'silent' mode, never respond so idle timeout fires.
   }
@@ -969,6 +986,59 @@ rl.on('line', line => {
         mcpServers: [],
         promptIdleTimeoutMs: 130,
         promptMaxTimeoutMs: 150,
+        signal: new AbortController().signal,
+        callbacks: noopCallbacks,
+      }),
+      /ACP "session\/prompt" timed out$/,
+    );
+
+    // 4. Long silent single tool call pauses the idle timer and completes cleanly without aborting.
+    process.env.FAKE_ACP_MODE = 'long_tool';
+    let finishedToolStatus = '';
+    await runAcpAdapter({
+      agentDef,
+      bin: process.execPath,
+      cwd: dir,
+      prompt: 'Run long build',
+      permissionMode: 'auto',
+      mcpServers: [],
+      promptIdleTimeoutMs: 100,
+      promptMaxTimeoutMs: 2000,
+      signal: new AbortController().signal,
+      callbacks: { ...noopCallbacks, onToolFinished: ev => { finishedToolStatus = ev.status; } },
+    });
+    assert.equal(finishedToolStatus, 'completed');
+
+    // 5. After a long tool finishes, the idle timer resumes and catches subsequent silence.
+    process.env.FAKE_ACP_MODE = 'long_tool_then_silent';
+    await assert.rejects(
+      runAcpAdapter({
+        agentDef,
+        bin: process.execPath,
+        cwd: dir,
+        prompt: 'Hang after tool completes',
+        permissionMode: 'auto',
+        mcpServers: [],
+        promptIdleTimeoutMs: 100,
+        promptMaxTimeoutMs: 2000,
+        signal: new AbortController().signal,
+        callbacks: noopCallbacks,
+      }),
+      /timed out \(no activity\)/,
+    );
+
+    // 6. Hard max ceiling still caps a long silent tool call if it exceeds promptMaxTimeoutMs.
+    process.env.FAKE_ACP_MODE = 'long_tool';
+    await assert.rejects(
+      runAcpAdapter({
+        agentDef,
+        bin: process.execPath,
+        cwd: dir,
+        prompt: 'Tool past ceiling',
+        permissionMode: 'auto',
+        mcpServers: [],
+        promptIdleTimeoutMs: 100,
+        promptMaxTimeoutMs: 130,
         signal: new AbortController().signal,
         callbacks: noopCallbacks,
       }),
@@ -1052,6 +1122,83 @@ test('SuperAgentConversations Codex falls back to fresh thread/start with carrie
     assert.equal(done.threadId, 'thr-fresh-fallback');
     assert.match(carriedPrompt, /<openmotion-compacted-history>/);
     assert.match(carriedPrompt, /Earlier turn context/);
+  } finally {
+    await service.close();
+  }
+}));
+
+test('SuperAgentConversations attributes Codex interrupted turn as unknown rather than user_cancelled, while explicit stop emits user_cancelled', () => fixture(async store => {
+  const tracked: Array<{ event: string; props: Record<string, unknown> }> = [];
+  const tracking: any = {
+    track(event: string, props: Record<string, unknown>) {
+      tracked.push({ event, props });
+    },
+  };
+  let mode: 'interrupted' | 'hang' = 'interrupted';
+
+  class InterruptedCodexRpc {
+    private onNotification: (msg: any) => void;
+    constructor(_bin: string, _cwd: string, onNotification: (msg: any) => void) {
+      this.onNotification = onNotification;
+    }
+    async request(method: string) {
+      if (method === 'initialize') return { userAgent: 'codex-cli/0.120.0' };
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/start') return { thread: { id: `thr-${mode}` } };
+      if (method === 'turn/start') {
+        if (mode === 'interrupted') {
+          setTimeout(() => {
+            this.onNotification({ method: 'turn/completed', params: { turn: { id: 't-int', status: 'interrupted' } } });
+          }, 15);
+        }
+        return { turn: { id: `t-${mode}` } };
+      }
+      return {};
+    }
+    send() {}
+    close() {}
+  }
+
+  const service = new SuperAgentConversations(store, {
+    tracking,
+    resolve: async engine => `/usr/local/bin/${engine}`,
+    rpc: InterruptedCodexRpc as unknown as typeof AssetAgentRpc,
+  });
+
+  try {
+    // 1. Codex-side interrupted turn without user cancel -> Fail-Closed unknown (not user_cancelled).
+    mode = 'interrupted';
+    const chat1 = await service.create({ engine: 'codex', model: 'gpt-5.3-codex', permissionMode: 'auto' });
+    await service.start(chat1.id, {
+      requestId: 'req-codex-interrupted-1',
+      text: 'Interrupted by agent',
+      model: 'gpt-5.3-codex',
+    }, { origin: 'http://127.0.0.1:4173', phase1: () => fakePhase1(store) });
+    for (let i = 0; i < 100 && (await service.get(chat1.id)).state === 'running'; i++) {
+      await new Promise(r => setTimeout(r, 15));
+    }
+    assert.equal((await service.get(chat1.id)).state, 'cancelled');
+    const interruptedEvent = tracked.find(e => e.event === 'super_agent_turn_result')?.props;
+    assert.equal(interruptedEvent?.outcome, 'cancelled');
+    assert.equal(interruptedEvent?.error_domain, 'unknown');
+    assert.equal(interruptedEvent?.error_detail, 'unknown');
+
+    // 2. Explicit user cancel via stop(..., { userCancelled: true }) -> user_cancelled / user_aborted.
+    mode = 'hang';
+    const chat2 = await service.create({ engine: 'codex', model: 'gpt-5.3-codex', permissionMode: 'auto' });
+    await service.start(chat2.id, {
+      requestId: 'req-codex-user-stop-1',
+      text: 'Stop by user',
+      model: 'gpt-5.3-codex',
+    }, { origin: 'http://127.0.0.1:4173', phase1: () => fakePhase1(store) });
+    await new Promise(r => setTimeout(r, 30));
+    await service.stop(chat2.id, undefined, 'cancelled', { userCancelled: true });
+    const turnResults = tracked.filter(e => e.event === 'super_agent_turn_result').map(e => e.props);
+    assert.equal(turnResults.length, 2);
+    assert.equal(turnResults[1]?.outcome, 'cancelled');
+    assert.equal(turnResults[1]?.error_code, 'ABORTED');
+    assert.equal(turnResults[1]?.error_domain, 'user_cancelled');
+    assert.equal(turnResults[1]?.error_detail, 'user_aborted');
   } finally {
     await service.close();
   }

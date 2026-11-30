@@ -391,6 +391,7 @@ async function runSingleAcpAttempt(
     let thoughtStartedAt = 0;
     let msgId = randomUUID();
     let msgText = '';
+    let pendingApprovals = 0;
     const toolsById = new Map<string, { event: SuperAgentToolEvent; startedAt: number; rawName: string; rawArgs: Record<string, unknown>; cleanArgs: Record<string, unknown> }>();
 
     const cleanupTimers = () => {
@@ -452,7 +453,15 @@ async function runSingleAcpAttempt(
       }
     };
 
-    const setActivityTimersPaused = (paused: boolean) => {
+    const hasRunningTools = () => {
+      for (const rec of toolsById.values()) {
+        if (rec.event.status === 'running') return true;
+      }
+      return false;
+    };
+
+    const syncActivityTimersPaused = () => {
+      const paused = pendingApprovals > 0 || hasRunningTools();
       for (const [id, entry] of pending.entries()) {
         if (!entry.idleTimeoutMs) continue;
         entry.paused = paused;
@@ -638,6 +647,7 @@ async function runSingleAcpAttempt(
             startedAt,
           };
           toolsById.set(callId, { event: ev, startedAt, rawName, rawArgs, cleanArgs });
+          syncActivityTimersPaused();
           await callbacks.onStatus('tool', ev.label, toolName);
           await callbacks.onToolStarted(ev);
           if (!isDone) return;
@@ -669,7 +679,9 @@ async function runSingleAcpAttempt(
         record.event = updatedEvent;
         if (isDone) {
           await callbacks.onToolFinished(updatedEvent, parsed, record.cleanArgs);
+          syncActivityTimersPaused();
         } else {
+          syncActivityTimersPaused();
           await callbacks.onStatus('tool', updatedEvent.label, toolName);
           await callbacks.onToolUpdated(updatedEvent);
         }
@@ -699,12 +711,14 @@ async function runSingleAcpAttempt(
           return;
         }
         await callbacks.onStatus('waiting_approval', title);
-        setActivityTimersPaused(true);
+        pendingApprovals += 1;
+        syncActivityTimersPaused();
         let accepted = false;
         try {
           accepted = await callbacks.onApprovalRequest(kind, title, JSON.stringify(rawCall, null, 2));
         } finally {
-          setActivityTimersPaused(false);
+          pendingApprovals = Math.max(0, pendingApprovals - 1);
+          syncActivityTimersPaused();
         }
         const optId = choosePermissionOption(params.options, accepted);
         sendRaw({

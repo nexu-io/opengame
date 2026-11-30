@@ -1093,6 +1093,47 @@ test('Gateway library idempotency scopes by conversationId, expires stale termin
     assert.notEqual(afterTtl.id, first.id);
     await waitForJob(afterTtl.id);
     assert.equal(submitCount, 3);
+
+    // Cancelled job does not block a different prompt reusing the same idempotencyKey in the same conversation.
+    const toCancel = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite cancelled v1',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-cancelled',
+      library: { title: 'Hero cancelled v1', conversationId: convA },
+    });
+    await gateway.cancel(toCancel.id);
+    const cancelledState = await gateway.getJob(toCancel.id);
+    assert.equal(cancelledState?.state, 'cancelled');
+
+    const reusedAfterCancel = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite cancelled v2',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-cancelled',
+      library: { title: 'Hero cancelled v2', conversationId: convA },
+    });
+    assert.notEqual(reusedAfterCancel.id, toCancel.id);
+    await waitForJob(reusedAfterCancel.id);
+
+    // Failed job also does not block a different prompt reusing the same idempotencyKey in the same conversation.
+    const failedJobFile = path.join(gateway.root, 'jobs', `${reusedAfterCancel.id}.json`);
+    const failedJobRecord = JSON.parse(await readFile(failedJobFile, 'utf8'));
+    failedJobRecord.state = 'failed';
+    failedJobRecord.error = 'Simulated failure';
+    failedJobRecord.updatedAt = Date.now();
+    await writeFile(failedJobFile, JSON.stringify(failedJobRecord, null, 2));
+
+    const reusedAfterFail = await gateway.submit({
+      modality: 'image',
+      prompt: 'Hero sprite after failure v3',
+      model: 'account:seedream-5.0-flash',
+      idempotencyKey: 'img-cancelled',
+      library: { title: 'Hero after failure v3', conversationId: convA },
+    });
+    assert.notEqual(reusedAfterFail.id, reusedAfterCancel.id);
+    await waitForJob(reusedAfterFail.id);
+    assert.equal(submitCount, 5);
   } finally {
     await gateway.close();
   }

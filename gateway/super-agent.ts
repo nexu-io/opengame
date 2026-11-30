@@ -2125,7 +2125,7 @@ export class SuperAgentConversations {
         live.persistTimer = undefined;
       }
       live.persistDirty = false;
-      await this.stop(id, undefined, 'cancelled');
+      await this.stop(id, undefined, 'cancelled', { userCancelled: true });
       if (live.inFlightTools.size) {
         await Promise.allSettled([...live.inFlightTools]);
       }
@@ -2602,7 +2602,7 @@ export class SuperAgentConversations {
         }
         this.steering.add(id);
         try {
-          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true });
+          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true, userCancelled: true });
           await existing.done;
         } finally {
           this.steering.delete(id);
@@ -5049,7 +5049,12 @@ export class SuperAgentConversations {
         }
       }
       if (!active.stopped && this.active.get(active.chat.id) === active) {
-        await this.stop(active.chat.id, p.turn?.error?.message, p.turn?.status === 'interrupted' ? 'cancelled' : 'idle');
+        await this.stop(
+          active.chat.id,
+          p.turn?.error?.message,
+          p.turn?.status === 'interrupted' ? 'cancelled' : 'idle',
+          p.turn?.status === 'interrupted' ? { userCancelled: false } : undefined,
+        );
       }
     } else if (method === 'error' && !p.willRetry) {
       if (!active.stopped && this.active.get(active.chat.id) === active) {
@@ -6121,7 +6126,7 @@ export class SuperAgentConversations {
     id: string,
     error?: string,
     state: SuperAgentChat['state'] = 'cancelled',
-    options?: { skipAutoDequeue?: boolean },
+    options?: { skipAutoDequeue?: boolean; userCancelled?: boolean },
   ): Promise<SuperAgentChat> {
     const active = this.active.get(id);
     if (!active) {
@@ -6278,7 +6283,7 @@ export class SuperAgentConversations {
       ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
       ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
       ...(active.threadLockRecovered ? { thread_lock_recovered: true } : {}),
-      ...(turnOutcome !== 'completed' ? superAgentErrorAttribution(error, turnOutcome === 'cancelled') : {}),
+      ...(turnOutcome !== 'completed' ? superAgentErrorAttribution(error, options?.userCancelled === true) : {}),
     }, undefined, 'worker');
     if (!active.deleted && active.turnUserMessageId) {
       const touchedProjectIds = [
