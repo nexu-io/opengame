@@ -2288,3 +2288,104 @@ test('3d-asset aligns with OpenDesign Cloud API + Tripo v3 contract: preset norm
       await gateway.close();
     }
   }));
+
+test('capability discovery and execution unlock live AMR-entitled account models on Go while keeping un-entitled capabilities gated', () =>
+  fixture(async store => {
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+
+    const accountFetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url === `${productionApi}/api/v1/workspaces`) return Response.json({ items: [] });
+      if (url === `${productionApi}/api/v1/billing/summary`) {
+        return Response.json({ membershipTier: 'go', balanceUsd: '0.00' });
+      }
+      if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
+        return Response.json({
+          models: [{
+            model: 'magi-2',
+            kind: 'video',
+            enabled: true,
+            capabilities: { max_input_images: 1, ratios: { values: ['16:9', '9:16', '1:1', 'adaptive'], default: '16:9' } },
+          }],
+        });
+      }
+      return new Response(`unexpected ${url}`, { status: 404 });
+    }) as typeof fetch;
+
+    const account = gateway.account = new OpenDesignAccount(store.directory, {
+      fetcher: accountFetch,
+      run: async args => {
+        if (args[0] === 'model') return JSON.stringify({ source: 'remote', data: [{ id: 'language-one' }] });
+        return '{}';
+      },
+    });
+
+    await mkdir(account.home, { recursive: true });
+    await writeFile(path.join(account.root, 'session.json'), JSON.stringify({ id: 'acct-go-session' }));
+    await writeFile(path.join(account.root, 'models.json'), '[]');
+    await writeFile(path.join(account.home, 'config.json'), JSON.stringify({
+      profiles: {
+        prod: {
+          apiUrl: productionApi,
+          user: { id: 'acct-go-user' },
+          controlKey: 'acct-go-control',
+          controlKeyId: 'acct-go-key-id',
+          runtimeKey: 'acct-go-runtime',
+        },
+      },
+    }));
+
+    try {
+      await gateway.status(false, { refreshAccount: true });
+
+      const listed = await api.call('openmotion_capability_discover', { action: 'list' });
+      const t2v = listed.capabilities.find((c: any) => c.id === 'text-to-video');
+      const i2v = listed.capabilities.find((c: any) => c.id === 'image-to-video');
+      const t2i = listed.capabilities.find((c: any) => c.id === 'text-to-image');
+      const music = listed.capabilities.find((c: any) => c.id === 'music');
+      assert.equal(t2v?.available, true);
+      assert.equal(t2v?.recommendedModel, 'account:magi-2');
+      assert.equal(i2v?.available, true);
+      assert.equal(i2v?.recommendedModel, 'account:magi-2');
+      assert.equal(t2i?.available, false);
+      assert.equal(t2i?.compatibleModelCount, 0);
+      assert.equal(music?.available, false);
+      assert.equal(music?.compatibleModelCount, 0);
+
+      const described = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-video' });
+      assert.deepEqual(described.capability.compatibleModels.map((m: any) => m.id), ['account:magi-2']);
+
+      const videoDryRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        capabilityId: 'text-to-video',
+        prompt: 'Sunset over neon harbor',
+        dryRun: true,
+      });
+      assert.equal(videoDryRun.dryRun, true);
+      assert.equal(videoDryRun.selectedModel, 'account:magi-2');
+
+      const rawDryRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        modality: 'video',
+        model: 'account:magi-2',
+        prompt: 'Sunset over neon harbor',
+        dryRun: true,
+      });
+      assert.equal(rawDryRun.dryRun, true);
+      assert.equal(rawDryRun.selectedModel, 'account:magi-2');
+
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          capabilityId: 'text-to-image',
+          prompt: 'Porcelain cup',
+          dryRun: true,
+        }),
+        /CAPABILITY_UNAVAILABLE/,
+      );
+    } finally {
+      await gateway.close();
+    }
+  }));

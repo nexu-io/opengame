@@ -326,6 +326,10 @@ export class OpenDesignAccount {
   private rejectedKeyId?: string;
   private cachedModels: DirectoryModel[] = [];
   private cachedIdentity?: string;
+  private cachedCatalogRevision?: string;
+  private catalogPlan?: string;
+  private catalogSyncedKeyId?: string;
+  private catalogBindNextBilling = false;
   private modelRequestId = 0;
   /** In-flight `logout --retry-pending`. The connector rewrites the credentials file, so sign-in and sign-out wait for it. */
   private revoking?: Promise<void>;
@@ -777,6 +781,10 @@ export class OpenDesignAccount {
     if (generation !== this.generation) return;
     const requestId = ++this.billingRequestId;
     const isCurrent = () => generation === this.generation && requestId === this.billingRequestId;
+    // Consume the one-shot login catalog binding upfront so a failed post-login billing read
+    // cannot leave it dangling and later bind a different plan to the sign-in catalog.
+    const bindLoginCatalog = this.catalogBindNextBilling;
+    this.catalogBindNextBilling = false;
     const quota = this.billingQuota(profile);
     try {
       const data = await this.billingSummary(profile);
@@ -788,10 +796,63 @@ export class OpenDesignAccount {
       const plan = tier || 'free';
       // A plan read for another key (another workspace signed in again) is not an upgrade of this one.
       const previous = this.billing?.keyId === profile.controlKeyId ? this.billing?.plan : undefined;
-      const upgraded = planMediaEntitlement(previous) === 'not-included' && planMediaEntitlement(plan) === 'included';
+      const prevNorm = previous?.trim().toLowerCase();
+      const nextNorm = plan.trim().toLowerCase();
+      let session = await this.sessionRecord();
+      if (!isCurrent()) return;
       this.billing = { plan, balance, keyId: profile.controlKeyId };
       this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
-      if (upgraded) {
+      if (session.id) {
+        const sid = session.id;
+        const bindSnapshot = bindLoginCatalog
+          && this.catalogSyncedKeyId === profile.controlKeyId
+          && this.catalogPlan === undefined
+          && session.catalogPlan === undefined
+          && session.catalogRevision === this.cachedCatalogRevision;
+        if (bindSnapshot || session.confirmedPlan !== nextNorm) {
+          const expectedRevision = session.catalogRevision;
+          await this.commit(generation, async () => {
+            const latest = await this.sessionRecord();
+            if (latest.id !== sid) return;
+            const canBind = bindSnapshot && latest.catalogRevision === expectedRevision && latest.catalogPlan === undefined;
+            if (canBind) {
+              const snap = await this.catalogSnapshot();
+              if (snap.id === sid && snap.catalogRevision === expectedRevision && Array.isArray(snap.models)) {
+                await writeSettings(path.join(this.root, 'catalog-snapshot.json'), { ...snap, catalogPlan: nextNorm });
+              }
+              this.catalogPlan = nextNorm;
+            }
+            const nextCatalogPlan = canBind ? nextNorm : latest.catalogPlan;
+            await writeSettings(path.join(this.root, 'session.json'), {
+              id: sid,
+              ...(nextCatalogPlan ? { catalogPlan: nextCatalogPlan } : {}),
+              confirmedPlan: nextNorm,
+              ...(latest.catalogRevision ? { catalogRevision: latest.catalogRevision } : {}),
+            });
+          });
+          if (!isCurrent()) return;
+          session = await this.sessionRecord();
+          if (!isCurrent()) return;
+        }
+      }
+      const snapshot = await this.catalogSnapshot();
+      if (!isCurrent()) return;
+      const catalogPlan = snapshot.id && snapshot.id === session.id ? snapshot.catalogPlan : session.catalogPlan;
+      const catalogMismatch = catalogPlan !== nextNorm;
+      let shouldRefreshCatalog = false;
+      if (catalogMismatch && await this.mediaAccess()) {
+        const hasCatalog = this.cachedModels.length > 0
+          || (snapshot.id !== undefined && snapshot.id === session.id)
+          || session.catalogPlan !== undefined
+          || session.catalogRevision !== undefined
+          || await stat(path.join(this.root, 'models.json')).then(info => info.isFile(), () => false);
+        const planUpgraded = prevNorm !== undefined
+          && prevNorm !== nextNorm
+          && (planMediaEntitlement(prevNorm) === 'not-included' || planMediaEntitlement(nextNorm) === 'included');
+        shouldRefreshCatalog = hasCatalog || planUpgraded;
+      }
+      if (!isCurrent()) return;
+      if (shouldRefreshCatalog) {
         const sync = this.models(true).catch(() => {}).finally(() => {
           if (this.billingModelRefresh === sync) this.billingModelRefresh = undefined;
         });
@@ -819,7 +880,7 @@ export class OpenDesignAccount {
       this.error = rapidRetryBackoffMessage;
       return this.summary();
     }
-    this.connecting = true; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.cachedModels = [];
+    this.connecting = true; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false;
     this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
     this.authorizationUrl = undefined; this.userCode = undefined; this.syncing = false;
     const generation = ++this.generation;
@@ -861,6 +922,7 @@ export class OpenDesignAccount {
     await this.commit(generation, async () => {
       await writeSettings(path.join(this.root, 'session.json'), {});
       await writeSettings(path.join(this.root, 'models.json'), []);
+      await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {});
     });
     const binary = await this.prepare().catch(error => {
       throw new SignInFailure('connector_unavailable', error instanceof ConnectorUnavailable ? error : new ConnectorUnavailable('start_failed', error));
@@ -922,8 +984,10 @@ export class OpenDesignAccount {
     this.syncing = true;
     await this.commit(generation, () => writeSettings(path.join(this.root, 'session.json'), { id: randomUUID() }));
     if (generation !== this.generation) return;
-    await this.models(true).catch(() => { this.error = 'Signed in, but the model catalogue could not be synced. Retry in Model providers.'; });
+    let syncedAtLogin = false;
+    await this.models(true).then(() => { syncedAtLogin = true; }, () => { this.error = 'Signed in, but the model catalogue could not be synced. Retry in Model providers.'; });
     if (generation !== this.generation) return;
+    if (syncedAtLogin && this.catalogSyncedKeyId && this.catalogPlan === undefined) this.catalogBindNextBilling = true;
     this.connecting = false; this.syncing = false;
     this.finish(attempt, 'success', undefined, profile?.user?.id);
     await this.summary(true);
@@ -1102,7 +1166,13 @@ export class OpenDesignAccount {
       await this.commit(generation, async () => {
         await writeSettings(path.join(this.root, 'session.json'), {});
         await writeSettings(path.join(this.root, 'models.json'), []);
+        await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {});
         this.cachedModels = [];
+        this.cachedIdentity = undefined;
+        this.cachedCatalogRevision = undefined;
+        this.catalogPlan = undefined;
+        this.catalogSyncedKeyId = undefined;
+        this.catalogBindNextBilling = false;
       });
     }
     this.connecting = false; this.syncing = false; this.authorizationUrl = undefined; this.userCode = undefined;
@@ -1114,11 +1184,12 @@ export class OpenDesignAccount {
     this.signingOut = true;
     try {
       await this.cancel();
-      this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.cachedModels = []; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.attempt = undefined;
+      this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.attempt = undefined;
       this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
       await this.commit(this.generation, async () => {
         await writeSettings(path.join(this.root, 'session.json'), {});
         await writeSettings(path.join(this.root, 'models.json'), []);
+        await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {});
       });
       await this.revoking;
       let revocationPending = false;
@@ -1138,12 +1209,33 @@ export class OpenDesignAccount {
     if (!(await this.profile())?.runtimeKey || !identity || generation !== this.generation) return [];
     const access = await this.mediaAccess();
     if (!refresh) {
-      // Another workspace may have signed in again since this catalogue was cached.
-      const stored = this.cachedModels.length && this.cachedIdentity === identity ? this.cachedModels : await readSettings<DirectoryModel[]>(path.join(this.root, 'models.json'), []);
+      // Read the single-file atomic snapshot first so rows and revision always come from the same commit.
+      const snapshot = await this.catalogSnapshot();
       if (generation !== this.generation) return [];
+      const hasSnapshot = snapshot.id === identity && Array.isArray(snapshot.models);
+      const snapshotRevision = hasSnapshot ? snapshot.catalogRevision : undefined;
+      const cacheValid = this.cachedModels.length > 0
+        && this.cachedIdentity === identity
+        && (!hasSnapshot || this.cachedCatalogRevision === snapshotRevision);
+      const stored = cacheValid
+        ? this.cachedModels
+        : hasSnapshot
+          ? snapshot.models!
+          : await readSettings<DirectoryModel[]>(path.join(this.root, 'models.json'), []);
+      if (generation !== this.generation) return [];
+      if (!cacheValid) {
+        this.cachedModels = stored;
+        this.cachedIdentity = identity;
+        this.cachedCatalogRevision = snapshotRevision;
+        this.catalogPlan = hasSnapshot ? snapshot.catalogPlan : undefined;
+      }
       return access ? withBuiltinAudio(stored) : stored.filter(model => model.kind === 'text');
     }
     const requestId = ++this.modelRequestId;
+    // Capture billing before the network fetch so a plan change during the fetch cannot mislabel the returned catalog.
+    const billingAtStart = access && this.billing?.keyId === access.keyId
+      ? { keyId: this.billing.keyId, plan: this.billing.plan.trim().toLowerCase() }
+      : undefined;
     const data = JSON.parse(await this.run(['model', 'list', '--all', '--format', 'json']));
     if (data.source !== 'remote' || !Array.isArray(data.data)) throw new Error('OpenDesign model catalogue is unavailable');
     const models: DirectoryModel[] = data.data.filter((row: any) => typeof row.id === 'string' && /^[\w./:-]{1,180}$/.test(row.id)).map((row: any) => ({
@@ -1165,16 +1257,103 @@ export class OpenDesignAccount {
       }
     }
     if (generation !== this.generation) return [];
+    const billingUnchanged = Boolean(
+      billingAtStart
+      && this.billing?.keyId === billingAtStart.keyId
+      && this.billing.plan.trim().toLowerCase() === billingAtStart.plan,
+    );
+    const syncedPlan = billingUnchanged ? billingAtStart!.plan : undefined;
     await this.commit(generation, async () => {
       // A sync started before the upgrade must not replace the newly entitled catalogue.
       // Nor may a catalogue read before another workspace signed in again replace the new account's.
       if (requestId !== this.modelRequestId || await this.identity() !== identity) return;
-      this.cachedModels = [...new Map(models.map(model => [model.id, model])).values()]; this.cachedIdentity = identity;
+      const catalogRevision = randomUUID();
+      const latestSession = await this.sessionRecord();
+      this.cachedModels = [...new Map(models.map(model => [model.id, model])).values()];
+      this.cachedIdentity = identity;
+      this.cachedCatalogRevision = catalogRevision;
+      if (access) {
+        this.catalogSyncedKeyId = access.keyId;
+        this.catalogPlan = syncedPlan;
+        this.catalogBindNextBilling = false;
+      }
+      // Write models.json for legacy readers, plus an atomic single-file catalog-snapshot.json binding rows and plan together.
       await writeSettings(path.join(this.root, 'models.json'), this.cachedModels);
+      if (access) {
+        await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {
+          id: identity,
+          ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
+          catalogRevision,
+          models: this.cachedModels,
+        });
+        await writeSettings(path.join(this.root, 'session.json'), {
+          id: identity,
+          ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
+          ...(latestSession.confirmedPlan ? { confirmedPlan: latestSession.confirmedPlan } : {}),
+          catalogRevision,
+        });
+      }
     });
     return generation === this.generation ? (access ? withBuiltinAudio(this.cachedModels) : this.cachedModels) : [];
   }
-  async identity() { await this.adopt(); return (await readSettings<{ id?: string }>(path.join(this.root, 'session.json'), {})).id; }
+  private async sessionRecord(): Promise<{ id?: string; catalogPlan?: string; confirmedPlan?: string; catalogRevision?: string }> {
+    await this.adopt();
+    return readSettings<{ id?: string; catalogPlan?: string; confirmedPlan?: string; catalogRevision?: string }>(path.join(this.root, 'session.json'), {});
+  }
+  private async catalogSnapshot(): Promise<{ id?: string; catalogPlan?: string; catalogRevision?: string; models?: DirectoryModel[] }> {
+    await this.adopt();
+    return readSettings<{ id?: string; catalogPlan?: string; catalogRevision?: string; models?: DirectoryModel[] }>(path.join(this.root, 'catalog-snapshot.json'), {});
+  }
+  async identity() { return (await this.sessionRecord()).id; }
+  async catalogVerifiedForPlan(plan?: string): Promise<boolean> {
+    const target = plan?.trim().toLowerCase();
+    if (!target) return false;
+    const session = await this.sessionRecord();
+    if (!session.id) return false;
+    const snapshot = await this.catalogSnapshot();
+    return snapshot.id === session.id && snapshot.catalogPlan === target && Array.isArray(snapshot.models);
+  }
+  /**
+   * Returns live account media model IDs from the single-file atomic catalog snapshot
+   * only when the snapshot belongs to the active session and was verified for `plan`.
+   */
+  async entitledLiveMediaModelIds(plan?: string): Promise<string[]> {
+    const target = plan?.trim().toLowerCase();
+    if (!target) return [];
+    const generation = this.generation;
+    const session = await this.sessionRecord();
+    if (!session.id) return [];
+    const access = await this.mediaAccess();
+    if (!access || generation !== this.generation) return [];
+    const snapshot = await this.catalogSnapshot();
+    if (
+      generation !== this.generation
+      || snapshot.id !== session.id
+      || snapshot.catalogPlan !== target
+      || !Array.isArray(snapshot.models)
+    ) {
+      return [];
+    }
+    return snapshot.models
+      .filter(model => model.provider === 'account' && model.source === 'live' && model.kind !== 'text')
+      .map(model => model.id);
+  }
+  /**
+   * Returns the last confirmed non-media-included plan (e.g. 'go' or 'free') for this account so transient
+   * billing outages keep the lower-tier gate intact (never leaking stale Pro rows or built-in audio fallbacks).
+   */
+  async confirmedNotIncludedPlan(): Promise<string | undefined> {
+    const access = await this.mediaAccess();
+    if (!access) return undefined;
+    if (this.billing?.keyId === access.keyId) {
+      const confirmed = this.billing.plan.trim().toLowerCase();
+      return planMediaEntitlement(confirmed) === 'not-included' ? confirmed : undefined;
+    }
+    const session = await this.sessionRecord();
+    if (!session.id || !session.confirmedPlan) return undefined;
+    const confirmed = session.confirmedPlan.trim().toLowerCase();
+    return planMediaEntitlement(confirmed) === 'not-included' ? confirmed : undefined;
+  }
   private async mediaAccess(): Promise<{ baseUrl: string; key: string; keyId: string } | undefined> {
     const profile = await this.profile();
     if (!signedInProfile(profile) || !profile?.controlKey || !profile.controlKeyId) return undefined;

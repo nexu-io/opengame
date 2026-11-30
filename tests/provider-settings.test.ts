@@ -85,6 +85,10 @@ function mediaTransport(directory: string) {
       assert.ok(url.startsWith(`${productionApi}/api/v1/media/`), `unexpected URL: ${url}`);
       const apiPath = url.slice(`${productionApi}/api/v1/media`.length);
       if (method === 'GET' && apiPath === '/models?include_audio=true') {
+        const scenario = await readMode();
+        if (['billing-free', 'billing-topup', 'billing-malformed', 'billing-go', 'billing-missing'].includes(scenario)) {
+          return Response.json({ models: [] });
+        }
         return Response.json({
           models: [
             ...['image', 'video', 'audio'].map(kind => ({ model: `fixture-${kind}`, kind: kind === 'audio' ? 'audio_speech' : kind, enabled: true, capabilities: kind === 'image' ? { edits: true, max_input_images: 4 } : {} })),
@@ -1581,9 +1585,9 @@ test('media inspection refreshes advisory billing without disabling account mode
   for (const [mode, entitlement, plan, hasBalance] of [
     ['billing-free', 'not-included', 'free', false], ['billing-go', 'not-included', 'go', false],
     ['billing-plus', 'included', 'plus', undefined], ['', 'included', 'pro', undefined],
+    ['billing-403', 'unknown', undefined, undefined], ['billing-failure', 'unknown', undefined, undefined],
     ['billing-topup', 'not-included', 'free', true], ['billing-malformed', 'not-included', 'free', undefined],
-    ['billing-missing', 'not-included', 'go', undefined], ['billing-403', 'unknown', undefined, undefined],
-    ['billing-failure', 'unknown', undefined, undefined],
+    ['billing-missing', 'not-included', 'go', undefined],
   ] as const) {
     await writeFile(path.join(account.home, 'fixture-mode'), mode);
     const report = await inspect();
@@ -1604,14 +1608,42 @@ test('media inspection refreshes advisory billing without disabling account mode
     assert(directory.models.some(m => m.modelId === 'language-one' && m.enabled), 'Go text discovery remains usable');
     await setDefaultModel(gateway, 'text', 'account:language-one');
     const models = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' });
-    assert(models.catalogs.some(page => page.models.length > 0), 'advisory entitlement must not filter discovery');
-    assert.doesNotMatch(JSON.stringify(provider), /"balance"|12\.50|1\.2345|controlKey|runtimeKey|fixture-user/);
-    if (mode === 'billing-free') {
-      const queued = await gateway.submit({ projectId: store.projectId, model: 'account:fixture-image', modality: 'image', prompt: 'cup', idempotencyKey: 'free-advisory' });
-      assert.equal(queued.state, 'queued', 'local submission retains server-side enforcement');
-      await gateway.cancel(queued.id);
+    if (entitlement !== 'not-included') {
+      assert(models.catalogs.some(page => page.models.length > 0), 'entitled/unknown accounts retain live image discovery');
+    } else {
+      assert.equal(provider.entitledModelIds, undefined, mode);
     }
+    assert.doesNotMatch(JSON.stringify(provider), /"balance"|12\.50|1\.2345|controlKey|runtimeKey|fixture-user/);
   }
+  // When a downgrade occurs while media catalog refresh fails offline, cached models stay discoverable and submittable
+  // for server-side enforcement, while capabilities and handoff remain gated and never leak stale Pro models into entitledModelIds.
+  await writeFile(path.join(account.home, 'fixture-mode'), '');
+  await inspect();
+  let failMediaCatalog = false;
+  account.options.fetcher = async (input, init) => {
+    if (failMediaCatalog && String(input).includes('/api/v1/media/models')) {
+      return new Response('catalog unavailable', { status: 503 });
+    }
+    return fetcher(input, init);
+  };
+  failMediaCatalog = true;
+  await writeFile(path.join(account.home, 'fixture-mode'), 'billing-free');
+  const staleFree = await inspect();
+  const staleAccount = staleFree.providers.find(p => p.id === 'account')!;
+  assert.equal(staleAccount.mediaEntitlement, 'not-included');
+  assert.equal(staleAccount.entitledModelIds, undefined, 'unverified stale Pro catalog must not leak into entitledModelIds');
+  assert.deepEqual(staleFree.settingsHandoff.arguments, { target: 'providers', entry: 'agent_media_upgrade_free' });
+  const staleCapabilities = (await gateway.status()).capabilities;
+  for (const capability of staleCapabilities) {
+    assert.equal(capability.available, false, 'stale Pro models must stay non-runnable on offline downgrade');
+    assert.deepEqual(capability.modelIds, []);
+  }
+  const staleDiscovery = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' });
+  assert(staleDiscovery.catalogs.some(page => page.models.length > 0), 'advisory entitlement must not filter cached discovery');
+  const queued = await gateway.submit({ projectId: store.projectId, model: 'account:fixture-image', modality: 'image', prompt: 'cup', idempotencyKey: 'free-advisory' });
+  assert.equal(queued.state, 'queued', 'local submission retains server-side enforcement');
+  await gateway.cancel(queued.id);
+  failMediaCatalog = false;
   // An eligible alternative keeps the generic handoff and supplies its own capabilities.
   await writeFile(path.join(account.home, 'fixture-mode'), 'billing-go');
   await gateway.configureProvider('atlascloud', { apiKey: 'synthetic-onboarding-key' });
@@ -2204,11 +2236,15 @@ test('the account directory is per user, except for temporary workspaces and an 
   assert.equal(accountDirectory(workspace, { ...env, MOTION_ACCOUNT_DIR: '/srv/motion/account' }), path.resolve('/srv/motion/account'));
 });
 
+const restoredSharedAccount = new WeakSet<object>();
 /** Points every workspace created in this test at one account directory, as the per-user default does outside tests. */
 function sharedAccount(t: { after: (fn: () => void) => void }, directory: string) {
-  const previous = process.env.MOTION_ACCOUNT_DIR;
+  if (!restoredSharedAccount.has(t)) {
+    restoredSharedAccount.add(t);
+    const previous = process.env.MOTION_ACCOUNT_DIR;
+    t.after(() => { if (previous === undefined) delete process.env.MOTION_ACCOUNT_DIR; else process.env.MOTION_ACCOUNT_DIR = previous; });
+  }
   process.env.MOTION_ACCOUNT_DIR = directory;
-  t.after(() => { if (previous === undefined) delete process.env.MOTION_ACCOUNT_DIR; else process.env.MOTION_ACCOUNT_DIR = previous; });
 }
 
 test('workspaces with different data directories share one sign-in, catalogue and sign-out', t => fixture(async store => {
@@ -2338,4 +2374,257 @@ test('a failed legacy migration keeps the workspace sign-in and leaves no shared
   assert.equal((await recoveredAgain.summary()).state, 'signed-in');
   assert.equal(await recoveredAgain.identity(), second.identity);
   await assert.rejects(stat(path.join(second.directory, 'account', 'credentials', 'config.json')), { code: 'ENOENT' });
+}));
+
+test('Go account unlocks live AMR-entitled models like magi-2 while keeping un-entitled modalities gated and handling plan transitions', t => fixture(async store => {
+  await chmod(binary, 0o755);
+  const gateway = gatewayFor(store);
+  gateway.options.detect = async () => [];
+  gateway.options.pollMs = 10;
+
+  let tier: 'free' | 'go' | 'plus' | 'pro' = 'go';
+  let catalogFails = false;
+  let catalogFetches = 0;
+  const videoPosts: Array<Record<string, unknown>> = [];
+  const mp4 = await mediaBytes('video');
+
+  const fetcher: Fetcher = async (input, init = {}) => {
+    const url = String(input);
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (url === `${productionApi}/api/v1/workspaces`) return Response.json({ items: [] });
+    if (url === `${productionApi}/api/v1/billing/summary`) {
+      return Response.json({
+        membershipTier: tier === 'free' ? null : tier,
+        balanceUsd: tier === 'plus' || tier === 'pro' ? '12.50' : '0.00',
+      });
+    }
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
+      catalogFetches++;
+      if (catalogFails) return new Response('upstream error', { status: 500 });
+      if (tier === 'free') return Response.json({ models: [] });
+      if (tier === 'go') {
+        return Response.json({
+          models: [{
+            model: 'magi-2',
+            kind: 'video',
+            enabled: true,
+            capabilities: { max_input_images: 1, ratios: { values: ['16:9', '9:16', '1:1', 'adaptive'], default: '16:9' } },
+          }],
+        });
+      }
+      return Response.json({
+        models: [
+          { model: 'magi-2', kind: 'video', enabled: true, capabilities: { max_input_images: 1 } },
+          { model: 'gpt-image-2.6-flare', kind: 'image', enabled: true, capabilities: { edits: true, max_input_images: 4 } },
+        ],
+      });
+    }
+    if (method === 'POST' && url === `${productionApi}/api/v1/media/videos/tasks`) {
+      videoPosts.push(JSON.parse(String(init.body ?? '{}')));
+      return Response.json({ task_id: 'vt_go_magi_1', status: 'queued', model: 'magi-2' }, { status: 202 });
+    }
+    if (method === 'GET' && url === `${productionApi}/api/v1/media/videos/tasks/vt_go_magi_1`) {
+      return Response.json({ task_id: 'vt_go_magi_1', status: 'succeeded', model: 'magi-2' });
+    }
+    if (method === 'GET' && url === `${productionApi}/api/v1/media/videos/tasks/vt_go_magi_1/content`) {
+      return new Response(null, { status: 302, headers: { location: 'https://cdn.example.invalid/go-magi2.mp4' } });
+    }
+    return new Response(`unexpected ${method} ${url}`, { status: 404 });
+  };
+
+  const download: Fetcher = async () => new Response(mp4, {
+    status: 200,
+    headers: { 'content-type': 'video/mp4', 'content-length': String(mp4.length), etag: '"go-magi-1"' },
+  });
+
+  const account = gateway.account = new OpenDesignAccount(store.directory, { binary, fetcher, download, pollMs: 10 });
+  t.after(() => gateway.close());
+
+  // 1. Initial sign-in as Go: magi-2 is live-entitled; builtin audio fallbacks are suppressed; image/audio remain gated.
+  await signIn(account, productionApi);
+  const status = await gateway.status();
+  const accountProvider = status.providers.find(p => p.id === 'account')!;
+  assert.equal(accountProvider.available, true);
+  assert.equal(accountProvider.plan, 'go');
+  assert.equal(accountProvider.mediaEntitlement, 'not-included');
+  assert.deepEqual(accountProvider.entitledModelIds, ['account:magi-2']);
+
+  const videoCap = status.capabilities.find(c => c.modality === 'video')!;
+  const imageCap = status.capabilities.find(c => c.modality === 'image')!;
+  const audioCap = status.capabilities.find(c => c.modality === 'audio')!;
+  assert.equal(videoCap.available, true);
+  assert.deepEqual(videoCap.modelIds, ['account:magi-2']);
+  assert.equal(videoCap.selectedModelId, 'account:magi-2');
+  assert.equal(imageCap.available, false);
+  assert.deepEqual(imageCap.modelIds, []);
+  assert.equal(audioCap.available, false);
+  assert.deepEqual(audioCap.modelIds, []);
+
+  // Builtin audio models remain discoverable for Sound Studio's upgrade card, but are never marked live/entitled on Go.
+  const allAccountModels = await account.models();
+  assert.equal(allAccountModels.filter(m => m.kind === 'audio').every(m => m.source === 'builtin'), true);
+
+  // Stale saved video route (e.g. from a prior Pro plan) falls back to live-entitled account:magi-2.
+  await gateway.connections.setDefault('video', 'account:seedance-2.5');
+  const staleRouteStatus = await gateway.status();
+  assert.equal(staleRouteStatus.capabilities.find(c => c.modality === 'video')?.selectedModelId, 'account:magi-2');
+
+  // Modality-scoped inspect: video is ready (no upgrade prompt), while image & audio still return upgrade handoff + URL.
+  const inspectVideo = await mediaUse(store, { action: 'inspect', modality: 'video' });
+  assert.deepEqual(inspectVideo.settingsHandoff.arguments, { target: 'providers' });
+  assert.equal(inspectVideo.upgrade, undefined);
+
+  const inspectImage = await mediaUse(store, { action: 'inspect', modality: 'image' });
+  assert.deepEqual(inspectImage.settingsHandoff.arguments, { target: 'providers', entry: 'agent_media_upgrade_go' });
+  assert.ok(inspectImage.upgrade?.url);
+
+  const inspectAudio = await mediaUse(store, { action: 'inspect', modality: 'audio' });
+  assert.deepEqual(inspectAudio.settingsHandoff.arguments, { target: 'providers', entry: 'agent_media_upgrade_go' });
+  assert.ok(inspectAudio.upgrade?.url);
+
+  // Direct default video generation submits account:magi-2 over HTTP and completes.
+  const job = await gateway.submit({ projectId: store.projectId, modality: 'video', prompt: 'Ocean cliff at dusk', idempotencyKey: 'go-magi2-run' });
+  const done = await finish(store, job.id);
+  assert.equal(done.state, 'completed');
+  assert.equal(done.model.id, 'account:magi-2');
+  assert.equal(videoPosts.length, 1);
+  assert.equal(videoPosts[0].model, 'magi-2');
+
+  // Omitted-model image generation stays rejected on Go.
+  await assert.rejects(
+    gateway.submit({ projectId: store.projectId, modality: 'image', prompt: 'Cup' }),
+    /Selected model is unavailable/,
+  );
+
+  // 2. Restart persistence: a fresh OpenDesignAccount reuses verified catalogPlan='go' without redundant catalog fetches.
+  const fetchesBeforeRestart = catalogFetches;
+  const restarted = new OpenDesignAccount(store.directory, { binary, fetcher, download, pollMs: 10 });
+  t.after(() => restarted.close());
+  gateway.account = restarted;
+  const restartedStatus = await gateway.status(false, { refreshAccount: true });
+  assert.equal(catalogFetches, fetchesBeforeRestart, 'verified Go catalog does not refetch redundantly on restart');
+  assert.deepEqual(restartedStatus.providers.find(p => p.id === 'account')?.entitledModelIds, ['account:magi-2']);
+
+  // 3. Upgrade Go -> Plus across restart: persisted catalogPlan='go' triggers automatic catalog refresh.
+  tier = 'plus';
+  const afterUpgrade = new OpenDesignAccount(store.directory, { binary, fetcher, download, pollMs: 10 });
+  t.after(() => afterUpgrade.close());
+  gateway.account = afterUpgrade;
+  const plusStatus = await gateway.status(false, { refreshAccount: true });
+  assert.equal(catalogFetches, fetchesBeforeRestart + 1, 'Go -> Plus across restart refreshes catalog');
+  assert.equal(plusStatus.providers.find(p => p.id === 'account')?.mediaEntitlement, 'included');
+  assert.equal(plusStatus.capabilities.find(c => c.modality === 'image')?.available, true);
+
+  // 4. Downgrade Plus -> Free -> Go: Free clears models, then Free -> Go re-syncs magi-2.
+  tier = 'free';
+  const freeStatus = await gateway.status(false, { refreshAccount: true });
+  assert.equal(freeStatus.providers.find(p => p.id === 'account')?.entitledModelIds, undefined);
+  assert.equal(freeStatus.capabilities.find(c => c.modality === 'video')?.available, false);
+
+  tier = 'go';
+  const backToGo = await gateway.status(false, { refreshAccount: true });
+  assert.deepEqual(backToGo.providers.find(p => p.id === 'account')?.entitledModelIds, ['account:magi-2']);
+  assert.equal(backToGo.capabilities.find(c => c.modality === 'video')?.available, true);
+
+  // 5. Downgrade Pro -> Go while catalog fails: stale Pro models must never leak into entitledModelIds,
+  // even if billing subsequently hits a transient 503 outage; recovery restores magi-2.
+  tier = 'pro';
+  await gateway.status(false, { refreshAccount: true });
+  tier = 'go';
+  catalogFails = true;
+  const offlineDowngrade = await gateway.status(false, { refreshAccount: true });
+  assert.equal(offlineDowngrade.providers.find(p => p.id === 'account')?.entitledModelIds, undefined);
+  assert.equal(offlineDowngrade.capabilities.find(c => c.modality === 'video')?.available, false);
+  assert.equal(offlineDowngrade.capabilities.find(c => c.modality === 'image')?.available, false);
+
+  // Transient billing outage after confirmed downgrade must not unlock stale Pro rows.
+  let billingFails = true;
+  const baseFetcher = fetcher;
+  account.options.fetcher = async (input, init) => {
+    if (billingFails && String(input) === `${productionApi}/api/v1/billing/summary`) {
+      return new Response('billing outage', { status: 503 });
+    }
+    return baseFetcher(input, init);
+  };
+  const duringOutage = await gateway.status(false, { refreshAccount: true });
+  assert.equal(duringOutage.providers.find(p => p.id === 'account')?.mediaEntitlement, 'not-included');
+  assert.equal(duringOutage.providers.find(p => p.id === 'account')?.entitledModelIds, undefined);
+  assert.equal(duringOutage.capabilities.find(c => c.modality === 'image')?.available, false);
+  billingFails = false;
+  account.options.fetcher = baseFetcher;
+
+  catalogFails = false;
+  const recoveredGo = await gateway.status(false, { refreshAccount: true });
+  assert.deepEqual(recoveredGo.providers.find(p => p.id === 'account')?.entitledModelIds, ['account:magi-2']);
+  assert.equal(recoveredGo.capabilities.find(c => c.modality === 'video')?.available, true);
+  assert.equal(recoveredGo.capabilities.find(c => c.modality === 'image')?.available, false);
+
+  // Transient billing outage after a verified Go sync keeps built-in audio gated while preserving magi-2.
+  billingFails = true;
+  account.options.fetcher = async (input, init) => {
+    if (billingFails && String(input) === `${productionApi}/api/v1/billing/summary`) {
+      return new Response('billing outage', { status: 503 });
+    }
+    return baseFetcher(input, init);
+  };
+  const verifiedGoOutage = await gateway.status(false, { refreshAccount: true });
+  assert.equal(verifiedGoOutage.providers.find(p => p.id === 'account')?.mediaEntitlement, 'not-included');
+  assert.deepEqual(verifiedGoOutage.providers.find(p => p.id === 'account')?.entitledModelIds, ['account:magi-2']);
+  assert.equal(verifiedGoOutage.capabilities.find(c => c.modality === 'video')?.available, true);
+  assert.equal(verifiedGoOutage.capabilities.find(c => c.modality === 'audio')?.available, false);
+  billingFails = false;
+  account.options.fetcher = baseFetcher;
+
+  // 6. Failed Go -> Plus catalog fetch retries automatically on the next Plus -> Plus refresh.
+  tier = 'plus';
+  catalogFails = true;
+  await gateway.status(false, { refreshAccount: true });
+  catalogFails = false;
+  const retriedPlus = await gateway.status(false, { refreshAccount: true });
+  assert.equal(retriedPlus.capabilities.find(c => c.modality === 'image')?.available, true);
+
+  // 7. Cross-workspace coherence: another process downgrading Pro -> Go invalidates stale in-memory Pro cache here.
+  const peer = new OpenDesignAccount(store.directory, { binary, fetcher: baseFetcher, download, pollMs: 10 });
+  t.after(() => peer.close());
+  tier = 'go';
+  await peer.summary(true);
+  // Existing gateway instance still had Plus models in memory; reading status must reload Go snapshot and never leak Plus image.
+  const coherentStatus = await gateway.status(false, { refreshAccount: true });
+  assert.deepEqual(coherentStatus.providers.find(p => p.id === 'account')?.entitledModelIds, ['account:magi-2']);
+  assert.equal(coherentStatus.capabilities.find(c => c.modality === 'image')?.available, false);
+}));
+
+test('failed post-login billing read never binds a later downgraded plan to the sign-in Pro catalog', t => fixture(async store => {
+  await chmod(binary, 0o755);
+  const gateway = gatewayFor(store);
+  gateway.options.detect = async () => [];
+  let failBilling = true;
+  let tier: 'pro' | 'go' = 'pro';
+  const fetcher: Fetcher = async input => {
+    const url = String(input);
+    if (url === `${productionApi}/api/v1/workspaces`) return Response.json({ items: [] });
+    if (url === `${productionApi}/api/v1/billing/summary`) {
+      if (failBilling) return new Response('unavailable', { status: 500 });
+      return Response.json({ membershipTier: tier, balanceUsd: tier === 'pro' ? '10.00' : '0.00' });
+    }
+    if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
+      return Response.json({
+        models: tier === 'pro'
+          ? [{ model: 'magi-2', kind: 'video', enabled: true }, { model: 'gpt-image-2.6-flare', kind: 'image', enabled: true }]
+          : [{ model: 'magi-2', kind: 'video', enabled: true }],
+      });
+    }
+    return new Response(`unexpected ${url}`, { status: 404 });
+  };
+  const account = gateway.account = new OpenDesignAccount(store.directory, { binary, fetcher });
+  t.after(() => gateway.close());
+
+  await signIn(account, productionApi);
+  // Billing failed during sign-in; user then downgrades to Go before the next successful billing read.
+  failBilling = false;
+  tier = 'go';
+  const status = await gateway.status(false, { refreshAccount: true });
+  assert.deepEqual(status.providers.find(p => p.id === 'account')?.entitledModelIds, ['account:magi-2']);
+  assert.equal(status.capabilities.find(c => c.modality === 'image')?.available, false);
+  assert.equal(status.capabilities.find(c => c.modality === 'video')?.available, true);
 }));

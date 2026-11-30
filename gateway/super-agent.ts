@@ -40,6 +40,7 @@ import {
   type AgentToolCallRequest,
   type AgentToolCallResponse,
 } from '../shared/agent-runtimes.ts';
+import { findCapability } from '../shared/capability-registry.ts';
 import type { Modality } from '../shared/gateway.ts';
 import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
 import {
@@ -99,6 +100,7 @@ import { acquireCatalogFile, catalogDimension, catalogQuery } from './model-cata
 import { withProcessLock } from '../shared/process-lock.ts';
 import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
+import { loadCapabilityCatalog } from './capability-center.ts';
 import { resolveLocalAgent } from './local-agents.ts';
 import { buildMediaSettingsHandoff, resolveMediaSetupEntry } from './media-use.ts';
 import { gatewayFor } from './service.ts';
@@ -253,7 +255,7 @@ You have access to every capability across OpenMotion:
    - Call openmotion_present_artifact(kind="motion-project", projectId=...) (or openmotion_open_preview) to display the live Motion Editor in the Artifact Viewer.
 4. Images, Cinema Videos, Music, Sound Effects & Voiceovers (Media Models & Assets):
    - Discover configured models and provider availability with openmotion_asset_models(modality=...) or openmotion_media_use(action="inspect", modality=...). Pass modality ("image", "video", or "audio") when checking setup for a specific asset type so an image-only provider does not hide a missing audio/video handoff.
-   - Check provider availability and mediaEntitlement before generating. When no fitting provider is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included", or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card directly in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
+   - Check provider availability, mediaEntitlement, and entitledModelIds before generating. If the account provider lists entitledModelIds usable for the planned modality, use those models directly instead of blocking on mediaEntitlement "not-included". When no fitting provider or entitled model is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included" without an entitled model for that modality, or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card directly in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
    - Generate reusable assets with openmotion_assets_use(action="generate") (Studio manages multimodal generation consent automatically according to the user's workspace setting—running directly by default or prompting via its built-in approval card when manual confirmation is enabled—so skip redundant text spend-consent prompts inside Studio when the asset plan is already clear). Each openmotion_assets_use(action="status", jobId=...) call waits up to ~55s automatically; call action="status" again in sequence until job.state is "completed" or "failed". NEVER call schedule, timers, or shell sleep, and NEVER end your turn while a generation job is still queued or running. Inspect with action="read", import external files with openmotion_import_assets, or adopt into compositions with openmotion_assets_use(action="import_to_project"), and present with openmotion_present_artifact(kind="asset", assetId=..., versionId=...).
    - Never invent completed assets from queued jobs and never automatically resubmit failed paid generations.
 5. Multi-Step Workflows, Batch Content Optimization, Triggers & Captions:
@@ -295,7 +297,7 @@ Use the registered OpenMotion MCP tools (mcp__openmotion__*) and injected <openm
    - When a Motion project ("motion-project") is already attached or open in the conversation, edit/trim/refine it in place with openmotion_edit_project instead of creating a duplicate project. Otherwise create editable film projects with openmotion_create_project, edit HTML/CSS/GSAP timelines with openmotion_edit_project, open preview with openmotion_open_preview, manage versions/archives, and optionally queue MP4 exports with openmotion_export_request.
 4. Images, Cinema Videos, Music, Sound Effects & Voiceovers:
    - Inspect configured models and provider availability with openmotion_media_use(action="inspect", modality=...) or openmotion_asset_models(modality=...). Pass modality ("image", "video", or "audio") when checking setup for a specific asset type so an image-only provider does not hide a missing audio/video handoff.
-   - Check provider availability and mediaEntitlement before generating. When no fitting provider is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included", or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
+   - Check provider availability, mediaEntitlement, and entitledModelIds before generating. If the account provider lists entitledModelIds usable for the planned modality, use those models directly instead of blocking on mediaEntitlement "not-included". When no fitting provider or entitled model is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included" without an entitled model for that modality, or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
    - Generate reusable assets with openmotion_assets_use(action="generate") (Studio manages multimodal generation consent automatically according to the user's workspace setting—running directly by default or prompting via its built-in approval card when manual confirmation is enabled—so skip redundant text spend-consent prompts inside Studio when the asset plan is already clear). Each openmotion_assets_use(action="status", jobId=...) call waits up to ~55s automatically; call action="status" again in sequence until job.state is "completed" or "failed" (NEVER call schedule, timers, or shell sleep, and NEVER end your turn while queued or running). Inspect with action="read" and present with openmotion_present_artifact(kind="asset", assetId=..., versionId=...).
    - Never invent completed assets from queued jobs and never automatically resubmit failed paid generations.
 5. Workflows, Batch Content Optimization, Triggers, Captions & Brand Kits:
@@ -4411,13 +4413,14 @@ export class SuperAgentConversations {
       });
       return {
         ...await gateway.listModels({ modality, query, offset, limit }),
-        providers: status.providers.map(({ id, available, reason, mediaEntitlement, plan, hasBalance }) => ({
+        providers: status.providers.map(({ id, available, reason, mediaEntitlement, plan, hasBalance, entitledModelIds }) => ({
           id,
           available,
           reason,
           ...(mediaEntitlement !== undefined ? { mediaEntitlement } : {}),
           ...(plan !== undefined ? { plan } : {}),
           ...(hasBalance !== undefined ? { hasBalance } : {}),
+          ...(entitledModelIds?.length ? { entitledModelIds } : {}),
         })),
         settingsHandoff: buildMediaSettingsHandoff(entry),
       };
@@ -4688,6 +4691,16 @@ export class SuperAgentConversations {
       const payload = unwrapToolPayload(value) ?? record;
       const errorText = extractActionCardErrorText(value);
       const isAccountCall = isOpenDesignAccountMediaCall(args, payload, errorText);
+      const resolveModality = async (): Promise<Modality | undefined> => {
+        if (typeof args.modality === 'string' && ['image', 'video', 'audio'].includes(args.modality)) {
+          return args.modality as Modality;
+        }
+        if (typeof args.capabilityId === 'string' && args.capabilityId.trim()) {
+          const cap = findCapability(args.capabilityId, await loadCapabilityCatalog(this.store).catch(() => undefined));
+          if (cap && ['image', 'video', 'audio'].includes(cap.modality)) return cap.modality as Modality;
+        }
+        return undefined;
+      };
       if (planFailure || (setupFailure && isAccountCall)) {
         const account = await gateway.account.summary(false);
         const media = accountMediaState(account);
@@ -4700,19 +4713,33 @@ export class SuperAgentConversations {
         }
         if (setupFailure && isAccountCall) {
           if (account.state !== 'signed-in') return actionCardForProviderSetupEntry('agent_media_signed_out');
-          if (media.mediaEntitlement === 'not-included' && media.plan === 'go') {
-            return actionCardForProviderSetupEntry('agent_media_upgrade_go');
-          }
-          if (media.mediaEntitlement === 'not-included' && media.plan === 'free') {
-            return actionCardForProviderSetupEntry('agent_media_upgrade_free');
+          const status = await gateway.status(false);
+          const modality = await resolveModality();
+          const accountProvider = status.providers.find(p => p.id === 'account');
+          const rawModel = typeof args.model === 'string' ? args.model.trim() : '';
+          const explicitAccountModel = rawModel
+            ? (rawModel.includes(':') ? (rawModel.startsWith('account:') ? rawModel : undefined) : `account:${rawModel}`)
+            : undefined;
+          const explicitModelEntitled = Boolean(
+            explicitAccountModel && accountProvider?.entitledModelIds?.includes(explicitAccountModel),
+          );
+          const modalityAvailable = modality
+            ? status.capabilities.some(cap => cap.modality === modality && cap.available)
+            : false;
+          const suppressUpgrade = explicitAccountModel ? explicitModelEntitled : modalityAvailable;
+          if (!suppressUpgrade) {
+            if (media.mediaEntitlement === 'not-included' && media.plan === 'go') {
+              return actionCardForProviderSetupEntry('agent_media_upgrade_go');
+            }
+            if (media.mediaEntitlement === 'not-included' && media.plan === 'free') {
+              return actionCardForProviderSetupEntry('agent_media_upgrade_free');
+            }
           }
         }
       }
       if (!setupFailure) return undefined;
       const status = await gateway.status(false);
-      const modality = typeof args.modality === 'string' && ['image', 'video', 'audio'].includes(args.modality)
-        ? args.modality as Modality
-        : undefined;
+      const modality = await resolveModality();
       const entry = resolveMediaSetupEntry(status.providers, {
         ...(modality ? { modality } : {}),
         capabilities: status.capabilities,

@@ -4,7 +4,7 @@ import { copyFile, link, lstat, mkdir, open, readFile, readdir, rename, rm, writ
 import path from 'node:path';
 import type { OmTracking } from '../shared/tracking.ts';
 import { WorkspaceStore } from '../workspace.ts';
-import { accountResumableMedia, legacyRemoteTerminal, modelReferenceLimit, resumableJob, mediaProviders, modalities, type Agent, type GenerateInput, type GenerationJob, type GatewayStatus, type Model, type Modality, type ProviderId, type ProviderState } from '../shared/gateway.ts';
+import { accountResumableMedia, isModelRunnableOnProvider, legacyRemoteTerminal, modelReferenceLimit, resumableJob, mediaProviders, modalities, type Agent, type GenerateInput, type GenerationJob, type GatewayStatus, type Model, type Modality, type ProviderId, type ProviderState } from '../shared/gateway.ts';
 import { builtinModels, discoverModels, modelKey, providerIds, providerLabels, validModelId } from './catalog.ts';
 import { detectAgents, generateCodexImage } from './agents.ts';
 import { downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, type Fetcher } from './network.ts';
@@ -311,11 +311,31 @@ export class ModelGateway {
     }));
     providers.push(...await this.connections.states());
     const accountMedia = accountMediaState(account);
-    providers.push({ id: 'account', label: registeredProvider('account')!.label, enabled: account.state === 'signed-in', configured: account.state === 'signed-in', available: account.state === 'signed-in', credentialSource: 'account', verification: 'unverified', ...accountMedia });
-    const mediaProviders = new Set(providers.filter(p => p.available && !(p.id === 'account' && accountMedia.mediaEntitlement === 'not-included')).map(p => p.id));
+    const fallbackNotIncludedPlan = account.state === 'signed-in' && accountMedia.mediaEntitlement === 'unknown'
+      ? await this.account.confirmedNotIncludedPlan()
+      : undefined;
+    const effectiveAccountMedia = fallbackNotIncludedPlan
+      ? { ...accountMedia, mediaEntitlement: 'not-included' as const }
+      : accountMedia;
+    const entitledAccountModelIds = account.state === 'signed-in' && effectiveAccountMedia.mediaEntitlement === 'not-included'
+      ? await this.account.entitledLiveMediaModelIds(fallbackNotIncludedPlan ?? effectiveAccountMedia.plan)
+      : [];
+    providers.push({
+      id: 'account', label: registeredProvider('account')!.label,
+      enabled: account.state === 'signed-in', configured: account.state === 'signed-in', available: account.state === 'signed-in',
+      credentialSource: 'account', verification: 'unverified',
+      ...effectiveAccountMedia,
+      ...(entitledAccountModelIds.length ? { entitledModelIds: entitledAccountModelIds } : {}),
+    });
     const capabilities = modalities.map(kind => {
-      const available = models.filter(model => model.modality === kind && mediaProviders.has(model.provider));
-      const selected = config.routes[kind] ? available.find(m => m.id === config.routes[kind]) : available.find(m => m.mode.startsWith('text-to-'));
+      const available = models.filter(model => model.modality === kind && isModelRunnableOnProvider(model, providers));
+      const routed = config.routes[kind];
+      const staleAccountRoute = Boolean(routed?.startsWith('account:') && !available.some(m => m.id === routed) && available.some(m => m.provider === 'account'));
+      const selected = routed && !staleAccountRoute
+        ? available.find(m => m.id === routed)
+        : (staleAccountRoute ? available.find(m => m.provider === 'account' && m.mode.startsWith('text-to-')) ?? available.find(m => m.provider === 'account') : undefined)
+          ?? available.find(m => m.mode.startsWith('text-to-'))
+          ?? available[0];
       return { modality: kind, available: available.length > 0, modelIds: available.map(m => m.id), selectedModelId: selected?.id };
     });
     return { providers, agents, routes: config.routes, capabilities };
@@ -468,7 +488,16 @@ export class ModelGateway {
       const status = await this.status();
       const accountProvider = status.providers.find(p => p.id === 'account');
       resolvedAccountPlan = normalizeAccountPlan(accountProvider?.plan);
-      const selected = input.model ?? status.routes[input.modality] ?? status.capabilities.find(c => c.modality === input.modality)?.selectedModelId;
+      const capability = status.capabilities.find(c => c.modality === input.modality);
+      const routed = status.routes[input.modality];
+      const staleAccountRoute = Boolean(
+        routed?.startsWith('account:')
+        && !capability?.modelIds.includes(routed)
+        && capability?.modelIds.some(id => id.startsWith('account:')),
+      );
+      const selected = input.model
+        ?? (staleAccountRoute ? capability?.selectedModelId : routed)
+        ?? capability?.selectedModelId;
       let model = (await this.models()).find(m => m.id === selected && m.modality === input.modality);
       if (!model && typeof selected === 'string') {
         const colon = selected.indexOf(':'), provider = mediaProviders.find(id => id === selected.slice(0, colon)), modelId = selected.slice(colon + 1);

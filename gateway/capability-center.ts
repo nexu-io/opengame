@@ -11,7 +11,7 @@ import type {
 } from '../tracking/tool-fields.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { assetMediaUrl, type AssetReference, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
-import { mediaProviders, modelReferenceLimit, type Modality, type Model } from '../shared/gateway.ts';
+import { isModelRunnableOnProvider, mediaProviders, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../shared/gateway.ts';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../shared/generation-options.ts';
 import {
   buildCapabilityParameters,
@@ -206,12 +206,12 @@ function recommendedModelFor(capability: CapabilityDefinition): string | undefin
 function selectCompatibleModels(
   capability: CapabilityDefinition,
   models: readonly Model[],
-  availableProviders: ReadonlySet<string>,
+  providers: readonly ProviderState[],
   referenceCount = capability.input.minReferences,
 ): Model[] {
   const recId = recommendedModelFor(capability);
   const matches = models.filter(model => {
-    if (!availableProviders.has(model.provider)) return false;
+    if (!isModelRunnableOnProvider(model, providers)) return false;
     if (!capabilitySupportsModel(capability, model)) return false;
     if (referenceCount >= 1 && (model.modality === 'image' || model.modality === 'video') && modelReferenceLimit(model) < referenceCount) return false;
     return true;
@@ -411,11 +411,6 @@ export async function capabilityDiscover(
     transcriptsFor(store).models().catch(() => ({ models: [] as unknown[] })),
     spatialPromise,
   ]);
-  const availableProviders = new Set(
-    status.providers
-      .filter(p => p.available && !(p.id === 'account' && p.mediaEntitlement === 'not-included'))
-      .map(p => p.id),
-  );
 
   const summarize = (cap: CapabilityDefinition) => {
     if (cap.executor.kind === 'script') {
@@ -477,7 +472,7 @@ export async function capabilityDiscover(
         compatibleModelCount: count,
       };
     }
-    const compatible = selectCompatibleModels(cap, models, availableProviders);
+    const compatible = selectCompatibleModels(cap, models, status.providers);
     const defaultRoute = cap.modality !== '3d' ? status.routes[cap.modality] : undefined;
     const preferred = compatible.find(m => m.id === defaultRoute) ?? compatible[0];
     return {
@@ -548,7 +543,7 @@ export async function capabilityDiscover(
       cap.executor.kind === 'model' || cap.executor.kind === 'prompt-preset' || cap.executor.kind === 'dedicated-model';
     const scriptId = cap.executor.kind === 'script' ? cap.executor.scriptId : undefined;
     const compatible = isModelBacked
-      ? selectCompatibleModels(cap, models, availableProviders).map(m => ({
+      ? selectCompatibleModels(cap, models, status.providers).map(m => ({
           id: m.id,
           provider: m.provider,
           modelId: m.modelId,
@@ -589,7 +584,7 @@ export async function capabilityDiscover(
     const cap = findCapability(args.capabilityId, catalog);
     if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${String(args.capabilityId)}`);
     const options = validateCapabilityOptions(cap, args.options);
-    const compatible = selectCompatibleModels(cap, models, availableProviders);
+    const compatible = selectCompatibleModels(cap, models, status.providers);
     const chosen = args.model ? models.find(m => m.id === args.model) : compatible[0];
     const quote = await estimateCapabilityQuote({
       store,
@@ -657,12 +652,7 @@ export async function preflightAssetCapabilityGenerate(
 
   const gateway = gatewayFor(store, tracking);
   const [status, models] = await Promise.all([gateway.status(), gateway.models()]);
-  const availableProviders = new Set(
-    status.providers
-      .filter(p => p.available && !(p.id === 'account' && p.mediaEntitlement === 'not-included'))
-      .map(p => p.id),
-  );
-  const compatible = selectCompatibleModels(cap, models, availableProviders, references.length);
+  const compatible = selectCompatibleModels(cap, models, status.providers, references.length);
   const chosen = compatible.find(m => m.id === args.model)
     ?? (typeof args.model === 'string' && !args.model.includes(':')
       ? compatible.find(m => m.modelId === args.model)
@@ -670,7 +660,7 @@ export async function preflightAssetCapabilityGenerate(
   if (!chosen) {
     const catalogModel = models.find(m => m.id === args.model);
     if (catalogModel && capabilitySupportsModel(cap, catalogModel)) {
-      if (!availableProviders.has(catalogModel.provider)) {
+      if (!isModelRunnableOnProvider(catalogModel, status.providers)) {
         throw new Error(`CAPABILITY_UNAVAILABLE: Provider ${catalogModel.provider} is not ready for model ${args.model}`);
       }
       if (references.length >= 1 && (catalogModel.modality === 'image' || catalogModel.modality === 'video') && modelReferenceLimit(catalogModel) < references.length) {
@@ -1280,12 +1270,7 @@ export async function capabilityRun(
       }
 
       const [status, models] = await Promise.all([gateway.status(), gateway.models()]);
-      const availableProviders = new Set(
-        status.providers
-          .filter(p => p.available && !(p.id === 'account' && p.mediaEntitlement === 'not-included'))
-          .map(p => p.id),
-      );
-      const compatible = selectCompatibleModels(cap, models, availableProviders, references.length);
+      const compatible = selectCompatibleModels(cap, models, status.providers, references.length);
       let chosen: Model | undefined;
       if (args.model) {
         chosen = compatible.find(m => m.id === args.model)
@@ -1295,7 +1280,7 @@ export async function capabilityRun(
         if (!chosen) {
           const catalogModel = models.find(m => m.id === args.model);
           if (catalogModel && capabilitySupportsModel(cap, catalogModel)) {
-            if (!availableProviders.has(catalogModel.provider)) {
+            if (!isModelRunnableOnProvider(catalogModel, status.providers)) {
               throw new Error(`CAPABILITY_UNAVAILABLE: Provider ${catalogModel.provider} is not ready for model ${args.model}`);
             }
             if (references.length >= 1 && (catalogModel.modality === 'image' || catalogModel.modality === 'video') && modelReferenceLimit(catalogModel) < references.length) {
@@ -1422,11 +1407,6 @@ export async function capabilityRun(
     }
     if (isDryRun) {
       const [status, models] = await Promise.all([gateway.status(), gateway.models()]);
-      const availableProviders = new Set(
-        status.providers
-          .filter(p => p.available && !(p.id === 'account' && p.mediaEntitlement === 'not-included'))
-          .map(p => p.id),
-      );
       let chosen = models.find(m => m.id === args.model && m.modality === rawModality);
       if (!chosen && models.some(m => m.id === args.model)) {
         throw new Error(`CAPABILITY_MODEL_INCOMPATIBLE: Model ${args.model} does not match modality ${rawModality}`);
@@ -1447,7 +1427,7 @@ export async function capabilityRun(
           };
         }
       }
-      if (!chosen || !availableProviders.has(chosen.provider)) {
+      if (!chosen || !isModelRunnableOnProvider(chosen, status.providers)) {
         throw new Error(`CAPABILITY_UNAVAILABLE: Selected model ${args.model} is unavailable; configure an available provider or choose a different model`);
       }
       if (['account', 'opendesign'].includes(chosen.provider) && args.mode && args.mode !== chosen.mode) {

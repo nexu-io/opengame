@@ -189,7 +189,8 @@ async function resolveSpatialEndpoint(
   if (!requestedProvider || requestedProvider === 'account') {
     const status = await gateway.status().catch(() => undefined);
     const accountState = status?.providers.find(p => p.id === 'account');
-    const accountEntitled = !accountState || (accountState.available && accountState.mediaEntitlement !== 'not-included');
+    // Server `/api/v1/media/models` enforces per-user spatial model entitlement; probe whenever signed in.
+    const accountEntitled = !accountState || accountState.available;
     if (accountEntitled) {
       const accountAccess = await gateway.account.controlAccess().catch(() => undefined);
       if (accountAccess) {
@@ -276,7 +277,8 @@ export async function discoverOpenDesignSpatial(
 
   const status = await gateway.status().catch(() => undefined);
   const accountState = status?.providers.find(p => p.id === 'account');
-  const accountEntitled = !accountState || (accountState.available && accountState.mediaEntitlement !== 'not-included');
+  // Server `/api/v1/media/models` enforces per-user spatial model entitlement; probe whenever signed in.
+  const accountEntitled = !accountState || accountState.available;
   if (accountEntitled) {
     const accountAccess = await gateway.account.controlAccess().catch(() => undefined);
     if (accountAccess) {
