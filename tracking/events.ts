@@ -359,7 +359,7 @@ export const omEvents = {
       'project_manager', 'version_history',
       'creative_nav', 'explore_tabs', 'explore_spotlight', 'explore_featured', 'explore_feed', 'explore_collection', 'capability_index', 'studio_bar', 'model_overview',
       'hub_header', 'hub_hero', 'hub_videos', 'hub_video_detail', 'hub_availability', 'campaign_banner',
-      'game_composer', 'game_market', 'game_detail', 'game_handoff', 'game_sidebar', 'web_publish',
+      'game_composer', 'game_market', 'game_detail', 'game_handoff', 'game_sidebar', 'game_comments', 'web_publish',
       'command_palette', 'template_zero_result_skills', 'entitlement_modal', 'entitlement_gate'],
     element: ['new_creation', 'recent_session', 'open_project', 'select_template', 'copy_template',
       'select_work', 'select_chapter', 'browse_timeline', 'expand_learning', 'compare_brands',
@@ -394,6 +394,7 @@ export const omEvents = {
       'submit_game', 'game_option', 'open_game', 'remix_game', 'favorite_game', 'like_game', 'dislike_game', 'copy_game_link', 'edit_in_agent', 'continue_in_agent',
       'open_in_codex', 'open_external', 'reload_game', 'fullscreen_game', 'game_tab', 'open_publish', 'toggle_link_access', 'publish_link', 'new_link', 'copy_publish_link',
       'create_trailer', 'regenerate_trailer', 'open_trailer_project', 'open_game_studio', 'view_all_games',
+      'open_comments', 'close_comments', 'comment_sort', 'comment_filter', 'comment_kind', 'quick_reaction', 'like_comment', 'report_comment', 'suggestion_remix',
       'open_palette', 'select_result', 'scope_tab', 'popular_topic', 'ask_super_agent',
       'open_skill_fallback', 'toggle_options', 'toggle_instruction', 'run_super_agent',
       'close_modal', 'check_balance',
@@ -441,8 +442,8 @@ export const omEvents = {
     required: ['outcome', 'entry_point', 'requested_count', 'added_count', 'failed_count'] },
   // A surface that became visible: the library, a template card, one template's detail, or the instruction to copy.
   // A card counts once it is at least half visible for a second, once per result set.
-  surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'game_detail', 'game_handoff', 'hub_header', 'provider_detail'],
-    element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, ...campaign, placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
+  surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'game_detail', 'game_handoff', 'game_comments', 'hub_header', 'provider_detail'],
+    element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'comments'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, ...campaign, placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
     ...skill, ...brand, ...referenceEntry, brand_state: brandState, recovery_reason: ['no_results', 'unsuitable', 'catalog_empty'],
     studio_id: creative.studio_id, modality: attributionModality, ...game, publish_target: webPublishTargets, hub_id: modelHub.hub_id, signed_in: modelHub.signed_in },
     required: ['page_name', 'area', 'element'] },
@@ -515,6 +516,14 @@ export const omEvents = {
   game_action_result: { producers: ['studio'], fields: { page_name: ['creative_studio'], studio_id: creative.studio_id,
     action: ['play', 'favorite', 'unfavorite', 'like', 'dislike', 'clear_reaction', 'copy_link', 'copy_instruction', 'start_trailer', 'regenerate_trailer', 'open_trailer_project'],
     outcome: ['success', 'failure', 'unavailable'], ...game }, required: ['page_name', 'action', 'outcome'] },
+  // Game play-page comments. One per settled comment operation (submit, like, report, quick reaction).
+  // `comments_source` separates the real service from the local-only fallback and labelled demo samples.
+  game_comment_result: { producers: ['studio'], fields: { page_name: ['creative_studio'], studio_id: creative.studio_id,
+    action: ['submit', 'like', 'unlike', 'report', 'quick_reaction'],
+    outcome: ['success', 'failure', 'local_only', 'play_too_short', 'rate_limited', 'rejected', 'signin_required'],
+    comment_kind: ['praise', 'suggest', 'remix', 'guide', 'help'], quick_reaction: ['fun', 'too_hard', 'want_update'],
+    comments_source: ['server', 'local', 'demo'], play_seconds: 'integer', text_length: 'integer', ...game },
+    required: ['page_name', 'action', 'outcome', 'comments_source'] },
   // Game Studio market search. One per settled query, never per keystroke.
   game_search_result: { producers: ['studio'], fields: { page_name: ['creative_studio'], studio_id: creative.studio_id, area: ['game_market'],
     search_id: 'uuid', search_keyword: 'text', query_length: 'integer', result_count: 'integer', outcome: ['success'],

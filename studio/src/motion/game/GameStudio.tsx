@@ -1082,6 +1082,7 @@ function GameProject({
                 onRemix={!game.multiplayer ? onRemix : undefined}
                 onShare={() => void openCloudShare()}
                 onGameUpdated={onChange}
+                onNotify={notify}
               >
                 <div className="om-game-feed-frame-wrap" data-orientation={game.orientation === 'portrait' ? 'portrait' : undefined}>
                   <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />

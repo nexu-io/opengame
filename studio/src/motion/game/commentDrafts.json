@@ -1,0 +1,77 @@
+{
+  "_note": "One official editorial comment per game for the OpenGame Editors account (internal demo via ?commentsDemo=1). Written from each game's own description and controls; editors play-check and publish them from the real official account. Never shown as player comments.",
+  "zh-CN": {
+    "catch-goose-3d": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜凑三消一，越往后越考眼力。小技巧：别见一个点一个，先凑能马上消掉的。"
+      }
+    ],
+    "screw-puzzle": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜板子「咣当」掉下去那一下最解压。备用孔位尽量留空，别一开始就塞满。"
+      }
+    ],
+    "tile-stack": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜第 1 关三秒学会，第 2 关真的狠。道具留到槽位快满时再用。"
+      }
+    ],
+    "haunted-dorm-clash": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜躺床发育、升级铁门硬扛猛鬼，节奏紧又爽。钱别一次花光，先保门。"
+      }
+    ],
+    "backpack-hero": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜每波战前摆背包都是取舍，很耐玩。扩容格别忽视，它决定后期上限。"
+      }
+    ],
+    "block-blast": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜「再放一块就睡」是真的。大块先找位置，别把棋盘切碎。"
+      }
+    ],
+    "bus-queue-sort": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜规则一眼看懂，清场很爽。先看队头乘客颜色再放车。"
+      }
+    ],
+    "arrow-out-3d": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜要转着看才找得到突破口。先转一圈，从最外层的箭头开始点。"
+      }
+    ],
+    "dream-kitchen-chef": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜手速和顺序一起考。赚的钱先升出餐快的厨具，连击小费会多很多。"
+      }
+    ],
+    "billiards-3d-pro": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜辅助线清楚，推杆手感顺。近距离的球别拉满力度。"
+      }
+    ],
+    "bear-dash-runner": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜点一下就跳，适合放松几分钟。看到路障再点，别连续乱点。"
+      }
+    ],
+    "hoop-dunk-master": [
+      {
+        "type": "praise",
+        "text": "编辑推荐｜按住蓄力、找准区间松手，一秒学会。先求稳定连进，再追高分。"
+      }
+    ]
+  }
+}

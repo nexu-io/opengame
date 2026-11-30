@@ -1512,6 +1512,7 @@ function GameProjectArtifactView({
         isSignedIn={feedSignedIn}
         onSignIn={onFeedSignIn}
         onGameUpdated={gameFeed.onGameUpdated}
+        onNotify={onNotify}
       />
     );
   }

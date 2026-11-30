@@ -73,3 +73,19 @@ export function reportGameSearch(searchId: string, query: string, resultCount: n
     ...(category && category !== 'all' ? optionId(category) : {}),
   });
 }
+
+type CommentResult = Fields<'game_comment_result'>;
+
+/** Comment drawer intent. `filter_value` carries a fixed sort/kind/reaction slug, never comment text. */
+export function reportGameCommentClick(element: Click['element'], game: GameCard, filterValue?: string) {
+  send('ui_click', { ...studio, area: 'game_comments', element, ...gameFields(game), ...slugField('filter_value', filterValue) });
+}
+
+export function reportGameCommentsShown(game: GameCard) {
+  send('surface_view', { ...studio, area: 'game_comments', element: 'comments', ...gameFields(game) });
+}
+
+export function reportGameCommentResult(game: GameCard, result: Pick<CommentResult, 'action' | 'outcome' | 'comments_source'>
+  & Partial<Pick<CommentResult, 'comment_kind' | 'quick_reaction' | 'play_seconds' | 'text_length'>>) {
+  send('game_comment_result', { ...studio, ...result, ...gameFields(game) });
+}
