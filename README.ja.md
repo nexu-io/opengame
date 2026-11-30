@@ -35,7 +35,7 @@ OpenGame は**世界初のオープンソース・フルスタック Super Game 
 
 - 🚀 **Agent で AAA 級の 3D ゲームを構築。** **DeepSeek（DSH）**・**Claude**・**Codex**・**Gemini** からコード・3D シーン・アート・BGM・ボイスを丸ごと駆動し、一言のプロンプトから遊べる 3D アクション・レース・オープンワールドを制作。
 - 🎮 **あらゆるゲームをワンクリックでリミックス＆スタイル変換。** **25 本のプレイ可能な内蔵テンプレート**（3D・ボクセル・ドット絵・アニメ・9:16 ヒットミニゲーム／プレイアブル広告）を完全オープンソースで搭載し、検証済みゲームループのまま数分で画風や世界観を刷新。
-- 💰 **最初の $100K ゲームを届ける：制作 → 検証 → 配信・収益化。** ロジック検証・バランスシミュレーション・実機プレイテスト・カバー撮影・トレーラー録画まで自動化し、**8 つのゲームプラットフォーム**（公式 CLI による **TapTap Agent 自動公開**、**WeChat / Douyin / QQ ミニゲーム**、**Xiaohongshu**、**Telegram**、**itch.io**）および **9 つのプレイアブル広告ネットワーク**（AppLovin、Google Ads、Unity、Meta、TikTok / Pangle、Mintegral、Moloco、Liftoff、MRAID）へ直結。
+- 💰 **最初の $100K ゲームを届ける：制作 → 検証 → 配信・収益化。** ロジック検証・バランスシミュレーション・実機プレイテスト・カバー撮影・トレーラー録画まで自動化し、**8 つのゲームプラットフォーム**（公式 CLI による **TapTap Agent 自動公開**、**WeChat / Douyin / QQ ミニゲーム**、**Xiaohongshu**、**Telegram**、**itch.io** など）および **9 つのプレイアブル広告ネットワーク**（AppLovin、Google Ads、Unity、Meta、TikTok / Pangle、Mintegral、Moloco、Liftoff、MRAID）へ直結。
 - 🔓 **フルスタック・オープンソース（BYOA + BYOK）。** コード・アート・映像・BGM・ボイス・効果音・Three.js 3D まですべてオープンソース。普段お使いの [ローカル Agent](#agent-wall) と API キー、または [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_ja)（ブラックフライデー期間中は最安割引・**DeepSeek V4.1 Flash** や **Seedream** などのモデルが無料）にすぐ接続できます。
 
 <a id="quick-start"></a> <a id="クイックスタート"></a>
@@ -326,9 +326,9 @@ openmotion-game を使って、霧深い夕暮れの竹林の崖を舞台にし�
 | --- | --- | --- |
 | **ローカルカタログ & 試遊** | ローカルの OpenGame Studio カタログへ即時公開（`openmotion_game_publish`）。プレイ回数記録・お気に入り・ワンクリック Remix 対応 | ジャンル別・収益モデル別に厳選した **Top 100 収益化ミニゲームテンプレート** |
 | **ワンクリック Web 公開** | OpenDesign Cloud 経由で静的バンドル化＆公開リンク発行（`openmotion_assets_use action="web_publish"`）。ローカル素材 URL の自動書換・圧縮対応 | カスタムドメイン＆埋め込み用ゲームウィジェットカード |
-| **モバイル・プレイアブル広告（9 ネットワーク）** | **9:16 プレイアブル広告モード**（`playableAd: true`）に加え、公開パネル上に **9 つの広告ネットワークタイル**（**MRAID**、**AppLovin**、**Google Ads**、**Unity**、**Meta**、**TikTok / Pangle**、**Mintegral**、**Moloco**、**Liftoff**）を直接配置。ネットワークを選んでストア URL を入力するだけで各規格準拠の単一 HTML / Zip・CTA フック・容量チェック済みパッケージを出力し、各管理画面リンクへ直行可能 | 複数ネットワーク一括エクスポート & クリエイティブ A/B バリアント自動生成 |
+| **モバイル・プレイアブル広告（9 ネットワーク）** | **9:16 プレイアブル広告モード**（`playableAd: true`）に加え、公開パネル上に **9 つの広告ネットワークタイル**（**MRAID**、**AppLovin**、**Google Ads**、**Unity**、**Meta**、**TikTok / Pangle**、**Mintegral**、**Moloco**、**Liftoff**）を直接配置。ネットワークを選んでストア URL を入力するだけで各規格準拠の単一 HTML / Zip・CTA フック・容量チェック済みパッケージを出力し、主要 8 ネットワークの管理画面リンクへ直行可能（MRAID は汎用コンソール向け仕様に対応） | 複数ネットワーク一括エクスポート & クリエイティブ A/B バリアント自動生成 |
 | **TapTap（公式 CLI による Agent 公開）** | 公開パネルで **TapTap** を選ぶと、Agent が公式 **`@taptap/cli`** を引き継いで実行（[ガイド](skills/openmotion-game/references/taptap-h5-publish.md)）：CLI 未導入なら自動インストール → ログインリンク提示・ユーザー承認 → ゲーム作成 → H5 Zip ビルド＆プリフライト検証（64 MiB 超過時は素材圧縮を案内して一時停止）→ アップロード＆メインパッケージ紐付け → 512×512 アイコン・1920×1080 宣材画像・ストア情報の登録まで対応。規約同意・資格入力・プレイ画面スクリーンショット・最終審査提出はユーザー管理のまま | 複数フレームのプレイ画面スクリーンショット自動撮影 & 審査前チェック拡張 |
-| **ゲームプラットフォーム & ミニゲーム（8 対象）** | 統一公開パネルで **8 つのゲームプラットフォーム** に対応——**WeChat ミニゲーム**（QR プレビュー＆アップロード対応 3 ステップウィザード）、**TapTap**（公式 CLI による Agent 公開）、**Douyin ミニゲーム**、**QQ ミニゲーム**、**Xiaohongshu**、**Douyin**、**itch.io**、**Telegram**——プラットフォーム別パッケージング・プリフライト検証・自動録画 MP4 トレーラーを標準装備 | WeChat・Douyin 向けのさらなる Agent 自動公開、および Poki / CrazyGames など海外 Web ポータル対応 |
+| **ゲームプラットフォーム & ミニゲーム（8 対象）** | 統一公開パネルで **8 つのゲームプラットフォーム** に対応——**WeChat ミニゲーム**（QR プレビュー＆アップロード対応 3 ステップウィザード）、**TapTap**（H5 自動パッケージ + 公式 CLI Agent 公開）、**Xiaohongshu**、**Douyin インタラクティブスペース**、**itch.io** は自動パッケージングとプリフライトに対応し、**Douyin ミニゲーム**・**QQ ミニゲーム**・**Telegram** は DevTools / 管理画面向けステップガイドを提供（自動録画 MP4 トレーラー対応） | Douyin ミニゲーム・QQ ミニゲーム向けの自動パッケージングとさらなる Agent 自動公開、および Poki / CrazyGames など海外 Web ポータル対応 |
 | **AI ゲームアリーナ** | ローカル単人プレイおよび既存のルーム型プレイテスト | **マルチモデル対戦アリーナ** — 複数の最先端 LLM 同士をリアルタイムのゲーム内で直接対決 |
 
 <a id="technical-guide"></a>
