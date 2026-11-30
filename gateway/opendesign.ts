@@ -5,7 +5,7 @@ import type { GenerationJob, Model } from '../shared/gateway.ts';
 import { isSfxModel } from '../shared/audio-kind.ts';
 import { openDesignImageReferenceCap } from '../shared/opendesign-models.ts';
 import { resolveGenerationParameters } from '../shared/generation-options.ts';
-import { apiJson, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryRead, withErrorMeta, type Fetcher } from './network.ts';
+import { apiJson, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { resolveRemoteTaskUpstreamCode } from '../tracking/tool-fields.ts';
 import type { ProviderAdapter, ProviderContext } from './providers.ts';
 import {
@@ -273,10 +273,11 @@ export const opendesign: ProviderAdapter = {
     const soundEffects = audio && !speech && isSfxModel(job.model);
     let remoteId = job.remoteId;
     if (!remoteId) {
+      const invalidLocalParam = (message: string) => withErrorMeta(new Error(message), { upstreamCode: 'invalid_request', errorSource: 'local' });
       const parameters = resolveGenerationParameters(job.model, job.parameters, !!ctx.references?.length);
-      if (speech && (typeof parameters.voice !== 'string' || !parameters.voice.trim())) throw new Error('Choose a provider voice ID in parameters.voice');
-      if (audio && !speech && !soundEffects && !job.prompt.trim()) throw new Error('Music generation requires a non-empty prompt');
-      if (soundEffects && job.prompt.trim().length > 450) throw new Error('Sound effects prompt must be at most 450 characters');
+      if (speech && (typeof parameters.voice !== 'string' || !parameters.voice.trim())) throw invalidLocalParam('Choose a provider voice ID in parameters.voice');
+      if (audio && !speech && !soundEffects && !job.prompt.trim()) throw invalidLocalParam('Music generation requires a non-empty prompt');
+      if (soundEffects && job.prompt.trim().length > 450) throw invalidLocalParam('Sound effects prompt must be at most 450 characters');
       // Validate image parameter geometry before uploading reference bytes.
       if (job.modality === 'image') cloudImageParameters(parameters);
       const inputs = audio ? [] : await uploadInputs(
@@ -289,7 +290,22 @@ export const opendesign: ProviderAdapter = {
       );
       await ctx.progress('submitting');
       const { endpoint, payload } = buildOpenDesignMediaRequest(job, parameters, inputs);
-      const submitted = await apiJson(fetcher, api + endpoint, { method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(ctx.baseUrl, job.id) }, body: JSON.stringify(payload), signal: ctx.signal });
+      // On the official AMR origin (`productionApi`), every submission enforces `Idempotency-Key: job.id`,
+      // so retrying a transient network drop and waiting out HTTP 409 `request_in_progress` safely recovers
+      // the original task ID without double-charging. Custom third-party origins are never auto-retried.
+      const submitted = await retryIdempotentSubmit(
+        () => apiJson(
+          fetcher,
+          api + endpoint,
+          { method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(ctx.baseUrl!, job.id) }, body: JSON.stringify(payload), signal: ctx.signal },
+          { timeoutMs: 90_000 },
+        ),
+        ctx.signal,
+        {
+          enabled: ctx.baseUrl === productionApi,
+          onRetry: () => ctx.progress('reconnecting'),
+        },
+      );
       if (typeof submitted.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,180}$/.test(submitted.task_id)) throw new Error('OpenDesign Cloud did not return a task ID');
       remoteId = submitted.task_id;
       await ctx.progress('submitted', remoteId);

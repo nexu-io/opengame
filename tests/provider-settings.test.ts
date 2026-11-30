@@ -406,9 +406,8 @@ test('account music, default-voice speech and one-image editing submit directly 
   assert.equal(media.submissions.at(-1)?.endpoint, '/audio/music');
   assert.deepEqual(media.submissions.at(-1)?.body, { model: 'fixture-music', parameters: { music_length_ms: 12000, prompt: 'calm piano' } });
   await assert.rejects(mediaUse(store, { ...music, parameters: { duration: 1.5 }, requestId: 'account-music-fraction' }), /Invalid Duration/);
-  // A speech-only parameter fails the music job locally, before any HTTP submission.
-  const voiced = await mediaUse(store, { ...music, parameters: { voice: 'narrator' }, requestId: 'account-music-voice' });
-  assert.equal((await finish(store, voiced.job.id)).state, 'failed');
+  // A speech-only parameter is rejected pre-queue with OPTIONS_INVALID, before creating a job or any HTTP submission.
+  await assert.rejects(mediaUse(store, { ...music, parameters: { voice: 'narrator' }, requestId: 'account-music-voice' }), /Unsupported account model parameter/);
   // A caller mode cannot switch an account model to another operation.
   await assert.rejects(mediaUse(store, { ...music, mode: 'text-to-speech', parameters: { voice: 'narrator' }, requestId: 'account-music-as-speech' }), /does not match the selected account model/);
   assert.equal(media.submissions.length, 1);

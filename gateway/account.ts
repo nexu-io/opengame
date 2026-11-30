@@ -23,7 +23,7 @@ import { planMediaEntitlement } from './account-media.ts';
 import { registeredProvider } from '../shared/provider-registry.ts';
 import { resolveGenerationParameters } from '../shared/generation-options.ts';
 import { isSfxModel } from '../shared/audio-kind.ts';
-import { apiJson, MAX_MEDIA_BYTES, ProviderError, readCappedBytes, readUpstreamErrorCode, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
+import { apiJson, MAX_JSON_BYTES, MAX_MEDIA_BYTES, parseRetryAfterMs, ProviderError, readCappedBytes, readCappedText, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
 import {
   buildOpenDesignMediaRequest,
   cloudImageParameters,
@@ -1439,21 +1439,53 @@ export class OpenDesignAccount {
     if (job.providerOrigin !== await this.identity() || currentAccess?.keyId !== access.keyId) {
       throw new Error(jobMessages.accountChangedBeforeSubmit);
     }
-    let response: Response;
+    let body: { task_id?: unknown; error?: string | { code?: unknown }; code?: unknown } | undefined;
     try {
-      response = await fetcher(api + endpoint, {
-        method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(access.baseUrl, job.id) }, redirect: 'error', signal,
-        body: JSON.stringify(payload),
+      // Safe idempotent submit on official AMR: mediaSubmitHeaders carries Idempotency-Key = job.id,
+      // so a pre-response/mid-body drop retries once and waits out HTTP 409 `request_in_progress` /
+      // `output_recovery_pending` until AMR replays the original 202 `{ task_id }`.
+      body = await retryIdempotentSubmit(async attempt => {
+        const latestAccess = await this.mediaAccess();
+        if (job.providerOrigin !== await this.identity() || latestAccess?.keyId !== access.keyId) {
+          throw new Error(attempt > 1 ? jobMessages.accountChangedAfterSubmit : jobMessages.accountChangedBeforeSubmit);
+        }
+        // Keep submit timeout comfortably above AMR's 30s upstream video creation budget.
+        const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(90_000)]);
+        const response = await fetcher(api + endpoint, {
+          method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(access.baseUrl, job.id) }, redirect: 'error', signal: requestSignal,
+          body: JSON.stringify(payload),
+        });
+        // Read the JSON text inside retryIdempotentSubmit so mid-body stream drops (`terminated` / `UND_ERR_SOCKET`)
+        // retry with the same Idempotency-Key; only JSON syntax errors are tolerated.
+        const rawText = await readCappedText(response, MAX_JSON_BYTES);
+        let parsedBody: { task_id?: unknown; error?: string | { code?: unknown }; code?: unknown } | undefined;
+        try {
+          const parsed = rawText ? JSON.parse(rawText) : undefined;
+          parsedBody = parsed && typeof parsed === 'object' ? parsed : undefined;
+        } catch {
+          parsedBody = undefined;
+        }
+        // Only the service error code is kept; the response text can echo the prompt.
+        if (!response.ok) {
+          const code = typeof parsedBody?.error === 'string' ? parsedBody.error : String(parsedBody?.error?.code ?? parsedBody?.code ?? '');
+          const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+          const err = withErrorMeta(
+            new Error((Object.hasOwn(requestMessages, code) ? requestMessages[code] : undefined) ?? (response.status === 401 ? requestMessages.unauthorized : response.status === 429 ? requestMessages.tier_limit_exceeded : jobMessages.service)),
+            { status: response.status, upstreamCode: code || undefined, errorSource: 'api' },
+          );
+          if (retryAfterMs !== undefined) (err as Error & { retryAfterMs?: number }).retryAfterMs = retryAfterMs;
+          throw err;
+        }
+        return parsedBody;
+      }, signal, {
+        enabled: access.baseUrl === productionApi,
+        onRetry: () => progress('reconnecting'),
       });
-    } catch (error) { if (signal.aborted) throw error; throw new Error(jobMessages.connection, { cause: error }); }
-    // Only the service error code is kept; the response text can echo the prompt.
-    const body = await response.json().catch(() => undefined) as { task_id?: unknown; error?: string | { code?: unknown }; code?: unknown } | undefined;
-    if (!response.ok) {
-      const code = typeof body?.error === 'string' ? body.error : String(body?.error?.code ?? body?.code ?? '');
-      throw withErrorMeta(
-        new Error((Object.hasOwn(requestMessages, code) ? requestMessages[code] : undefined) ?? (response.status === 401 ? requestMessages.unauthorized : response.status === 429 ? requestMessages.tier_limit_exceeded : jobMessages.service)),
-        { status: response.status, upstreamCode: code || undefined, errorSource: 'api' },
-      );
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (error instanceof Error && (error.message === jobMessages.accountChangedBeforeSubmit || error.message === jobMessages.accountChangedAfterSubmit)) throw error;
+      if ((error as { status?: number })?.status !== undefined) throw error;
+      throw new Error(jobMessages.connection, { cause: error });
     }
     return body ?? {};
   }
@@ -1480,14 +1512,15 @@ export class OpenDesignAccount {
     const music = kind === 'audio' && job.model.mode === 'text-to-audio';
     const soundEffects = music && isSfxModel(job.model);
     const speech = kind === 'audio' && !music;
-    if ((reference || references.length) && kind !== 'image' && kind !== 'video') throw new Error('Account reference images are supported for image editing and video first frames only');
-    if ('images' in params) throw new Error('Account reference images must use pinned references');
+    const invalidLocalParam = (message: string) => withErrorMeta(new Error(message), { upstreamCode: 'invalid_request', errorSource: 'local' });
+    if ((reference || references.length) && kind !== 'image' && kind !== 'video') throw invalidLocalParam('Account reference images are supported for image editing and video first frames only');
+    if ('images' in params) throw invalidLocalParam('Account reference images must use pinned references');
     // Speech-only parameters never belong on music or sound-effects models.
-    if (music && 'voice' in params) throw new Error('Unsupported account model parameter');
-    if (soundEffects && job.prompt.trim().length > 450) throw new Error('Sound effects prompt must be at most 450 characters');
-    if (music && !soundEffects && !job.prompt.trim()) throw new Error('Music generation requires a non-empty prompt');
-    if (speech && (typeof params.voice !== 'string' || !params.voice.trim())) throw new Error('Choose a voice in parameters.voice');
-    if (kind === 'video' && params.generate_audio !== undefined && typeof params.generate_audio !== 'boolean') throw new Error('Invalid account model parameter');
+    if (music && 'voice' in params) throw invalidLocalParam('Unsupported account model parameter');
+    if (soundEffects && job.prompt.trim().length > 450) throw invalidLocalParam('Sound effects prompt must be at most 450 characters');
+    if (music && !soundEffects && !job.prompt.trim()) throw invalidLocalParam('Music generation requires a non-empty prompt');
+    if (speech && (typeof params.voice !== 'string' || !params.voice.trim())) throw invalidLocalParam('Choose a voice in parameters.voice');
+    if (kind === 'video' && params.generate_audio !== undefined && typeof params.generate_audio !== 'boolean') throw invalidLocalParam('Invalid account model parameter');
     // Recovery never submits again, even when the draft or reference file has changed.
     let submitted: { task_id?: unknown };
     if (job.remoteId) {
@@ -1527,7 +1560,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/videos/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 3);
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -1617,7 +1650,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/audio/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 3);
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -1688,7 +1721,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/images/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 3);
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;

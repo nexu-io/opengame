@@ -2010,19 +2010,17 @@ test('direct account sound-effects discovers via control-key probe, enforces 450
       const models = await account.models(true);
       assert.ok(models.some(m => m.id === 'account:elevenlabs-sound-v3' && m.kind === 'audio' && m.mode === 'text-to-audio'));
 
-      // >450-char prompt must fail before submitting any direct account SFX request.
-      const tooLong = await api.call('openmotion_capability_run', {
-        action: 'run',
-        requestId: 'acct-sfx-too-long',
-        capabilityId: 'sound-effects',
-        model: 'account:elevenlabs-sound-v3',
-        prompt: 'x'.repeat(451),
-      });
-      await gateway.tick();
-      await Promise.all([...gateway.active.values()].map(task => task.done));
-      const failedState = await api.call('openmotion_job_manage', { action: 'status', jobId: tooLong.job.id });
-      assert.equal(failedState.job.state, 'failed');
-      assert.match(failedState.job.error ?? '', /450/);
+      // >450-char prompt must reject pre-queue with OPTIONS_INVALID before creating or submitting any account SFX job.
+      await assert.rejects(
+        () => api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'acct-sfx-too-long',
+          capabilityId: 'sound-effects',
+          model: 'account:elevenlabs-sound-v3',
+          prompt: 'x'.repeat(451),
+        }),
+        /450/,
+      );
       assert.equal(sfxPosts.length, 0);
 
       // Valid prompt posts expected payload, polls /audio/tasks/{id}, and completes cleanly.

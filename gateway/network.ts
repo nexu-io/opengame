@@ -9,11 +9,13 @@ export class ProviderError extends Error {
   status?: number;
   upstreamCode?: string;
   errorSource?: ErrorSource;
-  constructor(message: string, status?: number, upstreamCode?: string, errorSource: ErrorSource = 'api') {
+  retryAfterMs?: number;
+  constructor(message: string, status?: number, upstreamCode?: string, errorSource: ErrorSource = 'api', retryAfterMs?: number) {
     super(message);
     this.status = status;
     this.upstreamCode = upstreamCode;
     this.errorSource = errorSource;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
 }
 export type ErrorTelemetryMeta = { status?: number; upstreamCode?: string; errorSource?: ErrorSource };
@@ -56,27 +58,128 @@ export function withErrorMeta<T extends Error>(error: T, meta: ErrorTelemetryMet
   return error;
 }
 export type Fetcher = typeof fetch;
-/** Repeat a read-only request (task polling or media download) after transient failures; never used for paid submissions. */
-export async function retryRead<T>(read: () => Promise<T>, signal: AbortSignal, attempts = 5, reconnecting?: () => Promise<void>, recovered?: () => Promise<void>): Promise<T> {
+const TRANSIENT_NETWORK_CODE = /^(?:ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ERR_SSL_(?:BAD_RECORD_MAC|DECRYPTION_FAILED_OR_BAD_RECORD_MAC|UNEXPECTED_EOF_WHILE_READING)|UND_ERR_(?:CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET|CLOSED|DESTROYED))/;
+const TRANSIENT_TLS_CODE = /^ERR_TLS_(?!CERT_)/;
+const IN_PROGRESS_IDEMPOTENCY_CODES = new Set(['request_in_progress', 'output_recovery_pending']);
+
+export function parseRetryAfterMs(headerValue: string | null | undefined): number | undefined {
+  if (!headerValue) return undefined;
+  const secs = Number(headerValue.trim());
+  if (Number.isFinite(secs) && secs > 0) return Math.min(Math.max(Math.round(secs * 1000), 500), 15_000);
+  const dateMs = Date.parse(headerValue);
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - Date.now();
+    if (delta > 0) return Math.min(Math.max(delta, 500), 15_000);
+  }
+  return undefined;
+}
+
+function isTerminatedStreamMessage(message: unknown): boolean {
+  if (typeof message !== 'string') return false;
+  const trimmed = message.trim();
+  return /^terminated$/i.test(trimmed) || /\b(?:stream|connection|socket)\s+terminated\b/i.test(trimmed);
+}
+
+export function isTransientNetworkError(error: unknown): boolean {
+  const status = (error as { status?: number })?.status;
+  if (status !== undefined) return false;
+  const cause = (error as { cause?: { code?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } } })?.cause;
+  const code = String((error as { code?: unknown })?.code ?? cause?.code ?? cause?.cause?.code ?? '');
+  const messages = [(error as Error)?.message, cause?.message, cause?.cause?.message];
+  const combined = messages.map(m => String(m ?? '')).join(' ');
+  return TRANSIENT_NETWORK_CODE.test(code)
+    || TRANSIENT_TLS_CODE.test(code)
+    || (error as Error)?.name === 'TimeoutError'
+    || messages.some(isTerminatedStreamMessage)
+    || /socket hang up|timed out|fetch failed|premature close|other side closed/i.test(combined);
+}
+
+/** Repeat a read-only request (task polling or media download) after transient failures, or retry an idempotent POST with `networkOnly: true`. */
+export async function retryRead<T>(
+  read: () => Promise<T>,
+  signal: AbortSignal,
+  attempts = 5,
+  reconnecting?: () => Promise<void>,
+  recovered?: () => Promise<void>,
+  options?: { networkOnly?: boolean; baseDelayMs?: number },
+): Promise<T> {
+  const networkOnly = options?.networkOnly === true;
+  const baseDelayMs = options?.baseDelayMs ?? 2000;
   for (let attempt = 1; ; attempt++) {
     try { const result = await read(); if (attempt > 1) await recovered?.(); return result; }
     catch (error) {
       const status = (error as { status?: number }).status;
-      const code = String((error as any)?.code ?? (error as any)?.cause?.code ?? '');
-      const network = /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_)/.test(code)
-        || (error as Error)?.name === 'TimeoutError' || /socket hang up|timed out|fetch failed/i.test(String((error as Error)?.message));
-      const transient = status === undefined ? network : status === 429 || status >= 500;
+      const transient = status === undefined
+        ? isTransientNetworkError(error)
+        : !networkOnly && (status === 429 || status >= 500);
       if (signal.aborted || !transient || attempt >= attempts) throw error;
       await reconnecting?.();
       signal.throwIfAborted();
       await new Promise<void>((resolve, reject) => {
         const abort = () => { clearTimeout(timer); reject(signal.reason); };
-        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, Math.min(2000 * attempt, 10_000));
+        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, Math.min(baseDelayMs * attempt, 10_000));
         signal.addEventListener('abort', abort, { once: true });
       });
     }
   }
 }
+/**
+ * Safely retry an idempotent official AMR POST submission carrying `Idempotency-Key: job.id`:
+ * - Retries at most `maxNetworkRetries` (default 1) pre-response / mid-body transient network failure.
+ * - If AMR replies HTTP 409 `request_in_progress` / `output_recovery_pending` (because the prior attempt
+ *   is still finishing on the server), waits per `Retry-After` and retries with the SAME `Idempotency-Key`
+ *   until AMR replays the original `202 { task_id }` (up to `maxInProgressRetries`, default 6).
+ * - Never retries HTTP 4xx/5xx errors or non-official custom origins (`enabled: false`).
+ */
+export async function retryIdempotentSubmit<T>(
+  submit: (attempt: number) => Promise<T>,
+  signal: AbortSignal,
+  options: {
+    enabled: boolean;
+    maxNetworkRetries?: number;
+    maxInProgressRetries?: number;
+    baseDelayMs?: number;
+    onRetry?: () => Promise<void>;
+  },
+): Promise<T> {
+  const maxNetworkRetries = options.enabled ? (options.maxNetworkRetries ?? 1) : 0;
+  const maxInProgressRetries = options.enabled ? (options.maxInProgressRetries ?? 6) : 0;
+  const baseDelayMs = options.baseDelayMs ?? 2000;
+  let networkRetries = 0;
+  let inProgressRetries = 0;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await submit(attempt);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const status = (error as { status?: number })?.status;
+      const upstreamCode = (error as { upstreamCode?: string })?.upstreamCode;
+      const retryAfterMs = (error as { retryAfterMs?: number })?.retryAfterMs;
+      let waitMs: number | undefined;
+      if (status === 409 && upstreamCode && IN_PROGRESS_IDEMPOTENCY_CODES.has(upstreamCode)) {
+        if (inProgressRetries >= maxInProgressRetries) throw error;
+        inProgressRetries++;
+        waitMs = options.baseDelayMs !== undefined
+          ? options.baseDelayMs
+          : (retryAfterMs ?? Math.min(3000 * inProgressRetries, 10_000));
+      } else if (status === undefined && isTransientNetworkError(error)) {
+        if (networkRetries >= maxNetworkRetries) throw error;
+        networkRetries++;
+        waitMs = Math.min(baseDelayMs * networkRetries, 10_000);
+      } else {
+        throw error;
+      }
+      await options.onRetry?.();
+      signal.throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { clearTimeout(timer); reject(signal.reason); };
+        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, waitMs);
+        signal.addEventListener('abort', abort, { once: true });
+      });
+    }
+  }
+}
+
 export async function apiJson(fetcher: Fetcher, url: string, init: RequestInit = {}, limits: { timeoutMs?: number; maxBytes?: number } = {}) {
   const maxBytes = limits.maxBytes ?? MAX_JSON_BYTES;
   const timeoutMs = limits.timeoutMs ?? (init.signal ? 30_000 : 15_000);
@@ -89,7 +192,8 @@ export async function apiJson(fetcher: Fetcher, url: string, init: RequestInit =
   // Extract only a bounded structured error code from JSON envelopes for telemetry attribution.
   if (!response.ok) {
     const upstreamCode = await readUpstreamErrorCode(response);
-    throw new ProviderError(`Provider HTTP ${response.status}${response.status === 401 || response.status === 403 ? ': credentials or permissions rejected' : ''}`, response.status, upstreamCode, 'api');
+    const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+    throw new ProviderError(`Provider HTTP ${response.status}${response.status === 401 || response.status === 403 ? ': credentials or permissions rejected' : ''}`, response.status, upstreamCode, 'api', retryAfterMs);
   }
   const body = await readCappedText(response, maxBytes);
   try { return JSON.parse(body); } catch { throw new Error('Provider returned invalid JSON'); }

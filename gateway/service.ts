@@ -19,7 +19,7 @@ import { AssetLibrary } from './asset-library.ts';
 import { requireLibraryMediaRuntime } from './asset-probe.ts';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../shared/generation-options.ts';
 import { loadRegistry, toOpenMotionGenerationOptions } from '../packages/multimodal-models/src/query.ts';
-import { audioAssetTitle, classifyAudioKind } from '../shared/audio-kind.ts';
+import { audioAssetTitle, classifyAudioKind, isSfxModel } from '../shared/audio-kind.ts';
 import {
   LOCAL_ADAPTER_MAX_REFERENCE_BYTES,
   MAX_ASSET_BYTES,
@@ -132,6 +132,80 @@ function resolveRegistryGenerationOptions(model: Model) {
     return toOpenMotionGenerationOptions(endpoint);
   } catch {
     return undefined;
+  }
+}
+
+export async function installProjectOutputFile(
+  snapshot: string,
+  target: string,
+  expected: { bytes: number; sha256: string },
+  linkFn: typeof link = link,
+) {
+  const verifyExistingTarget = async () => {
+    const existing = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await existing.stat();
+      if (!info.isFile() || info.size !== expected.bytes || hash(await existing.readFile()) !== expected.sha256) {
+        throw new Error('Project output changed; refusing to overwrite it');
+      }
+    } finally {
+      await existing.close();
+    }
+  };
+  const writeExclusiveNoLink = async () => {
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o666);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        await verifyExistingTarget();
+        return;
+      }
+      throw error;
+    }
+    try {
+      const payload = await readFile(snapshot);
+      await handle.writeFile(payload);
+    } catch (writeError) {
+      await handle.close().catch(() => {});
+      await rm(target, { force: true }).catch(() => {});
+      throw writeError;
+    }
+    await handle.close();
+  };
+  const isNoHardlinkCode = (code?: string) => code === 'EPERM' || code === 'ENOSYS' || code === 'ENOTSUP';
+  try {
+    await linkFn(snapshot, target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') {
+      await verifyExistingTarget();
+    } else if (code === 'EXDEV') {
+      // Stage onto the target filesystem first, then hardlink atomically so a crash/ENOSPC mid-copy
+      // can never leave a truncated file at `target` that permanently breaks retry_save.
+      const staged = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+      try {
+        await copyFile(snapshot, staged);
+        try {
+          await linkFn(staged, target);
+        } catch (stageError) {
+          const stageCode = (stageError as NodeJS.ErrnoException).code;
+          if (stageCode === 'EEXIST') {
+            await verifyExistingTarget();
+          } else if (isNoHardlinkCode(stageCode)) {
+            await writeExclusiveNoLink();
+          } else {
+            throw stageError;
+          }
+        }
+      } finally {
+        await rm(staged, { force: true });
+      }
+    } else if (isNoHardlinkCode(code)) {
+      await writeExclusiveNoLink();
+    } else {
+      throw error;
+    }
   }
 }
 
@@ -570,6 +644,30 @@ export class ModelGateway {
         try {
           resolvedParameters = resolveGenerationParameters(model, params, referenceCount > 0);
           validateGenerationOptions(model, resolvedParameters, referenceCount > 0, model.generationOptions);
+          if (model.provider === 'account' || model.provider === 'opendesign') {
+            const audio = model.modality === 'audio';
+            const speech = audio && model.mode === 'text-to-speech';
+            const music = audio && !speech;
+            const soundEffects = music && isSfxModel(model);
+            if (model.provider === 'account' && 'images' in resolvedParameters) {
+              throw new Error('Account reference images must use pinned references');
+            }
+            if (music && 'voice' in resolvedParameters) {
+              throw new Error(model.provider === 'account' ? 'Unsupported account model parameter' : 'Unsupported model parameter: voice is only supported for speech models');
+            }
+            if (soundEffects && input.prompt.trim().length > 450) {
+              throw new Error('Sound effects prompt must be at most 450 characters');
+            }
+            if (music && !soundEffects && !input.prompt.trim()) {
+              throw new Error('Music generation requires a non-empty prompt');
+            }
+            if (speech && (typeof resolvedParameters.voice !== 'string' || !resolvedParameters.voice.trim())) {
+              throw new Error(model.provider === 'account' ? 'Choose a voice in parameters.voice' : 'Choose a provider voice ID in parameters.voice');
+            }
+            if (model.modality === 'video' && resolvedParameters.generate_audio !== undefined && typeof resolvedParameters.generate_audio !== 'boolean') {
+              throw new Error(model.provider === 'account' ? 'Invalid account model parameter' : 'Invalid model parameter: generate_audio must be boolean');
+            }
+          }
         } catch (error) { rejection = { reason: 'OPTIONS_INVALID', category: 'client_validation' }; throw error; }
         // Video sends only a first frame; the project-direct referenceAsset route stays image-only as before.
         const referenceLimit = input.referenceAsset && input.modality !== 'image' ? 0 : modelReferenceLimit(model);
@@ -964,9 +1062,22 @@ export class ModelGateway {
     }
     const timeout = setTimeout(() => controller.abort(new Error('Generation timed out')), (job.modality === 'video' ? 30 : 15) * 60_000);
     let checking = false;
+    let cancelPollFailures = 0;
     const cancelPoll = setInterval(() => {
       if (checking) return; checking = true;
-      void this.getJob(job.id).then(latest => { if (latest.state === 'cancelled') controller.abort(); }).catch(() => controller.abort(new Error('Cancel status poll failed'))).finally(() => { checking = false; });
+      void this.getJob(job.id).then(
+        latest => {
+          cancelPollFailures = 0;
+          if (latest.state === 'cancelled') controller.abort();
+        },
+        error => {
+          const missing = error instanceof Error && error.message === 'Generation job not found';
+          cancelPollFailures++;
+          if (missing || cancelPollFailures >= 5) {
+            controller.abort(new Error('Worker interrupted: cancel status poll failed', { cause: error }));
+          }
+        },
+      ).finally(() => { checking = false; });
     }, 500);
     const progress = async (phase: string, remoteId?: string, download?: GenerationJob['download']) => {
       const now = Date.now();
@@ -988,7 +1099,12 @@ export class ModelGateway {
         if (job.projectId && !this.store.projectCatalog().projects.some(project => project.id === job.projectId)) throw new Error('Project not found');
         key = (await this.credential(job.model.provider)).key;
         const provider = (await this.status()).providers.find(p => p.id === job.model.provider);
-        if (!provider?.available) throw new Error('Provider is no longer available');
+        if (!provider?.available) {
+          if (job.model.provider === 'account') {
+            throw new Error('OpenDesign account sign-in was rejected or signed out; sign in again');
+          }
+          throw new Error('Provider is no longer available');
+        }
         if (job.model.provider === 'opendesign' && job.providerOrigin !== await this.cloudOrigin()) throw new Error('Provider API origin changed; the queued task was not submitted');
         if (job.model.provider !== 'account' && !isGatewayProvider(job.model.provider) && job.providerOrigin !== await this.connections.baseUrl(job.model.provider)) throw new Error('Provider API origin changed; the queued task was not submitted');
         if (job.model.provider !== 'account' && !isGatewayProvider(job.model.provider) && (job.providerRevision !== await this.connections.identity(job.model.provider) || !(await this.connections.mediaModels()).some(model => model.id === job.model.id))) throw new Error('Provider or model configuration changed; the queued task was not submitted');
@@ -1080,15 +1196,7 @@ export class ModelGateway {
               try {
                 const { filename } = await library.resolve(current.libraryAssets[index], true);
                 await copyFile(filename, snapshot);
-                try { await link(snapshot, target); }
-                catch (error) {
-                  if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-                  const existing = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-                  try {
-                    const info = await existing.stat();
-                    if (!info.isFile() || info.size !== file.bytes || hash(await existing.readFile()) !== file.sha256) throw new Error('Project output changed; refusing to overwrite it');
-                  } finally { await existing.close(); }
-                }
+                await installProjectOutputFile(snapshot, target, { bytes: file.bytes, sha256: file.sha256 });
               } finally { await rm(snapshot, { force: true }); }
               current.assets[index] = { path: file.path, mimeType: file.mimeType, bytes: file.bytes };
             }
@@ -1107,6 +1215,10 @@ export class ModelGateway {
         });
       } finally { await Promise.all(prepared.map(file => rm(file.file, { force: true }))); }
     } catch (error) {
+      // Snapshot abort state immediately before awaiting verifyKey / lock so a later gateway.close()
+      // cannot overwrite a job that already timed out or failed with an upstream HTTP error.
+      const abortedAtCatch = controller.signal.aborted;
+      const abortReason = controller.signal.reason;
       // Only mark an API key rejected on confirmed API credential rejections (HTTP 401 or explicit 403 unauthorized) —
       // never on CDN/content download 403, presigned storage PUT 403, model/plan entitlement 403, or empty/unknown 403.
       if (
@@ -1122,19 +1234,26 @@ export class ModelGateway {
         const failedAt = Date.now();
         const finalTimings = stages.finish(failedAt);
         const unavailable = error instanceof Error && error.message.startsWith('SAVE_NOT_AVAILABLE:');
-        current.state = 'failed'; current.phase = unavailable ? 'save_unavailable' : retained ? 'save_failed' : 'failed'; current.savePending = retained && !unavailable; current.updatedAt = failedAt;
-        let message = controller.signal.aborted ? 'Generation stopped or timed out; no automatic retry was made' : error instanceof Error ? error.message : 'Generation failed';
+        const cause = abortedAtCatch && abortReason instanceof Error ? abortReason : error;
+        const interruptedByShutdown = (abortedAtCatch && abortReason instanceof Error && /^Worker (stopped|interrupted)\b/i.test(abortReason.message))
+          || (error instanceof Error && /^Worker (stopped|interrupted)\b/i.test(error.message));
+        current.state = 'failed';
+        current.phase = unavailable ? 'save_unavailable' : retained ? 'save_failed' : interruptedByShutdown ? 'interrupted' : 'failed';
+        current.savePending = retained && !unavailable;
+        current.updatedAt = failedAt;
+        let message = abortedAtCatch ? 'Generation stopped or timed out; no automatic retry was made' : error instanceof Error ? error.message : 'Generation failed';
         if (key) message = message.replaceAll(key, '[redacted]');
         if (resumableJob(current) && current.model.provider === 'opendesign') message += ' Check the original Cloud task with action=resume without paying again.';
         current.error = message.slice(0, 500);
         const failurePhase: MediaGenerationFailurePhase = unavailable
           ? 'save_unavailable'
-          : retained || stages.activeStage === 'saving'
-            ? 'saving'
-            : stages.activeStage === 'remote_task' || current.remoteTerminal
-              ? 'remote_task'
-              : stages.activeStage;
-        const cause = controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : error;
+          : interruptedByShutdown
+            ? 'interrupted'
+            : retained || stages.activeStage === 'saving'
+              ? 'saving'
+              : stages.activeStage === 'remote_task' || current.remoteTerminal
+                ? 'remote_task'
+                : stages.activeStage;
         await this.saveResult(current, {
           cause,
           failurePhase,
@@ -1150,7 +1269,13 @@ export class ModelGateway {
       if (!retained && !keepDownload) await rm(dir, { recursive: true, force: true });
     }
   }
-  async close() { this.closed = true; this.account.close(); for (const task of this.active.values()) task.controller.abort(); await Promise.allSettled([...this.active.values()].map(task => task.done)); }
+  async close() {
+    this.closed = true;
+    this.account.close();
+    const shutdownError = new Error('Worker stopped: gateway closed');
+    for (const task of this.active.values()) task.controller.abort(shutdownError);
+    await Promise.allSettled([...this.active.values()].map(task => task.done));
+  }
 }
 const gateways = new WeakMap<WorkspaceStore, ModelGateway>();
 export function gatewayFor(store: WorkspaceStore, tracking?: OmTracking) {
