@@ -22,7 +22,7 @@ import { readSettings, writeSettings } from './settings-storage.ts';
 import { planMediaEntitlement } from './account-media.ts';
 import { registeredProvider } from '../shared/provider-registry.ts';
 import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
-import { apiJson, MAX_JSON_BYTES, MAX_MEDIA_BYTES, parseRetryAfterMs, ProviderError, readCappedBytes, readCappedText, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
+import { apiJson, boundedInvalidParam, classifyInvalidIssueReason, MAX_JSON_BYTES, MAX_MEDIA_BYTES, parseRetryAfterMs, ProviderError, readCappedBytes, readCappedText, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, streamMedia, withErrorMeta, type Fetcher } from './network.ts';
 import {
   buildOpenDesignMediaRequest,
   cloudImageParameters,
@@ -196,6 +196,8 @@ const requestMessages: Record<string, string> = {
   // A media 401 does not change the account state, so the user has to sign out before signing in again.
   unauthorized: 'Your OpenDesign sign-in is no longer accepted. Sign out, then sign in again.',
   invalid_request: 'OpenDesign rejected this request for the selected model. Choose another model or change the options, then try again.',
+  model_unavailable_request: 'This model is no longer available on OpenDesign. Refresh models or choose another model.',
+  model_edits_unsupported: 'This model does not support image editing.',
   tier_model_not_entitled: 'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
   tier_request_kind_not_entitled: 'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
   model_access_denied: 'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
@@ -1320,35 +1322,37 @@ export class OpenDesignAccount {
     );
     const syncedPlan = billingUnchanged ? billingAtStart!.plan : undefined;
     await this.commit(generation, async () => {
-      // A sync started before the upgrade must not replace the newly entitled catalogue.
-      // Nor may a catalogue read before another workspace signed in again replace the new account's.
-      if (requestId !== this.modelRequestId || await this.identity() !== identity) return;
-      const catalogRevision = randomUUID();
-      const latestSession = await this.sessionRecord();
-      this.cachedModels = [...new Map(models.map(model => [model.id, model])).values()];
-      this.cachedIdentity = identity;
-      this.cachedCatalogRevision = catalogRevision;
-      if (access) {
-        this.catalogSyncedKeyId = access.keyId;
-        this.catalogPlan = syncedPlan;
-        this.catalogBindNextBilling = false;
-      }
-      // Write models.json for legacy readers, plus an atomic single-file catalog-snapshot.json binding rows and plan together.
-      await writeSettings(path.join(this.root, 'models.json'), this.cachedModels);
-      if (access) {
-        await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {
-          id: identity,
-          ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
-          catalogRevision,
-          models: this.cachedModels,
-        });
-        await writeSettings(path.join(this.root, 'session.json'), {
-          id: identity,
-          ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
-          ...(latestSession.confirmedPlan ? { confirmedPlan: latestSession.confirmedPlan } : {}),
-          catalogRevision,
-        });
-      }
+      await withProcessLock(path.join(this.root, 'catalog.lock'), async () => {
+        // A sync started before the upgrade must not replace the newly entitled catalogue.
+        // Nor may a catalogue read before another workspace signed in again replace the new account's.
+        if (requestId !== this.modelRequestId || await this.identity() !== identity) return;
+        const catalogRevision = randomUUID();
+        const latestSession = await this.sessionRecord();
+        this.cachedModels = [...new Map(models.map(model => [model.id, model])).values()];
+        this.cachedIdentity = identity;
+        this.cachedCatalogRevision = catalogRevision;
+        if (access) {
+          this.catalogSyncedKeyId = access.keyId;
+          this.catalogPlan = syncedPlan;
+          this.catalogBindNextBilling = false;
+        }
+        // Write models.json for legacy readers, plus an atomic single-file catalog-snapshot.json binding rows and plan together.
+        await writeSettings(path.join(this.root, 'models.json'), this.cachedModels);
+        if (access) {
+          await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {
+            id: identity,
+            ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
+            catalogRevision,
+            models: this.cachedModels,
+          });
+          await writeSettings(path.join(this.root, 'session.json'), {
+            id: identity,
+            ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
+            ...(latestSession.confirmedPlan ? { confirmedPlan: latestSession.confirmedPlan } : {}),
+            catalogRevision,
+          });
+        }
+      });
     });
     return generation === this.generation ? (access ? withBuiltinAudio(this.cachedModels) : this.cachedModels) : [];
   }
@@ -1519,21 +1523,37 @@ export class OpenDesignAccount {
         // Read the JSON text inside retryIdempotentSubmit so mid-body stream drops (`terminated` / `UND_ERR_SOCKET`)
         // retry with the same Idempotency-Key; only JSON syntax errors are tolerated.
         const rawText = await readCappedText(response, MAX_JSON_BYTES);
-        let parsedBody: { task_id?: unknown; error?: string | { code?: unknown }; code?: unknown } | undefined;
+        let parsedBody: { task_id?: unknown; error?: string | { code?: unknown; param?: unknown; message?: unknown }; code?: unknown; issues?: Array<{ path?: unknown; message?: unknown }> } | undefined;
         try {
           const parsed = rawText ? JSON.parse(rawText) : undefined;
           parsedBody = parsed && typeof parsed === 'object' ? parsed : undefined;
         } catch {
           parsedBody = undefined;
         }
-        // Only the service error code is kept; the response text can echo the prompt.
+        // Only the service error code, allowlisted parameter name, and fixed reason enum are kept; raw text is never surfaced.
         if (!response.ok) {
           const code = typeof parsedBody?.error === 'string' ? parsedBody.error : String(parsedBody?.error?.code ?? parsedBody?.code ?? '');
           const normalizedCode = code.trim().toLowerCase();
+          const firstIssue = Array.isArray(parsedBody?.issues) ? parsedBody.issues.find(item => item && typeof item === 'object') : undefined;
+          const errorObj = typeof parsedBody?.error === 'object' && parsedBody.error ? parsedBody.error : undefined;
+          const invalidParam = boundedInvalidParam(firstIssue?.path) ?? boundedInvalidParam(errorObj?.param);
+          const invalidReason = classifyInvalidIssueReason(invalidParam, firstIssue?.message ?? errorObj?.message);
           const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'), 60_000);
+          const resolvedMessage = response.status === 400 && normalizedCode === 'invalid_request' && invalidReason === 'model_unavailable'
+            ? requestMessages.model_unavailable_request
+            : response.status === 400 && normalizedCode === 'invalid_request' && invalidReason === 'model_edits_unsupported'
+              ? requestMessages.model_edits_unsupported
+              : (Object.hasOwn(requestMessages, normalizedCode) ? requestMessages[normalizedCode] : undefined)
+                ?? (response.status === 401 ? requestMessages.unauthorized : response.status === 429 ? requestMessages.tier_limit_exceeded : jobMessages.service);
           const err = withErrorMeta(
-            new Error((Object.hasOwn(requestMessages, normalizedCode) ? requestMessages[normalizedCode] : undefined) ?? (response.status === 401 ? requestMessages.unauthorized : response.status === 429 ? requestMessages.tier_limit_exceeded : jobMessages.service)),
-            { status: response.status, upstreamCode: code || undefined, errorSource: 'api' },
+            new Error(resolvedMessage),
+            {
+              status: response.status,
+              upstreamCode: code || undefined,
+              errorSource: 'api',
+              ...(invalidParam ? { invalidParam } : {}),
+              ...(invalidReason ? { invalidReason } : {}),
+            },
           );
           if (retryAfterMs !== undefined) (err as Error & { retryAfterMs?: number }).retryAfterMs = retryAfterMs;
           throw err;
@@ -1550,6 +1570,43 @@ export class OpenDesignAccount {
       throw new Error(jobMessages.connection, { cause: error });
     }
     return body ?? {};
+  }
+  /** Remove a media model that AMR confirmed unavailable (`400 invalid_request` / `model_unavailable`) for the same account identity. */
+  async invalidateMediaModel(modelId: string, expectedIdentity?: string): Promise<boolean> {
+    const generation = this.generation;
+    const identity = await this.identity();
+    if (!identity || (expectedIdentity && identity !== expectedIdentity) || generation !== this.generation) return false;
+    const targetId = `account:${modelId}`;
+    // Advance modelRequestId so an older in-flight models(true) cannot resurrect the evicted model.
+    this.modelRequestId++;
+    let removed = false;
+    await this.commit(generation, async () => {
+      await withProcessLock(path.join(this.root, 'catalog.lock'), async () => {
+        if (generation !== this.generation || await this.identity() !== identity) return;
+        const snapshot = await this.catalogSnapshot();
+        const base = snapshot.id === identity && Array.isArray(snapshot.models)
+          ? snapshot.models
+          : this.cachedIdentity === identity && this.cachedModels.length > 0
+            ? this.cachedModels
+            : await readSettings<DirectoryModel[]>(path.join(this.root, 'models.json'), []);
+        const filtered = base.filter(model => !(model.id === targetId && ['image', 'video', 'audio'].includes(model.kind)));
+        if (filtered.length === base.length) return;
+        removed = true;
+        const catalogRevision = randomUUID();
+        this.cachedModels = filtered;
+        this.cachedIdentity = identity;
+        this.cachedCatalogRevision = catalogRevision;
+        await writeSettings(path.join(this.root, 'models.json'), filtered);
+        if (snapshot.id === identity) {
+          await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {
+            ...snapshot,
+            catalogRevision,
+            models: filtered,
+          });
+        }
+      });
+    });
+    return removed;
   }
   async mediaModels(): Promise<Model[]> {
     return (await this.models()).filter(model => model.enabled && ['image', 'video', 'audio'].includes(model.kind)).map(model => {

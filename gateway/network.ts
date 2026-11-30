@@ -5,43 +5,106 @@ import { Readable } from 'node:stream';
 import type { Modality } from '../shared/gateway.ts';
 
 export type ErrorSource = 'api' | 'storage' | 'download' | 'local';
+export type InvalidRequestReason = 'model_unavailable' | 'model_edits_unsupported';
 export class ProviderError extends Error {
   status?: number;
   upstreamCode?: string;
   errorSource?: ErrorSource;
   retryAfterMs?: number;
-  constructor(message: string, status?: number, upstreamCode?: string, errorSource: ErrorSource = 'api', retryAfterMs?: number) {
+  invalidParam?: string;
+  invalidReason?: InvalidRequestReason;
+  constructor(
+    message: string,
+    status?: number,
+    upstreamCode?: string,
+    errorSource: ErrorSource = 'api',
+    retryAfterMs?: number,
+    invalidParam?: string,
+    invalidReason?: InvalidRequestReason,
+  ) {
     super(message);
     this.status = status;
     this.upstreamCode = upstreamCode;
     this.errorSource = errorSource;
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+    const boundedParam = boundedInvalidParam(invalidParam);
+    if (boundedParam) this.invalidParam = boundedParam;
+    if (invalidReason === 'model_unavailable' || invalidReason === 'model_edits_unsupported') {
+      this.invalidReason = invalidReason;
+    }
   }
 }
-export type ErrorTelemetryMeta = { status?: number; upstreamCode?: string; errorSource?: ErrorSource; retryable?: boolean };
+export type ErrorTelemetryMeta = {
+  status?: number;
+  upstreamCode?: string;
+  errorSource?: ErrorSource;
+  retryable?: boolean;
+  invalidParam?: string;
+  invalidReason?: InvalidRequestReason;
+};
 const upstreamCodePattern = /^[A-Za-z0-9_-]{1,64}$/;
+/** Fixed allowlist of media request parameter names that may be surfaced from upstream 400 validation issues. */
+const SAFE_INVALID_PARAMS = new Set([
+  'model', 'prompt', 'images', 'ratio', 'aspect_ratio', 'duration',
+  'resolution', 'generate_audio', 'size', 'output', 'quality',
+  'background', 'voice', 'music_length_ms', 'duration_seconds',
+  'loop', 'prompt_influence', 'text',
+]);
 /** Validate a bounded structured upstream error code for telemetry attribution. */
 export function boundedUpstreamCode(raw: unknown): string | undefined {
   return typeof raw === 'string' && upstreamCodePattern.test(raw) ? raw : undefined;
 }
-/** Extract a bounded structured error code from a non-2xx JSON response without forwarding raw provider text. */
-export async function readUpstreamErrorCode(response: Response, maxBytes = 65_536): Promise<string | undefined> {
+/** Map an upstream validation issue path/param to an allowlisted parameter name without echoing raw provider text. */
+export function boundedInvalidParam(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  if (SAFE_INVALID_PARAMS.has(trimmed)) return trimmed;
+  const firstSegment = trimmed.split('.')[0];
+  return firstSegment && SAFE_INVALID_PARAMS.has(firstSegment) ? firstSegment : undefined;
+}
+/** Classify known AMR `path=model` rejection causes internally without retaining or echoing raw upstream text. */
+export function classifyInvalidIssueReason(invalidParam: string | undefined, rawMessage: unknown): InvalidRequestReason | undefined {
+  if (invalidParam !== 'model' || typeof rawMessage !== 'string') return undefined;
+  const normalized = rawMessage.trim().toLowerCase();
+  if (normalized === 'unknown or unavailable model') return 'model_unavailable';
+  if (normalized === 'model does not support image edits') return 'model_edits_unsupported';
+  return undefined;
+}
+/** Extract a bounded structured error code and allowlisted invalid parameter from a non-2xx JSON response. */
+export async function readUpstreamErrorDetails(
+  response: Response,
+  maxBytes = 65_536,
+): Promise<{ upstreamCode?: string; invalidParam?: string; invalidReason?: InvalidRequestReason }> {
   try {
     const errBody = JSON.parse(await readCappedText(response, maxBytes)) as {
-      error?: string | { code?: unknown; error_code?: unknown };
+      error?: string | { code?: unknown; error_code?: unknown; param?: unknown; message?: unknown };
       code?: unknown;
       error_code?: unknown;
+      issues?: Array<{ path?: unknown; message?: unknown }>;
     };
     const errorObj = typeof errBody?.error === 'object' && errBody.error ? errBody.error : undefined;
-    return boundedUpstreamCode(errorObj?.code)
+    const upstreamCode = boundedUpstreamCode(errorObj?.code)
       ?? boundedUpstreamCode(errorObj?.error_code)
       ?? boundedUpstreamCode(errBody?.error_code)
       ?? boundedUpstreamCode(errBody?.code)
       ?? boundedUpstreamCode(errBody?.error);
+    const firstIssue = Array.isArray(errBody?.issues) ? errBody.issues.find(item => item && typeof item === 'object') : undefined;
+    const invalidParam = boundedInvalidParam(firstIssue?.path) ?? boundedInvalidParam(errorObj?.param);
+    const invalidReason = classifyInvalidIssueReason(invalidParam, firstIssue?.message ?? errorObj?.message);
+    return {
+      ...(upstreamCode ? { upstreamCode } : {}),
+      ...(invalidParam ? { invalidParam } : {}),
+      ...(invalidReason ? { invalidReason } : {}),
+    };
   } catch {
-    /* Non-JSON or oversized error responses simply omit upstreamCode. */
-    return undefined;
+    /* Non-JSON or oversized error responses simply omit structured error metadata. */
+    return {};
   }
+}
+/** Extract a bounded structured error code from a non-2xx JSON response without forwarding raw provider text. */
+export async function readUpstreamErrorCode(response: Response, maxBytes = 65_536): Promise<string | undefined> {
+  return (await readUpstreamErrorDetails(response, maxBytes)).upstreamCode;
 }
 /** Attach bounded HTTP status / structured upstream code to an Error without changing its user-facing message. */
 export function withErrorMeta<T extends Error>(error: T, meta: ErrorTelemetryMeta): T {
@@ -57,6 +120,13 @@ export function withErrorMeta<T extends Error>(error: T, meta: ErrorTelemetryMet
   }
   if (typeof meta.retryable === 'boolean') {
     (error as T & { retryable?: boolean }).retryable = meta.retryable;
+  }
+  const invalidParam = boundedInvalidParam(meta.invalidParam);
+  if (invalidParam) {
+    (error as T & { invalidParam?: string }).invalidParam = invalidParam;
+  }
+  if (meta.invalidReason === 'model_unavailable' || meta.invalidReason === 'model_edits_unsupported') {
+    (error as T & { invalidReason?: InvalidRequestReason }).invalidReason = meta.invalidReason;
   }
   return error;
 }
@@ -196,9 +266,9 @@ export async function apiJson(fetcher: Fetcher, url: string, init: RequestInit =
   // Do not forward provider response text: it may echo a key or user input.
   // Extract only a bounded structured error code from JSON envelopes for telemetry attribution.
   if (!response.ok) {
-    const upstreamCode = await readUpstreamErrorCode(response);
+    const { upstreamCode, invalidParam, invalidReason } = await readUpstreamErrorDetails(response);
     const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'), 60_000);
-    throw new ProviderError(`Provider HTTP ${response.status}${response.status === 401 || response.status === 403 ? ': credentials or permissions rejected' : ''}`, response.status, upstreamCode, 'api', retryAfterMs);
+    throw new ProviderError(`Provider HTTP ${response.status}${response.status === 401 || response.status === 403 ? ': credentials or permissions rejected' : ''}`, response.status, upstreamCode, 'api', retryAfterMs, invalidParam, invalidReason);
   }
   const body = await readCappedText(response, maxBytes);
   try { return JSON.parse(body); } catch { throw new Error('Provider returned invalid JSON'); }

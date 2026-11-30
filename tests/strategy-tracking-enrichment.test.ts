@@ -553,6 +553,9 @@ test('Media tracking completeness: conservation funnel, failure_phase, http_stat
     pollMs: 5,
     fetcher: async (url, init = {}) => {
       const target = String(url);
+      if (target.endsWith('/api/v1/media/models?include_audio=true')) {
+        return Response.json({ models: [{ model: 'gpt-image-2', kind: 'image' }] });
+      }
       if (target.endsWith('/images/generations') && init.method === 'POST') {
         if (mode === 'http402') return new Response(JSON.stringify({ error: { code: 'insufficient_balance' } }), { status: 402 });
         return Response.json({ task_id: `cloud_task_${mode}` });

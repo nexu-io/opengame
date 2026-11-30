@@ -51,10 +51,17 @@ export function parseOpenDesignMediaCatalog(rows: unknown[], provider: 'opendesi
     }));
 }
 
-export async function cloudModels(baseUrl: string, key: string, fetcher: Fetcher = publicProviderFetch): Promise<Model[]> {
-  const body = await apiJson(fetcher, baseUrl + OPEN_DESIGN_MEDIA_MODELS_PATH, { headers: { Authorization: `Bearer ${key}` } });
+export async function cloudModels(baseUrl: string, key: string, fetcher: Fetcher = publicProviderFetch, signal?: AbortSignal): Promise<Model[]> {
+  const body = await apiJson(
+    fetcher,
+    baseUrl + OPEN_DESIGN_MEDIA_MODELS_PATH,
+    { headers: { Authorization: `Bearer ${key}` }, ...(signal ? { signal } : {}) },
+    { timeoutMs: 15_000 },
+  );
   if (!Array.isArray(body.models)) throw new Error('OpenDesign Cloud catalogue format changed');
-  return parseOpenDesignMediaCatalog(body.models, 'opendesign').map(({ enabled: _enabled, ...model }) => model);
+  return parseOpenDesignMediaCatalog(body.models, 'opendesign')
+    .filter(model => model.enabled)
+    .map(({ enabled: _enabled, ...model }) => model);
 }
 
 export type Cloud3dModelEntry = {
@@ -293,19 +300,59 @@ export const opendesign: ProviderAdapter = {
       // On the official AMR origin (`productionApi`), every submission enforces `Idempotency-Key`,
       // so retrying a transient network drop and waiting out HTTP 409 `request_in_progress` safely recovers
       // the original task ID without double-charging. Custom third-party origins are never auto-retried.
-      const submitted = await retryIdempotentSubmit(
-        () => apiJson(
-          fetcher,
-          api + endpoint,
-          { method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(ctx.baseUrl!, job.id, submitKey) }, body: JSON.stringify(payload), signal: ctx.signal },
-          { timeoutMs: 90_000 },
-        ),
-        ctx.signal,
-        {
-          enabled: ctx.baseUrl === productionApi,
-          onRetry: () => ctx.progress('reconnecting'),
-        },
-      );
+      let submitted: Record<string, unknown>;
+      try {
+        submitted = await retryIdempotentSubmit(
+          () => apiJson(
+            fetcher,
+            api + endpoint,
+            { method: 'POST', headers: { ...headers, ...mediaSubmitHeaders(ctx.baseUrl!, job.id, submitKey) }, body: JSON.stringify(payload), signal: ctx.signal },
+            { timeoutMs: 90_000 },
+          ),
+          ctx.signal,
+          {
+            enabled: ctx.baseUrl === productionApi,
+            onRetry: () => ctx.progress('reconnecting'),
+          },
+        );
+      } catch (error) {
+        if (ctx.baseUrl === productionApi && error instanceof ProviderError && error.status === 400 && error.upstreamCode === 'invalid_request') {
+          if (error.invalidReason === 'model_unavailable') {
+            throw new ProviderError(
+              'This model is no longer available on OpenDesign Cloud. Refresh models or choose another model.',
+              error.status,
+              error.upstreamCode,
+              error.errorSource,
+              error.retryAfterMs,
+              error.invalidParam,
+              error.invalidReason,
+            );
+          }
+          if (error.invalidReason === 'model_edits_unsupported') {
+            throw new ProviderError(
+              'This model does not support image editing.',
+              error.status,
+              error.upstreamCode,
+              error.errorSource,
+              error.retryAfterMs,
+              error.invalidParam,
+              error.invalidReason,
+            );
+          }
+          if (error.invalidParam && error.invalidParam !== 'model') {
+            throw new ProviderError(
+              `OpenDesign Cloud rejected the "${error.invalidParam}" parameter for this model. Adjust your options and try again.`,
+              error.status,
+              error.upstreamCode,
+              error.errorSource,
+              error.retryAfterMs,
+              error.invalidParam,
+              error.invalidReason,
+            );
+          }
+        }
+        throw error;
+      }
       if (typeof submitted.task_id !== 'string' || !/^[a-zA-Z0-9_-]{1,180}$/.test(submitted.task_id)) throw new Error('OpenDesign Cloud did not return a task ID');
       remoteId = submitted.task_id;
       await ctx.progress('submitted', remoteId);

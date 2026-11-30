@@ -223,6 +223,17 @@ export function extractUpstreamErrorCode(error: unknown): MediaGenerationUpstrea
   return normalizeUpstreamErrorCode(record.upstreamCode);
 }
 
+function extractInvalidReason(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const direct = (error as { invalidReason?: unknown }).invalidReason;
+  if (typeof direct === 'string') return direct;
+  const wrapped = (error as { cause?: unknown }).cause;
+  if (wrapped && typeof wrapped === 'object' && typeof (wrapped as { invalidReason?: unknown }).invalidReason === 'string') {
+    return (wrapped as { invalidReason: string }).invalidReason;
+  }
+  return undefined;
+}
+
 export const toolDimensions = {
   template_id: 'code', copy_attempt_id: 'uuid', template_entry: templateEntries,
   action: [...new Set(Object.values(actionSets).flat())],
@@ -490,6 +501,7 @@ export function mediaGenerationError(error: unknown, phase?: string): MediaGener
     upstreamCode === 'upstream_provider_forbidden'
     || upstreamCode === 'audio_upstream_unavailable'
     || upstreamCode === 'audio_metering_unavailable'
+    || extractInvalidReason(error) === 'model_unavailable'
   ) return 'PROVIDER_UNAVAILABLE';
   if (upstreamCode === 'unauthorized' || upstreamCode === 'codex_proxy_auth_required' || upstreamCode === 'codex_auth_required' || status === 401) return 'AUTH_REJECTED';
   if (upstreamCode === 'codex_invalid_output') return 'INVALID_MEDIA';

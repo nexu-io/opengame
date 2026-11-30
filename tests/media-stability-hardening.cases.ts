@@ -834,3 +834,69 @@ test('account sign-out between queue and precheck attributes failure as AUTH_REJ
     await gateway.close();
   }
 }));
+
+test('account HTTP 400 invalid_request distinguishes model_unavailable (evicting cache + PROVIDER_UNAVAILABLE) from model_edits_unsupported', () => fixture(async store => {
+  const { tracking, events } = fakeTracker();
+  let mode: 'unavailable' | 'edits_unsupported' = 'unavailable';
+  const fetcher = (async (input: any, init: any = {}) => {
+    const url = String(input);
+    if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+      return Response.json({
+        models: [
+          { model: 'magi-2', kind: 'video', enabled: true, capabilities: { durations: [4, 5], resolutions: ['1080p'] } },
+          { model: 'wan-2.7', kind: 'video', enabled: true, capabilities: { durations: [5], resolutions: ['720p'] } },
+        ],
+      });
+    }
+    if ((init.method ?? 'GET').toUpperCase() === 'POST' && url.endsWith('/api/v1/media/videos/tasks')) {
+      const message = mode === 'unavailable' ? 'unknown or unavailable model' : 'model does not support image edits';
+      return new Response(JSON.stringify({
+        error: 'invalid_request',
+        issues: [{ path: 'model', message }],
+      }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  }) as typeof fetch;
+
+  const gateway = new ModelGateway(store, { tracking, fetcher, detect: async () => [], pollMs: 1 });
+  gateway.account = await seedSignedInAccount(store.directory, fetcher);
+  try {
+    await gateway.account.models(true);
+    assert.equal((await gateway.models()).some(m => m.id === 'account:magi-2'), true);
+
+    // 1) Operation mismatch on `path=model` must NOT evict the model or claim it was delisted.
+    mode = 'edits_unsupported';
+    const opJob = await gateway.submit({ library: {}, modality: 'video', model: 'account:wan-2.7', prompt: 'Ocean waves' });
+    await gateway.tick();
+    await Promise.all([...gateway.active.values()].map(task => task.done));
+    const opFailed = await gateway.getJob(opJob.id);
+    assert.equal(opFailed.state, 'failed');
+    assert.equal(opFailed.error, 'This model does not support image editing.');
+    assert.equal(opFailed.errorCode, 'INVALID_REQUEST');
+    assert.equal((await gateway.models()).some(m => m.id === 'account:wan-2.7'), true);
+
+    // 2) Confirmed `unknown or unavailable model` attributes PROVIDER_UNAVAILABLE and evicts cache.
+    mode = 'unavailable';
+    const job = await gateway.submit({
+      library: {},
+      modality: 'video',
+      model: 'account:magi-2',
+      prompt: 'Ocean waves',
+    });
+    await gateway.tick();
+    await Promise.all([...gateway.active.values()].map(task => task.done));
+    await tracking.flush();
+
+    const failed = await gateway.getJob(job.id);
+    assert.equal(failed.state, 'failed');
+    assert.equal(failed.error, 'This model is no longer available on OpenDesign. Refresh models or choose another model.');
+    assert.equal(failed.errorCode, 'PROVIDER_UNAVAILABLE');
+    const result = events.find(e => e.event === 'media_generation_result' && e.properties.job_id === job.id);
+    assert.equal(result?.properties.error_code, 'PROVIDER_UNAVAILABLE');
+    assert.equal(result?.properties.error_category, 'provider_unavailable');
+    assert.equal((await gateway.models()).some(m => m.id === 'account:magi-2'), false);
+    assert.equal((await gateway.models()).some(m => m.id === 'account:wan-2.7'), true);
+  } finally {
+    await gateway.close();
+  }
+}));

@@ -90,6 +90,7 @@ type Options = {
   pollMs?: number; maxConcurrentJobs?: number; maxQueueDepth?: number;
   rateLimitBackoffMs?: number; maxBusyRequeues?: number;
   agentProbeGraceMs?: number; agentNegativeCacheTtlMs?: number;
+  cloudCatalogTtlMs?: number;
 };
 // 4 keeps OpenDesign Cloud/account batches 2x faster than the previous cap of 2 while staying below Cloud's 5-concurrent per-tier limit.
 // Other providers (local Codex CLI and BYOK APIs without verified higher concurrency limits) remain capped at 2.
@@ -107,6 +108,8 @@ const LANE_THROTTLE_IDLE_TTL_MS = 60_000;
 const AGENT_CACHE_AVAILABLE_TTL_MS = 30_000;
 const DEFAULT_AGENT_NEGATIVE_CACHE_TTL_MS = 3_000;
 const DEFAULT_AGENT_PROBE_GRACE_MS = 120_000;
+const DEFAULT_CLOUD_CATALOG_TTL_MS = 5 * 60_000;
+const CLOUD_MISS_RECHECK_COOLDOWN_MS = 30_000;
 const BUSY_UPSTREAM_CODES = new Set([
   'server_busy',
   'upstream_capacity_unavailable',
@@ -252,6 +255,9 @@ export class ModelGateway {
   active = new Map<string, { controller: AbortController; done: Promise<void>; snapshotTimings?: () => LiveTimings; provider: ProviderId; lane: string; claimSeq: number }>();
   private cloudFailure?: { identity: string; time: number };
   private cloudReads = new Map<string, Promise<string | undefined>>();
+  private cloudCatalogVersion = 0;
+  private catalogRevision = 0;
+  get catalogVersion(): number { return this.catalogRevision; }
   private detecting?: Promise<Agent[]>;
   private agentCache?: { time: number; ttlMs: number; agents: Agent[] };
   private lastAvailableAgents = new Map<string, { time: number; agent: Agent }>();
@@ -262,6 +268,7 @@ export class ModelGateway {
   private tickPromise?: Promise<void>;
   private ticking = false;
   private closed = false;
+  private closing = new AbortController();
   constructor(store: WorkspaceStore, options: Options = {}) {
     this.store = store; this.options = options; this.root = path.join(store.directory, 'model-gateway');
     this.connections = new ProviderConnections(store, options.fetcher ?? publicProviderFetch);
@@ -446,30 +453,78 @@ export class ModelGateway {
     const state = (await this.config()).providers.opendesign;
     return { key, baseUrl, identity: key && baseUrl && state?.enabled !== false ? hash(JSON.stringify([baseUrl, key, state?.catalogRevision])) : undefined };
   }
-  private async cachedCloudModels(): Promise<Model[]> {
-    const context = await this.cloudContext();
-    const cached = await readJson<{ identity?: string; models?: Model[] }>(path.join(this.root, 'cloud-catalog.json'), {});
+  private cloudCatalogTtlMs(): number {
+    const configured = this.options.cloudCatalogTtlMs;
+    return typeof configured === 'number' && Number.isFinite(configured) && configured >= 0
+      ? configured
+      : DEFAULT_CLOUD_CATALOG_TTL_MS;
+  }
+  private async readCloudCatalogFile(): Promise<{ identity?: string; models?: Model[]; fetchedAt?: number }> {
+    return readJson<{ identity?: string; models?: Model[]; fetchedAt?: number }>(path.join(this.root, 'cloud-catalog.json'), {});
+  }
+  private isCloudCatalogFresh(cached: { identity?: string; models?: Model[]; fetchedAt?: number }, identity: string, now = Date.now()): boolean {
+    return cached.identity === identity
+      && Array.isArray(cached.models)
+      && typeof cached.fetchedAt === 'number'
+      && Number.isFinite(cached.fetchedAt)
+      && cached.fetchedAt > 0
+      && now - cached.fetchedAt < this.cloudCatalogTtlMs();
+  }
+  private isCloudFailureCoolingDown(identity: string, now = Date.now()): boolean {
+    return Boolean(this.cloudFailure?.identity === identity && now - this.cloudFailure.time < 30_000);
+  }
+  private async cachedCloudModels(expectedContext?: { identity?: string }): Promise<Model[]> {
+    const context = expectedContext ?? await this.cloudContext();
+    const cached = await this.readCloudCatalogFile();
     return context.identity && cached.identity === context.identity && Array.isArray(cached.models) && (await this.cloudContext()).identity === context.identity ? cached.models : [];
   }
-  private async syncCloudModels(refresh: boolean): Promise<string | undefined> {
+  private async invalidateCloudCatalogModel(modelId: string, expectedIdentity?: string): Promise<void> {
+    if (!expectedIdentity) return;
+    await this.store.lock(async () => {
+      const context = await this.cloudContext();
+      if (this.closed || !context.identity || context.identity !== expectedIdentity) return;
+      const cached = await this.readCloudCatalogFile();
+      if (cached.identity !== expectedIdentity || !Array.isArray(cached.models)) return;
+      // Bump version so an older in-flight syncCloudModels() cannot overwrite this eviction.
+      this.cloudCatalogVersion++;
+      const filtered = cached.models.filter(model => model.id !== modelId);
+      if (filtered.length !== cached.models.length) this.catalogRevision++;
+      await atomic(path.join(this.root, 'cloud-catalog.json'), {
+        identity: expectedIdentity,
+        models: filtered,
+        fetchedAt: 0,
+      });
+    });
+  }
+  private async syncCloudModels(refresh: boolean, options: { respectFailureCooldown?: boolean } = {}): Promise<string | undefined> {
+    if (this.closed) return;
     const context = await this.store.lock(() => this.cloudContext());
-    if (!context.identity) return;
-    const cached = await readJson<{ identity?: string; models?: Model[] }>(path.join(this.root, 'cloud-catalog.json'), {});
-    if (!refresh && cached.identity === context.identity && Array.isArray(cached.models)) return;
-    if (!refresh && this.cloudFailure?.identity === context.identity && Date.now() - this.cloudFailure.time < 30_000) return 'OpenDesign Cloud catalogue unavailable; sync models to retry';
+    if (!context.identity || this.closed) return;
+    const cached = await this.readCloudCatalogFile();
+    if (!refresh && this.isCloudCatalogFresh(cached, context.identity)) return;
+    if ((!refresh || options.respectFailureCooldown) && this.isCloudFailureCoolingDown(context.identity)) {
+      return 'OpenDesign Cloud catalogue unavailable; sync models to retry';
+    }
     const current = this.cloudReads.get(context.identity);
     if (current) return current;
+    const startVersion = this.cloudCatalogVersion;
     const read = (async (): Promise<string | undefined> => {
       try {
-        const models = await cloudModels(context.baseUrl!, context.key, this.options.fetcher ?? publicProviderFetch);
+        const models = await cloudModels(context.baseUrl!, context.key, this.options.fetcher ?? publicProviderFetch, this.closing.signal);
+        if (this.closed) return undefined;
         return await this.store.lock(async () => {
-          if ((await this.cloudContext()).identity !== context.identity) return undefined;
-          await atomic(path.join(this.root, 'cloud-catalog.json'), { identity: context.identity, models });
+          const latestContext = await this.cloudContext();
+          if (this.closed || this.cloudCatalogVersion !== startVersion || latestContext.identity !== context.identity) return undefined;
+          const prev = await this.readCloudCatalogFile();
+          const changed = prev.identity !== context.identity || !Array.isArray(prev.models) || JSON.stringify(prev.models) !== JSON.stringify(models);
+          await atomic(path.join(this.root, 'cloud-catalog.json'), { identity: context.identity, models, fetchedAt: Date.now() });
+          if (changed) this.catalogRevision++;
           this.cloudFailure = undefined;
           return undefined;
         });
       } catch {
-        if ((await this.cloudContext()).identity !== context.identity) return;
+        const latestContext = await this.cloudContext().catch(() => ({ identity: undefined }));
+        if (this.closed || latestContext.identity !== context.identity) return;
         this.cloudFailure = { identity: context.identity, time: Date.now() };
         return 'OpenDesign Cloud catalogue unavailable; only cached models for the current connection and built-in models are shown';
       }
@@ -477,15 +532,69 @@ export class ModelGateway {
     this.cloudReads.set(context.identity, read);
     try { return await read; } finally { this.cloudReads.delete(context.identity); }
   }
+  /** Refresh OpenDesign Cloud's cached model catalogue when stale (or when official AMR has not synced yet). */
+  async ensureCloudCatalogFresh(refresh = false): Promise<string | undefined> {
+    const context = await this.store.lock(() => this.cloudContext());
+    if (!context.identity) return;
+    if (!refresh && context.baseUrl !== productionApi) {
+      const cached = await this.readCloudCatalogFile();
+      if (cached.identity !== context.identity || !Array.isArray(cached.models)) return;
+    }
+    return this.syncCloudModels(refresh);
+  }
+  /** Non-blocking stale-while-revalidate refresh for general discovery paths that must never stall on Cloud I/O. */
+  refreshCloudCatalogBackground(): void {
+    if (!this.closed) void this.ensureCloudCatalogFresh().catch(() => {});
+  }
+  /** Resolve a requested model ID for both `submit()` and `capabilityRun(dryRun: true)` using one authoritative rule. */
+  async resolveSubmitModel(
+    selected: string | undefined,
+    kind: Modality,
+    mode?: string,
+    cloudCtx?: { identity?: string; baseUrl?: string },
+  ): Promise<Model | undefined> {
+    let model = (await this.models()).find(m => m.id === selected && m.modality === kind);
+    if (model || typeof selected !== 'string') return model;
+    const colon = selected.indexOf(':');
+    const provider = colon > 0 ? mediaProviders.find(id => id === selected.slice(0, colon)) : undefined;
+    const modelId = colon > 0 ? selected.slice(colon + 1) : '';
+    if (!provider) return undefined;
+    validModelId(modelId);
+    const effectiveCloud = cloudCtx ?? await this.store.lock(() => this.cloudContext());
+    if (provider === 'opendesign' && effectiveCloud.identity && effectiveCloud.baseUrl === productionApi) {
+      const cached = await this.readCloudCatalogFile();
+      const hasSyncedCatalog = cached.identity === effectiveCloud.identity && Array.isArray(cached.models);
+      if (
+        (!hasSyncedCatalog || !cached.fetchedAt || Date.now() - cached.fetchedAt >= CLOUD_MISS_RECHECK_COOLDOWN_MS)
+        && !this.isCloudFailureCoolingDown(effectiveCloud.identity)
+      ) {
+        await this.syncCloudModels(true, { respectFailureCooldown: true });
+        model = (await this.models()).find(m => m.id === selected && m.modality === kind);
+        if (model) return model;
+      }
+      // Official AMR is authoritative for opendesign:* models; never fabricate an ad-hoc custom row even if discovery failed.
+      return undefined;
+    }
+    return { id: selected, provider, modelId, label: modelId, modality: kind, mode: mode ?? `text-to-${kind}`, source: 'custom' };
+  }
   async models(): Promise<Model[]> {
     const cached = await readJson<Model[]>(path.join(this.root, 'catalog.json'), []);
     const overrides = await this.connections.modelOverrides();
-    const custom = (await this.config()).customModels, compatible = await this.connections.mediaModels(), account = await this.account.mediaModels();
+    const rawCustom = (await this.config()).customModels, compatible = await this.connections.mediaModels(), account = await this.account.mediaModels();
     // Read bound Cloud rows last: no asynchronous work may revive them after this identity check.
-    const cloud = await this.cachedCloudModels();
+    const cloudCtx = await this.cloudContext();
+    const cloud = await this.cachedCloudModels(cloudCtx);
+    const officialCloud = Boolean(cloudCtx.identity && cloudCtx.baseUrl === productionApi);
+    const custom = officialCloud
+      ? rawCustom.filter(model => model.provider !== 'opendesign' || cloud.some(row => row.id === model.id) || builtinModels.some(row => row.id === model.id))
+      : rawCustom;
     return [...new Map([...builtinModels, ...cached.filter(model => model.provider !== 'opendesign'), ...cloud, ...custom, ...compatible, ...account].map(model => [model.id, model])).values()].map(model => {
       const live = cloud.find(row => row.id === model.id);
-      const merged = { ...model, ...overrides[model.id], ...(live ? { supportsImageReference: live.supportsImageReference, maxInputImages: live.maxInputImages, nativeOptions: live.nativeOptions } : {}) };
+      const merged = {
+        ...model,
+        ...overrides[model.id],
+        ...(live ? { modality: live.modality, mode: live.mode, supportsImageReference: live.supportsImageReference, maxInputImages: live.maxInputImages, nativeOptions: live.nativeOptions } : {}),
+      };
       const normalized = ['opendesign', 'account'].includes(merged.provider) && merged.modality === 'image' && merged.supportsImageReference
         ? { ...merged, maxInputImages: modelReferenceLimit(merged) }
         : merged;
@@ -498,7 +607,13 @@ export class ModelGateway {
     if (input.query !== undefined && (typeof input.query !== 'string' || input.query.length > 200)) throw new Error('Invalid model search');
     if (input.refresh !== undefined && typeof input.refresh !== 'boolean') throw new Error('refresh must be boolean');
     const warnings: string[] = [];
-    if (input.provider === 'opendesign' || input.refresh === true && !input.provider) { const warning = await this.syncCloudModels(input.refresh === true); if (warning) warnings.push(warning); }
+    if (input.provider === 'opendesign' || (input.refresh === true && !input.provider)) {
+      const warning = await this.syncCloudModels(input.refresh === true);
+      if (warning) warnings.push(warning);
+    } else if (!input.provider) {
+      // General discovery never blocks on a pending Cloud network read, while still refreshing stale caches asynchronously.
+      this.refreshCloudCatalogBackground();
+    }
     if (input.refresh && input.provider === 'account') await this.account.models(true);
     if (input.refresh && typeof input.provider === 'string' && input.provider !== 'account' && !providerIds.includes(input.provider)) await this.connections.sync(input.provider);
     if (input.refresh) {
@@ -534,7 +649,8 @@ export class ModelGateway {
     const offset = input.offset ?? 0, limit = input.limit ?? 100;
     if (!Number.isInteger(offset) || Number(offset) < 0 || !Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100) throw new Error('Invalid model pagination');
     return { models: all.slice(Number(offset), Number(offset) + Number(limit)), total: all.length,
-      nextOffset: Number(offset) + Number(limit) < all.length ? Number(offset) + Number(limit) : null, warnings };
+      nextOffset: Number(offset) + Number(limit) < all.length ? Number(offset) + Number(limit) : null, warnings,
+      catalogVersion: this.catalogRevision, catalogRefreshing: this.cloudReads.size > 0 };
   }
   async registerModel(input: { provider?: unknown; modelId?: unknown; label?: unknown; modality?: unknown; mode?: unknown; defaults?: unknown }) {
     providerId(input.provider); validModelId(input.modelId); modality(input.modality);
@@ -599,10 +715,19 @@ export class ModelGateway {
     const capabilities = modalities.map(kind => {
       const available = models.filter(model => model.modality === kind && isModelRunnableOnProvider(model, providers));
       const routed = config.routes[kind];
-      const staleAccountRoute = Boolean(routed?.startsWith('account:') && !available.some(m => m.id === routed) && available.some(m => m.provider === 'account'));
-      const selected = routed && !staleAccountRoute
+      const staleOpenDesignProvider = routed?.startsWith('account:')
+        ? 'account'
+        : routed?.startsWith('opendesign:')
+          ? 'opendesign'
+          : undefined;
+      const staleOpenDesignRoute = Boolean(
+        staleOpenDesignProvider
+        && !available.some(m => m.id === routed)
+        && available.some(m => m.provider === staleOpenDesignProvider),
+      );
+      const selected = routed && !staleOpenDesignRoute
         ? available.find(m => m.id === routed)
-        : (staleAccountRoute ? available.find(m => m.provider === 'account' && m.mode.startsWith('text-to-')) ?? available.find(m => m.provider === 'account') : undefined)
+        : (staleOpenDesignRoute ? available.find(m => m.provider === staleOpenDesignProvider && m.mode.startsWith('text-to-')) ?? available.find(m => m.provider === staleOpenDesignProvider) : undefined)
           ?? available.find(m => m.mode.startsWith('text-to-'))
           ?? available[0];
       return { modality: kind, available: available.length > 0, modelIds: available.map(m => m.id), selectedModelId: selected?.id };
@@ -753,27 +878,35 @@ export class ModelGateway {
       if (input.referenceAsset !== undefined && (typeof input.referenceAsset !== 'string' || !input.referenceAsset || input.referenceAsset.length > 1024)) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', 'Invalid reference image path');
       if (input.idempotencyKey !== undefined && (typeof input.idempotencyKey !== 'string' || !/^[\w-]{1,100}$/.test(input.idempotencyKey))) failSubmit('INVALID_IDEMPOTENCY_KEY', 'client_validation', 'Invalid idempotency key');
       if (input.usage && (typeof input.usage !== 'object' || Object.entries(input.usage).some(([key, value]) => !['compositionId', 'elementId', 'property'].includes(key) || typeof value !== 'string' || value.length > 240))) failSubmit('INVALID_USAGE', 'client_validation', 'Invalid editor usage context');
-      const cloudIdentity = await this.store.lock(async () => (await this.cloudContext()).identity);
+      const cloudCtx = await this.store.lock(() => this.cloudContext());
+      const cloudIdentity = cloudCtx.identity;
+      const configuredRoute = input.model === undefined ? (await this.config()).routes[input.modality] : undefined;
+      const targetsOpenDesign = typeof input.model === 'string'
+        ? input.model.startsWith('opendesign:')
+        : Boolean(configuredRoute?.startsWith('opendesign:'));
+      if (cloudIdentity && targetsOpenDesign) {
+        await this.ensureCloudCatalogFresh();
+      }
       const status = await this.status();
       const accountProvider = status.providers.find(p => p.id === 'account');
       resolvedAccountPlan = normalizeAccountPlan(accountProvider?.plan);
       const capability = status.capabilities.find(c => c.modality === input.modality);
       const routed = status.routes[input.modality];
-      const staleAccountRoute = Boolean(
-        routed?.startsWith('account:')
+      const staleOpenDesignRoute = Boolean(
+        routed
+        && (routed.startsWith('account:') || routed.startsWith('opendesign:'))
         && !capability?.modelIds.includes(routed)
-        && capability?.modelIds.some(id => id.startsWith('account:')),
+        && capability?.selectedModelId,
       );
       const selected = input.model
-        ?? (staleAccountRoute ? capability?.selectedModelId : routed)
+        ?? (staleOpenDesignRoute ? capability?.selectedModelId : routed)
         ?? capability?.selectedModelId;
-      let model = (await this.models()).find(m => m.id === selected && m.modality === input.modality);
-      if (!model && typeof selected === 'string') {
-        const colon = selected.indexOf(':'), provider = mediaProviders.find(id => id === selected.slice(0, colon)), modelId = selected.slice(colon + 1);
-        if (provider) {
-          try { validModelId(modelId); } catch (error) { rejection = { reason: 'MODEL_UNAVAILABLE', category: 'client_validation' }; throw error; }
-          model = { id: selected, provider, modelId, label: modelId, modality: input.modality, mode: input.mode ?? `text-to-${input.modality}`, source: 'custom' };
-        }
+      let model: Model | undefined;
+      try {
+        model = await this.resolveSubmitModel(selected, input.modality, input.mode, cloudCtx);
+      } catch (error) {
+        rejection = { reason: 'MODEL_UNAVAILABLE', category: 'client_validation' };
+        throw error;
       }
       resolvedModel = model;
       if (input.mode !== undefined && !['text-to-image', 'text-to-video', 'text-to-audio', 'text-to-speech'].includes(input.mode)) failSubmit('INVALID_MODE', 'client_validation', 'Unsupported generation mode');
@@ -1301,6 +1434,7 @@ export class ModelGateway {
   private async run(job: GenerationJob, controller: AbortController, activeEntry?: { snapshotTimings?: () => LiveTimings }, claimSeq = 0): Promise<number | undefined> {
     const dir = path.join(this.root, 'work', job.id);
     let key = '';
+    let jobCloudIdentity: string | undefined;
     let retained = !!job.savePending;
     let requeuedAt: number | undefined;
     const priorErrorCode = job.attemptKind && job.attemptKind !== 'initial' ? job.lastErrorCode : undefined;
@@ -1346,7 +1480,6 @@ export class ModelGateway {
       if (!files) {
         stages.setActiveStage('precheck');
         if (job.projectId && !this.store.projectCatalog().projects.some(project => project.id === job.projectId)) throw new Error('Project not found');
-        key = (await this.credential(job.model.provider)).key;
         const provider = (await this.status()).providers.find(p => p.id === job.model.provider);
         let providerAvailable = Boolean(provider?.available);
         // For Codex jobs specifically, if status() returned a stale negative cache hit,
@@ -1361,7 +1494,16 @@ export class ModelGateway {
           }
           throw new Error('Provider is no longer available');
         }
-        if (job.model.provider === 'opendesign' && job.providerOrigin !== await this.cloudOrigin()) throw new Error('Provider API origin changed; the queued task was not submitted');
+        if (job.model.provider === 'opendesign') {
+          // Read key, origin, and identity in one atomic lock snapshot so key rotation between reads can never evict the wrong catalog.
+          const snapshot = await this.store.lock(() => this.cloudContext());
+          if (!snapshot.key) throw new Error('Provider is no longer available');
+          if (job.providerOrigin !== snapshot.baseUrl) throw new Error('Provider API origin changed; the queued task was not submitted');
+          key = snapshot.key;
+          jobCloudIdentity = snapshot.identity;
+        } else {
+          key = (await this.credential(job.model.provider)).key;
+        }
         if (job.model.provider !== 'account' && !isGatewayProvider(job.model.provider) && job.providerOrigin !== await this.connections.baseUrl(job.model.provider)) throw new Error('Provider API origin changed; the queued task was not submitted');
         if (job.model.provider !== 'account' && !isGatewayProvider(job.model.provider) && (job.providerRevision !== await this.connections.identity(job.model.provider) || !(await this.connections.mediaModels()).some(model => model.id === job.model.id))) throw new Error('Provider or model configuration changed; the queued task was not submitted');
         await requireLibraryMediaRuntime();
@@ -1488,6 +1630,22 @@ export class ModelGateway {
       ) {
         await this.connections.verifyKey(job.model.provider, key, 'rejected', job.providerOrigin);
       }
+      // If official AMR confirms the model itself is unknown/unavailable (not e.g. edits unsupported),
+      // evict it from the local cache scoped to this job's exact credential/account identity.
+      if (
+        !abortedAtCatch
+        && (error as { status?: number; invalidReason?: string; errorSource?: string })?.status === 400
+        && (error as { errorSource?: string })?.errorSource !== 'local'
+        && extractUpstreamErrorCode(error) === 'invalid_request'
+        && (error as { invalidReason?: string })?.invalidReason === 'model_unavailable'
+      ) {
+        if (job.model.provider === 'opendesign' && job.providerOrigin === productionApi && jobCloudIdentity) {
+          await this.invalidateCloudCatalogModel(job.model.id, jobCloudIdentity).catch(() => {});
+        } else if (job.model.provider === 'account') {
+          const removed = await this.account.invalidateMediaModel(job.model.modelId, job.providerOrigin).catch(() => false);
+          if (removed) this.catalogRevision++;
+        }
+      }
       await this.store.lock(async () => {
         const current = await this.getJob(job.id); if (current.state !== 'running') return;
         const busy = this.classifyBusyFailure(job, error, current);
@@ -1567,6 +1725,7 @@ export class ModelGateway {
   }
   async close() {
     this.closed = true;
+    this.closing.abort();
     if (this.retryTickTimer) {
       clearTimeout(this.retryTickTimer);
       this.retryTickTimer = undefined;
@@ -1579,6 +1738,17 @@ export class ModelGateway {
     const shutdownError = new Error('Worker stopped: gateway closed');
     for (const task of this.active.values()) task.controller.abort(shutdownError);
     await Promise.allSettled([...this.active.values()].map(task => task.done));
+    if (this.cloudReads.size > 0) {
+      let drainTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled([...this.cloudReads.values()]),
+        new Promise<void>(resolve => {
+          drainTimer = setTimeout(resolve, 1_000);
+          drainTimer.unref?.();
+        }),
+      ]);
+      if (drainTimer) clearTimeout(drainTimer);
+    }
   }
 }
 const gateways = new WeakMap<WorkspaceStore, ModelGateway>();
