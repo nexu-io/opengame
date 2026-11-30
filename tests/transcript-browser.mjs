@@ -68,6 +68,8 @@ try {
     }
     void request.continue();
   });
+  // Suppress the time-boxed promotional launch modal so editor pointer tests stay deterministic during active campaigns.
+  await page.setCookie({ name: 'od_bf_magi2_modal_seen', value: '1', url: origin });
   await page.goto(`${origin}/#project/${store.projectId}`, { waitUntil: 'domcontentloaded' });
   const click = async (selector, text) => {
     await page.bringToFront();

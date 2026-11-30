@@ -116,6 +116,8 @@ try {
   browser = await puppeteer.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
   await browser.defaultBrowserContext().overridePermissions(origin, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
   page = await browser.newPage(); page.setDefaultTimeout(30_000);
+  // Suppress the time-boxed promotional launch modal so export workflow tests stay deterministic during active campaigns.
+  await page.setCookie({ name: 'od_bf_magi2_modal_seen', value: '1', url: origin });
   const cdp = await page.createCDPSession();
   await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: out });
   page.on('pageerror', error => console.error('PAGE ERROR', error.message));

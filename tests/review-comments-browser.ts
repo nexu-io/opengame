@@ -169,6 +169,8 @@ test('real review workflow preserves element context, clipboard fallback and Age
       if (!localStorage.getItem('hf-studio-ui-preferences')) localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: 'light' }));
     });
     const origin = (await running.info()).previewUrl;
+    // Suppress the time-boxed promotional launch modal so editor pointer tests stay deterministic during active campaigns.
+    await page.setCookie({ name: 'od_bf_magi2_modal_seen', value: '1', url: origin });
     await page.goto(`${origin}/#project/project`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-studio-control="playback"]:not(:disabled)', { timeout: 60_000 });
     await page.waitForFunction(() => Number(document.querySelector('[data-timeline-element-count]')?.getAttribute('data-timeline-element-count')) > 0);
