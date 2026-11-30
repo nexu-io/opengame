@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/readme/opengame-logo.svg" width="400" alt="OpenGame"></p>
 
-<p align="center"><strong>The First Super Game Agent — Open-Source Full-Stack AI Game Studio</strong></p>
+<p align="center"><strong>The First Super Game Agent — Ship Your First $100K Game</strong></p>
 
 <p align="center">
   <img src="docs/readme/opengame-hero.webp" width="100%" alt="OpenGame — The First Super Game Agent. Remix, re-style, test, and publish playable 3D, anime, pixel, and 9:16 mini-games from 25 built-in playable templates across 22 local AI agents.">
@@ -35,7 +35,7 @@ OpenGame is **the first open-source Super Game Agent** — turning **DeepSeek (D
 
 - 🚀 **Build AAA-Grade 3D Games with Your Agent.** Drive full-stack 3D gameplay, art, music, and voice straight from **DeepSeek (DSH)**, **Claude**, **Codex**, or **Gemini** — from one prompt to playable 3D action, racing, and open-world games.
 - 🎮 **One-Click Remix & Re-style Any Game.** Start from **25 built-in playable templates** (3D, voxel, anime, pixel & 9:16 hits) with full editable source — keep proven mechanics while swapping characters, worlds, and art styles in minutes.
-- 💰 **Build Games That Earn: Create → Verify → Monetize.** Automated logic checks, balance simulation, headless playtesting, covers, and gameplay trailers — ship live web links, export single-file **9:16 Playable Ads**, and connect publishing paths for **WeChat Mini Games**, **TikTok**, and **Douyin**.
+- 💰 **Ship Your First $100K Game: Create → Verify → Monetize.** Automated logic checks, balance simulation, headless playtesting, covers, and gameplay trailers — publish live web links, export single-file **9:16 Playable Ads**, and monetize across **WeChat Mini Games**, **Douyin**, **TikTok**, **Telegram**, and **itch.io**.
 - 🔓 **Full-Stack Open Source (BYOA + BYOK).** Code, art, video, music, voice, SFX, and Three.js 3D are all open source — plug in your favorite [local agent](#agent-wall) and own API keys, or connect [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_en) (Black Friday lowest-ever discount, with free access to **DeepSeek V4.1 Flash**, **Seedream**, and more).
 
 <a id="quick-start"></a> <a id="快速开始"></a>
@@ -320,7 +320,7 @@ Agents shouldn't just output code and hope it runs. OpenGame enforces an automat
 
 ## 🚀 End-to-End Distribution & Monetization
 
-Turn playable prototypes into real games people can play, share, and pay for.
+Turn playable prototypes into real revenue — whether through **WeChat / Douyin / TikTok / Telegram mini-game ad & IAP revenue**, **9:16 Playable Ads** for user acquisition, or **itch.io / web portals**. OpenGame is built to take solo creators from one prompt to their first **$100K game**.
 
 | Stage | Available Today | Roadmap (In Progress) |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/readme/opengame-logo.svg" width="400" alt="OpenGame"></p>
 
-<p align="center"><strong>世界初の Super Game Agent —— オープンソース・フルスタック AI ゲームスタジオ</strong></p>
+<p align="center"><strong>世界初の Super Game Agent —— 最初の $100K ゲームを世に送り出す</strong></p>
 
 <p align="center">
   <img src="docs/readme/opengame-hero.webp" width="100%" alt="OpenGame — 世界初の Super Game Agent。22種類のローカル AI Agent と25本の内蔵ゲームテンプレートから、3D・アニメ・ドット絵・9:16 縦型ミニゲームを制作・リミックス・検証・公開。">
@@ -35,7 +35,7 @@ OpenGame は**世界初のオープンソース・フルスタック Super Game 
 
 - 🚀 **Agent で AAA 級の 3D ゲームを構築。** **DeepSeek（DSH）**・**Claude**・**Codex**・**Gemini** からコード・3D シーン・アート・BGM・ボイスを丸ごと駆動し、一言のプロンプトから遊べる 3D アクション・レース・オープンワールドを制作。
 - 🎮 **あらゆるゲームをワンクリックでリミックス＆スタイル変換。** **25 本のプレイ可能な内蔵テンプレート**（3D・ボクセル・ドット絵・アニメ・9:16 ヒットミニゲーム／プレイアブル広告）を完全オープンソースで搭載し、検証済みゲームループのまま数分で画風や世界観を刷新。
-- 💰 **稼げるゲームを届ける：制作 → 検証 → 配信・収益化。** ロジック検証・バランスシミュレーション・実機プレイテスト・カバー撮影・トレーラー録画まで自動化し、Web 共有リンクや単一ファイル **9:16 プレイアブル広告**、**WeChat ミニゲーム / TikTok / Douyin** 向けの配信・収益化パスへ接続。
+- 💰 **最初の $100K ゲームを届ける：制作 → 検証 → 配信・収益化。** ロジック検証・バランスシミュレーション・実機プレイテスト・カバー撮影・トレーラー録画まで自動化し、Web 共有リンクや単一ファイル **9:16 プレイアブル広告**、**WeChat ミニゲーム / Douyin / TikTok / Telegram / itch.io** の配信・収益化パスへ接続。
 - 🔓 **フルスタック・オープンソース（BYOA + BYOK）。** コード・アート・映像・BGM・ボイス・効果音・Three.js 3D まですべてオープンソース。普段お使いの [ローカル Agent](#agent-wall) と API キー、または [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_ja)（ブラックフライデー期間中は最安割引・**DeepSeek V4.1 Flash** や **Seedream** などのモデルが無料）にすぐ接続できます。
 
 <a id="quick-start"></a> <a id="クイックスタート"></a>
@@ -320,7 +320,7 @@ openmotion-game を使って、霧深い夕暮れの竹林の崖を舞台にし�
 
 ## 🚀 配信から収益化までのエンドツーエンド経路
 
-プレイ可能なプロトタイプを、そのまま共有・配信・収益化できる完成品へとつなげます。
+プレイ可能なプロトタイプを実際の収益へつなげます。**WeChat / Douyin / TikTok / Telegram ミニゲームの広告・課金収益（IAA / IAP）**、獲得施策向けの **9:16 プレイアブル広告**、**itch.io などの Web ゲームポータル**まで、OpenGame は個人クリエイターが一言から最初の **$100K ゲーム** へ到達するためのパイプラインです。
 
 | ステージ | 現在利用可能 | ロードマップ（開発中） |
 | --- | --- | --- |
