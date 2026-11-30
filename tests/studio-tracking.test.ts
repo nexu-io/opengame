@@ -153,6 +153,25 @@ test('host identity uses declared clients, preserves unknown and scopes all hand
   assert.deepEqual(identifyHost({ name: 'openmotion-cli', version: '1' }, { OPENMOTION_HOST_AGENT: 'custom-unlisted-agent' }), {
     host_agent: 'other', host_agent_source: 'mcp_client_info', mcp_client_name: 'openmotion-cli', mcp_client_version: '1',
   });
+  // Unrecognized ad-hoc scripts, OpenGame placeholders, and CLI bridges inherit the host launch environment while preserving mcp_client_name.
+  assert.deepEqual(identifyHost({ name: 'rogue-runner-scripts', version: '1' }, { CODEX_THREAD_ID: 'PRIVATE' }), {
+    host_agent: 'codex', host_agent_source: 'launch_environment', mcp_client_name: 'rogue-runner-scripts', mcp_client_version: '1',
+  });
+  assert.deepEqual(identifyHost({ name: 'opengame-setup-check', version: '1.0.0' }, { CLAUDECODE: '1' }), {
+    host_agent: 'claude', host_agent_source: 'launch_environment', mcp_client_name: 'opengame-setup-check', mcp_client_version: '1.0.0',
+  });
+  assert.deepEqual(identifyHost({ name: 'opengame-cli', version: '1' }, { OPENGAME_HOST_AGENT: 'workbuddy' }), {
+    host_agent: 'workbuddy', host_agent_source: 'launch_environment', mcp_client_name: 'opengame-cli', mcp_client_version: '1',
+  });
+  assert.deepEqual(identifyHost({ name: 'opengame', version: '1.0.0' }, { DSH_WEB_URL: 'http://127.0.0.1:8000' }), {
+    host_agent: 'deepseek', host_agent_source: 'launch_environment', mcp_client_name: 'opengame', mcp_client_version: '1.0.0',
+  });
+  assert.deepEqual(identifyHost({ name: 'zcode', version: '0.18.0' }), {
+    host_agent: 'zcode', host_agent_source: 'mcp_client_info', mcp_client_name: 'zcode', mcp_client_version: '0.18.0',
+  });
+  assert.deepEqual(identifyHost({ name: 'omp-coding-agent', version: '1.0.0' }), {
+    host_agent: 'pi', host_agent_source: 'mcp_client_info', mcp_client_name: 'omp-coding-agent', mcp_client_version: '1.0.0',
+  });
   // Every supported local Agent id must resolve to a named bucket directly and across the openmotion-cli bridge.
   for (const agent of localAgents) {
     const direct = identifyHost({ name: agent.id, version: '1.0.0' });

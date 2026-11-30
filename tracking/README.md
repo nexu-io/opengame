@@ -281,15 +281,13 @@ host-application version. DSH currently declares its MCP adapter version.
 
 The stdio runtime captures `initialize.params.clientInfo` per connection and also
 recognizes standard per-request `io.modelcontextprotocol/clientInfo` metadata.
-An absent declaration—or a bridge/placeholder declaration (`openmotion-cli`, `om-cli`,
-or `openmotion`, which WorkBuddy desktop sends from the server key) when invoked with a
-recognized `--host` (`OPENMOTION_HOST_AGENT`) or inside a known host shell—falls back to
-`OPENMOTION_HOST_AGENT`, `CODEX_THREAD_ID`, `CLAUDECODE=1`/`CLAUDE_CODE_SESSION_ID`,
+An absent declaration—or any unrecognized declaration (including CLI bridges like `openmotion-cli` / `opengame-cli`, server-key placeholders like `openmotion` / `opengame`, or ad-hoc scripts spawned inside a known host shell)—falls back to
+`OPENGAME_HOST_AGENT` / `OPENMOTION_HOST_AGENT`, `CODEX_THREAD_ID`, `CLAUDECODE=1`/`CLAUDE_CODE_SESSION_ID`,
 `CODEBUDDY_SANDBOX_BROKER_IPC_ADDRESS`/`WORKBUDDY_GPU_DEVICE_NAME`,
 `DSH_WEB_URL`, `CURSOR_TRACE_ID`/`CURSOR_AGENT`, `ANTIGRAVITY_AGENT`,
 `GEMINI_SESSION_ID`/`GEMINI_CLI`, or `OPENCODE`/`OPENCODE_CLIENT` in that MCP process,
 labeled `launch_environment` (retaining the original `mcp_client_name`). When no known
-host signal is present, placeholder declarations fall back to `host_agent: other` so
+host signal is present, unrecognized declarations fall back to `host_agent: other` so
 arbitrary environment values and thread IDs are never reported. Internal transport health
 preflights (`scripts/mcp-client.mjs` workspace checks before another tool and
 `scripts/check-installed-mcp.mjs` install probes) set `_meta['openmotion/internalProbe']=true`,
