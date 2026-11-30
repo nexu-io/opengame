@@ -6,7 +6,10 @@ OpenMotion runs as a hosted **Streamable HTTP MCP** service with **OAuth 2.1** a
 - **Authentication**: OAuth 2.1 (auto-discovered via `{{ORIGIN}}/.well-known/oauth-protected-resource/mcp`; Personal Access Token `om_pat_*` fallback only for non-OAuth clients)
 - **Cloud Template Library**: `{{ORIGIN}}/?templates=1`
 
-> **Environment override**: Always use the origin embedded in the guide you fetched (`<ORIGIN>/install.md`). If the user explicitly asks to connect to a staging, test, or self-hosted origin, substitute that exact origin for `{{ORIGIN}}` everywhere below. Never guess a host URL or silently switch environments.
+> **Origin discovery & override**:
+> - When this guide is served from a live deployment (`<ORIGIN>/install.md`), every endpoint below is already bound to that deployment's origin (`{{ORIGIN}}`).
+> - When reading the unrendered source file directly from GitHub (the `ORIGIN` placeholder has not been expanded yet) and the user has not specified a staging, test, or self-hosted origin, fetch `https://releases.open-design.ai/open-motion/desktop/config/stable.json` and read `payload.studioUrl` as `<ORIGIN>`, then fetch `<ORIGIN>/install.md` (or substitute `<ORIGIN>` for the placeholder everywhere below).
+> - If the user explicitly asks to connect to a staging, test, or self-hosted origin, substitute that exact origin everywhere below. Never guess a host URL or silently switch environments.
 
 ## Agent rules
 
