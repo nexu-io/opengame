@@ -96,12 +96,21 @@ function allowsNullValue(schema: any): boolean {
   return Array.isArray(schema.type) && schema.type.includes('null');
 }
 
+function expectsNestedScriptRoutes(propSchema: any): boolean {
+  if (!propSchema || typeof propSchema !== 'object') return false;
+  if (propSchema.type === 'array' && propSchema.items?.type === 'array') return true;
+  if (Array.isArray(propSchema.oneOf)) {
+    return propSchema.oneOf.some((variant: any) => variant?.type === 'array' && Array.isArray(variant.items?.oneOf));
+  }
+  return false;
+}
+
 export function normalizeToolInput<T = unknown>(schema: any, value: T): T {
   if (!schema || typeof schema !== 'object' || value === null || value === undefined) return value;
   if (schema.oneOf) {
     if (typeof value !== 'object' || Array.isArray(value)) return value;
     const variants: any[] = schema.oneOf;
-    const discriminator = ['action', 'command', 'operation'].find(key =>
+    const discriminator = ['action', 'command', 'operation', 'type'].find(key =>
       variants.every(variant => variant.properties?.[key]?.enum?.length === 1));
     if (!discriminator) return value;
     const rawCommand = (value as Record<string, unknown>)[discriminator];
@@ -128,16 +137,24 @@ export function normalizeToolInput<T = unknown>(schema: any, value: T): T {
     if (typeof value !== 'object' || Array.isArray(value)) return value;
     const required = new Set<string>(Array.isArray(schema.required) ? schema.required : []);
     const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    for (const [key, rawChild] of Object.entries(value as Record<string, unknown>)) {
       const hasKnown = Boolean(schema.properties && Object.hasOwn(schema.properties, key));
       const propSchema = hasKnown
         ? schema.properties[key]
         : (schema.additionalProperties && typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined);
       if (!hasKnown && !propSchema) {
         // Preserve unknown and prototype-named own keys so validateInput rejects them.
-        Object.defineProperty(out, key, { value: child, enumerable: true, writable: true, configurable: true });
+        Object.defineProperty(out, key, { value: rawChild, enumerable: true, writable: true, configurable: true });
         continue;
       }
+      // Wrap single-player 1D action/step arrays into canonical 2D per-client/per-player routes before validation.
+      const child = key === 'scripts'
+        && Array.isArray(rawChild)
+        && rawChild.length > 0
+        && rawChild.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
+        && expectsNestedScriptRoutes(propSchema)
+        ? [rawChild]
+        : rawChild;
       const isRequired = required.has(key);
       if ((child === null || child === undefined) && !isRequired && !allowsNullValue(propSchema)) continue;
       if (!isRequired && typeof child === 'string' && child.trim() === ''
@@ -177,7 +194,7 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
     });
     const valid = failures.filter(error => !error).length;
     if (valid !== 1) {
-      const discriminator = ['action', 'command', 'operation'].find(key =>
+      const discriminator = ['action', 'command', 'operation', 'type'].find(key =>
         variants.every(variant => variant.properties?.[key]?.enum?.length === 1));
       const allowedCommands = discriminator ? variants.map(v => v.properties[discriminator].enum[0]).join(', ') : '';
       const message = allowedCommands
