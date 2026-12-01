@@ -15,7 +15,7 @@ Use the tools exposed by your active MCP connection:
 | WeChat publish actions (`status`, `set_appid`, `ip_check`, `preview`, `upload`, `confirm`, `confirm_upload`) | `opendesign_publish(target="wechat_minigame", studio="game", projectId, action, ...)` | `openmotion_game_wechat(id, action, ...)` |
 | Write ported files under `wechat-minigame/` | `opendesign_file_write(action="write", studio="game", projectId, requestId, files)` | `openmotion_game_write_files(id, files)` |
 | Restore web game lifecycle status (`ready`) | `opendesign_project_write(action="set_status", studio="game", projectId, status="ready")` | `openmotion_game_set_status(id, status="ready")` |
-| Open the game in Studio (external MCP hosts) | `opendesign_present(target="artifact", studio="game", projectId)` | `openmotion_present_artifact(kind="game-project", projectId)` |
+| Open the game in Studio (external MCP hosts) | `opendesign_present(target="artifact", studio="game", projectId)` | Share the Studio game URL from `openmotion_game_get(id)` |
 
 ### Rules
 
