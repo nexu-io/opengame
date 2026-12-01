@@ -10,7 +10,7 @@ import { useTemplatePlayback } from './useTemplatePlayback';
 import { useLoadMoreOnScroll } from './useLoadMoreOnScroll';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 
-const collections = { shorts: 'short-form', marketing: 'ads', explainer: 'all', '3d': 'all', game: 'all' } as const;
+const collections = { shorts: 'short-form', ads: 'ads', marketing: 'ads', explainer: 'all', '3d': 'all', game: 'all' } as const;
 
 // The catalogue searches the localized title, tags and description returned for this locale.
 const explainerTerms: Record<Locale, string> = {

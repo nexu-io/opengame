@@ -230,6 +230,7 @@ export function resolveRouteArrival(page: WorkspacePage, templatesPage: boolean)
   if (page.scenarioHub) return 'workflows';
   if (page.scenario) return 'workflow:' + page.scenario;
   if (page.specialty?.id === 'game' && !page.skills) return 'game';
+  if (page.specialty?.id === 'ads' && !page.skills) return 'ads';
   if (page.designProject) return 'design:project';
   if (page.designScene === 'projects') return 'design:projects';
   return null;
@@ -242,6 +243,7 @@ export function routeArrivalTarget(view: string, page: WorkspacePage): { studio?
   if (view === 'workflows') return { studio: 'workflows', landing: true };
   if (view.startsWith('workflow:')) return { studio: 'workflows', scene: view.slice('workflow:'.length) };
   if (view === 'game') return { studio: 'game', landing: true };
+  if (view === 'ads') return { studio: 'ads', landing: true };
   if (view === 'design:projects') return { studio: 'design', scene: 'projects' };
   if (view === 'design:project') return { studio: 'design', scene: 'project-editor' };
   return {};

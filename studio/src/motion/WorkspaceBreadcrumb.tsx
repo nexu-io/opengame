@@ -15,8 +15,8 @@ function sourceLabel(href: string): string {
   if (page.settings === 'mcp') return 'MCP';
   if (page.settings === 'brand-kit') return 'Brand Kit';
   if (page.settings) return settingsSectionLabel(page.settings);
-  if (page.scenario) return findScenario(page.scenario)?.title ?? 'Workflows';
-  if (page.scenarioHub) return 'Workflows';
+  if (page.scenario) return findScenario(page.scenario)?.title ?? 'Ads Studio';
+  if (page.scenarioHub) return 'Ads Studio';
   if (page.studio) return page.studio.scene.label;
   if (page.designScene) return 'Design Studio';
   if (page.modelHub) return findModelHub(page.modelHub)?.latestModel ?? 'Model details';

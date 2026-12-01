@@ -156,6 +156,7 @@ export function RouteViewport({
   ]);
   const superAgentActive = page.superAgent && !templatesPage && !settings;
   const gameStudioActive = page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
+  const adsStudioActive = page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
   const unifiedSuperAgentActive = superAgentActive || gameStudioActive;
   const mcpPage = settings === 'mcp' && (
     <LazyMcpConnectionPage
@@ -233,7 +234,7 @@ export function RouteViewport({
         </RouteSurface>
       </KeepAliveSlot>
 
-      {page.scenarioHub && !templatesPage && !settings && (
+      {(page.scenarioHub || adsStudioActive) && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
           <RouteSurface>
             <LazyScenarioHub
@@ -242,6 +243,12 @@ export function RouteViewport({
               onCategory={scenarioCategory => navigatePage({ scenarioCategory }, true)}
               onOpenScenario={(id, runId) => openScenario(id, runId, true)}
               onExplore={returnToExplore}
+              isMarketingRoute={adsStudioActive}
+              skillId={adsStudioActive ? page.skill : null}
+              onSkillChange={skill => navigatePage({ skill })}
+              onCreate={openStudioFromPage}
+              skillBriefs={skillBriefs.current}
+              hasProject={Boolean(projectId)}
             />
           </RouteSurface>
         </div>
@@ -552,6 +559,7 @@ export function RouteViewport({
 
       {(skillsOpen || page.specialty) &&
         !(page.specialty?.id === 'game' && !skillsOpen) &&
+        !(page.specialty?.id === 'ads' && !skillsOpen) &&
         !settings &&
         !templatesPage && (
           <div className="om-skills-host om-route-surface">

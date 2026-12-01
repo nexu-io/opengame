@@ -698,10 +698,12 @@ Studio recovery keeps request acknowledgement separate from execution outcome. A
 
 ## Page arrivals, Game Studio and cloud sharing
 
-Every workspace surface reports one `page_view` when the user arrives. Game Studio, Super Agent, Workflows (hub and each
+Every workspace surface reports one `page_view` when the user arrives. Game Studio, Ads Studio (`/studios/ads`), Super Agent, Workflows (hub and each
 workflow), the Design project list and the Design project editor use `page_name=creative_studio` with `studio_id`
-`game`, `super-agent`, `workflows` or `design`; `scene_id` carries the Super Agent mode, the workflow id, `projects` or
+`game`, `ads`, `super-agent`, `workflows` or `design`; `scene_id` carries the Super Agent mode, the workflow id, `projects` or
 `project-editor`. Opening a game, a chat or a workflow step inside the same surface is not a new arrival.
+
+Ads Studio (`/studios/ads`, `/scenarios`, and `/scenarios/:id`) also reports its hub, recreate-modal, and 3-step workbench funnel with `page_name=creative_studio` and `studio_id=ads`: `ui_click` across `ads_hero` (`start_use`, `scroll_to_section`, `open_template`, `try_prompt`), `ads_kits` (`category_select`, `open_scene`), `ads_templates` (`category_select`, `open_template`, `load_more`), `ads_recreate` (`start_use` with `template_action=recreate_submit`, `open_studio`), and `ads_workbench` (`select_chapter` with `chapter_index`, `create_asset`, `open_editor`); `surface_view` (`ads_recreate/modal`, deduplicated per template open); and `studio_asset_import_result` (`entry_point=template_reference`) on reference image uploads. Prompts, URLs, brand names, selling points, file names, and raw errors are never reported.
 
 Game Studio reports the try → create/remix → hand off → play → share funnel with `studio_id=game`:
 
