@@ -30,8 +30,6 @@
 .om-game-board-name strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--motion-text-body); font-weight: var(--motion-weight-bold); }
 .om-game-board-metric { overflow: hidden; color: var(--motion-muted); font-size: var(--motion-text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
 .om-game-board-author { overflow: hidden; color: var(--motion-muted); font-size: var(--motion-text-xs); white-space: nowrap; text-overflow: ellipsis; }
-.om-game-board-formula { margin: var(--motion-space-8) calc(-1 * var(--motion-space-12)) 0; padding: var(--motion-space-12) var(--motion-space-12) var(--motion-space-16);
-  border-block-start: 1px solid color-mix(in srgb, var(--motion-text) 8%, transparent); color: var(--motion-dim); font-size: var(--motion-text-xs); line-height: 1.4; text-align: center; }
 @media (max-width: 720px) {
   .om-game-boards-scroll { grid-auto-columns: 100%; }
 }

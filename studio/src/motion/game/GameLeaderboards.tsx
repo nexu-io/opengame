@@ -9,13 +9,13 @@ import { useCardImpressions } from '../useTemplateImpressions';
 import { reportLeaderboardChipClick, reportLeaderboardClick, reportLeaderboardShown, reportLeaderboardTabShown } from './gameTracking';
 import './gameLeaderboards.css';
 
-const boardCopy: Record<LeaderboardId, { title: string; formula: string; icon: string }> = {
-  monetize: { title: 'WeChat Mini Game earners', formula: 'Portrait money-making templates suited to WeChat Mini Games, in recommended order', icon: 'gamepad-line' },
-  new: { title: 'New games', formula: 'Most recently added first', icon: 'time-line' },
-  social: { title: 'Viral on social', formula: "Views on the creator's original X post (2026-11-20)", icon: 'share-forward-line' },
-  origin_earn: { title: 'Original hits', formula: 'Public chart position of the original game, not earnings on OpenGame', icon: 'bar-chart-box-line' },
-  hot: { title: 'Trending', formula: 'People who remixed it in the last 7 days', icon: 'fire-line' },
-  remix: { title: 'Most remixed', formula: 'Published remixes in the last 7 days', icon: 'file-copy-line' },
+const boardCopy: Record<LeaderboardId, { title: string; icon: string }> = {
+  monetize: { title: 'WeChat Mini Game earners', icon: 'gamepad-line' },
+  new: { title: 'New games', icon: 'time-line' },
+  social: { title: 'Viral on social', icon: 'share-forward-line' },
+  origin_earn: { title: 'Original hits', icon: 'bar-chart-box-line' },
+  hot: { title: 'Trending', icon: 'fire-line' },
+  remix: { title: 'Most remixed', icon: 'file-copy-line' },
 };
 
 /** Boards shown in the first release, in display order; trending and remix boards wait for cloud remix data. */
@@ -77,7 +77,6 @@ function LeaderboardColumn({ board, getTitle, onOpen }: {
         <LeaderboardRow entry={entry} title={getTitle(entry.game)} onOpen={() => onOpen(entry)} />
       </li>)}
     </ol>
-    <p className="om-game-board-formula">{t(copy.formula)}</p>
   </section>;
 }
 
