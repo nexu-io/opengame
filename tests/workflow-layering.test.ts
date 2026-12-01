@@ -479,6 +479,34 @@ test('openmotion-game prioritizes multimodal discovery, 3-view->3D slot, and man
   assert.match(rubric.content, /looping BGM/);
 });
 
+test('game, media, and video skills align spend consent with host-managed controls and drop upfront local publication questions', async () => {
+  const gameStart = await getWorkflow('start', 'game');
+  const gameGates = await getWorkflow('gates', 'game');
+  const mediaStart = await getWorkflow('start', 'media');
+  const mediaMaterials = await getWorkflow('materials', 'media');
+  const mediaPlanning = await getWorkflow('planning', 'media');
+  const videoRecreate = await getWorkflow('start', 'recreate');
+
+  // Local-market publication is no longer an upfront blocking question before building.
+  assert.doesNotMatch(gameStart.content, /Ask \*\*at most two short questions\*\* only when missing: local-market publication consent/);
+  assert.match(gameStart.content, /Do \*\*not\*\* ask upfront for local-market publication consent/);
+  assert.match(gameStart.content, /call `openmotion_game_publish` only when the user explicitly asks to publish/);
+
+  // Studio / host-managed generation consent skips redundant text spend prompts across game, media, and video skills.
+  assert.match(gameStart.content, /skip inside Studio or any host that manages generation consent/i);
+  assert.match(gameGates.content, /skip if already granted or managed by Studio\/host generation consent settings/i);
+  assert.match(mediaStart.content, /Inside Studio or any host that manages multimodal generation consent automatically via workspace settings or a built-in approval card, skip redundant text spend-consent prompts/i);
+  assert.match(mediaMaterials.content, /when not already managed by Studio\/host generation consent settings/i);
+  assert.match(mediaPlanning.content, /unless already managed by Studio\/host generation consent settings/i);
+  assert.match(videoRecreate.content, /skip this text question when Studio\/host generation consent settings already manage approval/i);
+
+  // External MCP hosts without built-in approval controls still keep single batched spend approval,
+  // and sign-in / Plus upgrade / low-balance onboarding handoffs remain unchanged.
+  assert.match(mediaStart.content, /In external MCP hosts without built-in generation approval controls[\s\S]*ask whether they agree to spend/i);
+  assert.match(mediaStart.content, /keep sign-in, OpenDesign Plus upgrade, and low-balance setup handoffs unchanged/i);
+  assert.match(gameStart.content, /agent_media_balance_low/);
+});
+
 test('thin routers obey size budget, isolate model scaffolding, and video helpers self-locate', async () => {
   for (const thin of ['openmotion/SKILL.md', 'openmotion-video/SKILL.md']) {
     const body = await readFile(new URL(thin, skillRoot), 'utf8');

@@ -2196,9 +2196,12 @@ test('updateMeta supports correcting playableAd, orientation, and classification
     playableAd: true,
   });
   assert.equal(created.game.playableAd, true);
-  // Neutral metadata hint replaces mandatory playable-ad recipe command in agentInstruction.
+  // Neutral metadata hint replaces mandatory playable-ad recipe command in agentInstruction,
+  // and initial build instructions do not ask upfront for local-market publication consent.
   assert.match(created.agentInstruction, /UI composer metadata \(non-binding\)/);
-  assert.doesNotMatch(created.agentInstruction, /^[\s\S]*\nBuild a single-player game\. Ask for local-market publication consent only when missing\. Follow the playable-ad recipe/);
+  assert.doesNotMatch(created.agentInstruction, /Ask for local-market publication consent/i);
+  assert.match(created.agentInstruction, /call openmotion_game_publish only when the user explicitly asks to publish/);
+  assert.doesNotMatch(created.agentInstruction, /^[\s\S]*\nBuild a single-player game\. Follow the playable-ad recipe/);
 
   // Clearing playableAd refreshes stored rawPrompt so subsequent handoffs never resurrect Format: playable ad.
   const cleared = await service.updateMeta(created.game.id, { playableAd: false, genre: 'story', style: null, setting: null });

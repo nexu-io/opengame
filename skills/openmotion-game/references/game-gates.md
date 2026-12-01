@@ -15,11 +15,11 @@ Quality comes from a tight loop: explicit genre & invariant contract → paralle
 
 Avoid writing the entire presentation layer twice (graybox then full rewrite) unless the core mechanic itself is highly experimental:
 
-1. **Plan & Launch Assets Concurrently.** Write `design/plan.md`, `design/style.md`, and `design/assets.csv` (run [game-lookup.md](game-lookup.md) when triggered). If generating paid media, obtain one upfront spend confirmation and **submit the independent asset batch concurrently** right away.
+1. **Plan & Launch Assets Concurrently.** Write `design/plan.md`, `design/style.md`, and `design/assets.csv` (run [game-lookup.md](game-lookup.md) when triggered). If generating paid media, obtain one upfront spend confirmation when required (skip if already granted or managed by Studio/host generation consent settings) and **submit the independent asset batch concurrently** right away.
 2. **Build Core & Integrate Once.** While cloud media jobs run, author the core rules/physics, input layer, `window.__omGame` (`getState`, `getStats`, `sendAction`, `runSelfTests`), and `config` block. Once jobs finish, inspect via batch contact-sheet `read` (and `scripts/game-glb-inspect.mjs` for 3D GLBs) and wire completed assets directly into the live scene in one clean integration pass.
    - *Optional micro-prototype*: Only pause for a stripped-down graybox check first when the core mechanic or level generator is genuinely uncertain and needs early rule proof before investing in presentation.
 3. **Consolidated Verification & Independent Visual Review.** Run the verification stack matched to your architecture (below), capture multi-point gameplay screenshots (`{ type: "action", action }` + `{ type: "screenshot", label }`), and perform a fresh-eyes review against `design/plan.md` and `design/style.md` (if sub-agents are unavailable, re-read only plan/style/screenshots — never grade from memory). On heavy 3D or Remix builds, reserve one focused **Visual Clarity & Budget Pass** after full integration to trim blurry assets, excessive bloom/overexposure, or runaway multi-pass draw cost.
-4. **Deliver.** Finish `capture_cover` → `design/verification.md` → `validate` → `update_meta` → `set_status("ready")` → authorized `publish` cleanly inside the turn.
+4. **Deliver.** Finish `capture_cover` → `design/verification.md` → `validate` → `update_meta` → `set_status("ready")` (plus `publish` only when requested) cleanly inside the turn.
 
 ## Verification Boundaries (Match Harness to Architecture)
 

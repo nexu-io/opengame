@@ -170,7 +170,7 @@ export function buildGameHiddenInstructions(
   }
 
   const assetNote = instruction.includes('openmotion_media_use') ? '' : ` ${gameAssetInstructions}`;
-  const consentNote = ' (except a single sign-in/subscription setup handoff when planned multimodal providers are unavailable, or a single batched spend-consent check when priced media generation is planned)';
+  const consentNote = ' (except a single sign-in/subscription setup handoff when planned multimodal providers are unavailable; Studio manages multimodal generation consent automatically via workspace settings or its built-in approval card, so skip redundant text spend-consent prompts when the asset plan is clear)';
   return [
     instruction,
     extraNotes,
@@ -237,6 +237,8 @@ export function readDirectGameBrief(text: string, gameId: string): string | unde
   }
   if (markerStart < 0 || briefStart < 0) return;
   const steps = Math.max(
+    text.lastIndexOf(`\nBuild a single-player game. ${gameAssetInstructions}`, instructionEnd),
+    text.lastIndexOf('\nBuild a single-player game. Follow openmotion-media routing', instructionEnd),
     text.lastIndexOf('\nBuild a single-player game. Ask for local-market publication consent only when missing.', instructionEnd),
     text.lastIndexOf('\nAsk whether to publish to the local market only when the decision is missing.', instructionEnd),
     text.lastIndexOf('\nAsk at most two short questions (multiplayer mode and local-market publication)', instructionEnd),
