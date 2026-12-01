@@ -1117,6 +1117,16 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
   assert.match((await gameProjectsFor(store.directory).read(gameId, 'index.html')).content, /<title>新游戏名<\/title>/);
   assert.equal((await service.get(chat.id)).artifacts.find(item => item.id === gameArtifact.id)?.title, renamed.title);
 
+  // Authoritative artifact hydration clears stale playableAd=true and syncs scenario/subtitle after updateMeta.
+  await gameProjectsFor(store.directory).updateMeta(gameId, { playableAd: false, orientation: 'landscape' });
+  const clearedArtifact = (await service.get(chat.id)).artifacts.find(item => item.id === gameArtifact.id);
+  assert.equal(clearedArtifact?.playableAd, false);
+  assert.equal(clearedArtifact?.scenario, 'landscape');
+  assert.equal(clearedArtifact?.subtitle, 'shooter · Game Studio');
+
+  assert.match(SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
+  assert.match(CLAUDE_SUPER_AGENT_INSTRUCTIONS, /Treat UI composer selections .* as neutral metadata, never hard overrides/);
+
   await service.close();
 }));
 

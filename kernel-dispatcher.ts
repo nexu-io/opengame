@@ -580,7 +580,16 @@ export async function dispatchKernelTool(
       if (action === 'update_meta') {
         if (studio === 'game') {
           const safeParams = rejectControlParams(params, 'opendesign_project_write(action=update_meta, studio=game)');
-          return phase1.runSerialized(() => dispatchGameTool('motion_game_update_meta', { ...safeParams, id: args.projectId, ...(args.title ? { title: args.title } : {}) }, store.directory, phase1.runtimeRoot));
+          return phase1.runSerialized(() => dispatchGameTool('motion_game_update_meta', {
+            ...safeParams,
+            id: args.projectId,
+            ...(args.title !== undefined ? { title: args.title } : {}),
+            ...(args.genre !== undefined ? { genre: args.genre } : {}),
+            ...(args.style !== undefined ? { style: args.style } : {}),
+            ...(args.setting !== undefined ? { setting: args.setting } : {}),
+            ...(args.orientation !== undefined ? { orientation: args.orientation } : {}),
+            ...(args.playableAd !== undefined ? { playableAd: args.playableAd } : {}),
+          }, store.directory, phase1.runtimeRoot));
         }
         if (studio === 'design') {
           return phase1.runSerialized(() => dispatchDesignTool('motion_design_project', { action: 'rename', projectId: args.projectId, requestId: args.requestId, title: args.title ?? params.title, expectedTitle: params.expectedTitle }, store.directory, origin));

@@ -972,7 +972,8 @@ export function formatModePromptPrefix(
     if (layout) {
       parts.push(`Layout: ${layout === 'portrait' ? 'Portrait (9:16)' : 'Landscape (16:9)'}`);
     }
-    parts.push(`Players: ${isPlayableAd(options) ? 'Playable ad' : 'Single player'}`);
+    parts.push('Players: Single player');
+    if (isPlayableAd(options)) parts.push('Format hint: Playable ad (UI default, non-binding)');
     if (options.gameTemplate) parts.push(`Template: ${options.gameTemplate.title}`);
   } else {
     parts.push(`Mode: ${mode.label}`);

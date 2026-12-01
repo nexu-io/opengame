@@ -426,6 +426,30 @@ test('OpenDesign single top-level Skill references serve Kernel v2 workflow reso
     }),
     (err: any) => err.code === 'INVALID_ARGUMENT' && /set_appid/.test(err.message),
   );
+
+  // Flat playableAd=false and orientation updates propagate through opendesign_project_write(update_meta).
+  const adDraft = await phase1.callKernel('opendesign_project_write', {
+    action: 'create',
+    studio: 'game',
+    prompt: 'Idle cultivation progression game',
+    orientation: 'portrait',
+    playableAd: true,
+    requestId: 'req-ad-draft-1',
+  }) as any;
+  const adDraftId = adDraft?.projectId ?? adDraft?.game?.id ?? adDraft?.id;
+  assert.equal(adDraft?.game?.playableAd ?? adDraft?.playableAd, true);
+  const updated = await phase1.callKernel('opendesign_project_write', {
+    action: 'update_meta',
+    studio: 'game',
+    projectId: adDraftId,
+    playableAd: false,
+    orientation: 'landscape',
+    genre: 'story',
+    requestId: 'req-ad-clear-1',
+  }) as any;
+  assert.equal(updated.playableAd, false);
+  assert.equal(updated.orientation, 'landscape');
+  assert.equal(updated.genre, 'story');
 });
 
 test('ensureEditor safely preserves busy legacy daemon (HTTP 409) when opendesign_* is called', { skip: process.platform !== 'darwin' }, async t => {

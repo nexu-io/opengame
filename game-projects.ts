@@ -26,7 +26,7 @@ import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hos
 import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { zip } from './scripts/zip.mjs';
 import { escapeHtml } from './shared/scenario-content.ts';
-import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, isListedGameTemplate, isReadyBuiltInTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameCreated, type GameHandoff, type GameRemixOptions, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
+import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameCreated, type GameGenre, type GameHandoff, type GameRemixOptions, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
 import { isGameCatalogListId } from './shared/game-tools.ts';
 import { lookupCommunityShowcaseDetail } from './shared/community-games.ts';
 
@@ -462,9 +462,7 @@ export function remixCopyEditSteps(gameId: string): string {
 function instruction(game: GameCard, brief: GameBrief, remix = false, templateContext?: TemplateInstructionContext) {
   const summary = [brief.style && `${brief.style} style`, brief.genre && gameGenreLabels[brief.genre].toLowerCase(), brief.setting && `${brief.setting} setting`].filter(Boolean).join(', ');
   const prompt = formatGameBriefPrompt(brief.prompt, { orientation: brief.orientation, playableAd: brief.playableAd });
-  const assetInstructions = brief.playableAd
-    ? `Follow the playable-ad recipe in references/game-playable-ad.md. ${gameAssetInstructions}`
-    : gameAssetInstructions;
+  const assetInstructions = gameAssetInstructions;
   if (remix && templateContext?.readyBuiltInTemplate) {
     const overrides = templateContext.templateOverrides ?? [];
     const overrideLine = overrides.length > 0
@@ -1035,7 +1033,7 @@ export async function startGameBrowserPage(
 }
 
 type StoredGame = GameCard & { rawPrompt?: string; kit?: 'coop-3d' | 'arcade-2d' | 'starter'; pristineTemplateCopy?: boolean };
-type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n'>;
+type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n' | 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'>;
 type Viewer = { plays: number; reaction: -1 | 0 | 1; favorite: boolean };
 
 function syncLocalizedTitles(game: StoredGame) {
@@ -1716,7 +1714,8 @@ server.listen(port, '127.0.0.1', () => {
   }
   async updateMeta(id: string, patch: GameMetaPatch) { return this.mutate(async () => {
     const { dir } = await this.locate(id, true);
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !['title','description','controls','cover','i18n'].includes(key))) throw new GameError('Invalid metadata fields');
+    const allowedKeys = ['title','description','controls','cover','i18n','genre','style','setting','orientation','playableAd'];
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !allowedKeys.includes(key))) throw new GameError('Invalid metadata fields');
     const text = (key: string, value: unknown) => {
       const limit = key === 'title' ? 200 : key === 'controls' ? 4000 : 20000;
       if (typeof value !== 'string' || !value.trim() || value.length > limit) throw new GameError(`Invalid metadata ${key} (1–${limit} characters)`);
@@ -1724,6 +1723,26 @@ server.listen(port, '127.0.0.1', () => {
     };
     const changes: GameMetaPatch = {};
     for (const key of ['title','description','controls'] as const) if (Object.hasOwn(patch,key)) changes[key] = text(key,patch[key]);
+    if (Object.hasOwn(patch, 'genre')) {
+      if (typeof patch.genre !== 'string' || !(gameGenres as readonly string[]).includes(patch.genre)) throw new GameError('Invalid metadata genre');
+      changes.genre = patch.genre as GameGenre;
+    }
+    if (Object.hasOwn(patch, 'style')) {
+      if (patch.style !== null && (typeof patch.style !== 'string' || !(gameStyles as readonly string[]).includes(patch.style))) throw new GameError('Invalid metadata style');
+      changes.style = patch.style as GameStyle | null;
+    }
+    if (Object.hasOwn(patch, 'setting')) {
+      if (patch.setting !== null && (typeof patch.setting !== 'string' || !(gameSettings as readonly string[]).includes(patch.setting))) throw new GameError('Invalid metadata setting');
+      changes.setting = patch.setting as GameSetting | null;
+    }
+    if (Object.hasOwn(patch, 'orientation')) {
+      if (patch.orientation !== 'landscape' && patch.orientation !== 'portrait') throw new GameError('Invalid metadata orientation');
+      changes.orientation = patch.orientation;
+    }
+    if (Object.hasOwn(patch, 'playableAd')) {
+      if (typeof patch.playableAd !== 'boolean') throw new GameError('Invalid metadata playableAd');
+      changes.playableAd = patch.playableAd;
+    }
     if (Object.hasOwn(patch,'cover')) {
       const cover = cleanGamePath(patch.cover);
       if (/[?#]/.test(cover) || !/\.(?:png|jpe?g|webp|avif|gif|svg|ico)$/i.test(cover)) throw new GameError('cover must be a project-relative image path');
@@ -1742,6 +1761,16 @@ server.listen(port, '127.0.0.1', () => {
       }
     }
     const game = await jsonFile<StoredGame>(path.join(dir,'game.json'));
+    const nextOrientation = changes.orientation ?? game.orientation ?? 'landscape';
+    if (Object.hasOwn(changes, 'playableAd') && changes.playableAd === true) {
+      if (game.multiplayer || nextOrientation !== 'portrait') {
+        throw new GameError('playableAd requires a single-player portrait game');
+      }
+    } else if (changes.orientation === 'landscape' && !Object.hasOwn(changes, 'playableAd')) {
+      changes.playableAd = false;
+    }
+    const prePatchPrompt = game.rawPrompt ?? game.description;
+    const formatChanged = Object.hasOwn(changes, 'orientation') || Object.hasOwn(changes, 'playableAd');
     game.rawPrompt ??= game.description;
     // Merge locale fields so updating Chinese controls does not erase other translations.
     if (changes.i18n) {
@@ -1751,6 +1780,12 @@ server.listen(port, '127.0.0.1', () => {
     }
     if (game.titleCustomized) delete changes.title;
     Object.assign(game,changes);
+    if (formatChanged) {
+      game.rawPrompt = formatGameBriefPrompt(stripGameBriefPromptSuffixes(prePatchPrompt), {
+        orientation: game.orientation,
+        playableAd: game.playableAd,
+      });
+    }
     if (game.titleCustomized) syncLocalizedTitles(game);
     game.updatedAt = new Date().toISOString();
     await this.save(id, game); return this.get(id);

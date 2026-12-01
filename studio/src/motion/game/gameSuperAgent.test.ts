@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { GameProjects } from '../../../../game-projects';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../../shared/game-contract';
 import { isPlayableAdArtifact } from '../../../../shared/super-agent';
-import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
+import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, formatModePromptPrefix, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
 import {
   buildDirectGamePrompt,
   buildGameHiddenInstructions,
@@ -286,5 +286,19 @@ describe('editing a playable remix copy', () => {
     const text = buildGameHiddenInstructions(game({ remixOf: 'tpl', status: 'ready' }), 'This workspace game g1 is a remix game copied from a complete, playable built-in template.', undefined, { builtInTemplateRemix: true, hasUserPromptText: true, locale: 'en' });
     expect(text).toContain('keep the copy playable while you work (do not set its status to "building"');
     expect(text).toContain('verify once (openmotion_game_validate and a single openmotion_game_playtest)');
+  });
+
+  it('frames Game Studio UI composer selections as neutral non-binding metadata while preserving single-player signal', () => {
+    const adPrompt = buildDirectGamePrompt(game({ playableAd: true }), 'Build it');
+    expect(adPrompt).toContain('neutral UI metadata, non-binding');
+    expect(adPrompt).toContain('openmotion_game_update_meta');
+    expect(adPrompt).not.toContain('format=playable ad (follow the openmotion-game playable-ad recipe');
+    const prefix = formatModePromptPrefix(
+      { id: 'game', label: 'Game', placeholder: '', icon: 'gamepad-line', tone: 'agent' } as any,
+      { ...DEFAULT_MODE_COMPOSER_OPTIONS, gameOrientation: 'portrait', gamePlayableAd: true },
+      [],
+    );
+    expect(prefix).toContain('Players: Single player');
+    expect(prefix).toContain('Format hint: Playable ad (UI default, non-binding)');
   });
 });

@@ -2182,3 +2182,49 @@ test('injectCocosChunkGuardHtml resolves out-of-order Cocos SystemJS chunks:/// 
   assert.deepEqual(reg, [[], sentinelDeclare]);
   assert.equal(sys.registerRegistry['chunks:///_virtual/mvc_View.ts'], null);
 });
+
+test('updateMeta supports correcting playableAd, orientation, and classification metadata while refreshing rawPrompt cleanly', () => fixture(async (_, workspace) => {
+  const { service } = await fakeKits(workspace);
+  const created = await service.create({
+    prompt: 'Idle cultivation progression game with persistent saves',
+    genre: 'casual',
+    style: 'anime',
+    setting: 'fantasy',
+    multiplayer: false,
+    orientation: 'portrait',
+    playableAd: true,
+  });
+  assert.equal(created.game.playableAd, true);
+  // Neutral metadata hint replaces mandatory playable-ad recipe command in agentInstruction.
+  assert.match(created.agentInstruction, /UI composer metadata \(non-binding\)/);
+  assert.doesNotMatch(created.agentInstruction, /^[\s\S]*\nBuild a single-player game\. Ask for local-market publication consent only when missing\. Follow the playable-ad recipe/);
+
+  // Clearing playableAd refreshes stored rawPrompt so subsequent handoffs never resurrect Format: playable ad.
+  const cleared = await service.updateMeta(created.game.id, { playableAd: false, genre: 'story', style: null, setting: null });
+  assert.equal(cleared.playableAd, false);
+  assert.equal(cleared.genre, 'story');
+  assert.equal(cleared.style, null);
+  assert.equal(cleared.setting, null);
+  const handoffAfterClear = await service.handoff(created.game.id);
+  assert.doesNotMatch(handoffAfterClear.agentInstruction, /Format: playable ad/);
+  assert.match(handoffAfterClear.agentInstruction, /portrait 9:16 phone game/);
+
+  // Re-enabling playableAd works on single-player portrait, while contradictory landscape + playableAd=true rejects.
+  const reEnabled = await service.updateMeta(created.game.id, { playableAd: true });
+  assert.equal(reEnabled.playableAd, true);
+  await assert.rejects(
+    service.updateMeta(created.game.id, { orientation: 'landscape', playableAd: true }),
+    /playableAd requires a single-player portrait game/,
+  );
+
+  // Switching orientation to landscape alone auto-clears playableAd and strips portrait/ad suffixes.
+  const landscape = await service.updateMeta(created.game.id, { orientation: 'landscape' });
+  assert.equal(landscape.orientation, 'landscape');
+  assert.equal(landscape.playableAd, false);
+  const handoffLandscape = await service.handoff(created.game.id);
+  assert.doesNotMatch(handoffLandscape.agentInstruction, /Format: playable ad|portrait 9:16 phone game/);
+  await assert.rejects(
+    service.updateMeta(created.game.id, { playableAd: true }),
+    /playableAd requires a single-player portrait game/,
+  );
+}));
