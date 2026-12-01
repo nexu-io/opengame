@@ -13,9 +13,12 @@ import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
+import type { GameCard } from '../../../shared/game-contract';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
+import { FableModelHubView } from './FableModelHubView';
+import type { FableAgentSelectionMatch } from './model-hubs/fableCollection';
 import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
 import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -118,9 +121,10 @@ function ShowcaseHoverVideo({ src, poster }: { src: string; poster: string }) {
 }
 
 /** Aggregates one model family: what it is, what to make with it, and whether this installation can use it. */
-export function ModelHub({ id, onExplore, onProvider, onModel, onUse, onScene, onSettings, onStartScenario, hasProject = false }: {
-  id: string; hasProject?: boolean; onExplore: () => void; onProvider: (provider: string) => void; onModel: (id: string) => void;
+export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse, onScene, onSettings, onStartScenario, onPlayGame, onBuildGame, onRemixGame, hasProject = false }: {
+  id: string; backLabel?: string; hasProject?: boolean; onExplore: () => void; onProvider: (provider: string) => void; onModel: (id: string) => void;
   onUse: () => void; onScene?: (destination: StudioDestination, seed?: string | AssetDraft) => void; onSettings: (section: 'account' | 'subscription') => void; onStartScenario?: () => void;
+  onPlayGame?: (game: GameCard) => void; onBuildGame?: (preferredSelection?: FableAgentSelectionMatch | null) => void; onRemixGame?: (game: GameCard) => void;
 }) {
   const { t, locale } = useI18n();
   const bfActive = useBlackFridayActive();
@@ -162,7 +166,7 @@ export function ModelHub({ id, onExplore, onProvider, onModel, onUse, onScene, o
   const search = useRef<HTMLInputElement>(null);
   const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   const hub = findModelHub(id);
-  const { catalog, failed, retry } = useMediaCatalog(Boolean(hub));
+  const { catalog, failed, retry } = useMediaCatalog(Boolean(hub && hub.kind !== 'game'));
   const account = useAccountSummary();
   const signedIn = account.account?.state === 'signed-in';
   // One view per visit, once the sign-in state is known (or could not be read).
@@ -272,6 +276,22 @@ export function ModelHub({ id, onExplore, onProvider, onModel, onUse, onScene, o
     <div><BackToExploreButton onClick={onExplore} /></div>
     <section><h1 className="om-title">{t('Page unavailable')}</h1><p className="om-muted">{id}</p></section>
   </div></main>;
+  if (hub.kind === 'game') {
+    return (
+      <FableModelHubView
+        hub={hub}
+        signedIn={signedIn}
+        backLabel={backLabel}
+        onExplore={onExplore}
+        onProvider={onProvider}
+        onSettings={onSettings}
+        onUse={onUse}
+        onPlayGame={onPlayGame}
+        onBuildGame={onBuildGame}
+        onRemixGame={onRemixGame}
+      />
+    );
+  }
   const providers = catalog?.status.providers ?? [];
   const served = (catalog?.models ?? [])
     .filter(model => hub.modelPattern.test(model.id) || hub.modelPattern.test(model.modelId) || hub.modelPattern.test(model.label))

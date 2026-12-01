@@ -1,5 +1,6 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, type ReactNode, type RefObject } from 'react';
+import { Suspense, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import { findScenario, type ScenarioId } from '../../../shared/scenarios';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
@@ -18,7 +19,8 @@ import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import type { ExploreFilters, SettingsSection, WorkspacePage, WorkspacePagePatch } from '../motion/workspacePageRouting';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
-import type { WorkspaceSource } from '../utils/workspaceHistory';
+import type { FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
+import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import {
   LazyAssetsPage,
   LazyBrandKitPage,
@@ -146,6 +148,35 @@ export function RouteViewport({
   selectAssetRoute,
 }: RouteViewportProps) {
   const { t } = useI18n();
+  const [externalGameRemixSeed, setExternalGameRemixSeed] = useState<{ id: number; game: GameCard; promptOverride?: string } | null>(null);
+  const [externalSelectionSeed, setExternalSelectionSeed] = useState<{
+    id: number;
+    preferredSelection?: FableAgentSelectionMatch | null;
+    targetLabel?: string;
+  } | null>(null);
+  const remixSeedSeqRef = useRef(0);
+  const openGameStudioDetail = (gameId?: string) => {
+    const gameStudio = creativeStudios.find(
+      (s): s is TechniqueStudio => s.surface === 'techniques' && s.id === 'game',
+    );
+    if (gameStudio) {
+      navigatePage(
+        { specialty: gameStudio, gameId: gameId ?? null, skill: null, templates: false, ...lastExplore },
+        false,
+        'from-page',
+      );
+    }
+  };
+  const returnFromGameStudio = () => {
+    if (source) {
+      try {
+        if (new URL(source.href).pathname.startsWith('/model-hub/') && restoreWorkspaceSource(source)) return;
+      } catch {
+        // Ignore malformed source href and fall back to Explore.
+      }
+    }
+    returnToExplore();
+  };
   const { settings, assets: assetsOpen, skills: skillsOpen } = page;
   const activeRoute = resolveActiveWorkspaceRoute(page, { templatesPage, standaloneMcp });
   const keepAliveRouteId = activeRoute.id === 'game' ? 'agent' : activeRoute.id;
@@ -347,7 +378,8 @@ export function RouteViewport({
             <LazyModelHub
               id={page.modelHub}
               hasProject={Boolean(projectId)}
-              onExplore={returnToExplore}
+              backLabel={fromSuperAgent ? t('Back to {studio}', { studio: t('Game Studio') }) : undefined}
+              onExplore={fromSuperAgent ? returnToSuperAgent : returnToExplore}
               onModel={openModelFromPage}
               onSettings={openSettings}
               onProvider={provider => navigatePage({ settings: 'providers', provider, templates: false })}
@@ -356,6 +388,19 @@ export function RouteViewport({
               onStartScenario={
                 page.modelHub === 'gemini-4' ? () => openScenario('gemini-4-neon', undefined, true) : undefined
               }
+              onPlayGame={game => openGameStudioDetail(game.id)}
+              onBuildGame={preferredSelection => {
+                setExternalSelectionSeed({
+                  id: ++remixSeedSeqRef.current,
+                  preferredSelection,
+                  targetLabel: 'Claude Fable 5.2',
+                });
+                navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', templates: false });
+              }}
+              onRemixGame={game => {
+                setExternalGameRemixSeed({ id: ++remixSeedSeqRef.current, game });
+                navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', templates: false });
+              }}
             />
           </RouteSurface>
         </div>
@@ -502,7 +547,7 @@ export function RouteViewport({
             requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
             requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
             requestedGameId={gameStudioActive ? (page.gameId ?? null) : null}
-            onBack={gameStudioActive ? returnToExplore : undefined}
+            onBack={gameStudioActive ? returnFromGameStudio : undefined}
             onChangeRequestedMode={mode => {
               navigatePage(
                 {
@@ -535,6 +580,9 @@ export function RouteViewport({
             }
             onOpenDesignProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
             onOpenMotionProject={id => { void openMotionProject(id); }}
+            onOpenModelHub={openModelHub}
+            externalGameRemixSeed={externalGameRemixSeed}
+            externalSelectionSeed={externalSelectionSeed}
             onOpenAsset={(assetId, assetVersion) => navigatePage(
               { assets: true, assetId, assetVersion: assetVersion ?? null, templates: false },
               false,

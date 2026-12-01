@@ -49,6 +49,7 @@ import { reportGameAction, reportGameClick, reportGameCreate } from '../motion/g
 import { gatewayRequest } from '../motion/gatewayClient';
 import { openAgentRuntimesSettings, useAgentRuntimes } from '../motion/useAgentRuntimes';
 import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
+import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
 import { ConversationSidebar } from './ConversationSidebar';
@@ -505,6 +506,7 @@ export function SuperAgentWorkspace({
   onOpenDesignProject,
   onOpenMotionProject,
   onOpenGameStudio,
+  onOpenModelHub,
   onOpenAsset,
   onOpenBrandKit,
   onOpenAgentSettings,
@@ -512,6 +514,8 @@ export function SuperAgentWorkspace({
   onOpenProviderSettings,
   onOpenAccountSettings,
   onOpenMcp,
+  externalGameRemixSeed = null,
+  externalSelectionSeed = null,
 }: {
   active: boolean;
   chatId: string | null;
@@ -525,6 +529,7 @@ export function SuperAgentWorkspace({
   onOpenDesignProject: (projectId: string) => void;
   onOpenMotionProject: (projectId: string) => void;
   onOpenGameStudio?: (gameId?: string) => void;
+  onOpenModelHub?: (id: string) => void;
   onOpenAsset: (assetId: string, versionId?: string) => void;
   onOpenBrandKit: (kitId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -532,6 +537,12 @@ export function SuperAgentWorkspace({
   onOpenProviderSettings?: (provider?: string, entryFrom?: ProviderSetupEntry) => void;
   onOpenAccountSettings?: () => void;
   onOpenMcp: () => void;
+  externalGameRemixSeed?: { id: number; game: GameCard; promptOverride?: string } | null;
+  externalSelectionSeed?: {
+    id: number;
+    preferredSelection?: FableAgentSelectionMatch | null;
+    targetLabel?: string;
+  } | null;
 }) {
   const { t, locale } = useI18n();
   const { toasts, showToast, dismissToast } = useToast();
@@ -591,10 +602,20 @@ export function SuperAgentWorkspace({
     mode?: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId;
   } | null>(null);
-  const [gameTemplateSeed, setGameTemplateSeed] = useState<{ id: number; game: GameCard } | null>(null);
+  const [gameTemplateSeed, setGameTemplateSeed] = useState<{ id: number; game: GameCard; promptOverride?: string } | null>(null);
   const [latestRemixedGame, setLatestRemixedGame] = useState<GameCard | null>(null);
   const playedGamesRef = useRef<Map<string, GameCard>>(new Map());
   const handoffSeqRef = useRef(0);
+  const appliedExternalRemixIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!externalGameRemixSeed || appliedExternalRemixIdRef.current === externalGameRemixSeed.id) return;
+    appliedExternalRemixIdRef.current = externalGameRemixSeed.id;
+    setGameTemplateSeed({
+      id: ++handoffSeqRef.current,
+      game: externalGameRemixSeed.game,
+      promptOverride: externalGameRemixSeed.promptOverride,
+    });
+  }, [externalGameRemixSeed]);
   const [pendingAutoSends, setPendingAutoSends] = useState<{ id: number; payload: SuperAgentHandoffPayload }[]>([]);
   const pendingAutoSend = pendingAutoSends[0];
   const dispatchedHandoffIdsRef = useRef<Set<number>>(new Set());
@@ -605,6 +626,34 @@ export function SuperAgentWorkspace({
     reasoning: 'default',
   });
   const userPickedEngineRef = useRef(false);
+  const appliedExternalSelectionIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!externalSelectionSeed || appliedExternalSelectionIdRef.current === externalSelectionSeed.id) return;
+    const resolved = externalSelectionSeed.preferredSelection ?? resolveFableAgentSelection(agents);
+    if (!resolved) {
+      if (!agentDir) return;
+      appliedExternalSelectionIdRef.current = externalSelectionSeed.id;
+      const target = externalSelectionSeed.targetLabel ?? 'Claude Fable 5.2';
+      showToast(t('Choose or configure {target} in the model picker below.', { target }), 'info', 'feedback');
+      return;
+    }
+    appliedExternalSelectionIdRef.current = externalSelectionSeed.id;
+    userPickedEngineRef.current = true;
+    setSelection(prev => ({
+      ...prev,
+      engine: resolved.engine,
+      model: resolved.model,
+      reasoning: 'default',
+    }));
+    const target = externalSelectionSeed.targetLabel ?? 'Claude Fable 5.2';
+    showToast(
+      resolved.exactFable
+        ? t('Switched model to {model}', { model: resolved.label })
+        : t('Switched to {agent} for {target}', { agent: resolved.label, target }),
+      'info',
+      'feedback',
+    );
+  }, [externalSelectionSeed, agentDir, agents, showToast, t]);
   const preflightCheckedRef = useRef(false);
   const [permissionMode, setPermissionMode] = useState<SuperAgentPermissionMode>(() => savedPermissionMode());
   const [followUpBehavior] = useFollowUpBehavior();
@@ -2931,6 +2980,7 @@ export function SuperAgentWorkspace({
             onOpenRuntimeSettings={openRuntimes}
             onOpenModelSettings={onOpenModelSettings}
             onOpenGameStudio={onOpenGameStudio ? () => onOpenGameStudio() : undefined}
+            onOpenModelHub={onOpenModelHub}
             onOpenMcp={onOpenMcp}
             onError={message => showToast(message)}
           />

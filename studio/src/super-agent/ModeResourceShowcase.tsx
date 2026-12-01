@@ -18,6 +18,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData';
 import { cinemaTemplates } from '../motion/cinemaTemplates';
 import { gptImageStory, seedanceStory } from '../motion/exploreModelStories';
+import { FableCollectionSpotlight } from '../motion/FableShowcasePrimitives';
+import { FABLE_5_2_HUB_ID } from '../motion/model-hubs/fableCollection';
 import { GameLeaderboards } from '../motion/game/GameLeaderboards';
 import { GameMasonry, interleavePortrait } from '../motion/game/GameMasonry';
 import {
@@ -977,6 +979,8 @@ export function ModeResourceShowcase({
   onFocusComposer,
   onPickPrompt,
   onOpenAllResources,
+  onOpenGameStudio,
+  onOpenModelHub,
   onClose,
 }: {
   active?: boolean;
@@ -1001,6 +1005,7 @@ export function ModeResourceShowcase({
   onPickPrompt: (prompt: string, meta?: PickPromptMeta) => void;
   onOpenAllResources: (category: ResourceCategoryTab) => void;
   onOpenGameStudio?: () => void;
+  onOpenModelHub?: (id: string) => void;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -2020,6 +2025,18 @@ export function ModeResourceShowcase({
       {mode.id !== 'coding' && (
       <section ref={showcaseSectionRef} className="om-sa-showcase-panel" aria-labelledby={templateHeadingId}>
         <h3 id={templateHeadingId} className="om-sa-showcase-heading">{t('Discover templates')}</h3>
+        {mode.id === 'game' && onOpenModelHub && (
+          <FableCollectionSpotlight
+            variant="banner"
+            onOpen={() => {
+              reportGameClick('game_market', 'open_collection', null, {
+                collection_id: FABLE_5_2_HUB_ID,
+                hub_id: FABLE_5_2_HUB_ID,
+              });
+              onOpenModelHub(FABLE_5_2_HUB_ID);
+            }}
+          />
+        )}
         <div className="om-sa-showcase-bar">
           <div
             ref={tabsRef}

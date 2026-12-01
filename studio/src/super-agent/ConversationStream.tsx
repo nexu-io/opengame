@@ -309,6 +309,7 @@ export function ConversationStream({
   onOpenRuntimeSettings,
   onOpenModelSettings,
   onOpenGameStudio,
+  onOpenModelHub,
   onOpenMcp,
   onError,
 }: {
@@ -337,7 +338,7 @@ export function ConversationStream({
     mode?: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId;
   } | null;
-  gameTemplateSeed?: { id: number; game: GameCard } | null;
+  gameTemplateSeed?: { id: number; game: GameCard; promptOverride?: string } | null;
   agents: LocalAgent[];
   agentsLoaded?: boolean;
   runtimes?: AgentRuntimeInfo[];
@@ -415,6 +416,7 @@ export function ConversationStream({
   onOpenRuntimeSettings?: () => void;
   onOpenModelSettings?: () => void;
   onOpenGameStudio?: () => void;
+  onOpenModelHub?: (id: string) => void;
   onOpenMcp: () => void;
   onError: (message: string) => void;
 }) {
@@ -612,7 +614,14 @@ export function ConversationStream({
       setActiveModeId('game');
       updateModeOptions({ gameTemplate: picked });
     }
-    setGameExampleDraft(getGameRemixPrompt(picked));
+    if (gameTemplateSeed.promptOverride?.trim()) {
+      const customPrompt = gameTemplateSeed.promptOverride.trim();
+      gameExampleDraftRef.current = customPrompt;
+      setText(customPrompt);
+      composerRef.current?.setPlainText(customPrompt);
+    } else {
+      setGameExampleDraft(getGameRemixPrompt(picked));
+    }
     requestAnimationFrame(focusModeComposer);
   }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, getGameRemixPrompt, setGameExampleDraft, updateModeOptions]);
 
@@ -2015,6 +2024,7 @@ export function ConversationStream({
                 setMentionMenuOpen(true);
               }}
               onOpenGameStudio={onOpenGameStudio}
+              onOpenModelHub={onOpenModelHub}
               onClose={exitActiveMode}
             />
           ) : (

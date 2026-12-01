@@ -41,6 +41,8 @@ import { optionId, send, slugField } from './reporting';
 import { ExploreDesignSection } from '../design/scenes/ExploreDesignSection';
 import type { DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
+import { FableCollectionSpotlight } from './FableShowcasePrimitives';
+import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 import { ScenarioHighlights } from './ScenarioHighlights';
 import './sceneDiscovery.css';
 
@@ -520,6 +522,13 @@ function ExploreCollection({ community, root, firstPages, blackFridayHero, ...pr
       {props.onStartScenario && props.onOpenScenarioHub && (
         <ScenarioHighlights onStartScenario={props.onStartScenario} onOpenHub={props.onOpenScenarioHub} />
       )}
+      <FableCollectionSpotlight
+        variant="explore"
+        onOpen={() => {
+          reportCreativeClick('explore', 'explore_collection', 'open_collection', { collection: FABLE_5_2_HUB_ID });
+          props.onModelHub(FABLE_5_2_HUB_ID);
+        }}
+      />
       <ExploreHighlights onChooseStudio={onChooseStudio} onOpenBlackFriday={props.onOpenBlackFriday} />
       <GameStories onOpenGameStudio={openGameStudio} onBuildGameInSuperAgent={openGameInSuperAgent} />
       <ClaudeStories onClaude={example => props.onMcp('claude', example)} />
