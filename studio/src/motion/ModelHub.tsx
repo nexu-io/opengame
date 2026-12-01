@@ -242,7 +242,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
   const markBfPillCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_bf_pill');
   const bfPillReportedRef = useRef<string | null>(null);
   const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
-  const showBfPill = Boolean(hub && isShowcaseHub && bfActive && promoBadgeText);
+  const showBfPill = Boolean(hub && bfActive && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
   useEffect(() => {
     if (!hub || !showBfPill) { bfPillImpressionEntryRef.current = null; return; }
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
@@ -281,6 +281,8 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       <FableModelHubView
         hub={hub}
         signedIn={signedIn}
+        bfEntryId={entryId}
+        onRotateBfEntryId={() => setEntryId(newCampaignEntryId())}
         backLabel={backLabel}
         onExplore={onExplore}
         onProvider={onProvider}

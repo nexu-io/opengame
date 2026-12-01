@@ -61,6 +61,16 @@ export function reportCreativePageView(page: ViewPage, hasProject: boolean, targ
 
 
 
+export function reportExploreCollectionBannerView(collectionId: string) {
+  send('surface_view', {
+    page_name: 'explore',
+    area: 'explore_collection',
+    element: 'banner',
+    ...slugField('collection_id', collectionId),
+    ...slugField('hub_id', collectionId),
+  });
+}
+
 // ---------- Model hub ----------
 type HubArea = Extract<Click['area'], `hub_${string}`>;
 /** A model hub click. Video titles, creators and search text never become fields; a scene filter is sent as a stable id. */

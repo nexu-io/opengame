@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { StoryCard } from './ModelStoryGallery';
@@ -14,6 +14,8 @@ import {
 
 export interface FableCollectionSpotlightProps {
   variant?: 'banner' | 'explore';
+  active?: boolean;
+  onImpression?: () => void;
   onOpen: () => void;
 }
 
@@ -24,12 +26,21 @@ export interface FableCollectionSpotlightProps {
  */
 export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
   variant = 'banner',
+  active = true,
+  onImpression,
   onOpen,
 }: FableCollectionSpotlightProps) {
   const { t, locale } = useI18n();
   const games = useMemo(() => getFableCollectionGames(), []);
   const spotlightCovers = useMemo(() => getFableSpotlightCovers(games), [games]);
   const stacked = useMemo(() => [...spotlightCovers].reverse(), [spotlightCovers]);
+  const reportedRef = useRef(false);
+
+  useEffect(() => {
+    if (!active || !games.length || !onImpression || reportedRef.current) return;
+    reportedRef.current = true;
+    onImpression();
+  }, [active, games.length, onImpression]);
 
   if (!games.length) return null;
 

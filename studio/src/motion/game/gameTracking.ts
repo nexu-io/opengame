@@ -30,6 +30,16 @@ export function reportGameClick(area: GameArea, element: Click['element'], game?
   send('ui_click', { ...studio, area, element, ...(game ? gameFields(game) : {}), ...extra });
 }
 
+export function reportGameCollectionBannerView(collectionId: string) {
+  send('surface_view', {
+    ...studio,
+    area: 'game_market',
+    element: 'banner',
+    ...slugField('collection_id', collectionId),
+    ...slugField('hub_id', collectionId),
+  });
+}
+
 export type GameBrief = { genre: string | null; style: string | null; setting: string | null; orientation: 'landscape' | 'portrait'; multiplayer: boolean; playableAd: boolean; hasPrompt: boolean };
 
 /** One Start building or Remix attempt, reported once the local game service answered (or could not be reached). */

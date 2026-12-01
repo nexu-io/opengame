@@ -42,6 +42,8 @@ import { useProviderDirectory } from './useProviderDirectory';
 export interface FableModelHubViewProps {
   hub: ModelHub;
   signedIn: boolean;
+  bfEntryId?: string;
+  onRotateBfEntryId?: () => void;
   backLabel?: string;
   onExplore: () => void;
   onProvider: (provider: string) => void;
@@ -84,6 +86,8 @@ function preconnectExternalGame(game: GameCard) {
 export function FableModelHubView({
   hub,
   signedIn,
+  bfEntryId,
+  onRotateBfEntryId,
   backLabel,
   onExplore,
   onProvider,
@@ -99,7 +103,10 @@ export function FableModelHubView({
   const { data: agentDir } = useLocalAgents();
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
-  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
+  const [localBfEntryId, setLocalBfEntryId] = useState(newCampaignEntryId);
+  const activeBfEntryId = bfEntryId ?? localBfEntryId;
+  const rotateBfEntryId = onRotateBfEntryId ?? (() => setLocalBfEntryId(newCampaignEntryId()));
   const markBfPillCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_bf_pill');
   const [reducedMotion] = useState(() => (
     typeof window !== 'undefined'
@@ -213,7 +220,7 @@ export function FableModelHubView({
       return;
     }
     if (access.requiresUpgradeGate) {
-      const clickedId = entryId;
+      const clickedId = upgradeEntryId;
       trackHub('hub_hero', 'view_plans', {
         hookId: 'model_hub_upgrade',
         entryId: clickedId,
@@ -231,7 +238,7 @@ export function FableModelHubView({
           launchBuildWithFable();
         },
       });
-      setEntryId(newCampaignEntryId());
+      setUpgradeEntryId(newCampaignEntryId());
       return;
     }
     launchBuildWithFable();
@@ -284,7 +291,7 @@ export function FableModelHubView({
     if (spotlightCount < 2) return;
     setSpotlightIndex(prev => (prev + delta + spotlightCount) % spotlightCount);
   };
-  const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId, {
+  const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', activeBfEntryId, {
     studioId: 'game',
     modality: 'all',
   });
@@ -365,7 +372,7 @@ export function FableModelHubView({
                   href={pricingHref}
                   {...pricingLinkTargetProps()}
                   onClick={event => {
-                    const clickedId = entryId;
+                    const clickedId = activeBfEntryId;
                     markBfPillCheckoutReturn(clickedId);
                     trackHub('hub_header', 'claim_offer', {
                       hookId: 'model_hub_bf_pill',
@@ -376,7 +383,7 @@ export function FableModelHubView({
                       studioId: 'game',
                       modality: 'all',
                     });
-                    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+                    window.setTimeout(rotateBfEntryId, 0);
                   }}
                 >
                   {t('Black Friday 50% Off')}
