@@ -100,63 +100,65 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
   }
 
   return (
-    <section
-      className="om-fable-spotlight"
-      data-variant={variant}
-      data-collection={FABLE_5_2_HUB_ID}
-      aria-labelledby={`fable-spotlight-heading-${variant}`}
-      onClick={onOpen}
-    >
-      <div className="om-fable-spotlight-deck" aria-hidden="true">
-        <div className="om-fable-cover-stack">
-          {stacked.map(({ game, cover }, index) => (
-            <div
-              key={game.id}
-              className="om-fable-cover-card"
-              data-layer={3 - stacked.length + index}
-            >
-              <img
-                src={cover}
-                alt={localizedGameTitle(game, locale)}
-                loading="lazy"
-                decoding="async"
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="om-fable-spotlight-body">
-        <div className="om-fable-spotlight-eyebrow">
-          <span className="om-fable-model-pill">
-            <RemixIcon name="sparkling-line" size={13} />
-            <span>{t('New model showcase')} · Claude Fable 5.2</span>
-          </span>
+    <div className="om-fable-spotlight-host">
+      <section
+        className="om-fable-spotlight"
+        data-variant={variant}
+        data-collection={FABLE_5_2_HUB_ID}
+        aria-labelledby={`fable-spotlight-heading-${variant}`}
+        onClick={onOpen}
+      >
+        <div className="om-fable-spotlight-deck" aria-hidden="true">
+          <div className="om-fable-cover-stack">
+            {stacked.map(({ game, cover }, index) => (
+              <div
+                key={game.id}
+                className="om-fable-cover-card"
+                data-layer={3 - stacked.length + index}
+              >
+                <img
+                  src={cover}
+                  alt={localizedGameTitle(game, locale)}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+            ))}
+          </div>
         </div>
 
-        <h3 id={`fable-spotlight-heading-${variant}`} className="om-fable-spotlight-title">
-          {t('Fable 5.2 Game Showcase')}
-        </h3>
-        <p className="om-fable-spotlight-desc">
-          {t('Turn one prompt into a playable 3D or web game — play live or remix in one click.')}
-        </p>
-      </div>
+        <div className="om-fable-spotlight-body">
+          <div className="om-fable-spotlight-eyebrow">
+            <span className="om-fable-model-pill">
+              <RemixIcon name="sparkling-line" size={13} />
+              <span>{t('New model showcase')} · Claude Fable 5.2</span>
+            </span>
+          </div>
 
-      <div className="om-fable-spotlight-action">
-        <Button
-          type="button"
-          variant="primary"
-          className="om-button om-fable-spotlight-cta"
-          data-primary
-          onClick={event => {
-            event.stopPropagation();
-            onOpen();
-          }}
-        >
-          <span>{t('Explore collection')}</span>
-          <RemixIcon name="arrow-right-line" size={15} />
-        </Button>
-      </div>
-    </section>
+          <h3 id={`fable-spotlight-heading-${variant}`} className="om-fable-spotlight-title">
+            {t('Fable 5.2 Game Showcase')}
+          </h3>
+          <p className="om-fable-spotlight-desc">
+            {t('Turn one prompt into a playable 3D or web game — play live or remix in one click.')}
+          </p>
+        </div>
+
+        <div className="om-fable-spotlight-action">
+          <Button
+            type="button"
+            variant="primary"
+            className="om-button om-fable-spotlight-cta"
+            data-primary
+            onClick={event => {
+              event.stopPropagation();
+              onOpen();
+            }}
+          >
+            <span>{t('Explore collection')}</span>
+            <RemixIcon name="arrow-right-line" size={15} />
+          </Button>
+        </div>
+      </section>
+    </div>
   );
 });

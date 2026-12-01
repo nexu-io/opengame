@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -589,4 +591,35 @@ it('reports schema-valid surface_view impressions for Fable 5.2 entry banners an
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('uses container queries for narrow-pane Fable banner layout, wrapping option pills, and top clearance', async () => {
+  const onOpen = vi.fn();
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <FableCollectionSpotlight variant="banner" onOpen={onOpen} />
+      </I18nProvider>,
+    );
+  });
+
+  const host = container.querySelector<HTMLElement>('.om-fable-spotlight-host');
+  const banner = host?.querySelector<HTMLElement>('.om-fable-spotlight');
+  expect(host).not.toBeNull();
+  expect(banner).not.toBeNull();
+
+  const discoveryCss = readFileSync(path.resolve(__dirname, 'sceneDiscovery.css'), 'utf8');
+  expect(discoveryCss).toMatch(/\.om-fable-spotlight-host\s*\{[^}]*container:\s*fable-spotlight\s*\/\s*inline-size/s);
+  expect(discoveryCss).toMatch(/@container fable-spotlight \(width < 680px\)/);
+  expect(discoveryCss).not.toMatch(/@media\s*\(max-width:\s*760px\)\s*\{\s*\.om-fable-spotlight\b/);
+  expect(discoveryCss).toMatch(/\[data-motion-studio\]\s+\.om-fable-spotlight-cta[\s\S]*?white-space:\s*nowrap/);
+
+  const superAgentCss = readFileSync(path.resolve(__dirname, '../super-agent/superAgent.css'), 'utf8');
+  const narrow520Block = superAgentCss.slice(
+    superAgentCss.indexOf('@container sa-stream (max-width: 520px)'),
+    superAgentCss.indexOf('@container sa-stream (max-width: 460px)'),
+  );
+  expect(narrow520Block).toMatch(/\.om-sa-composer-top-bar\s*\{[^}]*flex-wrap:\s*wrap/s);
+  expect(narrow520Block).not.toMatch(/\.om-sa-composer-top-bar\s*\{[^}]*flex-wrap:\s*nowrap/s);
+  expect(superAgentCss).toMatch(/@container sa-stream \(max-width: 640px\)[\s\S]*?\.om-sa-stream\[data-mode='game'\]\s+\.om-sa-mode-showcase/);
 });
