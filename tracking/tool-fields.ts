@@ -22,6 +22,15 @@ const actionSets = {
   openmotion_design_comments: ['list', 'create', 'update', 'delete'],
 } as const;
 const targets = ['project', 'templates', 'providers'] as const;
+export const mcpCallerSurfaces = ['external_mcp', 'studio_super_agent', 'studio_asset_chat'] as const;
+export type McpCallerSurface = typeof mcpCallerSurfaces[number];
+export function normalizeMcpCallerSurface(raw: unknown): McpCallerSurface | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  return (mcpCallerSurfaces as readonly string[]).includes(normalized)
+    ? normalized as McpCallerSurface
+    : undefined;
+}
 export const capabilityExecutorKinds = ['model', 'prompt-preset', 'dedicated-model', 'service', 'script'] as const;
 export const mediaModalities = ['image', 'video', 'audio', '3d'] as const;
 export type MediaTelemetryModality = typeof mediaModalities[number];

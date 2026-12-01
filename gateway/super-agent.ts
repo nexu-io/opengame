@@ -109,7 +109,7 @@ import { resolveProviderSetupEntry, type ProviderSetupEntry } from '../shared/wo
 import { getWorkflow, workflowNames, workflowSections } from '../shared/workflow.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { accountMediaState } from './account-media.ts';
-import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgentModels } from './agent-discovery.ts';
+import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgentModels, withCallerSurfaceEnv } from './agent-discovery.ts';
 import { agentRuntimesFor, isLocalDirectEnabled } from './agent-runtimes.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
 import { AssetAgentRpc, codexAppServerArgs } from './asset-chat.ts';
@@ -1589,7 +1589,8 @@ const defaultClaudeRunner: ClaudeTurnRunner = async ({
   const { command, stdinPrompt } = await claudeCliInvocation(bin, baseArgs, instructions, prompt);
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
-    const child = adoptAgentProcess(spawn(command.bin, command.args, { ...command.spawnOptions, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), command.spawnOptions);
+    const spawnOptions = withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent');
+    const child = adoptAgentProcess(spawn(command.bin, command.args, { ...spawnOptions, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), spawnOptions);
     onStage?.(threadId ? 'session' : 'initialize');
     let buffer = '';
     let stderr = '';
@@ -3705,7 +3706,7 @@ export class SuperAgentConversations {
         }
       },
       command.args,
-      command.spawnOptions,
+      withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent'),
     );
     active.rpc = rpc;
     active.stage = 'initialize';
@@ -4255,6 +4256,7 @@ export class SuperAgentConversations {
               env: [
                 { name: 'OM_MCP_URL', value: mcpServer.url },
                 { name: 'OM_MCP_TOKEN', value: mcpServer.token },
+                { name: 'OPENGAME_CALLER_SURFACE', value: 'studio_super_agent' },
               ],
             },
           ]

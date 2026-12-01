@@ -23,7 +23,7 @@ import {
   type SuperAgentPlanEntry,
   type SuperAgentUsage,
 } from '../shared/super-agent.ts';
-import { adoptAgentProcess, agentInvocation, claudeCliInvocation } from './agent-discovery.ts';
+import { adoptAgentProcess, agentInvocation, claudeCliInvocation, withCallerSurfaceEnv } from './agent-discovery.ts';
 import { consumeSseFrames, sanitizeServiceError } from './agent-service-adapter.ts';
 import { AssetAgentRpc, codexAppServerArgs } from './asset-chat.ts';
 import { LocalAgentDirectory, resolveLocalAgent } from './local-agents.ts';
@@ -149,7 +149,8 @@ const bridgeClaudeRunner: ClaudeTurnRunner = async ({
   const { command, stdinPrompt } = await claudeCliInvocation(bin, baseArgs, instructions, prompt);
   signal.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
-    const child = adoptAgentProcess(spawn(command.bin, command.args, { ...command.spawnOptions, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), command.spawnOptions);
+    const spawnOptions = withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent');
+    const child = adoptAgentProcess(spawn(command.bin, command.args, { ...spawnOptions, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), spawnOptions);
     let buffer = '';
     let stderr = '';
     let settled = false;
@@ -658,7 +659,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
               }
             },
             command.args,
-            command.spawnOptions,
+            withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent'),
           );
 
           void (async () => {

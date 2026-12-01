@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentAuth, AgentDefinition, AgentModel } from '../shared/local-agents.ts';
+import type { McpCallerSurface } from '../tracking/tool-fields.ts';
 
 export type Probe = (bin: string, args: string[]) => Promise<{ ok: boolean; text: string }>;
 export type AcpDiscoveryOptions = {
@@ -21,9 +22,24 @@ const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 
 export type AgentInvocation = {
   bin: string;
   args: string[];
-  /** Present only for the cmd.exe fallback; spread into spawn/execFile options. */
-  spawnOptions?: { windowsVerbatimArguments: true };
+  /** Extra options merged into spawn/execFile (e.g. cmd.exe fallback flags or inherited caller-surface env). */
+  spawnOptions?: { windowsVerbatimArguments?: true; env?: NodeJS.ProcessEnv };
 };
+
+export function withCallerSurfaceEnv(
+  spawnOptions: AgentInvocation['spawnOptions'] | undefined,
+  surface: McpCallerSurface,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): { windowsVerbatimArguments?: true; env: NodeJS.ProcessEnv } {
+  return {
+    ...spawnOptions,
+    env: {
+      ...baseEnv,
+      ...spawnOptions?.env,
+      OPENGAME_CALLER_SURFACE: surface,
+    },
+  };
+}
 
 const WINDOWS_BATCH_RE = /\.(?:cmd|bat)$/i;
 const NODE_FLAG_RE = /^--?[a-zA-Z0-9][\w-]*(?:=[\w.,:@/+-]*)?$/;

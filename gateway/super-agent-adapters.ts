@@ -13,7 +13,7 @@ import {
   type SuperAgentTurnActivity,
   type SuperAgentUsage,
 } from '../shared/super-agent.ts';
-import { adoptAgentProcess, agentInvocation } from './agent-discovery.ts';
+import { adoptAgentProcess, agentInvocation, withCallerSurfaceEnv } from './agent-discovery.ts';
 import { superAgentError, type SuperAgentFailedStage } from '../tracking/tool-fields.ts';
 
 const STALE_ACP_SESSION_RE = /(?:thread|session|conversation|rollout).*(?:not found|missing|does not exist|expired|invalid|unknown)|(?:no conversation found|no session found|could not resume|failed to resume|cannot resume|could not load|failed to load|cannot load|unknown session|session expired)/i;
@@ -386,12 +386,13 @@ async function runSingleAcpAttempt(
   const { callbacks, cwd, mcpServers, model, reasoning, threadId, permissionMode, instructions, prompt, signal } = opts;
 
   await new Promise<void>((resolve, reject) => {
+    const spawnOptions = withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent');
     const child = adoptAgentProcess(spawn(command.bin, command.args, {
-      ...command.spawnOptions,
+      ...spawnOptions,
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-    }), command.spawnOptions);
+    }), spawnOptions);
 
     let seq = 0;
     const pending = new Map<number, {
@@ -1000,12 +1001,13 @@ export async function runAgyPrintStreamAdapter(opts: {
   await opts.callbacks.onStage?.('initialize');
   await opts.callbacks.onStatus('connecting', 'Antigravity');
   await new Promise<void>((resolve, reject) => {
+    const spawnOptions = withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent');
     const child = adoptAgentProcess(spawn(command.bin, command.args, {
-      ...command.spawnOptions,
+      ...spawnOptions,
       cwd: opts.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-    }), command.spawnOptions);
+    }), spawnOptions);
     let buffer = '';
     let stderr = '';
     let settled = false;
@@ -1184,7 +1186,8 @@ export async function runPiRpcAdapter(opts: {
   await opts.callbacks.onStage?.('turn');
   await opts.callbacks.onStatus('connecting', 'Pi');
   await new Promise<void>((resolve, reject) => {
-    const child = adoptAgentProcess(spawn(command.bin, command.args, { ...command.spawnOptions, cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), command.spawnOptions);
+    const spawnOptions = withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent');
+    const child = adoptAgentProcess(spawn(command.bin, command.args, { ...spawnOptions, cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), spawnOptions);
     let settled = false;
     let stderr = '';
     const msgId = randomUUID();
@@ -1319,12 +1322,13 @@ export async function runCliFallbackAdapter(opts: {
   const msgId = randomUUID();
 
   await new Promise<void>((resolve, reject) => {
+    const spawnOptions = withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent');
     const child = adoptAgentProcess(spawn(command.bin, command.args, {
-      ...command.spawnOptions,
+      ...spawnOptions,
       cwd: opts.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-    }), command.spawnOptions);
+    }), spawnOptions);
     let stdout = '';
     let stderr = '';
     let settled = false;

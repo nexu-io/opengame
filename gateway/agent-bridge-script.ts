@@ -501,7 +501,7 @@ class CodexAppRpc {
     this.sequence = 0;
     this.pending = new Map();
     this.buffer = '';
-    this.child = adoptAgentProcess(spawn(bin, args, { ...spawnOptions, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), spawnOptions);
+    this.child = adoptAgentProcess(spawn(bin, args, { ...spawnOptions, env: { ...process.env, ...spawnOptions?.env, OPENGAME_CALLER_SURFACE: 'studio_super_agent' }, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), spawnOptions);
     this.child.stderr.resume();
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', chunk => {
@@ -944,7 +944,7 @@ async function runMain() {
         let msgId = randomUUID();
         const toolInputs = new Map();
         await new Promise((resolve, reject) => {
-          const child = adoptAgentProcess(spawn(claudeCmd.bin, claudeCmd.args, { ...claudeCmd.spawnOptions, cwd: execCwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), claudeCmd.spawnOptions);
+          const child = adoptAgentProcess(spawn(claudeCmd.bin, claudeCmd.args, { ...claudeCmd.spawnOptions, env: { ...process.env, ...claudeCmd.spawnOptions?.env, OPENGAME_CALLER_SURFACE: 'studio_super_agent' }, cwd: execCwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), claudeCmd.spawnOptions);
           let buf = '', stderr = '', settled = false, processing = Promise.resolve();
           const fail = err => { if (!settled) { settled = true; reject(err); } };
           const onAbort = () => { child.kill('SIGTERM'); fail(new Error('Agent conversation stopped')); };
@@ -1012,7 +1012,7 @@ async function runMain() {
       const fallbackCmd = await agentInvocation(bin, cliArgs, { allowShell: true });
       const msgId = randomUUID();
       await new Promise((resolve, reject) => {
-        const child = adoptAgentProcess(spawn(fallbackCmd.bin, fallbackCmd.args, { ...fallbackCmd.spawnOptions, cwd: execCwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), fallbackCmd.spawnOptions);
+        const child = adoptAgentProcess(spawn(fallbackCmd.bin, fallbackCmd.args, { ...fallbackCmd.spawnOptions, env: { ...process.env, ...fallbackCmd.spawnOptions?.env, OPENGAME_CALLER_SURFACE: 'studio_super_agent' }, cwd: execCwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }), fallbackCmd.spawnOptions);
         let stdout = '', stderr = '';
         const onAbort = () => { try { child.kill('SIGTERM'); } catch {} };
         runController.signal.addEventListener('abort', onAbort, { once: true });

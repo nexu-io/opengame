@@ -11,7 +11,7 @@ import { AssetLibrary, assetHash, atomicAssetJson, libraryId } from './asset-lib
 import { assetOperation } from './asset-operations.ts';
 import { gatewayFor } from './service.ts';
 import { resolveAgent } from './agents.ts';
-import { adoptAgentProcess, agentInvocation, type AgentInvocation } from './agent-discovery.ts';
+import { adoptAgentProcess, agentInvocation, withCallerSurfaceEnv, type AgentInvocation } from './agent-discovery.ts';
 
 export const codexAppServerArgs = ['app-server', '--listen', 'stdio://'];
 
@@ -252,7 +252,7 @@ export class AssetConversations {
     if (active.stopped) return;
     const rpc = new (this.options.rpc ?? AssetAgentRpc)(command.bin, cwd, message => {
       if (!active.stopped) void this.receive(active, message).catch(error => this.stop(active.chat.id, String(error)));
-    }, error => { if (!active.stopped) void this.stop(active.chat.id, error.message); }, command.args, command.spawnOptions);
+    }, error => { if (!active.stopped) void this.stop(active.chat.id, error.message); }, command.args, withCallerSurfaceEnv(command.spawnOptions, 'studio_asset_chat'));
     active.rpc = rpc;
     await rpc.request('initialize', { clientInfo: { name: 'openmotion_assets', title: 'OpenMotion Assets', version: '1.0.0' }, capabilities: { experimentalApi: true } });
     rpc.send({ method: 'initialized' });

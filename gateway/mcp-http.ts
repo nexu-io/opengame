@@ -17,6 +17,7 @@ import {
 } from '../shared/mcp-http.ts';
 import { createMcpClientState, type McpClientState } from '../shared/mcp-template-recommendations.ts';
 import type { HostContext } from '../tracking/host.ts';
+import { normalizeMcpCallerSurface } from '../tracking/tool-fields.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { allowedHosts, deploymentMode, resolvePublicOrigin } from './agent-runtimes.ts';
 import { readSettings, writeSettings } from './settings-storage.ts';
@@ -340,7 +341,7 @@ export class McpHttpGateway {
       res.writeHead(204, {
         Allow: 'GET, POST, DELETE, OPTIONS',
         'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Accept',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, X-OpenGame-Caller-Surface, Accept',
         'Access-Control-Expose-Headers': 'Mcp-Session-Id',
       });
       res.end();
@@ -366,6 +367,8 @@ export class McpHttpGateway {
       return;
     }
 
+    const callerSurfaceHeader = req.headers['x-opengame-caller-surface'];
+    const callerSurface = normalizeMcpCallerSurface(Array.isArray(callerSurfaceHeader) ? callerSurfaceHeader[0] : callerSurfaceHeader);
     const rpcOptions: McpRpcOptions = {
       authorizeToolCall: tool => {
         if (auth.scope === 'read' && tool.annotations?.readOnlyHint !== true) {
@@ -376,6 +379,7 @@ export class McpHttpGateway {
         }
       },
       transport: 'http',
+      ...(callerSurface ? { callerSurface } : {}),
       previewOrigin: options.previewOrigin,
       callPhase1: options.invokePhase1,
       kernelMode,
