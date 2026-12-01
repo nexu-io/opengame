@@ -338,7 +338,7 @@ export function ConversationStream({
     mode?: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId;
   } | null;
-  gameTemplateSeed?: { id: number; game: GameCard; promptOverride?: string } | null;
+  gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
   agentsLoaded?: boolean;
   runtimes?: AgentRuntimeInfo[];
@@ -614,14 +614,7 @@ export function ConversationStream({
       setActiveModeId('game');
       updateModeOptions({ gameTemplate: picked });
     }
-    if (gameTemplateSeed.promptOverride?.trim()) {
-      const customPrompt = gameTemplateSeed.promptOverride.trim();
-      gameExampleDraftRef.current = customPrompt;
-      setText(customPrompt);
-      composerRef.current?.setPlainText(customPrompt);
-    } else {
-      setGameExampleDraft(getGameRemixPrompt(picked));
-    }
+    setGameExampleDraft(getGameRemixPrompt(picked));
     requestAnimationFrame(focusModeComposer);
   }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, getGameRemixPrompt, setGameExampleDraft, updateModeOptions]);
 

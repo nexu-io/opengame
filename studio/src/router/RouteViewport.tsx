@@ -149,7 +149,7 @@ export function RouteViewport({
   selectAssetRoute,
 }: RouteViewportProps) {
   const { t } = useI18n();
-  const [externalGameRemixSeed, setExternalGameRemixSeed] = useState<{ id: number; game: GameCard; promptOverride?: string } | null>(null);
+  const [externalGameRemixSeed, setExternalGameRemixSeed] = useState<{ id: number; game: GameCard } | null>(null);
   const [externalSelectionSeed, setExternalSelectionSeed] = useState<{
     id: number;
     preferredSelection?: FableAgentSelectionMatch | null;

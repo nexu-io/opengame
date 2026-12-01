@@ -531,7 +531,7 @@ export function SuperAgentWorkspace({
   onOpenProviderSettings?: (provider?: string, entryFrom?: ProviderSetupEntry) => void;
   onOpenAccountSettings?: () => void;
   onOpenMcp: () => void;
-  externalGameRemixSeed?: { id: number; game: GameCard; promptOverride?: string } | null;
+  externalGameRemixSeed?: { id: number; game: GameCard } | null;
   externalSelectionSeed?: {
     id: number;
     preferredSelection?: FableAgentSelectionMatch | null;
@@ -601,7 +601,7 @@ export function SuperAgentWorkspace({
     mode?: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId;
   } | null>(null);
-  const [gameTemplateSeed, setGameTemplateSeed] = useState<{ id: number; game: GameCard; promptOverride?: string } | null>(null);
+  const [gameTemplateSeed, setGameTemplateSeed] = useState<{ id: number; game: GameCard } | null>(null);
   const [latestRemixedGame, setLatestRemixedGame] = useState<GameCard | null>(null);
   const playedGamesRef = useRef<Map<string, GameCard>>(new Map());
   const handoffSeqRef = useRef(0);
@@ -612,7 +612,6 @@ export function SuperAgentWorkspace({
     setGameTemplateSeed({
       id: ++handoffSeqRef.current,
       game: externalGameRemixSeed.game,
-      promptOverride: externalGameRemixSeed.promptOverride,
     });
   }, [externalGameRemixSeed]);
   const [pendingAutoSends, setPendingAutoSends] = useState<{ id: number; payload: SuperAgentHandoffPayload }[]>([]);

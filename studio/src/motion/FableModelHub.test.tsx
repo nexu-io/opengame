@@ -148,6 +148,18 @@ it('curates 33 clean embeddable Fable 5.2 works and resolves Fable 5.2 model pin
     exactFable: true,
   });
 
+  // Non-5.2 Fable family alias does NOT count as exact Fable 5.2 access.
+  const familyOnly = resolveFableAgentSelection([
+    makeClaudeAgent([{ id: 'claude-fable', label: 'Claude Fable', source: 'alias' }]),
+  ]);
+  expect(familyOnly).toEqual({
+    engine: 'claude',
+    agentLabel: 'Claude Code',
+    model: 'claude-fable',
+    label: 'Claude Fable',
+    exactFable: false,
+  });
+
   // Fallback to ready Claude Code agent when CLI exposes generic aliases only.
   const fallback = resolveFableAgentSelection([
     makeClaudeAgent([{ id: 'opus', label: 'Claude Opus', source: 'alias' }]),
@@ -332,7 +344,7 @@ it('adapts the Hero status bar and CTA dynamically across real account, plan, lo
     account: { state: 'signed-in', plan: 'pro', consoleUrl: 'https://open-design.ai/cloud' },
     agents: [],
     providers: [],
-  })).toMatchObject({ kind: 'cloud-ready', planLabel: 'Pro', canBuildDirectly: true });
+  })).toMatchObject({ kind: 'cloud-ready', canBuildDirectly: true });
   expect(resolveFableAccessState({
     account: { state: 'reauth-required', consoleUrl: 'https://open-design.ai/cloud' },
     agents: [],

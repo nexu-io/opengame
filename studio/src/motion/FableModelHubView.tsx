@@ -100,7 +100,7 @@ export function FableModelHubView({
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const markUpgradeCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
+  const markBfPillCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_bf_pill');
   const [reducedMotion] = useState(() => (
     typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
@@ -366,7 +366,7 @@ export function FableModelHubView({
                   {...pricingLinkTargetProps()}
                   onClick={event => {
                     const clickedId = entryId;
-                    markUpgradeCheckoutReturn(clickedId);
+                    markBfPillCheckoutReturn(clickedId);
                     trackHub('hub_header', 'claim_offer', {
                       hookId: 'model_hub_bf_pill',
                       entryId: clickedId,

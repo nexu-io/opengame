@@ -3,6 +3,7 @@ import type { LocalAgent } from '../../../../shared/local-agents';
 import type { AccountSummary, ProviderConnection } from '../../../../shared/provider-directory';
 import type { SuperAgentEngine } from '../../../../shared/super-agent';
 import repositoryMedia from '../../../../repository-media.json';
+import { readAccountPlan } from '../entitlementAttribution';
 import { communityGames, coverUrl } from '../game/gameCatalog';
 
 /** Canonical route slug and attribution id for the Fable 5.2 curated showcase hub. */
@@ -173,7 +174,7 @@ export function resolveFableAgentSelection(agents: readonly LocalAgent[]): Fable
         agentLabel: agent.label || agent.id,
         model: family.id,
         label: family.label || 'Claude Fable 5.2',
-        exactFable: true,
+        exactFable: false,
       };
     }
   }
@@ -210,31 +211,12 @@ export interface FableAccessState {
   canBuildDirectly: boolean;
   requiresSignIn: boolean;
   requiresUpgradeGate: boolean;
-  planLabel?: string;
-  byokProvider: { id: string; label: string } | null;
   localSelection: FableAgentSelectionMatch | null;
 }
 
-function formatPlanLabel(rawPlan: string | undefined): string | undefined {
-  const normalized = rawPlan?.trim().toLowerCase();
-  if (!normalized) return undefined;
-  switch (normalized) {
-    case 'free': return 'Free';
-    case 'go': return 'Go';
-    case 'plus': return 'Plus';
-    case 'pro': return 'Pro';
-    case 'max': return 'Max';
-    default: return rawPlan!.trim();
-  }
-}
-
-function findConfiguredByokProvider(providers: readonly ProviderConnection[] | null | undefined): { id: string; label: string } | null {
-  if (!providers?.length) return null;
-  for (const id of FABLE_BYOK_PROVIDER_IDS) {
-    const found = providers.find(p => p.id === id && p.available);
-    if (found) return { id: found.id, label: found.label || found.id };
-  }
-  return null;
+function hasConfiguredByokProvider(providers: readonly ProviderConnection[] | null | undefined): boolean {
+  if (!providers?.length) return false;
+  return FABLE_BYOK_PROVIDER_IDS.some(id => providers.some(p => p.id === id && p.available));
 }
 
 /**
@@ -253,8 +235,8 @@ export function resolveFableAccessState({
   providers?: readonly ProviderConnection[] | null;
 }): FableAccessState {
   const localSelection = resolveFableAgentSelection(agents ?? []);
-  const byokProvider = findConfiguredByokProvider(providers);
-  const hasDirectFable = Boolean(localSelection?.exactFable || byokProvider);
+  const hasByokProvider = hasConfiguredByokProvider(providers);
+  const hasDirectFable = Boolean(localSelection?.exactFable || hasByokProvider);
 
   if (!account && !accountError) {
     return {
@@ -262,23 +244,19 @@ export function resolveFableAccessState({
       canBuildDirectly: true,
       requiresSignIn: false,
       requiresUpgradeGate: false,
-      byokProvider,
       localSelection,
     };
   }
 
   if (account?.state === 'signed-in') {
-    const rawPlan = !account.billingUnavailable ? account.plan?.trim().toLowerCase() : undefined;
-    const planLabel = formatPlanLabel(account.plan);
-    const needsUpgrade = rawPlan === 'free' || rawPlan === 'go';
+    const plan = readAccountPlan(account);
+    const needsUpgrade = plan === 'free' || plan === 'go';
     if (!needsUpgrade) {
       return {
         kind: 'cloud-ready',
         canBuildDirectly: true,
         requiresSignIn: false,
         requiresUpgradeGate: false,
-        planLabel,
-        byokProvider,
         localSelection,
       };
     }
@@ -288,8 +266,6 @@ export function resolveFableAccessState({
         canBuildDirectly: true,
         requiresSignIn: false,
         requiresUpgradeGate: false,
-        planLabel,
-        byokProvider,
         localSelection,
       };
     }
@@ -298,8 +274,6 @@ export function resolveFableAccessState({
       canBuildDirectly: false,
       requiresSignIn: false,
       requiresUpgradeGate: true,
-      planLabel,
-      byokProvider,
       localSelection,
     };
   }
@@ -310,7 +284,6 @@ export function resolveFableAccessState({
       canBuildDirectly: hasDirectFable,
       requiresSignIn: !hasDirectFable,
       requiresUpgradeGate: false,
-      byokProvider,
       localSelection,
     };
   }
@@ -321,7 +294,6 @@ export function resolveFableAccessState({
       canBuildDirectly: hasDirectFable,
       requiresSignIn: !hasDirectFable,
       requiresUpgradeGate: false,
-      byokProvider,
       localSelection,
     };
   }
@@ -332,18 +304,16 @@ export function resolveFableAccessState({
       canBuildDirectly: true,
       requiresSignIn: false,
       requiresUpgradeGate: false,
-      byokProvider,
       localSelection,
     };
   }
 
-  if (byokProvider) {
+  if (hasByokProvider) {
     return {
       kind: 'byok-ready',
       canBuildDirectly: true,
       requiresSignIn: false,
       requiresUpgradeGate: false,
-      byokProvider,
       localSelection,
     };
   }
@@ -354,7 +324,6 @@ export function resolveFableAccessState({
       canBuildDirectly: true,
       requiresSignIn: false,
       requiresUpgradeGate: false,
-      byokProvider,
       localSelection,
     };
   }
@@ -364,7 +333,6 @@ export function resolveFableAccessState({
     canBuildDirectly: false,
     requiresSignIn: true,
     requiresUpgradeGate: false,
-    byokProvider,
     localSelection,
   };
 }
