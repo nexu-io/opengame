@@ -2486,7 +2486,7 @@ test('inspectPublishPortability catches dynamic asset concatenation, startsWith(
   assert.equal(prefixRes.warnings.length, 1);
   assert.match(prefixRes.warnings[0], /startsWith\('\/'\)/);
 
-  // 3. Hidden DOM <img> reused for canvas drawImage -> warning
+  // 3. Hidden DOM <img> reused for canvas drawImage -> warning; attribute values containing "hidden" do NOT false-flag
   const hiddenImgRes = inspectPublishPortability(
     new Map([['client.js', 'const pup = document.getElementById("mascot"); pup.src = assets.pup; ctx.drawImage(pup, 0, 0);']]),
     '<!doctype html><canvas id="board"></canvas><div id="end" hidden><img id="mascot" alt=""></div>',
@@ -2495,7 +2495,14 @@ test('inspectPublishPortability catches dynamic asset concatenation, startsWith(
   assert.equal(hiddenImgRes.warnings.length, 1);
   assert.match(hiddenImgRes.warnings[0], /hidden DOM <img id="mascot">/);
 
-  // 4. Form submit handler / non-dialog submit button (explicit or implicit) -> error diagnostic; <form method="dialog"> allowed
+  const visibleClassImgRes = inspectPublishPortability(
+    new Map([['client.js', 'const logo = document.getElementById("logo"); ctx.drawImage(logo, 0, 0);']]),
+    '<!doctype html><canvas id="board"></canvas><div class="hidden-xs" data-state="hidden"><img class="hidden-sm" alt="hidden badge" id="logo"></div>',
+  );
+  assert.equal(visibleClassImgRes.diagnostics.length, 0);
+  assert.equal(visibleClassImgRes.warnings.length, 0);
+
+  // 4. Form submit handler / non-dialog submit button (explicit or implicit) -> diagnostic; <form method="dialog"> / method=dialog allowed consistently
   const formRes = inspectPublishPortability(
     new Map([['client.js', 'document.addEventListener("submit", e => { e.preventDefault(); start(); });']]),
     '<!doctype html><form id="seed"><button id="start" type="submit">Start</button></form>',
@@ -2517,6 +2524,12 @@ test('inspectPublishPortability catches dynamic asset concatenation, startsWith(
   );
   assert.equal(dialogFormRes.diagnostics.length, 0);
 
+  const unquotedDialogSubmitRes = inspectPublishPortability(
+    new Map([['client.js', 'document.querySelector("form").addEventListener("submit", () => logClose());']]),
+    '<!doctype html><dialog><form method=dialog onsubmit="void 0"><button type=submit>Close</button></form></dialog>',
+  );
+  assert.equal(unquotedDialogSubmitRes.diagnostics.length, 0);
+
   // 5. Clean literal URL + if (url) + offscreen new Image() -> 0 errors, 0 warnings
   const cleanRes = inspectPublishPortability(
     new Map([['client.js', 'const ASSETS={bg:"/motion-api/assets/a/versions/b/media"}; const img=new Image(); if(ASSETS.bg) img.src=ASSETS.bg; ctx.drawImage(img,0,0);']]),
@@ -2524,4 +2537,24 @@ test('inspectPublishPortability catches dynamic asset concatenation, startsWith(
   );
   assert.equal(cleanRes.diagnostics.length, 0);
   assert.equal(cleanRes.warnings.length, 0);
+});
+
+test('validate surfaces cloud-publish portability hazards as warnings without blocking local publish', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'openmotion-portability-local-'));
+  try {
+    const games = new GameProjects(dir);
+    const { game } = await games.create({ prompt: 'Local form test', genre: 'casual', style: 'pixel', setting: 'modern', multiplayer: false });
+    await games.write(game.id, [
+      { path: 'index.html', content: '<!doctype html><canvas id="c"></canvas><form id="f"><button type="submit">Go</button></form><script type="module" src="./client.js"></script>' },
+      { path: 'client.js', content: 'document.getElementById("f").addEventListener("submit", e => e.preventDefault());' },
+    ]);
+    const validation = await games.validate(game.id);
+    assert.equal(validation.passed, true);
+    assert.ok(validation.warnings.some(w => /Cloud-publish portability warning in index\.html:.*allow-forms/.test(w)));
+    assert.ok(validation.warnings.some(w => /Cloud-publish portability warning in client\.js:.*allow-forms/.test(w)));
+    const published = await games.publish(game.id);
+    assert.equal(published.game.status, 'published');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

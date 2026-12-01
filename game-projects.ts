@@ -534,48 +534,79 @@ export function inspectPublishPortability(
   const dynamicAssetConcat = /\/(?:motion-api|api)\/assets\/(?:['"`]\s*\+|\$\{)/;
   const rootPrefixGate = /\.(?:startsWith)\(\s*['"`]\/(?:motion-api)?['"`]\s*\)|\[\s*0\s*\]\s*===?\s*['"`]\/['"`]|\.charAt\(\s*0\s*\)\s*===?\s*['"`]\/['"`]/;
   const formSubmitHandler = /addEventListener\(\s*['"`]submit['"`]|\bonsubmit\s*=/i;
+  const dialogFormAttr = /\bmethod\s*=\s*(?:["']dialog["']|dialog(?=\s|\/|>|$))/i;
+  const nonDialogFormOpen = /<form\b(?![^>]*\bmethod\s*=\s*(?:["']dialog["']|dialog(?=\s|\/|>|$)))/i;
+  const dialogFormOpen = /<form\b[^>]*\bmethod\s*=\s*(?:["']dialog["']|dialog(?=\s|\/|>|$))/i;
+  const dynamicFormCreate = /createElement\(\s*['"`]form['"`]\s*\)/i;
   const hasNonDialogFormSubmit = (markup: string): boolean => {
-    const nonDialogForm = /<form\b(?![^>]*\bmethod\s*=\s*["']dialog["'])[^>]*>([\s\S]*?)<\/form>/gi;
-    for (const match of markup.matchAll(nonDialogForm)) {
-      const body = match[1] ?? '';
-      if (/<input\b[^>]*\btype\s*=\s*["']submit["']/i.test(body)) return true;
-      if (/<button\b(?![^>]*\btype\s*=\s*["'](?:button|reset)["'])/i.test(body)) return true;
+    const formBlock = /<form\b([^>]*)>([\s\S]*?)<\/form>/gi;
+    for (const match of markup.matchAll(formBlock)) {
+      const attrs = match[1] ?? '';
+      if (dialogFormAttr.test(attrs)) continue;
+      const body = match[2] ?? '';
+      if (/<input\b[^>]*\btype\s*=\s*(?:["']submit["']|submit(?=\s|\/|>|$))/i.test(body)) return true;
+      if (/<button\b(?![^>]*\btype\s*=\s*(?:["'](?:button|reset)["']|(?:button|reset)(?=\s|\/|>|$)))/i.test(body)) return true;
     }
     return false;
   };
+  const hasNonDialogInlineSubmit = (markup: string): boolean => {
+    for (const match of markup.matchAll(/<form\b([^>]*)>/gi)) {
+      const attrs = match[1] ?? '';
+      if (!dialogFormAttr.test(attrs) && /\bonsubmit\s*=/i.test(attrs)) return true;
+    }
+    return false;
+  };
+  const isHiddenOpeningTag = (attrs: string): boolean => {
+    if (/\bstyle\s*=\s*(?:"[^"]*\bdisplay\s*:\s*none\b[^"]*"|'[^']*\bdisplay\s*:\s*none\b[^']*')/i.test(attrs)) return true;
+    const withoutValues = attrs.replace(/=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/g, '');
+    return /(?:^|\s)hidden(?=\s|$|\/)/i.test(withoutValues);
+  };
 
-  if (hasNonDialogFormSubmit(indexHtml) || /\bonsubmit\s*=/i.test(indexHtml)) {
+  if (hasNonDialogFormSubmit(indexHtml) || hasNonDialogInlineSubmit(indexHtml)) {
     diagnostics.push({
       path: 'index.html',
       message: 'HTML <form> submit buttons/handlers are silently blocked inside cloud share iframes that omit sandbox allow-forms; use <button type="button"> with a click listener instead.',
     });
   }
 
-  // Detect <img> elements nested inside hidden/display:none containers in index.html
+  // Detect <img> elements with standalone hidden / style="display:none" or nested inside such containers in index.html
   const hiddenImgIds = new Set<string>();
-  const hiddenRegion = /<([a-z0-9-]+)\b[^>]*(?:\bhidden\b|display\s*:\s*none)[^>]*>([\s\S]*?)<\/\1>/gi;
-  for (const match of indexHtml.matchAll(hiddenRegion)) {
-    for (const imgMatch of match[2].matchAll(/<img\b[^>]*\bid\s*=\s*["']([a-zA-Z0-9_-]+)["']/gi)) {
-      hiddenImgIds.add(imgMatch[1]);
+  const containerRegion = /<([a-z0-9-]+)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  for (const match of indexHtml.matchAll(containerRegion)) {
+    if (!isHiddenOpeningTag(match[2] ?? '')) continue;
+    for (const imgMatch of (match[3] ?? '').matchAll(/<img\b[^>]*\bid\s*=\s*(?:["']([a-zA-Z0-9_-]+)["']|([a-zA-Z0-9_-]+)(?=\s|\/|>|$))/gi)) {
+      const id = imgMatch[1] || imgMatch[2];
+      if (id) hiddenImgIds.add(id);
     }
   }
-  for (const imgMatch of indexHtml.matchAll(/<img\b[^>]*(?:\bhidden\b|display\s*:\s*none)[^>]*\bid\s*=\s*["']([a-zA-Z0-9_-]+)["']|<img\b[^>]*\bid\s*=\s*["']([a-zA-Z0-9_-]+)["'][^>]*(?:\bhidden\b|display\s*:\s*none)/gi)) {
-    const id = imgMatch[1] || imgMatch[2];
+  for (const imgMatch of indexHtml.matchAll(/<img\b([^>]*)>/gi)) {
+    const attrs = imgMatch[1] ?? '';
+    if (!isHiddenOpeningTag(attrs)) continue;
+    const idMatch = attrs.match(/\bid\s*=\s*(?:["']([a-zA-Z0-9_-]+)["']|([a-zA-Z0-9_-]+)(?=\s|\/|>|$))/i);
+    const id = idMatch?.[1] || idMatch?.[2];
     if (id) hiddenImgIds.add(id);
   }
 
   let allCode = '';
+  const strippedSources = new Map<string, string>();
   for (const [relative, raw] of moduleSources.entries()) {
     if (relative === 'logic.js' || relative.startsWith('vendor/')) continue;
     const code = stripJsComments(raw);
+    strippedSources.set(relative, code);
     allCode += `\n${code}`;
+  }
+  const hasAnyDialogForm = dialogFormOpen.test(indexHtml) || dialogFormOpen.test(allCode);
+  const hasAnyNonDialogForm = nonDialogFormOpen.test(indexHtml) || nonDialogFormOpen.test(allCode) || dynamicFormCreate.test(allCode);
+  const onlyDialogForms = hasAnyDialogForm && !hasAnyNonDialogForm;
+
+  for (const [relative, code] of strippedSources.entries()) {
     if (dynamicAssetConcat.test(code)) {
       diagnostics.push({
         path: relative,
         message: 'Dynamic concatenation of /motion-api/assets/ URLs breaks cloud web_publish rewriting; embed each /motion-api/assets/<assetId>/versions/<versionId>/media URL as one whole literal string.',
       });
     }
-    if (formSubmitHandler.test(code) || hasNonDialogFormSubmit(code)) {
+    if (hasNonDialogFormSubmit(code) || hasNonDialogInlineSubmit(code) || (!onlyDialogForms && formSubmitHandler.test(code))) {
       diagnostics.push({
         path: relative,
         message: 'Form submit events (<form> / addEventListener("submit")) are silently blocked inside cloud share iframes without sandbox allow-forms; wire <button type="button"> click listeners instead.',
@@ -2151,7 +2182,9 @@ server.listen(port, '127.0.0.1', () => {
       for (let tick = 0; tick < 50; tick++) { runtime.tick(tick); for (const player of players) { runtime.apply(player, { type: 'noop' }, game.multiplayer); runtime.view(player); } if (runtime.over().over) break; }
     } catch (e) { diagnostics.push({ path: 'logic.js', message: (e as Error).message }); }
     const portability = inspectPublishPortability(moduleGraph.moduleSources, indexHtmlSource);
-    diagnostics.push(...portability.diagnostics);
+    for (const item of portability.diagnostics) {
+      warnings.push(`Cloud-publish portability warning in ${item.path}: ${item.message}`);
+    }
     warnings.push(...portability.warnings);
     if (game.style === '3d' || moduleGraph.importsThree) {
       const hasFixedLogicTick = logicInfo.hasLogicModule
