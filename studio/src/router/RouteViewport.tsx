@@ -1,11 +1,12 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, useCallback, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import { findScenario, type ScenarioId } from '../../../shared/scenarios';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { useI18n } from '../i18n/I18n';
 import type { AssetDraft } from '../motion/AssetComposer';
+import type { LibraryAssetTab } from '../motion/AssetsPage';
 import type { CinemaTemplate } from '../motion/cinemaTemplates';
 import { mediaEditorDestination, motionStudio, type StudioDestination } from '../motion/creativeStudios';
 import { reportCreativeClick } from '../motion/exploreTracking';
@@ -178,6 +179,14 @@ export function RouteViewport({
     returnToExplore();
   };
   const { settings, assets: assetsOpen, skills: skillsOpen } = page;
+  const [libraryTabRequest, setLibraryTabRequest] = useState<{ kind: LibraryAssetTab; epoch: number } | null>(null);
+  const openLibraryBrandKit = useCallback((kitId?: string | null) => {
+    navigatePage({ settings: 'brand-kit', brandKit: kitId ?? null, templates: false });
+  }, [navigatePage]);
+  const openLibraryAssetTab = useCallback((kind: LibraryAssetTab) => {
+    setLibraryTabRequest(prev => ({ kind, epoch: (prev?.epoch ?? 0) + 1 }));
+    navigatePage({ assets: true, settings: null, brandKit: null, templates: false });
+  }, [navigatePage]);
   const activeRoute = resolveActiveWorkspaceRoute(page, { templatesPage, standaloneMcp });
   const keepAliveRouteId = activeRoute.id === 'game' ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
@@ -527,6 +536,8 @@ export function RouteViewport({
             routeId={page.assetId}
             routeVersion={page.assetVersion}
             onAssetRoute={selectAssetRoute}
+            requestedTab={libraryTabRequest}
+            onOpenBrandKit={openLibraryBrandKit}
             backLabel={fromSuperAgent ? t('Back to {studio}', { studio: 'Super Agent' }) : undefined}
             onBackToSource={fromSuperAgent ? returnToSuperAgent : undefined}
           />
@@ -629,6 +640,7 @@ export function RouteViewport({
           <LazyBrandKitPage
             inWorkspace={!hostChrome}
             onClose={openHome}
+            onOpenLibraryTab={openLibraryAssetTab}
             selectedId={page.brandKit}
             onSelect={brandKit => navigatePage({ brandKit })}
             previewsEnabled={!connectionsOpen}

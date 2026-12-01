@@ -283,7 +283,7 @@ test('cmd-shim resolves Scoop absolute executables and nested bundled-Node wrapp
     '@echo off\r\n"%~dp0\\versions\\2026.11\\node.exe" "%~dp0\\versions\\2026.11\\index.js" %*\r\n',
   );
   assert.deepEqual(await agentInvocation(nestedNodeShim, ['acp'], { allowShell: true }), {
-    bin: process.execPath,
+    bin: path.join(root, 'versions', '2026.11', 'node.exe'),
     args: [path.join(root, 'versions', '2026.11', 'index.js'), 'acp'],
   });
 });
@@ -347,6 +347,7 @@ function loadBridgeShimHelpers(): BridgeShimHelpers {
 test('standalone bridge script Windows shim helpers stay in parity with gateway/agent-discovery.ts', async t => {
   const bridge = loadBridgeShimHelpers();
   const root = await fixture(t, [
+    'node.exe',
     'node_modules/@openai/codex/bin/codex.js',
     'node_modules/opencode-ai/bin/opencode',
     'node_modules/@anthropic-ai/claude-code/cli.js',
@@ -377,6 +378,9 @@ test('standalone bridge script Windows shim helpers stay in parity with gateway/
     assert.deepEqual(await bridge.resolveCmdShim(shim, source), await resolveCmdShim(shim, source), `resolveCmdShim(${name})`);
     const args = ['acp', '--model', 'x y', '"quoted"'];
     const expectedAllowed = await agentInvocation(shim, args, { allowShell: true });
+    if (source === NPM7_SHIM || source === NPM6_SHIM) {
+      assert.equal(expectedAllowed.bin, path.join(root, 'node.exe'), `bundled Node for ${name}`);
+    }
     const actualAllowed = await bridge.agentInvocation(shim, args, { allowShell: true });
     assert.deepEqual(actualAllowed, expectedAllowed, `agentInvocation(${name}, allowShell: true)`);
 
@@ -551,7 +555,7 @@ test('Windows discovery finds .bat and %LOCALAPPDATA%/%APPDATA% wrappers and rou
   assert.equal(await resolveLocalAgent('gemini'), geminiCmd);
   assert.equal(await resolveLocalAgent('cursor-agent'), cursorCmd);
   assert.deepEqual(await agentInvocation(cursorCmd, ['acp'], { allowShell: true }), {
-    bin: process.execPath,
+    bin: path.join(cursorDir, 'versions', '2026.11', 'node.exe'),
     args: [path.join(cursorDir, 'versions', '2026.11', 'index.js'), 'acp'],
   });
   assert.equal(await resolveLocalAgent('pi'), piBat);

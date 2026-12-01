@@ -407,26 +407,6 @@ export function selectRandomGameFeed(
   };
 }
 
-export function buildCuratedSurpriseCoverUrls(
-  pool: GameFeedPoolIndex,
-  count = 3,
-): string[] {
-  const seenUrls = new Set<string>();
-  const covers: string[] = [];
-  const ordered = [
-    ...pool.items.filter(item => item.curatedRank !== null).sort((a, b) => a.curatedRank! - b.curatedRank!),
-    ...pool.items.filter(item => item.curatedRank === null),
-  ];
-  for (const item of ordered) {
-    const url = coverUrl(item.game);
-    if (!url || seenUrls.has(url)) continue;
-    seenUrls.add(url);
-    covers.push(url);
-    if (covers.length >= count) break;
-  }
-  return covers;
-}
-
 /**
  * Deterministic seeded community baseline like count so every title displays active,
  * tiered engagement that ticks up organically when the player clicks Like.
@@ -479,7 +459,6 @@ export interface GameFeedController {
   totalPoolCount: number;
   transitionDirection: FeedTransitionDirection;
   cycledNotice: boolean;
-  previewCovers: string[];
   syncExternalGame: (game: GameCard) => void;
   pickSurpriseGame: (avoidGameId?: string | null) => GameCard | null;
   goNext: () => GameCard | null;
@@ -901,11 +880,6 @@ export function useGameFeedController({
     return () => window.clearTimeout(timer);
   }, [enabled, currentGameId, poolIndex.totalCount, adjacentGames.next?.id, adjacentGames.prev?.id]);
 
-  const previewCovers = useMemo(
-    () => buildCuratedSurpriseCoverUrls(poolIndex, 3),
-    [poolIndex],
-  );
-
   return {
     poolIndex,
     currentGame,
@@ -916,7 +890,6 @@ export function useGameFeedController({
     totalPoolCount: poolIndex.totalCount,
     transitionDirection,
     cycledNotice,
-    previewCovers,
     syncExternalGame,
     pickSurpriseGame,
     goNext,

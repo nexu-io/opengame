@@ -160,6 +160,8 @@ export const entitlementHookIds = [
   'balance_gate_topup', 'concurrency_gate_upgrade',
   'game_publish_panel_signin', 'game_publish_unlisted_upgrade',
   'game_publish_failed_signin', 'game_publish_post_signin', 'game_publish_telegram_signin',
+  // OpenGame Black Friday modal A/B arms (studio/src/motion/magi2LaunchModalConfig.ts).
+  'bf_modal_image', 'bf_modal_discount',
 ] as const;
 export type EntitlementHookId = (typeof entitlementHookIds)[number];
 const campaign = { campaign_id: ['black_friday_2026'], entry_id: 'uuid', hook_id: entitlementHookIds } as const;

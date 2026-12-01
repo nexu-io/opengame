@@ -156,6 +156,7 @@ export function AgentModelPicker({
   onChangeSelection,
   onOpenRuntimeSettings,
   onOpenAgentSettings,
+  side = 'top',
 }: {
   open: boolean;
   onOpenChange: (next: boolean) => void;
@@ -174,6 +175,7 @@ export function AgentModelPicker({
   onChangeSelection: (next: AgentSelection) => void;
   onOpenRuntimeSettings?: () => void;
   onOpenAgentSettings: () => void;
+  side?: 'top' | 'bottom';
 }) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
@@ -345,7 +347,7 @@ export function AgentModelPicker({
     <Popover
       open={open}
       onOpenChange={onOpenChange}
-      side="top"
+      side={side}
       align="start"
       initialFocus={false}
       aria-label={t('Agent & model')}
@@ -358,7 +360,7 @@ export function AgentModelPicker({
           disabled={disabled}
           title={
             noRunnableAgent
-              ? t('No Agent connected')
+              ? t('Connect Agent')
               : activeReasoningMatched
                 ? `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel} · ${formatReasoningLabel(activeReasoningMatched, t)}`
                 : `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel}`
@@ -374,7 +376,7 @@ export function AgentModelPicker({
               <ProviderAvatar name={activeAgent?.label ?? selection.engine} provider={activeProviderRef} />
             )}
           </span>}
-          <span className="om-sa-model-trigger-name">{noRunnableAgent ? t('No Agent connected') : triggerPrimaryLabel}</span>
+          <span className="om-sa-model-trigger-name">{noRunnableAgent ? t('Connect Agent') : triggerPrimaryLabel}</span>
           {!noRunnableAgent && triggerSecondaryLabel && (
             <span className="om-sa-model-trigger-sub" data-tone={triggerSecondaryTone}>
               {triggerSecondaryLabel}
@@ -626,6 +628,18 @@ export function AgentModelPicker({
                             ? t('Not installed')
                             : t('Sign-in required')}
                       </p>
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-sa-model-empty-cta"
+                        onClick={() => {
+                          onOpenChange(false);
+                          (!runtimeOnline && onOpenRuntimeSettings ? onOpenRuntimeSettings : onOpenAgentSettings)();
+                        }}
+                      >
+                        <RemixIcon name="plug-line" size={13} />
+                        <span>{t('Connect Agent')}</span>
+                      </Button>
                     </div>
                   ) : (
                     <>

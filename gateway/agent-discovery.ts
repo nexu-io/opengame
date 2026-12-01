@@ -87,10 +87,10 @@ async function isFile(file: string) {
  * (`"%~dp0\..\global\5\node_modules\pkg\bin\tool" %*`), Scoop (`@"C:\...\tool.exe" %*`) and shims
  * that invoke a bundled Node binary inside a subdirectory (`"%~dp0\versions\...\node.exe" "%~dp0\versions\...\cli.js" %*`).
  */
-export async function resolveCmdShim(shim: string, source: string): Promise<{ kind: 'node' | 'exe'; target: string; nodeArgs: string[] } | null> {
+export async function resolveCmdShim(shim: string, source: string): Promise<{ kind: 'node' | 'exe'; target: string; nodeArgs: string[]; nodeBin?: string } | null> {
   const programs = [...source.matchAll(/SET\s+"?_prog=([^"\r\n]*)"?/gi)].map(match => match[1]);
   const prefixIsNode = programs.length > 0 && programs.every(isNodeProgram);
-  let found: { kind: 'node' | 'exe'; target: string; nodeArgs: string[] } | null = null;
+  let found: { kind: 'node' | 'exe'; target: string; nodeArgs: string[]; nodeBin?: string } | null = null;
   for (const line of source.split(/\r?\n/)) {
     if (!line.includes('%*') || /^\s*@?\s*(?:rem\b|::|echo\b)/i.test(line)) continue;
     // npm 7+ chains its invocation after `endLocal & goto ... || title %COMSPEC% &`.
@@ -109,7 +109,13 @@ export async function resolveCmdShim(shim: string, source: string): Promise<{ ki
     const program = index === 0 ? tokens[0].text : undefined;
     let candidate: typeof found = null;
     if (program !== undefined && (isNodeProgram(program) || (/^%_prog%$/i.test(program) && prefixIsNode))) {
-      candidate = { kind: 'node', target, nodeArgs };
+      const choices = isNodeProgram(program) ? [program] : programs;
+      let nodeBin: string | undefined;
+      for (const choice of choices) {
+        const bundled = resolveShimPath(shim, { text: choice, quoted: true });
+        if (bundled && await isFile(bundled)) { nodeBin = bundled; break; }
+      }
+      candidate = { kind: 'node', target, nodeArgs, ...(nodeBin ? { nodeBin } : {}) };
     } else if (program === undefined && !nodeArgs.length && /\.(?:exe|com)$/i.test(target)) {
       candidate = { kind: 'exe', target, nodeArgs };
     } else if (program === undefined && !nodeArgs.length && /\.[cm]?js$/i.test(target)) {
@@ -117,8 +123,9 @@ export async function resolveCmdShim(shim: string, source: string): Promise<{ ki
       candidate = { kind: 'node', target, nodeArgs };
     }
     if (!candidate || !(await isFile(candidate.target))) continue;
-    if (found && (found.target !== candidate.target || found.kind !== candidate.kind)) return null;
-    found = candidate;
+    if (found && (found.target !== candidate.target || found.kind !== candidate.kind
+      || (found.nodeBin && candidate.nodeBin && found.nodeBin !== candidate.nodeBin))) return null;
+    if (!found?.nodeBin) found = candidate;
   }
   return found;
 }
@@ -178,7 +185,7 @@ export async function agentInvocation(bin: string, args: string[], options: { al
   if (!WINDOWS_BATCH_RE.test(bin)) return { bin, args };
   const source = await readFile(bin, 'utf8');
   const shim = await resolveCmdShim(bin, source);
-  if (shim?.kind === 'node') return { bin: process.execPath, args: [...shim.nodeArgs, shim.target, ...args] };
+  if (shim?.kind === 'node') return { bin: shim.nodeBin ?? process.execPath, args: [...shim.nodeArgs, shim.target, ...args] };
   if (shim?.kind === 'exe') return { bin: shim.target, args };
   if (options.allowShell) return cmdShellInvocation(bin, args);
   throw new Error(`Unsupported CLI shim ${path.basename(bin)}; use the official executable`);

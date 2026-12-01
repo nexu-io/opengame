@@ -7,7 +7,13 @@ import { trackMotion } from './tracking';
 import { useAccountSummary } from './AccountSettings';
 import styles from './PricingEntry.module.css';
 
-export function PricingEntry({ trackingPage }: { trackingPage: CreativePage }) {
+export function PricingEntry({
+  trackingPage,
+  layout = 'header',
+}: {
+  trackingPage: CreativePage;
+  layout?: 'header' | 'sidebar';
+}) {
   const { locale, t } = useI18n();
   const gradientId = useId();
   // Each click is its own Pricing entry: its id is on the link and on the click event, then replaced.
@@ -33,7 +39,8 @@ export function PricingEntry({ trackingPage }: { trackingPage: CreativePage }) {
 
   return (
     <a
-      className={styles.trigger}
+      className={layout === 'sidebar' ? `${styles.trigger} ${styles.sidebar}` : styles.trigger}
+      data-layout={layout}
       href={href}
       {...pricingLinkTargetProps()}
       aria-label={aria}

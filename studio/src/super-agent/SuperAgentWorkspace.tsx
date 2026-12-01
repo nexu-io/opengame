@@ -52,6 +52,11 @@ import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
 import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
+import {
+  upsertChatSummary,
+  useBackgroundTasksPolling,
+  useOptionalAgentTasks,
+} from './AgentTasksContext';
 import { ConversationSidebar } from './ConversationSidebar';
 import { gamePublishActions, gamePublishSessionFor } from './gamePublish/gamePublishStore';
 import { useReadTaskResults } from './useReadTaskResults';
@@ -351,17 +356,6 @@ export function stackedArtifactViewerHeight(totalHeight: number, preferredHeight
   return { min, max, value };
 }
 
-function upsertSummary(list: SuperAgentChatSummary[], chat: SuperAgentChat): SuperAgentChatSummary[] {
-  const next = list.filter(item => item.id !== chat.id);
-  next.push(summarizeSuperAgentChat(chat));
-  next.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt);
-  return next;
-}
-
-function isTaskInProgress({ state }: SuperAgentChatSummary): boolean {
-  return state === 'running' || state === 'waiting';
-}
-
 function resourceToArtifactPatch(
   item: SuperAgentResourceAttachment,
 ): Partial<SuperAgentArtifact> | null {
@@ -575,10 +569,15 @@ export function SuperAgentWorkspace({
     ];
   }, [runtimesDir, agents]);
 
+  const agentTasks = useOptionalAgentTasks();
+  const usesGlobalSidebar = Boolean(agentTasks);
   const initialCachedConversations = peekCachedSuperAgentChatList();
   const initialCachedChat = chatId ? peekCachedSuperAgentChat(chatId) ?? null : null;
-  const [conversations, setConversations] = useState<SuperAgentChatSummary[]>(() => initialCachedConversations ?? []);
-  const [loadingList, setLoadingList] = useState(() => Boolean(active) && !initialCachedConversations);
+  const [localConversations, setLocalConversations] = useState<SuperAgentChatSummary[]>(() => initialCachedConversations ?? []);
+  const [localLoadingList, setLocalLoadingList] = useState(() => Boolean(active) && !initialCachedConversations);
+  const conversations = agentTasks ? agentTasks.conversations : localConversations;
+  const setConversations = agentTasks ? agentTasks.updateConversations : setLocalConversations;
+  const loadingList = agentTasks ? agentTasks.loading : localLoadingList;
   const hasLoadedListRef = useRef(Boolean(initialCachedConversations));
   const lastActivationRefreshRef = useRef(0);
   const [activeChat, setActiveChat] = useState<SuperAgentChat | null>(initialCachedChat);
@@ -836,7 +835,7 @@ export function SuperAgentWorkspace({
     && containerWidth > 0
     && containerWidth < (isStageViewerActive ? COMPACT_STAGE_THREE_PANE_WIDTH : COMPACT_THREE_PANE_WIDTH)
   );
-  const sidebarDocked = !sidebarAsDrawer && sidebarOpen;
+  const sidebarDocked = !usesGlobalSidebar && !sidebarAsDrawer && sidebarOpen;
   sidebarDockedRef.current = sidebarDocked;
 
   const prevSidebarAsDrawerRef = useRef(sidebarAsDrawer);
@@ -947,53 +946,25 @@ export function SuperAgentWorkspace({
       .catch(() => { /* keep previous counts */ });
   }, []);
 
+  const refreshGlobalConversations = agentTasks?.refresh;
+  const setGlobalViewedChat = agentTasks?.setViewedChat;
+
   const refreshConversations = useCallback(() => {
-    if (!hasLoadedListRef.current) setLoadingList(true);
+    if (refreshGlobalConversations) {
+      refreshGlobalConversations();
+      return;
+    }
+    if (!hasLoadedListRef.current) setLocalLoadingList(true);
     void listSuperAgentChats()
       .then(result => {
         hasLoadedListRef.current = true;
-        setConversations(Array.isArray(result?.conversations) ? result.conversations : []);
+        setLocalConversations(Array.isArray(result?.conversations) ? result.conversations : []);
       })
       .catch(() => { /* non-blocking sidebar refresh */ })
-      .finally(() => setLoadingList(false));
-  }, []);
+      .finally(() => setLocalLoadingList(false));
+  }, [refreshGlobalConversations]);
 
-  const backgroundTasks = conversations.filter(item => item.id !== chatId && isTaskInProgress(item));
-  const hasBackgroundTask = backgroundTasks.length > 0;
-  const getBackgroundTaskIds = useEffectEvent(() => backgroundTasks.map(item => item.id));
-
-  useEffect(() => {
-    if (!active || !hasBackgroundTask) return;
-    let cancelled = false;
-    let timer = window.setTimeout(refreshBackgroundTasks, 2000);
-
-    async function refreshBackgroundTasks() {
-      const outcomes = await Promise.allSettled(getBackgroundTaskIds().map(id => getSuperAgentChat(id, { fresh: true })));
-      if (cancelled) return;
-      const latestById = new Map<string, SuperAgentChat>();
-      for (const outcome of outcomes) {
-        if (outcome.status === 'fulfilled' && outcome.value?.conversation) {
-          const chat = outcome.value.conversation;
-          latestById.set(chat.id, chat);
-        }
-      }
-      setConversations(previous => {
-        const next = previous.map(item => {
-          const latest = latestById.get(item.id);
-          return isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
-            ? summarizeSuperAgentChat(latest)
-            : item;
-        });
-        return next.some((item, index) => item !== previous[index]) ? next : previous;
-      });
-      timer = window.setTimeout(refreshBackgroundTasks, 2000);
-    }
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [active, chatId, hasBackgroundTask]);
+  useBackgroundTasksPolling(conversations, chatId, setConversations, !usesGlobalSidebar && active);
 
   useEffect(() => {
     if (!runtimesDir) return;
@@ -1057,7 +1028,7 @@ export function SuperAgentWorkspace({
     if (!isInitialLoad && routedChatIdRef.current && next.id !== routedChatIdRef.current) return;
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
-    setConversations(prev => upsertSummary(prev, next));
+    setConversations(prev => upsertChatSummary(prev, next));
     setPermissionMode(next.permissionMode);
 
     if (isInitialLoad && next.messages.length > 0) {
@@ -1415,7 +1386,7 @@ export function SuperAgentWorkspace({
   const handleTogglePin = async (id: string, pinned: boolean) => {
     try {
       const updated = await updateSuperAgentChat(id, { pinned });
-      setConversations(prev => upsertSummary(prev, updated.conversation));
+      setConversations(prev => upsertChatSummary(prev, updated.conversation));
       if (activeChat?.id === id) setActiveChat(updated.conversation);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not update conversation'));
@@ -1425,7 +1396,7 @@ export function SuperAgentWorkspace({
   const handleRename = async (id: string, title: string) => {
     try {
       const updated = await updateSuperAgentChat(id, { title });
-      setConversations(prev => upsertSummary(prev, updated.conversation));
+      setConversations(prev => upsertChatSummary(prev, updated.conversation));
       if (activeChat?.id === id) setActiveChat(updated.conversation);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not rename conversation'));
@@ -2829,13 +2800,19 @@ export function SuperAgentWorkspace({
     }
   }, [conversations]);
 
-  const taskResultRead = useReadTaskResults(
-    active && !loadingChat && !loadFailed && activeChat?.id === chatId
-      ? activeChat
-      : null,
-  );
+  const viewedChatForRead = active && !loadingChat && !loadFailed && activeChat?.id === chatId
+    ? activeChat
+    : null;
+  const localTaskResultRead = useReadTaskResults(usesGlobalSidebar ? null : viewedChatForRead);
+  const taskResultRead = agentTasks ? agentTasks.taskResultRead : localTaskResultRead;
 
-  const sidebarNode = (
+  useEffect(() => {
+    if (!setGlobalViewedChat) return;
+    setGlobalViewedChat(viewedChatForRead);
+    return () => setGlobalViewedChat(null);
+  }, [setGlobalViewedChat, viewedChatForRead]);
+
+  const sidebarNode = usesGlobalSidebar ? null : (
     <ConversationSidebar
       conversations={conversations}
       taskResultRead={taskResultRead}
@@ -2872,14 +2849,14 @@ export function SuperAgentWorkspace({
     >
       <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
 
-      {!sidebarAsDrawer && sidebarOpen && (
+      {!usesGlobalSidebar && !sidebarAsDrawer && sidebarOpen && (
         <div className="om-sa-sidebar-slot">
           {sidebarNode}
         </div>
       )}
 
       {/* Release the modal focus and pointer handling as soon as the drawer closes. */}
-      {sidebarAsDrawer && sidebarOpen && (
+      {!usesGlobalSidebar && sidebarAsDrawer && sidebarOpen && (
         <Dialog.Root open onOpenChange={setSidebarOpen}>
           <Dialog.Portal>
             <Dialog.Backdrop className="om-sa-dialog-backdrop" />
@@ -2904,7 +2881,7 @@ export function SuperAgentWorkspace({
             loading={loadingChat}
             loadFailed={loadFailed}
             sending={sending}
-            sidebarOpen={!sidebarAsDrawer && sidebarOpen}
+            sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={viewerOpen}
             activeViewerArtifactId={viewerOpen ? (activeViewerArtifact?.id ?? null) : null}
             counts={resourcesCatalog?.counts ?? null}
@@ -2935,7 +2912,6 @@ export function SuperAgentWorkspace({
             latestRemixedGame={latestRemixedGame}
             onSurpriseMe={handleSurpriseMe}
             onPreloadGameFeed={() => { ArtifactBrowserPane.preload?.(); }}
-            surprisePreviewCovers={gameFeed.previewCovers}
             onRetryLoad={() => setChatRetry(value => value + 1)}
             onOpenSidebar={() => setSidebarOpen(true)}
             onToggleViewer={() => {

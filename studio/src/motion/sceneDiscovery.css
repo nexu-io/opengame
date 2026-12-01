@@ -1,6 +1,7 @@
 .om-explore-host { display: flex; flex: 1; min-width: 0; min-height: 0; contain: layout style; }
 .om-explore-host[hidden] { display: none; }
-.om-explore { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; container: discovery / inline-size; }
+.om-explore { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; container: discovery / inline-size; scrollbar-width: none; }
+.om-explore::-webkit-scrollbar { width: 0; height: 0; }
 .om-discovery-page { width: min(100%, 1600px); margin-inline: auto; padding: var(--motion-space-24) clamp(var(--motion-space-16), 3vw, var(--motion-space-48)) var(--motion-space-56); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--motion-space-32); }
 .om-community-picks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--motion-space-16); }
 .om-community-picks > .om-gallery-card { min-width: 0; margin: 0; }

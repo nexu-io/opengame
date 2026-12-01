@@ -16,9 +16,9 @@ import {
   superAgentIntentMeta,
 } from '../shared/super-agent.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
-import { resolveAcpModelAndEffort, runAcpAdapter } from '../gateway/super-agent-adapters.ts';
+import { resolveAcpModelAndEffort, runAcpAdapter, runAgyPrintStreamAdapter, type ProviderAdapterCallbacks } from '../gateway/super-agent-adapters.ts';
 import { AssetAgentRpc, classifyAgentCloseError } from '../gateway/asset-chat.ts';
-import { superAgentError } from '../tracking/tool-fields.ts';
+import { superAgentError, superAgentErrorAttribution } from '../tracking/tool-fields.ts';
 import { localAgents } from '../shared/local-agents.ts';
 import { fixture } from './fixtures.ts';
 
@@ -1004,9 +1004,9 @@ rl.on('line', line => {
   if (msg.method === 'initialize') {
     send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
   } else if (msg.method === 'session/load') {
-    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'HTTP 401 Unauthorized' } });
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'HTTP 401 Unauthorized during resume' } });
   } else if (msg.method === 'session/new') {
-    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'HTTP 401 Unauthorized' } });
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'HTTP 401 Unauthorized during session creation' } });
   }
 });
 `,
@@ -1036,7 +1036,7 @@ rl.on('line', line => {
         onToolFinish: async () => {},
         onApproval: async () => true,
       },
-    }), /401 Unauthorized/i);
+    }), /401 Unauthorized during session creation/i);
     assert.equal(nonStaleCount, 0);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1300,7 +1300,7 @@ test('SuperAgentConversations Codex falls back to fresh thread/start with carrie
   }
 }));
 
-test('SuperAgentConversations attributes Codex interrupted turn as unknown rather than user_cancelled, while explicit stop emits user_cancelled', () => fixture(async store => {
+test('SuperAgentConversations records Codex interruption as a failure and excludes an explicit user stop', { timeout: 5_000 }, () => fixture(async store => {
   const tracked: Array<{ event: string; props: Record<string, unknown> }> = [];
   const tracking: any = {
     track(event: string, props: Record<string, unknown>) {
@@ -1339,7 +1339,7 @@ test('SuperAgentConversations attributes Codex interrupted turn as unknown rathe
   });
 
   try {
-    // 1. Codex-side interrupted turn without user cancel -> Fail-Closed unknown (not user_cancelled).
+    // A provider interruption is a failed turn.
     mode = 'interrupted';
     const chat1 = await service.create({ engine: 'codex', model: 'gpt-5.3-codex', permissionMode: 'auto' });
     await service.start(chat1.id, {
@@ -1347,14 +1347,12 @@ test('SuperAgentConversations attributes Codex interrupted turn as unknown rathe
       text: 'Interrupted by agent',
       model: 'gpt-5.3-codex',
     }, { origin: 'http://127.0.0.1:4173', phase1: () => fakePhase1(store) });
-    for (let i = 0; i < 100 && (await service.get(chat1.id)).state === 'running'; i++) {
-      await new Promise(r => setTimeout(r, 15));
-    }
-    assert.equal((await service.get(chat1.id)).state, 'cancelled');
+    assert.equal((await service.waitForChat(chat1.id)).state, 'failed');
     const interruptedEvent = tracked.find(e => e.event === 'super_agent_turn_result')?.props;
-    assert.equal(interruptedEvent?.outcome, 'cancelled');
-    assert.equal(interruptedEvent?.error_domain, 'unknown');
-    assert.equal(interruptedEvent?.error_detail, 'unknown');
+    assert.equal(interruptedEvent?.outcome, 'failed');
+    assert.equal(interruptedEvent?.error_code, 'INTERRUPTED');
+    assert.equal(interruptedEvent?.error_domain, 'client');
+    assert.equal(interruptedEvent?.error_detail, 'process_interrupted');
 
     // 2. Explicit user cancel via stop(..., { userCancelled: true }) -> user_cancelled / user_aborted.
     mode = 'hang';
@@ -1376,3 +1374,53 @@ test('SuperAgentConversations attributes Codex interrupted turn as unknown rathe
     await service.close();
   }
 }));
+
+test('Antigravity headless fallback sends long prompts over stdin and checks for an actual result', { skip: process.platform === 'win32' }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'agy-headless-'));
+  const bin = path.join(dir, 'agy');
+  try {
+    await writeFile(bin, `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes('--help')) {
+  console.log('Usage: agy --input-format stream-json --output-format stream-json');
+} else {
+  if (!args.includes('--input-format') || args.some(arg => arg.startsWith('-p='))) process.exit(1);
+  let input = '';
+  for await (const chunk of process.stdin) input += chunk;
+  const { event, message } = JSON.parse(input);
+  if (event !== 'user' || !message.content.startsWith('instructions\\n\\n') || message.content.length < 50000) process.exit(2);
+  if (!args.includes('no-result')) console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Done' } }));
+}
+`, { mode: 0o755 });
+    const replies: string[] = [];
+    const opts = {
+      bin, cwd: dir, prompt: 'x'.repeat(50000), instructions: 'instructions',
+      permissionMode: 'on-request' as const, signal: new AbortController().signal,
+      callbacks: {
+        onStatus: () => {},
+        onMessageComplete: (_id: string, text: string) => { replies.push(text); },
+      } as ProviderAdapterCallbacks,
+    };
+    await runAgyPrintStreamAdapter(opts);
+    assert.deepEqual(replies, ['Done']);
+    await assert.rejects(runAgyPrintStreamAdapter({ ...opts, model: 'no-result' }), /without a final result/);
+
+    await writeFile(bin, `#!${process.execPath}\nconsole.log('Usage: agy -p prompt');\n`, { mode: 0o755 });
+    await assert.rejects(runAgyPrintStreamAdapter(opts), /supports --output-format/);
+
+    await writeFile(bin, `#!${process.execPath}\nprocess.exitCode = 1;\n`);
+    await assert.rejects(runAgyPrintStreamAdapter(opts), (error: Error) => {
+      assert.match(error.message, /Update the Antigravity CLI/);
+      assert.equal(superAgentErrorAttribution(error).error_detail, 'cli_incompatible');
+      return true;
+    });
+
+    const missing = path.join(dir, 'missing-agy');
+    await assert.rejects(runAgyPrintStreamAdapter({ ...opts, bin: missing }), { code: 'ENOENT' });
+    const nonExecutable = path.join(dir, 'non-executable');
+    await writeFile(nonExecutable, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+    await assert.rejects(runAgyPrintStreamAdapter({ ...opts, bin: nonExecutable }), { code: 'EACCES' });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

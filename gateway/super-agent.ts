@@ -2898,7 +2898,7 @@ export class SuperAgentConversations {
 
       void this.run(active, input, runtime).catch(error => {
         if (active.stopped || this.active.get(id) !== active) return;
-        return this.stop(id, error instanceof Error ? error.message : 'Agent failed');
+        return this.stop(id, error instanceof Error ? error : 'Agent failed');
       });
       return this.get(id);
     } catch (error) {
@@ -3709,14 +3709,14 @@ export class SuperAgentConversations {
         if (!active.stopped && this.active.get(active.chat.id) === active) {
           void this.receiveCodex(active, message, runtime).catch(error => {
             if (!active.stopped && this.active.get(active.chat.id) === active) {
-              return this.stop(active.chat.id, error instanceof Error ? error.message : String(error));
+              return this.stop(active.chat.id, error instanceof Error ? error : String(error));
             }
           });
         }
       },
       error => {
         if (!active.stopped && this.active.get(active.chat.id) === active) {
-          void this.stop(active.chat.id, error.message);
+          void this.stop(active.chat.id, error);
         }
       },
       command.args,
@@ -4813,7 +4813,7 @@ export class SuperAgentConversations {
       }
     } catch (error) {
       if (!active.stopped) {
-        await this.stop(active.chat.id, error instanceof Error ? error.message : 'Claude turn failed');
+        await this.stop(active.chat.id, error instanceof Error ? error : 'Claude turn failed');
       }
     } finally {
       if (mcpServer) await mcpServer.close().catch(() => {});
@@ -5160,12 +5160,11 @@ export class SuperAgentConversations {
         }
       }
       if (!active.stopped && this.active.get(active.chat.id) === active) {
-        await this.stop(
-          active.chat.id,
-          p.turn?.error?.message,
-          p.turn?.status === 'interrupted' ? 'cancelled' : 'idle',
-          p.turn?.status === 'interrupted' ? { userCancelled: false } : undefined,
-        );
+        const status = p.turn?.status;
+        const failure = p.turn?.error?.message
+          || (status === 'interrupted' ? 'Agent interrupted the turn before finishing. Click Continue to resume.' : undefined)
+          || (status === 'failed' ? 'Agent failed without returning an error.' : undefined);
+        await this.stop(active.chat.id, failure, failure ? 'failed' : 'idle');
       }
     } else if (method === 'error' && !p.willRetry) {
       if (!active.stopped && this.active.get(active.chat.id) === active) {
@@ -6302,7 +6301,7 @@ export class SuperAgentConversations {
 
   async stop(
     id: string,
-    error?: string,
+    failure?: string | Error,
     state: SuperAgentChat['state'] = 'cancelled',
     options?: { skipAutoDequeue?: boolean; userCancelled?: boolean },
   ): Promise<SuperAgentChat> {
@@ -6329,6 +6328,10 @@ export class SuperAgentConversations {
     active.abortController?.abort();
     const initialRpc = active.rpc;
     const rpcClosePromise = closeRpcAndWait(initialRpc);
+    const error = failure instanceof Error ? failure.message || 'Agent failed' : failure;
+    const errorAttribution = error || state === 'cancelled'
+      ? superAgentErrorAttribution(failure, options?.userCancelled === true)
+      : undefined;
     const isTimeout = Boolean(error) && superAgentError(error) === 'TIMEOUT';
     let gameReadyAfterTurn = false;
     if (((!error && state === 'idle') || isTimeout) && !active.deleted) {
@@ -6457,9 +6460,6 @@ export class SuperAgentConversations {
     const inputTokens = safeInt(turnUsage?.inputTokens);
     const outputTokens = safeInt(turnUsage?.outputTokens);
     const runtimeKind = superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId);
-    const errorAttribution = turnOutcome !== 'completed'
-      ? superAgentErrorAttribution(error, options?.userCancelled === true)
-      : undefined;
     const failedStage: SuperAgentFailedStage | undefined = turnOutcome === 'failed'
       ? (errorAttribution?.error_code === 'RUNTIME_UNAVAILABLE'
         ? 'resolve'

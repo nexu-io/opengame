@@ -162,7 +162,14 @@
     "Testing the game": "试玩自测",
     "Finishing up": "收尾",
     "Publish and earn on": "支持上架并赚钱",
-    "More platforms": "更多平台"
+    "More platforms": "更多平台",
+    "Screw puzzle": "螺丝解谜",
+    "Match three": "三消配对",
+    "Casual runner": "休闲跑酷",
+    "Hidden objects": "找物消除",
+    "Publish to": "支持上架至",
+    "Ad networks": "广告网络",
+    "Play a random game": "随机试玩"
   },
   "ja": {
     "3D": "3D",
@@ -327,7 +334,14 @@
     "Testing the game": "テスト中",
     "Finishing up": "仕上げ中",
     "Publish and earn on": "公開して収益化",
-    "More platforms": "その他のプラットフォーム"
+    "More platforms": "その他のプラットフォーム",
+    "Screw puzzle": "ネジパズル",
+    "Match three": "3つ揃え",
+    "Casual runner": "カジュアルラン",
+    "Hidden objects": "アイテム探し",
+    "Publish to": "公開先",
+    "Ad networks": "広告ネットワーク",
+    "Play a random game": "ランダムに試遊"
   },
   "ko": {
     "3D": "3D",
@@ -492,7 +506,14 @@
     "Testing the game": "테스트 중",
     "Finishing up": "마무리 중",
     "Publish and earn on": "게시하고 수익 창출",
-    "More platforms": "더 많은 플랫폼"
+    "More platforms": "더 많은 플랫폼",
+    "Screw puzzle": "나사 퍼즐",
+    "Match three": "트리플 매치",
+    "Casual runner": "캐주얼 러너",
+    "Hidden objects": "숨은 물건 찾기",
+    "Publish to": "출시 가능 플랫폼",
+    "Ad networks": "광고 네트워크",
+    "Play a random game": "무작위 게임 플레이"
   },
   "de": {
     "3D": "3D",
@@ -657,7 +678,14 @@
     "Testing the game": "Test läuft",
     "Finishing up": "Wird abgeschlossen",
     "Publish and earn on": "Veröffentlichen und verdienen auf",
-    "More platforms": "Weitere Plattformen"
+    "More platforms": "Weitere Plattformen",
+    "Screw puzzle": "Schraubenrätsel",
+    "Match three": "Dreiergruppen",
+    "Casual runner": "Endloslauf",
+    "Hidden objects": "Wimmelbild",
+    "Publish to": "Veröffentlichen auf",
+    "Ad networks": "Werbenetzwerke",
+    "Play a random game": "Zufälliges Spiel spielen"
   },
   "fr": {
     "3D": "3D",
@@ -822,7 +850,14 @@
     "Testing the game": "Test en cours",
     "Finishing up": "Finalisation",
     "Publish and earn on": "Publiez et gagnez sur",
-    "More platforms": "Autres plateformes"
+    "More platforms": "Autres plateformes",
+    "Screw puzzle": "Puzzle de vis",
+    "Match three": "Trios",
+    "Casual runner": "Course détente",
+    "Hidden objects": "Objets cachés",
+    "Publish to": "Publier sur",
+    "Ad networks": "Réseaux publicitaires",
+    "Play a random game": "Essayer un jeu au hasard"
   },
   "ru": {
     "3D": "3D",
@@ -987,7 +1022,14 @@
     "Testing the game": "Тестирование",
     "Finishing up": "Завершение",
     "Publish and earn on": "Публикуйте и зарабатывайте в",
-    "More platforms": "Другие платформы"
+    "More platforms": "Другие платформы",
+    "Screw puzzle": "Головоломка с винтами",
+    "Match three": "Три одинаковых",
+    "Casual runner": "Раннер",
+    "Hidden objects": "Поиск предметов",
+    "Publish to": "Публикация на",
+    "Ad networks": "Рекламные сети",
+    "Play a random game": "Сыграть в случайную игру"
   },
   "es": {
     "3D": "3D",
@@ -1152,7 +1194,14 @@
     "Testing the game": "Probando",
     "Finishing up": "Terminando",
     "Publish and earn on": "Publica y gana en",
-    "More platforms": "Más plataformas"
+    "More platforms": "Más plataformas",
+    "Screw puzzle": "Puzle de tornillos",
+    "Match three": "Tríos",
+    "Casual runner": "Carrera casual",
+    "Hidden objects": "Objetos ocultos",
+    "Publish to": "Publicar en",
+    "Ad networks": "Redes publicitarias",
+    "Play a random game": "Probar un juego al azar"
   },
   "pt-BR": {
     "3D": "3D",
@@ -1317,7 +1366,14 @@
     "Testing the game": "Testando",
     "Finishing up": "Finalizando",
     "Publish and earn on": "Publique e ganhe em",
-    "More platforms": "Mais plataformas"
+    "More platforms": "Mais plataformas",
+    "Screw puzzle": "Quebra-cabeça de parafusos",
+    "Match three": "Combinar trios",
+    "Casual runner": "Corrida casual",
+    "Hidden objects": "Objetos escondidos",
+    "Publish to": "Publicar em",
+    "Ad networks": "Redes de anúncios",
+    "Play a random game": "Testar um jogo aleatório"
   },
   "it": {
     "3D": "3D",
@@ -1482,7 +1538,14 @@
     "Testing the game": "Test in corso",
     "Finishing up": "Completamento",
     "Publish and earn on": "Pubblica e guadagna su",
-    "More platforms": "Altre piattaforme"
+    "More platforms": "Altre piattaforme",
+    "Screw puzzle": "Puzzle di viti",
+    "Match three": "Abbinamenti a tre",
+    "Casual runner": "Corsa casual",
+    "Hidden objects": "Oggetti nascosti",
+    "Publish to": "Pubblica su",
+    "Ad networks": "Reti pubblicitarie",
+    "Play a random game": "Prova un gioco a caso"
   },
   "tr": {
     "3D": "3D",
@@ -1647,6 +1710,13 @@
     "Testing the game": "Test ediliyor",
     "Finishing up": "Tamamlanıyor",
     "Publish and earn on": "Yayınla ve kazan",
-    "More platforms": "Diğer platformlar"
+    "More platforms": "Diğer platformlar",
+    "Screw puzzle": "Vida bulmacası",
+    "Match three": "Üçlü eşleştirme",
+    "Casual runner": "Koşu oyunu",
+    "Hidden objects": "Gizli nesneler",
+    "Publish to": "Yayınlanabilen platformlar",
+    "Ad networks": "Reklam ağları",
+    "Play a random game": "Rastgele bir oyun dene"
   }
 }
