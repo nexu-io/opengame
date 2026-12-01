@@ -2486,10 +2486,10 @@ test('inspectPublishPortability catches dynamic asset concatenation, startsWith(
   assert.equal(prefixRes.warnings.length, 1);
   assert.match(prefixRes.warnings[0], /startsWith\('\/'\)/);
 
-  // 3. Hidden DOM <img> reused for canvas drawImage -> warning; attribute values containing "hidden" do NOT false-flag
+  // 3. Hidden DOM <img> reused for canvas drawImage (including inside full <html><body><main> nesting) -> warning; attribute values containing "hidden" do NOT false-flag
   const hiddenImgRes = inspectPublishPortability(
     new Map([['client.js', 'const pup = document.getElementById("mascot"); pup.src = assets.pup; ctx.drawImage(pup, 0, 0);']]),
-    '<!doctype html><canvas id="board"></canvas><div id="end" hidden><img id="mascot" alt=""></div>',
+    '<!doctype html><html><head><title>t</title></head><body><main><canvas id="board"></canvas><div id="end" hidden><div class="inner"><img id="mascot" alt=""></div></div></main></body></html>',
   );
   assert.equal(hiddenImgRes.diagnostics.length, 0);
   assert.equal(hiddenImgRes.warnings.length, 1);
@@ -2497,7 +2497,7 @@ test('inspectPublishPortability catches dynamic asset concatenation, startsWith(
 
   const visibleClassImgRes = inspectPublishPortability(
     new Map([['client.js', 'const logo = document.getElementById("logo"); ctx.drawImage(logo, 0, 0);']]),
-    '<!doctype html><canvas id="board"></canvas><div class="hidden-xs" data-state="hidden"><img class="hidden-sm" alt="hidden badge" id="logo"></div>',
+    '<!doctype html><html><body><canvas id="board"></canvas><div class="hidden-xs" data-state="hidden"><img class="hidden-sm" alt="hidden badge" id="logo"></div></body></html>',
   );
   assert.equal(visibleClassImgRes.diagnostics.length, 0);
   assert.equal(visibleClassImgRes.warnings.length, 0);

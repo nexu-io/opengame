@@ -570,21 +570,42 @@ export function inspectPublishPortability(
   }
 
   // Detect <img> elements with standalone hidden / style="display:none" or nested inside such containers in index.html
+  const VOID_HTML_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
   const hiddenImgIds = new Set<string>();
-  const containerRegion = /<([a-z0-9-]+)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
-  for (const match of indexHtml.matchAll(containerRegion)) {
-    if (!isHiddenOpeningTag(match[2] ?? '')) continue;
-    for (const imgMatch of (match[3] ?? '').matchAll(/<img\b[^>]*\bid\s*=\s*(?:["']([a-zA-Z0-9_-]+)["']|([a-zA-Z0-9_-]+)(?=\s|\/|>|$))/gi)) {
-      const id = imgMatch[1] || imgMatch[2];
-      if (id) hiddenImgIds.add(id);
+  const htmlMarkup = indexHtml
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  const tagStack: { tag: string; hidden: boolean }[] = [];
+  let hiddenDepth = 0;
+  for (const match of htmlMarkup.matchAll(/<(\/?)([a-z0-9-]+)\b([^>]*)>/gi)) {
+    const closing = match[1] === '/';
+    const tag = match[2].toLowerCase();
+    const attrs = match[3] ?? '';
+    if (closing) {
+      let idx = -1;
+      for (let i = tagStack.length - 1; i >= 0; i--) {
+        if (tagStack[i].tag === tag) { idx = i; break; }
+      }
+      if (idx >= 0) {
+        for (let i = tagStack.length - 1; i >= idx; i--) {
+          if (tagStack.pop()!.hidden) hiddenDepth--;
+        }
+      }
+      continue;
     }
-  }
-  for (const imgMatch of indexHtml.matchAll(/<img\b([^>]*)>/gi)) {
-    const attrs = imgMatch[1] ?? '';
-    if (!isHiddenOpeningTag(attrs)) continue;
-    const idMatch = attrs.match(/\bid\s*=\s*(?:["']([a-zA-Z0-9_-]+)["']|([a-zA-Z0-9_-]+)(?=\s|\/|>|$))/i);
-    const id = idMatch?.[1] || idMatch?.[2];
-    if (id) hiddenImgIds.add(id);
+    const tagHidden = isHiddenOpeningTag(attrs);
+    if (tag === 'img') {
+      if (hiddenDepth > 0 || tagHidden) {
+        const idMatch = attrs.match(/\bid\s*=\s*(?:["']([a-zA-Z0-9_-]+)["']|([a-zA-Z0-9_-]+)(?=\s|\/|>|$))/i);
+        const id = idMatch?.[1] || idMatch?.[2];
+        if (id) hiddenImgIds.add(id);
+      }
+      continue;
+    }
+    if (!/\/\s*$/.test(attrs) && !VOID_HTML_TAGS.has(tag)) {
+      tagStack.push({ tag, hidden: tagHidden });
+      if (tagHidden) hiddenDepth++;
+    }
   }
 
   let allCode = '';
