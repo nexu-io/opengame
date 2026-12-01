@@ -83,10 +83,15 @@ export async function build(target, version, profile = releaseProfile, templateE
     await mkdir(path.dirname(path.join(stage, file)), { recursive: true });
     await cp(path.join(root, file), path.join(stage, file));
   }
+  const commit = await new Promise((resolve, reject) => {
+    const child = spawn('git', ['rev-parse', 'HEAD'], { cwd: root }); let value = '';
+    child.stdout.on('data', chunk => { value += chunk; }); child.once('error', reject);
+    child.once('exit', code => code === 0 ? resolve(value.trim()) : reject(new Error('git rev-parse failed')));
+  });
   await writeFile(path.join(stage, 'shared/mcp-release.json'), JSON.stringify({ profile }, null, 2) + '\n');
   await writeFile(path.join(stage, 'shared/template-config.json'), JSON.stringify(templateConfig, null, 2) + '\n');
   const existingBuildInfo = JSON.parse(await readFile(path.join(stage, 'shared/build-info.json'), 'utf8').catch(() => '{}'));
-  await writeFile(path.join(stage, 'shared/build-info.json'), JSON.stringify({ ...existingBuildInfo, product: resolveNodeProductId() }, null, 2) + '\n');
+  await writeFile(path.join(stage, 'shared/build-info.json'), JSON.stringify({ ...existingBuildInfo, commit, product: resolveNodeProductId() }, null, 2) + '\n');
   await cp(runtime, path.join(stage, 'runtime'), { recursive: true, verbatimSymlinks: true });
   for (const file of ['package.json', 'package-lock.json', '.codex-plugin/plugin.json']) {
     const filename = path.join(stage, file), json = JSON.parse(await readFile(filename, 'utf8'));
@@ -112,11 +117,6 @@ export async function build(target, version, profile = releaseProfile, templateE
   await writeFile(path.join(stage, 'plugin/.mcp.json'), JSON.stringify({ mcpServers: {} }) + '\n');
   await mkdir(path.join(stage, '.agents/plugins'), { recursive: true });
   await writeFile(path.join(stage, '.agents/plugins/marketplace.json'), JSON.stringify(catalog, null, 2) + '\n');
-  const commit = await new Promise((resolve, reject) => {
-    const child = spawn('git', ['rev-parse', 'HEAD'], { cwd: root }); let value = '';
-    child.stdout.on('data', chunk => { value += chunk; }); child.once('error', reject);
-    child.once('exit', code => code === 0 ? resolve(value.trim()) : reject(new Error('git rev-parse failed')));
-  });
   const metadata = { schemaVersion: 1, version, channel: version.includes('-test.') ? 'test' : 'stable', templateEnvironment: templateConfig.environment, commit, run: process.env.GITHUB_RUN_ID || null,
     mcp: { profile, tools: registry.tools.map(tool => tool.name) },
     attempt: process.env.GITHUB_RUN_ATTEMPT || '1', target, minimumOS: info.minimumOS, builtOn: `${process.platform}-${process.arch}`,

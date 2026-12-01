@@ -234,7 +234,10 @@ upgrade without the flag preserves the existing source. The installation ID
 remains unchanged across both operations, and an omitted source remains null for
 a new installation.
 
-Common fields include schema/product/app version, environment, entrypoint/runtime,
+Common fields include schema/product/app version, optional 7-character lowercase git
+`app_commit` (resolved from `.git` on live checkouts or `shared/build-info.json` on
+packaged builds; omitted when unavailable, never containing branch names, paths or dirty
+markers), environment, entrypoint/runtime,
 platform/architecture, OS/version, runtime locale, device IANA timezone and UTC offset
 (east of UTC is positive). After OpenDesign's existing GeoIP transformation, the
 [Open* GeoIP transformation](./posthog-geoip.hog) matches every `product` value starting

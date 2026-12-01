@@ -9,6 +9,7 @@ import { createNodeTracking, loadIdentity, parsePosthogEndpoint, type PosthogEnd
 import { loadDeviceIdentity } from '../tracking/device.ts';
 import { omEvents } from '../tracking/events.ts';
 import { VERSION } from '../preview.ts';
+import { APP_COMMIT } from './build-info.ts';
 import type { HostContext } from '../tracking/host.ts';
 
 export type OmTracking = ReturnType<typeof createTracker<typeof omEvents>>;
@@ -81,7 +82,7 @@ export async function createAppTracking(directory: string, entrypoint: Entry): P
     const endpoint = resolvePosthogConfig(process.env);
     if (!endpoint) return disabled();
     const tracking = createNodeTracking({ registry: omEvents, entrypoint, enabled: true,
-      identity: await loadIdentity(path.join(directory, 'tracking')), appVersion: VERSION,
+      identity: await loadIdentity(path.join(directory, 'tracking')), appVersion: VERSION, appCommit: APP_COMMIT,
       source: () => {
         try { return JSON.parse(readFileSync(path.join(directory, 'tracking/identity.json'), 'utf8')).utm_source; }
         catch { return null; }

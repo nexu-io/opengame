@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { VERSION } from '../preview.ts';
+import { APP_COMMIT } from './build-info.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { deviceContext, uuid } from '../tracking/core.ts';
 import { loadDeviceIdentity, unknownDevice, type DeviceIdentity } from '../tracking/device.ts';
@@ -457,6 +458,7 @@ export function buildUnifiedAiGenerationEvent(params: {
         identity,
         device,
         appVersion: VERSION,
+        appCommit: APP_COMMIT,
         source,
         eventId,
         occurredAt: turn.ended_at,

@@ -2,11 +2,14 @@ import { classifyRenderFailure } from '../shared/render-failure.ts';
 import test from 'node:test';
 import { legacyToolName } from '../shared/public-names.mjs';
 import assert from 'node:assert/strict';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createTracker, deviceContext, validProperties } from '../tracking/core.ts';
-import { createNodeTracking, createPosthogSender, loadIdentity } from '../tracking/node.ts';
+import { createNodeTracking, createPosthogSender, loadIdentity, parsePosthogEndpoint } from '../tracking/node.ts';
+import { APP_COMMIT, normalizeAppCommit, resolveAppCommit, resolveFullAppCommit } from '../shared/build-info.ts';
+import { buildUnifiedAiGenerationEvent } from '../shared/session-trace-common.ts';
 import { omEvents, studioEvents, superAgentFeedbackReasons } from '../tracking/events.ts';
 import { SUPER_AGENT_FEEDBACK_REASONS } from '../shared/super-agent.ts';
 import { assetActions, gameResultStatusIsLifecycle, gameToolFields, superAgentError, superAgentErrorCodes, superAgentFailedStages, toolFailureFields, toolInputFields } from '../tracking/tool-fields.ts';
@@ -1141,3 +1144,166 @@ test('renderer telemetry emits bounded reasons instead of renderer output', () =
   assert.equal(classifyRenderFailure('Unknown encoder libx264'), 'encoder');
   assert.equal(classifyRenderFailure('private input.mp4: other failure'), 'unclassified');
 });
+
+test('resolveAppCommit resolves .git loose refs, packed-refs, detached HEAD, worktrees, and build-info fallback safely', async () => {
+  const fullShaA = 'ef39c56614a1b2c3d4e5f60718293a4b5c6d7e8f';
+  const fullShaB = '2CA6A421CB00112233445566778899AABBCCDDEE';
+  const fullShaC = '9876543210fedcba9876543210fedcba98765432';
+
+  assert.equal(normalizeAppCommit(fullShaB), '2ca6a42');
+  assert.equal(normalizeAppCommit('  ABCDEF1  '), 'abcdef1');
+  for (const invalid of [undefined, null, '', 'abc123', 'ef39c56-dirty', 'main', 'refs/heads/main', '../etc/passwd', 'g123456', 'a'.repeat(41)]) {
+    assert.equal(normalizeAppCommit(invalid), undefined, String(invalid));
+  }
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'om-build-info-'));
+  try {
+    // 1. Standard .git directory with loose branch ref (beats stale build-info.json)
+    const looseRepo = path.join(tempRoot, 'loose-repo');
+    await mkdir(path.join(looseRepo, '.git', 'refs', 'heads'), { recursive: true });
+    await mkdir(path.join(looseRepo, 'shared'), { recursive: true });
+    await writeFile(path.join(looseRepo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    await writeFile(path.join(looseRepo, '.git', 'refs', 'heads', 'main'), `${fullShaA}\n`);
+    await writeFile(path.join(looseRepo, 'shared', 'build-info.json'), JSON.stringify({ commit: fullShaC }));
+    assert.equal(resolveFullAppCommit({ rootDir: looseRepo }), fullShaA);
+    assert.equal(resolveAppCommit({ rootDir: looseRepo }), 'ef39c56');
+
+    // 2. Packed ref fallback (ignores comments and peeled tags, requires exact ref name match)
+    const packedRepo = path.join(tempRoot, 'packed-repo');
+    await mkdir(path.join(packedRepo, '.git'), { recursive: true });
+    await writeFile(path.join(packedRepo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    await writeFile(path.join(packedRepo, '.git', 'packed-refs'), [
+      '# pack-refs with: peeled fully-peeled sorted',
+      `${fullShaC} refs/heads/main-other`,
+      `^${fullShaC}`,
+      `${fullShaB} refs/heads/main`,
+    ].join('\n'));
+    assert.equal(resolveAppCommit({ rootDir: packedRepo }), '2ca6a42');
+
+    // 3. Detached HEAD
+    const detachedRepo = path.join(tempRoot, 'detached-repo');
+    await mkdir(path.join(detachedRepo, '.git'), { recursive: true });
+    await writeFile(path.join(detachedRepo, '.git', 'HEAD'), `${fullShaC}\n`);
+    assert.equal(resolveAppCommit({ rootDir: detachedRepo }), '9876543');
+
+    // 4. Git worktree (.git file -> gitdir -> commondir/packed-refs)
+    const commonGit = path.join(tempRoot, 'worktree-common', '.git');
+    const wtMeta = path.join(commonGit, 'worktrees', 'feat-branch');
+    const wtCheckout = path.join(tempRoot, 'worktree-checkout');
+    await mkdir(wtMeta, { recursive: true });
+    await mkdir(wtCheckout, { recursive: true });
+    await writeFile(path.join(commonGit, 'packed-refs'), `${fullShaA} refs/heads/feat/branch\n`);
+    await writeFile(path.join(wtMeta, 'commondir'), '../..\n');
+    await writeFile(path.join(wtMeta, 'HEAD'), 'ref: refs/heads/feat/branch\n');
+    await writeFile(path.join(wtCheckout, '.git'), `gitdir: ${wtMeta}\n`);
+    assert.equal(resolveAppCommit({ rootDir: wtCheckout }), 'ef39c56');
+
+    // 5. Packaged release without .git falls back to shared/build-info.json
+    const packagedDir = path.join(tempRoot, 'packaged');
+    await mkdir(path.join(packagedDir, 'shared'), { recursive: true });
+    await writeFile(path.join(packagedDir, 'shared', 'build-info.json'), JSON.stringify({ commit: fullShaB, product: 'opengame' }));
+    assert.equal(resolveFullAppCommit({ rootDir: packagedDir }), fullShaB.toLowerCase());
+    assert.equal(resolveAppCommit({ rootDir: packagedDir }), '2ca6a42');
+
+    // 6. Malformed/traversal HEAD and invalid build-info fail closed to undefined without leaking strings
+    const hostileDir = path.join(tempRoot, 'hostile');
+    await mkdir(path.join(hostileDir, '.git'), { recursive: true });
+    await mkdir(path.join(hostileDir, 'shared'), { recursive: true });
+    await writeFile(path.join(hostileDir, 'secret.txt'), `${fullShaA}\n`);
+    await writeFile(path.join(hostileDir, '.git', 'HEAD'), 'ref: ../secret.txt\n');
+    await writeFile(path.join(hostileDir, 'shared', 'build-info.json'), JSON.stringify({ commit: 'main-dirty' }));
+    assert.equal(resolveAppCommit({ rootDir: hostileDir }), undefined);
+
+    // 7. Live checkout resolves the current git HEAD prefix
+    const headShort = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: pluginRoot, encoding: 'utf8' }).trim();
+    assert.equal(APP_COMMIT, headShort);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('PostHog sender, createAppTracking, and session traces stamp validated 7-char app_commit without mutating app_version', t => fixture(async store => {
+  const identity = { installation_id: crypto.randomUUID(), utm_source: null, created_at: new Date().toISOString() };
+  const sent: any[] = [];
+  const base = {
+    identity,
+    appVersion: '0.0.1',
+    env: 'test' as const,
+    host: 'https://us.i.posthog.com',
+    token: 'phc_test',
+    fetch: async (_url: any, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ status: 'Ok' });
+    },
+  };
+
+  // Explicit 40-char commit is normalized to 7-char lowercase hex alongside untouched app_version
+  await createPosthogSender({ ...base, appCommit: 'EF39C56614A1B2C3D4E5F60718293A4B5C6D7E8F' })([packet()], new AbortController().signal);
+  assert.equal(sent[0].batch[0].properties.app_version, '0.0.1');
+  assert.equal(sent[0].batch[0].properties.app_commit, 'ef39c56');
+
+  // Omitted or invalid appCommit omits app_commit cleanly
+  await createPosthogSender({ ...base, appCommit: 'refs/heads/private-branch' })([packet()], new AbortController().signal);
+  assert.equal(sent[1].batch[0].properties.app_version, '0.0.1');
+  assert.equal(Object.hasOwn(sent[1].batch[0].properties, 'app_commit'), false);
+
+  // createAppTracking automatically stamps APP_COMMIT on live events
+  const keys = ['OPENMOTION_TELEMETRY', 'DO_NOT_TRACK', 'OPENMOTION_TRACKING_ENV', 'OPENMOTION_TRACKING_TEST_RUN_ID'];
+  const before = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const appBatches: any[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: any, init?: RequestInit) => {
+    appBatches.push(JSON.parse(String(init?.body)));
+    return Response.json({ status: 'Ok' });
+  });
+  let tracking: Awaited<ReturnType<typeof createAppTracking>> | undefined;
+  try {
+    for (const key of keys) delete process.env[key];
+    process.env.OPENMOTION_TRACKING_ENV = 'test';
+    process.env.OPENMOTION_TRACKING_TEST_RUN_ID = crypto.randomUUID();
+    tracking = await createAppTracking(store.directory, 'mcp');
+    tracking.ingest(packet());
+    assert.equal(await tracking.flush(), 'accepted');
+    assert.equal(appBatches.length, 1);
+    assert.equal(appBatches[0].batch[0].properties.app_commit, APP_COMMIT);
+  } finally {
+    tracking?.close();
+    for (const key of keys) { if (before[key] === undefined) delete process.env[key]; else process.env[key] = before[key]; }
+  }
+
+  // Session trace events also stamp APP_COMMIT via posthogCommonProperties
+  const endpoint = parsePosthogEndpoint({ host: 'https://us.i.posthog.com', token: 'phc_test', env: 'test' });
+  const traceEvent = buildUnifiedAiGenerationEvent({
+    endpoint,
+    identity,
+    device: { device_id: 'unknown', device_id_source: 'unavailable' },
+    source: null,
+    hostContext: identifyHost({ name: 'codex' }),
+    traceSurface: 'external_mcp',
+    traceSource: 'codex_sqlite',
+    sessionNamespace: 'codex',
+    rawSessionId: 'thread-1',
+    spanPrefix: 'codex',
+    turn: {
+      turn_index: 1,
+      turn_id: 'turn-1',
+      started_at: '2026-12-01T00:00:00.000Z',
+      ended_at: '2026-12-01T00:00:02.000Z',
+      duration_ms: 2000,
+      model: 'gpt-5',
+      turn_status: 'completed',
+      user_query: 'hello',
+      assistant_reply: 'world',
+      tool_calls: [],
+      project_ids: [],
+      skills_activated: [],
+      has_completed_export: false,
+      context_compacted_count: 0,
+    },
+    projectIds: [],
+    skillsActivated: [],
+    hasCompletedExport: false,
+    sampleRate: 1,
+    sampleReason: 'sampled',
+  });
+  assert.equal(traceEvent.properties.app_commit, APP_COMMIT);
+}, false));
