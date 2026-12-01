@@ -540,12 +540,17 @@ backend/data directory. Deterministic coverage lives in
   and `open_template`; the shelf loads its next batch automatically when scrolled near the end, and `load_more` reports each such batch. Explore Design template cards and their Try buttons report `explore_collection/open_template`
   with their Design scenario and template IDs.
   The Explore banner's editor button retains `explore_spotlight/slide_action` for the first Motion slide.
+  Explore curated collection banners (such as the Fable 5.2 game showcase banner) report one `surface_view`
+  (`page_name=explore`, `area=explore_collection`, `element=banner`, `collection_id`, `hub_id`) once per page load
+  when Explore is active — route-activation / page-load semantics rather than viewport intersection, surviving locale
+  or community remounts — paired with `ui_click` (`area=explore_collection`, `element=open_collection`).
   A Cinema template card uses `studio_bar/try_prompt` with its `template_id`, `scene_id` and zero-based `position`.
   Opening a template prepares a draft. Generation submission is counted separately.
 - Model hubs (`page=model-hub`): one `page_view` with `page_name=model_hub`, `hub_id` and `signed_in` once the
-  sign-in state is known; when the Black Friday header pill is shown, one `surface_view` (`area=hub_header`,
-  `element=banner`, `hook_id=model_hub_bf_pill`, `campaign_id`, `entry_id`, `hub_id`, `signed_in`) after account
-  resolution completes; clicks in areas `hub_header`, `hub_hero`, `hub_videos`, `hub_video_detail` and
+  sign-in state is known; when the Black Friday header pill is shown (on both video showcase and game model hubs),
+  one `surface_view` (`area=hub_header`, `element=banner`, `hook_id=model_hub_bf_pill`, `campaign_id`, `entry_id`,
+  `hub_id`, `signed_in`) after account resolution completes, sharing `entry_id` with the pill's `claim_offer` click;
+  clicks in areas `hub_header`, `hub_hero`, `hub_videos`, `hub_video_detail` and
   `hub_availability` carry `hub_id`, `hub_video_id` (catalogue id), `signed_in` and, for scene filters, a
   `filter_value` slug. Video titles, creators, post links and search text are never fields.
 - The template gallery shared with the website (`web/template-gallery.ts`, shown in the
@@ -717,11 +722,14 @@ Game Studio reports the try → create/remix → hand off → play → share fun
 Game fields are `game_id` (catalogue id or UUID), `game_source` (`template`, `community`, `mine`), `game_genre`,
 `game_status`, `game_orientation` and `multiplayer`. Titles, briefs, prompts, instructions and links are never sent.
 Game detail openings report `surface_view` (`area=game_detail`, `element=detail`), agent handoff views report
-`surface_view` (`area=game_handoff`, `element=handoff`), settled market searches report `game_search_result`
-(`search_keyword`, `result_count`, optional category `filter_value`), trailer actions report `ui_click` (`create_trailer`,
-`regenerate_trailer`, `open_trailer_project`) paired with `game_action_result` (`start_trailer`, `regenerate_trailer`,
-`open_trailer_project`), and Assets game entries report `ui_click` (`page_name=assets`, `area=assets_library`,
-`element=open_game|view_all_games|open_game_studio`).
+`surface_view` (`area=game_handoff`, `element=handoff`), curated collection banners in Discover templates (such as
+the Fable 5.2 showcase banner) report `surface_view` (`area=game_market`, `element=banner`, `collection_id`, `hub_id`)
+once per page load when Game Studio is active (route-activation / page-load semantics rather than viewport
+intersection, paired with `ui_click` `area=game_market`, `element=open_collection`), settled market searches report
+`game_search_result` (`search_keyword`, `result_count`, optional category `filter_value`), trailer actions report
+`ui_click` (`create_trailer`, `regenerate_trailer`, `open_trailer_project`) paired with `game_action_result`
+(`start_trailer`, `regenerate_trailer`, `open_trailer_project`), and Assets game entries report `ui_click`
+(`page_name=assets`, `area=assets_library`, `element=open_game|view_all_games|open_game_studio`).
 
 The Leaderboards tab (right after All games in Discover templates, game mode) reports `surface_view`
 (`area=game_leaderboard`, `element=library`) each time the tab is shown, `ui_click` (`element=collection_tab`) when a

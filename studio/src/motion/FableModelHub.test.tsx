@@ -44,7 +44,7 @@ vi.mock('./useMediaCatalog', () => ({
 
 const { ModelHub } = await import('./ModelHub');
 const { findModelHub } = await import('./modelHubs');
-const { FableCollectionSpotlight } = await import('./FableShowcasePrimitives');
+const { FableCollectionSpotlight, resetFableBannerImpressions } = await import('./FableShowcasePrimitives');
 const {
   FABLE_5_2_HUB_ID,
   getFableCollectionGames,
@@ -89,6 +89,7 @@ function makeClaudeAgent(models: LocalAgent['models']): LocalAgent {
 beforeEach(() => {
   sent.length = 0;
   closeMonetizationGate();
+  resetFableBannerImpressions();
   mockState.account = { state: 'signed-in', plan: 'plus', billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
   mockState.agents = [
     makeClaudeAgent([{ id: 'claude-fable-5-2', label: 'Claude Fable 5.2', source: 'cli' }]),
@@ -471,12 +472,14 @@ it('renders the concise Fable 5.2 campaign banners (banner & explore) without te
 });
 
 it('reports schema-valid surface_view impressions for Fable 5.2 entry banners and the Black Friday pill', async () => {
-  // 1. Entry banner impressions only fire once active and emit schema-valid payloads.
+  // 1. Entry banner impressions only fire once active, survive remounts (e.g., locale/community switches),
+  //    and emit schema-valid payloads independently per placement.
   const onExploreImpression = vi.fn(() => reportExploreCollectionBannerView(FABLE_5_2_HUB_ID));
+  const onGameImpression = vi.fn(() => reportGameCollectionBannerView(FABLE_5_2_HUB_ID));
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="zh-CN">
-        <FableCollectionSpotlight variant="explore" active={false} onImpression={onExploreImpression} onOpen={() => {}} />
+        <FableCollectionSpotlight key="zh-CN/" variant="explore" active={false} onImpression={onExploreImpression} onOpen={() => {}} />
       </I18nProvider>,
     );
   });
@@ -485,20 +488,35 @@ it('reports schema-valid surface_view impressions for Fable 5.2 entry banners an
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="zh-CN">
-        <FableCollectionSpotlight variant="explore" active onImpression={onExploreImpression} onOpen={() => {}} />
+        <FableCollectionSpotlight key="zh-CN/" variant="explore" active onImpression={onExploreImpression} onOpen={() => {}} />
+      </I18nProvider>,
+    );
+  });
+  // Remount with a new key (matching ExploreCollection's `key={locale + '/' + community}`) must not double-count.
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <FableCollectionSpotlight key="en/" variant="explore" active onImpression={onExploreImpression} onOpen={() => {}} />
+      </I18nProvider>,
+    );
+  });
+  expect(onExploreImpression).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <FableCollectionSpotlight key="game-1" variant="banner" active onImpression={onGameImpression} onOpen={() => {}} />
       </I18nProvider>,
     );
   });
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
-        <FableCollectionSpotlight variant="explore" active onImpression={onExploreImpression} onOpen={() => {}} />
+        <FableCollectionSpotlight key="game-2" variant="banner" active onImpression={onGameImpression} onOpen={() => {}} />
       </I18nProvider>,
     );
   });
-  expect(onExploreImpression).toHaveBeenCalledTimes(1);
-
-  reportGameCollectionBannerView(FABLE_5_2_HUB_ID);
+  expect(onGameImpression).toHaveBeenCalledTimes(1);
 
   const bannerViews = sent.filter(row => row.event === 'surface_view');
   expect(bannerViews).toHaveLength(2);

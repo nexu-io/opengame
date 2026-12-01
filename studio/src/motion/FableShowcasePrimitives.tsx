@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { StoryCard } from './ModelStoryGallery';
@@ -11,6 +11,14 @@ import {
   getFableCollectionGames,
   getFableSpotlightCovers,
 } from './model-hubs/fableCollection';
+
+// One impression per page load per placement: ExploreCollection remounts on locale/community changes,
+// which is not a new arrival.
+const reportedBannerImpressions = new Set<string>();
+/** Test hook: start a fresh page load. */
+export function resetFableBannerImpressions() {
+  reportedBannerImpressions.clear();
+}
 
 export interface FableCollectionSpotlightProps {
   variant?: 'banner' | 'explore';
@@ -34,13 +42,13 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
   const games = useMemo(() => getFableCollectionGames(), []);
   const spotlightCovers = useMemo(() => getFableSpotlightCovers(games), [games]);
   const stacked = useMemo(() => [...spotlightCovers].reverse(), [spotlightCovers]);
-  const reportedRef = useRef(false);
+  const impressionKey = `${variant}:${FABLE_5_2_HUB_ID}`;
 
   useEffect(() => {
-    if (!active || !games.length || !onImpression || reportedRef.current) return;
-    reportedRef.current = true;
+    if (!active || !games.length || !onImpression || reportedBannerImpressions.has(impressionKey)) return;
+    reportedBannerImpressions.add(impressionKey);
     onImpression();
-  }, [active, games.length, onImpression]);
+  }, [active, games.length, impressionKey, onImpression]);
 
   if (!games.length) return null;
 
