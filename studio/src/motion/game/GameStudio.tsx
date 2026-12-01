@@ -214,8 +214,8 @@ export function GameStudio({
   const [style, setStyle] = useState<GameStyle | null>(null);
   const [setting, setSetting] = useState<GameSetting | null>(null);
   const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
-  // Portrait games default to a playable ad.
-  const [playableAd, setPlayableAd] = useState(true);
+  // The playable-ad format is opt-in; portrait games are regular games by default.
+  const [playableAd, setPlayableAd] = useState(false);
   const adBuild = orientation === 'portrait' && playableAd;
   const [prompt, setPrompt] = useState('');
   const [menu, setMenu] = useState<Menu>('genre');
@@ -545,7 +545,7 @@ export function GameStudio({
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'setting'} data-active={Boolean(setting)} onClick={() => { setToggled(null); setMenu(menu === 'setting' ? 'genre' : 'setting'); }}>
               <RemixIcon name="landscape-line" size={15} />{setting ? t(settingLabels[setting]) : t('Setting')}</Button>
             <span className="om-game-ratio" role="radiogroup" aria-label={t('Aspect ratio')}>
-              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => { if (orientation !== id) reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) }); if (id === 'portrait' && orientation !== 'portrait') setPlayableAd(true); setOrientation(id); }}>
+              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => { if (orientation !== id) reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) }); setOrientation(id); }}>
                 <RemixIcon name={id === 'portrait' ? 'smartphone-line' : 'computer-line'} size={15} />{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
             </span>
             {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}

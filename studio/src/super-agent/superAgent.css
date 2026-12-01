@@ -1848,6 +1848,13 @@
   background: color-mix(in srgb, var(--motion-accent) 16%, var(--motion-inset));
 }
 
+/* The Game hero tab's goal tag: same accent chip as a Remix chip, with its own leading icon. */
+.om-sa-attachment-chip.om-sa-game-goal-chip {
+  padding-left: 8px;
+  border: 0;
+  background: color-mix(in srgb, var(--motion-accent) 10%, var(--motion-inset));
+}
+
 .om-sa-chip-main {
   display: inline-flex;
   align-items: center;

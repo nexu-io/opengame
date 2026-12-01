@@ -41,7 +41,7 @@ Ask **at most two short questions** only when missing: local-market publication 
 | **Track** | **`Full Track`** for `realtime-3d`, `puzzle-pressure`, `strategy-combo`, multi-level/playable-ad, or generated visual/multi-asset packs (BGM-only generation does not upgrade an otherwise **`Fast Track`** game) | [game-gates.md](references/game-gates.md) |
 | **Audio & BGM** | Read whenever the game includes music, SFX, or voice (default unless silence is requested) | [game-audio.md](references/game-audio.md) |
 | **Specialty Visuals** | Load strictly on demand (`openmotion://workflow/game/animation` mandatory on `realtime-3d` before asset planning) | [sprites](references/game-2d-animation.md), [textures](references/game-textures.md), [3D](references/game-3d-animation.md), [procedural](references/game-procedural-animation.md) |
-| **Playable Ad** | Only when brief says **Format: playable ad** | [game-playable-ad.md](references/game-playable-ad.md) |
+| **Playable Ad** | Only when the brief says **Format: playable ad** or the user explicitly asks for a playable / interactive ad (试玩广告, 可玩广告). A money-making, monetizable or mini-game-platform goal is a full game, never a playable ad. | [game-playable-ad.md](references/game-playable-ad.md) |
 | **External Lookup** | Only when naming a reference game ("like X") or non-trivial genre/physics/solvable-deal math | [game-lookup.md](references/game-lookup.md) |
 
 **Priority order:** `1. Safety / IP / runtime / spend boundaries` > `2. Explicit user intent ([locked])` > `3. Genre authenticity, 3C readability & invariants` > `4. Open creative exploration` (when style is unlocked, reject generic starter-kit clichés).

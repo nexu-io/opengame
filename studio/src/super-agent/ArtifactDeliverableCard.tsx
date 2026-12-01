@@ -229,7 +229,7 @@ function formatArtifactCardSubtitle(artifact: SuperAgentArtifact, t: (key: strin
     ? t('Portrait 9:16')
     : '';
   if (isPlayableAdArtifact(artifact)) {
-    return orientationTag ? `${t('Ad-revenue game')} · ${orientationTag}` : t('Ad-revenue game');
+    return orientationTag ? `${t('Playable ad')} · ${orientationTag}` : t('Playable ad');
   }
   if (artifact.kind === 'game-project' && subDetail) {
     return orientationTag ? `${subDetail} · ${orientationTag}` : subDetail;

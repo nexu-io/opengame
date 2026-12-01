@@ -1,6 +1,6 @@
 # Playable ads — the OpenMotion recipe
 
-Read this when the brief says **Format: playable ad** (Studio's playable-ad switch, or a prompt that asks for a playable / interactive ad). It replaces the title-screen and session rules of [genre recipes](game-genres.md) for this format; everything else in the [game flow](game-flow.md), the [design system](game-design-system.md), [style](game-stylization.md) and [audio](game-audio.md) still applies. Score the result with the playable-ad addendum of the [rubric](review-rubric.md).
+Read this when the brief says **Format: playable ad** (Studio's playable-ad switch, or a prompt that explicitly asks for a playable / interactive ad). A request for a money-making or monetizable game is not a playable ad. It replaces the title-screen and session rules of [genre recipes](game-genres.md) for this format; everything else in the [game flow](game-flow.md), the [design system](game-design-system.md), [style](game-stylization.md) and [audio](game-audio.md) still applies. Score the result with the playable-ad addendum of the [rubric](review-rubric.md).
 
 A playable ad is a 30–60 second slice of a game that sells the full game by letting the viewer play it. The viewer did not choose to open it, may never have played a game like it and will leave within seconds if nothing happens. Every rule below serves one of three goals: **the first touch already plays**, **the player wins something early and almost loses later**, and **the end card makes tapping the call-to-action (CTA) the obvious next step**.
 

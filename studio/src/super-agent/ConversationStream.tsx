@@ -5,7 +5,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import type { AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
-import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
+import { formatGameBriefPrompt, isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import type { LocalAgent } from '../../../shared/local-agents';
 import {
@@ -105,6 +105,8 @@ import {
   ModeComposerControls,
   ModeComposerTopBar,
   effectiveGameOrientation,
+  GAME_GOAL_LABELS,
+  gameGoalInstruction,
   isPlayableAd,
   withoutImplicitPlayableAd,
   researchDesignScenario,
@@ -1360,7 +1362,7 @@ export function ConversationStream({
                   : created.game.playableAd,
               }
             : created.game;
-          const hiddenInstructions = buildGameHiddenInstructions(
+          const baseHiddenInstructions = buildGameHiddenInstructions(
             effectiveGameForInstructions,
             created.agentInstruction,
             selectedTemplate && remixUserNotes ? remixUserNotes : undefined,
@@ -1374,11 +1376,16 @@ export function ConversationStream({
                 }
               : undefined,
           );
+          // The goal tag joins only a brief without a template: the composer hides it while a template is attached.
+          const activeGoal = selectedTemplate ? null : activeModeOptions.gameGoal;
+          const goalLine = gameGoalInstruction(activeGoal);
+          const hiddenInstructions = [baseHiddenInstructions, goalLine].filter(Boolean).join('\n\n');
           const contextTags: SuperAgentContextTag[] = [
             ...buildGameContextTags(
               { ...effectiveGameForInstructions, playableAd: isPlayableAd(activeModeOptions) || Boolean(effectiveGameForInstructions.playableAd) },
               t,
             ),
+            ...(activeGoal ? [{ kind: 'param' as const, label: t(GAME_GOAL_LABELS[activeGoal]) }] : []),
             ...(selectedTemplate
               ? [{ kind: 'param' as const, label: `${t('Remix')} · ${localizedGameTitle(selectedTemplate, locale)}` }]
               : []),
@@ -1426,7 +1433,8 @@ export function ConversationStream({
       };
       // The default-on playable ad only shapes a brand-new game; edits keep the attached game's format.
       const startsNewGame = activeMode?.id === 'game' && !chat?.messages.length && !cappedAttachments.some(att => att.kind === 'game-project');
-      const promptModeOptions = startsNewGame ? activeModeOptions : withoutImplicitPlayableAd(activeModeOptions);
+      // Follow-up turns also drop the hero's goal tag: the composer does not show it there.
+      const promptModeOptions = startsNewGame ? activeModeOptions : { ...withoutImplicitPlayableAd(activeModeOptions), gameGoal: null };
       const prefix = activeMode
         ? formatModePromptPrefix(activeMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
         : '';
@@ -2183,7 +2191,17 @@ export function ConversationStream({
         {agentsLoaded && !runnableEngines.length && showHostHandoff && launchHostAgent && (
           <HostAppHandoff
             hostAgent={launchHostAgent}
-            idea={gameBrief || text}
+            // The goal tag travels with the hand-off prompt too (not while a template is attached, as in the composer).
+            // The explicit playable-ad format and the portrait layout travel with it as well.
+            idea={[
+              activeMode?.id === 'game'
+                ? formatGameBriefPrompt(gameBrief || text, {
+                    orientation: effectiveGameOrientation(modeOptions) ?? undefined,
+                    playableAd: isPlayableAd(modeOptions),
+                  })
+                : gameBrief || text,
+              activeMode?.id === 'game' && !modeOptions.gameTemplate ? gameGoalInstruction(modeOptions.gameGoal) : '',
+            ].filter(Boolean).join('\n\n')}
             onCopied={copied => onHostPromptCopied?.(copied)}
             onConfigure={onOpenAgentSettings}
           />
@@ -2257,12 +2275,31 @@ export function ConversationStream({
             const inlineKeySet = new Set(inlineMentions.map(resourceKey));
             const trayAttachments = attachments.filter(att => !inlineKeySet.has(resourceKey(att)));
             const hasGameTemplateChip = activeMode?.id === 'game' && Boolean(modeOptions.gameTemplate);
-            const totalTrayCount = trayAttachments.length + (hasGameTemplateChip ? 1 : 0);
+            // The Game hero tab's goal tag rides in the composer as a removable chip. An attached template
+            // already defines the game, so the tag steps aside (and is not sent) while one is attached.
+            const gameGoalChip = activeMode?.id === 'game' && gameHeroOnScreen && !modeOptions.gameTemplate
+              && !attachments.some(att => att.kind === 'game-project')
+              ? modeOptions.gameGoal
+              : null;
+            const totalTrayCount = trayAttachments.length + (hasGameTemplateChip ? 1 : 0) + (gameGoalChip ? 1 : 0);
             if (totalTrayCount === 0) {
               return null;
             }
             return (
               <div className="om-sa-composer-chips">
+                {gameGoalChip && (
+                  <span className="om-sa-attachment-chip om-sa-game-goal-chip" data-goal={gameGoalChip}>
+                    <RemixIcon name={gameGoalChip === 'money' ? 'sparkling-fill' : 'gamepad-line'} size={13} />
+                    <span>{t(GAME_GOAL_LABELS[gameGoalChip])}</span>
+                    <IconButton
+                      variant="plain"
+                      className="om-sa-chip-remove"
+                      aria-label={t('Remove {title}', { title: t(GAME_GOAL_LABELS[gameGoalChip]) })}
+                      onClick={() => changeLandingOptions({ gameGoal: null })}
+                      icon={<RemixIcon name="close-line" size={12} />}
+                    />
+                  </span>
+                )}
                 {hasGameTemplateChip && modeOptions.gameTemplate && (() => {
                   const tpl = modeOptions.gameTemplate;
                   const tplTitle = localizedGameTitle(tpl, locale);

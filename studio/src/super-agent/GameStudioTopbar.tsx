@@ -88,7 +88,7 @@ export interface GameStudioTopbarProps {
 }
 
 function tabSubtitle(item: SuperAgentArtifact, t: (key: string) => string): string {
-  if (isPlayableAdArtifact(item)) return t('Ad-revenue game');
+  if (isPlayableAdArtifact(item)) return t('Playable ad');
   return item.subtitle || artifactCanonicalAddress(item);
 }
 

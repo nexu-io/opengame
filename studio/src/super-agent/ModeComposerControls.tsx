@@ -145,8 +145,10 @@ export type ModeComposerOptions = {
   gameStyle: GameStyle | null;
   gameSetting: GameSetting | null;
   gameOrientation: 'landscape' | 'portrait' | null;
-  /** Portrait only: build a playable ad. */
+  /** Portrait only: build a playable ad. Only an explicit user choice turns it on. */
   gamePlayableAd: boolean;
+  /** The goal tag picked by the Game hero tabs; shown as a removable chip in the composer. */
+  gameGoal: GameGoalTag | null;
   gameTemplate: GameCard | null;
 
   // Pure Coding
@@ -154,15 +156,28 @@ export type ModeComposerOptions = {
   codingFocus: 'general' | 'debug' | 'refactor' | 'test' | 'review';
 };
 
+/**
+ * Goal tags of the Game hero tabs. Each tab adds its tag to the composer as a removable chip; the tag only
+ * adds a goal line to the brief and never turns on the playable-ad format.
+ */
+export type GameGoalTag = 'money' | 'epic';
+export const GAME_GOAL_LABELS: Record<GameGoalTag, string> = { money: 'Money-making game', epic: 'Viral game' };
+const GAME_GOAL_INSTRUCTIONS: Record<GameGoalTag, string> = {
+  money: 'Goal tag: money-making game. The user wants a complete casual game to publish on mini-game platforms (WeChat, Douyin, TapTap) and monetize. Build a full game, not a playable ad: several levels of about 1-3 minutes each instead of one 30-60 second run, saved progress (best score and unlocked levels in local storage) so players come back, and a result screen whose primary button is Next (the next level) on a win and Replay on a loss. Add no store link or download call-to-action and do not follow the playable-ad recipe unless the user explicitly asks for a playable ad.',
+  epic: 'Goal tag: viral game. Aim for a striking, shareable hit: a signature hook in the first seconds, strong visual polish and one peak moment worth sharing. This is a full game, not a playable ad.',
+};
+export function gameGoalInstruction(goal: GameGoalTag | null | undefined): string {
+  return goal ? GAME_GOAL_INSTRUCTIONS[goal] : '';
+}
+
 /** A local template is copied as it is (remix takes only its id), so the ad option cannot apply to it. */
 export function canChoosePlayableAd(options: Partial<Pick<ModeComposerOptions, 'gameTemplate'>>): boolean {
   return !options.gameTemplate || Boolean(options.gameTemplate.external);
 }
 
 /**
- * A portrait, single-player game brief with the ad option on is built as a playable ad
- * (shown to users as a money-making mini game). New briefs start with the option on and no
- * explicit layout; that unset layout counts as portrait when no template or a community template
+ * A portrait, single-player game brief with the ad option on is built as a playable ad.
+ * New briefs start with the option off and no explicit layout; once the user turns it on, that unset layout counts as portrait when no template or a community template
  * is attached (the Game Studio switch decides the format), so only remixing a built-in template keeps
  * the template's own layout and format.
  */
@@ -248,8 +263,10 @@ export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
   gameStyle: null,
   gameSetting: null,
   gameOrientation: null,
-  // New game briefs start as a money-making mini game (playable ad); users can switch it off.
-  gamePlayableAd: true,
+  // New game briefs are regular games; the playable-ad format is opt-in.
+  gamePlayableAd: false,
+  // The hero opens on the money-making tab, whose tag the user can remove from the composer.
+  gameGoal: 'money',
   gameTemplate: null,
 
   codingWorkdir: '',
@@ -973,6 +990,7 @@ export function formatModePromptPrefix(
       parts.push(`Layout: ${layout === 'portrait' ? 'Portrait (9:16)' : 'Landscape (16:9)'}`);
     }
     parts.push(`Players: ${isPlayableAd(options) ? 'Playable ad' : 'Single player'}`);
+    if (options.gameGoal && !options.gameTemplate) parts.push(`Goal: ${GAME_GOAL_LABELS[options.gameGoal]}`);
     if (options.gameTemplate) parts.push(`Template: ${options.gameTemplate.title}`);
   } else {
     parts.push(`Mode: ${mode.label}`);
@@ -1055,8 +1073,9 @@ export function buildModeContextTags(
     const playableAd = canChoosePlayableAd(options) ? isPlayableAd(options) : options.gameTemplate?.playableAd;
     tags.push({
       kind: 'param',
-      label: t(playableAd ? 'Ad-revenue game' : 'Single player'),
+      label: t(playableAd ? 'Playable ad' : 'Single player'),
     });
+    if (options.gameGoal && !options.gameTemplate) tags.push({ kind: 'param', label: t(GAME_GOAL_LABELS[options.gameGoal]) });
     if (options.gameTemplate) {
       const tplTitle = options.gameTemplate.i18n?.[locale]?.title || options.gameTemplate.title;
       tags.push({ kind: 'param', label: `${t('Remix')} · ${tplTitle}` });
@@ -3486,6 +3505,8 @@ export function ModeComposerTopBar({
     // While the Game Studio hero is on screen its genre figures pick the genre, so the composer only
     // shows the picked genre as a removable chip.
     const heroPicksGenre = !showPlayableAdSwitch;
+    // The playable ad is a different format from the hero's full-game goal tags, so turning it on replaces the tag.
+    const setPlayableAd = (enabled: boolean) => onChange(enabled ? { gamePlayableAd: true, gameGoal: null } : { gamePlayableAd: false });
     return (
       <div className="om-sa-composer-top-bar" role="group" aria-label={t('Game studio options')} data-hero={heroPicksGenre || undefined}>
         {heroPicksGenre ? (
@@ -3647,25 +3668,31 @@ export function ModeComposerTopBar({
             </div>
           </div>
         </Popover>
-        {/* On a new task the Game Studio hero picks the money-making game option; this switch only
-            shows where the hero is not on screen, such as a conversation already under way. */}
-        {showPlayableAdSwitch && canChoosePlayableAd(options) && (
+        {/* The playable ad is a separate, explicit format: only this switch (or a user who asks for a playable
+            ad in words) turns it on. The hero's money-making tab is a goal tag, not this format. */}
+        {canChoosePlayableAd(options) && (
           <Tooltip
             label={t('Create an instantly playable portrait game with “Play again” and “Go to store” buttons added automatically.')}
             preview={<PlayableAdPreview />}
           >
-            <label
+            {/* A <label> around the switch forwards each click to it a second time and flips it straight back,
+                so the pill is a span and its text toggles through an explicit handler. */}
+            <span
               className="om-sa-composer-top-pill cursor-pointer"
               data-active={isPlayableAd(options) || undefined}
+              onClick={event => {
+                if (disabled || (event.target as HTMLElement).closest('[role="switch"]')) return;
+                setPlayableAd(!isPlayableAd(options));
+              }}
             >
               <span>{t('Playable ad', undefined, 'game mode')}</span>
               <Toggle
                 label={t('Playable ad', undefined, 'game mode')}
                 checked={isPlayableAd(options)}
                 disabled={disabled}
-                onCommit={enabled => onChange({ gamePlayableAd: enabled })}
+                onCommit={setPlayableAd}
               />
-            </label>
+            </span>
           </Tooltip>
         )}
       </div>

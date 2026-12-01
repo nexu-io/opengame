@@ -60,13 +60,13 @@ import { templateCollectionFacets, templatesInCollection, type TemplateCollectio
 import { aiTechnologyIndustry, purposeOrder } from '../motion/templateDiscoveryTaxonomy';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
 import {
-  canChoosePlayableAd,
   designScenarioOptionsPatch,
-  isPlayableAd,
+  GAME_GOAL_LABELS,
   RESEARCH_FORMAT_CHOICES,
   visualizationOptionsPatch,
   VIZ_TYPE_CHOICES,
   type ImageDesignScene,
+  type GameGoalTag,
   type ModeComposerOptions,
   type ResearchDeliverableFormat,
   type VisualizationType,
@@ -430,11 +430,11 @@ function isVizTemplate(item: SuperAgentResourceAttachment): boolean {
 }
 
 /**
- * Game Studio hero themes, picked by the hero's mode switch: "money" is the money-making game
- * (playable ad) option turned on, "epic" turned off. Each theme has its own headline, floating
- * display cards; the template list below always shows every template.
+ * Game Studio hero themes, picked by the hero's tabs: each tab is a goal tag (money-making game or viral
+ * game) with its own headline and floating display cards; the template list below always shows every
+ * template. Neither tab turns on the playable-ad format.
  */
-export type GameHeroTheme = 'money' | 'epic';
+export type GameHeroTheme = GameGoalTag;
 export const GAME_HERO_TITLES: Record<GameHeroTheme, string> = {
   money: 'Build games. Turn play into pay.',
   epic: 'Make your next viral game.',
@@ -1069,14 +1069,11 @@ export function ModeResourceShowcase({
     () => gameCatalog.filter(isMarketGame),
     [gameCatalog],
   );
-  // The hero follows the money-making option; a community template no longer flips it (see isPlayableAd). While a built-in template is attached the option does not apply, so the hero keeps
-  // the theme it showed when that template was picked.
+  // The hero follows the goal tag; once the user removes the tag from the composer, the hero keeps the
+  // theme it last showed and neither tab is checked.
   const lastGameThemeRef = useRef<GameHeroTheme>('money');
-  const gameTheme: GameHeroTheme = !modeOptions
-    ? 'money'
-    : canChoosePlayableAd(modeOptions)
-      ? (isPlayableAd(modeOptions) ? 'money' : 'epic')
-      : lastGameThemeRef.current;
+  const selectedGameTheme: GameHeroTheme | null = modeOptions ? modeOptions.gameGoal : 'money';
+  const gameTheme: GameHeroTheme = selectedGameTheme ?? lastGameThemeRef.current;
   lastGameThemeRef.current = gameTheme;
   const heroFloatCards = useMemo(
     () => gameHeroCards(publishedGameTemplates, gameTheme),
@@ -1084,14 +1081,10 @@ export function ModeResourceShowcase({
   );
   const switchGameTheme = (next: GameHeroTheme) => {
     if (!onChangeModeOptions) return;
-    // An attached built-in template blocks the money-making option while the hero keeps showing it, so
-    // picking the shown mode still applies and drops that template.
-    const templateBlocksMode = Boolean(modeOptions && !canChoosePlayableAd(modeOptions));
-    if (next === gameTheme && !templateBlocksMode) return;
-    // Picking a mode also drops a template from the other batch.
-    onChangeModeOptions(next === 'money'
-      ? { gamePlayableAd: true, gameTemplate: null, ...(modeOptions?.gameOrientation === 'landscape' ? { gameOrientation: null } : {}) }
-      : { gamePlayableAd: false, gameTemplate: null });
+    // Picking a tab adds its goal tag back (also after the user removed it) and drops a template from the
+    // other batch. It never changes the playable-ad format.
+    if (next === selectedGameTheme && !modeOptions?.gameTemplate && !modeOptions?.gamePlayableAd) return;
+    onChangeModeOptions({ gameGoal: next, gameTemplate: null, gamePlayableAd: false });
   };
   const myGames = useMemo(
     () => gameCatalog.filter(g => g.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -1743,13 +1736,13 @@ export function ModeResourceShowcase({
                     variant="plain"
                     type="button"
                     role="radio"
-                    aria-checked={gameTheme === id}
-                    data-active={gameTheme === id || undefined}
+                    aria-checked={selectedGameTheme === id}
+                    data-active={selectedGameTheme === id || undefined}
                     className="om-sa-game-mode-option"
                     onClick={() => switchGameTheme(id)}
                   >
                     <RemixIcon name={id === 'money' ? 'sparkling-fill' : 'gamepad-line'} size={14} />
-                    <span>{(id === 'money' ? t('Playable ad', undefined, 'game mode') : t('Viral game'))}</span>
+                    <span>{t(GAME_GOAL_LABELS[id])}</span>
                   </Button>
                 ))}
               </div>

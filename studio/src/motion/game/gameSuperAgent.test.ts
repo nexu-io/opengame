@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { GameProjects } from '../../../../game-projects';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../../shared/game-contract';
 import { isPlayableAdArtifact } from '../../../../shared/super-agent';
-import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
+import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, gameGoalInstruction, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
 import {
   buildDirectGamePrompt,
   buildGameHiddenInstructions,
@@ -27,6 +27,18 @@ const game = (patch: Partial<GameCard> = {}): GameCard => ({
 } as GameCard);
 
 describe('playable ads in Super Agent', () => {
+  it('starts a new brief as a money-making full game with the playable ad off', () => {
+    expect(DEFAULT_MODE_COMPOSER_OPTIONS.gameGoal).toBe('money');
+    expect(DEFAULT_MODE_COMPOSER_OPTIONS.gamePlayableAd).toBe(false);
+    expect(isPlayableAd(DEFAULT_MODE_COMPOSER_OPTIONS)).toBe(false);
+    const money = gameGoalInstruction('money');
+    expect(money).toContain('not a playable ad');
+    expect(money).toContain('saved progress');
+    expect(money).toContain('Next');
+    expect(gameGoalInstruction('epic')).toContain('not a playable ad');
+    expect(gameGoalInstruction(null)).toBe('');
+  });
+
   it('counts only portrait briefs with the ad option on', () => {
     expect(isPlayableAd({ gameOrientation: 'portrait', gamePlayableAd: true })).toBe(true);
     expect(isPlayableAd({ gameOrientation: 'landscape', gamePlayableAd: true })).toBe(false);
