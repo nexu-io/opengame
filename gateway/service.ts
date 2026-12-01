@@ -1610,10 +1610,11 @@ export class ModelGateway {
           if (job.projectId && !this.store.projectCatalog().projects.some(project => project.id === job.projectId)) throw new Error('Project not found');
           const provider = (await this.status()).providers.find(p => p.id === job.model.provider);
           let providerAvailable = Boolean(provider?.available);
-          // For Codex jobs specifically, if status() returned a stale negative cache hit,
-          // wait for a fresh probe once so a just-completed login is picked up without stalling other providers.
+          // For Codex jobs specifically, if status() returned a cached negative hit,
+          // force a fresh probe once (coalesced by startAgentDetection) so a transient
+          // unavailability or just-completed login does not fast-fail queued Codex jobs.
           if (!providerAvailable && job.model.provider === 'codex' && provider?.enabled !== false) {
-            const freshCodex = (await this.agents(false)).find(agent => agent.id === 'codex');
+            const freshCodex = (await this.agents(true)).find(agent => agent.id === 'codex');
             providerAvailable = Boolean(freshCodex?.available);
           }
           if (!providerAvailable) {

@@ -619,6 +619,20 @@ test('local Codex probe timeout preserves last-known availability without 30s ne
     const beforeRecoveryCalls = detectCalls;
     assert.equal((await gateway.agents()).find(a => a.id === 'codex')?.available, true);
     assert.equal(detectCalls, beforeRecoveryCalls + 1);
+
+    // Queued Codex job starting while an active negative cache entry is still within its TTL
+    // MUST force a fresh probe (agents(true)) instead of immediately failing in precheck!
+    const queuedJob = await gateway.submit({ modality: 'image', model: 'codex:image-generation', prompt: 'Fresh probe recovery', library: {} });
+    // Populate an active negative cache (long TTL would otherwise keep status() returning available=false).
+    probeState = 'logged_out';
+    assert.equal((await gateway.agents(true)).find(a => a.id === 'codex')?.available, false);
+    // Codex recovers immediately before the negative cache TTL expires.
+    probeState = 'ok';
+    const callsBeforePrecheck = detectCalls;
+    await gateway.tick();
+    await Promise.all([...gateway.active.values()].map(t => t.done));
+    assert.equal((await gateway.getJob(queuedJob.id)).state, 'completed');
+    assert.ok(detectCalls > callsBeforePrecheck, 'Codex precheck should force a fresh probe when status() hits negative cache');
   } finally {
     await gateway.close();
   }
