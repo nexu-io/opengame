@@ -619,22 +619,86 @@ test('local Codex probe timeout preserves last-known availability without 30s ne
     const beforeRecoveryCalls = detectCalls;
     assert.equal((await gateway.agents()).find(a => a.id === 'codex')?.available, true);
     assert.equal(detectCalls, beforeRecoveryCalls + 1);
-
-    // Queued Codex job starting while an active negative cache entry is still within its TTL
-    // MUST force a fresh probe (agents(true)) instead of immediately failing in precheck!
-    const queuedJob = await gateway.submit({ modality: 'image', model: 'codex:image-generation', prompt: 'Fresh probe recovery', library: {} });
-    // Populate an active negative cache (long TTL would otherwise keep status() returning available=false).
-    probeState = 'logged_out';
-    assert.equal((await gateway.agents(true)).find(a => a.id === 'codex')?.available, false);
-    // Codex recovers immediately before the negative cache TTL expires.
-    probeState = 'ok';
-    const callsBeforePrecheck = detectCalls;
-    await gateway.tick();
-    await Promise.all([...gateway.active.values()].map(t => t.done));
-    assert.equal((await gateway.getJob(queuedJob.id)).state, 'completed');
-    assert.ok(detectCalls > callsBeforePrecheck, 'Codex precheck should force a fresh probe when status() hits negative cache');
   } finally {
     await gateway.close();
+  }
+
+  // 3. Dedicated long-TTL (60s) fixture so the negative cache NEVER expires on slow CI runners:
+  // verifies (a) queued Codex job forces exactly 1 fresh probe on negative cache hit and completes,
+  // (b) a doomed queue of genuinely unavailable Codex jobs is rate-limited to 1 forced probe,
+  // and (c) cold-start persisted queued job runs only 1 probe (no double-probe).
+  let longTtlState: 'ok' | 'logged_out' = 'ok';
+  let longTtlDetects = 0;
+  const longTtlGateway = new ModelGateway(store, {
+    agentProbeGraceMs: 60_000,
+    agentNegativeCacheTtlMs: 60_000,
+    detect: async () => {
+      longTtlDetects++;
+      if (longTtlState === 'ok') {
+        return [{ id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'Local Codex is authenticated and image generation is enabled' }];
+      }
+      return [{ id: 'codex', label: 'Codex', installed: true, authenticated: false, imageGeneration: false, available: false, reason: 'Run codex login first' }];
+    },
+    codex: async () => png1x1,
+  });
+  let coldStartGateway: ModelGateway | undefined;
+  try {
+    // (a) Active 60s negative cache hit + recovery before TTL expires -> exactly 1 fresh probe.
+    assert.equal((await longTtlGateway.agents()).find(a => a.id === 'codex')?.available, true);
+    const queuedJob = await longTtlGateway.submit({ modality: 'image', model: 'codex:image-generation', prompt: 'Fresh probe recovery', library: {} });
+    longTtlState = 'logged_out';
+    assert.equal((await longTtlGateway.agents(true)).find(a => a.id === 'codex')?.available, false);
+    longTtlState = 'ok';
+    await delay(40);
+    // Cached status must still report unavailable before tick() runs (proving TTL did not expire).
+    assert.equal((await longTtlGateway.status()).providers.find(p => p.id === 'codex')?.available, false);
+    const callsBeforePrecheck = longTtlDetects;
+    await longTtlGateway.tick();
+    await Promise.all([...longTtlGateway.active.values()].map(t => t.done));
+    assert.equal((await longTtlGateway.getJob(queuedJob.id)).state, 'completed');
+    assert.equal(longTtlDetects, callsBeforePrecheck + 1, 'Codex precheck should force exactly one fresh probe on active negative cache hit');
+
+    // (b) Doomed queue drain (6 queued jobs after genuine logout) -> bounded to 1 forced probe.
+    const doomedJobs = [];
+    for (let i = 0; i < 6; i++) {
+      doomedJobs.push(await longTtlGateway.submit({ modality: 'image', model: 'codex:image-generation', prompt: `Doomed job ${i}`, library: {} }));
+    }
+    longTtlState = 'logged_out';
+    assert.equal((await longTtlGateway.agents(true)).find(a => a.id === 'codex')?.available, false);
+    const callsBeforeDoomedDrain = longTtlDetects;
+    for (let round = 0; round < 6; round++) {
+      await longTtlGateway.tick();
+      if (longTtlGateway.active.size === 0) break;
+      await Promise.all([...longTtlGateway.active.values()].map(t => t.done));
+    }
+    for (const dj of doomedJobs) {
+      assert.equal((await longTtlGateway.getJob(dj.id)).state, 'failed');
+    }
+    assert.equal(longTtlDetects, callsBeforeDoomedDrain + 1, 'Doomed Codex queue drain should coalesce/rate-limit forced precheck probes to 1');
+
+    // (c) Cold-start gateway with a persisted queued job & unavailable Codex -> only 1 probe (no double-probe).
+    longTtlState = 'ok';
+    assert.equal((await longTtlGateway.agents(true)).find(a => a.id === 'codex')?.available, true);
+    const persistedJob = await longTtlGateway.submit({ modality: 'image', model: 'codex:image-generation', prompt: 'Cold start persisted', library: {} });
+    await longTtlGateway.close();
+
+    let coldDetects = 0;
+    coldStartGateway = new ModelGateway(store, {
+      agentProbeGraceMs: 60_000,
+      agentNegativeCacheTtlMs: 60_000,
+      detect: async () => {
+        coldDetects++;
+        return [{ id: 'codex', label: 'Codex', installed: true, authenticated: false, imageGeneration: false, available: false, reason: 'Run codex login first' }];
+      },
+      codex: async () => png1x1,
+    });
+    await coldStartGateway.tick();
+    await Promise.all([...coldStartGateway.active.values()].map(t => t.done));
+    assert.equal((await coldStartGateway.getJob(persistedJob.id)).state, 'failed');
+    assert.equal(coldDetects, 1, 'Cold-start negative status() probe should not trigger a second sequential probe');
+  } finally {
+    await longTtlGateway.close();
+    await coldStartGateway?.close();
   }
 }));
 

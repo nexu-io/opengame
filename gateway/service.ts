@@ -107,6 +107,7 @@ const MAX_CONFIGURED_BUSY_REQUEUES = 5;
 const LANE_THROTTLE_IDLE_TTL_MS = 60_000;
 const AGENT_CACHE_AVAILABLE_TTL_MS = 30_000;
 const DEFAULT_AGENT_NEGATIVE_CACHE_TTL_MS = 3_000;
+const CODEX_PRECHECK_NEGATIVE_COOLDOWN_MS = 2_000;
 const DEFAULT_AGENT_PROBE_GRACE_MS = 120_000;
 const DEFAULT_CLOUD_CATALOG_TTL_MS = 5 * 60_000;
 const CLOUD_MISS_RECHECK_COOLDOWN_MS = 30_000;
@@ -260,6 +261,7 @@ export class ModelGateway {
   get catalogVersion(): number { return this.catalogRevision; }
   private detecting?: Promise<Agent[]>;
   private agentCache?: { time: number; ttlMs: number; agents: Agent[] };
+  private lastCodexPrecheckNegativeAt = 0;
   private lastAvailableAgents = new Map<string, { time: number; agent: Agent }>();
   private laneThrottle = new Map<string, LaneThrottleState>();
   private claimSeq = 0;
@@ -392,6 +394,7 @@ export class ModelGateway {
   private credential(id: ProviderId) { return this.connections.resolveCredential(id); }
   async configureProvider(id: unknown, input: Record<string, unknown>) {
     if (typeof id !== 'string') throw new Error('Unknown model provider');
+    this.lastCodexPrecheckNegativeAt = 0;
     await this.connections.configure(id, input);
     return this.status();
   }
@@ -405,6 +408,7 @@ export class ModelGateway {
         let usedShortTtl = false;
         const effective = detected.map(agent => {
           if (agent.available) {
+            if (agent.id === 'codex') this.lastCodexPrecheckNegativeAt = 0;
             this.lastAvailableAgents.set(agent.id, { time: resolvedAt, agent });
             return agent;
           }
@@ -1606,16 +1610,29 @@ export class ModelGateway {
       let files = retained ? await this.savedOutputs(job) : null;
       if (!files) {
         stages.setActiveStage('precheck');
+        let codexPrecheckProbed = false;
         const assertProviderAvailable = async () => {
           if (job.projectId && !this.store.projectCatalog().projects.some(project => project.id === job.projectId)) throw new Error('Project not found');
+          const cacheTimeBeforeStatus = this.agentCache?.time ?? 0;
           const provider = (await this.status()).providers.find(p => p.id === job.model.provider);
           let providerAvailable = Boolean(provider?.available);
-          // For Codex jobs specifically, if status() returned a cached negative hit,
-          // force a fresh probe once (coalesced by startAgentDetection) so a transient
-          // unavailability or just-completed login does not fast-fail queued Codex jobs.
+          // For queued Codex jobs, if status() returned a cached negative hit (not a fresh
+          // cold-start probe that just completed), force at most one fresh probe per job
+          // (coalesced by startAgentDetection and rate-limited across doomed queue drains)
+          // so transient unavailability or a just-completed login does not fast-fail queued jobs.
           if (!providerAvailable && job.model.provider === 'codex' && provider?.enabled !== false) {
-            const freshCodex = (await this.agents(true)).find(agent => agent.id === 'codex');
-            providerAvailable = Boolean(freshCodex?.available);
+            const statusRanFreshProbe = (this.agentCache?.time ?? 0) > cacheTimeBeforeStatus;
+            const now = Date.now();
+            if (statusRanFreshProbe) {
+              this.lastCodexPrecheckNegativeAt = this.agentCache?.time ?? now;
+            } else if (!codexPrecheckProbed && now - this.lastCodexPrecheckNegativeAt >= CODEX_PRECHECK_NEGATIVE_COOLDOWN_MS) {
+              codexPrecheckProbed = true;
+              const freshCodex = (await this.agents(true)).find(agent => agent.id === 'codex');
+              providerAvailable = Boolean(freshCodex?.available);
+              if (!providerAvailable) {
+                this.lastCodexPrecheckNegativeAt = this.agentCache?.time ?? Date.now();
+              }
+            }
           }
           if (!providerAvailable) {
             if (job.model.provider === 'account') {
