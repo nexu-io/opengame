@@ -519,7 +519,11 @@ describe('GamePublish right-panel consolidation', () => {
     expect(host.textContent).toContain('Est. 1–5 min');
     expect(startBgTask).toHaveBeenCalledWith(expect.objectContaining({
       title: '__opengame_publish_bg__:wechat-port:wx-big',
+      hiddenInstructions: expect.stringContaining('## Port a web game to a WeChat Mini Game'),
     }));
+    const firstPortPrompt = String(startBgTask.mock.calls[0]?.[0]?.hiddenInstructions ?? '');
+    expect(firstPortPrompt).not.toContain('One step per message');
+    expect(firstPortPrompt).not.toContain('Choose the .key file');
 
     // Round 1 ends still oversized: automatically starts round 2 without user clicking Retry.
     await act(async () => {

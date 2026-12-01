@@ -350,10 +350,24 @@ test('OpenDesign single top-level Skill references serve Kernel v2 workflow reso
     const res = await readWorkflowResource(uri, '/unused');
     const body = JSON.parse(res.text);
     assert.equal(body.documentId, expectedDoc);
+    assert.equal(body.toolSurface, 'opendesign_v2');
     assert.doesNotMatch(body.content, /\bopenmotion_[a-z_]+\b/);
   }
+  // L2 guides and Motion sub-workflows under opendesign:// carry Kernel v2 toolSurface + bridge hint.
+  for (const uri of ['opendesign://workflow/game/wechat', 'opendesign://workflow/game/taptap', 'opendesign://workflow/director/start']) {
+    const res = await readWorkflowResource(uri, '/unused');
+    const body = JSON.parse(res.text);
+    assert.equal(body.toolSurface, 'opendesign_v2', uri);
+    assert.match(body.readNext, /Kernel v2 session: use the 15 opendesign_\* tools/, uri);
+    assert.ok(Array.isArray(body.workflows) && body.workflows.includes('motion'), uri);
+  }
+  // Stale deleted inline chat button prose must not exist in WeChat workflow or L1 game guide.
+  const wechatDoc = JSON.parse((await readWorkflowResource('opendesign://workflow/game/wechat', '/unused')).text);
+  assert.doesNotMatch(wechatDoc.content, /Choose the \.key file under your message|panel on the right only shows the steps|QR code is shown under this message/i);
+  assert.match(wechatDoc.content, /opendesign_publish\(target="wechat_minigame"/);
   const legacyGame = JSON.parse((await readWorkflowResource('openmotion://workflow/game/start', '/unused')).text);
   assert.equal(legacyGame.documentId, 'skills/openmotion-game/SKILL.md');
+  assert.equal(legacyGame.toolSurface, undefined);
 
   const dir = await mkdtemp(path.join(os.tmpdir(), 'od-game-title-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -365,6 +379,14 @@ test('OpenDesign single top-level Skill references serve Kernel v2 workflow reso
     mutation: async fn => fn(),
     cancel: async () => false,
   });
+  // Motion workflow catalog listing includes motion/start.
+  const motionCatalog: any = await phase1.callKernel('opendesign_catalog', {
+    kind: 'workflows',
+    action: 'list',
+    studio: 'motion',
+  });
+  assert.ok(motionCatalog.items.some((item: any) => item.id === 'motion/start'));
+
   const created: any = await phase1.callKernel('opendesign_project_write', {
     action: 'create',
     studio: 'game',
@@ -374,6 +396,36 @@ test('OpenDesign single top-level Skill references serve Kernel v2 workflow reso
   });
   assert.equal(created.studio, 'game');
   assert.equal(created.title, 'Neon Parry Test');
+  const createdGameId = created.projectId ?? created.game?.id ?? created.id;
+  assert.ok(createdGameId);
+
+  // WeChat params.step="appid" returns wire-safe expectedSchema + availableActions 1-hop recovery.
+  await assert.rejects(
+    phase1.callKernel('opendesign_publish', {
+      target: 'wechat_minigame',
+      action: 'confirm',
+      studio: 'game',
+      projectId: createdGameId,
+      params: { step: 'appid' },
+    }),
+    (err: any) =>
+      err.code === 'INVALID_STEP'
+      && /set_appid/.test(err.message)
+      && Array.isArray(err.availableActions)
+      && err.availableActions.includes('set_appid')
+      && Array.isArray(err.expectedSchema?.confirm?.step),
+  );
+  // Top-level step="appid" validation error also includes 1-hop recovery hint from schema.description.
+  await assert.rejects(
+    phase1.callKernel('opendesign_publish', {
+      target: 'wechat_minigame',
+      action: 'confirm',
+      studio: 'game',
+      projectId: createdGameId,
+      step: 'appid',
+    }),
+    (err: any) => err.code === 'INVALID_ARGUMENT' && /set_appid/.test(err.message),
+  );
 });
 
 test('ensureEditor safely preserves busy legacy daemon (HTTP 409) when opendesign_* is called', { skip: process.platform !== 'darwin' }, async t => {

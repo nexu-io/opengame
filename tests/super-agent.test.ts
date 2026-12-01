@@ -2601,6 +2601,10 @@ test('Codex and Claude Super Agent prompts share unified gameAssetInstructions w
     assert.match(prompt, /never say you copied a template/i);
     assert.match(prompt, /edit the existing files in place/);
     assert.match(prompt, /openmotion_game_simulate only when hasLogicModule is true/i);
+    assert.match(prompt, /openmotion_read_workflow\(workflow="game", section="wechat"\)/);
+    assert.match(prompt, /Publish → WeChat Mini Game panel/);
+    assert.doesNotMatch(prompt, /panel shows only progress/i);
+    assert.doesNotMatch(prompt, /key-file chooser and the preview QR under your message/i);
   }
 });
 

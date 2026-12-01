@@ -65,7 +65,7 @@ export async function dispatchCatalogQuery(
       }
       return { uri: res.uri, mimeType: res.mimeType, content: res.text };
     }
-    const items = Object.entries(workflowRegistry)
+    const registryItems = Object.entries(workflowRegistry)
       .filter(([wf]) => phase1WorkflowNames.includes(wf))
       .filter(([wf]) => !studio || (studio === 'motion' ? ['production', 'video', 'director', 'template', 'recreate', 'video-to-template'].includes(wf) : wf === studio))
       .flatMap(([workflow, def]) =>
@@ -76,7 +76,17 @@ export async function dispatchCatalogQuery(
           uri: `opendesign://workflow/${workflow}/${section}`,
           documentId: (def.sections as Record<string, string>)[section],
         })),
-      )
+      );
+    const motionEntry = (!studio || studio === 'motion')
+      ? [{
+          id: 'motion/start',
+          workflow: 'motion',
+          section: 'start',
+          uri: 'opendesign://workflow/motion/start',
+          documentId: 'skills/opendesign/references/motion/start.md',
+        }]
+      : [];
+    const items = [...motionEntry, ...registryItems]
       .filter(item => matchesQuery([item.id, item.workflow, item.section, item.uri, item.documentId], query));
     return {
       kind: 'workflows',

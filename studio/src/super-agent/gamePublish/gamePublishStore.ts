@@ -273,6 +273,14 @@ const NON_DESTRUCTIVE_ASSET_RULE = [
   '- If fitting under the size limit is impossible without cutting or visibly degrading core art or gameplay, DO NOT make destructive cuts or fake a passing report; stop and leave the real size/state intact so the publish panel can let the user decide trade-offs in chat.',
 ].join('\n');
 
+const WECHAT_PORT_SECTION_RE = /^\s*##\s+Port a web game to a WeChat Mini Game\b/m;
+
+/** Extract only the porting specification from the shared WeChat reference so background porting sees no chat-wizard prose. */
+export function extractWechatPortSpec(markdown: string): string {
+  const match = WECHAT_PORT_SECTION_RE.exec(markdown);
+  return match ? markdown.slice(match.index).trim() : markdown.trim();
+}
+
 /** Hidden instructions for silent background WeChat Mini Game porting (never touches the user's conversation). */
 function wechatPortInstructions(session: GamePublishSession) {
   const project = session.wechat?.status?.project;
@@ -293,10 +301,10 @@ function wechatPortInstructions(session: GamePublishSession) {
     }
   }
   return [
-    wechatPortGuide,
+    extractWechatPortSpec(wechatPortGuide),
     '',
     `Port game "${session.gameTitle}" (game ID: ${session.gameId}) into a WeChat Mini Game project under wechat-minigame/ using openmotion_game_* tools.`,
-    'Follow the "Port a web game to a WeChat Mini Game" section strictly: write wechat-minigame/game.js, wechat-minigame/game.json, wechat-minigame/project.config.json, and wechat-minigame/mock-wx-test.js, run the smoke test until it passes, write wechat-minigame/port-report.json with {"smokeTest":"passed",...}, and keep the web game status ready.',
+    'Follow the porting specification strictly: write wechat-minigame/game.js, wechat-minigame/game.json, wechat-minigame/project.config.json, and wechat-minigame/mock-wx-test.js, run the smoke test until it passes, write wechat-minigame/port-report.json with {"smokeTest":"passed",...}, and restore the web game status to ready.',
     NON_DESTRUCTIVE_ASSET_RULE,
     ...retryGuidance,
     'Do not ask the user questions or call preview/upload; the right-hand publish panel handles credentials, preview, and upload directly.',
@@ -1121,7 +1129,7 @@ export const gamePublishActions = {
         `Automatic WeChat Mini Game porting (including automatic self-repair rounds) failed for “${session.gameTitle}” (game ID ${session.gameId}).`,
         `Failure reason shown to the user: ${reasonText}`,
         facts,
-        'Inspect the source game files and wechat-minigame/ using openmotion_game_* tools.',
+        'Read the porting section of openmotion_read_workflow(workflow="game", section="wechat"), call openmotion_game_wechat(id, action="status"), and inspect the source game files and wechat-minigame/ using openmotion_game_* tools.',
         'Explain the specific blocker concisely in plain language. If resolving it requires product trade-offs (for example, trimming or compressing large images, audio, or 3D models to fit under WeChat’s 4 MB main package limit, or simplifying unsupported DOM/WebGL features), present concrete options and ask the user how they would like to proceed before making destructive asset cuts.',
         'Once resolved, ensure wechat-minigame/ passes node wechat-minigame/mock-wx-test.js and writes wechat-minigame/port-report.json with {"smokeTest":"passed",...} so the right-hand publish panel updates automatically.',
       ].join('\n'),

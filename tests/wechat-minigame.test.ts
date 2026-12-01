@@ -648,3 +648,191 @@ test('publish records are not served as game files, exported or copied by a remi
   const archive = await games.exportZip('demo');
   assert.ok(!archive.data.includes(Buffer.from('publish/wechat.json')));
 }));
+
+test('resolveWechatCiModule unwraps direct, CJS default, and nested default exports and validates real miniprogram-ci', async () => {
+  const { resolveWechatCiModule, loadDefaultWechatCi } = await import('../gateway/wechat-ci-worker.ts');
+  const sdk = fakeCi();
+  assert.equal(resolveWechatCiModule(sdk).Project, sdk.Project);
+  assert.equal(resolveWechatCiModule({ default: sdk }).Project, sdk.Project);
+  assert.equal(resolveWechatCiModule({ default: { default: sdk } }).Project, sdk.Project);
+  assert.equal(resolveWechatCiModule({ default: { Project: sdk.Project, upload: sdk.upload } }, ['upload']).upload, sdk.upload);
+  assert.throws(
+    () => resolveWechatCiModule({ default: { preview: sdk.preview } }, ['preview']),
+    (err: any) => err?.code === 'WECHAT_CI_INVALID_MODULE' && /Project/.test(err.message),
+  );
+  // Real installed miniprogram-ci must resolve callable Project, preview, and upload via the default loader.
+  const realCi = await loadDefaultWechatCi();
+  assert.equal(typeof realCi.Project, 'function');
+  assert.equal(typeof realCi.preview, 'function');
+  assert.equal(typeof realCi.upload, 'function');
+});
+
+test('CJS default-wrapped miniprogram-ci works across injected loadCi and real worker subprocesses without misclassifying invalid modules', () => fixture(async workspace => {
+  await project(workspace);
+  const cjsWrapped = { default: fakeCi() };
+  const injected = serviceFor(workspace, { loadCi: async () => cjsWrapped });
+  await request(injected, 'PUT', '/credentials', { appid, privateKey: key });
+  await action(injected, 'set_appid', { appid });
+  assert.equal((await action(injected, 'ip_check')).result.allowed, true);
+  assert.ok((await action(injected, 'preview')).preview);
+  assert.equal((await action(injected, 'upload')).result.outcome, 'done');
+
+  // Invalid module shape surfaces as 502 WECHAT_CI_ERROR (never masked as 500 WECHAT_CI_MISSING).
+  const broken = serviceFor(workspace, { loadCi: async () => ({ default: {} }) });
+  const brokenIp = await request(broken, 'POST', '/ip-check', { appid });
+  assert.equal(brokenIp.status, 502);
+  assert.equal(errorCode(brokenIp), 'WECHAT_CI_ERROR');
+  assert.match((brokenIp.data as any).error.message, /missing required export/i);
+
+  // Real subprocess worker unwraps CJS `{ default: ... }` module shape cleanly.
+  const { service } = await workerFixture(workspace, `
+    import { writeFileSync } from 'node:fs';
+    import { runWechatCiWorker } from ${JSON.stringify(workerModule)};
+    await runWechatCiWorker(async () => ({
+      default: {
+        Project: class { constructor(opts) { this.opts = opts; } },
+        preview: async (opts) => { writeFileSync(opts.qrcodeOutputDest, Buffer.from([137, 80, 78, 71])); },
+        upload: async () => ({ subPackageInfo: [{ name: 'main', size: 42 }] }),
+      },
+    }));
+  `);
+  const subPreview = await request(service, 'POST', '/preview', { appid, gameId: 'demo' });
+  assert.equal(subPreview.status, 200);
+  const subUpload = await request(service, 'POST', '/upload', { appid, gameId: 'demo', version: '1.0.0', desc: 'CJS default test' });
+  assert.equal(subUpload.status, 200);
+  assert.deepEqual((subUpload.data as any).subPackageInfo, [{ name: 'main', size: 42 }]);
+}));
+
+test('runWorker isolates subprocess cwd and TMPDIR/TEMP/TMP inside a dedicated writable temp dir and cleans up without EROFS', () => fixture(async workspace => {
+  await project(workspace);
+  const parentCwd = process.cwd();
+  const beforeTemp = new Set((await readdir(tmpdir())).filter(name => name.startsWith('openmotion-wechat-')));
+  const { service } = await workerFixture(workspace, `
+    import assert from 'node:assert/strict';
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import path from 'node:path';
+    import { runWechatCiWorker } from ${JSON.stringify(workerModule)};
+    const workerCwd = process.cwd();
+    assert.notEqual(workerCwd, ${JSON.stringify(parentCwd)});
+    assert.ok(path.basename(workerCwd).startsWith('openmotion-wechat-ci-'), 'expected isolated ci temp cwd: ' + workerCwd);
+    assert.equal(process.env.TMPDIR, workerCwd);
+    assert.equal(process.env.TEMP, workerCwd);
+    assert.equal(process.env.TMP, workerCwd);
+    // Simulate miniprogram-ci SummerCompilerFactory.ensureCacheDir() creating an MD5 cache dir relative to process.cwd().
+    mkdirSync(path.resolve('fbcb70b29d2287994508e1e8af93bfa7'));
+    await runWechatCiWorker(async () => ({
+      default: {
+        Project: class {},
+        preview: async (opts) => { writeFileSync(opts.qrcodeOutputDest, Buffer.from([137, 80, 78, 71])); },
+        upload: async () => ({}),
+      },
+    }));
+  `);
+  await request(service, 'PUT', '/credentials', { appid, privateKey: key });
+  const res = await request(service, 'POST', '/preview', { appid, gameId: 'demo' });
+  assert.equal(res.status, 200);
+  await assert.rejects(stat(path.join(parentCwd, 'fbcb70b29d2287994508e1e8af93bfa7')), { code: 'ENOENT' });
+  const afterTemp = (await readdir(tmpdir())).filter(name => name.startsWith('openmotion-wechat-') && !beforeTemp.has(name));
+  assert.deepEqual(afterTemp, []);
+}));
+
+test('status.current and status.guidance enforce consistent total precedence and scrub secrets/temp paths', () => fixture(async workspace => {
+  const dir = await project(workspace);
+  let ciBehavior: 'ok' | 'reject_key' | 'timeout_upload' | 'block_ip' = 'ok';
+  const service = serviceFor(workspace, {
+    loadCi: async () => fakeCi({
+      preview: async (opts: any) => {
+        if (ciBehavior === 'reject_key') throw new Error('invalid signature');
+        if (ciBehavior === 'block_ip') throw Object.assign(new Error('upload failed'), { errCode: -10008, errMsg: 'invalid ip: 203.0.113.9' });
+        await writeFile(opts.qrcodeOutputDest, Buffer.from([137, 80, 78, 71]));
+      },
+      upload: async () => {
+        if (ciBehavior === 'timeout_upload') throw new Error('WeChat did not answer in time');
+        return {};
+      },
+    }),
+  });
+
+  // 1. Fresh state -> account
+  const fresh = await service.status('demo');
+  assert.equal(fresh.current, 'account');
+  assert.equal(fresh.guidance.nextStep, 'account');
+  assert.equal(fresh.guidance.owner, 'user_wechat_console');
+  assert.equal(fresh.guidance.nextToolAction, 'confirm');
+  assert.equal(fresh.guidance.keyUploadSurface, 'studio_publish_panel');
+  assert.deepEqual(fresh.guidance.workspaceRelativePaths, { gameDir: 'games/demo', wechatProjectDir: 'games/demo/wechat-minigame' });
+  noKey(fresh);
+
+  // 2. AppID set, no key -> key step points to Studio right-hand Publish panel (nextToolAction: null)
+  const afterAppId = await action(service, 'set_appid', { appid });
+  assert.equal(afterAppId.current, 'key');
+  assert.equal(afterAppId.guidance.nextStep, 'key');
+  assert.equal(afterAppId.guidance.owner, 'user_studio_panel');
+  assert.equal(afterAppId.guidance.nextToolAction, null);
+
+  // 3. Key saved + rejected -> key step becomes 'blocked' and current/guidance both point to 'key'
+  await request(service, 'PUT', '/credentials', { appid, privateKey: key });
+  ciBehavior = 'reject_key';
+  await assert.rejects(action(service, 'ip_check'), { code: 'WECHAT_CI_ERROR' });
+  const rejected = await service.status('demo');
+  assert.equal(rejected.steps.find(s => s.key === 'key')?.status, 'blocked');
+  assert.equal(rejected.current, 'key');
+  assert.equal(rejected.guidance.nextStep, 'key');
+  assert.equal(rejected.guidance.owner, 'user_studio_panel');
+
+  // 4. Replace key + blocked IP -> owner is user_wechat_console with exact IP in summary
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await request(service, 'PUT', '/credentials', { appid, privateKey: key });
+  ciBehavior = 'block_ip';
+  const ipBlocked = await action(service, 'ip_check');
+  assert.equal(ipBlocked.current, 'ip');
+  assert.equal(ipBlocked.guidance.owner, 'user_wechat_console');
+  assert.match(ipBlocked.guidance.summary, /203\.0\.113\.9/);
+
+  // 5. Ready for upload -> requiresUserAuthorization is true
+  ciBehavior = 'ok';
+  await action(service, 'ip_check');
+  await writeFile(path.join(dir, 'port-report.json'), '{"smokeTest":"passed"}');
+  await action(service, 'preview');
+  const readyForUpload = await service.status('demo');
+  assert.equal(readyForUpload.current, 'upload');
+  assert.equal(readyForUpload.guidance.nextToolAction, 'upload');
+  assert.equal(readyForUpload.guidance.requiresUserAuthorization, true);
+
+  // 6. Uncertain upload takes precedence even if keyRejected later becomes true
+  ciBehavior = 'timeout_upload';
+  await action(service, 'upload', { version: '1.0.0' });
+  ciBehavior = 'reject_key';
+  await assert.rejects(action(service, 'preview'), { code: 'WECHAT_CI_ERROR' });
+  const both = await service.status('demo');
+  assert.equal(both.keyRejected, true);
+  assert.equal(both.current, 'upload');
+  assert.equal(both.guidance.nextStep, 'upload');
+  assert.equal(both.guidance.nextToolAction, 'confirm_upload');
+  noKey(both);
+}));
+
+test('invalid confirm step returns allowlist-only 1-hop recovery guidance without echoing untrusted input', () => fixture(async workspace => {
+  await project(workspace);
+  const service = serviceFor(workspace);
+  await assert.rejects(
+    action(service, 'confirm', { step: 'appid' }),
+    (err: any) => err.code === 'INVALID_STEP' && /set_appid/.test(err.message) && /account, testers/.test(err.message),
+  );
+  await assert.rejects(
+    action(service, 'confirm', { step: 'key' }),
+    (err: any) => err.code === 'INVALID_STEP' && /Publish → WeChat Mini Game panel/i.test(err.message),
+  );
+  // Untrusted secret-like input must never be echoed back in error messages.
+  const secretToken = 'SUPER_SECRET_PEM_FRAGMENT_12345';
+  await assert.rejects(
+    action(service, 'confirm', { step: secretToken }),
+    (err: any) => err.code === 'INVALID_STEP' && !err.message.includes(secretToken),
+  );
+  // Top-level MCP schema validation also includes the step recovery hint via generic enum description.
+  const tool = gameTools.find(item => item.name === 'openmotion_game_wechat')!;
+  assert.throws(
+    () => validateInput(tool.inputSchema, { id: 'demo', action: 'confirm', step: 'appid' }),
+    (err: any) => err.code === 'INVALID_ARGUMENT' && /set_appid/.test(err.message),
+  );
+}));

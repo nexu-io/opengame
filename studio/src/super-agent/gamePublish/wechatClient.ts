@@ -47,16 +47,30 @@ export interface WechatProjectSummary {
   portReady: boolean;
 }
 
+export interface WechatPublishGuidance {
+  nextStep: WechatStepKey | null;
+  owner: 'user_wechat_console' | 'user_studio_panel' | 'agent' | 'done';
+  nextToolAction: 'set_appid' | 'confirm' | 'confirm_upload' | 'ip_check' | 'preview' | 'upload' | null;
+  requiresUserAuthorization: boolean;
+  keyUploadSurface: 'studio_publish_panel';
+  workspaceRelativePaths: {
+    gameDir: string;
+    wechatProjectDir: string;
+  };
+  summary: string;
+}
+
 /** Publish progress the local service keeps per game; updated by right-panel actions and local CI. */
 export interface WechatPublishStatus {
   gameId: string;
   appid: string | null;
   hasKey: boolean;
-  /** WeChat refused the saved key since it was saved: the page offers to replace the key file. */
+  /** WeChat refused the saved key since it was saved: Studio's Publish panel offers to replace the key file. */
   keyRejected?: boolean;
   project?: WechatProjectSummary;
   steps: Array<{ key: WechatStepKey; status: 'done' | 'todo' | 'blocked' | 'unknown'; later: boolean; at?: string; detail?: string }>;
   current: WechatStepKey | null;
+  guidance?: WechatPublishGuidance;
   ipCheck?: { allowed: boolean; ip?: string; checkedAt: string } | null;
   preview: { createdAt: string; qrcodeUrl: string } | null;
   upload?: { state: 'done' | 'failed' | 'unknown'; version: string; desc?: string; at: string; error?: string } | null;

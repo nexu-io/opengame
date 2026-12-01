@@ -1041,12 +1041,37 @@ export async function dispatchKernelTool(
         for (const key of FLAT_WECHAT_FIELDS) {
           if (args[key] !== undefined) flatWechat[key] = args[key];
         }
-        return phase1.runSerialized(() => dispatchGameTool(
-          'motion_game_wechat',
-          { ...rest, ...flatWechat, id: args.projectId, action: sub },
-          store.directory,
-          phase1.runtimeRoot,
-        ));
+        const recoveryCodes = new Set(['INVALID_STEP', 'INVALID_APPID', 'INVALID_VERSION', 'INVALID_DESC', 'INVALID_REQUEST']);
+        return phase1.runSerialized(async () => {
+          try {
+            return await dispatchGameTool(
+              'motion_game_wechat',
+              { ...rest, ...flatWechat, id: args.projectId, action: sub },
+              store.directory,
+              phase1.runtimeRoot,
+            );
+          } catch (error) {
+            const code = typeof (error as { code?: unknown } | null)?.code === 'string'
+              ? String((error as { code: string }).code)
+              : '';
+            if (recoveryCodes.has(code)) {
+              throw schemaRecoveryError(
+                error instanceof Error ? error.message : String(error),
+                code,
+                {
+                  availableActions: [...WECHAT_SUB_ACTIONS],
+                  expectedSchema: {
+                    set_appid: { appid: 'wx<16 hex chars>' },
+                    confirm: { step: ['account', 'testers', 'category', 'review', 'filing', 'release'] },
+                    confirm_upload: { present: 'boolean' },
+                    upload: { version: '1.0.0', desc: '<=200 chars', confirmMissing: 'boolean (optional)' },
+                  },
+                },
+              );
+            }
+            throw error;
+          }
+        });
       }
       // target === 'cloud_web'
       const { value: sub, rest } = resolveValidatedSubAction(params, {

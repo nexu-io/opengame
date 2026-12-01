@@ -239,7 +239,10 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
     }
   }
   if (schema.enum && !schema.enum.includes(value)) {
-    throw new ToolInputError(`${field} must be one of [${schema.enum.join(', ')}]`, knownField, 'invalid_enum');
+    const detail = typeof schema.description === 'string' && schema.description.trim()
+      ? `. ${schema.description.trim()}`
+      : '';
+    throw new ToolInputError(`${field} must be one of [${schema.enum.join(', ')}]${detail}`, knownField, 'invalid_enum');
   }
   if (schema.type === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ToolInputError(field + ' must be an object', knownField, 'invalid_type');

@@ -409,7 +409,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_publish',
     title: 'OpenDesign · Publish',
     description:
-      'Publish or manage external/market releases. PUBLISH & WECHAT SECURITY REDLINE: requires explicit user authorization and passing validation before release; never auto-publish during drafting. target=local_market publishes a workspace game locally. target=cloud_web deploys, checks deploy_status, or unpublishes a live HTTPS OpenDesign Cloud link (returns settingsHandoff when signed out). target=wechat_minigame manages WeChat Mini Game steps (check action=status first; upload private keys are selected only via the page file control—NEVER ask users for key text or local key paths; ip_check/preview/upload contact WeChat; on uncertain upload ask user to check console then call confirm_upload(present), and retrying an uncertain version is blocked unless confirmMissing=true).',
+      'Publish or manage external/market releases. PUBLISH & WECHAT SECURITY REDLINE: requires explicit user authorization and passing validation before release; never auto-publish during drafting. target=local_market publishes a workspace game locally. target=cloud_web deploys, checks deploy_status, or unpublishes a live HTTPS OpenDesign Cloud link (returns settingsHandoff when signed out). target=wechat_minigame manages WeChat Mini Game steps (check action=status first and follow status.guidance; upload private keys are selected only via Studio\'s right-hand Publish → WeChat Mini Game panel—NEVER ask users for key text or local key paths; use set_appid for AppID and confirm only for account/testers/category/review/filing/release; ip_check/preview/upload contact WeChat; on uncertain upload ask user to check console then call confirm_upload(present), and retrying an uncertain version is blocked unless confirmMissing=true).',
     inputSchema: obj(
       {
         target: { enum: ['cloud_web', 'local_market', 'wechat_minigame'] },
@@ -418,7 +418,10 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         projectId: idStr,
         requestId: reqId,
         appid: { type: 'string', pattern: '^wx[0-9a-fA-F]{16}$' },
-        step: { enum: ['account', 'testers', 'category', 'review', 'filing', 'release'] },
+        step: {
+          enum: ['account', 'testers', 'category', 'review', 'filing', 'release'],
+          description: 'Confirmable milestone only (account, testers, category, review, filing, release). Use action="set_appid" for appid, Studio\'s right-hand Publish panel for key, and ip_check/preview/upload for CI steps.',
+        },
         version: { type: 'string', pattern: '^\\d+\\.\\d+\\.\\d+$' },
         desc: { type: 'string', maxLength: 200 },
         confirmMissing: { type: 'boolean' },

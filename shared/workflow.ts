@@ -208,6 +208,7 @@ export async function readWorkflowResource(uri: unknown, dataDirectory: string) 
           workflow: requestedWorkflow,
           section: 'start',
           status: 'ready',
+          toolSurface: 'opendesign_v2',
           documentId,
           contentHash: createHash('sha256').update(content).digest('hex'),
           content,
@@ -220,7 +221,21 @@ export async function readWorkflowResource(uri: unknown, dataDirectory: string) 
     }
     const resolvedWorkflow = scheme === 'opendesign' && requestedWorkflow === 'motion' ? 'production' : requestedWorkflow;
     if (phase1WorkflowNames.includes(resolvedWorkflow)) {
-      return { uri, mimeType: 'application/json', text: JSON.stringify({ ...await getWorkflow(section, resolvedWorkflow), workflows: phase1WorkflowNames }) };
+      const baseDoc = await getWorkflow(section, resolvedWorkflow);
+      if (scheme === 'opendesign') {
+        const kernelBridge = 'Kernel v2 session: use the 15 opendesign_* tools from opendesign://workflow/<domain>/start rather than legacy openmotion_* names referenced in shared craft guides.';
+        return {
+          uri,
+          mimeType: 'application/json',
+          text: JSON.stringify({
+            ...baseDoc,
+            toolSurface: 'opendesign_v2',
+            workflows: [...phase1WorkflowNames, 'motion'],
+            readNext: `${kernelBridge} ${baseDoc.readNext}`,
+          }),
+        };
+      }
+      return { uri, mimeType: 'application/json', text: JSON.stringify({ ...baseDoc, workflows: phase1WorkflowNames }) };
     }
   }
   const engine = /^(?:opendesign|openmotion|opengame|motion):\/\/engine\/([a-zA-Z0-9_/-]+\.md)$/.exec(uri);

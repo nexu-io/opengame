@@ -281,7 +281,34 @@ test('E2E Streamable HTTP MCP: Full Game + Design + Motion lifecycles, workflow 
     studio: 'game',
     projectId: gameId,
   });
-  assert.ok(wechatStatus);
+  assert.equal(wechatStatus.current, 'account');
+  assert.equal(wechatStatus.guidance?.nextStep, 'account');
+  assert.equal(wechatStatus.guidance?.keyUploadSurface, 'studio_publish_panel');
+  assert.deepEqual(wechatStatus.guidance?.workspaceRelativePaths, {
+    gameDir: `games/${gameId}`,
+    wechatProjectDir: `games/${gameId}/wechat-minigame`,
+  });
+
+  const wechatAppId = await callTool('opendesign_publish', {
+    target: 'wechat_minigame',
+    action: 'set_appid',
+    studio: 'game',
+    projectId: gameId,
+    appid: 'wx0123456789abcdef',
+  });
+  assert.equal(wechatAppId.appid, 'wx0123456789abcdef');
+  assert.equal(wechatAppId.current, 'key');
+  assert.equal(wechatAppId.guidance?.owner, 'user_studio_panel');
+  assert.equal(wechatAppId.guidance?.nextToolAction, null);
+
+  const wechatAccountConfirmed = await callTool('opendesign_publish', {
+    target: 'wechat_minigame',
+    action: 'confirm',
+    studio: 'game',
+    projectId: gameId,
+    step: 'account',
+  });
+  assert.equal(wechatAccountConfirmed.steps.find((s: any) => s.key === 'account')?.status, 'done');
 
   const gamePresent = await callTool('opendesign_present', { target: 'artifact', studio: 'game', projectId: gameId });
   assert.match(gamePresent.previewUrl, /\/game\?id=/);

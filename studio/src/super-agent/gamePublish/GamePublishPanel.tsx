@@ -21,8 +21,8 @@ type Notify = (message: string, tone?: 'info' | 'error') => void;
 
 /**
  * Right-hand publish panel, docked inside the Artifact viewer next to the game preview.
- * Fixed position and height; all non-WeChat platforms complete end-to-end inside this panel
- * without touching the conversation stream, while WeChat mirrors local-service progress.
+ * Fixed position and height; all platforms (including WeChat Mini Game) run end-to-end inside this panel
+ * without polluting the conversation stream.
  */
 export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer', onNotify }: {
   artifactId: string;
@@ -99,7 +99,7 @@ export function GamePublishPanel({ artifactId, coverUrl, presentation = 'drawer'
   let head: ReactNode;
 
   if (platform?.id === 'wechat' && session.view !== 'list') {
-    // WeChat Mini Game runs end-to-end inside the right-hand publish panel (4-step stepper).
+    // WeChat Mini Game runs end-to-end inside the right-hand publish panel (3-step stepper).
     head = header(platformTitle, { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
     body = <WechatProgress session={session} onNotify={onNotify} />;
     foot = (

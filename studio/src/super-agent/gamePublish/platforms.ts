@@ -14,7 +14,6 @@
 import type { GamePackageTarget } from './gamePackage';
 import { GAME_PUBLISH_DEV_TOOLS, type GamePublishDevToolId } from './devTools';
 import { PLAYABLE_NETWORKS, playableNetwork, type PlayableNetwork, type PlayableNetworkId } from './playableNetworks';
-import type { WechatStepKey } from './wechatClient';
 import type { platformIcons } from '../../../../packages/design-system/platform-icons.js';
 
 export type GamePublishPlatformId = 'wechat' | 'douyin-minigame' | 'qq' | 'taptap' | 'xiaohongshu' | 'douyin' | 'itch' | 'telegram' | 'playable-ad';
@@ -86,12 +85,12 @@ export const GAME_PUBLISH_PLATFORMS: readonly GamePublishPlatform[] = [
     id: 'wechat',
     group: 'China',
     name: 'WeChat Mini Game',
-    effort: 'The Agent guides you step by step · port, preview and upload here',
+    effort: 'Configure, port, preview and upload here',
     badge: '微',
     icon: 'wechat-minigame',
     devTool: 'wechat-devtools',
-    // Guided by the Agent in the conversation (skills/openmotion-game/references/wechat-minigame-port.md);
-    // the panel shows WECHAT_STEPS from the local service's progress record.
+    // Self-contained 3-step right-hand publish wizard (WechatProgress.tsx) backed by
+    // gateway/wechat-minigame.ts and skills/openmotion-game/references/wechat-minigame-port.md.
     steps: [],
     resultTitle: 'Released on WeChat',
     resultDetail: 'Every WeChat user can find and play it.',
@@ -451,19 +450,3 @@ export function storeLinkProblem(inputs: Record<string, string>): string | undef
   }
   return undefined;
 }
-
-/** WeChat progress shown in the panel, in order. Names match the steps the Agent guides (one message each). */
-export const WECHAT_STEPS: ReadonlyArray<{ key: WechatStepKey; name: string; later?: boolean; byUser?: boolean }> = [
-  { key: 'account', name: 'Mini Game account', byUser: true },
-  { key: 'appid', name: 'AppID' },
-  { key: 'key', name: 'Upload key' },
-  { key: 'ip', name: 'IP allowlist' },
-  { key: 'port', name: 'Port to Mini Game' },
-  { key: 'preview', name: 'Preview code' },
-  { key: 'upload', name: 'Upload' },
-  { key: 'testers', name: 'Trial version and testers', byUser: true },
-  { key: 'category', name: 'Service category', later: true, byUser: true },
-  { key: 'review', name: 'Review', later: true, byUser: true },
-  { key: 'filing', name: 'Filing (owner only)', later: true, byUser: true },
-  { key: 'release', name: 'Release on WeChat', later: true, byUser: true },
-];

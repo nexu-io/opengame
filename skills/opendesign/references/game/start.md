@@ -1,6 +1,6 @@
 # OpenDesign Game Studio
 
-Build, iterate, verify, and publish playable single-player (or explicitly requested multiplayer) browser games through the unified `opendesign_*` MCP kernel. Always pass explicit `studio="game"` on project, file, verify, studio_action, and present calls.
+Build, iterate, verify, and publish playable single-player (or explicitly requested multiplayer) browser games via the `opendesign_*` kernel, passing `studio="game"` explicitly on every project, file, verification, studio action, and presentation call.
 
 ## Core Kernel v2 lifecycle
 
@@ -24,12 +24,13 @@ Build, iterate, verify, and publish playable single-player (or explicitly reques
    - Cover capture: `opendesign_studio_action(studio="game", projectId, action="capture_cover", params={ delayMs? })`.
    - Trailer: `opendesign_studio_action(studio="game", projectId, action="trailer", params={ subAction: "start"|"status" })`.
 7. **Publish & present (all external releases use `opendesign_publish`)**:
-   - Local publish (when requested or explicitly authorized): `opendesign_publish(target="local_market", action="publish", studio="game", projectId, requestId)`.
-   - WeChat Mini Game release: call `opendesign_publish(target="wechat_minigame", action="status", studio="game", projectId)` first; upload private keys are selected only via the page file control—never ask the user for key text or local key file paths; require explicit user authorization before `action="upload"`.
+   - Local market or HTTPS cloud share (only on explicit user request): `opendesign_publish(target="local_market"|"cloud_web", action="publish", studio="game", projectId, requestId)`.
+   - WeChat Mini Game: read `opendesign://workflow/game/wechat` and call `opendesign_publish(target="wechat_minigame", action="status", studio="game", projectId)` first, then follow `status.guidance`. Upload keys stay inside Studio's Publish panel (never request key content or file paths), and `upload` requires explicit user approval.
+   - TapTap H5: read `opendesign://workflow/game/taptap` before running CLI publish steps or store art prep.
    - Open/preview in Studio: `opendesign_present(target="artifact", studio="game", projectId)` (or `assetId` + `versionId` for a standalone asset).
 
 ## Hard invariants
 
 - **No unrequested paid generation**: Do not call `opendesign_capability_run` with `dryRun: false` when the user says no paid assets or has not authorized media generation; use procedural Canvas/SVG/Three.js visuals and Web Audio SFX instead.
 - **Multi-turn iteration discipline**: On follow-up turns revising feel, difficulty, visuals, or bugs, inspect current files with `opendesign_file_read`, apply focused edits with `opendesign_file_write`, re-run `opendesign_verify(studio="game", verifier="validate")`, and re-run `opendesign_publish(target="local_market", action="publish")` if the user requested publishing.
-- **L2 craft guides on demand**: Read `opendesign://workflow/game/<section>` (`flow`, `craft`, `controls`, `gates`, `genres`, `sourcing`, `review`, `playable`, `wechat`) only when needed for complex mechanics or platform exports.
+- **L2 craft guides on demand**: Read `opendesign://workflow/game/<section>` (`flow`, `craft`, `controls`, `gates`, `genres`, `sourcing`, `review`, `playable`, `wechat`, `taptap`) only when needed for complex mechanics or platform exports.
