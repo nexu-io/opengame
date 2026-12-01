@@ -2379,7 +2379,7 @@ server.listen(port, '127.0.0.1', () => {
       for (const item of files) {
         // WeChat publish progress belongs to this computer, not to the game source.
         if (isPublishRecord(item.path)) continue;
-        if (/^(?:game\.json$|(?:trailer|design|wechat-minigame|assets\/playtests|assets-raw)(?:\/|$))/i.test(item.path)) continue;
+        if (item.path.toLowerCase() === 'game.json' || nonPlayableAuxiliaryPath.test(item.path.toLowerCase())) continue;
         total += item.bytes;
         if (total > maxExportBytes) throw new GameError('Game export exceeds 64 MiB limit', 413);
         entries.push({ name: item.path, data: await readFile(await safeFile(dir, item.path)) });
@@ -2438,7 +2438,7 @@ server.listen(port, '127.0.0.1', () => {
       if (names[i] === names[j] || names[i].startsWith(names[j] + '/') || names[j].startsWith(names[i] + '/')) throw new GameError('Conflicting or duplicate source paths');
     }
     for (const [i, file] of files.entries()) {
-      if (!file || typeof file.content !== 'string' || !textExtensions.test(file.path) || names[i] === 'game.json' || names[i] === 'trailer' || names[i].startsWith('trailer/')) throw new GameError('Only game text source may be written');
+      if (!file || typeof file.content !== 'string' || !textExtensions.test(file.path) || names[i] === 'game.json' || names[i] === 'trailer' || names[i].startsWith('trailer/') || isPublishRecord(names[i])) throw new GameError('Only game text source may be written');
       let content = file.content;
       if (stored.titleCustomized && file.path === 'index.html') {
         const runtimeRoot = this.runtimeRoot === pluginRoot ? await ensureRuntime(path.dirname(this.root), false) : this.runtimeRoot;
@@ -2451,7 +2451,8 @@ server.listen(port, '127.0.0.1', () => {
       targets.push({ file: target, content, previous: !!info });
     }
     stored.updatedAt = new Date().toISOString();
-    if (title === undefined) {
+    const modifiesPlayableSource = files.some(file => !nonPlayableAuxiliaryPath.test(cleanGamePath(file.path)));
+    if (title === undefined && modifiesPlayableSource) {
       delete stored.pristineTemplateCopy;
       if (stored.status === 'published' || stored.status === 'ready') stored.status = 'building';
     }
@@ -3385,6 +3386,8 @@ export function gameProjectsFor(workspace: string, runtimeRoot?: string) {
   const key = path.resolve(workspace); if (!services.has(key)) services.set(key,new GameProjects(key));
   const service = services.get(key)!; if (runtimeRoot) service.runtimeRoot = runtimeRoot; return service;
 }
+/** Canonical lowercase non-playable auxiliary directories excluded from web exports and status downgrades on write. */
+const nonPlayableAuxiliaryPath = /^(?:trailer|design|wechat-minigame|assets\/playtests|assets-raw)(?:\/|$)/;
 /** publish/ holds this computer's publish records (WeChat AppID, preview code): never served, exported or remixed. */
 function isPublishRecord(relative: string) { return /^publish(?:\/|$)/i.test(path.posix.normalize(relative.replace(/\\/g, '/')).replace(/^(?:\.\/|\/)+/, '')); }
 

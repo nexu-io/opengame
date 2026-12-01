@@ -1,6 +1,6 @@
 # OpenDesign Game Studio
 
-Build, iterate, verify, and publish playable single-player (or explicitly requested multiplayer) browser games via the `opendesign_*` kernel, passing `studio="game"` explicitly on every project, file, verification, studio action, and presentation call.
+Build, iterate, verify, and publish playable single-player browser games via the `opendesign_*` kernel, passing `studio="game"` explicitly on every project, file, verification, studio action, and presentation call.
 
 ## Core Kernel v2 lifecycle
 
@@ -8,7 +8,7 @@ Build, iterate, verify, and publish playable single-player (or explicitly reques
    - Resume an existing game or list workspace games: `opendesign_project_read(action="list"|"get", studio="game", projectId?)`.
    - Browse built-in remixable templates or public 2D/3D game assets: `opendesign_catalog(kind="templates"|"models_2d"|"models_3d", action="list"|"search"|"get", studio="game", query?)`.
 2. **Create or remix**:
-   - New game from brief (flat fields accepted directly—no nested `params` or extra `discover` required): `opendesign_project_write(action="create", studio="game", prompt, title?, genre?, style?: "2d"|"3d"|..., setting?, orientation?: "portrait"|"landscape", playableAd?, multiplayer?)`. Always pass `style: "3d"` for 3D briefs so vendored Three.js kits scaffold automatically.
+   - New game from brief (flat fields accepted directly—no nested `params` or extra `discover` required): `opendesign_project_write(action="create", studio="game", prompt, title?, genre?, style?: "pixel"|"minimal"|"ascii"|"voxel"|"anime"|"3d", setting?, orientation?: "portrait"|"landscape", playableAd?)`. Always pass `style: "3d"` for 3D briefs so vendored Three.js kits scaffold automatically (for 2D games pick one of the 2D art styles above or omit `style`; Game Studio authoring is single-player only).
    - Remix an existing game/template (templates are read-only): `opendesign_project_write(action="duplicate", studio="game", projectId, params?)`.
 3. **Read before editing**:
    - Inspect files with `opendesign_file_read(studio="game", projectId, path?)` (omit `path` to list files).
