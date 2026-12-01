@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createServer, request } from 'node:http';
 import { once } from 'node:events';
 import vm from 'node:vm';
-import { GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, loadExternalPlayableFeed, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml } from '../game-projects.ts';
+import { GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, loadExternalPlayableFeed, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml, inspectPublishPortability } from '../game-projects.ts';
 import { readCachedWebPublishShareStats } from '../gateway/web-publish.ts';
 import { gameTools } from '../shared/game-tools.ts';
 import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
@@ -2466,4 +2466,62 @@ test('external feed negative-caches an unreachable OPENGAME_EXTERNAL_FEED_URL an
     if (previousUrl === undefined) delete process.env.OPENGAME_EXTERNAL_FEED_URL;
     else process.env.OPENGAME_EXTERNAL_FEED_URL = previousUrl;
   }
+});
+
+test('inspectPublishPortability catches dynamic asset concatenation, startsWith("/") guards, and hidden DOM <img> canvas sprites', () => {
+  // 1. Dynamic /motion-api/assets/ concatenation -> error diagnostic
+  const concatRes = inspectPublishPortability(
+    new Map([['client.js', 'const u = `/motion-api/assets/${id}/versions/${ver}/media`;']]),
+    '<!doctype html><canvas id="c"></canvas>',
+  );
+  assert.equal(concatRes.diagnostics.length, 1);
+  assert.match(concatRes.diagnostics[0].message, /Dynamic concatenation/);
+
+  // 2. Prefix guard startsWith('/') on asset URL -> warning
+  const prefixRes = inspectPublishPortability(
+    new Map([['client.js', 'const ASSETS={bg:"/motion-api/assets/a/versions/b/media"}; function load(src){ const i=new Image(); if(src.startsWith("/")) i.src=src; return i; }']]),
+    '<!doctype html><canvas id="c"></canvas>',
+  );
+  assert.equal(prefixRes.diagnostics.length, 0);
+  assert.equal(prefixRes.warnings.length, 1);
+  assert.match(prefixRes.warnings[0], /startsWith\('\/'\)/);
+
+  // 3. Hidden DOM <img> reused for canvas drawImage -> warning
+  const hiddenImgRes = inspectPublishPortability(
+    new Map([['client.js', 'const pup = document.getElementById("mascot"); pup.src = assets.pup; ctx.drawImage(pup, 0, 0);']]),
+    '<!doctype html><canvas id="board"></canvas><div id="end" hidden><img id="mascot" alt=""></div>',
+  );
+  assert.equal(hiddenImgRes.diagnostics.length, 0);
+  assert.equal(hiddenImgRes.warnings.length, 1);
+  assert.match(hiddenImgRes.warnings[0], /hidden DOM <img id="mascot">/);
+
+  // 4. Form submit handler / non-dialog submit button (explicit or implicit) -> error diagnostic; <form method="dialog"> allowed
+  const formRes = inspectPublishPortability(
+    new Map([['client.js', 'document.addEventListener("submit", e => { e.preventDefault(); start(); });']]),
+    '<!doctype html><form id="seed"><button id="start" type="submit">Start</button></form>',
+  );
+  assert.equal(formRes.diagnostics.length, 2);
+  assert.match(formRes.diagnostics[0].message, /allow-forms/);
+  assert.match(formRes.diagnostics[1].message, /allow-forms/);
+
+  const implicitSubmitRes = inspectPublishPortability(
+    new Map([['client.js', 'console.log("ok");']]),
+    '<!doctype html><form id="seed"><button id="start">Start</button></form>',
+  );
+  assert.equal(implicitSubmitRes.diagnostics.length, 1);
+  assert.match(implicitSubmitRes.diagnostics[0].message, /allow-forms/);
+
+  const dialogFormRes = inspectPublishPortability(
+    new Map([['client.js', 'document.querySelector("#start").addEventListener("click", () => start());']]),
+    '<!doctype html><form id="inert"><button type="button">No-op</button></form><dialog><form method="dialog"><button type="submit">Close</button></form></dialog><button id="start" type="button">Start</button>',
+  );
+  assert.equal(dialogFormRes.diagnostics.length, 0);
+
+  // 5. Clean literal URL + if (url) + offscreen new Image() -> 0 errors, 0 warnings
+  const cleanRes = inspectPublishPortability(
+    new Map([['client.js', 'const ASSETS={bg:"/motion-api/assets/a/versions/b/media"}; const img=new Image(); if(ASSETS.bg) img.src=ASSETS.bg; ctx.drawImage(img,0,0);']]),
+    '<!doctype html><canvas id="board"></canvas>',
+  );
+  assert.equal(cleanRes.diagnostics.length, 0);
+  assert.equal(cleanRes.warnings.length, 0);
 });

@@ -524,6 +524,85 @@ function stripJsComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
 }
 
+/** Static audit for cloud-publish (`web_publish`) asset-loading portability hazards. */
+export function inspectPublishPortability(
+  moduleSources: Map<string, string>,
+  indexHtml: string,
+): { diagnostics: { path: string; message: string }[]; warnings: string[] } {
+  const diagnostics: { path: string; message: string }[] = [];
+  const warnings: string[] = [];
+  const dynamicAssetConcat = /\/(?:motion-api|api)\/assets\/(?:['"`]\s*\+|\$\{)/;
+  const rootPrefixGate = /\.(?:startsWith)\(\s*['"`]\/(?:motion-api)?['"`]\s*\)|\[\s*0\s*\]\s*===?\s*['"`]\/['"`]|\.charAt\(\s*0\s*\)\s*===?\s*['"`]\/['"`]/;
+  const formSubmitHandler = /addEventListener\(\s*['"`]submit['"`]|\bonsubmit\s*=/i;
+  const hasNonDialogFormSubmit = (markup: string): boolean => {
+    const nonDialogForm = /<form\b(?![^>]*\bmethod\s*=\s*["']dialog["'])[^>]*>([\s\S]*?)<\/form>/gi;
+    for (const match of markup.matchAll(nonDialogForm)) {
+      const body = match[1] ?? '';
+      if (/<input\b[^>]*\btype\s*=\s*["']submit["']/i.test(body)) return true;
+      if (/<button\b(?![^>]*\btype\s*=\s*["'](?:button|reset)["'])/i.test(body)) return true;
+    }
+    return false;
+  };
+
+  if (hasNonDialogFormSubmit(indexHtml) || /\bonsubmit\s*=/i.test(indexHtml)) {
+    diagnostics.push({
+      path: 'index.html',
+      message: 'HTML <form> submit buttons/handlers are silently blocked inside cloud share iframes that omit sandbox allow-forms; use <button type="button"> with a click listener instead.',
+    });
+  }
+
+  // Detect <img> elements nested inside hidden/display:none containers in index.html
+  const hiddenImgIds = new Set<string>();
+  const hiddenRegion = /<([a-z0-9-]+)\b[^>]*(?:\bhidden\b|display\s*:\s*none)[^>]*>([\s\S]*?)<\/\1>/gi;
+  for (const match of indexHtml.matchAll(hiddenRegion)) {
+    for (const imgMatch of match[2].matchAll(/<img\b[^>]*\bid\s*=\s*["']([a-zA-Z0-9_-]+)["']/gi)) {
+      hiddenImgIds.add(imgMatch[1]);
+    }
+  }
+  for (const imgMatch of indexHtml.matchAll(/<img\b[^>]*(?:\bhidden\b|display\s*:\s*none)[^>]*\bid\s*=\s*["']([a-zA-Z0-9_-]+)["']|<img\b[^>]*\bid\s*=\s*["']([a-zA-Z0-9_-]+)["'][^>]*(?:\bhidden\b|display\s*:\s*none)/gi)) {
+    const id = imgMatch[1] || imgMatch[2];
+    if (id) hiddenImgIds.add(id);
+  }
+
+  let allCode = '';
+  for (const [relative, raw] of moduleSources.entries()) {
+    if (relative === 'logic.js' || relative.startsWith('vendor/')) continue;
+    const code = stripJsComments(raw);
+    allCode += `\n${code}`;
+    if (dynamicAssetConcat.test(code)) {
+      diagnostics.push({
+        path: relative,
+        message: 'Dynamic concatenation of /motion-api/assets/ URLs breaks cloud web_publish rewriting; embed each /motion-api/assets/<assetId>/versions/<versionId>/media URL as one whole literal string.',
+      });
+    }
+    if (formSubmitHandler.test(code) || hasNonDialogFormSubmit(code)) {
+      diagnostics.push({
+        path: relative,
+        message: 'Form submit events (<form> / addEventListener("submit")) are silently blocked inside cloud share iframes without sandbox allow-forms; wire <button type="button"> click listeners instead.',
+      });
+    }
+    if (rootPrefixGate.test(code) && /\/motion-api\/assets\/|\bASSETS\b|\bassets\b|new\s+(?:Image|Audio)\b|\.src\s*=/.test(code)) {
+      warnings.push(
+        `Cloud-publish portability warning in ${relative}: guarding asset URLs with startsWith('/') or [0] === '/' breaks after web_publish rewrites /motion-api/assets/... to relative ./_shared-assets/... paths; check non-empty strings with if (url) instead.`,
+      );
+    }
+  }
+
+  if (hiddenImgIds.size > 0 && /\bdrawImage\s*\(/.test(allCode)) {
+    for (const id of hiddenImgIds) {
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const refPattern = new RegExp(`(?:getElementById|querySelector|\\$)\\s*\\(\\s*['"\`]#?${escaped}['"\`]\\s*\\)`);
+      if (refPattern.test(allCode)) {
+        warnings.push(
+          `Cloud-publish portability warning: canvas drawing references hidden DOM <img id="${id}"> inside a hidden/display:none container, which can defer decoding or stall iframe load on cloud share pages; load canvas sprites via offscreen new Image() instead.`,
+        );
+      }
+    }
+  }
+
+  return { diagnostics, warnings };
+}
+
 /** Advisory static audit for high-frequency 3D humanoid kinematics anti-patterns. */
 export function inspect3dKinematicsWarnings(
   moduleSources: Map<string, string>,
@@ -2022,13 +2101,15 @@ server.listen(port, '127.0.0.1', () => {
     const { dir } = await this.locate(id);
     // Playable ads may name app-store destinations for a user-initiated CTA.
     const allowedHosts = game.playableAd ? adStoreHosts : gameCdnHosts;
-    for(const file of ['design/plan.md','design/assets.csv','design/verification.md'])try{await this.read(id,file);}catch(error){warnings.push(`Missing or unreadable ${file}: ${(error as Error).message}`);}
+    for(const file of ['design/plan.md','design/assets.csv','design/verification.md'])try{await this.read(id,file);}catch(error){warnings.push(`Optional planning artifact ${file} not present (skip on Fast Track/Remix): ${(error as Error).message}`);}
     if(!game.cover) warnings.push('No cover image is set; use openmotion_game_capture_cover.');
+    let indexHtmlSource = '';
     let entryScripts: string[] = [];
     let inlineScripts: string[] = [];
     for (const relative of ['index.html','client.js']) try {
       const source = (await this.read(id, relative)).content;
       if (relative === 'index.html') {
+        indexHtmlSource = source;
         const deps = await gameEntryDependencies(source, dir, game, this.runtimeRoot);
         entryScripts = deps.entryScripts;
         inlineScripts = deps.inlineScripts;
@@ -2069,6 +2150,9 @@ server.listen(port, '127.0.0.1', () => {
       runtime.setup(players);
       for (let tick = 0; tick < 50; tick++) { runtime.tick(tick); for (const player of players) { runtime.apply(player, { type: 'noop' }, game.multiplayer); runtime.view(player); } if (runtime.over().over) break; }
     } catch (e) { diagnostics.push({ path: 'logic.js', message: (e as Error).message }); }
+    const portability = inspectPublishPortability(moduleGraph.moduleSources, indexHtmlSource);
+    diagnostics.push(...portability.diagnostics);
+    warnings.push(...portability.warnings);
     if (game.style === '3d' || moduleGraph.importsThree) {
       const hasFixedLogicTick = logicInfo.hasLogicModule
         || [...moduleGraph.moduleSources.values()].some(src => /\btickRate\b|1\s*\/\s*(?:20|30)\b/.test(src));
