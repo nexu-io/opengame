@@ -2792,8 +2792,9 @@ test('Fix C + Fix E: capability_run option validation tags OPTIONS_INVALID and c
         }),
       });
       assert.equal(p1InProg.status, 409);
-      const p1InProgBody = await p1InProg.json() as { code?: string };
+      const p1InProgBody = await p1InProg.json() as { code?: string; applied?: unknown };
       assert.equal(p1InProgBody.code, 'REQUEST_IN_PROGRESS');
+      assert.equal(p1InProgBody.applied, false);
 
       // 6d) /motion-api/phase1/call OPTIONS_INVALID (named capability AND raw model) -> HTTP 400 + code='OPTIONS_INVALID' + applied:false
       for (const reqArgs of [

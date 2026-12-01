@@ -427,6 +427,7 @@ export function classifyRejectionError(error: unknown): {
 
   if (
     code === 'NATIVE_RUNTIME_NOT_READY'
+    || code === 'ASSET_MEDIA_RUNTIME_NOT_READY'
     || message.startsWith('NATIVE_RUNTIME_NOT_READY:')
     || message.startsWith('ASSET_MEDIA_RUNTIME_NOT_READY:')
     || lower.includes('native runtime')

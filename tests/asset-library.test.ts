@@ -9,7 +9,7 @@ import { execute, pluginRoot } from '../hyperframes.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
 import { AssetLibrary, assetHash } from '../gateway/asset-library.ts';
 import { audioAssetTitle, classifyAudioKind } from '../shared/audio-kind.ts';
-import { probeLibraryMedia } from '../gateway/asset-probe.ts';
+import { probeLibraryMedia, resetMediaRuntimeCacheForTest } from '../gateway/asset-probe.ts';
 import { clearLearnedOpenDesignUploadLimits } from '../gateway/reference-upload.ts';
 import { OPEN_DESIGN_LEGACY_UPLOAD_LIMIT_BYTES } from '../shared/asset-limits.ts';
 import { ModelGateway, gatewayFor } from '../gateway/service.ts';
@@ -18,8 +18,6 @@ import { AssetConversations, type AssetAgentRpc } from '../gateway/asset-chat.ts
 import { Phase1Service } from '../phase1.ts';
 import { assetDownloadUrl } from '../shared/asset-library.ts';
 import { mediaFilename } from '../shared/render-name.ts';
-import { createTracker, type PendingEvent } from '../tracking/core.ts';
-import { omEvents } from '../tracking/events.ts';
 
 async function image(dir: string, name = 'image.png', color = 'red') {
   const file = path.join(dir, name);
@@ -38,100 +36,29 @@ test('media download names preserve Unicode and keep version suffixes within por
   assert.ok(Buffer.byteLength(longName, 'utf8') < 255);
 });
 
-test('missing media tools reject generation pre-queue without creating jobs, allow retry once restored, and preserve exact replays during outages', () => fixture(async store => {
+test('missing media tools reject library generation before invoking the model and preserve idempotency', () => fixture(async store => {
   const original = process.env.HYPERFRAMES_FFPROBE_PATH;
+  resetMediaRuntimeCacheForTest();
   process.env.HYPERFRAMES_FFPROBE_PATH = path.join(store.directory, 'missing-ffprobe');
   let calls = 0;
-  const events: PendingEvent[] = [];
-  const tracking = createTracker({
-    registry: omEvents,
-    entrypoint: 'mcp',
-    enabled: true,
-    flushIntervalMs: 0,
-    send: async batch => { events.push(...batch); return 'accepted'; },
-  });
-  const gateway = new ModelGateway(store, { tracking, detect: agents, codex: async () => { calls++; return Buffer.alloc(0); } });
+  const gateway = new ModelGateway(store, { detect: agents, codex: async () => { calls++; return Buffer.alloc(0); } });
   try {
     const input = { modality: 'image' as const, model: 'codex:image-generation', prompt: 'A lake', library: {}, idempotencyKey: 'missing-media' };
-    // 1) Missing ffprobe rejects pre-queue as NATIVE_RUNTIME_MISSING with 0 jobs and 0 model calls.
-    await assert.rejects(() => gateway.submit(input), /ASSET_MEDIA_RUNTIME_NOT_READY.*ffprobe/);
-    assert.equal((await gateway.listJobs()).length, 0);
-    assert.equal(calls, 0);
-    assert.equal((await new AssetLibrary(store).list()).total, 0);
-
-    while (tracking.pending() > 0) await tracking.flush();
-    assert.equal(events.filter(e => e.event === 'media_generation_requested').length, 1);
-    assert.equal(events.filter(e => e.event === 'media_generation_submitted').length, 0);
-    const rejected = events.filter(e => e.event === 'media_generation_rejected');
-    assert.equal(rejected.length, 1);
-    assert.equal(rejected[0].properties.rejection_reason, 'NATIVE_RUNTIME_MISSING');
-    assert.equal(rejected[0].properties.rejection_category, 'runtime_unavailable');
-
-    // 2) After restoring ffprobe, retrying with the exact same idempotencyKey succeeds (no stale negative cache, no consumed key).
-    if (original === undefined) delete process.env.HYPERFRAMES_FFPROBE_PATH; else process.env.HYPERFRAMES_FFPROBE_PATH = original;
     const job = await gateway.submit(input);
-    assert.equal(job.state, 'queued');
-    assert.equal((await gateway.listJobs()).length, 1);
-
-    // 3) Even if ffprobe later becomes unavailable again, an exact replay of the existing job still resolves cleanly.
-    process.env.HYPERFRAMES_FFPROBE_PATH = path.join(store.directory, 'missing-ffprobe');
-    const replayed = await gateway.submit(input);
-    assert.equal(replayed.id, job.id);
-    while (tracking.pending() > 0) await tracking.flush();
-    assert.equal(events.filter(e => e.event === 'media_generation_replayed').length, 1);
-    assert.equal(events.filter(e => e.event === 'media_generation_rejected').length, 1);
-    assert.equal(calls, 0);
-  } finally {
-    await gateway.close();
-    tracking.close();
-    if (original === undefined) delete process.env.HYPERFRAMES_FFPROBE_PATH; else process.env.HYPERFRAMES_FFPROBE_PATH = original;
-  }
-}, false));
-
-test('slow media runtime probe does not hold the workspace store lock while waiting on ffmpeg/ffprobe', () => fixture(async store => {
-  if (process.platform === 'win32') return;
-  const original = process.env.HYPERFRAMES_FFPROBE_PATH;
-  const slowProbe = path.join(store.directory, 'slow-ffprobe.sh');
-  await writeFile(slowProbe, '#!/bin/sh\nsleep 0.35\nexit 1\n', { mode: 0o755 });
-  await chmod(slowProbe, 0o755);
-  process.env.HYPERFRAMES_FFPROBE_PATH = slowProbe;
-  const gateway = new ModelGateway(store, { detect: agents, codex: async () => Buffer.alloc(0) });
-  try {
-    const submitPromise = gateway.submit({
-      modality: 'image',
-      model: 'codex:image-generation',
-      prompt: 'Slow probe lock test',
-      library: {},
-      idempotencyKey: 'slow-probe-lock',
-    });
-    // Wait briefly for the probe subprocess to start, then acquire the global store lock.
-    await new Promise(resolve => setTimeout(resolve, 60));
-    const lockStart = Date.now();
-    await store.lock(async () => 'unlocked');
-    const lockWaitMs = Date.now() - lockStart;
-    assert.ok(lockWaitMs < 200, `expected store.lock to remain unblocked during slow probe, waited ${lockWaitMs}ms`);
-    await assert.rejects(() => submitPromise, /ASSET_MEDIA_RUNTIME_NOT_READY.*ffprobe/);
+    await gateway.tick(); await Promise.all([...gateway.active.values()].map(task => task.done));
+    const failed = await gateway.getJob(job.id);
+    assert.equal(failed.state, 'failed'); assert.match(failed.error!, /ASSET_MEDIA_RUNTIME_NOT_READY.*ffprobe/);
+    assert.equal(calls, 0); assert.equal((await new AssetLibrary(store).list()).total, 0);
+    assert.equal((await gateway.submit(input)).id, job.id);
+    await gateway.tick(); assert.equal(calls, 0);
   } finally {
     await gateway.close();
     if (original === undefined) delete process.env.HYPERFRAMES_FFPROBE_PATH; else process.env.HYPERFRAMES_FFPROBE_PATH = original;
+    resetMediaRuntimeCacheForTest();
   }
 }, false));
 
-test('provider edits during a slow media runtime probe never mix stale model defaults with replacement credentials or endpoints', () => fixture(async store => {
-  if (process.platform === 'win32') return;
-  const original = process.env.HYPERFRAMES_FFPROBE_PATH;
-  const realFfprobe = verificationBinaries().ffprobe;
-  const marker = path.join(store.directory, 'probe-started');
-  const gate = path.join(store.directory, 'probe-release');
-  const pausedProbe = path.join(store.directory, 'paused-ffprobe.sh');
-  await writeFile(pausedProbe, `#!/bin/sh
-touch ${JSON.stringify(marker)}
-while [ ! -f ${JSON.stringify(gate)} ]; do sleep 0.02; done
-exec ${JSON.stringify(realFfprobe)} "$@"
-`, { mode: 0o755 });
-  await chmod(pausedProbe, 0o755);
-  process.env.HYPERFRAMES_FFPROBE_PATH = pausedProbe;
-
+async function setupCompatibleAudio(store: any, baseUrl = 'https://tts-origin.example.test/v1', apiKey = 'sk-initial-key') {
   const sentRequests: Array<{ url: string; auth: string | null; body: any }> = [];
   const gateway = new ModelGateway(store, {
     detect: async () => [],
@@ -146,59 +73,46 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       return new Response(Buffer.from('ID3mock'), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
     }) as typeof fetch,
   });
+  const providerId = await gateway.connections.configure(null, {
+    label: 'Swap TTS',
+    protocol: 'openai',
+    baseUrl,
+    apiKey,
+    enabled: true,
+  });
+  await gateway.connections.saveModel(providerId, {
+    modelId: 'tts-swap',
+    label: 'Swap TTS',
+    kind: 'audio',
+    defaults: { voice: 'old-voice' },
+  });
+  return {
+    gateway,
+    providerId,
+    modelId: `${providerId}:tts-swap`,
+    sentRequests,
+    secretsFile: path.join(gateway.root, 'connection-secrets.json'),
+    connectionsFile: path.join(gateway.root, 'connections.json'),
+  };
+}
 
+test('compatible provider edits during submit reject stale defaults or modality flips and never store key hashes on jobs', () => fixture(async store => {
+  const { gateway, providerId, modelId } = await setupCompatibleAudio(store);
   try {
-    const providerId = await gateway.connections.configure(null, {
-      label: 'Swap TTS',
-      protocol: 'openai',
-      baseUrl: 'https://old-tts.example.test/v1',
-      apiKey: 'sk-old-key',
-      enabled: true,
-    });
-    await gateway.connections.saveModel(providerId, {
-      modelId: 'tts-swap',
-      label: 'Swap TTS',
-      kind: 'audio',
-      defaults: { voice: 'old-voice' },
-    });
-    const modelId = `${providerId}:tts-swap`;
-
-    // Start submit while ffprobe is paused
-    const submitPromise = gateway.submit({
+    const queued = await gateway.submit({
       modality: 'audio',
       model: modelId,
       mode: 'text-to-speech',
-      prompt: 'Speak safely',
-      idempotencyKey: 'paused-probe-swap',
+      prompt: 'Speak cleanly',
+      idempotencyKey: 'compatible-clean-submit',
       library: {},
     });
-    // Wait until ffprobe is running (proving submit is inside runtime probe)
-    await until(() => stat(marker).then(() => true, () => false));
+    assert.equal(queued.providerOrigin, 'https://tts-origin.example.test/v1');
+    assert.equal(queued.parameters.voice, 'old-voice');
+    assert.equal('providerKeyHash' in queued, false, 'GenerationJob must never expose API key fingerprints');
+    assert.equal('providerKeyHash' in (await gateway.getJob(queued.id)), false);
 
-    // Mutate provider URL, key, and model default voice while probe is paused
-    await gateway.connections.configure(providerId, {
-      baseUrl: 'https://new-tts.example.test/v1',
-      apiKey: 'sk-new-key',
-      enabled: true,
-    });
-    await gateway.connections.saveModel(providerId, {
-      modelId: 'tts-swap',
-      label: 'Swap TTS',
-      kind: 'audio',
-      defaults: { voice: 'new-voice' },
-    });
-
-    // Release ffprobe
-    await writeFile(gate, 'go');
-    const job = await submitPromise;
-
-    // Must NEVER pair old-voice with new-tts/sk-new-key; model defaults and endpoint binding stay strictly consistent.
-    assert.equal(job.providerOrigin, 'https://new-tts.example.test/v1');
-    assert.equal(job.parameters.voice, 'new-voice');
-    assert.equal(job.model.defaults?.voice, 'new-voice');
-
-    // Also verify post-resolution / pre-lock mutation guard catches edits before store.lock saves the job
-    if (original === undefined) delete process.env.HYPERFRAMES_FFPROBE_PATH; else process.env.HYPERFRAMES_FFPROBE_PATH = original;
+    // Mid-submit provider swap between model resolution and admission lock MUST reject.
     const origResolve = gateway.resolveSubmitModel.bind(gateway);
     let mutatedOnce = false;
     gateway.resolveSubmitModel = async (...args) => {
@@ -206,8 +120,8 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       if (!mutatedOnce) {
         mutatedOnce = true;
         await gateway.connections.configure(providerId, {
-          baseUrl: 'https://third-tts.example.test/v1',
-          apiKey: 'sk-third-key',
+          baseUrl: 'https://second-tts.example.test/v1',
+          apiKey: 'sk-second-key',
           enabled: true,
         });
       }
@@ -222,7 +136,7 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       library: {},
     }), /Provider or model configuration changed/);
 
-    // Modality change (audio -> image) with same ID, defaults, and provider revision MUST be rejected at admission.
+    // Modality flip (audio -> image) with same ID, defaults, and provider revision MUST reject at admission.
     let flippedOnce = false;
     gateway.resolveSubmitModel = async (...args) => {
       const resolved = await origResolve(...args);
@@ -232,7 +146,7 @@ exec ${JSON.stringify(realFfprobe)} "$@"
           modelId: 'tts-swap',
           label: 'Swap TTS',
           kind: 'image',
-          defaults: { voice: 'new-voice' },
+          defaults: { voice: 'old-voice' },
         });
       }
       return resolved;
@@ -245,31 +159,22 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       idempotencyKey: 'mid-flight-modality-flip',
       library: {},
     }), /Provider or model configuration changed/);
+  } finally {
+    await gateway.close();
+  }
+}, false));
 
-    // Restore audio model and verify worker atomic lock snapshot never sends a replacement key to the old endpoint
-    // even when settings updates write connection-secrets.json before connections.json under store.lock.
-    gateway.resolveSubmitModel = origResolve;
-    await gateway.connections.saveModel(providerId, {
-      modelId: 'tts-swap',
-      label: 'Swap TTS',
-      kind: 'audio',
-      defaults: { voice: 'new-voice' },
-    });
-    const queuedForSwap = await gateway.submit({
+test('worker blocks on concurrent settings writes and rejects changed compatible origin without dispatching', () => fixture(async store => {
+  const { gateway, providerId, modelId, sentRequests, secretsFile, connectionsFile } = await setupCompatibleAudio(store);
+  try {
+    const queued = await gateway.submit({
       modality: 'audio',
       model: modelId,
       mode: 'text-to-speech',
-      prompt: 'Worker must not send replacement key to old endpoint',
+      prompt: 'Worker must wait for atomic settings write',
       idempotencyKey: 'worker-atomic-swap',
       library: {},
     });
-    // Cancel the earlier queued job so tick() executes only queuedForSwap
-    await gateway.cancel(job.id);
-    // Simulate the exact window inside connections.configure() between writing connections.json and connection-secrets.json:
-    // pause the update right after run() checks status() so run() hits its credential/origin read mid-update.
-    // The worker MUST block on store.lock until both writes finish, then reject with origin/config changed.
-    const secretsFile = path.join(gateway.root, 'connection-secrets.json');
-    const connectionsFile = path.join(gateway.root, 'connections.json');
     let enteredMidWrite!: () => void;
     let failMidWrite!: (error: unknown) => void;
     const midWriteReached = new Promise<void>((resolve, reject) => { enteredMidWrite = resolve; failMidWrite = reject; });
@@ -286,15 +191,15 @@ exec ${JSON.stringify(realFfprobe)} "$@"
           const cfg = JSON.parse(await readFile(connectionsFile, 'utf8'));
           cfg.providers[providerId] = {
             ...cfg.providers[providerId],
-            baseUrl: 'https://fourth-tts.example.test/v1',
-            revision: 'rev-fourth',
-            keyHash: createHash('sha256').update('sk-fourth-secret').digest('hex'),
+            baseUrl: 'https://rotated-tts.example.test/v1',
+            revision: 'rev-rotated',
+            keyHash: createHash('sha256').update('sk-rotated-secret').digest('hex'),
           };
           await writeFile(connectionsFile, JSON.stringify(cfg));
           enteredMidWrite();
           await midWriteGate;
           const keys = JSON.parse(await readFile(secretsFile, 'utf8'));
-          keys[providerId] = 'sk-fourth-secret';
+          keys[providerId] = 'sk-rotated-secret';
           await writeFile(secretsFile, JSON.stringify(keys));
         }).catch(err => { failMidWrite(err); throw err; });
         await midWriteReached;
@@ -303,25 +208,24 @@ exec ${JSON.stringify(realFfprobe)} "$@"
     };
     await gateway.tick();
     await midWriteReached;
-    // Yield briefly while worker attempts credential/origin read; it MUST block on store.lock rather than sending sk-fourth-secret to third-tts.
     await new Promise(resolve => setTimeout(resolve, 60));
     assert.equal(sentRequests.length, 0);
     releaseMidWrite();
     await concurrentUpdate;
     await Promise.all([...gateway.active.values()].map(task => task.done));
-    const failedSwap = await gateway.getJob(queuedForSwap.id);
-    assert.equal(failedSwap.state, 'failed');
-    assert.match(failedSwap.error!, /Provider API origin changed|Provider or model configuration changed/);
+    const failed = await gateway.getJob(queued.id);
+    assert.equal(failed.state, 'failed');
+    assert.match(failed.error!, /Provider API origin changed|Provider or model configuration changed|Provider is no longer available/);
     assert.equal(sentRequests.length, 0);
+  } finally {
+    await gateway.close();
+  }
+}, false));
 
-    // Crash-interrupted update (Codex R4/R5 P1):
-    // 1) Post-patch record: only connection-secrets.json overwritten while connections.json holds prior keyHash.
-    gateway.status = origStatus;
-    await gateway.connections.configure(providerId, {
-      baseUrl: 'https://fifth-tts.example.test/v1',
-      apiKey: 'sk-fifth-secret',
-      enabled: true,
-    });
+test('crash-interrupted compatible settings updates fail closed for post-patch and legacy records', () => fixture(async store => {
+  const { gateway, providerId, modelId, sentRequests, secretsFile, connectionsFile } = await setupCompatibleAudio(store);
+  try {
+    // 1) Post-patch record: only connection-secrets.json overwritten while connections.json keeps prior keyHash.
     const queuedForCrash = await gateway.submit({
       modality: 'audio',
       model: modelId,
@@ -340,13 +244,11 @@ exec ${JSON.stringify(realFfprobe)} "$@"
     assert.match(failedCrash.error!, /Provider is no longer available|Provider or model configuration changed/);
     assert.equal(sentRequests.length, 0);
 
-    // 2) Legacy record (no saved keyHash) + legacy queued job (no providerKeyHash):
-    // configure() commits connections.json (with new URL, revision, and keyHash) BEFORE connection-secrets.json.
-    // If process exits between those writes, connections.json holds the new keyHash while connection-secrets.json
-    // still holds the legacy key. Fresh submissions, legacy queued jobs, credential reads, and sync() MUST all fail closed.
+    // 2) Legacy record (no saved keyHash): configure() commits connections.json (with new URL/revision/keyHash)
+    // BEFORE connection-secrets.json. Exiting between writes MUST fail closed across credential(), sync(), submit(), and tick().
     await gateway.connections.configure(providerId, {
-      baseUrl: 'https://fifth-tts.example.test/v1',
-      apiKey: 'sk-legacy-fifth',
+      baseUrl: 'https://legacy-tts.example.test/v1',
+      apiKey: 'sk-legacy-key',
       enabled: true,
     });
     const legacyCfg = JSON.parse(await readFile(connectionsFile, 'utf8'));
@@ -356,22 +258,16 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       modality: 'audio',
       model: modelId,
       mode: 'text-to-speech',
-      prompt: 'Legacy queued job without providerKeyHash',
+      prompt: 'Legacy queued job',
       idempotencyKey: 'worker-legacy-crash-interrupted',
       library: {},
     });
-    const legacyJobFile = path.join(gateway.root, 'jobs', `${legacyQueued.id}.json`);
-    const legacyJobData = JSON.parse(await readFile(legacyJobFile, 'utf8'));
-    delete legacyJobData.providerKeyHash;
-    await writeFile(legacyJobFile, JSON.stringify(legacyJobData));
-    // Simulate crash right after configure()'s first write (connections.json updated with new URL/revision/keyHash)
-    // and before its second write (connection-secrets.json still has sk-legacy-fifth).
     const tornCfg = JSON.parse(await readFile(connectionsFile, 'utf8'));
     tornCfg.providers[providerId] = {
       ...tornCfg.providers[providerId],
-      baseUrl: 'https://sixth-tts.example.test/v1',
-      revision: 'rev-sixth',
-      keyHash: createHash('sha256').update('sk-sixth-secret').digest('hex'),
+      baseUrl: 'https://next-tts.example.test/v1',
+      revision: 'rev-next',
+      keyHash: createHash('sha256').update('sk-next-secret').digest('hex'),
     };
     await writeFile(connectionsFile, JSON.stringify(tornCfg));
     assert.equal(await gateway.connections.credential(providerId), '');
@@ -386,22 +282,41 @@ exec ${JSON.stringify(realFfprobe)} "$@"
     }), /unavailable|configuration changed/);
     await gateway.tick();
     await Promise.all([...gateway.active.values()].map(task => task.done));
-    const failedLegacyCrash = await gateway.getJob(legacyQueued.id);
-    assert.equal(failedLegacyCrash.state, 'failed');
-    assert.match(failedLegacyCrash.error!, /Provider is no longer available|Provider API origin changed|Provider or model configuration changed/);
+    const failedLegacy = await gateway.getJob(legacyQueued.id);
+    assert.equal(failedLegacy.state, 'failed');
+    assert.match(failedLegacy.error!, /Provider is no longer available|Provider API origin changed|Provider or model configuration changed/);
     assert.equal(sentRequests.length, 0);
 
     // Re-saving via configure() repairs the torn state cleanly.
     await gateway.connections.configure(providerId, {
-      baseUrl: 'https://sixth-tts.example.test/v1',
-      apiKey: 'sk-sixth-secret',
+      baseUrl: 'https://next-tts.example.test/v1',
+      apiKey: 'sk-next-secret',
       enabled: true,
     });
-    assert.equal(await gateway.connections.credential(providerId), 'sk-sixth-secret');
+    assert.equal(await gateway.connections.credential(providerId), 'sk-next-secret');
+  } finally {
+    await gateway.close();
+  }
+}, false));
 
-    // Disable-only edit after status() (Codex R4 P2): key, URL, revision, and models stay unchanged,
-    // yet the atomic locked snapshot in run() MUST see available=false and abort before dispatch.
-    const queuedForDisable = await gateway.submit({
+test('disabling a compatible provider after status, during runtime probe, or before submitting aborts with zero requests', () => fixture(async store => {
+  if (process.platform === 'win32') return;
+  const original = process.env.HYPERFRAMES_FFPROBE_PATH;
+  const realFfprobe = verificationBinaries().ffprobe;
+  const marker = path.join(store.directory, 'probe-started');
+  const gate = path.join(store.directory, 'probe-release');
+  const pausedProbe = path.join(store.directory, 'paused-ffprobe.sh');
+  await writeFile(pausedProbe, `#!/bin/sh
+touch ${JSON.stringify(marker)}
+while [ ! -f ${JSON.stringify(gate)} ]; do sleep 0.02; done
+exec ${JSON.stringify(realFfprobe)} "$@"
+`, { mode: 0o755 });
+  await chmod(pausedProbe, 0o755);
+
+  const { gateway, providerId, modelId, sentRequests } = await setupCompatibleAudio(store);
+  try {
+    // 1) Disable immediately after initial status() check.
+    const queuedAfterStatus = await gateway.submit({
       modality: 'audio',
       model: modelId,
       mode: 'text-to-speech',
@@ -409,6 +324,7 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       idempotencyKey: 'worker-disabled-after-status',
       library: {},
     });
+    const origStatus = gateway.status.bind(gateway);
     let disabledAfterStatus = false;
     gateway.status = async (...args) => {
       const result = await origStatus(...args);
@@ -420,17 +336,13 @@ exec ${JSON.stringify(realFfprobe)} "$@"
     };
     await gateway.tick();
     await Promise.all([...gateway.active.values()].map(task => task.done));
-    const failedDisable = await gateway.getJob(queuedForDisable.id);
-    assert.equal(failedDisable.state, 'failed');
-    assert.match(failedDisable.error!, /Provider is no longer available/);
+    assert.match((await gateway.getJob(queuedAfterStatus.id)).error!, /Provider is no longer available/);
     assert.equal(sentRequests.length, 0);
 
-    // Disable during worker runtime probe (Codex R5 P2): status() returns available=true, worker enters
-    // requireLibraryMediaRuntime() (paused ffprobe), provider is disabled while probe is running, then probe finishes.
-    // The dispatch-boundary locked check MUST abort before adapter.generate() sends any request.
+    // 2) Disable while worker is paused inside requireLibraryMediaRuntime() (ffprobe).
     gateway.status = origStatus;
     await gateway.connections.configure(providerId, { enabled: true });
-    const queuedForProbeDisable = await gateway.submit({
+    const queuedDuringProbe = await gateway.submit({
       modality: 'audio',
       model: modelId,
       mode: 'text-to-speech',
@@ -440,24 +352,21 @@ exec ${JSON.stringify(realFfprobe)} "$@"
     });
     await rm(marker, { force: true });
     await rm(gate, { force: true });
+    resetMediaRuntimeCacheForTest();
     process.env.HYPERFRAMES_FFPROBE_PATH = pausedProbe;
     await gateway.tick();
     await until(() => stat(marker).then(() => true, () => false));
     await gateway.connections.configure(providerId, { enabled: false });
     await writeFile(gate, 'go');
     await Promise.all([...gateway.active.values()].map(task => task.done));
-    const failedProbeDisable = await gateway.getJob(queuedForProbeDisable.id);
-    assert.equal(failedProbeDisable.state, 'failed');
-    assert.match(failedProbeDisable.error!, /Provider is no longer available/);
+    assert.match((await gateway.getJob(queuedDuringProbe.id)).error!, /Provider is no longer available/);
     assert.equal(sentRequests.length, 0);
 
-    // Disable right before compatibleProvider's progress('submitting') write (Codex R6 P2):
-    // run()'s initial dispatch-boundary snapshot succeeds with available=true, then the provider is disabled
-    // before compatibleProvider awaits progress('submitting'). The re-verification inside progress('submitting')
-    // MUST abort before fetcher() issues the first outbound request.
+    // 3) Disable after run()'s dispatch-boundary lock and before compatibleProvider's progress('submitting').
     if (original === undefined) delete process.env.HYPERFRAMES_FFPROBE_PATH; else process.env.HYPERFRAMES_FFPROBE_PATH = original;
+    resetMediaRuntimeCacheForTest();
     await gateway.connections.configure(providerId, { enabled: true });
-    const queuedForProgressDisable = await gateway.submit({
+    const queuedBeforeSubmitting = await gateway.submit({
       modality: 'audio',
       model: modelId,
       mode: 'text-to-speech',
@@ -494,14 +403,19 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       store.lock = origLock;
     }
     assert.equal(disabledBeforeSubmitting, true);
-    const failedProgressDisable = await gateway.getJob(queuedForProgressDisable.id);
-    assert.equal(failedProgressDisable.state, 'failed');
-    assert.match(failedProgressDisable.error!, /Provider is no longer available/);
+    assert.match((await gateway.getJob(queuedBeforeSubmitting.id)).error!, /Provider is no longer available/);
     assert.equal(sentRequests.length, 0);
+  } finally {
+    await writeFile(gate, 'go').catch(() => {});
+    await gateway.close();
+    if (original === undefined) delete process.env.HYPERFRAMES_FFPROBE_PATH; else process.env.HYPERFRAMES_FFPROBE_PATH = original;
+    resetMediaRuntimeCacheForTest();
+  }
+}, false));
 
-    // Catalogue sync atomic snapshot (Codex R6 P1): concurrent rotation between connections.json and
-    // connection-secrets.json MUST block sync() on store.lock so sync() never sends a mismatched endpoint/key pair.
-    await gateway.connections.configure(providerId, { enabled: true });
+test('compatible catalogue sync locks its endpoint and credential snapshot during concurrent rotation', () => fixture(async store => {
+  const { gateway, providerId, sentRequests, secretsFile, connectionsFile } = await setupCompatibleAudio(store);
+  try {
     let enteredSyncRotation!: () => void;
     let failSyncRotation!: (error: unknown) => void;
     const syncRotationReached = new Promise<void>((resolve, reject) => { enteredSyncRotation = resolve; failSyncRotation = reject; });
@@ -511,15 +425,15 @@ exec ${JSON.stringify(realFfprobe)} "$@"
       const cfg = JSON.parse(await readFile(connectionsFile, 'utf8'));
       cfg.providers[providerId] = {
         ...cfg.providers[providerId],
-        baseUrl: 'https://seventh-tts.example.test/v1',
-        revision: 'rev-seventh',
-        keyHash: createHash('sha256').update('sk-seventh-secret').digest('hex'),
+        baseUrl: 'https://rotated-sync.example.test/v1',
+        revision: 'rev-sync',
+        keyHash: createHash('sha256').update('sk-sync-rotated').digest('hex'),
       };
       await writeFile(connectionsFile, JSON.stringify(cfg));
       enteredSyncRotation();
       await syncRotationGate;
       const keys = JSON.parse(await readFile(secretsFile, 'utf8'));
-      keys[providerId] = 'sk-seventh-secret';
+      keys[providerId] = 'sk-sync-rotated';
       await writeFile(secretsFile, JSON.stringify(keys));
     }).catch(err => { failSyncRotation(err); throw err; });
     await syncRotationReached;
@@ -529,84 +443,79 @@ exec ${JSON.stringify(realFfprobe)} "$@"
     releaseSyncRotation();
     await Promise.all([syncRotation, syncPromise]);
     assert.equal(sentRequests.length, 1);
-    assert.equal(sentRequests[0].url, 'https://seventh-tts.example.test/v1/models');
-    assert.equal(sentRequests[0].auth, 'Bearer sk-seventh-secret');
-
-    // OpenDesign reference upload pre-POST guard (Codex R7/R8 P2): rotating opendesign while returning the
-    // first 413 (after the old pre-prepare progress('uploading') would already have completed) MUST abort inside
-    // uploadAttempt()'s progress('uploading') after local compression, sending NO retry POST /uploads.
-    clearLearnedOpenDesignUploadLimits();
-    let cloudUploadCalls = 0;
-    let cloudSubmitCalls = 0;
-    let cloudGateway!: ModelGateway;
-    cloudGateway = new ModelGateway(store, {
-      detect: async () => [],
-      fetcher: (async (input: string | URL) => {
-        const url = String(input);
-        if (/\/api\/v1\/media\/models(?:\?|$)/.test(url)) {
-          return Response.json({
-            models: [{
-              model: 'cloud-edit',
-              kind: 'image',
-              capabilities: { edits: true, max_input_images: 1 },
-            }],
-          });
-        }
-        if (url.endsWith('/api/v1/media/uploads')) {
-          cloudUploadCalls++;
-          if (cloudUploadCalls === 1) {
-            // Rotate key right as the first >2 MiB upload receives 413 so compression runs with the stale key
-            // captured in uploadInputs; the retry attempt MUST re-verify inside uploadAttempt() and abort before POST #2.
-            await cloudGateway.configureProvider('opendesign', { apiKey: 'sk-cloud-rotated' });
-            return Response.json({ error: 'asset_too_large' }, { status: 413 });
-          }
-          return Response.json({ error: 'must not send retry POST /uploads after key rotation' }, { status: 500 });
-        }
-        if (url.includes('/api/v1/media/images')) {
-          cloudSubmitCalls++;
-        }
-        return Response.json({ error: 'must not reach submit' }, { status: 500 });
-      }) as typeof fetch,
-    });
-    try {
-      await cloudGateway.configureProvider('opendesign', {
-        baseUrl: 'https://cloud-upload-guard.example.test',
-        apiKey: 'sk-cloud-before',
-        enabled: true,
-      });
-      await cloudGateway.ensureCloudCatalogFresh(true);
-      const bigRefPath = path.join(store.directory, 'cloud-ref-big.png');
-      const genBig = await execute(
-        verificationBinaries().ffmpeg,
-        ['-v', 'error', '-f', 'lavfi', '-i', "nullsrc=s=1300x1300,format=rgb24,geq=r='random(1)*255':g='random(2)*255':b='random(3)*255'", '-frames:v', '1', '-y', bigRefPath],
-        store.directory,
-        30_000,
-      );
-      assert.equal(genBig.code, 0, genBig.stderr);
-      assert.ok((await stat(bigRefPath)).size > OPEN_DESIGN_LEGACY_UPLOAD_LIMIT_BYTES);
-      const refAsset = await new AssetLibrary(store).importFile(bigRefPath, { requestId: 'cloud-ref-upload', name: 'Big Ref' });
-      const cloudJob = await cloudGateway.submit({
-        modality: 'image',
-        model: 'opendesign:cloud-edit',
-        prompt: 'Edit with >2 MiB reference',
-        idempotencyKey: 'cloud-upload-413-rotate-guard',
-        library: { references: [{ assetId: refAsset.id, versionId: refAsset.currentVersionId }] },
-      });
-      await cloudGateway.tick();
-      await Promise.all([...cloudGateway.active.values()].map(task => task.done));
-      const failedCloud = await cloudGateway.getJob(cloudJob.id);
-      assert.equal(failedCloud.state, 'failed');
-      assert.match(failedCloud.error!, /Provider or model configuration changed/);
-      assert.equal(cloudUploadCalls, 1);
-      assert.equal(cloudSubmitCalls, 0);
-    } finally {
-      clearLearnedOpenDesignUploadLimits();
-      await cloudGateway.close();
-    }
+    assert.equal(sentRequests[0].url, 'https://rotated-sync.example.test/v1/models');
+    assert.equal(sentRequests[0].auth, 'Bearer sk-sync-rotated');
   } finally {
-    await writeFile(gate, 'go').catch(() => {});
     await gateway.close();
-    if (original === undefined) delete process.env.HYPERFRAMES_FFPROBE_PATH; else process.env.HYPERFRAMES_FFPROBE_PATH = original;
+  }
+}, false));
+
+test('opendesign key rotation during a 413 reference upload retry aborts before retry POST', () => fixture(async store => {
+  clearLearnedOpenDesignUploadLimits();
+  let cloudUploadCalls = 0;
+  let cloudSubmitCalls = 0;
+  let cloudGateway!: ModelGateway;
+  cloudGateway = new ModelGateway(store, {
+    detect: async () => [],
+    fetcher: (async (input: string | URL) => {
+      const url = String(input);
+      if (/\/api\/v1\/media\/models(?:\?|$)/.test(url)) {
+        return Response.json({
+          models: [{
+            model: 'cloud-edit',
+            kind: 'image',
+            capabilities: { edits: true, max_input_images: 1 },
+          }],
+        });
+      }
+      if (url.endsWith('/api/v1/media/uploads')) {
+        cloudUploadCalls++;
+        if (cloudUploadCalls === 1) {
+          await cloudGateway.configureProvider('opendesign', { apiKey: 'sk-cloud-rotated' });
+          return Response.json({ error: 'asset_too_large' }, { status: 413 });
+        }
+        return Response.json({ error: 'must not send retry POST /uploads after key rotation' }, { status: 500 });
+      }
+      if (url.includes('/api/v1/media/images')) {
+        cloudSubmitCalls++;
+      }
+      return Response.json({ error: 'must not reach submit' }, { status: 500 });
+    }) as typeof fetch,
+  });
+  try {
+    await cloudGateway.configureProvider('opendesign', {
+      baseUrl: 'https://cloud-upload-guard.example.test',
+      apiKey: 'sk-cloud-before',
+      enabled: true,
+    });
+    await cloudGateway.ensureCloudCatalogFresh(true);
+    const bigRefPath = path.join(store.directory, 'cloud-ref-big.png');
+    const genBig = await execute(
+      verificationBinaries().ffmpeg,
+      ['-v', 'error', '-f', 'lavfi', '-i', "nullsrc=s=1300x1300,format=rgb24,geq=r='random(1)*255':g='random(2)*255':b='random(3)*255'", '-frames:v', '1', '-y', bigRefPath],
+      store.directory,
+      30_000,
+    );
+    assert.equal(genBig.code, 0, genBig.stderr);
+    assert.ok((await stat(bigRefPath)).size > OPEN_DESIGN_LEGACY_UPLOAD_LIMIT_BYTES);
+    const refAsset = await new AssetLibrary(store).importFile(bigRefPath, { requestId: 'cloud-ref-upload', name: 'Big Ref' });
+    const cloudJob = await cloudGateway.submit({
+      modality: 'image',
+      model: 'opendesign:cloud-edit',
+      prompt: 'Edit with >2 MiB reference',
+      idempotencyKey: 'cloud-upload-413-rotate-guard',
+      library: { references: [{ assetId: refAsset.id, versionId: refAsset.currentVersionId }] },
+    });
+    await cloudGateway.tick();
+    await Promise.all([...cloudGateway.active.values()].map(task => task.done));
+    const failedCloud = await cloudGateway.getJob(cloudJob.id);
+    assert.equal(failedCloud.state, 'failed');
+    assert.match(failedCloud.error!, /Provider or model configuration changed/);
+    assert.equal(cloudUploadCalls, 1);
+    assert.equal(cloudSubmitCalls, 0);
+  } finally {
+    clearLearnedOpenDesignUploadLimits();
+    await cloudGateway.close();
   }
 }, false));
 

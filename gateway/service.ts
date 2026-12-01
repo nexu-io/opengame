@@ -16,7 +16,7 @@ import { compatibleProvider } from './compatible.ts';
 import { OpenDesignAccount } from './account.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
-import { requireLibraryMediaRuntime } from './asset-probe.ts';
+import { DEFAULT_MEDIA_RUNTIME_WAIT_MS, requireLibraryMediaRuntime } from './asset-probe.ts';
 import { assertOpenDesignMediaRequestParameters, generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../shared/generation-options.ts';
 import { loadRegistry, toOpenMotionGenerationOptions } from '../packages/multimodal-models/src/query.ts';
 import { audioAssetTitle, classifyAudioKind } from '../shared/audio-kind.ts';
@@ -90,7 +90,7 @@ type Options = {
   pollMs?: number; maxConcurrentJobs?: number; maxQueueDepth?: number;
   rateLimitBackoffMs?: number; maxBusyRequeues?: number;
   agentProbeGraceMs?: number; agentNegativeCacheTtlMs?: number;
-  cloudCatalogTtlMs?: number;
+  cloudCatalogTtlMs?: number; mediaRuntimeWaitMs?: number;
 };
 // 4 keeps OpenDesign Cloud/account batches 2x faster than the previous cap of 2 while staying below Cloud's 5-concurrent per-tier limit.
 // Other providers (local Codex CLI and BYOK APIs without verified higher concurrency limits) remain capped at 2.
@@ -900,22 +900,12 @@ export class ModelGateway {
       if (input.referenceAsset !== undefined && (typeof input.referenceAsset !== 'string' || !input.referenceAsset || input.referenceAsset.length > 1024)) failSubmit('REFERENCE_UNREADABLE', 'reference_invalid', 'Invalid reference image path');
       if (input.idempotencyKey !== undefined && (typeof input.idempotencyKey !== 'string' || !/^[\w-]{1,100}$/.test(input.idempotencyKey))) failSubmit('INVALID_IDEMPOTENCY_KEY', 'client_validation', 'Invalid idempotency key');
       if (input.usage && (typeof input.usage !== 'object' || Object.entries(input.usage).some(([key, value]) => !['compositionId', 'elementId', 'property'].includes(key) || typeof value !== 'string' || value.length > 240))) failSubmit('INVALID_USAGE', 'client_validation', 'Invalid editor usage context');
-      // Finish the local ffmpeg/ffprobe probe BEFORE resolving provider/model snapshots and BEFORE acquiring the
-      // global store lock so slow/hanging binaries never stall unrelated workspace operations or open a TOCTOU
-      // window between model resolution and provider binding. Exact replays and earlier validations still win.
-      const runtimeError = await requireLibraryMediaRuntime().then(() => undefined, error => error);
-      const { cloudCtx, preCompatible } = await this.store.lock(async () => {
-        const ctx = await this.cloudContext();
-        const list = await this.connections.list();
-        const map = new Map<string, { baseUrl?: string; revision?: string; keyHash?: string }>();
-        for (const p of list) {
-          if (p.id !== 'account' && !isGatewayProvider(p.id)) {
-            const k = (await this.credential(p.id)).key;
-            map.set(p.id, { baseUrl: p.baseUrl, revision: await this.connections.identity(p.id), keyHash: k ? hash(k) : undefined });
-          }
-        }
-        return { cloudCtx: ctx, preCompatible: map };
-      });
+      // Snapshot OpenDesign Cloud identity and configured compatible providers once under store.lock
+      // (only configured secrets are read; never iterates unconfigured presets).
+      const { cloudCtx, preCompatible } = await this.store.lock(async () => ({
+        cloudCtx: await this.cloudContext(),
+        preCompatible: await this.connections.configuredSnapshots(),
+      }));
       const cloudIdentity = cloudCtx.identity;
       const configuredRoute = input.model === undefined ? (await this.config()).routes[input.modality] : undefined;
       const targetsOpenDesign = typeof input.model === 'string'
@@ -1077,10 +1067,6 @@ export class ModelGateway {
           catch (error) { rejection = { reason: 'LIBRARY_INVALID', category: 'client_validation' }; throw error; }
           if (existingAsset.modality !== input.modality) failSubmit('LIBRARY_INVALID', 'client_validation', 'Asset versions must have the same media type');
         }
-        if (runtimeError) {
-          rejection = { reason: 'NATIVE_RUNTIME_MISSING', category: 'runtime_unavailable' };
-          throw runtimeError;
-        }
         const activeQueueDepth = jobs.filter(j => j.state === 'queued' || j.state === 'running').length;
         const queueLimit = this.maxQueueDepth();
         if (activeQueueDepth >= queueLimit) failSubmit('QUEUE_FULL', 'queue_full', `Generation queue is full (${queueLimit} jobs). Nothing was submitted or charged; check existing jobs and retry once a slot opens.`);
@@ -1093,7 +1079,6 @@ export class ModelGateway {
           ...(model.provider === 'account' ? { providerOrigin: await this.account.identity() } : model.provider === 'opendesign' ? { providerOrigin: await this.cloudOrigin() }
             : compatibleModel ? { providerOrigin: compatibleOrigin } : {}),
           ...(compatibleModel ? { providerRevision: compatibleRevision } : {}),
-          ...(compatibleModel && compatibleKeyHash ? { providerKeyHash: compatibleKeyHash } : {}),
           parameters: storedParameters,
           ...(input.capabilityId ?? input.library?.capabilityId ? { capabilityId: input.capabilityId ?? input.library?.capabilityId } : {}),
           ...(input.capabilityOptions ?? input.library?.capabilityOptions ? { capabilityOptions: input.capabilityOptions ?? input.library?.capabilityOptions } : {}),
@@ -1573,7 +1558,6 @@ export class ModelGateway {
         const liveKeyHash = hash(liveKey);
         if (
           (savedKeyHash && liveKeyHash !== savedKeyHash)
-          || (job.providerKeyHash && liveKeyHash !== job.providerKeyHash)
           || job.providerRevision !== revision
           || !models.some(model => model.id === job.model.id && model.modality === job.modality)
         ) {
@@ -1622,28 +1606,38 @@ export class ModelGateway {
       let files = retained ? await this.savedOutputs(job) : null;
       if (!files) {
         stages.setActiveStage('precheck');
-        if (job.projectId && !this.store.projectCatalog().projects.some(project => project.id === job.projectId)) throw new Error('Project not found');
-        const provider = (await this.status()).providers.find(p => p.id === job.model.provider);
-        let providerAvailable = Boolean(provider?.available);
-        // For Codex jobs specifically, if status() returned a stale negative cache hit,
-        // wait for a fresh probe once so a just-completed login is picked up without stalling other providers.
-        if (!providerAvailable && job.model.provider === 'codex' && provider?.enabled !== false) {
-          const freshCodex = (await this.agents(false)).find(agent => agent.id === 'codex');
-          providerAvailable = Boolean(freshCodex?.available);
-        }
-        if (!providerAvailable) {
-          if (job.model.provider === 'account') {
-            throw new Error('OpenDesign account sign-in was rejected or signed out; sign in again');
+        const assertProviderAvailable = async () => {
+          if (job.projectId && !this.store.projectCatalog().projects.some(project => project.id === job.projectId)) throw new Error('Project not found');
+          const provider = (await this.status()).providers.find(p => p.id === job.model.provider);
+          let providerAvailable = Boolean(provider?.available);
+          // For Codex jobs specifically, if status() returned a stale negative cache hit,
+          // wait for a fresh probe once so a just-completed login is picked up without stalling other providers.
+          if (!providerAvailable && job.model.provider === 'codex' && provider?.enabled !== false) {
+            const freshCodex = (await this.agents(false)).find(agent => agent.id === 'codex');
+            providerAvailable = Boolean(freshCodex?.available);
           }
-          throw new Error('Provider is no longer available');
-        }
+          if (!providerAvailable) {
+            if (job.model.provider === 'account') {
+              throw new Error('OpenDesign account sign-in was rejected or signed out; sign in again');
+            }
+            throw new Error('Provider is no longer available');
+          }
+        };
+        await assertProviderAvailable();
         if (job.model.provider !== 'account' && !isGatewayProvider(job.model.provider) && job.modality === 'audio') {
           const effectiveParams = { ...job.model.defaults, ...job.parameters };
           if (typeof effectiveParams.voice !== 'string' || !effectiveParams.voice.trim()) {
             throw withErrorMeta(new Error('Choose a voice in parameters.voice'), { upstreamCode: 'invalid_request', errorSource: 'local' });
           }
         }
-        await requireLibraryMediaRuntime();
+        await requireLibraryMediaRuntime({
+          signal: controller.signal,
+          waitForPreparationMs: this.options.mediaRuntimeWaitMs ?? DEFAULT_MEDIA_RUNTIME_WAIT_MS,
+        });
+        controller.signal.throwIfAborted();
+        // Always re-verify provider availability right at the submission boundary (closes wait-window disable races).
+        await assertProviderAvailable();
+        controller.signal.throwIfAborted();
         await mkdir(dir, { recursive: true, mode: 0o700 });
         // Validate provider availability, credentials, saved keyHash, origin, revision, and model modality
         // atomically under store.lock after status(), runtime probe, and mkdir (and re-verified inside

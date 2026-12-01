@@ -45,6 +45,19 @@ export class ProviderConnections {
   private gatewayKeys() { return readSettings<Record<string, string>>(this.file('secrets.json'), {}); }
   async identity(id: string) { return (await this.config()).providers[id]?.revision; }
   async keyHash(id: string) { return (await this.config()).providers[id]?.keyHash; }
+  /** Single-pass snapshot of configured compatible providers (reads connections.json & secrets once). */
+  async configuredSnapshots(): Promise<Map<string, { baseUrl?: string; revision?: string; keyHash?: string }>> {
+    const [config, keys] = await Promise.all([this.config(), this.keys()]);
+    const snapshots = new Map<string, { baseUrl?: string; revision?: string; keyHash?: string }>();
+    for (const [id, rawKey] of Object.entries(keys)) {
+      if (!rawKey) continue;
+      const saved = config.providers[id] ?? {};
+      if (saved.keyHash && hash(rawKey) !== saved.keyHash) continue;
+      const definition = definitions.find(provider => provider.id === id);
+      snapshots.set(id, { baseUrl: saved.baseUrl ?? definition?.baseUrl, revision: saved.revision, keyHash: hash(rawKey) });
+    }
+    return snapshots;
+  }
   async resolveCredential(id: string) {
     const definition = registeredProvider(id);
     if (definition?.integration === 'account' || definition?.integration === 'agent') return { key: '', source: 'none' as const };
