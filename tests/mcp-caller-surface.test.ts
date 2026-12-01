@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixture } from './fixtures.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -10,8 +10,9 @@ import { handler } from '../server.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { withCallerSurfaceEnv } from '../gateway/agent-discovery.ts';
 import { AssetAgentRpc } from '../gateway/asset-chat.ts';
-import { validProperties } from '../tracking/core.ts';
-import { omEvents as eventRegistry } from '../tracking/events.ts';
+import { SuperAgentConversations } from '../gateway/super-agent.ts';
+import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
+import { omEvents as eventRegistry, studioEvents } from '../tracking/events.ts';
 import { mcpCallerSurfaces, normalizeMcpCallerSurface } from '../tracking/tool-fields.ts';
 
 test('caller_surface schema allows closed enum values and rejects arbitrary strings', () => {
@@ -308,3 +309,172 @@ test('withCallerSurfaceEnv propagates OPENGAME_CALLER_SURFACE into real spawned 
     assert.equal(observed, surface);
   }
 });
+
+test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finished across Codex, Claude MCP, errors, polling dedup, and negative controls', () => fixture(async store => {
+  // Browser/Studio registry still excludes Node-only mcp_tool_* events
+  assert.equal('mcp_tool_started' in studioEvents, false);
+  assert.equal('mcp_tool_finished' in studioEvents, false);
+
+  const captured: PendingEvent[] = [];
+  const tracking = createTracker({
+    registry: eventRegistry,
+    entrypoint: 'mcp',
+    enabled: true,
+    flushIntervalMs: 0,
+    send: async batch => {
+      captured.push(...batch);
+      return 'accepted';
+    },
+  });
+
+  const phase1Calls: { name: string; args: any; host: any }[] = [];
+  let statusPollStep = 0;
+  const fakePhase1 = {
+    call: async (name: string, args: any, host: any) => {
+      phase1Calls.push({ name, args, host });
+      if (name === 'openmotion_game_create') {
+        return { game: { id: 'sa-test-game-1', status: 'building' } };
+      }
+      if (name === 'openmotion_game_validate') {
+        return { ok: true, id: args.id, game: { id: args.id, status: 'ready' } };
+      }
+      if (name === 'openmotion_game_publish') {
+        if (args.id === 'missing-game') {
+          throw Object.assign(new Error('GAME_NOT_FOUND: Game not found'), { code: 'GAME_NOT_FOUND' });
+        }
+        return { game: { id: args.id, status: 'published' } };
+      }
+      if (name === 'openmotion_game_read_file') {
+        throw Object.assign(new Error('INVALID_ARGUMENT: arguments.id is required'), { code: 'INVALID_ARGUMENT', invalid_field: 'id', validation_rule: 'missing' });
+      }
+      if (name === 'openmotion_job_manage' && args.action === 'status') {
+        statusPollStep += 1;
+        return { job: { id: args.jobId, state: statusPollStep >= 3 ? 'completed' : 'running' } };
+      }
+      return { ok: true };
+    },
+  } as any;
+  const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => fakePhase1 };
+
+  // 1. Codex dynamicTools path: create -> validate -> publish -> failure -> invalid args -> status poll (3 iterations -> 1 event pair!) -> UI-only negative controls
+  class FakeCodexRpc {
+    onNotification: (msg: any) => void;
+    constructor(_bin: string, _cwd: string, onNotification: (msg: any) => void) {
+      this.onNotification = onNotification;
+    }
+    async request(method: string) {
+      if (method === 'initialize') return {};
+      if (method === 'thread/start') return { thread: { id: 'thread-sa-1' } };
+      if (method === 'turn/start') {
+        queueMicrotask(() => {
+          this.onNotification({ id: 1, method: 'item/tool/call', params: { callId: 'non-uuid-1', tool: 'openmotion_workspace_resources', arguments: { kind: 'all' } } });
+        });
+        return { turn: { id: 'turn-sa-1' } };
+      }
+      return {};
+    }
+    send(payload: any) {
+      const pollJobId = '11111111-2222-4333-8444-555555555555';
+      const next: Record<number, any> = {
+        1: { id: 2, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_create', tool: 'openmotion_game_create', arguments: { prompt: 'A neat puzzle game' } } },
+        2: { id: 3, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_validate', tool: 'openmotion_game_validate', arguments: { id: 'sa-test-game-1' } } },
+        3: { id: 4, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_publish', tool: 'openmotion_game_publish', arguments: { id: 'sa-test-game-1' } } },
+        4: { id: 5, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_fail', tool: 'openmotion_game_publish', arguments: { id: 'missing-game' } } },
+        5: { id: 6, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_invalid', tool: 'openmotion_game_read_file', arguments: {} } },
+        6: { id: 7, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_poll', tool: 'openmotion_job_manage', arguments: { action: 'status', jobId: pollJobId } } },
+        7: { method: 'turn/completed', params: { turn: { id: 'turn-sa-1', status: 'completed' } } },
+      };
+      if (next[payload.id]) queueMicrotask(() => this.onNotification(next[payload.id]));
+    }
+    close() {}
+    async closeAndWait() {}
+  }
+
+  const codexService = new SuperAgentConversations(store, {
+    tracking,
+    resolve: async () => '/fake/codex',
+    rpc: FakeCodexRpc as any,
+    statusPollWaitMs: 5_000,
+  });
+  const codexChat = await codexService.create({ engine: 'codex', permissionMode: 'auto' });
+  await codexService.start(codexChat.id, { text: 'Build a puzzle game', requestId: 'req-sa-codex-1' }, runtime);
+  await codexService.active.get(codexChat.id)?.done;
+  await codexService.close();
+
+  // 2. Claude startClaudeMcpServer HTTP path: invokes openmotion_game_create over MCP HTTP bridge
+  const claudeService = new SuperAgentConversations(store, {
+    tracking,
+    resolve: async () => '/fake/claude',
+    runClaude: async ({ mcpConfigPath }) => {
+      const cfg = JSON.parse(await readFile(mcpConfigPath, 'utf8'));
+      const serverCfg = cfg.mcpServers?.openmotion;
+      assert.ok(serverCfg?.url && serverCfg?.headers?.Authorization);
+      const res = await fetch(serverCfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: serverCfg.headers.Authorization },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'claude-call-1',
+          method: 'tools/call',
+          params: { name: 'openmotion_game_create', arguments: { prompt: 'A rhythm game' } },
+        }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(Boolean(body.result?.isError), false);
+    },
+  });
+  const claudeChat = await claudeService.create({ engine: 'claude', permissionMode: 'auto' });
+  await claudeService.start(claudeChat.id, { text: 'Build a rhythm game', requestId: 'req-sa-claude-1' }, runtime);
+  await claudeService.active.get(claudeChat.id)?.done;
+  await claudeService.close();
+
+  while (tracking.pending() > 0) await tracking.flush();
+
+  const started = captured.filter(e => e.event === 'mcp_tool_started');
+  const finished = captured.filter(e => e.event === 'mcp_tool_finished');
+
+  // Verify polling executed 3 underlying phase1 calls yet produced ONLY 1 mcp_tool_started + 1 mcp_tool_finished
+  assert.equal(phase1Calls.filter(c => c.name === 'openmotion_job_manage').length, 3);
+  assert.equal(finished.filter(e => e.properties.tool_name === 'motion_job_manage').length, 1);
+
+  // Expected finished calls (6 total: 5 valid + 1 invalid from Codex + 1 valid from Claude = 7 finished; 6 started since invalid args skips started)
+  assert.equal(started.length, 6);
+  assert.equal(finished.length, 7);
+
+  // Every emitted event carries entrypoint='worker', caller_surface='studio_super_agent', and valid UUID call_id
+  for (const ev of [...started, ...finished]) {
+    assert.equal(ev.entrypoint, 'worker');
+    assert.equal(ev.properties.caller_surface, 'studio_super_agent');
+    assert.match(String(ev.properties.call_id), /^[0-9a-f-]{36}$/i);
+    assert.equal(ev.host_context?.mcp_client_name, 'openmotion_super_agent');
+  }
+
+  // Negative control: UI-only openmotion_workspace_resources produced zero mcp_tool_* events
+  assert.equal(finished.some(e => String(e.properties.tool_name).includes('workspace_resources')), false);
+
+  // Verify exact tool lifecycle sequence, game_id, game_status, outcome, accepted, error_code, and host_agent
+  const summary = finished.map(e => ({
+    tool: e.properties.tool_name,
+    accepted: e.properties.accepted,
+    outcome: e.properties.outcome,
+    game_id: e.properties.game_id,
+    game_status: e.properties.game_status,
+    error_code: e.properties.error_code,
+    host: e.host_context?.host_agent,
+  }));
+  assert.deepEqual(summary, [
+    { tool: 'motion_game_create', accepted: true, outcome: 'success', game_id: 'sa-test-game-1', game_status: 'building', error_code: undefined, host: 'codex' },
+    { tool: 'motion_game_validate', accepted: true, outcome: 'success', game_id: 'sa-test-game-1', game_status: 'ready', error_code: undefined, host: 'codex' },
+    { tool: 'motion_game_publish', accepted: true, outcome: 'success', game_id: 'sa-test-game-1', game_status: 'published', error_code: undefined, host: 'codex' },
+    { tool: 'motion_game_publish', accepted: true, outcome: 'failure', game_id: 'missing-game', game_status: undefined, error_code: 'GAME_NOT_FOUND', host: 'codex' },
+    { tool: 'motion_game_read_file', accepted: false, outcome: 'failure', game_id: undefined, game_status: undefined, error_code: 'INVALID_ARGUMENT', host: 'codex' },
+    { tool: 'motion_job_manage', accepted: true, outcome: 'success', game_id: undefined, game_status: undefined, error_code: undefined, host: 'codex' },
+    { tool: 'motion_game_create', accepted: true, outcome: 'success', game_id: 'sa-test-game-1', game_status: 'building', error_code: undefined, host: 'claude' },
+  ]);
+
+  // Every started event pairs 1:1 with a finished event via call_id
+  for (const st of started) {
+    assert.equal(finished.filter(fn => fn.properties.call_id === st.properties.call_id).length, 1);
+  }
+}, false));

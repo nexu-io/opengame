@@ -15,11 +15,22 @@ import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
 import { designRoutes, isDesignScenario } from '../shared/design-project.ts';
 import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
+import { legacyToolName } from '../shared/public-names.mjs';
 import type { OmTracking } from '../shared/tracking.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
-import { modelId, slug } from '../tracking/core.ts';
+import { modelId, slug, uuid } from '../tracking/core.ts';
+import { mcpToolNames } from '../tracking/events.ts';
 import { normalizeEngineToHostAgent, type HostContext } from '../tracking/host.ts';
-import { superAgentError, superAgentErrorAttribution, type SuperAgentFailedStage } from '../tracking/tool-fields.ts';
+import {
+  gameResultStatusIsLifecycle,
+  gameToolFields,
+  superAgentError,
+  superAgentErrorAttribution,
+  toolFailureFields,
+  toolInputFields,
+  toolResultFields,
+  type SuperAgentFailedStage,
+} from '../tracking/tool-fields.ts';
 
 export function superAgentHostContext(engine: unknown): HostContext {
   const normalized = normalizeEngineToHostAgent(engine);
@@ -5388,10 +5399,54 @@ export class SuperAgentConversations {
     };
 
     const host = superAgentHostContext(active.chat.engine);
+    const tracking = this.options.tracking;
+    const legacyName = legacyToolName(normalizedTool);
+    const trackableTool = Boolean(tracking && (mcpToolNames as readonly unknown[]).includes(legacyName));
+    const trackingStartedAt = trackableTool ? performance.now() : 0;
+    let trackingFields: {
+      tool_name: typeof mcpToolNames[number];
+      call_id: string;
+      accepted: boolean;
+      caller_surface: 'studio_super_agent';
+      [key: string]: unknown;
+    } | undefined;
+    let normalizedTrackingArgs: Record<string, unknown> = args;
+    if (trackableTool) {
+      normalizedTrackingArgs = normalizeToolInput(phase1Def.inputSchema, args) ?? args;
+      let accepted = false;
+      try {
+        validateInput(phase1Def.inputSchema, normalizedTrackingArgs ?? {});
+        accepted = true;
+      } catch {
+        /* runtime.phase1().call reports the validation failure. */
+      }
+      trackingFields = {
+        tool_name: legacyName as typeof mcpToolNames[number],
+        call_id: randomUUID(),
+        accepted,
+        caller_surface: 'studio_super_agent',
+        ...toolInputFields(normalizedTool, normalizedTrackingArgs),
+        ...gameToolFields(legacyName, normalizedTrackingArgs),
+        ...(typeof normalizedTrackingArgs?.requestId === 'string' && uuid.test(normalizedTrackingArgs.requestId)
+          ? { operation_id: normalizedTrackingArgs.requestId }
+          : {}),
+      };
+      if (accepted) {
+        tracking!.track('mcp_tool_started', trackingFields as any, undefined, 'worker', host);
+      }
+    }
     let result: unknown;
     try {
       result = await runtime.phase1().call(normalizedTool, args, host);
     } catch (error) {
+      if (trackingFields) {
+        tracking!.track('mcp_tool_finished', {
+          ...trackingFields,
+          outcome: 'failure',
+          duration_ms: Math.min(86_400_000, Math.round(performance.now() - trackingStartedAt)),
+          ...toolFailureFields(error),
+        } as any, undefined, 'worker', host);
+      }
       if (liveMediaKey) {
         this.upsertLiveMediaJob(
           active,
@@ -5401,6 +5456,27 @@ export class SuperAgentConversations {
         );
       }
       throw error;
+    }
+    if (trackingFields) {
+      const content = result && typeof result === 'object' ? result as Record<string, any> : undefined;
+      const lifecycleStatus = gameResultStatusIsLifecycle(legacyName);
+      const outcome = !lifecycleStatus && content?.status === 'failed'
+        ? 'failure'
+        : !lifecycleStatus && content?.status === 'partial'
+          ? 'partial'
+          : 'success';
+      const importRejected = (outcome === 'partial' || outcome === 'failure')
+        && (legacyName === 'motion_import_assets'
+          || (legacyName === 'motion_assets' && trackingFields.action === 'import_to_project'));
+      tracking!.track('mcp_tool_finished', {
+        ...trackingFields,
+        ...toolResultFields(normalizedTool, normalizedTrackingArgs, content),
+        ...gameToolFields(legacyName, normalizedTrackingArgs, content),
+        outcome,
+        duration_ms: Math.min(86_400_000, Math.round(performance.now() - trackingStartedAt)),
+        ...(importRejected ? { error_code: 'ASSET_IMPORT_FAILED' as const } : {}),
+        ...(typeof content?.replayed === 'boolean' ? { replayed: content.replayed } : {}),
+      } as any, undefined, 'worker', host);
     }
 
     if (liveMediaKey) {
