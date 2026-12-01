@@ -17,6 +17,7 @@ ARG STUDIO_SOURCEMAP=false
 ARG SENTRY_DEBUG_IDS=
 RUN STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \
     SENTRY_DEBUG_IDS="${SENTRY_DEBUG_IDS}" \
+    NODE_OPTIONS="--max-old-space-size=4096" \
     npm run build:studio \
   && rm -rf /app/studio-prod-build /app/studio-sourcemaps \
   && cp -a /app/studio/build /app/studio-prod-build \
