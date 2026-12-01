@@ -82,6 +82,12 @@ export type GameCard = {
   tags?: string[];
   /** Latest trailer job for this game, if one was started. */
   trailer?: GameTrailer;
+  /** Cached cloud share play summary for owner-created games, when published. */
+  shareStats?: {
+    status: 'published' | 'stopped';
+    plays: number;
+    uniquePlayers: number;
+  };
   createdAt: string;
   updatedAt: string;
 };

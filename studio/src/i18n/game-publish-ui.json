@@ -752,7 +752,19 @@
     "Game platforms": "游戏平台",
     "Playable ad networks": "可玩广告平台",
     "{name} playable ad": "{name} 可玩广告",
-    "Add at least one store link for the download button.": "至少填一个商店链接，下载按钮会跳到这里。"
+    "Add at least one store link for the download button.": "至少填一个商店链接，下载按钮会跳到这里。",
+    "Live play data": "实时游玩数据",
+    "Publish a play link to track live players, plays, and average session time here.": "发布在线试玩链接，即可在这里实时查看玩家数、游玩次数与平均时长。",
+    "Publish & track": "发布并追踪数据",
+    "Plays": "游玩次数",
+    "Avg time": "平均时长",
+    "7d · {count}": "近 7 天 · {count}",
+    "Per session": "单次游玩",
+    "Device split": "设备占比",
+    "{count} load errors detected": "检测到 {count} 次加载异常",
+    "Live": "在线中",
+    "Live · Ready to share": "已上线 · 快去分享",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "游戏已上线，快去分享让大家来玩吧！有人打开后，人数与游玩时长会实时显示在这里。"
   },
   "ja": {
     "WeChat Mini Game": "WeChat ミニゲーム",
@@ -1507,7 +1519,19 @@
     "Game platforms": "ゲームプラットフォーム",
     "Playable ad networks": "プレイアブル広告ネットワーク",
     "{name} playable ad": "{name} プレイアブル広告",
-    "Add at least one store link for the download button.": "ダウンロードボタン用にストアリンクを 1 つ以上追加してください。"
+    "Add at least one store link for the download button.": "ダウンロードボタン用にストアリンクを 1 つ以上追加してください。",
+    "Live play data": "リアルタイムプレイデータ",
+    "Publish a play link to track live players, plays, and average session time here.": "プレイリンクを公開すると、プレイヤー数・プレイ回数・平均プレイ時間をここで確認できます。",
+    "Publish & track": "公開して計測を開始",
+    "Plays": "プレイ回数",
+    "Avg time": "平均時間",
+    "7d · {count}": "過去7日 · {count}",
+    "Per session": "1回あたり",
+    "Device split": "デバイス比率",
+    "{count} load errors detected": "{count} 件の読み込みエラーを検出",
+    "Live": "公開中",
+    "Live · Ready to share": "公開中 · シェアしよう",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "ゲームを公開しました。シェアしてみんなを遊びに誘おう！プレイヤー数とプレイ時間がここにリアルタイム表示されます。"
   },
   "ko": {
     "WeChat Mini Game": "WeChat 미니게임",
@@ -2262,7 +2286,19 @@
     "Game platforms": "게임 플랫폼",
     "Playable ad networks": "플레이어블 광고 네트워크",
     "{name} playable ad": "{name} 플레이어블 광고",
-    "Add at least one store link for the download button.": "다운로드 버튼용 스토어 링크를 하나 이상 추가하세요."
+    "Add at least one store link for the download button.": "다운로드 버튼용 스토어 링크를 하나 이상 추가하세요.",
+    "Live play data": "실시간 플레이 데이터",
+    "Publish a play link to track live players, plays, and average session time here.": "플레이 링크를 게시하면 여기서 실시간 플레이어 수, 플레이 횟수, 평균 시간을 확인할 수 있습니다.",
+    "Publish & track": "게시 및 추적 시작",
+    "Plays": "플레이 수",
+    "Avg time": "평균 시간",
+    "7d · {count}": "최근 7일 · {count}",
+    "Per session": "세션당",
+    "Device split": "기기 비율",
+    "{count} load errors detected": "로드 오류 {count}건 감지됨",
+    "Live": "라이브",
+    "Live · Ready to share": "공개됨 · 공유하기",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "게임이 공개되었습니다. 링크를 공유해 사람들을 초대해 보세요! 플레이어 수와 플레이 시간이 여기에 실시간으로 표시됩니다."
   },
   "de": {
     "WeChat Mini Game": "WeChat-Minispiel",
@@ -3017,7 +3053,19 @@
     "Game platforms": "Spieleplattformen",
     "Playable ad networks": "Playable-Ad-Netzwerke",
     "{name} playable ad": "{name}-Playable-Ad",
-    "Add at least one store link for the download button.": "Füge mindestens einen Store-Link für den Download-Button hinzu."
+    "Add at least one store link for the download button.": "Füge mindestens einen Store-Link für den Download-Button hinzu.",
+    "Live play data": "Live-Spieldaten",
+    "Publish a play link to track live players, plays, and average session time here.": "Veröffentliche einen Spiel-Link, um hier Spieler, Spielrunden und durchschnittliche Sitzungsdauer live zu verfolgen.",
+    "Publish & track": "Veröffentlichen & verfolgen",
+    "Plays": "Spiele",
+    "Avg time": "Ø Dauer",
+    "7d · {count}": "7 T. · {count}",
+    "Per session": "Pro Sitzung",
+    "Device split": "Geräteverteilung",
+    "{count} load errors detected": "{count} Ladefehler erkannt",
+    "Live": "Live",
+    "Live · Ready to share": "Live · Bereit zum Teilen",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Dein Spiel ist live — teile es und lade andere zum Spielen ein! Spielerzahlen und Spielzeit erscheinen hier in Echtzeit."
   },
   "fr": {
     "WeChat Mini Game": "Mini-jeu WeChat",
@@ -3772,7 +3820,19 @@
     "Game platforms": "Plateformes de jeu",
     "Playable ad networks": "Réseaux de publicités jouables",
     "{name} playable ad": "Publicité jouable {name}",
-    "Add at least one store link for the download button.": "Ajoutez au moins un lien de boutique pour le bouton de téléchargement."
+    "Add at least one store link for the download button.": "Ajoutez au moins un lien de boutique pour le bouton de téléchargement.",
+    "Live play data": "Données de jeu en direct",
+    "Publish a play link to track live players, plays, and average session time here.": "Publiez un lien jouable pour suivre ici les joueurs, les parties et la durée moyenne en temps réel.",
+    "Publish & track": "Publier et suivre",
+    "Plays": "Parties",
+    "Avg time": "Durée moy.",
+    "7d · {count}": "7 j · {count}",
+    "Per session": "Par session",
+    "Device split": "Répartition",
+    "{count} load errors detected": "{count} erreurs de chargement détectées",
+    "Live": "En ligne",
+    "Live · Ready to share": "En ligne · Prêt à partager",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Votre jeu est en ligne — partagez-le pour inviter des joueurs ! Les joueurs et le temps de jeu s’afficheront ici en direct."
   },
   "ru": {
     "WeChat Mini Game": "Мини-игра WeChat",
@@ -4527,7 +4587,19 @@
     "Game platforms": "Игровые платформы",
     "Playable ad networks": "Сети playable-рекламы",
     "{name} playable ad": "Playable-реклама {name}",
-    "Add at least one store link for the download button.": "Добавьте хотя бы одну ссылку на магазин для кнопки загрузки."
+    "Add at least one store link for the download button.": "Добавьте хотя бы одну ссылку на магазин для кнопки загрузки.",
+    "Live play data": "Данные игры в реальном времени",
+    "Publish a play link to track live players, plays, and average session time here.": "Опубликуйте игровую ссылку, чтобы отслеживать игроков, запуски и среднее время сессии.",
+    "Publish & track": "Опубликовать и отслеживать",
+    "Plays": "Запуски",
+    "Avg time": "Сред. время",
+    "7d · {count}": "7 дн. · {count}",
+    "Per session": "За сессию",
+    "Device split": "Устройства",
+    "{count} load errors detected": "Обнаружено ошибок загрузки: {count}",
+    "Live": "Онлайн",
+    "Live · Ready to share": "Онлайн · Поделитесь",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Игра уже онлайн — поделитесь ссылкой и пригласите игроков! Количество игроков и время игры появятся здесь в реальном времени."
   },
   "es": {
     "WeChat Mini Game": "Minijuego de WeChat",
@@ -5282,7 +5354,19 @@
     "Game platforms": "Plataformas de juegos",
     "Playable ad networks": "Redes de anuncios jugables",
     "{name} playable ad": "Anuncio jugable de {name}",
-    "Add at least one store link for the download button.": "Añade al menos un enlace de tienda para el botón de descarga."
+    "Add at least one store link for the download button.": "Añade al menos un enlace de tienda para el botón de descarga.",
+    "Live play data": "Datos de juego en vivo",
+    "Publish a play link to track live players, plays, and average session time here.": "Publica un enlace jugable para seguir aquí jugadores, partidas y duración media en tiempo real.",
+    "Publish & track": "Publicar y seguir",
+    "Plays": "Partidas",
+    "Avg time": "Tiempo medio",
+    "7d · {count}": "7 d · {count}",
+    "Per session": "Por sesión",
+    "Device split": "Dispositivos",
+    "{count} load errors detected": "Se detectaron {count} errores de carga",
+    "Live": "En vivo",
+    "Live · Ready to share": "En vivo · Listo para compartir",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Tu juego ya está en vivo: compártelo e invita a jugar. Los jugadores y el tiempo de juego aparecerán aquí en tiempo real."
   },
   "pt-BR": {
     "WeChat Mini Game": "Minijogo do WeChat",
@@ -6037,7 +6121,19 @@
     "Game platforms": "Plataformas de jogos",
     "Playable ad networks": "Redes de anúncios jogáveis",
     "{name} playable ad": "Anúncio jogável do {name}",
-    "Add at least one store link for the download button.": "Adicione pelo menos um link de loja para o botão de download."
+    "Add at least one store link for the download button.": "Adicione pelo menos um link de loja para o botão de download.",
+    "Live play data": "Dados de jogo ao vivo",
+    "Publish a play link to track live players, plays, and average session time here.": "Publique um link jogável para acompanhar jogadores, partidas e tempo médio por sessão aqui.",
+    "Publish & track": "Publicar e acompanhar",
+    "Plays": "Partidas",
+    "Avg time": "Tempo médio",
+    "7d · {count}": "7 d · {count}",
+    "Per session": "Por sessão",
+    "Device split": "Dispositivos",
+    "{count} load errors detected": "{count} erros de carregamento detectados",
+    "Live": "No ar",
+    "Live · Ready to share": "No ar · Pronto para compartilhar",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Seu jogo está no ar — compartilhe e convide pessoas para jogar! Os jogadores e o tempo de jogo aparecerão aqui ao vivo."
   },
   "it": {
     "WeChat Mini Game": "Minigioco WeChat",
@@ -6792,7 +6888,19 @@
     "Game platforms": "Piattaforme di gioco",
     "Playable ad networks": "Reti di annunci giocabili",
     "{name} playable ad": "Annuncio giocabile {name}",
-    "Add at least one store link for the download button.": "Aggiungi almeno un link allo store per il pulsante di download."
+    "Add at least one store link for the download button.": "Aggiungi almeno un link allo store per il pulsante di download.",
+    "Live play data": "Dati di gioco live",
+    "Publish a play link to track live players, plays, and average session time here.": "Pubblica un link giocabile per monitorare qui giocatori, partite e durata media delle sessioni.",
+    "Publish & track": "Pubblica e monitora",
+    "Plays": "Partite",
+    "Avg time": "Durata media",
+    "7d · {count}": "7 g · {count}",
+    "Per session": "Per sessione",
+    "Device split": "Dispositivi",
+    "{count} load errors detected": "{count} errori di caricamento rilevati",
+    "Live": "Online",
+    "Live · Ready to share": "Online · Pronto da condividere",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Il tuo gioco è online: condividilo e invita tutti a giocare! Giocatori e durata appariranno qui in tempo reale."
   },
   "tr": {
     "WeChat Mini Game": "WeChat Mini Oyunu",
@@ -7547,6 +7655,18 @@
     "Game platforms": "Oyun platformları",
     "Playable ad networks": "Oynanabilir reklam ağları",
     "{name} playable ad": "{name} oynanabilir reklamı",
-    "Add at least one store link for the download button.": "İndirme düğmesi için en az bir mağaza bağlantısı ekleyin."
+    "Add at least one store link for the download button.": "İndirme düğmesi için en az bir mağaza bağlantısı ekleyin.",
+    "Live play data": "Canlı oyun verileri",
+    "Publish a play link to track live players, plays, and average session time here.": "Canlı oyuncuları, oynanma sayısını ve ortalama süreyi burada takip etmek için oyun bağlantısı yayınla.",
+    "Publish & track": "Yayınla ve takip et",
+    "Plays": "Oynanma",
+    "Avg time": "Ort. süre",
+    "7d · {count}": "7 g · {count}",
+    "Per session": "Oturum başı",
+    "Device split": "Cihaz dağılımı",
+    "{count} load errors detected": "{count} yükleme hatası algılandı",
+    "Live": "Yayında",
+    "Live · Ready to share": "Yayında · Paylaşmaya hazır",
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Oyunun yayında — paylaş ve herkesi oynamaya davet et! Oyuncu sayısı ve oyun süresi burada canlı olarak görünecek."
   }
 }

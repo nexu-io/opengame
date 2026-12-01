@@ -17,6 +17,7 @@ import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { newTrackingId, send } from '../motion/reporting';
 import { Popover } from './ui/Popover';
 import { WebPublishApiError, webPublishClient } from './webPublishClient';
+import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import './webPublishPopover.css';
 
 export interface WebPublishPopoverProps {
@@ -40,6 +41,10 @@ export interface WebPublishPopoverProps {
   onNotify?: (message: string, variant?: 'info' | 'error') => void;
   onCopyUrl?: (url: string) => void | Promise<void>;
   onOpenAccount?: () => void;
+  /** Optional external status observer so sibling surfaces (e.g. sidebar stats card) stay synced. */
+  onStatusChange?: (status: WebPublishStatusResponse | null) => void;
+  /** Optional play count provided by a parent surface so the Share trigger can display a live badge before opening. */
+  triggerPlaysCount?: number;
 }
 
 type ActiveOp = WebPublishMode | 'stop' | null;
@@ -134,6 +139,8 @@ export function WebPublishPopover({
   onNotify,
   onCopyUrl,
   onOpenAccount,
+  onStatusChange,
+  triggerPlaysCount,
 }: WebPublishPopoverProps) {
   const { t, locale } = useI18n();
   const [open, setOpenState] = useState(false);
@@ -162,8 +169,13 @@ export function WebPublishPopover({
   const deployAfterSignInTargetRef = useRef<string | null>(null);
   const prevAccountStateRef = useRef<AccountSummary['state'] | undefined>(undefined);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRefreshedKeyRef = useRef<string | null>(null);
+  const statusGenerationRef = useRef(0);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
 
   useEffect(() => {
+    statusGenerationRef.current += 1;
     deployAfterSignInTargetRef.current = null;
     setOpen(false);
     setStatus(null);
@@ -183,10 +195,14 @@ export function WebPublishPopover({
     if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
   }, []);
 
-  const refreshStatus = useCallback(async (refreshRemote = false) => {
+  const refreshStatus = useCallback(async (refreshRemote = false, options: { silent?: boolean } = {}) => {
     if (!targetId) return;
-    setLoading(true);
-    setError(null);
+    if (!options.silent) {
+      statusGenerationRef.current += 1;
+      setLoading(true);
+      setError(null);
+    }
+    const requestGeneration = statusGenerationRef.current;
     try {
       const next = await webPublishClient.getStatus(targetKind, targetId, {
         filePath,
@@ -195,17 +211,29 @@ export function WebPublishPopover({
         title,
         refresh: refreshRemote,
       });
+      if (requestGeneration !== statusGenerationRef.current) return;
       setStatus(next);
+      if (refreshRemote && !options.silent && next.refreshFailed) {
+        onNotifyRef.current?.(t('Could not refresh play stats. Showing last known data.'), 'error');
+      }
     } catch (err) {
-      setError(formatPublishError(err, t('Could not check share status'), t));
+      if (requestGeneration !== statusGenerationRef.current) return;
+      if (!options.silent) {
+        const msg = formatPublishError(err, t('Could not check share status'), t);
+        if (refreshRemote) onNotifyRef.current?.(msg, 'error');
+        else setError(msg);
+      }
     } finally {
-      setLoading(false);
+      if (!options.silent && requestGeneration === statusGenerationRef.current) {
+        setLoading(false);
+      }
     }
   }, [embedUrl, filePath, sourcePath, t, targetId, targetKind, title]);
 
   useEffect(() => {
     if (!open) {
       setPublishNotice(null);
+      autoRefreshedKeyRef.current = null;
       return;
     }
     void refreshAccount();
@@ -250,12 +278,14 @@ export function WebPublishPopover({
 
   const runMutation = useCallback(async (op: Exclude<ActiveOp, null>, copyOnSuccess = false) => {
     if (activeOp) return;
+    statusGenerationRef.current += 1;
     setActiveOp(op);
     setError(null);
     setPublishNotice(null);
     try {
       if (op === 'stop') {
         const stopped = await webPublishClient.unpublish(targetKind, targetId, { filePath, sourcePath, embedUrl });
+        statusGenerationRef.current += 1;
         setStatus(prev => mergePublicationStatus(prev, targetKind, targetId, stopped.publication, prev?.freshness ?? 'unknown'));
         reportPublish('stop', 'success');
         onNotify?.(t('Share link disabled'), 'info');
@@ -269,6 +299,10 @@ export function WebPublishPopover({
         deployMode: op,
         name: title,
       });
+      statusGenerationRef.current += 1;
+      if (op === 'new_link' || op === 'publish') {
+        autoRefreshedKeyRef.current = `${currentTargetKey}:${published.publication.slug}`;
+      }
       setStatus(prev =>
         mergePublicationStatus(
           prev,
@@ -306,7 +340,7 @@ export function WebPublishPopover({
     } finally {
       setActiveOp(null);
     }
-  }, [activeOp, copyUrl, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
+  }, [activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
 
   // Automatically continue deploying as soon as an in-popover OpenDesign sign-in completes for this exact target.
   useEffect(() => {
@@ -374,6 +408,17 @@ export function WebPublishPopover({
   const isStopped = linkStatus === 'stopped';
   const linkAccessOn = isPublished || (linkStatus === 'none' && prepublishEnabled);
 
+  // Stale-while-revalidate remote stats once per open when the cached snapshot is older than 60s.
+  useEffect(() => {
+    if (!open || !signedIn || !isPublished || !pub || mutating) return;
+    const refreshKey = `${currentTargetKey}:${pub.slug}`;
+    if (autoRefreshedKeyRef.current === refreshKey) return;
+    const stale = !pub.statsFetchedAt || Date.now() - pub.statsFetchedAt > 60_000;
+    if (!stale) return;
+    autoRefreshedKeyRef.current = refreshKey;
+    void refreshStatus(true, { silent: true });
+  }, [open, signedIn, isPublished, pub, mutating, currentTargetKey, refreshStatus]);
+
   const handleToggleLinkAccess = () => {
     if (!signedIn || mutating) return;
     if (isPublished) void runMutation('stop');
@@ -381,12 +426,26 @@ export function WebPublishPopover({
     else setPrepublishEnabled(v => !v);
   };
 
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
+
+  useEffect(() => {
+    if (!status) return;
+    onStatusChangeRef.current?.(status);
+  }, [status]);
+
   const fileCount = status?.fileCount ?? pub?.fileCount ?? 0;
   const bundledAssetCount = status?.bundledAssetCount ?? pub?.bundledAssetCount ?? 0;
   const optimization = status?.optimization ?? pub?.optimization ?? null;
   const showOptimizationSummary = Boolean(
     optimization && (optimization.originalFileCount > fileCount || optimization.savedBytes >= 1024),
   );
+  const triggerPlays = isPublished
+    ? (pub?.stats?.plays ?? triggerPlaysCount ?? 0)
+    : !status && typeof triggerPlaysCount === 'number'
+      ? triggerPlaysCount
+      : 0;
+  const triggerLive = isPublished || (!status && typeof triggerPlaysCount === 'number');
 
   return (
     <Popover
@@ -411,14 +470,20 @@ export function WebPublishPopover({
           }
           data-primary={compact || triggerClassName ? undefined : true}
           data-active={open || undefined}
-          data-live={isPublished || undefined}
+          data-live={triggerLive || undefined}
           aria-label={triggerLabel ?? t('Share')}
           title={triggerLabel ?? t('Share')}
           aria-expanded={open}
         >
           <RemixIcon name={triggerIcon} size={14} />
           <span className="om-web-publish-trigger-label">{triggerLabel ?? t('Share')}</span>
-          {isPublished && <span className="om-web-publish-dot" aria-hidden="true" />}
+          {triggerPlays > 0 ? (
+            <span className="om-web-publish-trigger-count" data-testid="web-publish-trigger-count">
+              {triggerPlays.toLocaleString(locale)}
+            </span>
+          ) : triggerLive ? (
+            <span className="om-web-publish-dot" aria-hidden="true" />
+          ) : null}
         </Button>
       }
     >
@@ -509,6 +574,10 @@ export function WebPublishPopover({
                 <RemixIcon name="external-link-line" size={13} />
               </a>
             </div>
+          )}
+
+          {isPublished && pub?.url && (
+            <WebPublishStatsStrip stats={pub.stats} isLive />
           )}
 
           {error && (

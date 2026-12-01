@@ -1243,7 +1243,15 @@
     "Show {count} more audio": "展开其余 {count} 条音频",
     "Audio progress": "音频进度",
     "Could not load video preview": "无法加载视频预览",
-    "Could not play audio": "无法播放音频"
+    "Could not play audio": "无法播放音频",
+    "{players} players · {plays} plays": "{players} 人玩过 · {plays} 次游玩",
+    "avg {duration}": "均时 {duration}",
+    "{count} errors": "{count} 次报错",
+    "Last 7 days: {players} players · {plays} plays": "近 7 天：{players} 人玩过 · {plays} 次游玩",
+    "Mobile {percent}%": "移动端 {percent}%",
+    "Could not refresh play stats. Showing last known data.": "刷新游玩数据失败，当前显示的是上次缓存数据。",
+    "Refresh status": "刷新状态",
+    "Share your link to invite players — live plays and session time will show up here.": "快去分享让大家来玩，玩家人数与时长会实时显示在这里。"
   },
   "ja": {
     "Game asset catalog": "ゲーム素材カタログ",
@@ -2489,7 +2497,15 @@
     "Show {count} more audio": "他 {count} 件の音声を表示",
     "Audio progress": "オーディオの再生位置",
     "Could not load video preview": "動画プレビューを読み込めませんでした",
-    "Could not play audio": "オーディオを再生できませんでした"
+    "Could not play audio": "オーディオを再生できませんでした",
+    "{players} players · {plays} plays": "{players} 人プレイ · {plays} 回",
+    "avg {duration}": "平均 {duration}",
+    "{count} errors": "{count} 件のエラー",
+    "Last 7 days: {players} players · {plays} plays": "過去7日間：{players} 人プレイ · {plays} 回",
+    "Mobile {percent}%": "モバイル {percent}%",
+    "Could not refresh play stats. Showing last known data.": "プレイ統計を更新できませんでした。前回取得したデータを表示しています。",
+    "Refresh status": "ステータスを更新",
+    "Share your link to invite players — live plays and session time will show up here.": "リンクをシェアしてプレイヤーを招待しよう。プレイ回数とプレイ時間がここにリアルタイム表示されます。"
   },
   "ko": {
     "Game asset catalog": "게임 에셋 카탈로그",
@@ -3735,7 +3751,15 @@
     "Show {count} more audio": "오디오 {count}개 더 보기",
     "Audio progress": "오디오 진행률",
     "Could not load video preview": "동영상 미리보기를 불러올 수 없습니다",
-    "Could not play audio": "오디오를 재생할 수 없습니다"
+    "Could not play audio": "오디오를 재생할 수 없습니다",
+    "{players} players · {plays} plays": "플레이어 {players}명 · {plays}회 플레이",
+    "avg {duration}": "평균 {duration}",
+    "{count} errors": "오류 {count}건",
+    "Last 7 days: {players} players · {plays} plays": "최근 7일: 플레이어 {players}명 · {plays}회 플레이",
+    "Mobile {percent}%": "모바일 {percent}%",
+    "Could not refresh play stats. Showing last known data.": "플레이 통계를 새로고침하지 못했습니다. 마지막으로 확인된 데이터를 표시합니다.",
+    "Refresh status": "상태 새로고침",
+    "Share your link to invite players — live plays and session time will show up here.": "링크를 공유해 플레이어를 초대해 보세요. 실시간 플레이 횟수와 시간이 여기에 표시됩니다."
   },
   "de": {
     "Game asset catalog": "Spielasset-Katalog",
@@ -4984,7 +5008,15 @@
     "Show {count} more audio": "{count} weitere Audiodateien anzeigen",
     "Audio progress": "Audio-Fortschritt",
     "Could not load video preview": "Videovorschau konnte nicht geladen werden",
-    "Could not play audio": "Audio konnte nicht abgespielt werden"
+    "Could not play audio": "Audio konnte nicht abgespielt werden",
+    "{players} players · {plays} plays": "{players} Spieler · {plays} Starts",
+    "avg {duration}": "Ø {duration}",
+    "{count} errors": "{count} Fehler",
+    "Last 7 days: {players} players · {plays} plays": "Letzte 7 Tage: {players} Spieler · {plays} Starts",
+    "Mobile {percent}%": "Mobil {percent}%",
+    "Could not refresh play stats. Showing last known data.": "Spielstatistiken konnten nicht aktualisiert werden. Es werden die zuletzt bekannten Daten angezeigt.",
+    "Refresh status": "Status aktualisieren",
+    "Share your link to invite players — live plays and session time will show up here.": "Teile deinen Link und lade Spieler ein — Live-Spiele und Spielzeit erscheinen hier."
   },
   "fr": {
     "Game asset catalog": "Catalogue de ressources de jeu",
@@ -6233,7 +6265,15 @@
     "Show {count} more audio": "Afficher {count} autres pistes audio",
     "Audio progress": "Progression audio",
     "Could not load video preview": "Impossible de charger l’aperçu vidéo",
-    "Could not play audio": "Impossible de lire l’audio"
+    "Could not play audio": "Impossible de lire l’audio",
+    "{players} players · {plays} plays": "{players} joueurs · {plays} parties",
+    "avg {duration}": "moy. {duration}",
+    "{count} errors": "{count} erreurs",
+    "Last 7 days: {players} players · {plays} plays": "7 derniers jours : {players} joueurs · {plays} parties",
+    "Mobile {percent}%": "Mobile {percent} %",
+    "Could not refresh play stats. Showing last known data.": "Impossible d’actualiser les statistiques. Affichage des dernières données connues.",
+    "Refresh status": "Actualiser le statut",
+    "Share your link to invite players — live plays and session time will show up here.": "Partagez votre lien pour inviter des joueurs — les parties et la durée s’afficheront ici en direct."
   },
   "ru": {
     "Game asset catalog": "Каталог игровых ресурсов",
@@ -7484,7 +7524,15 @@
     "Show {count} more audio": "Показать ещё {count} аудио",
     "Audio progress": "Прогресс аудио",
     "Could not load video preview": "Не удалось загрузить предпросмотр видео",
-    "Could not play audio": "Не удалось воспроизвести аудио"
+    "Could not play audio": "Не удалось воспроизвести аудио",
+    "{players} players · {plays} plays": "{players} игроков · {plays} запусков",
+    "avg {duration}": "сред. {duration}",
+    "{count} errors": "{count} ошибок",
+    "Last 7 days: {players} players · {plays} plays": "За 7 дней: {players} игроков · {plays} запусков",
+    "Mobile {percent}%": "Мобильные {percent}%",
+    "Could not refresh play stats. Showing last known data.": "Не удалось обновить статистику. Показаны последние сохранённые данные.",
+    "Refresh status": "Обновить статус",
+    "Share your link to invite players — live plays and session time will show up here.": "Поделитесь ссылкой, чтобы пригласить игроков — запуски и время игры появятся здесь."
   },
   "es": {
     "Game asset catalog": "Catálogo de recursos de juego",
@@ -8733,7 +8781,15 @@
     "Show {count} more audio": "Mostrar {count} pistas de audio más",
     "Audio progress": "Progreso de audio",
     "Could not load video preview": "No se pudo cargar la vista previa del video",
-    "Could not play audio": "No se pudo reproducir el audio"
+    "Could not play audio": "No se pudo reproducir el audio",
+    "{players} players · {plays} plays": "{players} jugadores · {plays} partidas",
+    "avg {duration}": "prom. {duration}",
+    "{count} errors": "{count} errores",
+    "Last 7 days: {players} players · {plays} plays": "Últimos 7 días: {players} jugadores · {plays} partidas",
+    "Mobile {percent}%": "Móvil {percent}%",
+    "Could not refresh play stats. Showing last known data.": "No se pudieron actualizar las estadísticas. Mostrando los últimos datos conocidos.",
+    "Refresh status": "Actualizar estado",
+    "Share your link to invite players — live plays and session time will show up here.": "Comparte tu enlace para invitar jugadores: las partidas y el tiempo de juego aparecerán aquí."
   },
   "pt-BR": {
     "Game asset catalog": "Catálogo de recursos de jogos",
@@ -9982,7 +10038,15 @@
     "Show {count} more audio": "Mostrar mais {count} áudios",
     "Audio progress": "Progresso do áudio",
     "Could not load video preview": "Não foi possível carregar a prévia do vídeo",
-    "Could not play audio": "Não foi possível reproduzir o áudio"
+    "Could not play audio": "Não foi possível reproduzir o áudio",
+    "{players} players · {plays} plays": "{players} jogadores · {plays} partidas",
+    "avg {duration}": "média {duration}",
+    "{count} errors": "{count} erros",
+    "Last 7 days: {players} players · {plays} plays": "Últimos 7 dias: {players} jogadores · {plays} partidas",
+    "Mobile {percent}%": "Celular {percent}%",
+    "Could not refresh play stats. Showing last known data.": "Não foi possível atualizar as estatísticas. Exibindo os últimos dados conhecidos.",
+    "Refresh status": "Atualizar status",
+    "Share your link to invite players — live plays and session time will show up here.": "Compartilhe seu link para convidar jogadores — partidas e tempo de jogo aparecerão aqui ao vivo."
   },
   "it": {
     "Game asset catalog": "Catalogo delle risorse di gioco",
@@ -11231,7 +11295,15 @@
     "Show {count} more audio": "Mostra altri {count} audio",
     "Audio progress": "Avanzamento audio",
     "Could not load video preview": "Impossibile caricare l’anteprima video",
-    "Could not play audio": "Impossibile riprodurre l’audio"
+    "Could not play audio": "Impossibile riprodurre l’audio",
+    "{players} players · {plays} plays": "{players} giocatori · {plays} partite",
+    "avg {duration}": "media {duration}",
+    "{count} errors": "{count} errori",
+    "Last 7 days: {players} players · {plays} plays": "Ultimi 7 giorni: {players} giocatori · {plays} partite",
+    "Mobile {percent}%": "Mobile {percent}%",
+    "Could not refresh play stats. Showing last known data.": "Impossibile aggiornare le statistiche. Visualizzazione degli ultimi dati noti.",
+    "Refresh status": "Aggiorna stato",
+    "Share your link to invite players — live plays and session time will show up here.": "Condividi il link per invitare giocatori: partite e durata appariranno qui in tempo reale."
   },
   "tr": {
     "Game asset catalog": "Oyun varlığı kataloğu",
@@ -12477,6 +12549,14 @@
     "Show {count} more audio": "{count} ses daha göster",
     "Audio progress": "Ses ilerlemesi",
     "Could not load video preview": "Video önizlemesi yüklenemedi",
-    "Could not play audio": "Ses oynatılamadı"
+    "Could not play audio": "Ses oynatılamadı",
+    "{players} players · {plays} plays": "{players} oyuncu · {plays} oynama",
+    "avg {duration}": "ort. {duration}",
+    "{count} errors": "{count} hata",
+    "Last 7 days: {players} players · {plays} plays": "Son 7 gün: {players} oyuncu · {plays} oynama",
+    "Mobile {percent}%": "Mobil %{percent}",
+    "Could not refresh play stats. Showing last known data.": "Oyun istatistikleri yenilenemedi. Son bilinen veriler gösteriliyor.",
+    "Refresh status": "Durumu yenile",
+    "Share your link to invite players — live plays and session time will show up here.": "Oyuncuları davet etmek için bağlantını paylaş — canlı oyun sayısı ve süre burada görünecek."
   }
 }

@@ -2388,7 +2388,26 @@ export function ModeResourceShowcase({
                       )}
                       <strong>{title}</strong>
                       <div className="om-sa-game-tile-play-meta">
-                        {!game.external && game.plays > 0 && (
+                        {isMine && game.shareStats?.status === 'published' ? (
+                          <span className="om-sa-game-tile-plays" data-testid="sa-game-tile-live-stats">
+                            {game.shareStats.plays > 0 ? (
+                              <>
+                                <RemixIcon name="bar-chart-box-line" size={13} />
+                                <span>
+                                  {t('{players} players · {plays} plays', {
+                                    players: game.shareStats.uniquePlayers.toLocaleString(locale),
+                                    plays: game.shareStats.plays.toLocaleString(locale),
+                                  })}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="om-web-publish-dot" aria-hidden="true" />
+                                <span>{t('Live')}</span>
+                              </>
+                            )}
+                          </span>
+                        ) : !game.external && game.plays > 0 && (
                           <span className="om-sa-game-tile-plays">
                             <RemixIcon name="play-circle-line" size={13} />
                             {formatPlays(game.plays, locale)}

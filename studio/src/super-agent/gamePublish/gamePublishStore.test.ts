@@ -7,7 +7,12 @@ vi.mock('../../components/webPublishClient', () => {
   class WebPublishApiError extends Error {
     constructor(readonly code: string, message: string, readonly status: number) { super(message); }
   }
-  return { WebPublishApiError, webPublishClient: { publish: (...args: unknown[]) => publish(...args) } };
+  return {
+    WebPublishApiError,
+    webPublishClient: {
+      publish: (...args: unknown[]) => publish(...args),
+    },
+  };
 });
 
 const wx = {

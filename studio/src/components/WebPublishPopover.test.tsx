@@ -729,3 +729,281 @@ it('reports copy_link failure with copied: false and error toast when manual cli
   expect(fallbackX.searchParams.get('url')).toBe(shareUrl);
   expect(fallbackX.searchParams.get('text')).toContain('#OpenGame');
 });
+
+it('displays cached share stats and performs stale-while-revalidate remote refresh once on open', async () => {
+  const shareUrl = 'https://open-design.app/artifact/33333333-3333-5333-8333-333333333333/cccccccc-cccc-4ccc-8ccc-cccccccccccc?kind=game';
+  const basePub = {
+    schemaVersion: 1,
+    targetKind: 'game',
+    targetId: 'g-stats',
+    cloudProjectId: '33333333-3333-5333-8333-333333333333',
+    projectId: 'g-stats',
+    filePath: 'index.html',
+    entryPath: 'index.html',
+    name: 'Sky Runner',
+    workspaceId: 'ws_1',
+    workspaceName: 'Maker Personal',
+    ownerMemberId: 'm_1',
+    resourceId: 'res_1',
+    sourceFileId: 'sf_1',
+    sourceKey: 'sk_1',
+    slug: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    version: 2,
+    versionId: 'v2',
+    status: 'published',
+    url: shareUrl,
+    publishedAt: 1700000000000,
+    updatedAt: 1700000000000,
+    fileCount: 2,
+    totalBytes: 1024,
+    contentFingerprint: 'fp-stats',
+    sourceRevision: '2',
+  };
+  let remoteRefreshCalls = 0;
+
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/motion-api/settings/account')) {
+      return jsonResponse({
+        state: 'signed-in',
+        user: { id: 'u1', email: 'maker@example.com' },
+        consoleUrl: 'https://open-design.app',
+      });
+    }
+    if (url.includes('/motion-api/web-publish/game/g-stats')) {
+      const isRefresh = url.includes('refresh=1');
+      if (isRefresh) remoteRefreshCalls += 1;
+      const pub = isRefresh
+        ? {
+            ...basePub,
+            stats: {
+              plays: 128,
+              uniquePlayers: 42,
+              last7dPlays: 65,
+              last7dUniquePlayers: 24,
+              avgDurationSec: 135,
+              mobileRatio: 0.68,
+              errorCount: 2,
+              lastPlayedAt: 1764484800000,
+              updatedAt: 1764485100000,
+            },
+            statsFetchedAt: Date.now(),
+          }
+        : basePub;
+      return jsonResponse({
+        targetKind: 'game',
+        targetId: 'g-stats',
+        projectId: 'g-stats',
+        title: 'Sky Runner',
+        accountSignedIn: true,
+        accountState: 'signed-in',
+        freshness: 'fresh',
+        fileCount: 2,
+        totalBytes: 1024,
+        publications: [pub],
+        deployments: [pub],
+        active: pub,
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }));
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="en">
+        <WebPublishPopover targetKind="game" targetId="g-stats" title="Sky Runner" />
+      </I18nProvider>,
+    );
+  });
+  await flushUi();
+
+  const trigger = container!.querySelector('button.om-web-publish-trigger') as HTMLButtonElement;
+  await act(async () => {
+    trigger.click();
+  });
+  await flushUi(10);
+
+  expect(remoteRefreshCalls).toBe(1);
+  const statsStrip = document.body.querySelector('[data-testid="web-publish-stats"]') as HTMLElement;
+  expect(statsStrip).toBeTruthy();
+  expect(statsStrip.textContent).toContain('42 players · 128 plays');
+  expect(statsStrip.textContent).toContain('avg 2m 15s');
+  const errBadge = document.body.querySelector('[data-testid="web-publish-stats-errors"]') as HTMLElement;
+  expect(errBadge).toBeTruthy();
+  expect(errBadge.textContent).toContain('2 errors');
+  const triggerCount = container!.querySelector('[data-testid="web-publish-trigger-count"]') as HTMLElement;
+  expect(triggerCount).toBeTruthy();
+  expect(triggerCount.textContent).toContain('128');
+});
+
+it('shows zero-player hook inside popover when a published link has 0 plays', async () => {
+  const shareUrl = 'https://open-design.app/artifact/44444444-4444-5444-8444-444444444444/dddddddd-dddd-4ddd-8ddd-dddddddddddd?kind=game';
+  const zeroPub = {
+    schemaVersion: 1,
+    targetKind: 'game',
+    targetId: 'g-zero',
+    cloudProjectId: '44444444-4444-5444-8444-444444444444',
+    projectId: 'g-zero',
+    filePath: 'index.html',
+    entryPath: 'index.html',
+    name: 'Fresh Arena',
+    workspaceId: 'ws_1',
+    workspaceName: 'Maker Personal',
+    ownerMemberId: 'm_1',
+    resourceId: 'res_1',
+    sourceFileId: 'sf_1',
+    sourceKey: 'sk_1',
+    slug: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    version: 1,
+    versionId: 'v1',
+    status: 'published',
+    url: shareUrl,
+    publishedAt: 1700000000000,
+    updatedAt: 1700000000000,
+    fileCount: 2,
+    totalBytes: 1024,
+    contentFingerprint: 'fp-zero',
+    sourceRevision: '1',
+    stats: {
+      plays: 0,
+      uniquePlayers: 0,
+      last7dPlays: 0,
+      last7dUniquePlayers: 0,
+      avgDurationSec: null,
+      mobileRatio: null,
+      errorCount: 0,
+      lastPlayedAt: null,
+      updatedAt: null,
+    },
+    statsFetchedAt: Date.now(),
+  };
+
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/motion-api/settings/account')) {
+      return jsonResponse({ state: 'signed-in', user: { id: 'u1', email: 'maker@example.com' }, consoleUrl: 'https://open-design.app' });
+    }
+    if (url.includes('/motion-api/web-publish/game/g-zero')) {
+      return jsonResponse({
+        targetKind: 'game',
+        targetId: 'g-zero',
+        projectId: 'g-zero',
+        title: 'Fresh Arena',
+        accountSignedIn: true,
+        accountState: 'signed-in',
+        freshness: 'fresh',
+        fileCount: 2,
+        totalBytes: 1024,
+        publications: [zeroPub],
+        deployments: [zeroPub],
+        active: zeroPub,
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }));
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="en">
+        <WebPublishPopover targetKind="game" targetId="g-zero" title="Fresh Arena" />
+      </I18nProvider>,
+    );
+  });
+  await flushUi();
+
+  const trigger = container!.querySelector('button.om-web-publish-trigger') as HTMLButtonElement;
+  await act(async () => {
+    trigger.click();
+  });
+  await flushUi();
+
+  const hook = document.body.querySelector('[data-testid="web-publish-stats-empty"]') as HTMLElement;
+  expect(hook).toBeTruthy();
+  expect(hook.textContent).toContain('Share your link to invite players');
+});
+
+it('shows the share-invitation strip when stats are missing and surfaces manual refresh failure while preserving cached stats', async () => {
+  const shareUrl = 'https://open-design.app/artifact/55555555-5555-5555-8555-555555555555/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee?kind=game';
+  const missingStatsPub = {
+    schemaVersion: 1,
+    targetKind: 'game',
+    targetId: 'g-unavail',
+    cloudProjectId: '55555555-5555-5555-8555-555555555555',
+    projectId: 'g-unavail',
+    filePath: 'index.html',
+    entryPath: 'index.html',
+    name: 'No Stats Link',
+    workspaceId: 'ws_1',
+    workspaceName: 'Maker Personal',
+    ownerMemberId: 'm_1',
+    resourceId: 'res_1',
+    sourceFileId: 'sf_1',
+    sourceKey: 'sk_1',
+    slug: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    version: 1,
+    versionId: 'v1',
+    status: 'published',
+    url: shareUrl,
+    publishedAt: 1700000000000,
+    updatedAt: 1700000000000,
+    fileCount: 2,
+    totalBytes: 1024,
+    contentFingerprint: 'fp-unavail',
+    sourceRevision: '1',
+  };
+
+  const onNotify = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/motion-api/settings/account')) {
+      return jsonResponse({ state: 'signed-in', user: { id: 'u1', email: 'maker@example.com' }, consoleUrl: 'https://open-design.app' });
+    }
+    if (url.includes('/motion-api/web-publish/game/g-unavail')) {
+      const isRefresh = url.includes('refresh=1');
+      return jsonResponse({
+        targetKind: 'game',
+        targetId: 'g-unavail',
+        projectId: 'g-unavail',
+        title: 'No Stats Link',
+        accountSignedIn: true,
+        accountState: 'signed-in',
+        freshness: 'fresh',
+        fileCount: 2,
+        totalBytes: 1024,
+        publications: [missingStatsPub],
+        deployments: [missingStatsPub],
+        active: missingStatsPub,
+        ...(isRefresh ? { refreshFailed: true, refreshError: 'upstream timeout' } : {}),
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }));
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="en">
+        <WebPublishPopover targetKind="game" targetId="g-unavail" title="No Stats Link" onNotify={onNotify} />
+      </I18nProvider>,
+    );
+  });
+  await flushUi();
+
+  const trigger = container!.querySelector('button.om-web-publish-trigger') as HTMLButtonElement;
+  await act(async () => {
+    trigger.click();
+  });
+  await flushUi(10);
+
+  const emptyHook = document.body.querySelector('[data-testid="web-publish-stats-empty"]') as HTMLElement;
+  expect(emptyHook).toBeTruthy();
+  expect(emptyHook.textContent).toContain('Share your link to invite players');
+
+  const refreshBtn = document.body.querySelector('button[aria-label="Refresh status"]') as HTMLButtonElement;
+  await act(async () => {
+    refreshBtn.click();
+  });
+  await flushUi(6);
+
+  expect(document.body.querySelector('.om-web-publish-error')).toBeNull();
+  expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('Could not refresh play stats'), 'error');
+});

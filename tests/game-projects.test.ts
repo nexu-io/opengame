@@ -9,6 +9,7 @@ import { createServer, request } from 'node:http';
 import { once } from 'node:events';
 import vm from 'node:vm';
 import { GameProjects, GameRuntime, gameHttp, attachGameRooms, gameProjectsFor, starterLogic, dispatchGameTool, startGameBrowserPage, injectCocosChunkGuardHtml } from '../game-projects.ts';
+import { readCachedWebPublishShareStats } from '../gateway/web-publish.ts';
 import { gameTools } from '../shared/game-tools.ts';
 import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
 import type { GameBrief } from '../shared/game-contract.ts';
@@ -2227,4 +2228,107 @@ test('updateMeta supports correcting playableAd, orientation, and classification
     service.updateMeta(created.game.id, { playableAd: true }),
     /playableAd requires a single-player portrait game/,
   );
+}));
+
+test('shareStats follows web-publish store selection/key rules and is stripped on remix', () => fixture(async (service, dir) => {
+  const { game } = await service.create(brief);
+  const storeDir = path.join(dir, 'web-publications');
+  await mkdir(storeDir, { recursive: true });
+
+  // Multiple entries: an older non-entry publication plus a published index.html entry.
+  // GameProjects.get() must pick index.html using the same precedence as WebPublishService.status().
+  await writeFile(
+    path.join(storeDir, `game--${game.id}.json`),
+    JSON.stringify({
+      schemaVersion: 1,
+      reservations: {},
+      publications: {
+        'alt.html': {
+          schemaVersion: 1,
+          targetKind: 'game',
+          targetId: game.id,
+          projectId: game.id,
+          filePath: 'alt.html',
+          entryPath: 'alt.html',
+          status: 'published',
+          updatedAt: 2000,
+          stats: { plays: 99, uniquePlayers: 40 },
+        },
+        'index.html': {
+          schemaVersion: 1,
+          targetKind: 'game',
+          targetId: game.id,
+          projectId: game.id,
+          filePath: 'index.html',
+          entryPath: 'index.html',
+          status: 'published',
+          updatedAt: 1000,
+          stats: { plays: 27, uniquePlayers: 12 },
+        },
+      },
+    }),
+  );
+
+  const loaded = await service.get(game.id);
+  assert.deepEqual(loaded.shareStats, { status: 'published', plays: 27, uniquePlayers: 12 });
+
+  // Remixing a published game must NOT persist or inherit the source game's shareStats.
+  const { game: remixed } = await service.remix(game.id);
+  assert.equal(remixed.shareStats, undefined);
+  const rawRemixJson = JSON.parse(await readFile(path.join(service.root, remixed.id, 'game.json'), 'utf8')) as Record<string, unknown>;
+  assert.equal('shareStats' in rawRemixJson, false);
+
+  // Even if an older game.json contains stale persisted shareStats, get() strips it.
+  await writeFile(
+    path.join(service.root, remixed.id, 'game.json'),
+    JSON.stringify({ ...rawRemixJson, shareStats: { status: 'published', plays: 999, uniquePlayers: 500 } }),
+  );
+  const reloadedRemix = await service.get(remixed.id);
+  assert.equal(reloadedRemix.shareStats, undefined);
+
+  // Hashed storage key (>120 chars / non-simple chars) and legacy cloud-shares fallback must match WebPublishService.
+  const longId = `game-${'x'.repeat(130)}`;
+  const { createHash } = await import('node:crypto');
+  const hashedKey = createHash('sha256').update(longId, 'utf8').digest('hex').slice(0, 32);
+  await writeFile(
+    path.join(storeDir, `game--${hashedKey}.json`),
+    JSON.stringify({
+      schemaVersion: 1,
+      reservations: {},
+      publications: {
+        'index.html': {
+          schemaVersion: 1,
+          targetKind: 'game',
+          targetId: longId,
+          projectId: longId,
+          filePath: 'index.html',
+          entryPath: 'index.html',
+          status: 'stopped',
+          updatedAt: 3000,
+          stats: { plays: 8, uniquePlayers: 3 },
+        },
+      },
+    }),
+  );
+  const longStats = await readCachedWebPublishShareStats(dir, 'game', longId);
+  assert.deepEqual(longStats, { status: 'stopped', plays: 8, uniquePlayers: 3 });
+
+  // Legacy cloud-shares file fallback when primary web-publications JSON does not exist.
+  const legacyId = 'legacy-cloud-game';
+  const legacyDir = path.join(dir, 'cloud-shares');
+  await mkdir(legacyDir, { recursive: true });
+  const legacySafeKey = Buffer.from(`game-project:${legacyId}`, 'utf8').toString('base64url');
+  await writeFile(
+    path.join(legacyDir, `game-project__${legacySafeKey}.json`),
+    JSON.stringify({
+      kind: 'game-project',
+      projectId: legacyId,
+      entryPath: 'index.html',
+      status: 'active',
+      url: 'https://open-design.app/artifact/p1/s1',
+      updatedAt: 4000,
+    }),
+  );
+  const legacyStats = await readCachedWebPublishShareStats(dir, 'game', legacyId);
+  assert.deepEqual(legacyStats, { status: 'published', plays: 0, uniquePlayers: 0 });
 }));

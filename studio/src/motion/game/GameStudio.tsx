@@ -7,8 +7,10 @@ import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type Game
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { buildSuperAgentHandoff } from '../../../../shared/capability-hub';
 import type { AccountSummary } from '../../../../shared/provider-directory';
+import type { WebPublishStatusResponse } from '../../../../shared/web-publish';
 import { preservePresentation } from '../../../../shared/workspace-url';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
+import { GameShareStatsCard } from '../../components/GameShareStatsCard';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { WebPublishPopover } from '../../components/WebPublishPopover';
 import { useToast } from '../../hooks/useToast';
@@ -715,6 +717,26 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
       <span className="om-game-tile-icon">{cover && <img src={cover} alt="" />}</span>
       <strong>{title}</strong>
       {game.external ? <a className="om-muted" href={game.external.postUrl} target="_blank" rel="noopener noreferrer">{game.external.author}</a>
+        : game.source === 'mine' && game.shareStats?.status === 'published' ? (
+          <span className="om-muted om-game-tile-live-stats" data-testid="game-tile-live-stats">
+            {game.shareStats.plays > 0 ? (
+              <>
+                <RemixIcon name="bar-chart-box-line" size={13} />
+                <span>
+                  {t('{players} players · {plays} plays', {
+                    players: game.shareStats.uniquePlayers.toLocaleString(locale),
+                    plays: game.shareStats.plays.toLocaleString(locale),
+                  })}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="om-web-publish-dot" aria-hidden="true" />
+                <span>{t('Live')}</span>
+              </>
+            )}
+          </span>
+        )
         : game.plays > 0 && <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatPlays(game.plays, locale)}</span>}
     </div>
   </article>;
@@ -785,7 +807,16 @@ function GameProject({
   const [source, setSource] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [sharePopoverAutoOpen, setSharePopoverAutoOpen] = useState(false);
+  const [shareStatus, setShareStatus] = useState<WebPublishStatusResponse | null>(null);
   const frame = useRef<HTMLIFrameElement>(null), close = useRef<HTMLButtonElement>(null), stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setShareStatus(null);
+  }, [game.id]);
+  const liveTriggerPlays = shareStatus?.active?.status === 'published'
+    ? (shareStatus.active.stats?.plays ?? 0)
+    : !shareStatus && game.shareStats?.status === 'published'
+      ? game.shareStats.plays
+      : undefined;
   // One play result per opened game: success when the game frame finished loading, failure when no playable page could be resolved.
   // Reloads and the catalogue swapping the built-in copy for the served game are not new plays.
   const playReported = useRef(false);
@@ -919,6 +950,16 @@ function GameProject({
       <div className="om-game-project-body">
         {status && <p className="om-game-status-line" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={14} />}{t(status)}</p>}
         {(gameTitle(game) === game.title || game.i18n?.[locale]?.title) && <p>{localized(game, 'description', locale)}</p>}
+        {mine && playable && !game.external && !offline && (
+          <GameShareStatsCard
+            gameId={game.id}
+            gameTitle={gameTitle(game)}
+            status={shareStatus}
+            onStatusChange={setShareStatus}
+            onOpenShare={() => setSharePopoverAutoOpen(true)}
+            onNotify={(message, tone) => notify(message, tone ?? 'info')}
+          />
+        )}
         <dl className="om-game-facts">
           <div><dt>{t('Genre')}</dt><dd>{t(genreLabels[game.genre])}</dd></div>
           {game.style && <div><dt>{t('Style')}</dt><dd>{t(styleLabels[game.style])}</dd></div>}
@@ -1017,6 +1058,7 @@ function GameProject({
             lazy
             side="top"
             align="end"
+            onStatusChange={setShareStatus}
             onNotify={(message, tone) => notify(message, tone ?? 'info')}
             onOpenAccount={onOpenAccount}
           />
@@ -1042,6 +1084,8 @@ function GameProject({
               revisionKey={game.updatedAt}
               autoOpen={sharePopoverAutoOpen}
               onAutoOpenConsumed={() => setSharePopoverAutoOpen(false)}
+              onStatusChange={setShareStatus}
+              triggerPlaysCount={mine ? liveTriggerPlays : undefined}
               onNotify={(message, tone) => notify(message, tone ?? 'info')}
               onOpenAccount={onOpenAccount}
             />
