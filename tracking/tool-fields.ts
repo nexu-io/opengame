@@ -8,6 +8,7 @@ const actionSets = {
   openmotion_job_manage: ['list', 'status', 'cancel', 'retry_save', 'resume'],
   openmotion_asset_manage: ['list', 'get', 'read', 'import', 'update', 'import_to_project', 'brand_kit', 'present_asset', 'browse_models', 'search_models', 'acquire_model'],
   openmotion_game_trailer: ['start', 'status'],
+  openmotion_game_cocos_assets: ['inspect', 'replace', 'stylize_batch'],
   openmotion_game_wechat: ['status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload'],
   openmotion_assets_use: assetActions,
   openmotion_assets: legacyAssetActions,
@@ -831,6 +832,10 @@ const invalidFields = [
   'scripts[][].intervalMs', 'scripts[][].action',
   'scripts[][].fromTick', 'scripts[][].toTick',
   'players', 'maxTicks', 'appid', 'step', 'version', 'desc', 'confirmMissing', 'present',
+  'maxContactSheetItems', 'items[].targetPath', 'items[].svg', 'items[].assetId', 'items[].versionId',
+  'items[].preserveAlphaMask', 'items[].outlineColor', 'items[].outlineWidth', 'items[].fit',
+  'stylePreset', 'targetPaths', 'targetPaths[]', 'roles', 'roles[]', 'excludePaths', 'excludePaths[]',
+  'outlineColor', 'outlineWidth', 'tintHex', 'tintStrength', 'saturation', 'brightness', 'pixelSize', 'grain',
   'skillId',
 ] as const;
 export const toolErrorCodes = [

@@ -72,7 +72,12 @@ button.om-game-chip:hover, .om-game-chip[aria-expanded="true"] { background: var
 .om-game-row h2 { display: flex; align-items: center; gap: var(--motion-space-8); margin: 0; }
 .om-game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--motion-space-16); }
 
-.om-game-tile { display: grid; gap: var(--motion-space-8); min-width: 0; }
+.om-game-tile { position: relative; display: grid; gap: var(--motion-space-8); min-width: 0; }
+.om-game-tile-actions { position: absolute; top: var(--motion-space-8); inset-inline-end: var(--motion-space-8); z-index: 3; display: inline-flex; align-items: center; gap: var(--motion-space-4); max-width: calc(100% - 16px); opacity: 0; transition: opacity var(--motion-duration-fast) var(--motion-ease-out); }
+.om-game-tile:hover .om-game-tile-actions, .om-game-tile:focus-within .om-game-tile-actions { opacity: 1; }
+.om-game-tile-action { display: inline-flex; align-items: center; gap: var(--motion-space-4); height: 26px; padding: 0 var(--motion-space-10); border: 0; border-radius: var(--motion-radius-full); background: color-mix(in srgb, var(--motion-neutral-n11) 75%, transparent); color: var(--motion-overlay-ink); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); white-space: nowrap; transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out); }
+.om-game-tile-action:is(:hover, :focus-visible) { background: var(--motion-accent); color: var(--motion-on-action); }
+@media (prefers-reduced-motion: reduce) { .om-game-tile-actions, .om-game-tile-action { transition: none; } }
 .om-game-tile-cover { position: relative; display: block; width: 100%; padding: 0; overflow: hidden; border: 0; border-radius: var(--motion-radius-lg); background: var(--motion-inset); cursor: pointer; }
 .om-game-tile-cover img { width: 100%; height: 100%; object-fit: cover; transition: transform .25s ease; }
 .om-game-tile-cover:hover:not(:disabled) img { transform: scale(1.04); }

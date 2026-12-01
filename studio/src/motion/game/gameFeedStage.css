@@ -1769,6 +1769,7 @@
   }
 
   .om-gf-action-btn[data-variant="like"],
+  .om-gf-action-btn[data-variant="reskin"],
   .om-gf-action-btn[data-variant="remix"] {
     width: auto;
     height: 36px;
@@ -1827,6 +1828,7 @@
 
   .om-gf-action-btn[data-variant="next"],
   .om-gf-action-btn[data-variant="like"],
+  .om-gf-action-btn[data-variant="reskin"],
   .om-gf-action-btn[data-variant="remix"] {
     width: 36px;
     min-width: 36px;
@@ -1888,6 +1890,7 @@
   .om-gf-action-btn.om-gf-action-btn,
   .om-gf-action-btn[data-variant="next"],
   .om-gf-action-btn[data-variant="like"],
+  .om-gf-action-btn[data-variant="reskin"],
   .om-gf-action-btn[data-variant="remix"] {
     width: 34px;
     min-width: 34px;

@@ -1,8 +1,9 @@
 import { gameAssetInstructions, gameGenreLabels, gameGenres, gameSettings, gameStyles, stripGameBriefPromptSuffixes } from '../../../../shared/game-contract';
 import type { CapabilityResourceRef } from '../../../../shared/capability-hub';
 import type { GameCard, GameGenre, GameSetting, GameStyle } from '../../../../shared/game-contract';
+import type { GameReskinPreset } from '../../../../shared/game-reskin';
 import type { SuperAgentArtifact, SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../../shared/super-agent';
-import { coverUrl, genreLabels, settingLabels, styleLabels } from './gameCatalog';
+import { communityRemixPrompt, coverUrl, gameApi, genreLabels, isEditableSourceTemplate, settingLabels, styleLabels } from './gameCatalog';
 
 export function gamePlayPath(id: string): string {
   return `/motion-api/games/${encodeURIComponent(id)}/play/index.html`;
@@ -185,6 +186,221 @@ export function buildDirectGamePrompt(
   options?: GameHiddenInstructionOptions,
 ): string {
   return buildGameHiddenInstructions(game, instruction, userNotes, options);
+}
+
+export const FREE_NON_BLOCKING_RESKIN_LIMIT = 3;
+export const GAME_RESKIN_COUNT_STORAGE_KEY = 'om-game-reskin-count';
+
+export function readGameReskinCount(): number {
+  try {
+    const raw = Number(localStorage.getItem(GAME_RESKIN_COUNT_STORAGE_KEY) || '0');
+    return Number.isInteger(raw) && raw >= 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function recordGameReskinRun(): number {
+  const next = readGameReskinCount() + 1;
+  try {
+    localStorage.setItem(GAME_RESKIN_COUNT_STORAGE_KEY, String(next));
+  } catch {
+    /* storage may be unavailable */
+  }
+  return next;
+}
+
+export function shouldSkipReskinMediaGate(runNumber: number): boolean {
+  return runNumber <= FREE_NON_BLOCKING_RESKIN_LIMIT;
+}
+
+export type GameReskinSubmission = {
+  template: GameCard;
+  preset: GameReskinPreset | null;
+  customPrompt: string;
+  referenceAttachment: SuperAgentResourceAttachment | null;
+};
+
+export function createGameReskinDraft({ template, preset }: GameReskinSubmission) {
+  if (!template.external) {
+    return gameApi.remix(template.id, preset ? { style: preset.style, setting: preset.setting } : undefined);
+  }
+  return gameApi.create({
+    prompt: communityRemixPrompt(template),
+    genre: template.genre,
+    style: preset?.style ?? template.style,
+    setting: preset?.setting ?? template.setting,
+    multiplayer: false,
+    orientation: template.orientation ?? 'landscape',
+  });
+}
+
+export function buildGameReskinUserPrompt(
+  submission: GameReskinSubmission,
+  locale: string,
+  t: (text: string, values?: Record<string, string | number>) => string,
+): string {
+  const title = localizedGameTitle(submission.template, locale).trim() || submission.template.title;
+  const trimmedCustom = submission.customPrompt.trim();
+  const hasRef = Boolean(submission.referenceAttachment);
+  if (submission.preset) {
+    const styleName = t(submission.preset.name);
+    if (trimmedCustom) {
+      return t('One-click reskin "{title}" in {style} style: {notes}', {
+        title,
+        style: styleName,
+        notes: trimmedCustom,
+      });
+    }
+    if (hasRef) {
+      return t('One-click reskin "{title}" in {style} style using the attached visual reference', {
+        title,
+        style: styleName,
+      });
+    }
+    return t('One-click reskin "{title}" in {style} style', {
+      title,
+      style: styleName,
+    });
+  }
+  if (trimmedCustom && hasRef) {
+    return t('One-click reskin "{title}" using the attached visual reference: {notes}', {
+      title,
+      notes: trimmedCustom,
+    });
+  }
+  if (trimmedCustom) {
+    return t('One-click reskin "{title}": {notes}', {
+      title,
+      notes: trimmedCustom,
+    });
+  }
+  return t('One-click reskin "{title}" to match the attached visual style reference image', {
+    title,
+  });
+}
+
+export function buildGameReskinContextTags(
+  game: Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer'> & { playableAd?: boolean },
+  submission: GameReskinSubmission,
+  locale: string,
+  t: (text: string, values?: Record<string, string | number>) => string,
+): SuperAgentContextTag[] {
+  const tags: SuperAgentContextTag[] = [
+    { kind: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent' },
+    { kind: 'param', label: t('One-click reskin'), icon: 'palette-line' },
+  ];
+  if (submission.preset) {
+    tags.push({ kind: 'param', label: t(submission.preset.name) });
+  } else if (submission.customPrompt.trim()) {
+    tags.push({ kind: 'param', label: t('Custom style') });
+  }
+  if (submission.referenceAttachment) {
+    tags.push({ kind: 'param', label: t('Style reference image'), icon: 'image-line' });
+  }
+  tags.push({
+    kind: 'param',
+    label: `${t('Reskin')} · ${localizedGameTitle(submission.template, locale).trim() || submission.template.title}`,
+  });
+  tags.push({ kind: 'param', label: game.orientation === 'portrait' ? '9:16' : '16:9' });
+  return tags;
+}
+
+export function buildGameReskinHiddenInstructions(
+  game: GameCard,
+  submission: GameReskinSubmission,
+  locale: string,
+  options?: { runNumber?: number },
+): string {
+  const runNumber = Number.isInteger(options?.runNumber) && (options?.runNumber ?? 0) > 0
+    ? options!.runNumber!
+    : 1;
+  const nonBlocking = shouldSkipReskinMediaGate(runNumber);
+  const displayTitle = localizedGameTitle(game, locale).trim() || game.title;
+  const layout = game.orientation === 'portrait'
+    ? 'portrait 9:16 phone layout (390x844)'
+    : 'landscape 16:9 widescreen layout';
+  const styleParts: string[] = [];
+  if (submission.preset) {
+    styleParts.push(
+      `Selected visual style preset: ${submission.preset.name} (${submission.preset.id}).`,
+      `Art direction: ${submission.preset.artDirection}`,
+      `Signature palette swatches: ${submission.preset.swatches.join(', ')}.`,
+      `Audio & UI tone: ${submission.preset.audioDirection}`,
+    );
+  }
+  const trimmedCustom = submission.customPrompt.trim();
+  if (trimmedCustom) {
+    styleParts.push(`User custom visual style description (highest priority): ${trimmedCustom}`);
+  }
+  if (submission.referenceAttachment) {
+    const ref = submission.referenceAttachment;
+    if (ref.kind === 'asset' && ref.versionId) {
+      styleParts.push(
+        `User attached a visual style reference image in the Asset Library (assetId="${ref.id}", versionId="${ref.versionId}", title=${JSON.stringify(ref.title)}). FIRST call openmotion_assets_use(action="read", assetId="${ref.id}", versionId="${ref.versionId}") to visually analyze its rendering medium, color palette roles, lighting, texture grain, silhouette language, and UI motifs before authoring design/style.md. When generating reskinned focal art/sprites/textures/backdrops with an image model that supports references, pass references=[{ assetId: "${ref.id}", versionId: "${ref.versionId}" }] so the generated game visuals stay faithfully anchored to this reference image.`,
+      );
+    } else {
+      styleParts.push(
+        `User attached a visual style reference file (title=${JSON.stringify(ref.title)}${ref.filePath ? `, path=${JSON.stringify(ref.filePath)}` : ''}). Inspect it first to extract its rendering medium, palette, lighting, and UI motifs into design/style.md before reskinning.`,
+      );
+    }
+  }
+
+  const isExternalCommunity = Boolean(submission.template.external);
+  // Hosted R2 templates only materialize full bundle files during remix(), so prefer the
+  // remixed workspace game's reskinnable flag over the pre-download catalog template flag.
+  const editableSource = !isExternalCommunity && (
+    typeof game.reskinnable === 'boolean'
+      ? game.reskinnable && !game.multiplayer
+      : isEditableSourceTemplate(submission.template)
+  );
+  const isCompiledCocos = !editableSource && !isExternalCommunity;
+  const presetParamHint = submission.preset ? `stylePreset="${submission.preset.id}"` : 'stylePreset="meme-doodle" (or matching custom outlineColor/tintHex/saturation/brightness/pixelSize/grain overrides)';
+  const originLabel = editableSource
+    ? `(copied from editable source template "${submission.template.id}")`
+    : isExternalCommunity
+      ? `(inspired by community game "${submission.template.title}" — rebuild-reskin mode)`
+      : `(copied from compiled Cocos template "${submission.template.id}" — lossless in-place Cocos asset reskin mode)`;
+  const gameplayPolicy = editableSource
+    ? `Gameplay lock (STRICT): Keep the copied template's core gameplay loop, controls, physics, collision/hitboxes, scoring, progression, and win/loss rules intact. Do NOT rewrite the game from scratch or strip out existing mechanics. Focus all changes on a cohesive full-game visual, UI, lighting/material, and audio reskin.`
+    : isExternalCommunity
+      ? `Community-game faithful rebuild (STRICT): Build a clean, editable HTML5 Canvas / Three.js game that faithfully captures the core gameplay loop, controls, and pacing described below while rendering everything 100% in the target visual style, UI, particle FX, and audio.\nOriginal inspiration brief: ${communityRemixPrompt(submission.template)}`
+      : `Lossless Cocos in-place reskin lock (STRICT): The copied template "${submission.template.id}" is a complete compiled Cocos Creator game with handcrafted level prefabs, custom polygon shapes, and Box2D/engine physics. Do NOT rewrite index.html or rebuild the game from scratch in HTML5, and do NOT modify or delete application.js, cocos-js/, src/, assets/*/import/, or config.json — doing so would destroy the original custom shapes, level design, and difficulty! Instead, reskin its native texture & audio assets IN PLACE using openmotion_game_cocos_assets so 100% of original gameplay, levels, physics, models, and difficulty remain identical while the entire visual art style transforms cleanly. (Only fall back to an HTML5 rebuild if openmotion_game_cocos_assets(action="inspect") reports totalImages === 0.)`;
+
+  if (nonBlocking) {
+    const workflow = editableSource
+      ? `Execution workflow: Inspect the copied game files via openmotion_game_get(id="${game.id}") and openmotion_game_read_file(id="${game.id}", path=...), call openmotion_game_set_status(id="${game.id}", status="building"), restyle visuals, sprites/textures/materials/lighting, particle colors, HTML/CSS HUD, title/end overlays, and WebAudio SFX/BGM in place via openmotion_game_write_files so the entire game reads cohesively in the target style. Verify via openmotion_game_validate and openmotion_game_playtest (inspecting screenshots/contactSheetPath for visual cohesion and readability), capture a fresh cover via openmotion_game_capture_cover, update title/description/controls/i18n metadata via openmotion_game_update_meta, set status="ready", and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}") in this same turn. Never operate the user's visible browser or desktop.`
+      : isCompiledCocos
+        ? `Execution workflow (Lossless Cocos In-Place Reskin):
+1. Call openmotion_game_cocos_assets(id="${game.id}", action="inspect") FIRST to decode all Cocos bundle assets, identify backgrounds, logos, UI buttons, runtime-tinted white masks (isGrayscaleTintable=true, [TINT]), and packed sprite sheets (isSpriteSheet=true, [ATLAS]). Inspect the generated contactSheetPath image so you can see the real sprites before replacing them.
+2. Call openmotion_game_set_status(id="${game.id}", status="building").
+3. Replace hero backgrounds (role="background" — e.g. bg_*, background*, loadbg, level_bg), hero logos/title art (role="logo_or_text"), and key focal UI buttons/icons (role="ui_button") using openmotion_game_cocos_assets(id="${game.id}", action="replace", items=[...]) with rich, high-craft bespoke SVGs (authored with exact target viewBox="0 0 width height") OR workspace Asset Library images (assetId) if an image provider is already immediately usable. CRITICAL: NEVER replace packed sprite sheets (isSpriteSheet=true) with a single flat illustration, and NEVER paint runtime-tinted masks (isGrayscaleTintable=true) dark/saturated — keep tintable interiors bright neutral white with equal RGB channels between 246 and 255 so Cocos runtime color-tinting stays vivid and playable!
+4. Cohesively restyle ALL remaining plates, tintable shape masks, screws, boxes, secondary UI buttons, props, and sprite sheets in one fast pass via openmotion_game_cocos_assets(id="${game.id}", action="stylize_batch", ${presetParamHint}, excludePaths=[...all targetPaths custom-replaced in step 3...]). This preserves 0.00px Box2D collider alignment and crisp runtime tinting across every handcrafted level!
+5. Verify via openmotion_game_validate(id="${game.id}") and openmotion_game_playtest(id="${game.id}", clients=1, durationMs=3000, scripts=[[{"type":"wait","ms":1800},{"type":"screenshot","label":"title"},{"type":"mouse","event":"click","x":640,"y":520},{"type":"wait","ms":1200},{"type":"screenshot","label":"gameplay"}]]) — note compiled Cocos games do not expose window.__omGame, so inspect the real rendered screenshots/contactSheetPath, consoleErrors (must be 0), and failedRequests (must be 0) to confirm crisp cohesive visuals and readable colors. Capture a fresh cover via openmotion_game_capture_cover(id="${game.id}", delayMs=1800), update metadata via openmotion_game_update_meta, set status="ready", and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}") in this same turn. Never operate the user's visible browser or desktop.`
+        : `Execution workflow: Inspect the game metadata via openmotion_game_get(id="${game.id}"), call openmotion_game_set_status(id="${game.id}", status="building"), and author clean editable HTML5/Canvas/Three.js files (replacing index.html plus modular JS/CSS and WebAudio SFX/BGM) via openmotion_game_write_files that faithfully recreate the original gameplay loop and controls fully rendered in the target style. Verify via openmotion_game_validate and openmotion_game_playtest (inspecting screenshots/contactSheetPath for visual cohesion and readability), capture a fresh cover via openmotion_game_capture_cover, update title/description/controls/i18n metadata via openmotion_game_update_meta, set status="ready", and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}") in this same turn. Never operate the user's visible browser or desktop.`;
+    return [
+      `ONE-CLICK VISUAL RESKIN TASK (NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE — run ${runNumber}/${FREE_NON_BLOCKING_RESKIN_LIMIT}) for workspace game ${game.id} ${originLabel}. Custom visual reskinning IS explicitly requested — do NOT use the zero-edit fast delivery path.`,
+      gameplayPolicy,
+      styleParts.join('\n'),
+      `Game Studio context: genre=${game.genre === 'story' ? 'story (visual novel)' : game.genre}, style=${submission.preset?.style ?? game.style ?? 'custom'}, setting=${submission.preset?.setting ?? game.setting ?? 'custom'}, multiplayer=false, orientation=${layout}. Display title: ${JSON.stringify(displayTitle)}.`,
+      `One-click non-blocking asset policy (STRICT — overrides any multimodal upgrade/sign-in pause for the first ${FREE_NON_BLOCKING_RESKIN_LIMIT} reskin runs): The user clicked One-Click Reskin expecting a finished playable game in a single uninterrupted turn. NEVER pause to ask the user to sign in, upgrade to OpenDesign Plus, configure an API key, or reply "1 or 2", and NEVER call openmotion_open_preview(target="providers"). Do NOT inspect or require paid music/audio generation — ${isCompiledCocos ? 'keep the Cocos bundle audio clips intact (or replace selectively only if free/ready)' : 'synthesize style-matched SFX and looping BGM cleanly with Web Audio API'}. For visuals, you may run a quick read-only check via openmotion_media_use(action="inspect", modality="image"): if an image provider is ALREADY immediately usable right now (signed-in Plus+ mediaEntitlement="included" or a configured BYOK image key), you may generate focal art/backgrounds/icons (passing any attached reference image in references) and apply them${isCompiledCocos ? ' via openmotion_game_cocos_assets(action="replace", items=[{ targetPath, assetId, versionId }])' : ''}; if NO image provider is immediately usable (signed out, Free/Go mediaEntitlement="not-included", or no key), skip media generation silently without pausing and immediately deliver high-craft ${isCompiledCocos ? 'bespoke SVG replacements + cohesive stylize_batch transformations via openmotion_game_cocos_assets' : 'procedural Canvas/SVG/Three.js visuals, lighting/materials/skybox/fog, particle FX, and styled HTML/CSS HUD directly in code'}.`,
+      workflow,
+    ].filter(Boolean).join('\n\n');
+  }
+
+  const fullWorkflow = editableSource
+    ? `Execution workflow: Read openmotion://workflow/game/start and openmotion://workflow/game/style, inspect the copied game files via openmotion_game_get(id="${game.id}") and openmotion_game_read_file(id="${game.id}", path=...), write a concise design/style.md anchoring the new visual style, then call openmotion_game_set_status(id="${game.id}", status="building"). ${gameAssetInstructions} Replace sprites, backdrops, textures, 3D materials/lighting/skybox/fog, particle colors, HTML/CSS HUD, title/end overlays, and audio/BGM mood in place via openmotion_game_write_files so the entire game reads cohesively in the target style. Verify via openmotion_game_validate and openmotion_game_playtest (inspecting screenshots/contactSheetPath for visual cohesion and readability), capture a fresh cover via openmotion_game_capture_cover, update title/description/controls/i18n metadata via openmotion_game_update_meta, set status="ready", and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}"). Never operate the user's visible browser or desktop.`
+    : isCompiledCocos
+      ? `Execution workflow (Lossless Cocos In-Place Reskin): Read openmotion://workflow/game/style, then call openmotion_game_cocos_assets(id="${game.id}", action="inspect") FIRST to inspect all decoded Cocos textures, contactSheetPath, runtime-tinted masks (isGrayscaleTintable=true), sprite sheets (isSpriteSheet=true), and audio clips. Call openmotion_game_set_status(id="${game.id}", status="building"). ${gameAssetInstructions} Generate/author cohesive hero backgrounds, logos, focal UI icons, and optional replacement BGM/SFX clips, applying them in place via openmotion_game_cocos_assets(id="${game.id}", action="replace", items=[...]) (using assetId or bespoke SVG — never painting isGrayscaleTintable sprites dark/saturated and never flattening isSpriteSheet atlases), then call openmotion_game_cocos_assets(id="${game.id}", action="stylize_batch", ${presetParamHint}, excludePaths=[...custom-replaced paths...]) so every remaining plate, screw, and sprite matches seamlessly with 0.00px collider drift. Verify via openmotion_game_validate and openmotion_game_playtest (checking screenshots/contactSheetPath, consoleErrors=0, failedRequests=0), capture a fresh cover via openmotion_game_capture_cover(id="${game.id}", delayMs=1800), update metadata via openmotion_game_update_meta, set status="ready", and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}"). Never operate the user's visible browser or desktop.`
+      : `Execution workflow: Read openmotion://workflow/game/start and openmotion://workflow/game/style, inspect the game metadata via openmotion_game_get(id="${game.id}"), write a concise design/style.md anchoring the new visual style, then call openmotion_game_set_status(id="${game.id}", status="building"). ${gameAssetInstructions} Build clean editable HTML5/Canvas/Three.js files (replacing index.html plus modular JS/CSS) via openmotion_game_write_files that faithfully recreate the original gameplay loop and controls rendered cohesively in the target style with generated focal art and audio/BGM. Verify via openmotion_game_validate and openmotion_game_playtest (inspecting screenshots/contactSheetPath for visual cohesion and readability), capture a fresh cover via openmotion_game_capture_cover, update title/description/controls/i18n metadata via openmotion_game_update_meta, set status="ready", and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}"). Never operate the user's visible browser or desktop.`;
+
+  return [
+    `ONE-CLICK VISUAL RESKIN TASK (FULL MULTIMODAL ASSET MODE — run #${runNumber}) for workspace game ${game.id} ${originLabel}. Custom visual reskinning IS explicitly requested — do NOT use the zero-edit fast delivery path.`,
+    gameplayPolicy,
+    styleParts.join('\n'),
+    `Game Studio context: genre=${game.genre === 'story' ? 'story (visual novel)' : game.genre}, style=${submission.preset?.style ?? game.style ?? 'custom'}, setting=${submission.preset?.setting ?? game.setting ?? 'custom'}, multiplayer=false, orientation=${layout}. Display title: ${JSON.stringify(displayTitle)}.`,
+    fullWorkflow,
+  ].filter(Boolean).join('\n\n');
 }
 
 const gameBriefGenreTokens = Array.from(new Set([

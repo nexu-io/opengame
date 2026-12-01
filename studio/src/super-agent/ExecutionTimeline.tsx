@@ -2359,6 +2359,16 @@ export function ExecutionTimeline({
                   || heroDeliverables[0].kind === 'asset-image'
                   || heroDeliverables[0].kind === 'asset-video'
                 );
+              const isReskinTurn = Boolean(
+                turn.user?.contextTags?.some(tag => tag.icon === 'palette-line')
+                || (turn.user?.text && /one-click reskin|一键换皮|一键换肤/i.test(turn.user.text)),
+              );
+              const hasSourceCompare = Boolean(
+                useHeroSingleLayout
+                && isReskinTurn
+                && heroDeliverables[0]?.kind === 'game-project'
+                && heroDeliverables[0]?.sourceTemplate,
+              );
 
               const filesChangedSection = !isActiveTurn && turn.changedFiles.length > 0 ? (
                 <FilesChangedCard
@@ -2375,12 +2385,14 @@ export function ExecutionTimeline({
                 <div
                   className="om-sa-deliverables-group"
                   data-layout={useHeroSingleLayout ? 'hero' : undefined}
+                  data-compare={hasSourceCompare || undefined}
                 >
                   {heroDeliverables.length > 0 && (
                     <div
                       className="om-sa-deliverables"
                       data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
                       data-layout={useHeroSingleLayout ? 'hero' : undefined}
+                      data-compare={hasSourceCompare || undefined}
                     >
                       {heroDeliverables.map(artifact => (
                         <ArtifactDeliverableCard
@@ -2390,6 +2402,12 @@ export function ExecutionTimeline({
                           chatId={chat.id}
                           layout={useHeroSingleLayout ? 'hero' : 'default'}
                           isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
+                          isSourceActiveInViewer={Boolean(
+                            activeViewerArtifactId
+                            && artifact.sourceTemplate
+                            && activeViewerArtifactId === `game:${artifact.sourceTemplate.projectId}`,
+                          )}
+                          showSourceComparison={isReskinTurn}
                           onOpenArtifactId={onOpenArtifactId}
                           onCopyText={onCopyText}
                           onNotify={onNotify}

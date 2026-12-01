@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WorkspaceStore } from '../workspace.ts';
+import { mcpRegistry } from '../mcp.ts';
 import { Phase1Service } from '../phase1.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { MCP_HTTP_PATH } from '../shared/mcp-http.ts';
@@ -136,13 +137,16 @@ test('E2E stdio MCP: Kernel v2 handshake, 15-tool budget, 3-scheme resources/rea
   const videoTool = uiList.result.tools.find((tool: any) => tool.name === opendesignShowVideoTool.name);
   assert.ok(videoTool._meta?.ui?.resourceUri, 'MCP App must carry static _meta.ui.resourceUri');
 
-  // 3. Default mode (unset OPENDESIGN_MCP_KERNEL) -> 100% backward compatible (openmotion, 39 tools)
+  // 3. Default mode exposes the registered OpenMotion phase-one tools.
   const legacy = await spawnStdioMcp(dir, { OPENDESIGN_MCP_KERNEL: '' });
   t.after(() => legacy.close());
   const legacyInit = await legacy.request('initialize', { protocolVersion: '2025-11-25', capabilities: {} });
   assert.equal(legacyInit.result.serverInfo.name, 'openmotion');
   const legacyList = await legacy.request('tools/list');
-  assert.equal(legacyList.result.tools.length, 39);
+  assert.deepEqual(
+    legacyList.result.tools.map((tool: { name: string }) => tool.name).sort(),
+    mcpRegistry('phase1').tools.map(tool => tool.name).sort(),
+  );
 });
 
 test('E2E Streamable HTTP MCP: Full Game + Design + Motion lifecycles, workflow catalog fallback, and parallel Legacy coexistence', async t => {

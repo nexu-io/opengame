@@ -18,11 +18,11 @@ import { setupReadmeUrl, setupSkillUrl } from '../shared/integration.ts';
 import { readWorkflowResource, workflowResources } from '../shared/workflow.ts';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+const phaseOneToolNames = phase1Tools.map(tool => tool.name).sort();
 
-test('MCP registry exposes 39 phase-1 tools including the 4 capability meta-tools, 13 game and 4 design tools and design workflow resources', async () => {
-  assert.equal(phase1Tools.length, 39);
+test('MCP registry exposes the phase-one tools and design workflow resources', async () => {
   const registry = createToolRegistry(phase1Tools, 'phase1');
-  assert.equal(registry.tools.length, 39);
+  assert.deepEqual(registry.tools.map(tool => tool.name).sort(), phaseOneToolNames);
   for (const name of DESIGN_TOOL_NAMES) {
     assert(registry.tools.some(t => t.name === name), `missing tool ${name}`);
   }
@@ -157,7 +157,7 @@ test('stdio MCP subprocess runs all 4 openmotion_design_* tools and openmotion-d
     assert.equal(init.serverInfo.version, pkgVersion);
 
     const listed = await send('tools/list');
-    assert.equal(listed.tools.length, 39);
+    assert.deepEqual(listed.tools.map((tool: { name: string }) => tool.name).sort(), phaseOneToolNames);
     for (const name of DESIGN_TOOL_NAMES) assert.ok(listed.tools.some((tool: any) => tool.name === name), `missing ${name}`);
 
     const guide = await send('resources/read', { uri: 'openmotion://workflow/design/start' });

@@ -1,8 +1,21 @@
 import { gameGenres, gameStyles, gameSettings } from './game-contract.ts';
+import { GAME_RESKIN_PRESETS } from './game-reskin.ts';
 const reads = { readOnlyHint: true, openWorldHint: false };
 const writes = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 const object = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 const id = { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,100}$' };
+const cocosStylePresetEnum = GAME_RESKIN_PRESETS.map(p => p.id);
+const cocosRoleEnum = ['background', 'shape_mask', 'ui_button', 'logo_or_text', 'prop_or_sprite', 'sprite_sheet', 'tiny_utility', 'audio'];
+const cocosReplaceItem = object({
+  targetPath: { type: 'string', minLength: 1, maxLength: 260 },
+  svg: { type: 'string', minLength: 1, maxLength: 524288 },
+  assetId: { type: 'string', minLength: 1, maxLength: 120 },
+  versionId: { type: 'string', minLength: 1, maxLength: 120 },
+  preserveAlphaMask: { type: 'boolean' },
+  outlineColor: { type: 'string', pattern: '^#?[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$' },
+  outlineWidth: { type: 'integer', minimum: 1, maximum: 24 },
+  fit: { enum: ['fill', 'cover', 'contain'] },
+}, ['targetPath']);
 const brief = object({ prompt: { type:'string',minLength:1,maxLength:20000 }, multiplayer: { type:'boolean', description:'Optional compatibility field. Must be false; all new games are single-player.' }, genre:{ type:'string', enum:[...gameGenres], description:'Optional game genre; omit when unspecified.' }, style:{ type:'string', enum:[...gameStyles], description:'Optional visual style; omit when unspecified.' }, setting:{ type:'string', enum:[...gameSettings], description:'Optional game setting; omit when unspecified.' }, orientation:{ type:'string', enum:['landscape','portrait'] }, playableAd:{ type:'boolean', description:'Portrait single-player only: build a playable ad (instant play, hand tutorial, short levels, end card with a call to action).' } },['prompt']);
 const metadataText = {
   title: { type:'string', minLength:1, maxLength:200 },
@@ -34,6 +47,27 @@ export const gameTools = [
   { name:'openmotion_game_validate',title:'OpenMotion · Validate Game',description:'Check entry scripts and stylesheets for missing local files or sources blocked by the preview. Reject CDN dependencies in playable ads while allowing app-store CTA destinations; block multiplayer room-code inputs and Join room buttons, warn when the client never reads ?room=, and multiplayer logic.js named exports/determinism; dry-run 50 ticks with two players and JSON views. Returns non-blocking warnings for a missing cover or fewer than 20 approximate changed kit logic lines, plus a reminder per missing design/plan.md, design/assets.csv and design/verification.md. Use openmotion_game_playtest for headless multiplayer evidence; this does not prove gameplay quality.',inputSchema:object({id},['id']),annotations:reads },
   { name:'openmotion_game_set_status',title:'OpenMotion · Set Game Status',description:'Set a workspace game to building, ready or failed. Ready alone does not establish validation or publication.',inputSchema:object({id,status:{enum:['building','ready','failed']}},['id','status']),annotations:{...writes,idempotentHint:true} },
   { name:'openmotion_game_publish',title:'OpenMotion · Publish Game',description:'Revalidate and list a workspace game in the local game market. Requires authorized local publication. Returns three short nextSteps prompts derived from design/plan.md when available, playUrl, non-blocking warnings for a prompt-like title or missing cover and, for multiplayer, roomInviteUrlPattern. No internet hosting; room simulation is ephemeral in one local process and starts after join/start. Joined messages include a session reconnectToken: return it on join within 30 seconds to reclaim a disconnected seat; running rooms accept late joins up to maxPlayers.',inputSchema:object({id},['id']),annotations:{...writes,idempotentHint:true} },
+  { name:'openmotion_game_cocos_assets',title:'OpenMotion · Cocos Game Assets',
+    description:'Lossless in-place asset inspection and visual reskinning for compiled Cocos Creator 2.x/3.x games. Keeps original engine JS, Box2D physics, and all handcrafted level prefabs 100% untouched. action="inspect" decodes Cocos UUIDs to semantic names, detects runtime-tinted white masks (isGrayscaleTintable) and packed sprite sheets (isSpriteSheet), and writes a labeled contact sheet at design/cocos-assets-sheet.png for an owned project. action="replace" overwrites 1–40 native image/audio assets at exact original dimensions, format, and optional alpha silhouette from bespoke SVG or workspace Asset Library media (assetId). action="stylize_batch" cohesively transforms all matching textures in a target stylePreset while keeping runtime-tinted masks bright neutral white with 0.00px collider drift.',
+    inputSchema:object({
+      id,
+      action:{ enum:['inspect','replace','stylize_batch'] },
+      maxContactSheetItems:{ type:'integer', minimum:1, maximum:60 },
+      items:{ type:'array', minItems:1, maxItems:40, items:cocosReplaceItem },
+      stylePreset:{ enum:cocosStylePresetEnum },
+      targetPaths:{ type:'array', minItems:1, maxItems:300, items:{ type:'string', minLength:1, maxLength:260 } },
+      roles:{ type:'array', minItems:1, maxItems:8, items:{ enum:cocosRoleEnum } },
+      excludePaths:{ type:'array', minItems:1, maxItems:300, items:{ type:'string', minLength:1, maxLength:260 } },
+      outlineColor:{ type:'string', pattern:'^#?[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$' },
+      outlineWidth:{ type:'integer', minimum:1, maximum:24 },
+      tintHex:{ type:'string', pattern:'^#?[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$' },
+      tintStrength:{ type:'number', minimum:0, maximum:1 },
+      saturation:{ type:'number', minimum:0, maximum:3 },
+      brightness:{ type:'number', minimum:0.2, maximum:2 },
+      pixelSize:{ type:'integer', minimum:1, maximum:16 },
+      grain:{ type:'number', minimum:0, maximum:25 },
+    },['id','action']),
+    annotations:writes },
   { name:'openmotion_game_wechat', title:'OpenMotion · WeChat Mini Game',
     description:'Guide WeChat Mini Game publishing in this conversation, one step per message, following the openmotion-game Skill WeChat guide (openmotion://workflow/game/wechat). Read status first (read-only); all other actions persist progress. set_appid stores an AppID; confirm records account/testers/category/review/filing/release. Keys are chosen with the file control the page shows under your message; it never reaches you: never request key text or paths. ip_check, preview and upload contact WeChat. Preview returns only a QR image URL. Upload requires user authorization; defaults to nextVersion and OpenDesign upload. If outcome is unknown, ask the user to check Mini Program console → Management → Version management → Development versions, then confirm_upload(present). Retrying the same uncertain version is refused unless confirmMissing=true. Every successful action returns full progress and game metadata for drafting review copy.',
     inputSchema:object({ id, action:{enum:['status','set_appid','confirm','confirm_upload','ip_check','preview','upload']},
@@ -63,7 +97,7 @@ export function isGameCatalogListId(rawId: unknown): boolean {
 
 /** MCP discovery describes the most permissive action; authorization uses the actual action. */
 export function gameToolAnnotations(name: string, args: unknown) {
-  if (name !== 'openmotion_game_wechat') return undefined;
   const action = (args as { action?: unknown } | null)?.action;
+  if (name !== 'openmotion_game_wechat') return undefined;
   return action === 'status' ? reads : { ...writes, openWorldHint: ['ip_check','preview','upload'].includes(String(action)) };
 }

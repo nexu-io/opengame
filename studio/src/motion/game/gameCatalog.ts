@@ -295,3 +295,18 @@ export function isTopEarningGame(game: Pick<GameCard, 'tags'>): boolean {
   const needle = TOP_EARNING_TAG.toLowerCase();
   return Array.isArray(game.tags) && game.tags.some((tag) => tag.trim().toLowerCase() === needle);
 }
+
+/** True when a game template has editable HTML5/Three.js source that can be reskinned in place. */
+export function isEditableSourceTemplate(
+  game: Pick<GameCard, 'multiplayer' | 'reskinnable'> & { external?: unknown },
+): boolean {
+  if (game.external || game.multiplayer) return false;
+  return game.reskinnable !== false;
+}
+
+/** True when a game can enter the one-click reskin flow (in-place for source templates, faithful HTML5 rebuild-reskin for compiled Cocos or community games). */
+export function isGameReskinnable(
+  game: Pick<GameCard, 'multiplayer'>,
+): boolean {
+  return !game.multiplayer;
+}

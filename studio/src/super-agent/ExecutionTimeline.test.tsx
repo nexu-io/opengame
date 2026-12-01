@@ -1161,6 +1161,11 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
           scenario: 'portrait',
           projectId: 'fruit-stack',
           url: '/motion-api/games/fruit-stack/play/index.html',
+          sourceTemplate: {
+            projectId: 'fruit-original',
+            title: 'Fruit Stack Template',
+            url: '/motion-api/games/fruit-original/play/index.html',
+          },
           createdAt: now - 20_000,
           updatedAt: now - 10_000,
         },
@@ -1200,6 +1205,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(heroCards[0].textContent).toContain('叠叠果摊');
     expect(heroCards[0].textContent).toContain('右侧试玩中');
     expect(heroCards[0].getAttribute('data-portrait-cover')).toBe('true');
+    expect(container.querySelector('.om-sa-deliverables-group[data-compare]')).toBeNull();
 
     // Supporting media assets split into visual gallery cards and compact audio rows below Hero
     expect(container.querySelectorAll('.om-sa-visual-card')).toHaveLength(1);

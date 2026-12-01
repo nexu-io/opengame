@@ -715,6 +715,10 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
       presentedAt: 1000,
     };
 
+    // This test controls the iframe's readiness with load and startup events.
+    const browserSettings = (window as Window & { happyDOM?: { settings: { enableIframePageLoading: boolean } } }).happyDOM?.settings;
+    const previousIframeLoading = browserSettings?.enableIframePageLoading;
+    if (browserSettings) browserSettings.enableIframePageLoading = false;
     try {
       vi.mocked(globalThis.fetch).mockImplementation(async (input: RequestInfo | URL) => {
         const url = String(input);
@@ -731,12 +735,12 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
       });
       setMotionSignedIn(undefined);
       await renderViewer([artifact], artifact.id, { gameFeed: bridge, onUseGameInAgent: vi.fn() });
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
+      const iframeSelector = `.om-gf-frame-iframe[title="${sample.title}"][src]`;
+      await vi.waitFor(async () => {
+        await act(async () => { await Promise.resolve(); });
+        expect(container.querySelector(iframeSelector)).not.toBeNull();
       });
-      const iframe = container.querySelector<HTMLIFrameElement>(`iframe[title="${sample.title}"]`)!;
-      expect(iframe).not.toBeNull();
+      const iframe = container.querySelector<HTMLIFrameElement>(iframeSelector)!;
       await act(async () => {
         window.dispatchEvent(new MessageEvent('message', {
           source: iframe.contentWindow,
@@ -745,6 +749,7 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
         iframe.dispatchEvent(new Event('load'));
         await Promise.resolve();
       });
+      expect(container.querySelector('.om-gf-poster-progress')).toBeNull();
       await act(async () => {
         vi.advanceTimersByTime(FEED_HIGH_INTENT_PLAY_MS + 100);
         await Promise.resolve();
@@ -754,6 +759,9 @@ describe('ArtifactBrowserPane external game iframe reveal', () => {
       expect(dotLabels).toContain('1-Click Remix');
       expect(dotLabels).not.toContain('1-Click Remix & Sign In');
     } finally {
+      if (browserSettings && previousIframeLoading !== undefined) {
+        browserSettings.enableIframePageLoading = previousIframeLoading;
+      }
       setMotionSignedIn(undefined);
     }
   });

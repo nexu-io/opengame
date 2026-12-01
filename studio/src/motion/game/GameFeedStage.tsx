@@ -192,6 +192,7 @@ export interface GameFeedStageProps {
   onPrevious: () => void;
   onNext: () => void;
   onReplay: () => void;
+  onReskin?: () => void;
   /** Remix this game; `area` attributes the click (the rail is `game_detail`). */
   onRemix?: (area?: 'game_detail' | 'game_news') => void;
   onShare?: () => void;
@@ -223,6 +224,7 @@ export function GameFeedStage({
   onPrevious,
   onNext,
   onReplay,
+  onReskin,
   onRemix,
   onShare,
   isSignedIn: isSignedInProp,
@@ -1142,6 +1144,25 @@ export function GameFeedStage({
               {formattedLikes}
             </span>
           </div>
+
+          {canRemix && onReskin && (
+            <div className="om-gf-rail-item" data-action="reskin">
+              <Tooltip label={t('One-click reskin')} side="left">
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-gf-action-btn"
+                  data-variant="reskin"
+                  aria-label={t('One-click reskin')}
+                  onClick={onReskin}
+                >
+                  <RemixIcon name="palette-line" size={17} />
+                  <span className="om-gf-dock-inline-label">{t('One-click reskin')}</span>
+                </Button>
+              </Tooltip>
+              <span className="om-gf-rail-label">{t('One-click reskin')}</span>
+            </div>
+          )}
 
           {canRemix && onRemix && (
             <div className="om-gf-rail-item" data-action="remix">

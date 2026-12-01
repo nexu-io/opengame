@@ -63,15 +63,24 @@ import {
 import {
   buildGameContextTags,
   buildGameHiddenInstructions,
+  buildGameReskinContextTags,
+  buildGameReskinHiddenInstructions,
+  buildGameReskinUserPrompt,
+  createGameReskinDraft,
   buildGameUserPrompt,
   isBuiltInTemplateCopyInstruction,
   planRemixCopySend,
   localizedGameTitle,
   matchesDefaultGameDescription,
+  readGameReskinCount,
+  recordGameReskinRun,
   toGameArtifact,
   toGameResourceAttachment,
+  type GameReskinSubmission,
 } from '../motion/game/gameSuperAgent';
 import { reportGameCreate } from '../motion/game/gameTracking';
+import type { AppToast } from '../utils/studioHelpers';
+import { GameReskinDrawer } from './GameReskinDrawer';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRuntimes';
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
@@ -256,6 +265,7 @@ export function ConversationStream({
   attachments,
   draftSeed = null,
   gameTemplateSeed = null,
+  gameReskinSeed = null,
   agents,
   agentsLoaded = true,
   runtimes,
@@ -338,6 +348,7 @@ export function ConversationStream({
     designModule?: SuperAgentDesignModuleId;
   } | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
+  gameReskinSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
   agentsLoaded?: boolean;
   runtimes?: AgentRuntimeInfo[];
@@ -400,7 +411,7 @@ export function ConversationStream({
   onOpenFilePath?: (filePath: string, label?: string) => void;
   onOpenWebUrl?: (url: string) => void;
   onCopyText: (text: string) => void;
-  onNotify?: (message: string, tone?: 'info' | 'error') => void;
+  onNotify?: (message: string, tone?: 'info' | 'error', action?: AppToast['action']) => void;
   onRateTurn?: (input: SuperAgentTurnFeedbackSubmit) => Promise<void> | void;
   onRunCommand?: (command: ComposerCommandId) => void;
   onOpenAccountSettings?: () => void;
@@ -453,6 +464,8 @@ export function ConversationStream({
     ...initialResolvedMode.optionsPatch,
   }));
   const [scaffoldingGame, setScaffoldingGame] = useState(false);
+  const [reskinTemplate, setReskinTemplate] = useState<GameCard | null>(null);
+  const [submittingReskin, setSubmittingReskin] = useState(false);
   const [pendingSubmission, setPendingSubmission] = useState<{
     id: string;
     text: string;
@@ -615,6 +628,14 @@ export function ConversationStream({
     setGameExampleDraft(getGameRemixPrompt(picked));
     requestAnimationFrame(focusModeComposer);
   }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, getGameRemixPrompt, setGameExampleDraft, updateModeOptions]);
+
+  const appliedGameReskinSeedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!gameReskinSeed || appliedGameReskinSeedRef.current === gameReskinSeed.id) return;
+    appliedGameReskinSeedRef.current = gameReskinSeed.id;
+    if (gameReskinSeed.game.multiplayer) return;
+    setReskinTemplate(gameReskinSeed.game);
+  }, [gameReskinSeed]);
 
   useEffect(() => {
     if (folderInputRef.current) {
@@ -1630,6 +1651,46 @@ export function ConversationStream({
     }
   };
 
+  const handleSubmitReskin = useCallback(async (submission: GameReskinSubmission) => {
+    if (submittingReskin || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmittingReskin(true);
+    try {
+      const created = await createGameReskinDraft(submission);
+      rememberInstruction(created.game.id, created.agentInstruction);
+      const displayTitle = localizedGameTitle(created.game, locale);
+      const ready = created.game.status === 'ready' || created.game.status === 'published';
+      const nextRunNumber = readGameReskinCount() + 1;
+      const userVisiblePrompt = buildGameReskinUserPrompt(submission, locale, t);
+      const hiddenInstructions = buildGameReskinHiddenInstructions(created.game, submission, locale, { runNumber: nextRunNumber });
+      const contextTags = buildGameReskinContextTags(created.game, submission, locale, t);
+      const nextAttachments: SuperAgentResourceAttachment[] = [
+        ...(submission.referenceAttachment ? [submission.referenceAttachment] : []),
+        toGameResourceAttachment(created.game, displayTitle),
+      ];
+      setReskinTemplate(null);
+      clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
+      followRef.current = true;
+      const ok = await onSend(userVisiblePrompt, {
+        hiddenInstructions,
+        contextTags,
+        mode: 'game',
+        overrideAttachments: nextAttachments,
+        ...(ready ? { initialArtifact: toGameArtifact(created.game, displayTitle) } : {}),
+      });
+      if (ok) {
+        recordGameReskinRun();
+      } else {
+        setReskinTemplate(submission.template);
+      }
+    } catch (error) {
+      onError(error instanceof Error ? error.message : t('Could not start one-click reskin'));
+    } finally {
+      setSubmittingReskin(false);
+      submittingRef.current = false;
+    }
+  }, [locale, onError, onSend, submittingReskin, t]);
+
   const handleFilesUpload = async (input: File[] | FileList | null) => {
     const fileList = input ? Array.from(input).slice(0, 30) : [];
     if (!fileList.length || uploading) return;
@@ -1993,6 +2054,8 @@ export function ConversationStream({
               onSurpriseMe={onSurpriseMe}
               onPreloadGameFeed={onPreloadGameFeed}
               surprisePreviewCovers={surprisePreviewCovers}
+              onReskinGame={game => setReskinTemplate(game)}
+              onNotify={onNotify}
               composer={activeMode.id === 'coding'
                 ? <div className="om-sa-composer-placement" ref={mountComposer} />
                 : <DockableModeComposer ref={dockRef} scrollRef={listRef} mountEditor={mountComposer}
@@ -2732,6 +2795,15 @@ export function ConversationStream({
           </div>
         </div>
       </div>, composerHost)}
+
+      <GameReskinDrawer
+        template={reskinTemplate}
+        submitting={submittingReskin}
+        onClose={() => setReskinTemplate(null)}
+        onSubmit={handleSubmitReskin}
+        onResourcesUploaded={onResourcesUploaded}
+        onNotify={(msg, tone) => onNotify?.(msg, tone)}
+      />
     </section>
   );
 }

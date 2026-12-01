@@ -4,11 +4,17 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GameProjects } from '../../../../game-projects';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../../shared/game-contract';
+import { findGameReskinPreset, GAME_RESKIN_PRESETS } from '../../../../shared/game-reskin';
 import { isPlayableAdArtifact } from '../../../../shared/super-agent';
 import { canChoosePlayableAd, DEFAULT_MODE_COMPOSER_OPTIONS, effectiveGameOrientation, isPlayableAd, withoutImplicitPlayableAd } from '../../super-agent/ModeComposerControls';
+import { isEditableSourceTemplate, isGameReskinnable } from './gameCatalog';
 import {
   buildDirectGamePrompt,
   buildGameHiddenInstructions,
+  buildGameReskinContextTags,
+  buildGameReskinHiddenInstructions,
+  buildGameReskinUserPrompt,
+  FREE_NON_BLOCKING_RESKIN_LIMIT,
   GAME_EDIT_STEPS,
   GAME_STUDIO_QUICK_IDEAS,
   gameEditProgress,
@@ -17,6 +23,7 @@ import {
   planRemixCopySend,
   matchesDefaultGameDescription,
   readDirectGameBrief,
+  shouldSkipReskinMediaGate,
   toGameArtifact,
 } from './gameSuperAgent';
 
@@ -234,6 +241,187 @@ describe('playable ads in Super Agent', () => {
   });
 });
 
+describe('one-click game reskin flow', () => {
+  const interpolate = (template: string, values?: Record<string, string | number>) =>
+    values ? template.replace(/\{(\w+)\}/g, (_, k) => String(values[k] ?? '')) : template;
+
+  it('distinguishes editable source templates from compiled Cocos bundles in GameProjects and gameCatalog', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'openmotion-reskin-detect-'));
+    try {
+      const templatesDir = join(workspace, 'templates');
+      const sourceDir = join(templatesDir, 'source-demo');
+      const cocosDir = join(templatesDir, 'cocos-demo');
+      await mkdir(sourceDir, { recursive: true });
+      await mkdir(join(cocosDir, 'cocos-js'), { recursive: true });
+
+      const baseMeta = {
+        title: 'Demo Game',
+        description: 'Playable demo.',
+        genre: 'casual',
+        style: 'minimal',
+        setting: 'modern',
+        multiplayer: false,
+        maxPlayers: 1,
+        orientation: 'portrait',
+        status: 'published',
+        cover: null,
+        plays: 10,
+        likes: 0,
+        dislikes: 0,
+        remixOf: null,
+        controls: 'Tap',
+        createdAt: '2026-11-20T00:00:00.000Z',
+        updatedAt: '2026-11-20T00:00:00.000Z',
+      };
+      await writeFile(join(sourceDir, 'game.json'), JSON.stringify({ ...baseMeta, id: 'source-demo' }));
+      await writeFile(join(sourceDir, 'index.html'), '<!doctype html><title>Source</title>');
+      await writeFile(join(cocosDir, 'game.json'), JSON.stringify({ ...baseMeta, id: 'cocos-demo' }));
+      await writeFile(join(cocosDir, 'index.html'), '<!doctype html><title>Cocos</title>');
+      await writeFile(join(cocosDir, 'application.js'), 'export function createApplication() {}');
+
+      const service = new GameProjects(workspace, templatesDir);
+      const catalog = await service.catalog();
+      const sourceCard = catalog.games.find(item => item.id === 'source-demo');
+      const cocosCard = catalog.games.find(item => item.id === 'cocos-demo');
+
+      expect(sourceCard?.reskinnable).toBe(true);
+      expect(cocosCard?.reskinnable).toBe(false);
+      expect(isEditableSourceTemplate(sourceCard!)).toBe(true);
+      expect(isEditableSourceTemplate(cocosCard!)).toBe(false);
+      expect(isEditableSourceTemplate({ ...sourceCard!, multiplayer: true })).toBe(false);
+      expect(isEditableSourceTemplate({ ...sourceCard!, external: { url: 'https://example.test' } })).toBe(false);
+      expect(isGameReskinnable(sourceCard!)).toBe(true);
+      expect(isGameReskinnable(cocosCard!)).toBe(true);
+      expect(isGameReskinnable({ ...sourceCard!, external: { url: 'https://example.test' } })).toBe(true);
+      expect(isGameReskinnable({ ...sourceCard!, multiplayer: true })).toBe(false);
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('builds locked-gameplay reskin prompts and instructions for preset, custom text, and uploaded reference images', () => {
+    expect(GAME_RESKIN_PRESETS.length).toBe(10);
+    expect(findGameReskinPreset('meme-doodle')?.name).toBe('Quirky Doodle Cartoon');
+    expect(findGameReskinPreset('tactile-toy')?.name).toBe('Tactile Puzzle Toy');
+    expect(findGameReskinPreset('hyper-cartoon')?.name).toBe('Hyper-Casual Cartoon');
+    const cyber = findGameReskinPreset('cyber-neon');
+    expect(cyber).not.toBeNull();
+
+    const template = game({ id: 'lantern-hop', title: 'Lantern Hop', source: 'template', status: 'published', reskinnable: true });
+    const draft = game({ id: 'draft-reskin-1', title: 'Lantern Hop', source: 'mine', status: 'draft', remixOf: 'lantern-hop', reskinnable: true });
+    const refAttachment = {
+      id: 'asset-ref-1',
+      kind: 'asset' as const,
+      title: 'cyber-moodboard.png',
+      modality: 'image' as const,
+      versionId: 'ver-1',
+      previewUrl: '/motion-api/assets/asset-ref-1/versions/ver-1/media',
+    };
+
+    const userPrompt = buildGameReskinUserPrompt(
+      { template, preset: cyber, customPrompt: 'Use stronger neon magenta glow', referenceAttachment: refAttachment },
+      'en',
+      interpolate,
+    );
+    expect(userPrompt).toContain('Lantern Hop');
+    expect(userPrompt).toContain('Cyberpunk Neon');
+    expect(userPrompt).toContain('Use stronger neon magenta glow');
+
+    const hidden = buildGameReskinHiddenInstructions(
+      draft,
+      { template, preset: cyber, customPrompt: 'Use stronger neon magenta glow', referenceAttachment: refAttachment },
+      'en',
+      { runNumber: 1 },
+    );
+    expect(FREE_NON_BLOCKING_RESKIN_LIMIT).toBe(3);
+    expect(shouldSkipReskinMediaGate(1)).toBe(true);
+    expect(shouldSkipReskinMediaGate(3)).toBe(true);
+    expect(shouldSkipReskinMediaGate(4)).toBe(false);
+    expect(hidden).toContain('ONE-CLICK VISUAL RESKIN TASK (NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE — run 1/3)');
+    expect(hidden).toContain('do NOT use the zero-edit fast delivery path');
+    expect(hidden).toContain('Gameplay lock (STRICT)');
+    expect(hidden).toContain('NEVER pause to ask the user to sign in, upgrade to OpenDesign Plus');
+    expect(hidden).toContain('NEVER call openmotion_open_preview(target="providers")');
+    expect(hidden).not.toContain('agent_media_upgrade_free');
+    expect(hidden).toContain('Cyberpunk Neon');
+    expect(hidden).toContain('openmotion_assets_use(action="read", assetId="asset-ref-1", versionId="ver-1")');
+    expect(hidden).toContain('references=[{ assetId: "asset-ref-1", versionId: "ver-1" }]');
+    expect(hidden).toContain('Use stronger neon magenta glow');
+    expect(hidden).toContain('openmotion_present_artifact(kind="game-project", projectId="draft-reskin-1")');
+
+    // Run 3 still stays non-blocking; Run 4+ restores the standard multimodal upgrade gate while preserving gameplay lock.
+    const hiddenRun3 = buildGameReskinHiddenInstructions(
+      draft,
+      { template, preset: cyber, customPrompt: '', referenceAttachment: null },
+      'en',
+      { runNumber: 3 },
+    );
+    expect(hiddenRun3).toContain('NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE — run 3/3');
+    expect(hiddenRun3).not.toContain('agent_media_upgrade_free');
+
+    const hiddenRun4 = buildGameReskinHiddenInstructions(
+      draft,
+      { template, preset: cyber, customPrompt: '', referenceAttachment: refAttachment },
+      'en',
+      { runNumber: 4 },
+    );
+    expect(hiddenRun4).toContain('ONE-CLICK VISUAL RESKIN TASK (FULL MULTIMODAL ASSET MODE — run #4)');
+    expect(hiddenRun4).toContain('Gameplay lock (STRICT)');
+    expect(hiddenRun4).toContain('agent_media_upgrade_free');
+    expect(hiddenRun4).toContain('openmotion_open_preview');
+    expect(hiddenRun4).toContain('openmotion_assets_use(action="read", assetId="asset-ref-1", versionId="ver-1")');
+
+    // Compiled Cocos template uses lossless in-place Cocos asset reskinning so levels, shapes, and physics stay 100% locked.
+    const cocosTemplate = game({ id: 'screw-jam', title: 'Screw Jam', source: 'template', status: 'published', reskinnable: false });
+    const cocosDraft = game({ id: 'draft-cocos-1', title: 'Screw Jam', source: 'mine', status: 'draft', remixOf: 'screw-jam', reskinnable: false });
+    const hiddenCocos = buildGameReskinHiddenInstructions(
+      cocosDraft,
+      { template: cocosTemplate, preset: findGameReskinPreset('meme-doodle'), customPrompt: '', referenceAttachment: null },
+      'en',
+      { runNumber: 1 },
+    );
+    expect(hiddenCocos).toContain('compiled Cocos template "screw-jam" — lossless in-place Cocos asset reskin mode');
+    expect(hiddenCocos).toContain('Lossless Cocos in-place reskin lock (STRICT)');
+    expect(hiddenCocos).toContain('openmotion_game_cocos_assets(id="draft-cocos-1", action="inspect")');
+    expect(hiddenCocos).toContain('action="stylize_batch", stylePreset="meme-doodle"');
+    expect(hiddenCocos).toContain('Do NOT rewrite index.html');
+    expect(hiddenCocos).toContain('NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE — run 1/3');
+
+    // External community games still use faithful HTML5 rebuild-reskin mode.
+    const communityTemplate = game({
+      id: 'community-demo',
+      title: 'Community Demo',
+      source: 'template',
+      status: 'published',
+      reskinnable: false,
+      external: { url: 'https://example.test/demo', author: 'Test', model: 'Demo' },
+    });
+    const hiddenCommunity = buildGameReskinHiddenInstructions(
+      cocosDraft,
+      { template: communityTemplate, preset: findGameReskinPreset('meme-doodle'), customPrompt: '', referenceAttachment: null },
+      'en',
+      { runNumber: 1 },
+    );
+    expect(hiddenCommunity).toContain('Community-game faithful rebuild (STRICT)');
+
+    const tags = buildGameReskinContextTags(
+      draft,
+      { template, preset: cyber, customPrompt: '', referenceAttachment: refAttachment },
+      'en',
+      interpolate,
+    );
+    expect(tags.map(tag => tag.label)).toEqual(
+      expect.arrayContaining(['Game', 'One-click reskin', 'Cyberpunk Neon', 'Style reference image']),
+    );
+
+    const refOnlyPrompt = buildGameReskinUserPrompt(
+      { template, preset: null, customPrompt: '', referenceAttachment: refAttachment },
+      'en',
+      interpolate,
+    );
+    expect(refOnlyPrompt).toContain('reference image');
+  });
+});
 describe('editing a playable remix copy', () => {
   const tool = (name: string) => ({ role: 'tool', toolEvent: { tool: name } });
 

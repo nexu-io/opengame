@@ -15,7 +15,9 @@ import { browserExecutable, browserAutomation } from './browser.ts';
 import type { Page, Browser, ElementHandle, KeyInput } from 'puppeteer-core';
 import { assetHttp } from './gateway/asset-http.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
+import { AssetLibrary } from './gateway/asset-library.ts';
 import { buildPublishBundle } from './gateway/web-publish-bundle.ts';
+import { inspectCocosGameAssets, replaceCocosGameAssets, stylizeCocosGameAssets, type CocosReplaceItem, type CocosStylizeOptions } from './cocos-reskin.ts';
 import { WorkspaceStore } from './workspace.ts';
 import { ensureRuntime, execute, pluginRoot, HYPERFRAMES_VERSION } from './hyperframes.ts';
 import { verificationBinaries } from './scripts/verify-export.ts';
@@ -38,6 +40,16 @@ const gameCdnOrigins = gameCdnHosts.map(host => `https://${host}`).join(' ');
 const adStoreHosts = ['apps.apple.com', 'itunes.apple.com', 'play.google.com'];
 const xmlNamespaces = new Set(['http://www.w3.org/1999/xhtml','http://www.w3.org/2000/svg','http://www.w3.org/1999/xlink','http://www.w3.org/1998/Math/MathML','http://www.w3.org/XML/1998/namespace','http://www.w3.org/2000/xmlns/']);
 const textExtensions = /\.(html|htm|css|js|mjs|cjs|json|map|txt|md|svg|csv|yaml|yml|glsl|vert|frag)$/i;
+const cocosBundleMarkers = ['cocos-js', 'cocos2d-js-min.js', 'src/settings.js', 'src/settings.json', 'application.js'] as const;
+
+async function isCocosCompiledBundle(dir: string): Promise<boolean> {
+  const checks = await Promise.all(
+    cocosBundleMarkers.map(marker =>
+      access(path.join(dir, marker)).then(() => true, () => false),
+    ),
+  );
+  return checks.some(Boolean);
+}
 const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm', '.wasm': 'application/wasm', '.htm': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.cjs': 'text/javascript; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.avif': 'image/avif', '.ttf': 'font/ttf', '.otf': 'font/otf', '.m4a': 'audio/mp4', '.map': 'application/json', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json' };
 export class GameError extends Error {
   status: number;
@@ -226,6 +238,15 @@ function extractStaticModuleSpecifiers(source: string): { specifiers: string[]; 
   return { specifiers };
 }
 
+function isVendoredCocosRuntimePath(relative: string): boolean {
+  const lower = relative.toLowerCase();
+  return lower.startsWith('cocos-js/')
+    || lower.startsWith('src/chunks/')
+    || lower === 'src/polyfills.bundle.js'
+    || lower === 'src/system.bundle.js'
+    || /^cocos2d-js(?:-min)?(?:\.part\d+)?\.js$/.test(lower);
+}
+
 function findDisallowedHostDiagnostics(relative: string, source: string, allowedHosts: string[]): { path: string; message: string }[] {
   const diagnostics: { path: string; message: string }[] = [];
   for (const match of source.matchAll(/(?:[a-z][a-z0-9+.-]*:\/\/|(?<=["'`(=])\/\/)[^\s"'<>`\\)]+/gi)) {
@@ -233,7 +254,9 @@ function findDisallowedHostDiagnostics(relative: string, source: string, allowed
     // to a namespace-aware DOM call (bundled libraries such as Three.js create XHTML elements this way).
     if (xmlNamespaces.has(match[0])
       && /(?:\sxmlns(?::[a-z]+)?\s*=\s*["']|\b(?:create(?:Element|Attribute)NS|(?:get|set|has|remove)AttributeNS)\s*\(\s*["'])$/i.test(source.slice(0, match.index))) continue;
-    const host = new URL(match[0].startsWith('//') ? 'https:' + match[0] : match[0]).hostname;
+    const parsed = URL.parse(match[0].startsWith('//') ? 'https:' + match[0] : match[0]);
+    const host = parsed?.hostname ?? '';
+    if (!host) continue;
     if (!allowedHosts.includes(host)) diagnostics.push({ path: relative, message: `External network host is not allowed: ${host}` });
   }
   return diagnostics;
@@ -244,6 +267,7 @@ async function inspectLocalModuleGraph(
   entryScripts: string[],
   inlineScripts: string[],
   allowedHosts: string[],
+  skipCocosRuntime = false,
 ): Promise<{ diagnostics: { path: string; message: string }[]; importsLogic: boolean; visitedModules: string[]; moduleSources: Map<string, string>; importsThree: boolean }> {
   const diagnostics: { path: string; message: string }[] = [];
   const visited = new Set<string>();
@@ -251,6 +275,7 @@ async function inspectLocalModuleGraph(
   const queue: string[] = [];
   let importsLogic = false;
   let importsThree = false;
+  const isSkippedVendor = (relative: string) => relative.startsWith('vendor/') || (skipCocosRuntime && isVendoredCocosRuntimePath(relative));
 
   const enqueueSpecifier = async (fromPath: string, specifier: string) => {
     const clean = specifier.replace(/[?#].*$/, '');
@@ -274,7 +299,7 @@ async function inspectLocalModuleGraph(
         diagnostics.push({ path: fromPath, message: `Imported module is not a file: ${specifier}` });
         return;
       }
-      if (/\.(?:m?js|cjs)$/i.test(resolved) && !resolved.startsWith('vendor/') && !visited.has(resolved)) {
+      if (/\.(?:m?js|cjs)$/i.test(resolved) && !isSkippedVendor(resolved) && !visited.has(resolved)) {
         queue.push(resolved);
       }
     } catch (error) {
@@ -290,7 +315,7 @@ async function inspectLocalModuleGraph(
   }
   for (const entry of entryScripts) {
     if (entry === 'logic.js') importsLogic = true;
-    if (!entry.startsWith('vendor/') && !visited.has(entry)) queue.push(entry);
+    if (!isSkippedVendor(entry) && !visited.has(entry)) queue.push(entry);
   }
 
   while (queue.length > 0 && visited.size < 200) {
@@ -438,6 +463,7 @@ function createSinglePlayerGame(service: GameProjects, raw: any) {
 type TemplateInstructionContext = {
   readyBuiltInTemplate?: boolean;
   templateOverrides?: string[];
+  cocosBundle?: boolean;
 };
 function templateOverrideSummary(
   original: Pick<StoredGame, 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'>,
@@ -456,8 +482,11 @@ function templateOverrideSummary(
   return changes;
 }
 /** In-place edit steps for a playable template copy: keep it playable, change only what the request needs and verify once. */
-export function remixCopyEditSteps(gameId: string): string {
-  return `The copy is already playable and open for the user, so keep it playable while you work: do NOT set its status to "building" and do NOT rewrite the game from scratch. Inspect only what the request touches with openmotion_game_get(id="${gameId}") and openmotion_game_read_file(id="${gameId}", path=...), then make the smallest in-place edits with openmotion_game_write_files. Read openmotion://workflow/game/start (or a specific section) only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once: openmotion_game_validate, then a single openmotion_game_playtest (plus openmotion_game_simulate only when logic.js changed and the game has a deterministic logic.js module, i.e. hasLogicModule=true). Recapture the cover with openmotion_game_capture_cover only when the change alters what the cover shows, and call openmotion_game_update_meta only when the title or controls changed.`;
+export function remixCopyEditSteps(gameId: string, cocosBundle = false): string {
+  const editSteps = cocosBundle
+    ? `For visual, UI, or audio edits to this compiled Cocos Creator copy, first call openmotion_game_cocos_assets(id="${gameId}", action="inspect"), then replace or batch-stylize native assets in place. Keep the compiled runtime, physics, controls, and level files intact. Use openmotion_game_write_files only for related style or design files.`
+    : 'Make the smallest in-place edits with openmotion_game_write_files.';
+  return `The copy is already playable and open for the user, so keep it playable while you work: do NOT set its status to "building" and do NOT rewrite the game from scratch. Inspect only what the request touches with openmotion_game_get(id="${gameId}") and openmotion_game_read_file(id="${gameId}", path=...). ${editSteps} Read openmotion://workflow/game/start (or a specific section) only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once: openmotion_game_validate, then a single openmotion_game_playtest (plus openmotion_game_simulate only when logic.js changed and the game has a deterministic logic.js module, i.e. hasLogicModule=true). Recapture the cover with openmotion_game_capture_cover only when the change alters what the cover shows, and call openmotion_game_update_meta only when the title or controls changed.`;
 }
 function instruction(game: GameCard, brief: GameBrief, remix = false, templateContext?: TemplateInstructionContext) {
   const summary = [brief.style && `${brief.style} style`, brief.genre && gameGenreLabels[brief.genre].toLowerCase(), brief.setting && `${brief.setting} setting`].filter(Boolean).join(', ');
@@ -474,7 +503,7 @@ function instruction(game: GameCard, brief: GameBrief, remix = false, templateCo
       `This workspace game ${game.id} is a remix game copied from a complete, playable built-in template (code, assets, cover, controls, and metadata are already in place). Brief: ${summary ? summary + '. ' : ''}${prompt}${overrideLine}`,
       `First, infer from the user's message in this turn, any parameter overrides, and any attached resources whether the user asks for ANY custom modifications to this game (gameplay, mechanics, rules, theme, visuals/art, audio, language/UI copy, difficulty, layout/orientation, genre/style/setting, or new features).`,
       `- If NO custom modifications are requested (e.g. empty message, unchanged game description, or generic requests like "build/make/remix this game" as-is, with no parameter overrides and no custom assets to integrate): deliver immediately with zero rebuild. Do NOT read openmotion://workflow/game/start or skill docs, do NOT edit files (openmotion_game_write_files), and do NOT run openmotion_game_validate, openmotion_game_playtest, openmotion_game_simulate, or openmotion_game_capture_cover. Call openmotion_game_set_status(id="${game.id}", status="ready") and openmotion_present_artifact(kind="game-project", projectId="${game.id}") silently right away without a pre-tool "opening preview" filler message (only call openmotion_game_get(id="${game.id}") first if you still need the game's controls or details to describe it).`,
-      `- If custom modifications ARE requested: ${remixCopyEditSteps(game.id)} Build a single-player game. Ask for local-market publication consent only when missing. ${assetInstructions} Then set ready (and openmotion_game_publish only when authorized), and present via openmotion_present_artifact(kind="game-project", projectId="${game.id}"). Never operate the user's visible browser or desktop.`,
+      `- If custom modifications ARE requested: ${remixCopyEditSteps(game.id, templateContext.cocosBundle)} Build a single-player game. Ask for local-market publication consent only when missing. ${assetInstructions} Then set ready (and openmotion_game_publish only when authorized), and present via openmotion_present_artifact(kind="game-project", projectId="${game.id}"). Never operate the user's visible browser or desktop.`,
       `- User-facing voice (applies to BOTH paths above): whether delivered as-is or customized in place, always open your final reply in the user's language as the builder who just coded and finished this game for them (e.g. "《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize the gameplay highlights, any customized features, and real controls, invite them to play, and offer follow-up tweaks. Never open with passive "opened the preview" / "updated the existing game" wording, never mention templates, copying source files, reusing existing project files, internal skills/tools, or skipping build/test steps, and never fabricate checks you did not run.`,
     ].join('\n');
   }
@@ -1289,7 +1318,8 @@ export class GameProjects {
     const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
     const viewer = (Object.hasOwn(state, resolvedId) ? state[resolvedId] : undefined) ?? { plays: 0, reaction: 0, favorite: false };
     const trailer=await this.readTrailer(resolvedId);
-    return { ...stored, ...(trailer?{trailer}:{}), remixOf: stored.remixOf ?? null, cover: stored.cover && !/^(?:[a-z]+:|\/)/i.test(stored.cover) ? `/api/games/${resolvedId}/play/${cleanGamePath(stored.cover)}` : stored.cover ?? null, id: resolvedId, source, playUrl: `/api/games/${resolvedId}/play/index.html`, plays: (stored.plays ?? 0) + viewer.plays, likes: (stored.likes ?? 0) + Number(viewer.reaction === 1), dislikes: (stored.dislikes ?? 0) + Number(viewer.reaction === -1), reaction: viewer.reaction, favorite: viewer.favorite };
+    const reskinnable = !stored.external && !stored.multiplayer && !(await isCocosCompiledBundle(dir));
+    return { ...stored, reskinnable, ...(trailer?{trailer}:{}), remixOf: stored.remixOf ?? null, cover: stored.cover && !/^(?:[a-z]+:|\/)/i.test(stored.cover) ? `/api/games/${resolvedId}/play/${cleanGamePath(stored.cover)}` : stored.cover ?? null, id: resolvedId, source, playUrl: `/api/games/${resolvedId}/play/index.html`, plays: (stored.plays ?? 0) + viewer.plays, likes: (stored.likes ?? 0) + Number(viewer.reaction === 1), dislikes: (stored.dislikes ?? 0) + Number(viewer.reaction === -1), reaction: viewer.reaction, favorite: viewer.favorite };
   }
   async catalog(): Promise<GameCatalog> {
     const games: GameCard[] = [], issues: GameCatalogIssue[] = [];
@@ -1354,7 +1384,7 @@ export class GameProjects {
   }); }
   private async save(id: string, game: StoredGame) {
     idPart(id);
-    const { reaction: _reaction, favorite: _favorite, trailer:_trailer, ...stored } = game;
+    const { reaction: _reaction, favorite: _favorite, trailer:_trailer, reskinnable: _reskinnable, ...stored } = game;
     await saveJson(await safeFile(path.join(this.root, id), 'game.json', true), { ...stored, id });
   }
   private async builtInTemplateOrigin(id: string | null | undefined): Promise<StoredGame | null> {
@@ -1394,8 +1424,9 @@ export class GameProjects {
     const promoteToReady = Boolean(overrides.ready && readyBuiltInTemplate && templateOverrides.length === 0);
     const game: StoredGame = { ...original, genre, style, setting, orientation, playableAd, titleCustomized: undefined, tags: undefined, kit: originalMeta.kit, cover: originalMeta.cover ?? null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: id, createdAt: now, updatedAt: now };
     await this.save(newId, game);
+    const cocosBundle = await isCocosCompiledBundle(dir);
     const templateContext: TemplateInstructionContext | undefined = readyBuiltInTemplate
-      ? { readyBuiltInTemplate: true, templateOverrides }
+      ? { readyBuiltInTemplate: true, templateOverrides, cocosBundle }
       : undefined;
     return { game: await this.get(newId), agentInstruction: instruction(game, { prompt: rawPrompt ?? original.description, genre, style, setting, multiplayer: original.multiplayer, orientation, playableAd }, true, templateContext) };
     });
@@ -1414,8 +1445,9 @@ export class GameProjects {
       && ((stored.status === 'draft' && stored.pristineTemplateCopy === true)
         || stored.status === 'ready'
         || stored.status === 'published');
+    const cocosBundle = await isCocosCompiledBundle(dir);
     const templateContext: TemplateInstructionContext | undefined = copyEligibleForFastPath && templateOrigin
-      ? { readyBuiltInTemplate: true, templateOverrides: templateOverrideSummary(templateOrigin, stored) }
+      ? { readyBuiltInTemplate: true, templateOverrides: templateOverrideSummary(templateOrigin, stored), cocosBundle }
       : undefined;
     return { gameId: id, status: game.status, agentInstruction: instruction(game, brief, Boolean(stored.remixOf), templateContext) };
   }
@@ -1755,6 +1787,90 @@ server.listen(port, '127.0.0.1', () => {
     game.updatedAt = new Date().toISOString();
     await this.save(id, game); return this.get(id);
   }); }
+  private async pristineTemplateDirFor(remixOf: string | null | undefined): Promise<string | null> {
+    if (!remixOf) return null;
+    try {
+      const located = await this.locate(remixOf, false);
+      return located.source === 'template' ? located.dir : null;
+    } catch {
+      return null;
+    }
+  }
+  async cocosAssets(
+    id: string,
+    args: {
+      action: 'inspect' | 'replace' | 'stylize_batch';
+      maxContactSheetItems?: number;
+      items?: CocosReplaceItem[];
+    } & CocosStylizeOptions,
+  ) {
+    const action = args?.action;
+    if (action !== 'inspect' && action !== 'replace' && action !== 'stylize_batch') {
+      throw new GameError('Cocos asset action must be inspect, replace, or stylize_batch');
+    }
+    if (action === 'inspect') {
+      const located = await this.locate(id, false);
+      const game = await this.get(id);
+      const templateDir = located.source === 'mine' ? await this.pristineTemplateDirFor(game.remixOf) : null;
+      const result = await inspectCocosGameAssets({
+        gameDir: located.dir,
+        templateDir,
+        runtimeRoot: this.runtimeRoot,
+        // Never write design/cocos-assets-sheet.png into read-only bundled templates.
+        generateContactSheet: located.source === 'mine',
+        maxContactSheetItems: args.maxContactSheetItems,
+      });
+      return { id, game, ...result };
+    }
+
+    return this.mutate(async () => {
+      const located = await this.locate(id, true);
+      const stored = await jsonFile<StoredGame>(path.join(located.dir, 'game.json'));
+      assertSinglePlayerAuthoring(stored.multiplayer);
+      const templateDir = await this.pristineTemplateDirFor(stored.remixOf);
+      const store = new WorkspaceStore(path.dirname(this.root));
+      const library = new AssetLibrary(store);
+      const resolveAssetFile = async (assetId: string, versionId?: string) => {
+        const asset = await library.get(assetId);
+        const targetVersionId = versionId || asset.currentVersionId;
+        if (!targetVersionId) throw new GameError(`Asset ${assetId} has no available version`);
+        const resolved = await library.resolve({ assetId, versionId: targetVersionId });
+        return { filename: resolved.filename };
+      };
+
+      const result = action === 'replace'
+        ? await replaceCocosGameAssets({
+            gameDir: located.dir,
+            templateDir,
+            runtimeRoot: this.runtimeRoot,
+            resolveAssetFile,
+            items: args.items ?? [],
+          })
+        : await stylizeCocosGameAssets({
+            gameDir: located.dir,
+            templateDir,
+            runtimeRoot: this.runtimeRoot,
+            stylePreset: args.stylePreset,
+            targetPaths: args.targetPaths,
+            roles: args.roles,
+            excludePaths: args.excludePaths,
+            outlineColor: args.outlineColor,
+            outlineWidth: args.outlineWidth,
+            tintHex: args.tintHex,
+            tintStrength: args.tintStrength,
+            saturation: args.saturation,
+            brightness: args.brightness,
+            pixelSize: args.pixelSize,
+            grain: args.grain,
+          });
+
+      stored.updatedAt = new Date().toISOString();
+      delete stored.pristineTemplateCopy;
+      if (stored.status === 'published' || stored.status === 'ready') stored.status = 'building';
+      await this.save(id, stored);
+      return { id, game: await this.get(id), ...result };
+    });
+  }
   async validate(id: string) {
     const game = await this.get(id), diagnostics: { path: string; message: string }[] = [], warnings: string[] = [];
     const { dir } = await this.locate(id);
@@ -1779,7 +1895,8 @@ server.listen(port, '127.0.0.1', () => {
     } catch (e) {
       if (relative !== 'client.js' || (e as NodeJS.ErrnoException).code !== 'ENOENT') diagnostics.push({ path: relative, message: (e as Error).message });
     }
-    const moduleGraph = await inspectLocalModuleGraph(dir, entryScripts, inlineScripts, allowedHosts);
+    const cocosBundle = await isCocosCompiledBundle(dir);
+    const moduleGraph = await inspectLocalModuleGraph(dir, entryScripts, inlineScripts, allowedHosts, cocosBundle);
     diagnostics.push(...moduleGraph.diagnostics);
     if(game.multiplayer){
       let client='';try{client=(await this.read(id,'client.js')).content;}catch{}
@@ -2480,6 +2597,7 @@ export async function dispatchGameTool(name: string, args: any, workspace: strin
         throw error;
       }
     }
+    case 'cocos_assets': return service.cocosAssets(args.id, args);
     case 'wechat': return (await import('./gateway/wechat-minigame.ts')).wechatMinigameFor(workspace).action(args);
     default: throw new GameError('Unknown game tool');
   }

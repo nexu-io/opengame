@@ -348,6 +348,10 @@ test('strict MCP 2026-07-28 HTTP clients discover, read and call without a sessi
     assert.equal((await fetch(result.structuredContent.playUrl)).status, 200);
     const denied = await request('tools/call', { name: 'openmotion_game_create', arguments: { prompt: 'Read scope must deny this' } });
     assert.equal((await denied.json()).error.code, -32003);
+    const cocosInspectDenied = await request('tools/call', {
+      name: 'openmotion_game_cocos_assets', arguments: { id: game.id, action: 'inspect' },
+    });
+    assert.equal((await cocosInspectDenied.json()).error.code, -32003);
   } finally {
     await running.close();
   }

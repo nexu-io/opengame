@@ -191,6 +191,16 @@ export type SuperAgentArtifactKind =
   | 'model-catalog'
   | 'web';
 
+export type SuperAgentGameSourceTemplate = {
+  projectId: string;
+  title: string;
+  titleI18n?: Record<string, string>;
+  subtitle?: string;
+  scenario?: 'portrait' | 'landscape';
+  url: string;
+  previewUrl?: string;
+};
+
 export type SuperAgentGameBuildPhase = 'building' | 'playable_preview' | 'ready';
 
 export type SuperAgentLiveMediaModality = 'image' | 'audio' | 'video' | '3d';
@@ -228,6 +238,7 @@ export type SuperAgentArtifact = {
   subtitle?: string;
   playableAd?: boolean;
   projectId?: string;
+  sourceTemplate?: SuperAgentGameSourceTemplate;
   sessionId?: string;
   scenario?: string;
   entry?: string;
@@ -948,6 +959,11 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       return 'Validated game build';
     case 'openmotion_game_set_status':
       return 'Updated game status';
+    case 'openmotion_game_cocos_assets':
+      if (action === 'inspect') return 'Inspected Cocos game assets';
+      if (action === 'replace') return 'Replaced Cocos game assets';
+      if (action === 'stylize_batch') return 'Stylized Cocos game assets';
+      return 'Updated Cocos game assets';
     case 'openmotion_game_wechat':
       return ({ status: 'Checked WeChat publishing', set_appid: 'Saved WeChat AppID', confirm: 'Confirmed WeChat publishing step',
         confirm_upload: 'Confirmed WeChat upload result', ip_check: 'Checked WeChat IP allowlist', preview: 'Created WeChat preview',
@@ -1402,6 +1418,38 @@ export function classifySuperAgentTool(
         label: humanLabel,
         ...(files.length ? { summary: files.length === 1 ? files[0].path : `${files.length} files` } : {}),
         ...(fileOp ? { fileOp, files } : {}),
+      };
+    }
+    if (normalized === 'openmotion_game_cocos_assets') {
+      const action = firstString(args.action);
+      if (action === 'inspect') {
+        return {
+          category: 'file_edit',
+          label: humanLabel,
+          summary: 'design/cocos-assets-sheet.png',
+        };
+      }
+      if (action === 'replace' && Array.isArray(args.items)) {
+        const files: SuperAgentFileOperation[] = args.items
+          .map(entry => (entry && typeof entry === 'object' && typeof (entry as { targetPath?: unknown }).targetPath === 'string'
+            ? ({ action: 'edit', path: (entry as { targetPath: string }).targetPath, binary: true } as SuperAgentFileOperation)
+            : null))
+          .filter((entry): entry is SuperAgentFileOperation => entry !== null);
+        if (files.length) {
+          return {
+            category: 'file_edit',
+            label: humanLabel,
+            summary: files.length === 1 ? files[0].path : `${files.length} assets`,
+            fileOp: files[0],
+            files,
+          };
+        }
+      }
+      const presetSummary = firstString(args.stylePreset);
+      return {
+        category: 'file_edit',
+        label: humanLabel,
+        summary: presetSummary ? `${presetSummary} · assets/*` : 'assets/*',
       };
     }
     if (normalized === 'openmotion_game_capture_cover') {

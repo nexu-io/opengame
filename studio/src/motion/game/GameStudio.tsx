@@ -46,7 +46,8 @@ import { GameMasonry, interleavePortrait } from './GameMasonry';
 import { GameFeedStage } from './GameFeedStage';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
 import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, formatPlays, gameApi, gameSource, isIsolatedGameFrame, isTopEarningGame, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG } from './gameCatalog';
-import { buildGameContextTags, buildGameHiddenInstructions, buildGameUserPrompt, toGameArtifact, toGameCapabilityRef } from './gameSuperAgent';
+import { buildGameContextTags, buildGameHiddenInstructions, buildGameReskinContextTags, buildGameReskinHiddenInstructions, buildGameReskinUserPrompt, buildGameUserPrompt, createGameReskinDraft, readGameReskinCount, recordGameReskinRun, toGameArtifact, toGameCapabilityRef, type GameReskinSubmission } from './gameSuperAgent';
+import { GameReskinDrawer } from '../../super-agent/GameReskinDrawer';
 import { optionId as optionFilter } from '../reporting';
 import { reportGameAction, reportGameClick, reportGameCreate, reportGameDetailShown, reportGameHandoffShown, reportGameSearch } from './gameTracking';
 import { newTrackingId } from '../reporting';
@@ -225,6 +226,8 @@ export function GameStudio({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<GameGenre | 'all' | 'portrait' | 'top-earning'>('all');
   const [sort, setSort] = useState<Sort>('relevance');
+  const [reskinTemplate, setReskinTemplate] = useState<GameCard | null>(null);
+  const [submittingReskin, setSubmittingReskin] = useState(false);
   // The open project is tracked by id so polling updates reach it.
   // ?game=<id> opens that game's detail page directly (used by links from Assets and Super Agent).
   const [openId, setOpenIdState] = useState<string | null>(() => initialGameId ?? new URLSearchParams(location.search).get('game'));
@@ -449,6 +452,50 @@ export function GameStudio({
     }
   };
   const gameFeed = useGameFeedController({ enabled: true, currentGameId: openId });
+  const requestReskin = (game: GameCard) => {
+    if (game.multiplayer) return;
+    setReskinTemplate(game);
+  };
+  const submitReskin = async (submission: GameReskinSubmission) => {
+    if (submittingReskin) return;
+    setSubmittingReskin(true);
+    try {
+      const created = await createGameReskinDraft(submission);
+      rememberInstruction(created.game.id, created.agentInstruction);
+      statuses.current.set(created.game.id, created.game.status);
+      setGames(list => [created.game, ...list.filter(item => item.id !== created.game.id)]);
+      setReskinTemplate(null);
+      setOpenIdState(null);
+      if (chrome?.openInSuperAgent) {
+        const nextRunNumber = readGameReskinCount() + 1;
+        const displayTitle = getGameTitle(created.game);
+        const ready = created.game.status === 'ready' || created.game.status === 'published';
+        const handoff = buildSuperAgentHandoff(toGameCapabilityRef(created.game, displayTitle), {
+          prompt: buildGameReskinUserPrompt(submission, locale, t),
+          hiddenInstructions: buildGameReskinHiddenInstructions(created.game, submission, locale, { runNumber: nextRunNumber }),
+          contextTags: buildGameReskinContextTags(created.game, submission, locale, t),
+          locale,
+          newChat: true,
+          autoSend: true,
+          ...(ready ? { initialArtifact: toGameArtifact(created.game, displayTitle) } : {}),
+        });
+        const mergedAttachments = submission.referenceAttachment
+          ? [submission.referenceAttachment, ...(handoff.attachments ?? [])]
+          : handoff.attachments;
+        chrome.openInSuperAgent({ ...handoff, attachments: mergedAttachments, title: ready ? displayTitle : undefined });
+        recordGameReskinRun();
+        reportGameCreate('remix', { game: created.game, handoff: 'super_agent' }, { source: submission.template });
+      } else {
+        setOpenId(created.game.id);
+        reportGameCreate('remix', { game: created.game, handoff: 'detail' }, { source: submission.template });
+      }
+    } catch (error) {
+      reportGameCreate('remix', { error: createError(error) }, { source: submission.template });
+      notify(failure(error), 'error');
+    } finally {
+      setSubmittingReskin(false);
+    }
+  };
   const open = (game: GameCard, area: 'game_market' | 'game_sidebar' = 'game_market', position?: number) => {
     reportGameClick(area, 'open_game', game, position === undefined ? {} : { position });
     gameFeed.syncExternalGame(game);
@@ -611,7 +658,7 @@ export function GameStudio({
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
           {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={(game, coverAspectRatio, preview) => (
-            <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
+            <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} onRemix={!game.multiplayer ? () => { reportGameClick('game_market', 'remix_game', game); void remix(game); } : undefined} onReskin={!game.multiplayer ? () => requestReskin(game) : undefined} />
           )} />
             : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}
         </section>)}
@@ -633,6 +680,7 @@ export function GameStudio({
         guestNeedsSignIn={guestNeedsSignIn}
         onClose={() => setOpenId(null)}
         onRemix={(area = 'game_detail') => { reportGameClick(area, 'remix_game', opened); void remix(opened); }}
+        onReskin={() => requestReskin(opened)}
         onChange={card => { update(card); gameFeed.updateGameRecord(card); }}
         onOpenMcp={onOpenMcp}
         onOpenAccount={openAccount}
@@ -660,6 +708,13 @@ export function GameStudio({
         onOpenAccount={openAccount}
       />
     )}
+    <GameReskinDrawer
+      template={reskinTemplate}
+      submitting={submittingReskin}
+      onClose={() => setReskinTemplate(null)}
+      onSubmit={submitReskin}
+      onNotify={(msg, tone) => notify(msg, tone ?? 'info')}
+    />
     <StudioToastViewport toasts={toast.toasts} dismissToast={toast.dismissToast} />
   </div>;
 }
@@ -691,8 +746,8 @@ const trailerSteps: Record<'recording' | 'composing' | 'rendering' | 'ready' | '
 // A draft waits for the user's Agent until the Agent itself sets building (openmotion_game_set_status).
 const statusLabels: Partial<Record<GameCard['status'], string>> = { draft: 'Waiting for your Agent', building: 'Agent is running', ready: 'Ready to publish', failed: 'Not finished' };
 
-function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
-  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: () => void;
+function GameTile({ game, coverAspectRatio, preview, locale, onOpen, onRemix, onReskin }: {
+  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: () => void; onRemix?: () => void; onReskin?: () => void;
 }) {
   const { t } = useI18n();
   const title = useGameTitle()(game);
@@ -711,6 +766,36 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
       {game.external && !game.external.embeddable && <span className="om-game-status"><RemixIcon name="external-link-line" size={13} />{t('External link')}</span>}
       {game.multiplayer && <span className="om-game-badge"><RemixIcon name="group-line" size={13} />{t('{count} players', { count: game.maxPlayers })}</span>}
     </Button>
+    {(onReskin || onRemix) && (
+      <div className="om-game-tile-actions">
+        {onReskin && (
+          <Button
+            variant="plain"
+            type="button"
+            className="om-game-tile-action"
+            title={`${t('One-click reskin')}: ${title}`}
+            aria-label={`${t('One-click reskin')}: ${title}`}
+            onClick={onReskin}
+          >
+            <RemixIcon name="palette-line" size={12} />
+            <span>{t('One-click reskin')}</span>
+          </Button>
+        )}
+        {onRemix && (
+          <Button
+            variant="plain"
+            type="button"
+            className="om-game-tile-action"
+            title={`${t('Remix')}: ${title}`}
+            aria-label={`${t('Remix')}: ${title}`}
+            onClick={onRemix}
+          >
+            <RemixIcon name="sparkling-line" size={12} />
+            <span>{t('Remix')}</span>
+          </Button>
+        )}
+      </div>
+    )}
     <div className="om-game-tile-meta">
       <span className="om-game-tile-icon">{cover && <img src={cover} alt="" />}</span>
       <strong>{title}</strong>
@@ -731,6 +816,7 @@ function GameProject({
   guestNeedsSignIn,
   onClose,
   onRemix,
+  onReskin,
   onChange,
   onOpenMcp,
   onOpenAccount,
@@ -754,6 +840,7 @@ function GameProject({
   guestNeedsSignIn: boolean;
   onClose: () => void;
   onRemix: (area?: 'game_detail' | 'game_news') => void;
+  onReskin?: () => void;
   onChange: (game: GameCard) => void;
   onOpenMcp: () => void;
   onOpenAccount?: () => void;
@@ -985,6 +1072,7 @@ function GameProject({
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix')}</Button>}
+        {!game.multiplayer && onReskin && <Button variant="ghost" className="om-button h-auto" onClick={onReskin}><RemixIcon name="palette-line" size={16} />{t('One-click reskin')}</Button>}
         <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { reportGameClick('game_detail', 'favorite_game', game, { selected: !game.favorite }); act(game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, !game.favorite)); }} icon={<RemixIcon name={game.favorite ? 'bookmark-fill' : 'bookmark-line'} size={17} />} />
         <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { reportGameClick('game_detail', 'like_game', game, { selected: game.reaction !== 1 }); act(game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, game.reaction === 1 ? 0 : 1)); }} icon={<RemixIcon name={game.reaction === 1 ? 'thumb-up-fill' : 'thumb-up-line'} size={17} />} />
         <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { reportGameClick('game_detail', 'dislike_game', game, { selected: game.reaction !== -1 }); act(game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, game.reaction === -1 ? 0 : -1)); }} icon={<RemixIcon name={game.reaction === -1 ? 'thumb-down-fill' : 'thumb-down-line'} size={17} />} />

@@ -331,6 +331,8 @@ export type ArtifactDeliverableCardProps = {
   chatId?: string | null;
   layout?: 'default' | 'hero';
   isActiveInViewer?: boolean;
+  isSourceActiveInViewer?: boolean;
+  showSourceComparison?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
   onCopyText?: (text: string) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
@@ -385,12 +387,33 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
   return candidates;
 }
 
+function buildSourceCoverCandidates(source?: SuperAgentArtifact['sourceTemplate']): string[] {
+  if (!source) return [];
+  const candidates: string[] = [];
+  const pushUnique = (raw?: string | null) => {
+    if (!raw) return;
+    const normalized = raw.trim().replace(/^\/api\//, '/motion-api/');
+    if (normalized && !candidates.includes(normalized)) {
+      candidates.push(normalized);
+    }
+  };
+  if (source.previewUrl) pushUnique(source.previewUrl);
+  if (source.projectId) {
+    const base = `/motion-api/games/${encodeURIComponent(source.projectId)}/play`;
+    pushUnique(`${base}/cover.webp`);
+    pushUnique(`${base}/assets/cover.png`);
+  }
+  return candidates;
+}
+
 export function ArtifactDeliverableCard({
   artifact,
   previewGallery,
   chatId = null,
   layout = 'default',
   isActiveInViewer = false,
+  isSourceActiveInViewer = false,
+  showSourceComparison = false,
   onOpenArtifactId,
   onCopyText,
   onNotify,
@@ -400,18 +423,37 @@ export function ArtifactDeliverableCard({
   onOpenInAssets,
   onOpenInBrandKit,
 }: ArtifactDeliverableCardProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
+  const [sourceCoverIdx, setSourceCoverIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     setCoverIdx(0);
   }, [artifact.id, artifact.revision, artifact.previewUrl, artifact.url]);
 
+  useEffect(() => {
+    setSourceCoverIdx(0);
+  }, [artifact.sourceTemplate?.projectId, artifact.sourceTemplate?.previewUrl]);
+
   const meta = artifactDeliverableMeta(artifact);
   const isHero = layout === 'hero';
+  const compareSource = isHero && artifact.kind === 'game-project' && showSourceComparison
+    ? artifact.sourceTemplate ?? null
+    : null;
+  const sourceArtifactId = compareSource ? `game:${compareSource.projectId}` : null;
+  const sourceTitle = compareSource
+    ? (compareSource.titleI18n?.[locale]?.trim() || compareSource.title)
+    : '';
+  const sourceCoverCandidates = buildSourceCoverCandidates(compareSource ?? undefined);
+  const sourceThumbUrl = sourceCoverCandidates[sourceCoverIdx] ?? null;
+  const isSourcePortraitCapture = Boolean(
+    sourceThumbUrl
+    && compareSource?.scenario === 'portrait'
+    && /\/assets\/cover\.png(?:$|\?)/i.test(sourceThumbUrl),
+  );
   const subtitleText = formatArtifactCardSubtitle(artifact, t);
   const cloudTarget = resolveArtifactCloudTarget(artifact);
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
@@ -770,6 +812,186 @@ export function ArtifactDeliverableCard({
       )}
     </div>
   );
+
+  if (isHero && compareSource && sourceArtifactId) {
+    const sourceSubtitle = formatArtifactSubDetail(compareSource.subtitle ?? '', t) || t('Original template');
+    return (
+      <div className="om-sa-deliverable-compare-grid" role="group" aria-label={t('Before and after comparison')}>
+        <div
+          className="om-sa-deliverable-card"
+          data-kind="game-project"
+          data-layout="hero"
+          data-compare-role="source"
+          data-has-stage="true"
+          data-viewer-active={isSourceActiveInViewer || undefined}
+        >
+          <Button
+            variant="plain"
+            type="button"
+            className="om-sa-deliverable-stage"
+            data-stage-mode={isSourcePortraitCapture ? 'portrait-frame' : 'full-bleed'}
+            data-playable
+            aria-label={`${t('Play original')}: ${sourceTitle}`}
+            onClick={() => onOpenArtifactId(sourceArtifactId)}
+          >
+            {sourceThumbUrl ? (
+              isSourcePortraitCapture ? (
+                <>
+                  <img
+                    className="om-sa-deliverable-stage-backdrop"
+                    src={sourceThumbUrl}
+                    alt=""
+                    aria-hidden="true"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span className="om-sa-deliverable-stage-phone" aria-hidden="true">
+                    <img
+                      className="om-sa-deliverable-stage-phone-img"
+                      src={sourceThumbUrl}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => setSourceCoverIdx(idx => idx + 1)}
+                    />
+                  </span>
+                </>
+              ) : (
+                <img
+                  className="om-sa-deliverable-stage-img"
+                  src={sourceThumbUrl}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setSourceCoverIdx(idx => idx + 1)}
+                />
+              )
+            ) : (
+              <span className="om-sa-deliverable-compare-fallback" aria-hidden="true">
+                <RemixIcon name="gamepad-line" size={24} />
+              </span>
+            )}
+            <span className="om-sa-deliverable-stage-scrim" aria-hidden="true" />
+            <span className="om-sa-deliverable-compare-pill" data-role="source">
+              {t('Original template')}
+            </span>
+            {!isSourceActiveInViewer && (
+              <span className="om-sa-deliverable-stage-play" aria-hidden="true">
+                <RemixIcon name="play-fill" size={18} />
+              </span>
+            )}
+          </Button>
+          <div className="om-sa-deliverable-hero-footer om-sa-deliverable-compare-footer">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-main"
+              onClick={() => onOpenArtifactId(sourceArtifactId)}
+            >
+              <span className="om-sa-deliverable-meta">
+                <strong title={sourceTitle}>{sourceTitle}</strong>
+                <small>{sourceSubtitle}</small>
+              </span>
+            </Button>
+            <div className="om-sa-deliverable-actions" role="group" aria-label={t('Original template')}>
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-btn"
+                data-viewer-active={isSourceActiveInViewer || undefined}
+                onClick={() => onOpenArtifactId(sourceArtifactId)}
+              >
+                <RemixIcon name={isSourceActiveInViewer ? 'check-line' : 'play-fill'} size={13} />
+                <span>{isSourceActiveInViewer ? t('Playing original') : t('Play original')}</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className="om-sa-deliverable-card"
+          data-kind={artifact.kind}
+          data-layout="hero"
+          data-compare-role="reskinned"
+          data-has-stage={hasVisualStage || undefined}
+          data-wide-cover={isWideThumb || undefined}
+          data-portrait-cover={isPortraitCover || undefined}
+          data-viewer-active={isActiveInViewer || undefined}
+        >
+          <Button
+            variant="plain"
+            type="button"
+            className="om-sa-deliverable-stage"
+            data-stage-mode={isPortraitCapture ? 'portrait-frame' : 'full-bleed'}
+            data-playable={isPlayableStage || undefined}
+            aria-label={`${primaryLabel}: ${artifact.title}`}
+            onClick={() => onOpenArtifactId(artifact.id)}
+          >
+            {thumbUrl ? (
+              isPortraitCapture ? (
+                <>
+                  <img
+                    className="om-sa-deliverable-stage-backdrop"
+                    src={thumbUrl}
+                    alt=""
+                    aria-hidden="true"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span className="om-sa-deliverable-stage-phone" aria-hidden="true">
+                    <img
+                      className="om-sa-deliverable-stage-phone-img"
+                      src={thumbUrl}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => setCoverIdx(idx => idx + 1)}
+                    />
+                  </span>
+                </>
+              ) : (
+                <img
+                  className="om-sa-deliverable-stage-img"
+                  src={thumbUrl}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setCoverIdx(idx => idx + 1)}
+                />
+              )
+            ) : (
+              <span className="om-sa-deliverable-compare-fallback" aria-hidden="true">
+                <RemixIcon name="gamepad-line" size={24} />
+              </span>
+            )}
+            <span className="om-sa-deliverable-stage-scrim" aria-hidden="true" />
+            <span className="om-sa-deliverable-compare-pill" data-role="reskinned">
+              {t('Reskinned')}
+            </span>
+            {!isActiveInViewer && (
+              <span className="om-sa-deliverable-stage-play" aria-hidden="true">
+                <RemixIcon name="play-fill" size={18} />
+              </span>
+            )}
+          </Button>
+          <div className="om-sa-deliverable-hero-footer om-sa-deliverable-compare-footer">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-main"
+              onClick={() => onOpenArtifactId(artifact.id)}
+            >
+              <span className="om-sa-deliverable-meta">
+                <strong title={artifact.title}>{artifact.title}</strong>
+                <small>{subtitleText}</small>
+              </span>
+            </Button>
+            {actionsBar}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>

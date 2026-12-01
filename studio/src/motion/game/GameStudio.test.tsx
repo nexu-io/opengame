@@ -13,12 +13,14 @@ import {
   getMonetizationGateSnapshot,
 } from '../monetization/monetizationGateBus';
 import { detectGameMonetizationGate, GameStudio, isAuthRequiredError } from './GameStudio';
+import { GAME_RESKIN_COUNT_STORAGE_KEY, readGameReskinCount } from './gameSuperAgent';
 
 const mocks = vi.hoisted(() => ({
   trackMotion: vi.fn(async () => 'queued'),
 }));
 
 vi.mock('../tracking', () => ({ trackMotion: mocks.trackMotion }));
+await (await import('../reporting')).loadReportingTransport();
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -257,6 +259,48 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     delete (window as unknown as { __OM_SOURCE_PRODUCT__?: string }).__OM_SOURCE_PRODUCT__;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('opens the reskin draft without consuming a run when there is no Agent handoff', async () => {
+    const chrome = makeChrome({ openInSuperAgent: undefined });
+    const previousCount = localStorage.getItem(GAME_RESKIN_COUNT_STORAGE_KEY);
+    localStorage.setItem(GAME_RESKIN_COUNT_STORAGE_KEY, '2');
+    customFetchHandler = (url, method) => {
+      if (url === `/motion-api/games/${templateGame.id}/remix` && method === 'POST') {
+        const created: GameCreated = { game: { ...myGame, remixOf: templateGame.id }, agentInstruction: 'Reskin the draft.' };
+        return jsonResponse(created);
+      }
+      return null;
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <WorkspaceChromeContext.Provider value={chrome}>
+              <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} initialGameId={templateGame.id} />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+      const toolbar = document.querySelector('[role="toolbar"][aria-label="Game actions"]')!;
+      await act(async () => {
+        [...toolbar.querySelectorAll('button')].find(button => button.textContent === 'One-click reskin')!.click();
+      });
+      const drawer = document.querySelector('[role="dialog"][aria-label="One-click reskin"]')!;
+      await act(async () => {
+        drawer.querySelector<HTMLButtonElement>('[role="radio"]')!.click();
+      });
+      await act(async () => {
+        [...drawer.querySelectorAll('button')].find(button => button.textContent === 'Start reskin')!.click();
+      });
+      await flushUi();
+      expect(new URLSearchParams(location.search).get('game')).toBe(myGame.id);
+      expect(readGameReskinCount()).toBe(2);
+    } finally {
+      if (previousCount === null) localStorage.removeItem(GAME_RESKIN_COUNT_STORAGE_KEY);
+      else localStorage.setItem(GAME_RESKIN_COUNT_STORAGE_KEY, previousCount);
+    }
   });
 
   it('renders StudioFreeGateCard with opengame-* attribution for Free accounts and opens MonetizationGateModal from real HTTP 402 responses through motionApi', async () => {

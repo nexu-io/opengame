@@ -26,6 +26,7 @@ export const RUNTIME_ROOT_FILES = [
   'project-management.ts',
   'design-projects.ts',
   'game-projects.ts',
+  'cocos-reskin.ts',
   'review-comments.ts',
   'project-asset-names.ts',
   'inline-video.ts',

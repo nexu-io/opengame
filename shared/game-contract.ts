@@ -59,6 +59,8 @@ export type GameCard = {
   orientation?: 'portrait' | 'landscape';
   /** True when the game was built as a playable ad. */
   playableAd?: boolean;
+  /** True when the game uses editable source files supported by one-click reskin (false for compiled Cocos bundles, external links, or multiplayer games). */
+  reskinnable?: boolean;
   status: GameStatus;
   /** Studio-relative or absolute URL of the cover image. */
   cover: string | null;

@@ -16,6 +16,14 @@ import { inlineVideoUri } from '../shared/inline-video.ts';
 import { onboardingTemplateIds } from '../shared/onboarding-templates.ts';
 
 const name = 'openmotion_show_template_recommendations';
+const videoToolName = 'openmotion_show_video';
+const phaseOneToolNames = mcpRegistry('phase1').tools.map(tool => tool.name);
+const presentationToolNames = [...phaseOneToolNames, name, videoToolName];
+
+function assertToolNames(tools: readonly { name: string }[], expected: readonly string[]) {
+  assert.deepEqual(tools.map(tool => tool.name).sort(), [...expected].sort());
+}
+
 const ids = ['decision-tree', 'product-promo', 'nyt-graph'];
 const capabilities = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
 let nextId = 0;
@@ -27,7 +35,7 @@ test('a negotiated native presentation is discoverable, readable and project-fre
   const before = await store.get();
   await call('initialize', { protocolVersion: '2025-06-18', capabilities });
   const listed = await call('tools/list');
-  assert.equal(listed.result.tools.length, 41);
+  assertToolNames(listed.result.tools, presentationToolNames);
   const definition = listed.result.tools.find((tool: any) => tool.name === name);
   assert.equal(definition.annotations.readOnlyHint, true);
   assert.match(definition.description, /onboarding=true/);
@@ -64,21 +72,22 @@ test('presentation capability is connection-local and cleared by reinitializatio
     (rpc as any)(message(method, params), store, registry, undefined, state);
   await call(a, 'initialize', { capabilities });
   const toolsA = await call(a, 'tools/list');
-  assert.equal(toolsA.result.tools.length, 41);
+  assertToolNames(toolsA.result.tools, presentationToolNames);
   const uri = toolsA.result.tools.find((tool: any) => tool.name === name)._meta.ui.resourceUri;
-  assert.equal((await call(b, 'tools/list')).result.tools.length, 39);
+  assertToolNames((await call(b, 'tools/list')).result.tools, phaseOneToolNames);
   const denied = await call(b, 'tools/call', { name, arguments: { templateIds: ids } });
   assert.equal(denied.result.structuredContent.error.code, 'MCP_TOOL_NOT_EXPOSED');
   assert.equal(denied.result.structuredContent.error.applied, false);
   assert.equal((await call(b, 'resources/read', { uri })).error.code, -32602);
-  assert.equal((await call(a, 'tools/list', {}, mcpRegistry('legacy'))).result.tools.length, 41);
+  const legacyRegistry = mcpRegistry('legacy');
+  assertToolNames((await call(a, 'tools/list', {}, legacyRegistry)).result.tools, legacyRegistry.tools.map(tool => tool.name));
   const baseResources = await call(b, 'resources/list');
   assert.ok(baseResources.result.resources.some((item: any) => item.uri.startsWith('openmotion://workflow/')));
   for (const invalid of [{}, { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html+skybridge'] } } }, { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: 'text/html;profile=mcp-app' } } }]) {
     await call(a, 'initialize', { capabilities });
-    assert.equal((await call(a, 'tools/list')).result.tools.length, 41);
+    assertToolNames((await call(a, 'tools/list')).result.tools, presentationToolNames);
     await call(a, 'initialize', { capabilities: invalid });
-    assert.equal((await call(a, 'tools/list')).result.tools.length, 39);
+    assertToolNames((await call(a, 'tools/list')).result.tools, phaseOneToolNames);
     assert.equal((await call(a, 'resources/read', { uri })).error.code, -32602);
   }
 }));
@@ -157,7 +166,7 @@ test('actual stdio preserves negotiated UI state and disabling template cards re
     });
     assert.equal(child.status, 0, child.stderr);
     const responses = child.stdout.trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(responses[1].result.tools.length, disabled ? 40 : 41);
+    assertToolNames(responses[1].result.tools, disabled ? [...phaseOneToolNames, videoToolName] : presentationToolNames);
     if (disabled) assert.equal(responses[2].result.structuredContent.error.code, 'MCP_TOOL_NOT_EXPOSED');
     else assert.deepEqual(responses[2].result.structuredContent.cards.map((card: any) => card.templateId), ids);
   }

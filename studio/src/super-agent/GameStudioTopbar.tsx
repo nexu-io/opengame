@@ -81,6 +81,7 @@ export interface GameStudioTopbarProps {
   extraToolsNode?: ReactNode;
   gameBuildStatusNode?: ReactNode;
   browserMenuNode?: ReactNode;
+  reskinNode?: ReactNode;
   remixNode?: ReactNode;
   shareNode?: ReactNode;
   publishNode?: ReactNode;
@@ -146,6 +147,7 @@ export function GameStudioTopbar({
   extraToolsNode,
   gameBuildStatusNode,
   browserMenuNode,
+  reskinNode,
   remixNode,
   shareNode,
   publishNode,
@@ -600,12 +602,13 @@ export function GameStudioTopbar({
       <div className="om-sa-game-studio-actions">
         {activeTab === 'preview' ? gameBuildStatusNode : null}
         {activeTab === 'preview' ? extraToolsNode : null}
+        {reskinNode}
         {remixNode}
         {shareNode}
         {publishNode}
         {browserMenuNode}
 
-        {((activeTab === 'preview' && (Boolean(gameBuildStatusNode) || Boolean(extraToolsNode))) || remixNode || shareNode || publishNode || browserMenuNode) && (
+        {((activeTab === 'preview' && (Boolean(gameBuildStatusNode) || Boolean(extraToolsNode))) || reskinNode || remixNode || shareNode || publishNode || browserMenuNode) && (
           <span className="om-sa-toolbar-divider" aria-hidden="true" />
         )}
 

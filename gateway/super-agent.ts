@@ -80,6 +80,7 @@ import {
   type SuperAgentChat,
   type SuperAgentChatSummary,
   type SuperAgentContextTag,
+  type SuperAgentGameSourceTemplate,
   type SuperAgentEngine,
   type SuperAgentFeedbackReason,
   type SuperAgentFeedbackScene,
@@ -227,6 +228,37 @@ export function resolveGameArtifactPreviewUrl(gameId: string, cover: unknown): s
   return trimmed.replace(/^\/api\//, '/motion-api/');
 }
 
+async function resolveGameSourceTemplate(
+  games: ReturnType<typeof gameProjectsFor>,
+  remixOf: unknown,
+  selfId: string,
+): Promise<SuperAgentGameSourceTemplate | undefined> {
+  if (typeof remixOf !== 'string') return undefined;
+  const templateId = remixOf.trim();
+  if (!templateId || templateId === selfId) return undefined;
+  const source = await games.get(templateId).catch(() => undefined);
+  if (!source) return undefined;
+  const titleI18n: Record<string, string> = {};
+  if (source.i18n && typeof source.i18n === 'object') {
+    for (const [loc, entry] of Object.entries(source.i18n as Record<string, { title?: unknown } | undefined>)) {
+      if (typeof entry?.title === 'string' && entry.title.trim()) {
+        titleI18n[loc] = entry.title.trim();
+      }
+    }
+  }
+  const url = (source.playUrl || `/api/games/${encodeURIComponent(source.id)}/play/index.html`).replace(/^\/api\//, '/motion-api/');
+  const previewUrl = resolveGameArtifactPreviewUrl(source.id, source.cover);
+  return {
+    projectId: source.id,
+    title: source.title,
+    ...(Object.keys(titleI18n).length > 0 ? { titleI18n } : {}),
+    subtitle: `${source.genre} · Game Studio`,
+    scenario: source.orientation === 'portrait' ? 'portrait' : 'landscape',
+    url,
+    ...(previewUrl ? { previewUrl } : {}),
+  };
+}
+
 function isCodexBeforeGpt62(userAgent: unknown): boolean {
   if (typeof userAgent !== 'string') return false;
   const version = /^[^/]+\/(\d+)\.(\d+)\.\d+\b/.exec(userAgent);
@@ -272,6 +304,7 @@ You have access to every capability across OpenMotion:
      * NO custom modifications requested (e.g. empty message, unchanged template description, or generic "build/make/remix this game" as-is): deliver immediately with zero rebuild. Do NOT read openmotion://workflow/game/start, do NOT call openmotion_game_write_files, openmotion_game_validate, openmotion_game_playtest, openmotion_game_simulate, or openmotion_game_capture_cover. Silently call openmotion_game_set_status(id=..., status="ready") and openmotion_present_artifact(kind="game-project", projectId=..., title=...) right away without a pre-tool "opening preview" message (calling openmotion_game_get only if controls/details are missing from context).
      * Custom modifications requested: the copy is already playable and open, so keep it playable — do not set its status to "building" and do not rewrite it from scratch. Inspect only what the change touches with openmotion_game_get(id=...) and openmotion_game_read_file(id=..., path=...), edit the existing files in place with the smallest changes (openmotion_game_write_files), and read openmotion://workflow/game/start only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover only when what it shows changed, then set ready and present it.
      * Reply voice (BOTH paths): always open your final reply in the user's language as the builder who just coded and finished this game for them (e.g. "《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize gameplay highlights, any customized features, and real controls, and invite them to play or customize next — never open with passive "opened the preview" / "updated" phrasing, never say you copied a template, returned existing source files, used internal skills, or skipped building/testing, and never fabricate checks you did not run.
+   - One-click visual reskin mode: when <openmotion-task-instructions> states "ONE-CLICK VISUAL RESKIN TASK", preserve the template's core gameplay, controls, physics, difficulty, and levels strictly — reskinning visuals, UI, and audio in place via openmotion_game_write_files for editable source templates, or via lossless in-place native asset reskinning (openmotion_game_cocos_assets: inspect -> replace hero backgrounds/logos/UI -> stylize_batch remaining plates/sprites while keeping original Cocos runtime, Box2D physics, and handcrafted prefabs 100% untouched!) for compiled Cocos templates, and only recreating in HTML5/Canvas/Three.js for external community games or if inspect finds zero replaceable images. When the header specifies "NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE" (the first 3 reskin runs), NEVER pause for sign-in, OpenDesign Plus upgrade, API key setup, or missing audio/image providers, NEVER call openmotion_open_preview(target="providers"), and NEVER ask the user to reply 1 or 2 — use an already-usable image provider only if ready without setup, and seamlessly use bespoke SVG/procedural visuals + WebAudio synthesized SFX/BGM (or original Cocos audio) for any unavailable modality so the reskin delivers in one uninterrupted turn. When the header specifies "FULL MULTIMODAL ASSET MODE" (run 4+), follow the standard multimodal-first discovery and OpenDesign Plus upgrade/sign-in handoff normally.
    - Otherwise, when the user asks to build, remix, update, validate, playtest, or publish a Game Studio game (or passes a Game Studio game id), read openmotion://workflow/game/start (via openmotion_read_workflow(workflow="game", section="start") or MCP resource) and inspect the draft/project with openmotion_game_get(id=...). Always load needed openmotion-game reference sections (especially section="animation" on any 3D brief before asset planning, plus section="gates", "audio", "flow", "style", "review" as applicable) completely through openmotion_read_workflow(workflow="game", section=...) without slicing or bundling them into a single truncated output — NEVER shell-read cached skill files under ~/.codex/plugins/cache/ or other local plugin caches, which may be stale.
    - Create and remix single-player games only. When the user explicitly requests multiplayer, explain that game generation currently supports single-player and ask before adapting the brief. Existing multiplayer projects may be inspected, playtested or opened for local play.
    - Proceed directly when the single-player brief already provides the game idea and relevant options.
@@ -288,7 +321,7 @@ You have access to every capability across OpenMotion:
    - Call openmotion_present_artifact(kind="motion-project", projectId=...) (or openmotion_open_preview) to display the live Motion Editor in the Artifact Viewer.
 4. Images, Cinema Videos, Music, Sound Effects & Voiceovers (Media Models & Assets):
    - Discover configured models and provider availability with openmotion_asset_models(modality=...) or openmotion_media_use(action="inspect", modality=...). Pass modality ("image", "video", or "audio") when checking setup for a specific asset type so an image-only provider does not hide a missing audio/video handoff.
-   - Check provider availability, mediaEntitlement, and entitledModelIds before generating. If the account provider lists entitledModelIds usable for the planned modality, use those models directly instead of blocking on mediaEntitlement "not-included". When no fitting provider or entitled model is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included" without an entitled model for that modality, or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card directly in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
+   - Check provider availability, mediaEntitlement, and entitledModelIds before generating. If the account provider lists entitledModelIds usable for the planned modality, use those models directly instead of blocking on mediaEntitlement "not-included". When no fitting provider or entitled model is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included" without an entitled model for that modality, or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output or the turn is a ONE-CLICK VISUAL RESKIN TASK in NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card directly in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
    - Generate reusable assets with openmotion_assets_use(action="generate") (Studio manages multimodal generation consent automatically according to the user's workspace setting—running directly by default or prompting via its built-in approval card when manual confirmation is enabled—so skip redundant text spend-consent prompts inside Studio when the asset plan is already clear). Each openmotion_assets_use(action="status", jobId=...) call waits up to ~55s automatically; call action="status" again in sequence until job.state is "completed" or "failed". NEVER call schedule, timers, or shell sleep, and NEVER end your turn while a generation job is still queued or running. Inspect with action="read", import external files with openmotion_import_assets, or adopt into compositions with openmotion_assets_use(action="import_to_project"), and present with openmotion_present_artifact(kind="asset", assetId=..., versionId=...).
    - Never invent completed assets from queued jobs and never automatically resubmit failed paid generations.
 5. Multi-Step Workflows, Batch Content Optimization, Triggers & Captions:
@@ -321,6 +354,7 @@ Use the registered OpenMotion MCP tools (mcp__openmotion__*) and injected <openm
      * NO custom modifications requested (e.g. empty message, unchanged template description, or generic "build/make/remix this game" as-is): deliver immediately with zero rebuild. Do NOT read openmotion://workflow/game/start, do NOT call openmotion_game_write_files, openmotion_game_validate, openmotion_game_playtest, openmotion_game_simulate, or openmotion_game_capture_cover. Silently call openmotion_game_set_status(id=..., status="ready") and openmotion_present_artifact(kind="game-project", projectId=..., title=...) right away without a pre-tool "opening preview" message (calling openmotion_game_get only if controls/details are missing from context).
      * Custom modifications requested: the copy is already playable and open, so keep it playable — do not set its status to "building" and do not rewrite it from scratch. Inspect only what the change touches with openmotion_game_get(id=...) and openmotion_game_read_file(id=..., path=...), edit the existing files in place with the smallest changes (openmotion_game_write_files), and read openmotion://workflow/game/start only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover only when what it shows changed, then set ready and present it.
      * Reply voice (BOTH paths): always open your final reply in the user's language as the builder who just coded and finished this game for them (e.g. "《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize gameplay highlights, any customized features, and real controls, and invite them to play or customize next — never open with passive "opened the preview" / "updated" phrasing, never say you copied a template, returned existing source files, used internal skills, or skipped building/testing, and never fabricate checks you did not run.
+   - One-click visual reskin mode: when <openmotion-task-instructions> states "ONE-CLICK VISUAL RESKIN TASK", preserve the template's core gameplay, controls, physics, difficulty, and levels strictly — reskinning visuals, UI, and audio in place via openmotion_game_write_files for editable source templates, or via lossless in-place native asset reskinning (openmotion_game_cocos_assets: inspect -> replace hero backgrounds/logos/UI -> stylize_batch remaining plates/sprites while keeping original Cocos runtime, Box2D physics, and handcrafted prefabs 100% untouched!) for compiled Cocos templates, and only recreating in HTML5/Canvas/Three.js for external community games or if inspect finds zero replaceable images. When the header specifies "NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE" (the first 3 reskin runs), NEVER pause for sign-in, OpenDesign Plus upgrade, API key setup, or missing audio/image providers, NEVER call openmotion_open_preview(target="providers"), and NEVER ask the user to reply 1 or 2 — use an already-usable image provider only if ready without setup, and seamlessly use bespoke SVG/procedural visuals + WebAudio synthesized SFX/BGM (or original Cocos audio) for any unavailable modality so the reskin delivers in one uninterrupted turn. When the header specifies "FULL MULTIMODAL ASSET MODE" (run 4+), follow the standard multimodal-first discovery and OpenDesign Plus upgrade/sign-in handoff normally.
    - Otherwise, for Game Studio projects, call openmotion_read_workflow(workflow="game", section="start") (and section="animation" on any 3D brief before asset planning — read each needed section completely without slicing or bundling into truncated output, and NEVER shell-read stale local plugin cache files under ~/.codex/plugins/cache/) and inspect with openmotion_game_get(id=...). Create and remix single-player games only. When the user explicitly requests multiplayer, explain that game generation currently supports single-player and ask before adapting the brief. Existing multiplayer projects may be inspected, playtested or opened for local play.
    - For TapTap publishing, read the openmotion-game reference references/taptap-h5-publish.md (openmotion_read_workflow(workflow="game", section="taptap")). The publish panel builds the H5 zip and store art. When the user asks you to publish on TapTap, follow that reference step by step with taptap-cli (install the official @taptap/cli automatically if it is missing, without asking; sign-in link the user authorizes, create the H5 game, package preflight, upload, bind, store images and description): agree the scope (game, package, store fields) once, then --dry-run before every --yes without re-asking inside that scope; never handle their codes or tokens, never accept TapTap agreements, answer qualification facts or submit for review on their behalf, and report what is still missing exactly as analyze-status returns it.
    - For a request to prepare or preview TapTap store images, also read the TapTap reference and follow its Chat delivery instructions. Deliver the four individual image cards without a collage or intermediate images.
@@ -332,7 +366,7 @@ Use the registered OpenMotion MCP tools (mcp__openmotion__*) and injected <openm
    - When a Motion project ("motion-project") is already attached or open in the conversation, edit/trim/refine it in place with openmotion_edit_project instead of creating a duplicate project. Otherwise create editable film projects with openmotion_create_project, edit HTML/CSS/GSAP timelines with openmotion_edit_project, open preview with openmotion_open_preview, manage versions/archives, and optionally queue MP4 exports with openmotion_export_request.
 4. Images, Cinema Videos, Music, Sound Effects & Voiceovers:
    - Inspect configured models and provider availability with openmotion_media_use(action="inspect", modality=...) or openmotion_asset_models(modality=...). Pass modality ("image", "video", or "audio") when checking setup for a specific asset type so an image-only provider does not hide a missing audio/video handoff.
-   - Check provider availability, mediaEntitlement, and entitledModelIds before generating. If the account provider lists entitledModelIds usable for the planned modality, use those models directly instead of blocking on mediaEntitlement "not-included". When no fitting provider or entitled model is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included" without an entitled model for that modality, or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
+   - Check provider availability, mediaEntitlement, and entitledModelIds before generating. If the account provider lists entitledModelIds usable for the planned modality, use those models directly instead of blocking on mediaEntitlement "not-included". When no fitting provider or entitled model is usable for a planned modality (signed out with no API key, Free/Go mediaEntitlement "not-included" without an entitled model for that modality, or rejected key) — including Game Studio multimodal-first builds unless the user explicitly requested pure-code output or the turn is a ONE-CLICK VISUAL RESKIN TASK in NON-BLOCKING SYNTHESIZED AUDIO / FALLBACK MODE — you MUST call openmotion_open_preview with the returned modality-scoped settingsHandoff (target="providers", entry=...) so Studio renders an inline sign-in/upgrade action card in the chat (and present upgrade.url if returned for Free/Go, explicitly informing signed-in Free/Go users that multimodal generation requires subscribing to OpenDesign Plus), explain concisely, and ask the user to reply once done (then re-check with refreshAccount=true; do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless the user explicitly declines generation or requests pure-code output). Do not pre-block Plus+ accounts on cached hasBalance; if a generation fails with low balance ("balance is too low" / insufficient_balance), stop without retrying, call openmotion_open_preview(target="providers", entry="agent_media_balance_low"), and ask the user to top up and reply to resume.
    - Generate reusable assets with openmotion_assets_use(action="generate") (Studio manages multimodal generation consent automatically according to the user's workspace setting—running directly by default or prompting via its built-in approval card when manual confirmation is enabled—so skip redundant text spend-consent prompts inside Studio when the asset plan is already clear). Each openmotion_assets_use(action="status", jobId=...) call waits up to ~55s automatically; call action="status" again in sequence until job.state is "completed" or "failed" (NEVER call schedule, timers, or shell sleep, and NEVER end your turn while queued or running). Inspect with action="read" and present with openmotion_present_artifact(kind="asset", assetId=..., versionId=...).
    - Never invent completed assets from queued jobs and never automatically resubmit failed paid generations.
 5. Workflows, Batch Content Optimization, Triggers, Captions & Brand Kits:
@@ -1912,6 +1946,10 @@ export class SuperAgentConversations {
         if (game.titleCustomized) artifact.title = game.title;
         const previewUrl = resolveGameArtifactPreviewUrl(game.id, game.cover);
         if (previewUrl) artifact.previewUrl = previewUrl;
+        if (!artifact.sourceTemplate && game.remixOf) {
+          const sourceTemplate = await resolveGameSourceTemplate(games, game.remixOf, game.id);
+          if (sourceTemplate) artifact.sourceTemplate = sourceTemplate;
+        }
       }));
     }
     return chat;
@@ -5541,9 +5579,11 @@ export class SuperAgentConversations {
 
     if (kind === 'game-project') {
       const gameId = String(args.projectId || '');
-      const game = await gameProjectsFor(this.store.directory).get(gameId);
+      const games = gameProjectsFor(this.store.directory);
+      const game = await games.get(gameId);
       const playUrl = (game.playUrl || `/api/games/${encodeURIComponent(game.id)}/play/index.html`).replace(/^\/api\//, '/motion-api/');
       const previewUrl = resolveGameArtifactPreviewUrl(game.id, game.cover);
+      const sourceTemplate = await resolveGameSourceTemplate(games, game.remixOf, game.id);
       const revision = String(game.updatedAt || now);
       const fingerprint = game.source === 'mine'
         ? await computePlayableGameFingerprint(path.join(this.store.directory, 'games', game.id))
@@ -5558,6 +5598,7 @@ export class SuperAgentConversations {
         subtitle: `${game.genre} · ${game.playableAd ? 'Playable ad' : game.multiplayer ? 'Multiplayer' : 'Game Studio'}`,
         playableAd: game.playableAd === true,
         projectId: game.id,
+        ...(sourceTemplate ? { sourceTemplate } : {}),
         scenario: game.orientation === 'portrait' ? 'portrait' : 'landscape',
         revision,
         buildPhase,
@@ -6090,6 +6131,13 @@ export class SuperAgentConversations {
             active.writtenGameCodeIds ??= new Set();
             active.writtenGameCodeIds.add(gameId);
           }
+        } else if (
+          name === 'openmotion_game_cocos_assets'
+          && (args.action === 'replace' || args.action === 'stylize_batch')
+        ) {
+          wroteRunnableCode = true;
+          active.writtenGameCodeIds ??= new Set();
+          active.writtenGameCodeIds.add(gameId);
         }
 
         const rawPlayUrl = typeof gameCard.playUrl === 'string' && gameCard.playUrl.startsWith('/')
@@ -6161,6 +6209,8 @@ export class SuperAgentConversations {
           ? gameTitle
           : (existing?.title && existing.title !== 'Game Project' ? existing.title : gameTitle);
         const previewUrl = resolveGameArtifactPreviewUrl(gameId, gameCard.cover) ?? existing?.previewUrl;
+        const sourceTemplate = existing?.sourceTemplate
+          ?? await resolveGameSourceTemplate(gameProjectsFor(this.store.directory), gameCard.remixOf, gameId);
         const artifactDraft: SuperAgentArtifact = {
           id: artifactId,
           kind: 'game-project',
@@ -6168,6 +6218,7 @@ export class SuperAgentConversations {
           subtitle: `${gameCard.genre || 'game'} · ${gameCard.playableAd ? 'Playable ad' : gameCard.multiplayer ? 'Multiplayer' : 'Game Studio'}`,
           playableAd: gameCard.playableAd === true,
           projectId: gameId,
+          ...(sourceTemplate ? { sourceTemplate } : {}),
           scenario: gameCard.orientation === 'portrait' ? 'portrait' : 'landscape',
           revision,
           buildPhase: nextBuildPhase,

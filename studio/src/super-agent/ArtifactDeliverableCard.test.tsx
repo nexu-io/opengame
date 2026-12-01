@@ -45,6 +45,8 @@ function renderCard(artifact: SuperAgentArtifact, handlers: Partial<Parameters<t
           chatId={handlers.chatId}
           layout={handlers.layout}
           isActiveInViewer={handlers.isActiveInViewer}
+          isSourceActiveInViewer={handlers.isSourceActiveInViewer}
+          showSourceComparison={handlers.showSourceComparison}
           onOpenArtifactId={onOpenArtifactId}
           onCopyText={onCopyText}
           onNotify={onNotify}
@@ -738,6 +740,56 @@ describe('ArtifactDeliverableCard', () => {
     const retriedVideo = popup.querySelector<HTMLVideoElement>('.om-sa-lightbox-video')!;
     expect(retriedVideo.getAttribute('src')).toContain('/motion-api/assets/vid-b/versions/v-1/media');
     expect(onOpenArtifactId).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+  it('renders a side-by-side before/after comparison stage for reskinned games and opens the original template on click', async () => {
+    const reskinnedGame: SuperAgentArtifact = {
+      id: 'game:gold-miner-doodle',
+      kind: 'game-project',
+      title: 'Gold Miner Doodle',
+      subtitle: 'casual · Game Studio',
+      projectId: 'gold-miner-doodle',
+      scenario: 'landscape',
+      url: '/motion-api/games/gold-miner-doodle/play/index.html',
+      previewUrl: '/motion-api/games/gold-miner-doodle/play/assets/cover.png',
+      sourceTemplate: {
+        projectId: 'gold-miner',
+        title: 'Gold Miner Classic',
+        subtitle: 'casual · Game Studio',
+        scenario: 'landscape',
+        url: '/motion-api/games/gold-miner/play/index.html',
+        previewUrl: '/motion-api/games/gold-miner/play/cover.webp',
+      },
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const { container, onOpenArtifactId, root } = renderCard(reskinnedGame, {
+      layout: 'hero',
+      showSourceComparison: true,
+    });
+    await flush();
+
+    const compareGrid = container.querySelector('.om-sa-deliverable-compare-grid');
+    expect(compareGrid).toBeTruthy();
+
+    const sourceCard = container.querySelector<HTMLElement>('.om-sa-deliverable-card[data-compare-role="source"]')!;
+    const reskinnedCard = container.querySelector<HTMLElement>('.om-sa-deliverable-card[data-compare-role="reskinned"]')!;
+    expect(sourceCard.textContent).toContain('Original template');
+    expect(sourceCard.textContent).toContain('Gold Miner Classic');
+    expect(reskinnedCard.textContent).toContain('Reskinned');
+    expect(reskinnedCard.textContent).toContain('Gold Miner Doodle');
+
+    const playOriginalBtn = sourceCard.querySelector<HTMLButtonElement>('.om-sa-deliverable-btn')!;
+    expect(playOriginalBtn.textContent).toContain('Play original');
+    await act(async () => playOriginalBtn.click());
+    expect(onOpenArtifactId).toHaveBeenCalledWith('game:gold-miner');
+
+    const playReskinnedBtn = reskinnedCard.querySelector<HTMLButtonElement>('.om-sa-deliverable-btn[data-primary]')!;
+    await act(async () => playReskinnedBtn.click());
+    expect(onOpenArtifactId).toHaveBeenLastCalledWith('game:gold-miner-doodle');
 
     act(() => root.unmount());
     container.remove();
