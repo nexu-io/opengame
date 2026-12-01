@@ -931,3 +931,43 @@ export function gameToolFields(tool: string, input: unknown, result?: unknown): 
 export function gameResultStatusIsLifecycle(tool: string) {
   return /^(?:openmotion|motion)_game_(?:create|get|set_status|update_meta|publish)$/.test(tool);
 }
+
+/** Shared `mcp_tool_finished` result & outcome field derivation used by both `mcp.ts` and `gateway/super-agent.ts`. */
+export function toolFinishedFields(
+  publicTool: string,
+  legacyTool: string,
+  input: unknown,
+  content: Record<string, unknown> | undefined,
+  options?: {
+    action?: string;
+    isError?: boolean;
+    hasValue?: boolean;
+    error?: unknown;
+  },
+) {
+  const isError = Boolean(options?.isError);
+  const hasValue = options?.hasValue ?? true;
+  const lifecycleStatus = gameResultStatusIsLifecycle(legacyTool);
+  const outcome: 'success' | 'partial' | 'failure' | 'unknown' =
+    isError || (!lifecycleStatus && content?.status === 'failed')
+      ? 'failure'
+      : !lifecycleStatus && content?.status === 'partial'
+        ? 'partial'
+        : hasValue
+          ? 'success'
+          : 'unknown';
+  const importRejected = (outcome === 'partial' || outcome === 'failure')
+    && (legacyTool === 'motion_import_assets'
+      || (legacyTool === 'motion_assets' && options?.action === 'import_to_project'));
+  return {
+    ...toolResultFields(publicTool, input, content),
+    ...(isError ? {} : gameToolFields(legacyTool, input, content)),
+    outcome,
+    ...(isError
+      ? toolFailureFields(options?.error !== undefined ? options.error : content?.error)
+      : importRejected
+        ? { error_code: 'ASSET_IMPORT_FAILED' as const }
+        : {}),
+    ...(typeof content?.replayed === 'boolean' ? { replayed: content.replayed } : {}),
+  };
+}

@@ -22,13 +22,11 @@ import { modelId, slug, uuid } from '../tracking/core.ts';
 import { mcpToolNames } from '../tracking/events.ts';
 import { normalizeEngineToHostAgent, type HostContext } from '../tracking/host.ts';
 import {
-  gameResultStatusIsLifecycle,
   gameToolFields,
   superAgentError,
   superAgentErrorAttribution,
-  toolFailureFields,
+  toolFinishedFields,
   toolInputFields,
-  toolResultFields,
   type SuperAgentFailedStage,
 } from '../tracking/tool-fields.ts';
 
@@ -5435,97 +5433,98 @@ export class SuperAgentConversations {
         tracking!.track('mcp_tool_started', trackingFields as any, undefined, 'worker', host);
       }
     }
-    let result: unknown;
-    try {
-      result = await runtime.phase1().call(normalizedTool, args, host);
-    } catch (error) {
-      if (trackingFields) {
-        tracking!.track('mcp_tool_finished', {
-          ...trackingFields,
-          outcome: 'failure',
-          duration_ms: Math.min(86_400_000, Math.round(performance.now() - trackingStartedAt)),
-          ...toolFailureFields(error),
-        } as any, undefined, 'worker', host);
-      }
-      if (liveMediaKey) {
-        this.upsertLiveMediaJob(
-          active,
-          liveMediaKey,
-          { state: 'failed', stage: 'failed', errorSummary: sanitizeMediaErrorSummary(error) },
-          true,
-        );
-      }
-      throw error;
-    }
-    if (trackingFields) {
-      const content = result && typeof result === 'object' ? result as Record<string, any> : undefined;
-      const lifecycleStatus = gameResultStatusIsLifecycle(legacyName);
-      const outcome = !lifecycleStatus && content?.status === 'failed'
-        ? 'failure'
-        : !lifecycleStatus && content?.status === 'partial'
-          ? 'partial'
-          : 'success';
-      const importRejected = (outcome === 'partial' || outcome === 'failure')
-        && (legacyName === 'motion_import_assets'
-          || (legacyName === 'motion_assets' && trackingFields.action === 'import_to_project'));
+    let finishedEmitted = false;
+    const emitFinished = (finalResult?: unknown, error?: unknown) => {
+      if (!trackingFields || finishedEmitted) return;
+      finishedEmitted = true;
+      const content = error === undefined && finalResult && typeof finalResult === 'object'
+        ? finalResult as Record<string, unknown>
+        : undefined;
       tracking!.track('mcp_tool_finished', {
         ...trackingFields,
-        ...toolResultFields(normalizedTool, normalizedTrackingArgs, content),
-        ...gameToolFields(legacyName, normalizedTrackingArgs, content),
-        outcome,
+        ...toolFinishedFields(normalizedTool, legacyName, normalizedTrackingArgs, content, {
+          action: typeof trackingFields.action === 'string' ? trackingFields.action : undefined,
+          isError: error !== undefined,
+          error,
+        }),
         duration_ms: Math.min(86_400_000, Math.round(performance.now() - trackingStartedAt)),
-        ...(importRejected ? { error_code: 'ASSET_IMPORT_FAILED' as const } : {}),
-        ...(typeof content?.replayed === 'boolean' ? { replayed: content.replayed } : {}),
       } as any, undefined, 'worker', host);
-    }
-
-    if (liveMediaKey) {
-      syncLiveJobFromResult(result, liveMediaKey);
-    }
-
-    const isAssetJobStatus = (
-      normalizedTool === 'openmotion_assets_use'
-      || normalizedTool === 'openmotion_assets'
-      || normalizedTool === 'openmotion_job_manage'
-    ) && args.action === 'status';
-    if (!isAssetJobStatus) return result;
-
-    const statusJobId = typeof args.jobId === 'string' && args.jobId.trim() ? args.jobId.trim() : undefined;
-    syncLiveJobFromResult(result, statusJobId);
-
-    const waitBudget = this.options.statusPollWaitMs ?? 55_000;
-    const isPendingState = (res: unknown) => {
-      const state = (res as { job?: { state?: unknown } } | null)?.job?.state;
-      return state === 'queued' || state === 'running';
     };
-    if (waitBudget <= 0 || !isPendingState(result)) return result;
 
-    const deadline = Date.now() + waitBudget;
-    let current = result;
-    let lastJobState = String((current as { job?: { state?: unknown } } | null)?.job?.state ?? '');
-    while (
-      isPendingState(current)
-      && Date.now() < deadline
-      && !active.stopped
-      && !active.deleted
-      && !active.abortController?.signal.aborted
-    ) {
-      const stepMs = Math.min(1500, Math.max(50, deadline - Date.now()));
+    try {
+      let result: unknown;
       try {
-        await delay(stepMs, undefined, { signal: active.abortController?.signal });
-      } catch {
-        break;
+        result = await runtime.phase1().call(normalizedTool, args, host);
+      } catch (error) {
+        if (liveMediaKey) {
+          this.upsertLiveMediaJob(
+            active,
+            liveMediaKey,
+            { state: 'failed', stage: 'failed', errorSummary: sanitizeMediaErrorSummary(error) },
+            true,
+          );
+        }
+        throw error;
       }
-      if (active.stopped || active.deleted || active.abortController?.signal.aborted) break;
-      current = await runtime.phase1().call(normalizedTool, args, host);
-      const nextJobState = String((current as { job?: { state?: unknown } } | null)?.job?.state ?? '');
-      if (nextJobState !== lastJobState) {
-        lastJobState = nextJobState;
-        syncLiveJobFromResult(current, statusJobId);
+
+      if (liveMediaKey) {
+        syncLiveJobFromResult(result, liveMediaKey);
       }
+
+      const isAssetJobStatus = (
+        normalizedTool === 'openmotion_assets_use'
+        || normalizedTool === 'openmotion_assets'
+        || normalizedTool === 'openmotion_job_manage'
+      ) && args.action === 'status';
+      if (!isAssetJobStatus) {
+        emitFinished(result);
+        return result;
+      }
+
+      const statusJobId = typeof args.jobId === 'string' && args.jobId.trim() ? args.jobId.trim() : undefined;
+      syncLiveJobFromResult(result, statusJobId);
+
+      const waitBudget = this.options.statusPollWaitMs ?? 55_000;
+      const isPendingState = (res: unknown) => {
+        const state = (res as { job?: { state?: unknown } } | null)?.job?.state;
+        return state === 'queued' || state === 'running';
+      };
+      if (waitBudget <= 0 || !isPendingState(result)) {
+        emitFinished(result);
+        return result;
+      }
+
+      const deadline = Date.now() + waitBudget;
+      let current = result;
+      let lastJobState = String((current as { job?: { state?: unknown } } | null)?.job?.state ?? '');
+      while (
+        isPendingState(current)
+        && Date.now() < deadline
+        && !active.stopped
+        && !active.deleted
+        && !active.abortController?.signal.aborted
+      ) {
+        const stepMs = Math.min(1500, Math.max(50, deadline - Date.now()));
+        try {
+          await delay(stepMs, undefined, { signal: active.abortController?.signal });
+        } catch {
+          break;
+        }
+        if (active.stopped || active.deleted || active.abortController?.signal.aborted) break;
+        current = await runtime.phase1().call(normalizedTool, args, host);
+        const nextJobState = String((current as { job?: { state?: unknown } } | null)?.job?.state ?? '');
+        if (nextJobState !== lastJobState) {
+          lastJobState = nextJobState;
+          syncLiveJobFromResult(current, statusJobId);
+        }
+      }
+      syncLiveJobFromResult(current, statusJobId);
+      emitFinished(current);
+      return current;
+    } catch (error) {
+      emitFinished(undefined, error);
+      throw error;
     }
-    syncLiveJobFromResult(current, statusJobId);
-    return current;
   }
 
   private async resolvePresentedArtifact(args: Record<string, unknown>): Promise<SuperAgentArtifact> {

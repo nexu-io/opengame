@@ -13,7 +13,7 @@ import { AssetAgentRpc } from '../gateway/asset-chat.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { createTracker, validProperties, type PendingEvent } from '../tracking/core.ts';
 import { omEvents as eventRegistry, studioEvents } from '../tracking/events.ts';
-import { mcpCallerSurfaces, normalizeMcpCallerSurface } from '../tracking/tool-fields.ts';
+import { mcpCallerSurfaces, normalizeMcpCallerSurface, toolFinishedFields } from '../tracking/tool-fields.ts';
 
 test('caller_surface schema allows closed enum values and rejects arbitrary strings', () => {
   assert.deepEqual([...mcpCallerSurfaces], ['external_mcp', 'studio_super_agent', 'studio_asset_chat']);
@@ -328,7 +328,10 @@ test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finis
   });
 
   const phase1Calls: { name: string; args: any; host: any }[] = [];
+  const pollJobId = '11111111-2222-4333-8444-555555555555';
+  const pollFailJobId = '22222222-3333-4444-8555-666666666666';
   let statusPollStep = 0;
+  let statusFailPollStep = 0;
   const fakePhase1 = {
     call: async (name: string, args: any, host: any) => {
       phase1Calls.push({ name, args, host });
@@ -347,16 +350,25 @@ test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finis
       if (name === 'openmotion_game_read_file') {
         throw Object.assign(new Error('INVALID_ARGUMENT: arguments.id is required'), { code: 'INVALID_ARGUMENT', invalid_field: 'id', validation_rule: 'missing' });
       }
-      if (name === 'openmotion_job_manage' && args.action === 'status') {
+      if (name === 'openmotion_job_manage' && args.action === 'status' && args.jobId === pollJobId) {
         statusPollStep += 1;
-        return { job: { id: args.jobId, state: statusPollStep >= 3 ? 'completed' : 'running' } };
+        return statusPollStep >= 3
+          ? { job: { id: args.jobId, state: 'completed', modality: 'image' } }
+          : { job: { id: args.jobId, state: 'running' } };
+      }
+      if (name === 'openmotion_job_manage' && args.action === 'status' && args.jobId === pollFailJobId) {
+        statusFailPollStep += 1;
+        if (statusFailPollStep >= 2) {
+          throw Object.assign(new Error('GENERATION_NOT_FOUND: job vanished during poll'), { code: 'GENERATION_NOT_FOUND' });
+        }
+        return { job: { id: args.jobId, state: 'running' } };
       }
       return { ok: true };
     },
   } as any;
   const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => fakePhase1 };
 
-  // 1. Codex dynamicTools path: create -> validate -> publish -> failure -> invalid args -> status poll (3 iterations -> 1 event pair!) -> UI-only negative controls
+  // 1. Codex dynamicTools path: create -> validate -> publish -> failure -> invalid args -> status poll (3 iterations -> 1 event pair with final result!) -> status poll failing on iteration 2 (1 failure event!) -> UI-only negative controls
   class FakeCodexRpc {
     onNotification: (msg: any) => void;
     constructor(_bin: string, _cwd: string, onNotification: (msg: any) => void) {
@@ -374,7 +386,6 @@ test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finis
       return {};
     }
     send(payload: any) {
-      const pollJobId = '11111111-2222-4333-8444-555555555555';
       const next: Record<number, any> = {
         1: { id: 2, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_create', tool: 'openmotion_game_create', arguments: { prompt: 'A neat puzzle game' } } },
         2: { id: 3, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_validate', tool: 'openmotion_game_validate', arguments: { id: 'sa-test-game-1' } } },
@@ -382,7 +393,8 @@ test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finis
         4: { id: 5, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_fail', tool: 'openmotion_game_publish', arguments: { id: 'missing-game' } } },
         5: { id: 6, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_invalid', tool: 'openmotion_game_read_file', arguments: {} } },
         6: { id: 7, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_poll', tool: 'openmotion_job_manage', arguments: { action: 'status', jobId: pollJobId } } },
-        7: { method: 'turn/completed', params: { turn: { id: 'turn-sa-1', status: 'completed' } } },
+        7: { id: 8, method: 'item/tool/call', params: { callId: 'toolu_non_uuid_poll_fail', tool: 'openmotion_job_manage', arguments: { action: 'status', jobId: pollFailJobId } } },
+        8: { method: 'turn/completed', params: { turn: { id: 'turn-sa-1', status: 'completed' } } },
       };
       if (next[payload.id]) queueMicrotask(() => this.onNotification(next[payload.id]));
     }
@@ -434,13 +446,20 @@ test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finis
   const started = captured.filter(e => e.event === 'mcp_tool_started');
   const finished = captured.filter(e => e.event === 'mcp_tool_finished');
 
-  // Verify polling executed 3 underlying phase1 calls yet produced ONLY 1 mcp_tool_started + 1 mcp_tool_finished
-  assert.equal(phase1Calls.filter(c => c.name === 'openmotion_job_manage').length, 3);
-  assert.equal(finished.filter(e => e.properties.tool_name === 'motion_job_manage').length, 1);
+  // Verify polling executed 3 + 2 underlying phase1 calls yet produced ONLY 1 mcp_tool_finished per tool call, derived from the final polled outcome
+  assert.equal(phase1Calls.filter(c => c.name === 'openmotion_job_manage' && c.args.jobId === pollJobId).length, 3);
+  assert.equal(phase1Calls.filter(c => c.name === 'openmotion_job_manage' && c.args.jobId === pollFailJobId).length, 2);
+  const jobFinished = finished.filter(e => e.properties.tool_name === 'motion_job_manage');
+  assert.equal(jobFinished.length, 2);
+  assert.equal(jobFinished[0].properties.modality, 'image');
+  assert.ok(Number(jobFinished[0].properties.duration_ms) >= 1_000, 'finished duration_ms must include status poll wait');
+  assert.equal(jobFinished[1].properties.outcome, 'failure');
+  assert.equal(jobFinished[1].properties.error_code, 'GENERATION_NOT_FOUND');
+  assert.ok(Number(jobFinished[1].properties.duration_ms) >= 1_000, 'failed poll duration_ms must include wait before failure');
 
-  // Expected finished calls (6 total: 5 valid + 1 invalid from Codex + 1 valid from Claude = 7 finished; 6 started since invalid args skips started)
-  assert.equal(started.length, 6);
-  assert.equal(finished.length, 7);
+  // Expected finished calls (7 from Codex + 1 from Claude = 8 finished; 7 started since invalid args skips started)
+  assert.equal(started.length, 7);
+  assert.equal(finished.length, 8);
 
   // Every emitted event carries entrypoint='worker', caller_surface='studio_super_agent', and valid UUID call_id
   for (const ev of [...started, ...finished]) {
@@ -470,6 +489,7 @@ test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finis
     { tool: 'motion_game_publish', accepted: true, outcome: 'failure', game_id: 'missing-game', game_status: undefined, error_code: 'GAME_NOT_FOUND', host: 'codex' },
     { tool: 'motion_game_read_file', accepted: false, outcome: 'failure', game_id: undefined, game_status: undefined, error_code: 'INVALID_ARGUMENT', host: 'codex' },
     { tool: 'motion_job_manage', accepted: true, outcome: 'success', game_id: undefined, game_status: undefined, error_code: undefined, host: 'codex' },
+    { tool: 'motion_job_manage', accepted: true, outcome: 'failure', game_id: undefined, game_status: undefined, error_code: 'GENERATION_NOT_FOUND', host: 'codex' },
     { tool: 'motion_game_create', accepted: true, outcome: 'success', game_id: 'sa-test-game-1', game_status: 'building', error_code: undefined, host: 'claude' },
   ]);
 
@@ -478,3 +498,34 @@ test('SuperAgent executeToolCall emits studio_super_agent mcp_tool_started/finis
     assert.equal(finished.filter(fn => fn.properties.call_id === st.properties.call_id).length, 1);
   }
 }, false));
+
+test('toolFinishedFields shares identical lifecycle, partial/failure, import rejection, and replayed derivation', () => {
+  // Game lifecycle status='failed' is NOT a failed tool call
+  assert.deepEqual(
+    toolFinishedFields('openmotion_game_get', 'motion_game_get', { id: 'g1' }, { id: 'g1', status: 'failed' }),
+    { game_id: 'g1', game_status: 'failed', outcome: 'success' },
+  );
+  // Non-lifecycle tool returning status='failed' maps to failure
+  assert.deepEqual(
+    toolFinishedFields('openmotion_game_validate', 'motion_game_validate', { id: 'g1' }, { status: 'failed', replayed: true }),
+    { game_id: 'g1', outcome: 'failure', replayed: true },
+  );
+  // Asset import partial/failure maps to ASSET_IMPORT_FAILED
+  assert.deepEqual(
+    toolFinishedFields('openmotion_assets', 'motion_assets', { action: 'import_to_project' }, { status: 'partial' }, { action: 'import_to_project' }),
+    { outcome: 'partial', error_code: 'ASSET_IMPORT_FAILED' },
+  );
+  // Explicit isError=true uses toolFailureFields and omits gameToolFields from result
+  assert.deepEqual(
+    toolFinishedFields('openmotion_game_publish', 'motion_game_publish', { id: 'g1' }, { game: { id: 'g1', status: 'published' } }, {
+      isError: true,
+      error: Object.assign(new Error('GAME_NOT_FOUND'), { code: 'GAME_NOT_FOUND' }),
+    }),
+    { outcome: 'failure', error_code: 'GAME_NOT_FOUND' },
+  );
+  // Missing value maps to unknown (mcp.ts fallback)
+  assert.deepEqual(
+    toolFinishedFields('openmotion_game_get', 'motion_game_get', { id: 'g1' }, undefined, { hasValue: false }),
+    { game_id: 'g1', outcome: 'unknown' },
+  );
+});
