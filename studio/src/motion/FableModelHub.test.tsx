@@ -612,13 +612,14 @@ it('uses container queries for narrow-pane Fable banner layout, wrapping option 
   expect(discoveryCss).toMatch(/\.om-fable-spotlight-host\s*\{[^}]*container:\s*fable-spotlight\s*\/\s*inline-size/s);
   expect(discoveryCss).toMatch(/@container fable-spotlight \(width < 680px\)/);
   expect(discoveryCss).not.toMatch(/@media\s*\(max-width:\s*760px\)\s*\{\s*\.om-fable-spotlight\b/);
-  expect(discoveryCss).toMatch(/\[data-motion-studio\]\s+\.om-fable-spotlight-cta[\s\S]*?white-space:\s*nowrap/);
+  expect(discoveryCss).toMatch(/:root\[data-motion-ui\]\[data-motion-studio\]\s+\.om-fable-spotlight-cta[\s\S]*?white-space:\s*nowrap/);
 
   const superAgentCss = readFileSync(path.resolve(__dirname, '../super-agent/superAgent.css'), 'utf8');
-  const narrow520Block = superAgentCss.slice(
-    superAgentCss.indexOf('@container sa-stream (max-width: 520px)'),
-    superAgentCss.indexOf('@container sa-stream (max-width: 460px)'),
-  );
+  const narrow520Start = superAgentCss.indexOf('@container sa-stream (max-width: 520px)');
+  const narrow460Start = superAgentCss.indexOf('@container sa-stream (max-width: 460px)');
+  expect(narrow520Start).toBeGreaterThan(-1);
+  expect(narrow460Start).toBeGreaterThan(narrow520Start);
+  const narrow520Block = superAgentCss.slice(narrow520Start, narrow460Start);
   expect(narrow520Block).toMatch(/\.om-sa-composer-top-bar\s*\{[^}]*flex-wrap:\s*wrap/s);
   expect(narrow520Block).not.toMatch(/\.om-sa-composer-top-bar\s*\{[^}]*flex-wrap:\s*nowrap/s);
   expect(superAgentCss).toMatch(/@container sa-stream \(max-width: 640px\)[\s\S]*?\.om-sa-stream\[data-mode='game'\]\s+\.om-sa-mode-showcase/);

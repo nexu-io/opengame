@@ -1457,7 +1457,7 @@ body:has(.om-hub-lightbox-backdrop) .om-explore { overflow: hidden; }
 .om-fable-spotlight-action {
   flex: none;
 }
-[data-motion-studio] .om-fable-spotlight-cta,
+:root[data-motion-ui][data-motion-studio] .om-fable-spotlight-cta,
 .om-fable-spotlight-cta {
   white-space: nowrap;
   flex-shrink: 0;
@@ -1519,7 +1519,7 @@ body:has(.om-hub-lightbox-backdrop) .om-explore { overflow: hidden; }
     justify-self: stretch;
     margin-top: var(--motion-space-4);
   }
-  [data-motion-studio] .om-fable-spotlight-cta,
+  :root[data-motion-ui][data-motion-studio] .om-fable-spotlight-cta,
   .om-fable-spotlight-cta {
     width: 100%;
     justify-content: center;
