@@ -6501,7 +6501,13 @@ test('carries unfinished game draft across turns, reuses untouched draft on dupl
     assert.equal(createEvents[0].properties.game_id, draftId);
     assert.equal(createEvents[1].properties.game_id, createToolResponses[1]?.game?.id);
 
-    // Edited drafts must not be reused by reuseDraft, and invalid multiplayer briefs must still throw.
+    // Edited drafts (file edits or metadata updates) must not be reused by reuseDraft, and invalid multiplayer briefs must still throw.
+    const metaEditedDraft = await games.create({ prompt: 'Meta draft', multiplayer: false });
+    await games.updateMeta(metaEditedDraft.game.id, { title: 'Refined Game Title' });
+    assert.equal(await games.isUntouchedDraft(metaEditedDraft.game.id), false);
+    assert.equal(await games.reuseDraft(metaEditedDraft.game.id, { prompt: 'Attempt overwrite', multiplayer: false }), null);
+    assert.equal((await games.get(metaEditedDraft.game.id)).title, 'Refined Game Title');
+
     const editedDraft = await games.create({ prompt: 'Edited draft', multiplayer: false });
     await games.write(editedDraft.game.id, [{ path: 'index.html', content: '<!doctype html><p>custom</p>' }]);
     assert.equal(await games.isUntouchedDraft(editedDraft.game.id), false);

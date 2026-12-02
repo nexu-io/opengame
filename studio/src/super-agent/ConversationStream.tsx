@@ -1270,7 +1270,7 @@ export function ConversationStream({
         agents: effectiveAgents,
         engine: selection.engine,
       });
-      const canScaffoldGame = !editingQueuedId && activeMode?.id === 'game' && !chat?.messages.length && engineReadyForScaffold;
+      const canScaffoldGame = !editingQueuedId && activeMode?.id === 'game' && !chat?.messages.length;
       const copyParamsDiffer = Boolean(attachedCopy && gameOptionsDifferFrom(activeModeOptions, attachedCopy));
       const copyPlan = planRemixCopySend({
         hasCopy: Boolean(attachedCopy),
@@ -1362,11 +1362,19 @@ export function ConversationStream({
 
       // Other attached games stay as references when a replaced copy is remixed again from its template.
       const freshRemixOfCopy = Boolean(attachedCopy && copyNeedsFreshRemix);
-      if (canScaffoldGame && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'))) {
-        const pickedTemplate = activeModeOptions.gameTemplate ?? copyTemplate;
-        const selectedTemplate = pickedTemplate && !pickedTemplate.multiplayer && !isExternalEmbedRemixBlocked(pickedTemplate.id)
-          ? pickedTemplate
-          : null;
+      const pickedGameTemplate = activeModeOptions.gameTemplate ?? copyTemplate;
+      const selectedGameTemplate = pickedGameTemplate && !pickedGameTemplate.multiplayer && !isExternalEmbedRemixBlocked(pickedGameTemplate.id)
+        ? pickedGameTemplate
+        : null;
+      // Built-in template remixes materialize a playable copy (not an empty starter draft) that must survive
+      // sign-in recovery; gate only blank-brief / external-community draft scaffolds on engine readiness.
+      const isLocalTemplateRemix = Boolean(selectedGameTemplate && !selectedGameTemplate.external);
+      if (
+        canScaffoldGame
+        && (engineReadyForScaffold || isLocalTemplateRemix)
+        && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'))
+      ) {
+        const selectedTemplate = selectedGameTemplate;
         setScaffoldingGame(true);
         let gameScaffoldSent = false;
         let createdGameId: string | null = null;
