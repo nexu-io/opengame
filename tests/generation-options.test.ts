@@ -1294,10 +1294,10 @@ test('OPEND-5839 forward-compat audio JSON Schema shapes and Magi-2 live-first v
   };
   assert.deepEqual(videoFeatureParameters('multi-shot', magiLiveLong), { duration: 10 });
 
-  // Video prompt-preset capabilities include and match live magi-2.
+  // Video prompt-preset capabilities dynamically match live magi-2 via modelRequires without hardcoded model lists.
   for (const id of ['camera-control', 'multi-shot', 'native-audio'] as const) {
     const cap = findCapability(id)!;
-    assert.ok(cap.executor.kind === 'prompt-preset' && cap.executor.models.includes('magi-2'), `${id} should list magi-2`);
+    assert.ok(cap.executor.kind === 'prompt-preset' && cap.executor.modelRequires === 'video-text-to-video', `${id} should use video-text-to-video requirement`);
     assert.equal(capabilitySupportsModel(cap, magiLiveShort), true);
   }
 });

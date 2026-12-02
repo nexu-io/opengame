@@ -32,6 +32,9 @@ export type ModelMetadata = {
 export type DirectoryModel = ModelMetadata & {
   id: string; provider: string; modelId: string; label: string; kind: ModelKind;
   enabled: boolean; source: 'builtin' | 'live' | 'custom'; mode?: string;
+  description?: string;
+  /** Provider-published routing tags (e.g. `fast`, `budget`, `high_quality`, `multi_reference`, `1080p`). */
+  recommendedCapabilities?: string[];
   /** Accepts one input image to edit; set only from the provider's own capability data. */
   supportsImageReference?: boolean;
   /** Most input images the provider accepts: edit references for images, a first frame for video. */

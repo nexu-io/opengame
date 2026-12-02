@@ -32,6 +32,33 @@ export function mediaSubmitHeaders(baseUrl: string, jobId: string, idempotencyKe
 
 export type ParsedOpenDesignMediaModel = Model & { enabled: boolean };
 
+const MAX_MODEL_DESCRIPTION_CHARS = 500;
+const MAX_RECOMMENDED_CAPABILITIES = 16;
+const MAX_CAPABILITY_TAG_CHARS = 64;
+
+/** Parse server-published `llm_description` / `description` and `recommended_capabilities` tags from `/api/v1/media/models`. */
+function routingMetadata(row: any): { description?: string; recommendedCapabilities?: string[] } {
+  const rawDescription: string | undefined = typeof row?.llm_description === 'string' && row.llm_description.trim()
+    ? row.llm_description.trim()
+    : typeof row?.description === 'string' && row.description.trim()
+      ? row.description.trim()
+      : undefined;
+  const description = rawDescription ? rawDescription.slice(0, MAX_MODEL_DESCRIPTION_CHARS) : undefined;
+  const rawTags: unknown[] | undefined = Array.isArray(row?.recommended_capabilities) ? row.recommended_capabilities : undefined;
+  const recommendedCapabilities: string[] | undefined = rawTags
+    ? [...new Set<string>(
+        rawTags
+          .filter((tag: unknown): tag is string => typeof tag === 'string')
+          .map(tag => tag.trim().slice(0, MAX_CAPABILITY_TAG_CHARS))
+          .filter(Boolean),
+      )].slice(0, MAX_RECOMMENDED_CAPABILITIES)
+    : undefined;
+  return {
+    ...(description ? { description } : {}),
+    ...(recommendedCapabilities?.length ? { recommendedCapabilities } : {}),
+  };
+}
+
 /** Shared parser for `/api/v1/media/models` rows across OpenDesign Cloud (API key) and signed-in Account. */
 export function parseOpenDesignMediaCatalog(rows: unknown[], provider: 'opendesign' | 'account'): ParsedOpenDesignMediaModel[] {
   const idPattern = provider === 'account' ? ACCOUNT_MODEL_ID_PATTERN : CLOUD_MODEL_ID_PATTERN;
@@ -47,6 +74,7 @@ export function parseOpenDesignMediaCatalog(rows: unknown[], provider: 'opendesi
       mode: row.kind === 'audio_music' || row.kind === 'audio_sound_effects' ? 'text-to-audio' : row.kind.startsWith('audio') ? 'text-to-speech' : 'text-to-' + row.kind,
       enabled: row.enabled !== false,
       source: 'live' as const,
+      ...routingMetadata(row),
       ...inputImages(row, provider),
     }));
 }
@@ -69,6 +97,7 @@ export type Cloud3dModelEntry = {
   label: string;
   capabilities?: Record<string, unknown>;
   description?: string;
+  recommendedCapabilities?: string[];
   tier?: 'flagship' | 'balanced' | 'fast';
   bestFor?: string[];
 };
@@ -90,6 +119,7 @@ function filterSpatialEntries(
     .map((row: any) => ({
       modelId: row.model,
       label: labels[row.model] ?? row.model,
+      ...routingMetadata(row),
       ...(row.capabilities && typeof row.capabilities === 'object' && !Array.isArray(row.capabilities) ? { capabilities: row.capabilities } : {}),
     }));
 }

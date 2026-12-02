@@ -652,7 +652,15 @@ export class ModelGateway {
       const merged = {
         ...model,
         ...overrides[model.id],
-        ...(live ? { modality: live.modality, mode: live.mode, supportsImageReference: live.supportsImageReference, maxInputImages: live.maxInputImages, nativeOptions: live.nativeOptions } : {}),
+        ...(live ? {
+          modality: live.modality,
+          mode: live.mode,
+          supportsImageReference: live.supportsImageReference,
+          maxInputImages: live.maxInputImages,
+          nativeOptions: live.nativeOptions,
+          ...(live.description ? { description: live.description } : {}),
+          ...(live.recommendedCapabilities?.length ? { recommendedCapabilities: live.recommendedCapabilities } : {}),
+        } : {}),
       };
       const normalized = ['opendesign', 'account'].includes(merged.provider) && merged.modality === 'image' && merged.supportsImageReference
         ? { ...merged, maxInputImages: modelReferenceLimit(merged) }
@@ -701,7 +709,7 @@ export class ModelGateway {
           title: model.label,
           subtitle: model.provider,
           description: model.description,
-          tags: [model.modality, model.mode, model.provider],
+          tags: [model.modality, model.mode, model.provider, ...(model.recommendedCapabilities ?? [])],
           aliases: [model.id],
         })).map(result => result.item)
       : sortModelsWithinProviders(scoped);

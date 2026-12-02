@@ -707,6 +707,9 @@ export async function capabilityDiscover(
           modelId: m.modelId,
           label: m.label,
           mode: m.mode,
+          ...(m.description ? { description: m.description } : {}),
+          ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
+          ...(m.maxInputImages !== undefined ? { maxInputImages: m.maxInputImages } : {}),
         }))
       : scriptId === 'opendesign-3d' || scriptId === 'opendesign-world'
         ? (() => {
@@ -718,6 +721,8 @@ export async function capabilityDiscover(
                   modelId: m.modelId,
                   label: m.label,
                   mode: scriptId === 'opendesign-world' ? 'text-to-world' : 'text-to-3d',
+                  ...(m.description ? { description: m.description } : {}),
+                  ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
                 }))
               : [];
           })()

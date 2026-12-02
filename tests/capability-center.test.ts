@@ -2605,24 +2605,24 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
   const gateway = gatewayFor(store);
   gateway.options.detect = async () => [];
   const fullCatalog = [
-    { model: 'gpt-image-2', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
-    { model: 'gpt-image-2.6-flare', kind: 'image', capabilities: { edits: true, max_input_images: 16 } },
-    { model: 'gpt-image-2.6-sunburst', kind: 'image', capabilities: { edits: true, max_input_images: 16 } },
-    { model: 'nano-banana-2', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
-    { model: 'nano-banana-2-lite', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
-    { model: 'seedream-5.0', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
-    { model: 'seedream-5.0-flash', kind: 'image', capabilities: { edits: true, max_input_images: 10 } },
-    { model: 'seedream-5.0-pro', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
-    { model: 'seedream-5.5', kind: 'image', capabilities: { edits: true, max_input_images: 1 } },
-    { model: 'seedream-6.0-future', kind: 'image', capabilities: { edits: true, max_input_images: 4 } },
+    { model: 'gpt-image-2', kind: 'image', llm_description: 'Legacy general image generation.', recommended_capabilities: ['text_to_image', 'image_editing'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'gpt-image-2.6-flare', kind: 'image', llm_description: 'Fast, cost-effective image generation and editing supporting up to 16 reference images.', recommended_capabilities: ['text_to_image', 'image_editing', 'multi_reference', 'fast'], capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'gpt-image-2.6-sunburst', kind: 'image', llm_description: 'High-fidelity image generation and editing supporting up to 16 reference images.', recommended_capabilities: ['text_to_image', 'image_editing', 'multi_reference', 'high_quality'], capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'nano-banana-2', kind: 'image', llm_description: 'High-detail image generation and editing.', recommended_capabilities: ['text_to_image', 'image_editing', 'high_quality'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'nano-banana-2-lite', kind: 'image', llm_description: 'Fast, lower-cost 1K image generation and editing.', recommended_capabilities: ['text_to_image', 'image_editing', 'fast', 'budget'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.0', kind: 'image', llm_description: 'Balanced 2K image generation and editing.', recommended_capabilities: ['text_to_image', 'image_editing', 'balanced'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.0-flash', kind: 'image', llm_description: 'Ultra-fast, low-cost image generation and editing (up to 10 reference images).', recommended_capabilities: ['text_to_image', 'image_editing', 'fast', 'budget'], capabilities: { edits: true, max_input_images: 10 } },
+    { model: 'seedream-5.0-pro', kind: 'image', llm_description: 'Premium 1K/2K image generation for higher visual fidelity.', recommended_capabilities: ['text_to_image', 'image_editing', 'high_quality'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.5', kind: 'image', llm_description: 'Latest-generation low-cost 1K/2K image generation, up to 1 reference image.', recommended_capabilities: ['text_to_image', 'image_editing', 'budget'], capabilities: { edits: true, max_input_images: 1 } },
+    { model: 'seedream-6.0-future', kind: 'image', llm_description: 'Next-gen 4K studio image synthesis with ultra-sharp typography.', recommended_capabilities: ['text_to_image', 'image_editing', '4k', 'typography'], capabilities: { edits: true, max_input_images: 4 } },
     { model: 'gpt-image-2-6-flare', kind: 'image', capabilities: { edits: true, max_input_images: 16 } },
-    { model: 'doubao-seedance-2-5-260628', kind: 'video', capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
-    { model: 'doubao-seedance-2-5-flash-261115', kind: 'video', capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['480p', '720p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
-    { model: 'magi-2', kind: 'video', capabilities: { max_input_images: 5, durations: { values: [4, 5], default: 4 }, resolutions: { values: ['1080p'], default: '1080p' }, ratios: { values: ['16:9'], default: '16:9' } } },
-    { model: 'wan-2.7', kind: 'video', capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
-    { model: 'byteplus-tts-2', kind: 'audio_speech' },
-    { model: 'elevenlabs-v3', kind: 'audio_speech' },
-    { model: 'elevenlabs-music-v2', kind: 'audio_music' },
+    { model: 'doubao-seedance-2-5-260628', kind: 'video', llm_description: 'High-quality 480p/720p/1080p video (4-30s).', recommended_capabilities: ['text_to_video', 'image_to_video', 'long_duration', 'high_quality'], capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'doubao-seedance-2-5-flash-261115', kind: 'video', llm_description: 'Fast, budget-friendly 480p/720p video (4-30s).', recommended_capabilities: ['text_to_video', 'image_to_video', 'fast', 'budget'], capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['480p', '720p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'magi-2', kind: 'video', llm_description: 'Native 1080p video generation (4-5s).', recommended_capabilities: ['text_to_video', 'image_to_video', '1080p'], capabilities: { max_input_images: 5, durations: { values: [4, 5], default: 4 }, resolutions: { values: ['1080p'], default: '1080p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'wan-2.7', kind: 'video', llm_description: 'Versatile 720p/1080p video (2-15s).', recommended_capabilities: ['text_to_video', 'image_to_video', '1080p'], capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'byteplus-tts-2', kind: 'audio_speech', llm_description: 'Low-cost, fast multilingual TTS.', recommended_capabilities: ['text_to_speech', 'budget', 'fast'] },
+    { model: 'elevenlabs-v3', kind: 'audio_speech', llm_description: 'Expressive, high-naturalness multilingual TTS.', recommended_capabilities: ['text_to_speech', 'high_quality', 'multilingual'] },
+    { model: 'elevenlabs-music-v2', kind: 'audio_music', llm_description: 'Text-to-music generation for background scores.', recommended_capabilities: ['text_to_music'] },
   ];
 
   gateway.options.fetcher = (async (input: string | URL) => {
@@ -2645,45 +2645,34 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
     assert.equal(byId.get('text-to-video')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
     assert.equal(byId.get('image-to-video')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
     assert.equal(byId.get('speech')?.recommendedModel, 'opendesign:elevenlabs-v3');
-    // Dedicated presets keep their specialized recommendations
-    assert.equal(byId.get('remove-background')?.recommendedModel, 'opendesign:gpt-image-2.6-sunburst');
-    assert.equal(byId.get('relight')?.recommendedModel, 'opendesign:seedream-5.5');
+    // Prompt-preset capabilities filter dynamically via modelRequires and share the unified top-3 fallback
+    assert.equal(byId.get('remove-background')?.recommendedModel, 'opendesign:gpt-image-2.6-flare');
+    assert.equal(byId.get('image-blend')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('relight')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('camera-control')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
 
     const t2iDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-image' });
-    assert.deepEqual(
-      t2iDesc.capability.compatibleModels.map((m: any) => m.modelId),
-      [
-        'seedream-5.0-flash',
-        'seedream-5.5',
-        'seedream-5.0',
-        'gpt-image-2.6-flare',
-        'nano-banana-2-lite',
-        'gpt-image-2.6-sunburst',
-        'nano-banana-2',
-        'seedream-5.0-pro',
-        'gpt-image-2-6-flare',
-        'seedream-6.0-future',
-        'gpt-image-2',
-      ],
-    );
+    const t2iIds = t2iDesc.capability.compatibleModels.map((m: any) => m.modelId);
+    // Top 3 workhorse defaults come first; all remaining models stay discoverable for agent choice
+    assert.deepEqual(t2iIds.slice(0, 3), ['seedream-5.0-flash', 'seedream-5.5', 'gpt-image-2.6-flare']);
+    assert.ok(t2iIds.includes('seedream-6.0-future'));
+    assert.ok(t2iIds.includes('gpt-image-2'));
+    // Server-published llm_description, recommended_capabilities and maxInputImages flow through to agents
+    const futureModel = t2iDesc.capability.compatibleModels.find((m: any) => m.modelId === 'seedream-6.0-future');
+    assert.equal(futureModel?.description, 'Next-gen 4K studio image synthesis with ultra-sharp typography.');
+    assert.deepEqual(futureModel?.recommendedCapabilities, ['text_to_image', 'image_editing', '4k', 'typography']);
+    assert.equal(futureModel?.maxInputImages, 4);
 
     const editDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'image-edit' });
-    assert.deepEqual(
-      editDesc.capability.compatibleModels.map((m: any) => m.modelId),
-      [
-        'seedream-5.0-flash',
-        'gpt-image-2.6-flare',
-        'seedream-5.0',
-        'gpt-image-2.6-sunburst',
-        'seedream-5.5',
-        'nano-banana-2-lite',
-        'nano-banana-2',
-        'seedream-5.0-pro',
-        'gpt-image-2-6-flare',
-        'seedream-6.0-future',
-        'gpt-image-2',
-      ],
-    );
+    const editIds = editDesc.capability.compatibleModels.map((m: any) => m.modelId);
+    assert.deepEqual(editIds.slice(0, 3), ['seedream-5.0-flash', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']);
+    const sunburstEdit = editDesc.capability.compatibleModels.find((m: any) => m.modelId === 'gpt-image-2.6-sunburst');
+    assert.equal(sunburstEdit?.maxInputImages, 16);
+    assert.ok(sunburstEdit?.recommendedCapabilities?.includes('multi_reference'));
+
+    // listModels search matches server-published recommended_capabilities tags
+    const typographySearch = await gateway.listModels({ provider: 'opendesign', query: 'typography' });
+    assert.deepEqual(typographySearch.models.map(m => m.modelId), ['seedream-6.0-future']);
 
     const vidDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-video' });
     assert.deepEqual(
@@ -2703,8 +2692,7 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
     assert.equal(status.capabilities.find(c => c.modality === 'video')?.selectedModelId, 'opendesign:doubao-seedance-2-5-flash-261115');
     assert.equal(status.capabilities.find(c => c.modality === 'audio')?.selectedModelId, 'opendesign:elevenlabs-v3');
     const listedImages = await gateway.listModels({ provider: 'opendesign', modality: 'image' });
-    assert.equal(listedImages.models[0]?.modelId, 'seedream-5.0-flash');
-    assert.equal(listedImages.models.at(-1)?.modelId, 'gpt-image-2');
+    assert.deepEqual(listedImages.models.slice(0, 3).map(m => m.modelId), ['seedream-5.0-flash', 'seedream-5.5', 'gpt-image-2.6-flare']);
 
     // 3. Dry-run & quote without explicit model default to Plan A #1, and parameter-constrained video skips incompatible Flash
     const dryDefault = await api.call('openmotion_capability_run', {
@@ -2760,7 +2748,7 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
     );
     assert.equal(
       listedUserDefault.capabilities.find((c: any) => c.id === 'remove-background')?.recommendedModel,
-      'opendesign:gpt-image-2.6-sunburst',
+      'opendesign:gpt-image-2.6-flare',
     );
     const quoteUserDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
     assert.equal(quoteUserDefault.quote.selectedModel, 'opendesign:seedream-5.5');

@@ -24,39 +24,31 @@ export const openDesignModels: readonly { modelId: string; label: string; modali
 export const openDesignModelLabel = (modelId: string) => openDesignModels.find(model => model.modelId === modelId)?.label;
 
 /**
- * Fallback default ranking (Plan A: speed + production stability + cost) used when the user has not
- * pinned a default route in Settings and no capability-specific preset overrides model selection.
+ * Compact top-tier fallback ranking (Plan A: speed + production stability + cost) used ONLY when
+ * neither the user (Settings route) nor the caller (`model`) specifies a model and no capability
+ * preset pins a dedicated model.
  *
- * Unknown / newly published models receive rank 500 so they sort ahead of legacy models (1000+),
- * ensuring zero-release additions never lose to legacy IDs like `gpt-image-2` due to lexicographical sort.
+ * Only the top 2–3 workhorse models per modality are listed here; there is no full catalog table
+ * or legacy model blacklist to maintain. All other current and newly onboarded models stay in
+ * discovery with their server-published `description`, `recommendedCapabilities`, and
+ * `maxInputImages` so agents can choose specialized or newly launched models directly.
  */
 const DEFAULT_TEXT_TO_IMAGE_ORDER: readonly string[] = [
   'seedream-5.0-flash',
   'seedream-5.5',
-  'seedream-5.0',
   'gpt-image-2.6-flare',
-  'nano-banana-2-lite',
-  'gpt-image-2.6-sunburst',
-  'nano-banana-2',
-  'seedream-5.0-pro',
 ];
 
 const DEFAULT_IMAGE_EDIT_ORDER: readonly string[] = [
   'seedream-5.0-flash',
   'gpt-image-2.6-flare',
-  'seedream-5.0',
   'gpt-image-2.6-sunburst',
-  'seedream-5.5',
-  'nano-banana-2-lite',
-  'nano-banana-2',
-  'seedream-5.0-pro',
 ];
 
 const DEFAULT_VIDEO_ORDER: readonly string[] = [
   'doubao-seedance-2-5-flash-261115',
   'magi-2',
   'doubao-seedance-2-5-260628',
-  'wan-2.7',
 ];
 
 const DEFAULT_SPEECH_ORDER: readonly string[] = [
@@ -77,18 +69,10 @@ const DEFAULT_COMBINED_AUDIO_ORDER: readonly string[] = [
   ...DEFAULT_AUDIO_ORDER,
 ];
 
+const IMAGE_EDIT_CAPABILITY_IDS = new Set(['image-edit', 'remove-background', 'image-blend', 'relight', 'character']);
 const SPEECH_CAPABILITY_IDS = new Set(['speech', 'voice-clone', 'voice-changer', 'dubbing']);
 
-const LEGACY_DEPRIORITIZED_PATTERNS: readonly RegExp[] = [
-  // Exact gpt-image-2 (or vendor-prefixed openai/gpt-image-2[/edit|/text-to-image]), never 2.5 / 2.6 / 2-6
-  /^(?:[^/]+\/)?gpt-image-2(?:\/(?:text-to-image|edit))?$/i,
-  /^(?:[^/]+\/)?gpt-image-1(?:\.5|-mini)?(?:\/(?:text-to-image|edit))?$/i,
-  // Seedance 2.0 (dated or variant suffixes), never 2.5 / 2-5
-  /^(?:[^/]+\/)?(?:doubao-)?seedance-2[.-]0(?:-(?!5\b)[a-z0-9-]+)?(?:\/[a-z0-9-]+)?$/i,
-];
-
-const UNKNOWN_MODEL_RANK = 500;
-const LEGACY_MODEL_BASE_RANK = 1000;
+const UNRANKED_MODEL_RANK = Number.MAX_SAFE_INTEGER;
 
 export function defaultGatewayProviderRank(providerId: string): number {
   if (providerId === 'account') return 0;
@@ -103,7 +87,9 @@ export function defaultModelPriorityRank(
   const id = model.modelId;
   let order: readonly string[] | undefined;
   if (model.modality === 'image') {
-    order = capabilityId === 'image-edit' ? DEFAULT_IMAGE_EDIT_ORDER : DEFAULT_TEXT_TO_IMAGE_ORDER;
+    order = capabilityId && IMAGE_EDIT_CAPABILITY_IDS.has(capabilityId)
+      ? DEFAULT_IMAGE_EDIT_ORDER
+      : DEFAULT_TEXT_TO_IMAGE_ORDER;
   } else if (model.modality === 'video') {
     order = DEFAULT_VIDEO_ORDER;
   } else if (model.modality === 'audio') {
@@ -119,9 +105,7 @@ export function defaultModelPriorityRank(
     const idx = order.indexOf(id);
     if (idx !== -1) return idx;
   }
-  const legacyIdx = LEGACY_DEPRIORITIZED_PATTERNS.findIndex(pattern => pattern.test(id));
-  if (legacyIdx !== -1) return LEGACY_MODEL_BASE_RANK + legacyIdx;
-  return UNKNOWN_MODEL_RANK;
+  return UNRANKED_MODEL_RANK;
 }
 
 export function compareModelsByDefaultPriority<T extends { id: string; provider: string; modelId: string; modality: Modality | string; mode?: string }>(
