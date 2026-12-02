@@ -6,7 +6,7 @@
 import type { WorkspaceStore } from './workspace.ts';
 import type { Phase1Service } from './phase1.ts';
 import type { HostContext } from './tracking/host.ts';
-import type { McpChannel } from './gateway/media-use.ts';
+import { buildProviderBillingHandoff, type McpChannel } from './gateway/media-use.ts';
 import { dispatchGameTool, gameProjectsFor } from './game-projects.ts';
 import { designProjectsFor, dispatchDesignTool } from './design-projects.ts';
 import { DesignDeployService } from './gateway/design-deploy.ts';
@@ -1257,12 +1257,28 @@ export async function dispatchKernelTool(
           throw new ToolInputError('entry is only supported when surface=providers', 'entry', 'invalid_combination');
         }
         if (surface === 'providers') {
-          return providerSettingsPreview(origin, {
+          const preview = providerSettingsPreview(origin, {
             embedded: args.embedded,
             presentation: args.presentation,
             entry: args.entry,
             attributeEntry: options.attributeEntry,
           });
+          if (channel !== 'mcp') return preview;
+          const billingHandoff = await buildProviderBillingHandoff(store, args.entry, {
+            channel,
+            mcpChannel,
+            studioId: (args.studio as string | undefined) ?? 'unknown',
+            modality: 'all',
+            tracking,
+            host,
+            emitUpgradeLinkResult,
+          });
+          return {
+            ...preview,
+            ...(billingHandoff.upgrade ? { upgrade: billingHandoff.upgrade } : {}),
+            ...(billingHandoff.topup ? { topup: billingHandoff.topup } : {}),
+            ...(billingHandoff._upgradeLinkResult ? { _upgradeLinkResult: billingHandoff._upgradeLinkResult } : {}),
+          };
         }
         return surface === 'explore'
           ? explorePreview(origin, { embedded: args.embedded, presentation: args.presentation })

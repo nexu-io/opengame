@@ -43,6 +43,92 @@ const codexUpgradeInflight = new Map<string, Promise<CodexUpgradeRecord | null>>
 const BALANCE_LOW_TOPUP_INSTRUCTION = 'Present url to the user as a clickable "Top up or upgrade / 充值或升级" link, then retry after credits recover.';
 const PLUS_UPGRADE_INSTRUCTION = 'Present url to the user as a clickable "Upgrade to Plus / 升级到 Plus" link, then inspect again after payment and continue the original request.';
 
+export async function buildProviderBillingHandoff(
+  store: WorkspaceStore,
+  entry: ProviderSetupEntry | undefined,
+  options: {
+    channel: 'gui' | 'mcp';
+    mcpChannel: McpChannel;
+    studioId?: string;
+    modality?: MonetizationModality;
+    tracking?: OmTracking;
+    host?: HostContext;
+    emitUpgradeLinkResult?: boolean;
+  },
+): Promise<{
+  upgrade?: { url: string; entryId: string; plan: 'plus'; instruction: string };
+  topup?: { url: string; entryId: string; instruction: string };
+  _upgradeLinkResult?: UpgradeLinkResultPayload;
+}> {
+  if (
+    entry !== 'agent_media_upgrade_free'
+    && entry !== 'agent_media_upgrade_go'
+    && entry !== 'agent_media_balance_low'
+  ) {
+    return {};
+  }
+  const gateway = gatewayFor(store, options.tracking);
+  const rootDirectory = (store.workspaceStore ?? store).directory;
+  const telemetryEnabled = telemetryEnabledFor(rootDirectory, options.tracking);
+  const shouldEmit = options.channel !== 'gui' && telemetryEnabled && options.emitUpgradeLinkResult !== false;
+  const studioId = options.studioId ?? 'unknown';
+  const modality: MonetizationModality = options.modality ?? 'all';
+  const hostAgent = options.host?.host_agent ?? 'unknown';
+  const entryId = randomUUID();
+  const linkOptions = {
+    telemetryEnabled,
+    channel: options.mcpChannel,
+    host: hostAgent,
+    touchpoint: entry,
+    studioId,
+    modality,
+  };
+  try {
+    if (entry === 'agent_media_balance_low') {
+      const { url } = await gateway.account.topupLink(entryId, linkOptions);
+      return {
+        topup: { url, entryId, instruction: BALANCE_LOW_TOPUP_INSTRUCTION },
+        ...(shouldEmit ? {
+          _upgradeLinkResult: {
+            entry_from: entry,
+            outcome: 'success' as const,
+            entry_id: entryId,
+            channel: options.mcpChannel,
+            studio_id: studioId,
+            modality,
+          },
+        } : {}),
+      };
+    }
+    const { url } = await gateway.account.upgradeLink(entryId, linkOptions);
+    return {
+      upgrade: { url, entryId, plan: 'plus', instruction: PLUS_UPGRADE_INSTRUCTION },
+      ...(shouldEmit ? {
+        _upgradeLinkResult: {
+          entry_from: entry,
+          outcome: 'success' as const,
+          entry_id: entryId,
+          channel: options.mcpChannel,
+          studio_id: studioId,
+          modality,
+        },
+      } : {}),
+    };
+  } catch {
+    return shouldEmit
+      ? {
+          _upgradeLinkResult: {
+            entry_from: entry,
+            outcome: 'failure' as const,
+            channel: options.mcpChannel,
+            studio_id: studioId,
+            modality,
+          },
+        }
+      : {};
+  }
+}
+
 export function resetBalanceLowRecords() {
   balanceLowRecords.clear();
   codexUpgradeRecords.clear();
@@ -520,46 +606,20 @@ export async function mediaUse(
     });
     const codexCircuit = gateway.codexCircuitStatus();
     const codexRecovery = codexCircuit.open ? buildCodexRecoveryNotice(gateway, codexCircuit, entry) : undefined;
-    const telemetryEnabled = telemetryEnabledFor(rootDirectory, tracking);
     const studioId = args.projectId ? 'motion' : 'unknown';
     const effectiveModality: MonetizationModality = modality ?? 'all';
-    const hostAgent = host?.host_agent ?? 'unknown';
-    let upgrade: { url: string; entryId: string; plan: 'plus'; instruction: string } | undefined;
-    let upgradeLinkResult: UpgradeLinkResultPayload | undefined;
-    if (entry === 'agent_media_upgrade_free' || entry === 'agent_media_upgrade_go') {
-      try {
-        const entryId = randomUUID();
-        const { url } = await gateway.account.upgradeLink(entryId, {
-          telemetryEnabled,
-          channel: mcpChannel,
-          host: hostAgent,
-          touchpoint: entry,
+    const billingHandoff = entry === 'agent_media_upgrade_free' || entry === 'agent_media_upgrade_go'
+      ? await buildProviderBillingHandoff(store, entry, {
+          channel,
+          mcpChannel,
           studioId,
           modality: effectiveModality,
-        });
-        upgrade = { url, entryId, plan: 'plus', instruction: PLUS_UPGRADE_INSTRUCTION };
-        if (channel !== 'gui' && telemetryEnabled) {
-          upgradeLinkResult = {
-            entry_from: entry,
-            outcome: 'success',
-            entry_id: entryId,
-            channel: mcpChannel,
-            studio_id: studioId,
-            modality: effectiveModality,
-          };
-        }
-      } catch {
-        if (channel !== 'gui' && telemetryEnabled) {
-          upgradeLinkResult = {
-            entry_from: entry,
-            outcome: 'failure',
-            channel: mcpChannel,
-            studio_id: studioId,
-            modality: effectiveModality,
-          };
-        }
-      }
-    }
+          tracking,
+          host,
+          emitUpgradeLinkResult: options?.emitUpgradeLinkResult,
+        })
+      : {};
+    const { upgrade, _upgradeLinkResult: upgradeLinkResult } = billingHandoff;
     return { providers,
       defaults: status.routes,
       settings: 'Open Settings > Model providers > OpenDesign to sign in or upgrade to Plus in place. Save or replace API keys in Model providers.',

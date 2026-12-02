@@ -543,7 +543,7 @@ export async function capabilityDiscover(
   gateway.refreshCloudCatalogBackground();
   const [gatewayConfig, status, models, asrCatalog, { live3d, liveWorld }] = await Promise.all([
     gateway.config(),
-    gateway.status(false, { host }),
+    gateway.status(false, { host, ...(args.refresh === true ? { refreshAccount: true } : {}) }),
     gateway.models(),
     transcriptsFor(store).models().catch(() => ({ models: [] as unknown[] })),
     spatialPromise,
@@ -735,6 +735,27 @@ export async function capabilityDiscover(
               : [];
           })()
         : [];
+    const describeModality = cap.modality === 'image' || cap.modality === 'video' || cap.modality === 'audio' || cap.modality === '3d'
+      ? cap.modality
+      : undefined;
+    const inspected = !base.available && describeModality
+      ? (await mediaUse(
+          store,
+          {
+            action: 'inspect',
+            modality: describeModality,
+            ...(describeModality === '3d' ? { spatialAvailable: false } : {}),
+          },
+          tracking,
+          host,
+          { channel, mcpChannel },
+        )) as {
+          settingsHandoff?: unknown;
+          codexRecovery?: unknown;
+          upgrade?: unknown;
+          _upgradeLinkResult?: unknown;
+        }
+      : undefined;
     return {
       capability: {
         ...base,
@@ -748,6 +769,11 @@ export async function capabilityDiscover(
         },
         compatibleModels: compatible,
       },
+      ...(inspected?.settingsHandoff ? { settingsHandoff: inspected.settingsHandoff } : {}),
+      ...(inspected?.codexRecovery ? { codexRecovery: inspected.codexRecovery } : {}),
+      // Match action=list: expose attributed Free/Go upgrade link only on MCP transports.
+      ...(channel === 'mcp' && inspected?.upgrade ? { upgrade: inspected.upgrade } : {}),
+      ...(channel === 'mcp' && inspected?._upgradeLinkResult ? { _upgradeLinkResult: inspected._upgradeLinkResult } : {}),
     };
   }
 
