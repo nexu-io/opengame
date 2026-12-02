@@ -26,6 +26,8 @@ export const DEFAULT_UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const ERROR_RETRY_BACKOFF_MS = 60 * 60 * 1000;
 export const BUSY_RETRY_BACKOFF_MS = 10 * 60 * 1000;
 export const DEFAULT_IDLE_COOLDOWN_MS = 90_000;
+export const DEFAULT_LOCAL_GIT_TIMEOUT_MS = 30_000;
+export const DEFAULT_GIT_RESET_TIMEOUT_MS = 90_000;
 export const DEFAULT_LS_REMOTE_TIMEOUT_MS = 12_000;
 export const DEFAULT_FETCH_TIMEOUT_MS = 90_000;
 export const DEFAULT_UPDATE_REMOTE = 'origin';
@@ -698,7 +700,7 @@ export async function detectSourceCheckoutEligibility(options: {
   }
 
   try {
-    const branchResult = await runGit(exec, repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], env, 5_000);
+    const branchResult = await runGit(exec, repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
     const currentBranch = branchResult.stdout.trim();
     if (!currentBranch || currentBranch !== targetBranch) {
       return {
@@ -799,7 +801,7 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
 
   let currentCommit: string;
   try {
-    currentCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, 5_000)).stdout.trim().toLowerCase();
+    currentCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await writeUpdateState(options.dataDirectory, {
@@ -1532,7 +1534,7 @@ async function isAncestor(
   env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   try {
-    await runGit(exec, repoRoot, ['merge-base', '--is-ancestor', ancestor, descendant], env, 5_000);
+    await runGit(exec, repoRoot, ['merge-base', '--is-ancestor', ancestor, descendant], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
     return true;
   } catch (error) {
     // git merge-base --is-ancestor exits 1 strictly when not an ancestor;
@@ -1590,16 +1592,62 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
   try {
     return await withProcessLock(lockPath, async () => {
       const readDirtyWorktreeFiles = async () => {
+        // Use --untracked-files=normal so huge untracked folders (e.g. user exports or
+        // Windows Defender-scanned directories) do not recursively enumerate every file.
+        // Only expand a collapsed untracked directory when it is a parent prefix of an
+        // explicitly ignored installer path (e.g. .agents/plugins/marketplace.json).
         const statusResult = await runGit(
           exec,
           repoRoot,
-          ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+          ['status', '--porcelain=v1', '-z', '--untracked-files=normal'],
           env,
-          10_000,
+          DEFAULT_LOCAL_GIT_TIMEOUT_MS,
         );
-        return parseDirtyWorktreeFiles(statusResult.stdout);
+        const rawDirty = parseDirtyWorktreeFiles(statusResult.stdout);
+        const resolved: string[] = [];
+        for (const entry of rawDirty) {
+          const isIgnoredPrefix = entry.endsWith('/')
+            && [...IGNORED_UNTRACKED_PATHS].some(ignored => ignored.startsWith(entry));
+          if (!isIgnoredPrefix) {
+            resolved.push(entry);
+            continue;
+          }
+          const scoped = await runGit(
+            exec,
+            repoRoot,
+            ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', entry],
+            env,
+            DEFAULT_LOCAL_GIT_TIMEOUT_MS,
+          );
+          resolved.push(...parseDirtyWorktreeFiles(scoped.stdout));
+        }
+        return resolved;
       };
-      const dirtyFiles = await readDirtyWorktreeFiles();
+      const fallbackHead = resolveFullAppCommit({ rootDir: repoRoot });
+      let dirtyFiles: string[];
+      try {
+        dirtyFiles = await readDirtyWorktreeFiles();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await writeUpdateState(options.dataDirectory, {
+          lastCheckedAt: undefined,
+          lastAttemptAt: now,
+          lastStatus: 'failed',
+          currentCommit: fallbackHead,
+          branch,
+          lastError: message.slice(0, 500),
+        }).catch(() => {});
+        return finish({
+          status: 'failed',
+          updated: false,
+          branch,
+          previousCommit: fallbackHead,
+          currentCommit: fallbackHead,
+          failureStage: 'dirty_worktree',
+          errorKind: classifySourceUpdateErrorKind(error, 'dirty_worktree'),
+          error: message,
+        });
+      }
       if (dirtyFiles.length > 0) {
         await writeUpdateState(options.dataDirectory, {
           lastCheckedAt: now,
@@ -1617,11 +1665,11 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         });
       }
 
-      const previousCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, 5_000)).stdout.trim().toLowerCase();
+      const previousCommit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
       const trackingRefName = `refs/remotes/${remote}/${branch}`;
       let trackingCommit: string | null = null;
       try {
-        trackingCommit = (await runGit(exec, repoRoot, ['rev-parse', '--verify', trackingRefName], env, 5_000)).stdout.trim().toLowerCase();
+        trackingCommit = (await runGit(exec, repoRoot, ['rev-parse', '--verify', trackingRefName], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
       } catch {
         trackingCommit = null;
       }
@@ -1675,7 +1723,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
       let isShallow = false;
       try {
-        isShallow = (await runGit(exec, repoRoot, ['rev-parse', '--is-shallow-repository'], env, 5_000)).stdout.trim() === 'true';
+        isShallow = (await runGit(exec, repoRoot, ['rev-parse', '--is-shallow-repository'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim() === 'true';
       } catch {
         isShallow = false;
       }
@@ -1686,7 +1734,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         if (isShallow) {
           let fetchedWithSince = false;
           try {
-            const tsRaw = (await runGit(exec, repoRoot, ['show', '-s', '--format=%ct', 'HEAD'], env, 5_000)).stdout.trim();
+            const tsRaw = (await runGit(exec, repoRoot, ['show', '-s', '--format=%ct', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim();
             const ts = Number(tsRaw);
             if (Number.isFinite(ts) && ts > 60) {
               await runGit(
@@ -1739,7 +1787,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         });
       }
 
-      const targetCommit = (await runGit(exec, repoRoot, ['rev-parse', 'FETCH_HEAD'], env, 5_000)).stdout.trim().toLowerCase();
+      const targetCommit = (await runGit(exec, repoRoot, ['rev-parse', 'FETCH_HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
       if (targetCommit === previousCommit) {
         await writeUpdateState(options.dataDirectory, {
           lastCheckedAt: now,
@@ -1813,7 +1861,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
       let changedFiles: string[] = [];
       try {
-        const diffResult = await runGit(exec, repoRoot, ['diff', '--name-only', previousCommit, targetCommit], env, 10_000);
+        const diffResult = await runGit(exec, repoRoot, ['diff', '--name-only', previousCommit, targetCommit], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
         changedFiles = diffResult.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       } catch {
         // If shallow history cannot diff directly, conservatively flag build/skill checks.
@@ -1823,7 +1871,32 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
       // Re-check worktree cleanliness immediately before reset --hard so edits saved
       // while git fetch was in flight are never discarded.
-      const dirtyBeforeReset = await readDirtyWorktreeFiles();
+      let dirtyBeforeReset: string[];
+      try {
+        dirtyBeforeReset = await readDirtyWorktreeFiles();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await writeUpdateState(options.dataDirectory, {
+          lastCheckedAt: undefined,
+          lastAttemptAt: now,
+          lastStatus: 'failed',
+          currentCommit: previousCommit,
+          remoteCommit: targetCommit,
+          branch,
+          lastError: message.slice(0, 500),
+        }).catch(() => {});
+        return finish({
+          status: 'failed',
+          updated: false,
+          branch,
+          previousCommit,
+          currentCommit: previousCommit,
+          fetchMs,
+          failureStage: 'dirty_worktree',
+          errorKind: classifySourceUpdateErrorKind(error, 'dirty_worktree'),
+          error: message,
+        });
+      }
       if (dirtyBeforeReset.length > 0) {
         await writeUpdateState(options.dataDirectory, {
           lastCheckedAt: now,
@@ -1923,7 +1996,41 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         }
       }
 
-      await runGit(exec, repoRoot, ['reset', '--hard', targetCommit], env, 30_000);
+      try {
+        await runGit(exec, repoRoot, ['reset', '--hard', targetCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const errorKind = classifySourceUpdateErrorKind(error, 'reset');
+        let gitRolledBack = false;
+        try {
+          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
+          gitRolledBack = true;
+        } catch {
+          gitRolledBack = false;
+        }
+        await writeUpdateState(options.dataDirectory, {
+          lastCheckedAt: undefined,
+          lastAttemptAt: now,
+          lastStatus: gitRolledBack ? 'failed_rolled_back' : 'failed',
+          currentCommit: previousCommit,
+          remoteCommit: targetCommit,
+          branch,
+          lastError: message.slice(0, 500),
+        }).catch(() => {});
+        return finish({
+          status: gitRolledBack ? 'failed_rolled_back' : 'failed',
+          updated: false,
+          rolledBack: gitRolledBack,
+          branch,
+          previousCommit,
+          currentCommit: previousCommit,
+          fetchMs,
+          ...(preStoppedBackend?.restarted ? { restarted: true } : {}),
+          failureStage: 'reset',
+          errorKind,
+          error: message,
+        });
+      }
 
       let depsInstalled = false;
       let depsAttempted = false;
@@ -1984,7 +2091,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         const errorKind = classifySourceUpdateErrorKind(error, activeStage);
         let gitRolledBack = false;
         try {
-          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, 30_000);
+          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
           gitRolledBack = true;
         } catch {
           gitRolledBack = false;
@@ -2046,7 +2153,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         });
       }
 
-      await runGit(exec, repoRoot, ['update-ref', trackingRefName, targetCommit], env, 5_000).catch(() => {});
+      await runGit(exec, repoRoot, ['update-ref', trackingRefName, targetCommit], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS).catch(() => {});
 
       const syncedSkills = await syncInstalledHostSkills(repoRoot, {
         homeDirectory: options.homeDirectory,

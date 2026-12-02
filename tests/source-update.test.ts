@@ -12,7 +12,9 @@ import {
   backupBuildOutputs,
   BUSY_RETRY_BACKOFF_MS,
   classifySourceUpdateErrorKind,
+  DEFAULT_GIT_RESET_TIMEOUT_MS,
   DEFAULT_IDLE_COOLDOWN_MS,
+  DEFAULT_LOCAL_GIT_TIMEOUT_MS,
   defaultShutdownIdleBackend,
   isSourceUpdateApplying,
   isTimeoutOrNetworkError,
@@ -2296,4 +2298,124 @@ test('Windows pre-mutation backend stop also triggers when dependency receipt is
   assert.equal(applied.status, 'updated');
   assert.equal(applied.depsInstalled, true);
   assert.deepEqual(order, ['shutdown_backend', 'git_reset', 'npm_ci']);
+});
+
+test('git status uses --untracked-files=normal with 30s timeout, still ignores Codex marketplace.json, and attributes status/reset timeouts accurately', async t => {
+  const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
+  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+
+  // 1) Codex installer .agents/plugins/marketplace.json inside an untracked dir is still ignored
+  //    while non-ignored untracked directories are NOT recursively expanded.
+  await mkdir(path.join(checkout, '.agents/plugins'), { recursive: true });
+  await writeFile(path.join(checkout, '.agents/plugins/marketplace.json'), '{"plugins":[]}\n');
+  const nextCommit = await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 93;\n' }, 'Untracked normal mode test');
+
+  const gitCalls: Array<{ args: readonly string[]; timeout?: number }> = [];
+  const tracker = createTrackingExec();
+  const applied = await applySourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    automatic: true,
+    restartBackend: false,
+    env,
+    exec: async (file, args, opts) => {
+      if (file === 'git') gitCalls.push({ args: [...args], timeout: opts?.timeout });
+      return tracker.exec(file, args, opts);
+    },
+  });
+  assert.equal(applied.status, 'updated');
+  assert.equal(applied.currentCommit, nextCommit);
+  const topStatusCall = gitCalls.find(c => c.args.includes('status') && c.args.includes('--untracked-files=normal'));
+  assert.ok(topStatusCall, 'expected top-level git status to use --untracked-files=normal');
+  assert.equal(topStatusCall.timeout, DEFAULT_LOCAL_GIT_TIMEOUT_MS);
+  const resetCall = gitCalls.find(c => c.args.includes('reset'));
+  assert.equal(resetCall?.timeout, DEFAULT_GIT_RESET_TIMEOUT_MS);
+
+  // 2) A real user file inside .agents/plugins/ is still caught as dirty_worktree
+  await writeFile(path.join(checkout, '.agents/plugins/custom.json'), '{}\n');
+  const dirty = await applySourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    automatic: true,
+    restartBackend: false,
+    env,
+    exec: tracker.exec,
+  });
+  assert.equal(dirty.status, 'dirty_worktree');
+  assert.ok(dirty.dirtyFiles?.includes('.agents/plugins/custom.json'));
+  await rm(path.join(checkout, '.agents/plugins/custom.json'), { force: true });
+
+  // 3) Timeout during git status reports failureStage=dirty_worktree + errorKind=timeout (never unknown)
+  const statusTimeout = await applySourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    automatic: true,
+    restartBackend: false,
+    env,
+    exec: async (file, args, opts) => {
+      if (file === 'git' && args.includes('status')) {
+        throw Object.assign(new Error('Command timed out'), { killed: true, signal: 'SIGTERM' });
+      }
+      return tracker.exec(file, args, opts);
+    },
+  });
+  assert.equal(statusTimeout.status, 'failed');
+  assert.equal(statusTimeout.failureStage, 'dirty_worktree');
+  assert.equal(statusTimeout.errorKind, 'timeout');
+  assert.equal(statusTimeout.previousCommit, nextCommit);
+
+  // 4) Timeout during git reset --hard reports failureStage=reset + errorKind=timeout and rolls back cleanly
+  await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 94;\n' }, 'Reset timeout test');
+  let resetAttempts = 0;
+  const resetTimeout = await applySourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    automatic: true,
+    restartBackend: false,
+    env,
+    exec: async (file, args, opts) => {
+      if (file === 'git' && args.includes('reset')) {
+        resetAttempts += 1;
+        if (resetAttempts === 1) {
+          throw Object.assign(new Error('Command timed out'), { killed: true, signal: 'SIGTERM' });
+        }
+      }
+      return tracker.exec(file, args, opts);
+    },
+  });
+  assert.equal(resetTimeout.status, 'failed_rolled_back');
+  assert.equal(resetTimeout.failureStage, 'reset');
+  assert.equal(resetTimeout.errorKind, 'timeout');
+  assert.equal(resetTimeout.previousCommit, nextCommit);
+  assert.equal(await runGit(checkout, ['rev-parse', 'HEAD']), nextCommit);
+});
+
+test('GET /motion-api/update/status suppresses restartRequired while .source-update.lock is held during build', async t => {
+  const dataDir = await realpath(await mkdtemp(path.join(tmpdir(), 'om-update-status-lock-')));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const store = new WorkspaceStore(dataDir);
+  const server = createServer((req, res) => {
+    void handler(req, res, store, { startupCommit: '0000000000000000000000000000000000000000' });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const port = (server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+
+  // Hold the active apply lock with our live PID -> simulates post-reset build:studio still running
+  const lockPath = path.join(dataDir, UPDATE_LOCK_FILENAME);
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, token: 'test-lock-1' }));
+  try {
+    const whileBuilding = await (await fetch(`${origin}/motion-api/update/status?automatic=1&poll=1`)).json();
+    assert.equal(whileBuilding.updating, true);
+    assert.notEqual(whileBuilding.restartRequired, true, 'must not advertise restartRequired while update lock is held');
+  } finally {
+    await rm(lockPath, { force: true });
+  }
+
+  // Once lock is released, restartRequired flips true cleanly
+  const afterDone = await (await fetch(`${origin}/motion-api/update/status?automatic=1&poll=1`)).json();
+  assert.notEqual(afterDone.updating, true);
+  assert.equal(afterDone.restartRequired, true);
+  assert.equal(afterDone.runningCommit, '0000000000000000000000000000000000000000');
 });

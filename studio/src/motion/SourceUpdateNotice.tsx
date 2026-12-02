@@ -107,8 +107,10 @@ function copyTextFallback(text: string): boolean {
 
 export function SourceUpdateNotice({
   onNotify,
+  layout = 'header',
 }: {
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
+  layout?: 'header' | 'sidebar';
 }) {
   const { t } = useI18n();
   const desktopApp = isDesktopApp();
@@ -333,6 +335,90 @@ export function SourceUpdateNotice({
   const toHash = shortCommit(status.restartRequired ? status.currentCommit : status.remoteCommit);
   const versionDetail = fromHash && toHash ? `${fromHash} → ${toHash}` : toHash || undefined;
 
+  const labelNode = (
+    <Tooltip label={versionDetail ? `${t('Update available')} (${versionDetail})` : t('Update available')} side={layout === 'sidebar' ? 'top' : 'bottom'}>
+      <span className="om-header-update-label">
+        <RemixIcon
+          name={phase === 'applied' ? 'check-line' : 'arrow-up-line'}
+          size={14}
+          className="om-header-update-icon"
+        />
+        <span className="om-header-update-text">
+          {phase === 'applied' ? t('Restart to apply') : t('Update available')}
+        </span>
+      </span>
+    </Tooltip>
+  );
+
+  const actionButton = phase !== 'applied' ? (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-header-update-action"
+      data-busy={phase === 'applying' || undefined}
+      disabled={phase === 'applying'}
+      onClick={() => void handleApply()}
+    >
+      {phase === 'applying' && <RemixIcon name="loader-4-line" size={12} className="om-header-update-spin" />}
+      <span>{phase === 'applying' ? t('Updating…') : t('Update')}</span>
+    </Button>
+  ) : null;
+
+  const copyButton = (
+    <Tooltip label={`${t('Copy update command')} (${SOURCE_UPDATE_COMMAND})`} side={layout === 'sidebar' ? 'top' : 'bottom'}>
+      <IconButton
+        variant="plain"
+        type="button"
+        className="om-header-update-icon-btn"
+        aria-label={t('Copy update command')}
+        onClick={() => void handleCopyCommand()}
+        icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={13} />}
+      />
+    </Tooltip>
+  );
+
+  const dismissButton = (
+    <IconButton
+      variant="plain"
+      type="button"
+      className="om-header-update-icon-btn"
+      aria-label={t('Dismiss')}
+      onClick={() => {
+        writeDismissedToken(updateToken);
+        setDismissedToken(updateToken);
+        if (phase === 'applied') setStatus(null);
+      }}
+      icon={<RemixIcon name="close-line" size={13} />}
+    />
+  );
+
+  if (layout === 'sidebar') {
+    return (
+      <div
+        className="om-header-update-notice"
+        role="status"
+        aria-live="polite"
+        aria-label={t('Local update notice')}
+        data-phase={phase}
+        data-layout="sidebar"
+      >
+        <div className="om-sidebar-update-head">
+          {labelNode}
+          <div className="om-sidebar-update-head-actions">
+            {phase === 'applied' && copyButton}
+            {dismissButton}
+          </div>
+        </div>
+        {phase !== 'applied' && (
+          <div className="om-sidebar-update-actions">
+            {actionButton}
+            {copyButton}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       className="om-header-update-notice"
@@ -340,57 +426,12 @@ export function SourceUpdateNotice({
       aria-live="polite"
       aria-label={t('Local update notice')}
       data-phase={phase}
+      data-layout="header"
     >
-      <Tooltip label={versionDetail ? `${t('Update available')} (${versionDetail})` : t('Update available')} side="bottom">
-        <span className="om-header-update-label">
-          <RemixIcon
-            name={phase === 'applied' ? 'check-line' : 'arrow-up-line'}
-            size={14}
-            className="om-header-update-icon"
-          />
-          <span className="om-header-update-text">
-            {phase === 'applied' ? t('Restart to apply') : t('Update available')}
-          </span>
-        </span>
-      </Tooltip>
-
-      {phase !== 'applied' && (
-        <Button
-          variant="plain"
-          type="button"
-          className="om-header-update-action"
-          data-busy={phase === 'applying' || undefined}
-          disabled={phase === 'applying'}
-          onClick={() => void handleApply()}
-        >
-          {phase === 'applying' && <RemixIcon name="loader-4-line" size={12} className="om-header-update-spin" />}
-          <span>{phase === 'applying' ? t('Updating…') : t('Update')}</span>
-        </Button>
-      )}
-
-      <Tooltip label={`${t('Copy update command')} (${SOURCE_UPDATE_COMMAND})`} side="bottom">
-        <IconButton
-          variant="plain"
-          type="button"
-          className="om-header-update-icon-btn"
-          aria-label={t('Copy update command')}
-          onClick={() => void handleCopyCommand()}
-          icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={13} />}
-        />
-      </Tooltip>
-
-      <IconButton
-        variant="plain"
-        type="button"
-        className="om-header-update-icon-btn"
-        aria-label={t('Dismiss')}
-        onClick={() => {
-          writeDismissedToken(updateToken);
-          setDismissedToken(updateToken);
-          if (phase === 'applied') setStatus(null);
-        }}
-        icon={<RemixIcon name="close-line" size={13} />}
-      />
+      {labelNode}
+      {actionButton}
+      {copyButton}
+      {dismissButton}
     </div>
   );
 }

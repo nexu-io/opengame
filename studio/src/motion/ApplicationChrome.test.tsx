@@ -450,3 +450,54 @@ it('polls while a background source update is applying and transitions to restar
     vi.useRealTimers();
   }
 });
+
+it('renders SourceUpdateNotice in dedicated sidebar layout for both update_available and restartRequired states', async () => {
+  vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
+    if (path.startsWith('update/status?automatic=1')) {
+      return {
+        status: 'update_available',
+        checked: true,
+        updateAvailable: true,
+        currentCommit: '1111111aaaa',
+        remoteCommit: '7777777aaaa',
+      };
+    }
+    return { version: 'test' };
+  });
+  mountHost(
+    <I18nProvider initialLocale="en">
+      <SourceUpdateNotice layout="sidebar" />
+    </I18nProvider>,
+  );
+  await settle();
+  const sidebarNotice = document.querySelector<HTMLElement>('.om-header-update-notice');
+  expect(sidebarNotice?.getAttribute('data-layout')).toBe('sidebar');
+  expect(sidebarNotice?.querySelector('.om-sidebar-update-head')).not.toBeNull();
+  expect(sidebarNotice?.querySelector('.om-sidebar-update-actions button.om-header-update-action')).not.toBeNull();
+
+  cleanupMounted();
+  vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
+    if (path.startsWith('update/status?automatic=1')) {
+      return {
+        status: 'up_to_date',
+        checked: false,
+        updateAvailable: false,
+        restartRequired: true,
+        runningCommit: '1111111aaaa',
+        currentCommit: '7777777aaaa',
+      };
+    }
+    return { version: 'test' };
+  });
+  mountHost(
+    <I18nProvider initialLocale="en">
+      <SourceUpdateNotice layout="sidebar" />
+    </I18nProvider>,
+  );
+  await settle();
+  const appliedSidebar = document.querySelector<HTMLElement>('.om-header-update-notice');
+  expect(appliedSidebar?.getAttribute('data-layout')).toBe('sidebar');
+  expect(appliedSidebar?.getAttribute('data-phase')).toBe('applied');
+  expect(appliedSidebar?.querySelector('.om-sidebar-update-actions')).toBeNull();
+  expect(appliedSidebar?.textContent).toContain('Restart to apply');
+});

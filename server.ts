@@ -1366,7 +1366,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       });
       const updating = await isSourceUpdateApplying(directory).catch(() => false);
       const liveHead = root === pluginRoot ? resolveFullAppCommit({ rootDir: root }) : undefined;
-      const restartRequired = Boolean(context.startupCommit && liveHead && liveHead !== context.startupCommit);
+      const restartRequired = !updating && Boolean(context.startupCommit && liveHead && liveHead !== context.startupCommit);
       if (automatic && !poll && !updating && !restartRequired && (statusResult.status === 'update_available' || statusResult.pendingApply)) {
         void scheduleBackgroundSourceUpdate({
           repoRoot: root,
