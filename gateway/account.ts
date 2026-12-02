@@ -1312,13 +1312,13 @@ export class OpenDesignAccount {
   /** Returns a shareable Agent upgrade link without account intents or browser side effects. */
   upgradeLink(entryId: string, options: MonetizationLinkOptions = {}) {
     if (options.telemetryEnabled === false) {
-      return { url: cleanBillingUrl('d') };
+      return { url: cleanBillingUrl('p') };
     }
-    // Temporary hotfix: emit direct attributed billing URLs until open-design.ai/t/:token
+    // Temporary hotfix: emit direct attributed pricing URLs until open-design.ai/t/:token
     // is deployed to production (od-landing#429), then switch back to encodeMonetizationShortlink.
     return {
       url: directAttributedBillingUrl({
-        target: 'd',
+        target: 'p',
         entryId,
         product: currentProductId(),
         channel: options.channel ?? 'mcp_stdio',

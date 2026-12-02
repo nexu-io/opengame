@@ -594,8 +594,7 @@ test('Kernel v2 opendesign_discover(describe) and opendesign_present(providers) 
     assert.equal(audioList.settingsHandoff?.arguments?.entry, 'agent_media_upgrade_free');
     assert.ok(audioList.upgrade?.url, 'audio list should include upgrade.url for signed-in Free user');
     const audioListUrl = new URL(audioList.upgrade.url);
-    assert.equal(`${audioListUrl.origin}${audioListUrl.pathname}`, 'https://open-design.ai/cloud/dashboard');
-    assert.equal(audioListUrl.searchParams.get('billing'), 'plan');
+    assert.equal(`${audioListUrl.origin}${audioListUrl.pathname}`, 'https://open-design.ai/pricing/');
     assert.equal(audioListUrl.searchParams.get('od_entry_source'), 'agent_media_upgrade_free');
     assert.match(audioListUrl.searchParams.get('od_placement_id') ?? '', /__audio$/);
     assert.equal(audioList._upgradeLinkResult?.entry_from, 'agent_media_upgrade_free');
@@ -608,7 +607,7 @@ test('Kernel v2 opendesign_discover(describe) and opendesign_present(providers) 
     assert.equal(musicDescribe.capability.available, false);
     assert.equal(musicDescribe.settingsHandoff?.arguments?.entry, 'agent_media_upgrade_free');
     assert.ok(musicDescribe.upgrade?.url, 'unavailable music describe should include upgrade.url');
-    assert.equal(new URL(musicDescribe.upgrade.url).searchParams.get('billing'), 'plan');
+    assert.equal(new URL(musicDescribe.upgrade.url).pathname, '/pricing/');
 
     const audioProviders: any = await dispatchKernelTool(phase1, 'opendesign_discover', {
       target: 'providers',
@@ -655,7 +654,7 @@ test('Kernel v2 opendesign_discover(describe) and opendesign_present(providers) 
     }, { channel: 'mcp', mcpChannel: 'mcp_stdio', host });
     assert.match(presentUpgrade.previewUrl, /\/settings\/providers\?provider=account&entry_from=agent_media_upgrade_free/);
     assert.ok(presentUpgrade.upgrade?.url);
-    assert.equal(new URL(presentUpgrade.upgrade.url).searchParams.get('billing'), 'plan');
+    assert.equal(new URL(presentUpgrade.upgrade.url).pathname, '/pricing/');
 
     const presentTopup: any = await dispatchKernelTool(phase1, 'opendesign_present', {
       target: 'workspace_surface',
@@ -688,7 +687,7 @@ test('Kernel v2 opendesign_discover(describe) and opendesign_present(providers) 
       surface: 'providers',
       entry: 'agent_media_upgrade_free',
     }, { channel: 'mcp', mcpChannel: 'mcp_stdio', host });
-    assert.equal(cleanUpgrade.upgrade?.url, 'https://open-design.ai/cloud/dashboard?billing=plan');
+    assert.equal(cleanUpgrade.upgrade?.url, 'https://open-design.ai/pricing/');
     assert.equal(cleanUpgrade._upgradeLinkResult, undefined);
 
     const cleanTopup: any = await dispatchKernelTool(phase1, 'opendesign_present', {

@@ -422,7 +422,7 @@ export async function codexRecoveryHandoffForJob(
     settingsHandoff: ReturnType<typeof buildMediaSettingsHandoff>;
     _upgradeLinkResult?: UpgradeLinkResultPayload;
   } => {
-    const url = !telemetryEnabled ? cleanBillingUrl('d') : record.url;
+    const url = !telemetryEnabled ? cleanBillingUrl('p') : record.url;
     let upgradeLinkResult: UpgradeLinkResultPayload | undefined;
     if (shouldEmit && !record.reported) {
       record.reported = true;
