@@ -10,6 +10,7 @@ import { detectAgents, generateCodexImage } from './agents.ts';
 import { downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { providerAdapters, waveSpeedModels } from './providers.ts';
 import { cloudModels, productionApi } from './opendesign.ts';
+import { compareModelsByDefaultPriority, defaultGatewayProviderRank } from '../shared/opendesign-models.ts';
 import { ProviderConnections, type GatewayConfig } from './connections.ts';
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
@@ -649,7 +650,7 @@ export class ModelGateway {
           tags: [model.modality, model.mode, model.provider],
           aliases: [model.id],
         })).map(result => result.item)
-      : scoped;
+      : [...scoped].sort((a, b) => compareModelsByDefaultPriority(a, b, { providerRank: defaultGatewayProviderRank }));
     const offset = input.offset ?? 0, limit = input.limit ?? 100;
     if (!Number.isInteger(offset) || Number(offset) < 0 || !Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 100) throw new Error('Invalid model pagination');
     return { models: all.slice(Number(offset), Number(offset) + Number(limit)), total: all.length,
@@ -717,7 +718,9 @@ export class ModelGateway {
       ...(entitledAccountModelIds.length ? { entitledModelIds: entitledAccountModelIds } : {}),
     });
     const capabilities = modalities.map(kind => {
-      const available = models.filter(model => model.modality === kind && isModelRunnableOnProvider(model, providers));
+      const available = models
+        .filter(model => model.modality === kind && isModelRunnableOnProvider(model, providers))
+        .sort((a, b) => compareModelsByDefaultPriority(a, b, { providerRank: defaultGatewayProviderRank }));
       const routed = config.routes[kind];
       const staleOpenDesignProvider = routed?.startsWith('account:')
         ? 'account'

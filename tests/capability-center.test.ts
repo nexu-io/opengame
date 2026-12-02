@@ -2596,3 +2596,141 @@ test('capabilityRun native-audio omits generate_audio on always-on audio models 
     await gateway.close();
   }
 }));
+
+test('gateway default model ranking (Plan A) prioritizes speed/stability/cost over lexicographical sort while preserving user Settings defaults and preset recommendations', () => fixture(async store => {
+  const api = service(store);
+  const gateway = gatewayFor(store);
+  gateway.options.detect = async () => [];
+  const fullCatalog = [
+    { model: 'gpt-image-2', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'gpt-image-2.6-flare', kind: 'image', capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'gpt-image-2.6-sunburst', kind: 'image', capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'nano-banana-2', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'nano-banana-2-lite', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.0', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.0-flash', kind: 'image', capabilities: { edits: true, max_input_images: 10 } },
+    { model: 'seedream-5.0-pro', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.5', kind: 'image', capabilities: { edits: true, max_input_images: 1 } },
+    { model: 'seedream-6.0-future', kind: 'image', capabilities: { edits: true, max_input_images: 4 } },
+    { model: 'doubao-seedance-2-5-260628', kind: 'video', capabilities: { max_input_images: 1 } },
+    { model: 'doubao-seedance-2-5-flash-261115', kind: 'video', capabilities: { max_input_images: 1 } },
+    { model: 'magi-2', kind: 'video', capabilities: { max_input_images: 5 } },
+    { model: 'wan-2.7', kind: 'video', capabilities: { max_input_images: 1 } },
+    { model: 'byteplus-tts-2', kind: 'audio_speech' },
+    { model: 'elevenlabs-v3', kind: 'audio_speech' },
+  ];
+
+  gateway.options.fetcher = (async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes('/api/v1/media/models')) {
+      return Response.json({ models: fullCatalog });
+    }
+    return Response.json({ error: `unexpected ${url}` }, { status: 404 });
+  }) as typeof fetch;
+
+  await gateway.configureProvider('opendesign', { apiKey: 'sk-test-plan-a', baseUrl: 'https://amr-mock.example.com', enabled: true });
+  await gateway.listModels({ provider: 'opendesign', refresh: true });
+
+  try {
+    // 1. Discover list & describe follow Plan A instead of lexicographical gpt-image-2 / byteplus-tts-2
+    const listed = await api.call('openmotion_capability_discover', { action: 'list' });
+    const byId = new Map<string, any>(listed.capabilities.map((c: any) => [c.id, c]));
+    assert.equal(byId.get('text-to-image')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('image-edit')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('text-to-video')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
+    assert.equal(byId.get('image-to-video')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
+    assert.equal(byId.get('speech')?.recommendedModel, 'opendesign:elevenlabs-v3');
+    // Dedicated presets keep their specialized recommendations
+    assert.equal(byId.get('remove-background')?.recommendedModel, 'opendesign:gpt-image-2.6-sunburst');
+    assert.equal(byId.get('relight')?.recommendedModel, 'opendesign:seedream-5.5');
+
+    const t2iDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-image' });
+    assert.deepEqual(
+      t2iDesc.capability.compatibleModels.map((m: any) => m.modelId),
+      [
+        'seedream-5.0-flash',
+        'seedream-5.5',
+        'seedream-5.0',
+        'gpt-image-2.6-flare',
+        'nano-banana-2-lite',
+        'gpt-image-2.6-sunburst',
+        'nano-banana-2',
+        'seedream-5.0-pro',
+        'seedream-6.0-future',
+        'gpt-image-2',
+      ],
+    );
+
+    const editDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'image-edit' });
+    assert.deepEqual(
+      editDesc.capability.compatibleModels.map((m: any) => m.modelId),
+      [
+        'seedream-5.0-flash',
+        'gpt-image-2.6-flare',
+        'seedream-5.0',
+        'gpt-image-2.6-sunburst',
+        'seedream-5.5',
+        'nano-banana-2-lite',
+        'nano-banana-2',
+        'seedream-5.0-pro',
+        'seedream-6.0-future',
+        'gpt-image-2',
+      ],
+    );
+
+    const vidDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-video' });
+    assert.deepEqual(
+      vidDesc.capability.compatibleModels.map((m: any) => m.modelId),
+      ['doubao-seedance-2-5-flash-261115', 'magi-2', 'doubao-seedance-2-5-260628', 'wan-2.7'],
+    );
+
+    const speechDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'speech' });
+    assert.deepEqual(
+      speechDesc.capability.compatibleModels.map((m: any) => m.modelId),
+      ['elevenlabs-v3', 'byteplus-tts-2'],
+    );
+
+    // 2. status().capabilities & listModels() follow Plan A too
+    const status = await gateway.status();
+    assert.equal(status.capabilities.find(c => c.modality === 'image')?.selectedModelId, 'opendesign:seedream-5.0-flash');
+    assert.equal(status.capabilities.find(c => c.modality === 'video')?.selectedModelId, 'opendesign:doubao-seedance-2-5-flash-261115');
+    const listedImages = await gateway.listModels({ provider: 'opendesign', modality: 'image' });
+    assert.equal(listedImages.models[0]?.modelId, 'seedream-5.0-flash');
+    assert.equal(listedImages.models.at(-1)?.modelId, 'gpt-image-2');
+
+    // 3. Dry-run & quote without explicit model default to Plan A #1
+    const dryDefault = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-image',
+      prompt: 'Fantasy treasure chest icon',
+      dryRun: true,
+    });
+    assert.equal(dryDefault.selectedModel, 'opendesign:seedream-5.0-flash');
+
+    const quoteDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
+    assert.equal(quoteDefault.quote.selectedModel, 'opendesign:seedream-5.0-flash');
+
+    // 4. User Settings default route ALWAYS overrides Plan A across discover, quote, run, and status()
+    await gateway.setRoute('image', 'opendesign:gpt-image-2.6-flare');
+    const listedUserDefault = await api.call('openmotion_capability_discover', { action: 'list', modality: 'image' });
+    assert.equal(
+      listedUserDefault.capabilities.find((c: any) => c.id === 'text-to-image')?.recommendedModel,
+      'opendesign:gpt-image-2.6-flare',
+    );
+    const quoteUserDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
+    assert.equal(quoteUserDefault.quote.selectedModel, 'opendesign:gpt-image-2.6-flare');
+    const dryUserDefault = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-image',
+      prompt: 'Fantasy treasure chest icon',
+      dryRun: true,
+    });
+    assert.equal(dryUserDefault.selectedModel, 'opendesign:gpt-image-2.6-flare');
+    assert.equal(
+      (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
+      'opendesign:gpt-image-2.6-flare',
+    );
+  } finally {
+    await gateway.close();
+  }
+}, false));

@@ -12,6 +12,7 @@ import type {
 import type { WorkspaceStore } from '../workspace.ts';
 import { assetMediaUrl, type AssetReference, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import { isModelRunnableOnProvider, mediaProviders, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../shared/gateway.ts';
+import { compareModelsByDefaultPriority, defaultGatewayProviderRank } from '../shared/opendesign-models.ts';
 import {
   assertOpenDesignMediaRequestParameters,
   generationOptions,
@@ -239,15 +240,16 @@ export async function saveCapabilityOverrides(store: WorkspaceStore, overrides: 
   return loadCapabilityCatalog(store);
 }
 
-function providerRank(providerId: string): number {
-  if (providerId === 'account') return 0;
-  if (providerId === 'opendesign') return 1;
-  return 2;
-}
-
 function recommendedModelFor(capability: CapabilityDefinition): string | undefined {
   if (capability.executor.kind === 'prompt-preset' || capability.executor.kind === 'dedicated-model') {
     return capability.executor.recommendedModel;
+  }
+  return undefined;
+}
+
+function preferredModelsFor(capability: CapabilityDefinition): readonly string[] | undefined {
+  if (capability.executor.kind === 'prompt-preset' || capability.executor.kind === 'dedicated-model') {
+    return capability.executor.models;
   }
   return undefined;
 }
@@ -259,22 +261,21 @@ function selectCompatibleModels(
   referenceCount = capability.input.minReferences,
 ): Model[] {
   const recId = recommendedModelFor(capability);
+  const preferredModelIds = preferredModelsFor(capability);
   const matches = models.filter(model => {
     if (!isModelRunnableOnProvider(model, providers)) return false;
     if (!capabilitySupportsModel(capability, model)) return false;
     if (referenceCount >= 1 && (model.modality === 'image' || model.modality === 'video') && modelReferenceLimit(model) < referenceCount) return false;
     return true;
   });
-  return matches.sort((a, b) => {
-    if (recId) {
-      const aRec = a.modelId === recId ? 0 : 1;
-      const bRec = b.modelId === recId ? 0 : 1;
-      if (aRec !== bRec) return aRec - bRec;
-    }
-    const pDiff = providerRank(a.provider) - providerRank(b.provider);
-    if (pDiff !== 0) return pDiff;
-    return a.id.localeCompare(b.id);
-  });
+  return matches.sort((a, b) =>
+    compareModelsByDefaultPriority(a, b, {
+      capabilityId: capability.id,
+      recommendedModelId: recId,
+      preferredModelIds,
+      providerRank: defaultGatewayProviderRank,
+    }),
+  );
 }
 
 type ScriptTelemetryAttribution = {
@@ -679,7 +680,10 @@ export async function capabilityDiscover(
     if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${String(args.capabilityId)}`);
     const options = validateCapabilityOptions(cap, args.options);
     const compatible = selectCompatibleModels(cap, models, status.providers);
-    const chosen = args.model ? models.find(m => m.id === args.model) : compatible[0];
+    const routeId = cap.modality !== '3d' ? status.routes[cap.modality] : undefined;
+    const chosen = args.model
+      ? models.find(m => m.id === args.model)
+      : ((cap.executor.kind === 'model' ? compatible.find(m => m.id === routeId) : undefined) ?? compatible[0]);
     const quote = await estimateCapabilityQuote({
       store,
       capability: cap,
