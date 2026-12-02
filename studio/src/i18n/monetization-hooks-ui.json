@@ -35,7 +35,12 @@
     "Upgrade to unlock {resolution} output": "升级解锁 {resolution} 超清生成",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "{resolution} 超清图片与视频生成需要 OpenDesign Pro 及以上套餐。升级前将保持当前可用分辨率不变。",
     "High Resolution": "超清分辨率",
-    "Included with OpenDesign Pro & above": "OpenDesign Pro 及以上套餐包含"
+    "Included with OpenDesign Pro & above": "OpenDesign Pro 及以上套餐包含",
+    "Upgrade to Pro to use {model}": "升级 Pro，使用 {model}",
+    "Pro and above": "Pro 及以上",
+    "{model} is included with Pro and Max.": "{model} 包含在 Pro 和 Max 套餐中。",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "升级后，在 OpenDesign 控制台创建 API Key，并在 Claude Code 中接入，即可使用 {model}。",
+    "Higher weekly quota and parallel builds": "更高每周额度与并行构建"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -73,7 +78,12 @@
     "Upgrade to unlock {resolution} output": "アップグレードして {resolution} 出力を解放",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "{resolution} の高解像度画像・動画生成には OpenDesign Pro 以上が必要です。アップグレードまで現在の解像度が維持されます。",
     "High Resolution": "高解像度",
-    "Included with OpenDesign Pro & above": "OpenDesign Pro 以上のプランに含まれる機能"
+    "Included with OpenDesign Pro & above": "OpenDesign Pro 以上のプランに含まれる機能",
+    "Upgrade to Pro to use {model}": "Pro にアップグレードして {model} を使う",
+    "Pro and above": "Pro 以上",
+    "{model} is included with Pro and Max.": "{model} は Pro と Max プランに含まれます。",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "アップグレード後、OpenDesign コンソールで API キーを作成し、Claude Code に接続すると {model} を使えます。",
+    "Higher weekly quota and parallel builds": "より多い週間クォータと並列ビルド"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -111,7 +121,12 @@
     "Upgrade to unlock {resolution} output": "업그레이드하여 {resolution} 출력 잠금 해제",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "{resolution} 고해상도 이미지 및 영상 생성에는 OpenDesign Pro 이상이 필요합니다. 업그레이드 전까지 현재 해상도가 유지됩니다.",
     "High Resolution": "고해상도",
-    "Included with OpenDesign Pro & above": "OpenDesign Pro 이상 플랜 포함 혜택"
+    "Included with OpenDesign Pro & above": "OpenDesign Pro 이상 플랜 포함 혜택",
+    "Upgrade to Pro to use {model}": "Pro로 업그레이드하고 {model} 사용",
+    "Pro and above": "Pro 이상",
+    "{model} is included with Pro and Max.": "{model}은(는) Pro와 Max 플랜에 포함됩니다.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "업그레이드 후 OpenDesign 콘솔에서 API 키를 만들고 Claude Code에 연결하면 {model}을(를) 사용할 수 있습니다.",
+    "Higher weekly quota and parallel builds": "더 높은 주간 할당량과 병렬 빌드"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -149,7 +164,12 @@
     "Upgrade to unlock {resolution} output": "Upgrade für {resolution}-Ausgabe",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "Hochauflösende {resolution}-Bilder und -Videos erfordern OpenDesign Pro oder höher. Deine aktuelle Auflösung bleibt unverändert.",
     "High Resolution": "Hohe Auflösung",
-    "Included with OpenDesign Pro & above": "In OpenDesign Pro und höher enthalten"
+    "Included with OpenDesign Pro & above": "In OpenDesign Pro und höher enthalten",
+    "Upgrade to Pro to use {model}": "Auf Pro upgraden und {model} nutzen",
+    "Pro and above": "Ab Pro",
+    "{model} is included with Pro and Max.": "{model} ist in Pro und Max enthalten.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "Erstelle nach dem Upgrade in der OpenDesign-Konsole einen API-Schlüssel und verbinde ihn in Claude Code, um {model} zu nutzen.",
+    "Higher weekly quota and parallel builds": "Höheres Wochenkontingent und parallele Builds"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -187,7 +207,12 @@
     "Upgrade to unlock {resolution} output": "Passez à Pro pour la sortie {resolution}",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "La génération d'images et de vidéos en {resolution} nécessite OpenDesign Pro ou supérieur. Votre résolution actuelle reste sélectionnée.",
     "High Resolution": "Haute résolution",
-    "Included with OpenDesign Pro & above": "Inclus dès OpenDesign Pro"
+    "Included with OpenDesign Pro & above": "Inclus dès OpenDesign Pro",
+    "Upgrade to Pro to use {model}": "Passez à Pro pour utiliser {model}",
+    "Pro and above": "Dès Pro",
+    "{model} is included with Pro and Max.": "{model} est inclus dans Pro et Max.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "Après la mise à niveau, créez une clé API OpenDesign dans la console et connectez-la dans Claude Code pour utiliser {model}.",
+    "Higher weekly quota and parallel builds": "Quota hebdomadaire plus élevé et builds parallèles"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -225,7 +250,12 @@
     "Upgrade to unlock {resolution} output": "Обновите тариф для вывода в {resolution}",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "Генерация изображений и видео в {resolution} требует OpenDesign Pro и выше. Текущее разрешение сохранится.",
     "High Resolution": "Высокое разрешение",
-    "Included with OpenDesign Pro & above": "Включено в OpenDesign Pro и выше"
+    "Included with OpenDesign Pro & above": "Включено в OpenDesign Pro и выше",
+    "Upgrade to Pro to use {model}": "Перейдите на Pro, чтобы использовать {model}",
+    "Pro and above": "Pro и выше",
+    "{model} is included with Pro and Max.": "{model} входит в тарифы Pro и Max.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "После перехода создайте API-ключ OpenDesign в консоли и подключите его в Claude Code, чтобы использовать {model}.",
+    "Higher weekly quota and parallel builds": "Больше недельной квоты и параллельные сборки"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -263,7 +293,12 @@
     "Upgrade to unlock {resolution} output": "Mejora tu plan para salida en {resolution}",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "La generación en {resolution} requiere OpenDesign Pro o superior. Se mantendrá tu resolución actual hasta que actualices.",
     "High Resolution": "Alta resolución",
-    "Included with OpenDesign Pro & above": "Incluido en OpenDesign Pro y superiores"
+    "Included with OpenDesign Pro & above": "Incluido en OpenDesign Pro y superiores",
+    "Upgrade to Pro to use {model}": "Mejora a Pro para usar {model}",
+    "Pro and above": "Pro o superior",
+    "{model} is included with Pro and Max.": "{model} está incluido en Pro y Max.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "Después de mejorar, crea una clave de API de OpenDesign en la consola y conéctala en Claude Code para usar {model}.",
+    "Higher weekly quota and parallel builds": "Más cuota semanal y compilaciones en paralelo"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -301,7 +336,12 @@
     "Upgrade to unlock {resolution} output": "Faça upgrade para desbloquear saída em {resolution}",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "A geração em {resolution} requer OpenDesign Pro ou superior. Sua resolução atual permanece selecionada.",
     "High Resolution": "Alta resolução",
-    "Included with OpenDesign Pro & above": "Incluído no OpenDesign Pro e superiores"
+    "Included with OpenDesign Pro & above": "Incluído no OpenDesign Pro e superiores",
+    "Upgrade to Pro to use {model}": "Faça upgrade para o Pro e use {model}",
+    "Pro and above": "Pro ou superior",
+    "{model} is included with Pro and Max.": "{model} está incluído no Pro e no Max.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "Depois do upgrade, crie uma chave de API do OpenDesign no console e conecte-a no Claude Code para usar {model}.",
+    "Higher weekly quota and parallel builds": "Mais cota semanal e builds em paralelo"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -339,7 +379,12 @@
     "Upgrade to unlock {resolution} output": "Fai upgrade per sbloccare l'output {resolution}",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "La generazione ad alta risoluzione {resolution} richiede OpenDesign Pro o superiore. La risoluzione attuale rimane selezionata.",
     "High Resolution": "Alta risoluzione",
-    "Included with OpenDesign Pro & above": "Incluso in OpenDesign Pro e superiori"
+    "Included with OpenDesign Pro & above": "Incluso in OpenDesign Pro e superiori",
+    "Upgrade to Pro to use {model}": "Passa a Pro per usare {model}",
+    "Pro and above": "Pro e superiori",
+    "{model} is included with Pro and Max.": "{model} è incluso in Pro e Max.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "Dopo l’upgrade, crea una chiave API OpenDesign nella console e collegala in Claude Code per usare {model}.",
+    "Higher weekly quota and parallel builds": "Quota settimanale più alta e build in parallelo"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -377,6 +422,11 @@
     "Upgrade to unlock {resolution} output": "{resolution} çıktısını açmak için yükseltin",
     "{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.": "{resolution} yüksek çözünürlüklü görsel ve video üretimi için OpenDesign Pro veya üzeri gerekir. Mevcut çözünürlüğünüz korunur.",
     "High Resolution": "Yüksek Çözünürlük",
-    "Included with OpenDesign Pro & above": "OpenDesign Pro ve üzeri planlara dahil"
+    "Included with OpenDesign Pro & above": "OpenDesign Pro ve üzeri planlara dahil",
+    "Upgrade to Pro to use {model}": "{model} kullanmak için Pro’ya geçin",
+    "Pro and above": "Pro ve üzeri",
+    "{model} is included with Pro and Max.": "{model}, Pro ve Max planlarına dahildir.",
+    "After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.": "Yükselttikten sonra OpenDesign konsolunda bir API anahtarı oluşturup Claude Code’a bağlayarak {model} kullanabilirsiniz.",
+    "Higher weekly quota and parallel builds": "Daha yüksek haftalık kota ve paralel derlemeler"
   }
 }

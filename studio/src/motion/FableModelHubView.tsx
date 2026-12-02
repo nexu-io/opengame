@@ -239,6 +239,8 @@ export function FableModelHubView({
       openMonetizationGate({
         kind: 'balance',
         reason: 'plan_not_included',
+        requiredPlan: 'pro',
+        model: 'Claude Fable 5.2',
         pageName: 'model_hub',
         studioId: 'game',
         modality: 'all',
@@ -294,9 +296,12 @@ export function FableModelHubView({
     : access.requiresUpgradeGate
       ? t('Upgrade to use {model}', { model: hub.latestModel })
       : t(hub.primaryCta ?? 'Build with Fable 5.2');
+  // One line under the summary states what the person gets: the plan that includes the model, led by the
+  // campaign discount while it runs. People already on an included plan see only the campaign pill.
+  const showPlanOffer = access.kind !== 'loading' && access.kind !== 'cloud-ready';
+  const planOfferText = t('Use {model} on Pro and above', { model: hub.latestModel });
   const spotlightCount = spotlightCovers.length;
   const activeSpotlightIndex = spotlightCount > 0 ? spotlightIndex % spotlightCount : 0;
-  const featuredGame = spotlightCovers[activeSpotlightIndex]?.game ?? games[0] ?? null;
   const stepSpotlight = (delta: number) => {
     if (spotlightCount < 2) return;
     setSpotlightIndex(prev => (prev + delta + spotlightCount) % spotlightCount);
@@ -395,21 +400,36 @@ export function FableModelHubView({
                 <RemixIcon name="sparkling-line" size={14} />
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
-              {bfActive && (
-                <a
-                  className="om-hub-promo-pill"
-                  href={pricingHref}
-                  {...pricingLinkTargetProps()}
-                  onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
-                  onClick={claimBfOffer}
-                >
-                  {t('Black Friday 50% Off')}
-                </a>
-              )}
             </div>
 
             <h1>{hub.latestModel}</h1>
             <p>{summaryText}</p>
+
+            {bfActive ? (
+              <a
+                className="om-hub-promo-pill om-fable-offer"
+                data-offer="campaign"
+                href={pricingHref}
+                {...pricingLinkTargetProps()}
+                onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
+                onClick={claimBfOffer}
+              >
+                <strong>{t('Black Friday 50% Off')}</strong>
+                {showPlanOffer && <span>{planOfferText}</span>}
+                <RemixIcon name="arrow-right-line" size={14} />
+              </a>
+            ) : showPlanOffer && (
+              <Button
+                type="button"
+                variant="plain"
+                className="om-fable-offer"
+                data-offer="plan"
+                onClick={() => (signedIn ? openSubscriptionUpgrade('hub_hero') : openSignIn('hub_hero'))}
+              >
+                <span>{planOfferText}</span>
+                <RemixIcon name="arrow-right-line" size={14} />
+              </Button>
+            )}
 
             {hub.highlights && hub.highlights.length > 0 && (
               <ul className="om-fable-highlights" aria-label={t('Model capabilities')}>
@@ -433,18 +453,6 @@ export function FableModelHubView({
                 <span>{primaryCtaText}</span>
                 <RemixIcon name="arrow-right-line" size={16} />
               </Button>
-
-              {featuredGame && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="om-button h-auto"
-                  onClick={() => openGameDetail(featuredGame, 'hub_hero', activeSpotlightIndex)}
-                >
-                  <RemixIcon name="play-fill" size={15} />
-                  <span>{t('Play featured game')}</span>
-                </Button>
-              )}
             </div>
 
             {!access.canBuildDirectly && (

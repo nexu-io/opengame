@@ -377,6 +377,7 @@ export function ConversationStream({
   onOpenModelSettings,
   onOpenGameStudio,
   onOpenModelHub,
+  onBuildWithFable,
   onOpenMcp,
   onError,
 }: {
@@ -486,6 +487,7 @@ export function ConversationStream({
   onOpenModelSettings?: () => void;
   onOpenGameStudio?: () => void;
   onOpenModelHub?: (id: string) => void;
+  onBuildWithFable?: () => void;
   onOpenMcp: () => void;
   onError: (message: string) => void;
 }) {
@@ -2206,6 +2208,7 @@ export function ConversationStream({
               }}
               onOpenGameStudio={onOpenGameStudio}
               onOpenModelHub={onOpenModelHub}
+              onBuildWithFable={onBuildWithFable}
               onClose={exitActiveMode}
             />
           ) : (

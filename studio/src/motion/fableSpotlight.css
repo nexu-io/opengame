@@ -125,8 +125,34 @@
   max-width: 64ch;
   overflow-wrap: break-word;
 }
+.om-fable-spotlight-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--motion-space-8);
+  margin: 0;
+  color: var(--motion-text);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+}
+.om-fable-spotlight-offer strong {
+  padding: 2px 8px;
+  border-radius: var(--motion-radius-md);
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--motion-black-friday-vermilion) 45%, var(--motion-black-friday-flame)) 14%,
+    transparent
+  );
+  color: color-mix(in srgb, var(--motion-black-friday-vermilion) 38%, var(--motion-black-friday-amber));
+  font-weight: var(--motion-weight-semibold);
+}
 .om-fable-spotlight-action {
   flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--motion-space-8);
 }
 :root[data-motion-ui][data-motion-studio] .om-fable-spotlight-cta,
 .om-fable-spotlight-cta {

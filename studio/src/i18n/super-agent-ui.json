@@ -1272,7 +1272,9 @@
     "Conversations": "对话记录",
     "Agent session was interrupted. Send a message to continue.": "Agent 会话已中断，发送消息即可继续。",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "Agent 在完成前中断了本轮回复，点击「继续」即可恢复。",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent 运行期间服务已重启，点击「继续」即可从中断处恢复。"
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent 运行期间服务已重启，点击「继续」即可从中断处恢复。",
+    "Create API Key": "创建 API Key",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "套餐已包含 {model}，在 Claude Code 接入 OpenDesign API Key 即可使用。"
   },
   "ja": {
     "Game asset catalog": "ゲーム素材カタログ",
@@ -2547,7 +2549,9 @@
     "Conversations": "会話",
     "Agent session was interrupted. Send a message to continue.": "Agent セッションが中断されました。メッセージを送信して続行してください。",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "Agent が完了前にターンを中断しました。「続行」をクリックして再開してください。",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent の実行中にサーバーが再起動しました。「続行」をクリックして中断箇所から再開してください。"
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent の実行中にサーバーが再起動しました。「続行」をクリックして中断箇所から再開してください。",
+    "Create API Key": "API キーを作成",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "プランに {model} が含まれます。Claude Code に OpenDesign API キーを接続すると使えます。"
   },
   "ko": {
     "Game asset catalog": "게임 에셋 카탈로그",
@@ -3822,7 +3826,9 @@
     "Conversations": "대화",
     "Agent session was interrupted. Send a message to continue.": "Agent 세션이 중단되었습니다. 계속하려면 메시지를 보내세요.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "Agent가 완료 전에 응답을 중단했습니다. [계속]을 눌러 재개하세요.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent 실행 중 서버가 다시 시작되었습니다. [계속]을 눌러 중단된 지점부터 이어서 진행하세요."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent 실행 중 서버가 다시 시작되었습니다. [계속]을 눌러 중단된 지점부터 이어서 진행하세요.",
+    "Create API Key": "API 키 만들기",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "플랜에 {model}이(가) 포함되어 있습니다. Claude Code에 OpenDesign API 키를 연결하면 사용할 수 있습니다."
   },
   "de": {
     "Game asset catalog": "Spielasset-Katalog",
@@ -5103,7 +5109,9 @@
     "Conversations": "Unterhaltungen",
     "Agent session was interrupted. Send a message to continue.": "Die Agent-Sitzung wurde unterbrochen. Senden Sie eine Nachricht, um fortzufahren.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "Der Agent hat den Schritt vor dem Abschluss unterbrochen. Klicken Sie auf „Weiter“, um fortzufahren.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Der Server wurde neu gestartet, während der Agent lief. Klicken Sie auf „Weiter“, um an der unterbrochenen Stelle fortzufahren."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Der Server wurde neu gestartet, während der Agent lief. Klicken Sie auf „Weiter“, um an der unterbrochenen Stelle fortzufahren.",
+    "Create API Key": "API-Schlüssel erstellen",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "Dein Plan enthält {model}. Verbinde einen OpenDesign-API-Schlüssel in Claude Code, um es zu nutzen."
   },
   "fr": {
     "Game asset catalog": "Catalogue de ressources de jeu",
@@ -6384,7 +6392,9 @@
     "Conversations": "Conversations",
     "Agent session was interrupted. Send a message to continue.": "La session de l’Agent a été interrompue. Envoyez un message pour continuer.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "L’Agent a interrompu le tour avant de terminer. Cliquez sur « Continuer » pour reprendre.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Le serveur a redémarré pendant l’exécution de l’Agent. Cliquez sur « Continuer » pour reprendre là où il s’est arrêté."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Le serveur a redémarré pendant l’exécution de l’Agent. Cliquez sur « Continuer » pour reprendre là où il s’est arrêté.",
+    "Create API Key": "Créer une clé API",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "Votre forfait inclut {model}. Connectez une clé API OpenDesign dans Claude Code pour l’utiliser."
   },
   "ru": {
     "Game asset catalog": "Каталог игровых ресурсов",
@@ -7664,7 +7674,9 @@
     "Conversations": "Диалоги",
     "Agent session was interrupted. Send a message to continue.": "Сессия агента прервана. Отправьте сообщение, чтобы продолжить.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "Агент прервал шаг до завершения. Нажмите «Продолжить», чтобы возобновить.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Сервер перезапустился во время работы агента. Нажмите «Продолжить», чтобы возобновить с места остановки."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Сервер перезапустился во время работы агента. Нажмите «Продолжить», чтобы возобновить с места остановки.",
+    "Create API Key": "Создать API-ключ",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "Тариф включает {model}. Подключите API-ключ OpenDesign в Claude Code, чтобы использовать модель."
   },
   "es": {
     "Game asset catalog": "Catálogo de recursos de juego",
@@ -8945,7 +8957,9 @@
     "Conversations": "Conversaciones",
     "Agent session was interrupted. Send a message to continue.": "La sesión del Agente se interrumpió. Envía un mensaje para continuar.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "El Agente interrumpió el turno antes de terminar. Haz clic en «Continuar» para reanudar.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "El servidor se reinició mientras el Agente estaba en ejecución. Haz clic en «Continuar» para reanudar donde se quedó."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "El servidor se reinició mientras el Agente estaba en ejecución. Haz clic en «Continuar» para reanudar donde se quedó.",
+    "Create API Key": "Crear clave de API",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "Tu plan incluye {model}. Conecta una clave de API de OpenDesign en Claude Code para usarlo."
   },
   "pt-BR": {
     "Game asset catalog": "Catálogo de recursos de jogos",
@@ -10226,7 +10240,9 @@
     "Conversations": "Conversas",
     "Agent session was interrupted. Send a message to continue.": "A sessão do Agent foi interrompida. Envie uma mensagem para continuar.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "O Agent interrompeu a etapa antes de concluir. Clique em “Continuar” para retomar.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "O servidor foi reiniciado enquanto o Agent estava em execução. Clique em “Continuar” para retomar de onde parou."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "O servidor foi reiniciado enquanto o Agent estava em execução. Clique em “Continuar” para retomar de onde parou.",
+    "Create API Key": "Criar chave de API",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "Seu plano inclui {model}. Conecte uma chave de API do OpenDesign no Claude Code para usá-lo."
   },
   "it": {
     "Game asset catalog": "Catalogo delle risorse di gioco",
@@ -11507,7 +11523,9 @@
     "Conversations": "Conversazioni",
     "Agent session was interrupted. Send a message to continue.": "La sessione dell’Agent è stata interrotta. Invia un messaggio per continuare.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "L’Agent ha interrotto il turno prima del completamento. Fai clic su «Continua» per riprendere.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Il server si è riavviato mentre l’Agent era in esecuzione. Fai clic su «Continua» per riprendere dal punto di interruzione."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Il server si è riavviato mentre l’Agent era in esecuzione. Fai clic su «Continua» per riprendere dal punto di interruzione.",
+    "Create API Key": "Crea chiave API",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "Il tuo piano include {model}. Collega una chiave API OpenDesign in Claude Code per usarlo."
   },
   "tr": {
     "Game asset catalog": "Oyun varlığı kataloğu",
@@ -12782,6 +12800,8 @@
     "Conversations": "Sohbetler",
     "Agent session was interrupted. Send a message to continue.": "Agent oturumu kesintiye uğradı. Devam etmek için bir mesaj gönderin.",
     "Agent interrupted the turn before finishing. Click Continue to resume.": "Agent adımı tamamlamadan durdurdu. Devam etmek için “Devam”a tıklayın.",
-    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent çalışırken sunucu yeniden başlatıldı. Kaldığı yerden devam etmek için “Devam”a tıklayın."
+    "Server restarted while the Agent was running. Click Continue to resume from where it left off.": "Agent çalışırken sunucu yeniden başlatıldı. Kaldığı yerden devam etmek için “Devam”a tıklayın.",
+    "Create API Key": "API anahtarı oluştur",
+    "Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.": "Planınız {model} içeriyor. Kullanmak için Claude Code’a bir OpenDesign API anahtarı bağlayın."
   }
 }

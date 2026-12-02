@@ -244,6 +244,7 @@ export function MonetizationGateModal() {
   const isBalance = gate.kind === 'balance';
   const isResolution = gate.kind === 'resolution';
   const isPlanNotIncluded = gate.reason === 'plan_not_included';
+  const needsProForModel = isPlanNotIncluded && gate.requiredPlan === 'pro' && Boolean(gate.model);
   const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : gateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
@@ -261,7 +262,9 @@ export function MonetizationGateModal() {
   const title = isBalance
     ? isPastDue
       ? t('Billing needs attention')
-      : isPlanNotIncluded
+      : needsProForModel
+        ? t('Upgrade to Pro to use {model}', { model: gate.model! })
+        : isPlanNotIncluded
         ? t('Upgrade to Plus')
         : t('Credits required to continue')
     : isResolution
@@ -271,7 +274,9 @@ export function MonetizationGateModal() {
   const description = isBalance
     ? isPastDue
       ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
-      : isPlanNotIncluded
+      : needsProForModel
+        ? t('{model} is included with Pro and Max.', { model: gate.model! })
+        : isPlanNotIncluded
         ? t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.')
         : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.')
     : isResolution
@@ -334,7 +339,7 @@ export function MonetizationGateModal() {
               <div className="om-mg-meta">
                 <span className="om-mg-pill" data-tone={tone}>
                   <RemixIcon name={isBalance ? (isPastDue ? 'lock-line' : isPlanNotIncluded ? 'sparkling-line' : 'flashlight-line') : isResolution ? 'image-line' : 'stack-line'} size={13} />
-                  <span>{isBalance ? (isPlanNotIncluded ? t('Plus and above') : t('OpenGame Credits')) : isResolution ? t('High Resolution') : t('Parallel Builds')}</span>
+                  <span>{isBalance ? (needsProForModel ? t('Pro and above') : isPlanNotIncluded ? t('Plus and above') : t('OpenGame Credits')) : isResolution ? t('High Resolution') : t('Parallel Builds')}</span>
                 </span>
                 <span className="om-mg-pill">{currentPlan}</span>
                 {campaign && (
@@ -346,6 +351,11 @@ export function MonetizationGateModal() {
               </div>
 
               <p className="om-mg-copy">{description}</p>
+              {needsProForModel && (
+                <p className="om-mg-note" data-testid="monetization-gate-model-note">
+                  {t('After upgrading, create an OpenDesign API Key in the console and connect it in Claude Code to use {model}.', { model: gate.model! })}
+                </p>
+              )}
 
               {(balanceText !== null || quotaPercent !== null) && (
                 <div className="om-mg-metrics">
@@ -366,10 +376,10 @@ export function MonetizationGateModal() {
             </div>
 
             <div className="om-mg-perks">
-              <p className="om-mg-perks-title">{t(isResolution ? 'Included with OpenDesign Pro & above' : 'Included with OpenDesign Plus & above')}</p>
+              <p className="om-mg-perks-title">{t(isResolution || needsProForModel ? 'Included with OpenDesign Pro & above' : 'Included with OpenDesign Plus & above')}</p>
               <ul className="om-mg-perks-list">
                 <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('3D models, game sprites, SFX, and music bundled in one plan')}</span></li>
-                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('Higher weekly quota and parallel builds with zero API key setup')}</span></li>
+                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t(needsProForModel ? 'Higher weekly quota and parallel builds' : 'Higher weekly quota and parallel builds with zero API key setup')}</span></li>
                 <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('Unlisted game links and faster cloud publishing')}</span></li>
               </ul>
             </div>

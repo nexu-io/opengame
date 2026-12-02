@@ -249,7 +249,8 @@ export function resolveFableAccessState({
 
   if (account?.state === 'signed-in') {
     const plan = readAccountPlan(account);
-    const needsUpgrade = plan === 'free' || plan === 'go';
+    // Claude Fable 5.2 is included with Pro and Max; Free, Go and Plus upgrade first.
+    const needsUpgrade = plan === 'free' || plan === 'go' || plan === 'plus';
     if (!needsUpgrade) {
       return {
         kind: 'cloud-ready',

@@ -25,6 +25,7 @@ import { editingPresets, motionSkills, skillCategories, type SkillCategory, type
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import { ExploreActionLabel, ExploreTemplateCard, TemplatePromptAction, useExploreTemplates, useExploreTemplateShelf, type ExploreTemplateFilter } from './ExploreTemplates';
 import { ClaudeStories, ExploreGameTemplates, ModelCollection } from './ExploreStories';
+import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 import { StoryCard } from './ModelStoryGallery';
 import { gptImageStory, seedanceStory } from './exploreModelStories';
 import { ExploreSpotlight, featuredSceneIds } from './ExploreSpotlight';
@@ -575,7 +576,12 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
       {props.onStartScenario && props.onOpenScenarioHub && (
         <ScenarioHighlights onStartScenario={props.onStartScenario} onOpenHub={props.onOpenScenarioHub} />
       )}
-      <ClaudeStories onConnect={() => props.onMcp('claude')} onSkill={onSkill} onNavigate={onNavigate} onStartScenario={props.onStartScenario} />
+      <ClaudeStories onOpen={() => { track('explore_collection', 'open_collection', { collection: FABLE_5_2_HUB_ID }); props.onModelHub(FABLE_5_2_HUB_ID); }}
+        onPlayGame={(gameId, position) => {
+          track('explore_collection', 'open_studio', { studio: 'game', collection: FABLE_5_2_HUB_ID, position });
+          if (onOpenGameStudio) onOpenGameStudio(gameId);
+          else props.onModelHub(FABLE_5_2_HUB_ID);
+        }} />
     </>}
     {showModelStories && medium !== 'image' && <ModelCollection story={seedanceStory} gateway={gateway} onNavigate={onNavigate} onModel={props.onModel} />}
     {home && studioSection(findMediaStudio('design')!)}

@@ -188,13 +188,11 @@ it('localizes all Fable 5.2 hub, model switch, and upgrade strings across all 10
     'Explore collection',
     'Build with Fable 5.2',
     'Play featured game',
-    'Turn one prompt into a playable 3D or web game. Try real games built with Fable 5.2 below, or start making your own.',
+    'Turn one prompt into a playable 3D or web game.',
+    'Use {model} on Pro and above',
     'Turn one prompt into a playable 3D or web game — play live or remix in one click.',
     'New model showcase',
     'Fable 5.2 Game Showcase',
-    'One-prompt 3D & web games',
-    'Play right in your browser',
-    'One-click remix any game',
     '3D Worlds & Story',
     'Sims & Casual',
     'Racing & Flight',
@@ -350,6 +348,12 @@ it('adapts the Hero status bar and CTA dynamically across real account, plan, lo
     agents: [],
     providers: [],
   })).toMatchObject({ kind: 'cloud-ready', canBuildDirectly: true });
+  // Fable 5.2 is included from Pro; Plus upgrades like Free and Go.
+  expect(resolveFableAccessState({
+    account: { state: 'signed-in', plan: 'plus', consoleUrl: 'https://open-design.ai/cloud' },
+    agents: [],
+    providers: [],
+  })).toMatchObject({ kind: 'plan-upgrade-required', requiresUpgradeGate: true });
   expect(resolveFableAccessState({
     account: { state: 'reauth-required', consoleUrl: 'https://open-design.ai/cloud' },
     agents: [],
@@ -401,6 +405,9 @@ it('adapts the Hero status bar and CTA dynamically across real account, plan, lo
     );
   });
   expect(container.querySelector('.om-fable-access-hint')).toBeNull();
+  // ...and the hero keeps a single build button; the offer line under the summary leads to sign-in.
+  expect(container.querySelectorAll('.om-fable-hero-actions button').length).toBe(1);
+  expect(container.querySelector('.om-fable-offer')?.textContent).toContain('Pro 及以上套餐可用 Claude Fable 5.2');
 
   // Case 3: Signed in on Free plan without exact local Fable 5.2 or BYOK -> primary CTA triggers native Plus upgrade gate + subtle links.
   mockState.providers = [];
@@ -424,6 +431,7 @@ it('adapts the Hero status bar and CTA dynamically across real account, plan, lo
 
   const freeHint = container.querySelector<HTMLElement>('.om-fable-access-hint')!;
   expect(freeHint.dataset.accessState).toBe('plan-upgrade-required');
+  expect(container.querySelectorAll('.om-fable-hero-actions button').length).toBe(1);
   const upgradeCta = container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!;
   expect(upgradeCta.textContent).toContain('升级使用 Claude Fable 5.2');
   await act(async () => upgradeCta.click());
@@ -433,6 +441,8 @@ it('adapts the Hero status bar and CTA dynamically across real account, plan, lo
     pageName: 'model_hub',
     studioId: 'game',
     hookId: 'model_hub_upgrade',
+    requiredPlan: 'pro',
+    model: 'Claude Fable 5.2',
   });
   expect(onBuildGame).not.toHaveBeenCalled();
 });
@@ -454,6 +464,22 @@ it('renders the concise Fable 5.2 campaign banners (banner & explore) without te
   expect(banner!.textContent).not.toContain('32');
 
   await act(async () => banner!.querySelector<HTMLButtonElement>('.om-fable-spotlight-cta')!.click());
+  expect(onOpen).toHaveBeenCalledOnce();
+
+  // With onBuild, the banner leads with "Build with Fable 5.2" and keeps the hub link secondary.
+  const onBuild = vi.fn();
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <FableCollectionSpotlight variant="banner" onOpen={onOpen} onBuild={onBuild} />
+      </I18nProvider>,
+    );
+  });
+  const buildCta = container.querySelector<HTMLButtonElement>('.om-fable-spotlight-cta[data-action="build"]')!;
+  expect(buildCta.textContent).toContain('用 Fable 5.2 做游戏');
+  expect(buildCta.hasAttribute('data-primary')).toBe(true);
+  await act(async () => buildCta.click());
+  expect(onBuild).toHaveBeenCalledOnce();
   expect(onOpen).toHaveBeenCalledOnce();
 
   await act(async () => {

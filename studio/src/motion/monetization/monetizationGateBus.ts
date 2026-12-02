@@ -22,6 +22,10 @@ export interface MonetizationGateRequest {
   limitCount?: number;
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */
   resolutionLabel?: string;
+  /** With `plan_not_included`: the lowest plan that includes `model`, when it is above Plus. */
+  requiredPlan?: 'pro';
+  /** Display name of the model the plan unlocks, e.g. "Claude Fable 5.2". */
+  model?: string;
   /** Optional callback invoked once after polling detects an upgraded plan or increased balance. */
   onRecovered?: () => void | Promise<unknown>;
 }

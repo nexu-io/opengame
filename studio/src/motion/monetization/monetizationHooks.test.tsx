@@ -399,4 +399,33 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(cta.textContent).toContain('Upgrade plan');
     expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
   });
+
+  it('names Pro when the blocked model needs a plan above Plus', async () => {
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="zh-CN"><MonetizationGateModal /></I18nProvider>);
+    });
+    await act(async () => {
+      openMonetizationGate({
+        kind: 'balance',
+        reason: 'plan_not_included',
+        requiredPlan: 'pro',
+        model: 'Claude Fable 5.2',
+        hookId: 'model_hub_upgrade',
+        pageName: 'model_hub',
+        studioId: 'game',
+        modality: 'all',
+      });
+    });
+
+    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    expect(dialog.textContent).toContain('升级 Pro，使用 Claude Fable 5.2');
+    expect(dialog.textContent).toContain('Claude Fable 5.2 包含在 Pro 和 Max 套餐中');
+    // Before paying, the small print says the model is used through an OpenDesign API Key.
+    expect(dialog.querySelector('[data-testid="monetization-gate-model-note"]')?.textContent)
+      .toContain('在 OpenDesign 控制台创建 API Key，并在 Claude Code 中接入');
+    expect(dialog.textContent).not.toContain('无需 API Key');
+    expect(dialog.textContent).not.toContain('免配置任何 API Key');
+    expect(dialog.textContent).toContain('OpenDesign Pro 及以上套餐包含');
+    expect(dialog.textContent).not.toContain('升级至 Plus');
+  });
 });

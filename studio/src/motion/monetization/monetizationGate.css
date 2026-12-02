@@ -121,6 +121,13 @@
   color: var(--motion-text);
 }
 
+.om-mg-note {
+  margin: 0;
+  font-size: var(--motion-text-xs);
+  line-height: 1.5;
+  color: var(--motion-muted);
+}
+
 .om-mg-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));

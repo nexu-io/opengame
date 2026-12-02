@@ -460,7 +460,9 @@
     "Play featured game": "试玩精选游戏",
     "New model showcase": "新模型专题",
     "Fable 5.2 Game Showcase": "Fable 5.2 游戏专题",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "一句话生成可玩的 3D 与网页游戏，点开即玩或一键做同款。"
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "一句话生成可玩的 3D 与网页游戏，点开即玩或一键做同款。",
+    "Turn one prompt into a playable 3D or web game.": "一句话生成可玩的 3D 与网页游戏。",
+    "Use {model} on Pro and above": "Pro 及以上套餐可用 {model}"
   },
   "ja": {
     "New model": "新モデル",
@@ -923,7 +925,9 @@
     "Play featured game": "おすすめ作品をプレイ",
     "New model showcase": "新モデル特集",
     "Fable 5.2 Game Showcase": "Fable 5.2 ゲーム特集",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "ひとことから遊べる3D・Webゲームを生成。そのまま試遊もワンクリックリミックスも可能です。"
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "ひとことから遊べる3D・Webゲームを生成。そのまま試遊もワンクリックリミックスも可能です。",
+    "Turn one prompt into a playable 3D or web game.": "ひとことのプロンプトから遊べる3D・Webゲームを生成。",
+    "Use {model} on Pro and above": "Pro 以上のプランで {model} を利用可能"
   },
   "ko": {
     "New model": "새 모델",
@@ -1386,7 +1390,9 @@
     "Play featured game": "추천 게임 플레이",
     "New model showcase": "신규 모델 특집",
     "Fable 5.2 Game Showcase": "Fable 5.2 게임 특집",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "한 줄 프롬프트로 3D·웹 게임을 완성하세요. 바로 플레이하거나 원클릭으로 리믹스할 수 있습니다."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "한 줄 프롬프트로 3D·웹 게임을 완성하세요. 바로 플레이하거나 원클릭으로 리믹스할 수 있습니다.",
+    "Turn one prompt into a playable 3D or web game.": "프롬프트 한 줄로 플레이 가능한 3D·웹 게임을 만들어 보세요.",
+    "Use {model} on Pro and above": "Pro 이상 플랜에서 {model} 사용 가능"
   },
   "de": {
     "New model": "Neues Modell",
@@ -1849,7 +1855,9 @@
     "Play featured game": "Empfohlenes Spiel spielen",
     "New model showcase": "Neues Modell-Special",
     "Fable 5.2 Game Showcase": "Fable 5.2 Spiele-Special",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Aus einem Prompt wird ein spielbares 3D- oder Web-Game — direkt spielen oder mit einem Klick remixen."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Aus einem Prompt wird ein spielbares 3D- oder Web-Game — direkt spielen oder mit einem Klick remixen.",
+    "Turn one prompt into a playable 3D or web game.": "Mach aus einem Prompt ein spielbares 3D- oder Web-Game.",
+    "Use {model} on Pro and above": "{model} ab Pro verfügbar"
   },
   "fr": {
     "New model": "Nouveau modèle",
@@ -2312,7 +2320,9 @@
     "Play featured game": "Jouer à la sélection",
     "New model showcase": "Sélection nouveau modèle",
     "Fable 5.2 Game Showcase": "Spécial Jeux Fable 5.2",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Un seul prompt pour un jeu 3D ou web jouable — jouez en direct ou remixez en un clic."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Un seul prompt pour un jeu 3D ou web jouable — jouez en direct ou remixez en un clic.",
+    "Turn one prompt into a playable 3D or web game.": "Transformez un seul prompt en jeu 3D ou web jouable.",
+    "Use {model} on Pro and above": "{model} disponible dès l’offre Pro"
   },
   "ru": {
     "New model": "Новая модель",
@@ -2775,7 +2785,9 @@
     "Play featured game": "Сыграть в избранную игру",
     "New model showcase": "Спецпроект новой модели",
     "Fable 5.2 Game Showcase": "Игровая подборка Fable 5.2",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Один промпт — и готовая 3D- или веб-игра: запускайте сразу или делайте ремикс в один клик."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Один промпт — и готовая 3D- или веб-игра: запускайте сразу или делайте ремикс в один клик.",
+    "Turn one prompt into a playable 3D or web game.": "Превратите один промпт в полноценную 3D- или веб-игру.",
+    "Use {model} on Pro and above": "{model} доступна на тарифе Pro и выше"
   },
   "es": {
     "New model": "Nuevo modelo",
@@ -3238,7 +3250,9 @@
     "Play featured game": "Jugar destacado",
     "New model showcase": "Especial nuevo modelo",
     "Fable 5.2 Game Showcase": "Especial Juegos Fable 5.2",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Convierte un solo prompt en un juego 3D o web jugable: juega al instante o remixa en un clic."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Convierte un solo prompt en un juego 3D o web jugable: juega al instante o remixa en un clic.",
+    "Turn one prompt into a playable 3D or web game.": "Convierte un solo prompt en un juego 3D o web jugable.",
+    "Use {model} on Pro and above": "{model} disponible con Pro o superior"
   },
   "pt-BR": {
     "New model": "Novo modelo",
@@ -3701,7 +3715,9 @@
     "Play featured game": "Jogar destaque",
     "New model showcase": "Especial novo modelo",
     "Fable 5.2 Game Showcase": "Especial Jogos Fable 5.2",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Transforme um único prompt em um jogo 3D ou web jogável — jogue agora ou remixe em um clique."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Transforme um único prompt em um jogo 3D ou web jogável — jogue agora ou remixe em um clique.",
+    "Turn one prompt into a playable 3D or web game.": "Transforme um único prompt em um jogo 3D ou web jogável.",
+    "Use {model} on Pro and above": "{model} disponível no Pro ou superior"
   },
   "it": {
     "New model": "Nuovo modello",
@@ -4164,7 +4180,9 @@
     "Play featured game": "Gioca in evidenza",
     "New model showcase": "Speciale nuovo modello",
     "Fable 5.2 Game Showcase": "Speciale Giochi Fable 5.2",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Trasforma un solo prompt in un gioco 3D o web giocabile: gioca subito o remixa con un clic."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Trasforma un solo prompt in un gioco 3D o web giocabile: gioca subito o remixa con un clic.",
+    "Turn one prompt into a playable 3D or web game.": "Trasforma un solo prompt in un gioco 3D o web giocabile.",
+    "Use {model} on Pro and above": "{model} disponibile con Pro e superiori"
   },
   "tr": {
     "New model": "Yeni model",
@@ -4627,6 +4645,8 @@
     "Play featured game": "Öne çıkan oyunu oyna",
     "New model showcase": "Yeni model vitrini",
     "Fable 5.2 Game Showcase": "Fable 5.2 Oyun Vitrini",
-    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Tek bir istemle oynanabilir 3D veya web oyunu oluşturun — anında oynayın ya da tek tıkla remiksleyin."
+    "Turn one prompt into a playable 3D or web game — play live or remix in one click.": "Tek bir istemle oynanabilir 3D veya web oyunu oluşturun — anında oynayın ya da tek tıkla remiksleyin.",
+    "Turn one prompt into a playable 3D or web game.": "Tek bir istemle oynanabilir 3D veya web oyunu oluşturun.",
+    "Use {model} on Pro and above": "{model}, Pro ve üzeri planlarda kullanılabilir"
   }
 }

@@ -6,6 +6,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { StoryCard } from './ModelStoryGallery';
 import { genreLabels, styleLabels } from './game/gameCatalog';
 import { localizedGameDescription, localizedGameTitle } from './game/gameSuperAgent';
+import { useBlackFridayActive } from './campaignAttribution';
 import {
   FABLE_5_2_HUB_ID,
   fableDisplayModel,
@@ -26,6 +27,8 @@ export interface FableCollectionSpotlightProps {
   active?: boolean;
   onImpression?: () => void;
   onOpen: () => void;
+  /** Banner only: start building with Fable 5.2 right here; the hub button becomes secondary. */
+  onBuild?: () => void;
 }
 
 /**
@@ -38,8 +41,10 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
   active = true,
   onImpression,
   onOpen,
+  onBuild,
 }: FableCollectionSpotlightProps) {
   const { t, locale } = useI18n();
+  const bfActive = useBlackFridayActive();
   const games = useMemo(() => getFableCollectionGames(), []);
   const spotlightCovers = useMemo(() => getFableSpotlightCovers(games), [games]);
   const stacked = useMemo(() => [...spotlightCovers].reverse(), [spotlightCovers]);
@@ -143,14 +148,34 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
           <p className="om-fable-spotlight-desc">
             {t('Turn one prompt into a playable 3D or web game — play live or remix in one click.')}
           </p>
+          <p className="om-fable-spotlight-offer" data-offer={bfActive ? 'campaign' : 'plan'}>
+            {bfActive && <strong>{t('Black Friday 50% Off')}</strong>}
+            <span>{t('Use {model} on Pro and above', { model: 'Claude Fable 5.2' })}</span>
+          </p>
         </div>
 
         <div className="om-fable-spotlight-action">
+          {onBuild && (
+            <Button
+              type="button"
+              variant="primary"
+              className="om-button om-fable-spotlight-cta"
+              data-primary
+              data-action="build"
+              onClick={event => {
+                event.stopPropagation();
+                onBuild();
+              }}
+            >
+              <span>{t('Build with Fable 5.2')}</span>
+              <RemixIcon name="arrow-right-line" size={15} />
+            </Button>
+          )}
           <Button
             type="button"
-            variant="primary"
+            variant={onBuild ? 'ghost' : 'primary'}
             className="om-button om-fable-spotlight-cta"
-            data-primary
+            data-primary={onBuild ? undefined : true}
             onClick={event => {
               event.stopPropagation();
               onOpen();

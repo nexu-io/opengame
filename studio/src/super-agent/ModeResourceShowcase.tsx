@@ -1017,6 +1017,7 @@ export function ModeResourceShowcase({
   onOpenAllResources,
   onOpenGameStudio,
   onOpenModelHub,
+  onBuildWithFable,
   onClose,
 }: {
   active?: boolean;
@@ -1042,6 +1043,8 @@ export function ModeResourceShowcase({
   onOpenAllResources: (category: ResourceCategoryTab) => void;
   onOpenGameStudio?: () => void;
   onOpenModelHub?: (id: string) => void;
+  /** Switch the composer to Claude Fable 5.2 so the next brief builds with it. */
+  onBuildWithFable?: () => void;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -2244,6 +2247,14 @@ export function ModeResourceShowcase({
               });
               onOpenModelHub(FABLE_5_2_HUB_ID);
             }}
+            onBuild={onBuildWithFable ? () => {
+              reportGameClick('game_market', 'open_in_studio', null, {
+                collection_id: FABLE_5_2_HUB_ID,
+                hub_id: FABLE_5_2_HUB_ID,
+              });
+              onBuildWithFable();
+              onFocusComposer?.();
+            } : undefined}
           />
         )}
         {mode.id === 'game' && (

@@ -57,7 +57,12 @@ import { finishedBuildPhase, updateBuildWait, useBuildWait, writeBuildWait } fro
 import { gatewayRequest } from '../motion/gatewayClient';
 import { openAgentRuntimesSettings, useAgentRuntimes } from '../motion/useAgentRuntimes';
 import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
-import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
+import { resolveFableAccessState, resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { useProviderDirectory } from '../motion/useProviderDirectory';
+import { openMonetizationGate } from '../motion/monetization/monetizationGateBus';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { openExternalUrl } from '../utils/platformHost';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
 import {
@@ -644,18 +649,67 @@ export function SuperAgentWorkspace({
     reasoning: 'default',
   });
   const userPickedEngineRef = useRef(false);
-  const appliedExternalSelectionIdRef = useRef<number | null>(null);
+  const appliedExternalSelectionIdRef = useRef<number | string | null>(null);
+  // The Game Studio banner pins Fable 5.2 in place; a newer routed seed replaces it.
+  const [localSelectionSeed, setLocalSelectionSeed] = useState<{ id: string; targetLabel: string } | null>(null);
+  const localSelectionSeqRef = useRef(0);
+  useEffect(() => { setLocalSelectionSeed(null); }, [externalSelectionSeed]);
+  const selectionSeed: { id: number | string; preferredSelection?: FableAgentSelectionMatch | null; targetLabel?: string } | null =
+    localSelectionSeed ?? externalSelectionSeed;
+  const { account: fableAccount, error: fableAccountError } = useAccountSummary();
+  const { data: providerDir } = useProviderDirectory();
+  // Same gates as the Fable 5.2 hub's build button: sign in, upgrade a plan that lacks the model, or pin it.
+  const buildWithFable = useCallback(() => {
+    const pin = () => setLocalSelectionSeed({ id: `local-${++localSelectionSeqRef.current}`, targetLabel: 'Claude Fable 5.2' });
+    const access = resolveFableAccessState({
+      account: fableAccount,
+      accountError: fableAccountError,
+      agents: agentDir?.agents,
+      providers: providerDir?.providers,
+    });
+    if (access.requiresSignIn) {
+      onOpenAccountSettings?.();
+      return;
+    }
+    if (access.requiresUpgradeGate) {
+      openMonetizationGate({
+        kind: 'balance',
+        reason: 'plan_not_included',
+        requiredPlan: 'pro',
+        model: 'Claude Fable 5.2',
+        pageName: 'creative_studio',
+        studioId: 'game',
+        modality: 'all',
+        hookId: 'model_hub_upgrade',
+        entryId: newCampaignEntryId(),
+        onRecovered: pin,
+      });
+      return;
+    }
+    pin();
+  }, [fableAccount, fableAccountError, agentDir?.agents, providerDir?.providers, onOpenAccountSettings]);
   useEffect(() => {
-    if (!externalSelectionSeed || appliedExternalSelectionIdRef.current === externalSelectionSeed.id) return;
-    const resolved = externalSelectionSeed.preferredSelection ?? resolveFableAgentSelection(agents);
+    if (!selectionSeed || appliedExternalSelectionIdRef.current === selectionSeed.id) return;
+    const resolved = selectionSeed.preferredSelection ?? resolveFableAgentSelection(agents);
     if (!resolved) {
       if (!agentDir) return;
-      appliedExternalSelectionIdRef.current = externalSelectionSeed.id;
-      const target = externalSelectionSeed.targetLabel ?? 'Claude Fable 5.2';
+      appliedExternalSelectionIdRef.current = selectionSeed.id;
+      const target = selectionSeed.targetLabel ?? 'Claude Fable 5.2';
+      // A plan that includes the model reaches it through an OpenDesign API Key connected in Claude Code.
+      const consoleUrl = fableAccount?.state === 'signed-in' ? fableAccount.consoleUrl : undefined;
+      if (consoleUrl && resolveFableAccessState({ account: fableAccount, agents: [], providers: [] }).kind === 'cloud-ready') {
+        showToast(
+          t('Your plan includes {model}. Connect an OpenDesign API Key in Claude Code to use it.', { model: target }),
+          'info',
+          'feedback',
+          { key: 'fable-api-key', label: t('Create API Key'), onClick: () => openExternalUrl(consoleUrl) },
+        );
+        return;
+      }
       showToast(t('Choose or configure {target} in the model picker below.', { target }), 'info', 'feedback');
       return;
     }
-    appliedExternalSelectionIdRef.current = externalSelectionSeed.id;
+    appliedExternalSelectionIdRef.current = selectionSeed.id;
     userPickedEngineRef.current = true;
     setSelection(prev => ({
       ...prev,
@@ -663,7 +717,7 @@ export function SuperAgentWorkspace({
       model: resolved.model,
       reasoning: 'default',
     }));
-    const target = externalSelectionSeed.targetLabel ?? 'Claude Fable 5.2';
+    const target = selectionSeed.targetLabel ?? 'Claude Fable 5.2';
     showToast(
       resolved.exactFable
         ? t('Switched model to {model}', { model: resolved.label })
@@ -671,7 +725,7 @@ export function SuperAgentWorkspace({
       'info',
       'feedback',
     );
-  }, [externalSelectionSeed, agentDir, agents, showToast, t]);
+  }, [selectionSeed, agentDir, agents, showToast, t, fableAccount]);
   const preflightCheckedRef = useRef(false);
   const [permissionMode, setPermissionMode] = useState<SuperAgentPermissionMode>(() => savedPermissionMode());
   const [followUpBehavior] = useFollowUpBehavior();
@@ -3124,6 +3178,7 @@ export function SuperAgentWorkspace({
             onOpenModelSettings={onOpenModelSettings}
             onOpenGameStudio={onOpenGameStudio ? () => onOpenGameStudio() : undefined}
             onOpenModelHub={onOpenModelHub}
+            onBuildWithFable={buildWithFable}
             onOpenMcp={onOpenMcp}
             onError={message => showToast(message)}
           />

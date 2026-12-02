@@ -1479,9 +1479,9 @@ it('recovers community templates and opens the library from the bottom of the Co
     .toEqual(['om-explore-features', 'explore-game-templates', 'explore-workflows', 'explore-claude', 'explore-seedance', 'image', 'explore-gpt-image', 'explore-featured-studios', 'om-feed-heading']);
   const modelHeaders = container.querySelectorAll('.om-model-feature-copy');
   expect(Array.from(modelHeaders, header => Array.from(header.children, item => item.tagName)))
-    .toEqual([['H2', 'BUTTON'], ['H2', 'P', 'BUTTON'], ['H2', 'P', 'BUTTON']]);
+    .toEqual([['H2', 'BUTTON', 'P', 'P'], ['H2', 'P', 'BUTTON'], ['H2', 'P', 'BUTTON']]);
   expect(modelHeaders[0].querySelector('button')?.getAttribute('data-tone')).toBe('brand');
-  expect(modelHeaders[0].querySelector('button')?.firstChild?.nodeName.toLowerCase()).toBe('svg');
+  expect(modelHeaders[0].querySelector('button')?.lastChild?.nodeName.toLowerCase()).toBe('svg');
   const modelCards = container.querySelectorAll('.om-model-feature-examples .om-story-card');
   expect(modelCards).toHaveLength(12);
   for (const card of modelCards) {
@@ -1489,16 +1489,11 @@ it('recovers community templates and opens the library from the bottom of the Co
     expect(card.querySelector(':scope > strong')).toBeNull();
   }
   expect(sections[3].querySelector('.om-feed-card-description')).toBeNull();
-  expect([...sections[3].querySelectorAll('.om-story-cover-action')].map(action => action.textContent))
-    .toEqual(['Use Skill', 'Use prompt', 'Start workflow', 'Use Skill']);
+  // The Claude Fable 5.2 block shows playable Fable games, each tagged with its genre.
+  expect(sections[3].querySelectorAll('.om-story-cover-action')).toHaveLength(0);
   expect([...sections[3].querySelectorAll('.om-story-card')].map(card =>
-    [...card.querySelectorAll('.om-story-cover-labels .om-feed-card-label')].map(tag => tag.textContent),
-  )).toEqual([
-    ['Claude Code', 'Motion Studio'],
-    ['Claude Code', 'Cinema Studio'],
-    ['Claude Code', 'Workflows'],
-    ['Claude Code', 'Marketing Studio'],
-  ]);
+    card.querySelectorAll('.om-story-cover-labels .om-feed-card-label').length,
+  )).toEqual([1, 1, 1, 1]);
   for (const id of ['explore-seedance', 'explore-gpt-image']) {
     const heading = container.querySelector(`#${id}`)!;
     expect(heading.previousElementSibling).toBeNull();
@@ -2092,24 +2087,14 @@ it('opens the matching skills, workflow and prompt drafts from Explore model exa
     expect(container.querySelector<HTMLInputElement>('[aria-label="Asset draft"]')?.value).toContain(prompt);
     await traverse(-1);
   }
-  for (const [title, destination] of [
-    ['From an idea to an editable film', { skills: true, skill: 'openmotion-premium-halo' }],
-    ['Direct camera movement in video', { studio: { scene: { id: 'video-camera-control' } } }],
-    ['Run the Black Friday campaign workflow', { scenario: 'black-friday' }],
-    ['Growth reverse-engineering', { specialty: { id: 'marketing' }, skill: 'openmotion-growth-teardown' }],
-  ] as const) {
-    const card = [...container.querySelectorAll<HTMLButtonElement>('[aria-labelledby="explore-claude"] .om-story-card')]
-      .find(item => item.querySelector('strong')?.textContent === title)!;
-    await act(async () => card.click());
-    expect(page()).toMatchObject({ settings: null, ...destination });
-    if (page().studio) {
-      expect(container.querySelector<HTMLInputElement>('[aria-label="Asset draft"]')?.value).toContain('vintage camera');
-    }
-    await traverse(-1);
-  }
-  await click('Connect OpenDesign MCP');
-  expect(page()).toMatchObject({ settings: 'mcp', client: 'claude' });
-  expect(page().mcpExample).toBeFalsy();
+  const fableCards = container.querySelectorAll<HTMLButtonElement>('[aria-labelledby="explore-claude"] .om-story-card');
+  expect(fableCards.length).toBe(4);
+  // A game card opens that game, the same detail the Fable hub opens.
+  await act(async () => fableCards[0].click());
+  expect(page()).toMatchObject({ explore: false, gameId: 'community-omw-castle-valley' });
+  await traverse(-1);
+  await click('Build with Fable 5.2');
+  expect(page()).toMatchObject({ explore: false, modelHub: 'fable-5-2' });
 });
 
 it('opens the same libraries from the Explore header, shelf actions and Skills footer', async () => {

@@ -139,18 +139,13 @@ export const modelHubs: ModelHub[] = [
     vendor: 'Anthropic',
     eyebrow: 'New model',
 
-    summary: 'Turn one prompt into a playable 3D or web game. Try real games built with Fable 5.2 below, or start making your own.',
+    summary: 'Turn one prompt into a playable 3D or web game.',
 
     poster: castleValleyPoster,
     provider: 'opendesign',
     modelPattern: /fable[\s._/-]*5[.\s_-]2(?!\d|\.\d)/i,
     companionPattern: /claude|sonnet|opus/i,
     primaryCta: 'Build with Fable 5.2',
-    highlights: [
-      'One-prompt 3D & web games',
-      'Play right in your browser',
-      'One-click remix any game',
-    ],
     videos: [],
   },
   {
