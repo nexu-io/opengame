@@ -1624,7 +1624,11 @@ export class ModelGateway {
             const statusRanFreshProbe = (this.agentCache?.time ?? 0) > cacheTimeBeforeStatus;
             const now = Date.now();
             if (statusRanFreshProbe) {
-              this.lastCodexPrecheckNegativeAt = this.agentCache?.time ?? now;
+              const refreshedCodex = this.agentCache?.agents.find(agent => agent.id === 'codex');
+              providerAvailable = Boolean(refreshedCodex?.available);
+              if (!providerAvailable) {
+                this.lastCodexPrecheckNegativeAt = this.agentCache?.time ?? now;
+              }
             } else if (!codexPrecheckProbed && now - this.lastCodexPrecheckNegativeAt >= CODEX_PRECHECK_NEGATIVE_COOLDOWN_MS) {
               codexPrecheckProbed = true;
               const freshCodex = (await this.agents(true)).find(agent => agent.id === 'codex');

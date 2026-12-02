@@ -696,6 +696,40 @@ test('local Codex probe timeout preserves last-known availability without 30s ne
     await Promise.all([...coldStartGateway.active.values()].map(t => t.done));
     assert.equal((await coldStartGateway.getJob(persistedJob.id)).state, 'failed');
     assert.equal(coldDetects, 1, 'Cold-start negative status() probe should not trigger a second sequential probe');
+
+    // (d) Concurrent/SWR probe resolves positively while status() is still returning stale negative snapshot ->
+    // precheck reads refreshed agentCache.available=true and completes without failing or double-probing.
+    let swrState: 'ok' | 'logged_out' = 'ok';
+    let swrDetects = 0;
+    const swrGateway = new ModelGateway(store, {
+      agentProbeGraceMs: 60_000,
+      agentNegativeCacheTtlMs: 20,
+      detect: async () => {
+        swrDetects++;
+        if (swrState === 'ok') {
+          return [{ id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'Local Codex is authenticated and image generation is enabled' }];
+        }
+        return [{ id: 'codex', label: 'Codex', installed: true, authenticated: false, imageGeneration: false, available: false, reason: 'Run codex login first' }];
+      },
+      codex: async () => png1x1,
+    });
+    try {
+      assert.equal((await swrGateway.agents()).find(a => a.id === 'codex')?.available, true);
+      const swrJob = await swrGateway.submit({ modality: 'image', model: 'codex:image-generation', prompt: 'SWR positive race', library: {} });
+      swrState = 'logged_out';
+      assert.equal((await swrGateway.agents(true)).find(a => a.id === 'codex')?.available, false);
+      // Let the 20ms negative TTL expire so status() takes the stale-while-revalidate branch
+      // and fires a fast background probe that resolves positively before status() finishes.
+      await delay(30);
+      swrState = 'ok';
+      const callsBeforeSwrTick = swrDetects;
+      await swrGateway.tick();
+      await Promise.all([...swrGateway.active.values()].map(t => t.done));
+      assert.equal((await swrGateway.getJob(swrJob.id)).state, 'completed');
+      assert.equal(swrDetects, callsBeforeSwrTick + 1, 'Positive SWR probe during status() should complete job with 1 probe and no double-probe');
+    } finally {
+      await swrGateway.close();
+    }
   } finally {
     await longTtlGateway.close();
     await coldStartGateway?.close();
