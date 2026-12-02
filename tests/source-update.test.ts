@@ -18,6 +18,7 @@ import {
   isTimeoutOrNetworkError,
   isWorkspaceBusy,
   readPendingBackgroundUpdateNotice,
+  resolvePendingApplyState,
   restoreBuildOutputs,
   scheduleBackgroundSourceUpdate,
   shutdownPreviewService,
@@ -2191,4 +2192,108 @@ test('directly launched startServer registers .server-runtime.json so isWorkspac
   // Closing the server cleans up its .server-runtime.json registration
   await assert.rejects(readFile(path.join(dataDir, SERVER_RUNTIME_FILENAME), 'utf8'), { code: 'ENOENT' });
   assert.equal(typeof VERSION, 'string');
+});
+
+test('pending-apply check telemetry deduplicates repeated polls and poll=1 emits zero extra check events', async t => {
+  const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
+  const trackerExec = createTrackingExec();
+  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  const remoteSha = await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 91;\n' }, 'Pending apply dedupe');
+
+  const events: PendingEvent[] = [];
+  const tracking = createTracker({
+    registry: omEvents,
+    entrypoint: 'worker',
+    enabled: true,
+    flushIntervalMs: 0,
+    send: async batch => {
+      events.push(...batch);
+      return 'accepted';
+    },
+  });
+
+  const nowMs = 1_764_300_000_000;
+  const first = await checkSourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    automatic: true,
+    trigger: 'studio_notice',
+    tracking,
+    now: () => nowMs,
+    env,
+    exec: trackerExec.exec,
+  });
+  assert.equal(first.status, 'update_available');
+
+  // Shared helper agrees on pendingApply before HEAD catches up
+  const cached = await readUpdateState(dataDir);
+  assert.equal(resolvePendingApplyState(cached, checkout).pendingApply, true);
+  assert.equal(resolvePendingApplyState(cached, checkout).remoteCommit, remoteSha);
+
+  // Repeated automatic checks during the fresh TTL emit at most one skipped_ttl pending_apply event
+  for (let i = 1; i <= 5; i += 1) {
+    const polled = await checkSourceUpdate({
+      repoRoot: checkout,
+      dataDirectory: dataDir,
+      automatic: true,
+      trigger: 'studio_notice',
+      tracking,
+      now: () => nowMs + i * 5_000,
+      env,
+      exec: trackerExec.exec,
+    });
+    assert.equal(polled.status, 'skipped_ttl');
+    assert.equal(polled.pendingApply, true);
+  }
+
+  await tracking.flush();
+  const pendingSkips = events.filter(
+    e => e.event === 'source_update_check_result' && e.properties.status === 'skipped_ttl',
+  );
+  assert.equal(pendingSkips.length, 1);
+
+  // HTTP /motion-api/update/status?automatic=1&poll=1 emits zero check telemetry even on a fresh trigger
+  const beforePollCount = events.length;
+  const store = new WorkspaceStore(dataDir);
+  const server = createServer((req, res) => {
+    void handler(req, res, store, { nativeRoot: checkout, tracking });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const port = (server.address() as { port: number }).port;
+  const pollRes = await fetch(`http://127.0.0.1:${port}/motion-api/update/status?automatic=1&poll=1`);
+  assert.equal(pollRes.status, 200);
+  await tracking.flush();
+  assert.equal(events.length, beforePollCount);
+  await tracking.close();
+});
+
+test('Windows pre-mutation backend stop also triggers when dependency receipt is missing on a non-lockfile commit', async t => {
+  const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
+  const env = { ...process.env, OPENMOTION_AUTO_UPDATE: '1' };
+  // Remove installed lockfile marker so dependenciesCurrent() returns false even though git diff only touches game-projects.ts
+  await rm(path.join(checkout, 'node_modules/.package-lock.json'), { force: true });
+  await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 92;\n' }, 'Backend-only commit with missing lock receipt');
+
+  const order: string[] = [];
+  const tracker = createTrackingExec();
+  const applied = await applySourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    automatic: true,
+    platform: 'win32',
+    env,
+    exec: async (file, args, opts) => {
+      if (file === 'git' && args.includes('reset')) order.push('git_reset');
+      if (file !== 'git' && args.includes('ci')) order.push('npm_ci');
+      return tracker.exec(file, args, opts);
+    },
+    shutdownBackend: async () => {
+      order.push('shutdown_backend');
+      return { restarted: true, deferred: false };
+    },
+  });
+  assert.equal(applied.status, 'updated');
+  assert.equal(applied.depsInstalled, true);
+  assert.deepEqual(order, ['shutdown_backend', 'git_reset', 'npm_ci']);
 });

@@ -1353,19 +1353,20 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const directory = (store.workspaceStore ?? store).directory;
       const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
       const automatic = url.searchParams.get('automatic') === '1' || url.searchParams.get('automatic') === 'true';
+      const poll = url.searchParams.get('poll') === '1' || url.searchParams.get('poll') === 'true';
       const statusResult = await checkSourceUpdate({
         repoRoot: root,
         dataDirectory: directory,
         force,
         automatic,
         trigger: 'studio_notice',
-        tracking: context.tracking,
+        tracking: poll ? undefined : context.tracking,
         trackingEntrypoint: 'worker',
       });
       const updating = await isSourceUpdateApplying(directory).catch(() => false);
       const liveHead = root === pluginRoot ? resolveFullAppCommit({ rootDir: root }) : undefined;
       const restartRequired = Boolean(context.startupCommit && liveHead && liveHead !== context.startupCommit);
-      if (automatic && !updating && !restartRequired && (statusResult.status === 'update_available' || statusResult.pendingApply)) {
+      if (automatic && !poll && !updating && !restartRequired && (statusResult.status === 'update_available' || statusResult.pendingApply)) {
         void scheduleBackgroundSourceUpdate({
           repoRoot: root,
           dataDirectory: directory,

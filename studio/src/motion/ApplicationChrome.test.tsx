@@ -311,8 +311,10 @@ it('polls while a background source update is applying and transitions to restar
   vi.useFakeTimers();
   try {
     let calls = 0;
+    const paths: string[] = [];
     vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
-      if (path === 'update/status?automatic=1') {
+      if (path.startsWith('update/status?automatic=1')) {
+        paths.push(path);
         calls += 1;
         if (calls === 1) {
           return {
@@ -352,12 +354,70 @@ it('polls while a background source update is applying and transitions to restar
     expect(notice?.getAttribute('data-phase')).toBe('applied');
     expect(notice?.textContent).toContain('Restart to apply');
     expect(calls).toBe(2);
+    expect(paths).toEqual(['update/status?automatic=1', 'update/status?automatic=1&poll=1']);
+
+    // Observes a background update scheduled by the initial status check even when updating starts false
+    cleanupMounted();
+    let observedCalls = 0;
+    vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
+      if (path.startsWith('update/status?automatic=1')) {
+        observedCalls += 1;
+        if (observedCalls === 1) {
+          return {
+            status: 'update_available',
+            checked: true,
+            updateAvailable: true,
+            currentCommit: '1111111aaaa',
+            remoteCommit: '6666666ffff',
+          };
+        }
+        if (observedCalls === 2) {
+          return {
+            status: 'skipped_ttl',
+            checked: false,
+            updateAvailable: false,
+            pendingApply: true,
+            updating: true,
+            currentCommit: '1111111aaaa',
+            remoteCommit: '6666666ffff',
+          };
+        }
+        return {
+          status: 'up_to_date',
+          checked: false,
+          updateAvailable: false,
+          updating: false,
+          restartRequired: true,
+          runningCommit: '1111111aaaa',
+          currentCommit: '6666666ffff',
+        };
+      }
+      return { version: 'test' };
+    });
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <SourceUpdateNotice />
+      </I18nProvider>,
+    );
+    await act(async () => { await Promise.resolve(); });
+    expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('idle');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('applying');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    const observedNotice = document.querySelector<HTMLElement>('.om-header-update-notice');
+    expect(observedNotice?.getAttribute('data-phase')).toBe('applied');
+    expect(observedNotice?.textContent).toContain('Restart to apply');
+    expect(observedCalls).toBe(3);
 
     // Continues polling past 3 minutes (with 10s backoff) and recovers cleanly to idle when 10m budget expires
     cleanupMounted();
     let longCalls = 0;
     vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
-      if (path === 'update/status?automatic=1') {
+      if (path.startsWith('update/status?automatic=1')) {
         longCalls += 1;
         return {
           status: 'update_available',

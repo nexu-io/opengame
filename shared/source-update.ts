@@ -387,6 +387,23 @@ export function isUpdateCheckFresh(
   return false;
 }
 
+function normalizeCommitSha(value: string | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed || undefined;
+}
+
+export function resolvePendingApplyState(
+  cached: SourceUpdateState | null,
+  repoRoot: string,
+): { currentCommit?: string; remoteCommit?: string; pendingApply: boolean } {
+  const currentCommit = normalizeCommitSha(resolveFullAppCommit({ rootDir: repoRoot }) ?? cached?.currentCommit);
+  const remoteCommit = normalizeCommitSha(cached?.remoteCommit);
+  const pendingApply = cached?.lastStatus === 'update_available'
+    && Boolean(currentCommit && remoteCommit && currentCommit !== remoteCommit);
+  return { currentCommit, remoteCommit, pendingApply };
+}
+
 const WIN_BUSY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
 async function retryBusyFs<T>(
@@ -481,6 +498,16 @@ function classifyCheckReason(
 }
 
 const reportedEligibilityChecks = new Set<string>();
+const reportedPendingApplyChecks = new Set<string>();
+
+function clearPendingApplyDedupe(dataDirectory: string, trigger?: SourceUpdateTrigger): void {
+  const prefix = trigger ? `${trigger}:${dataDirectory}:` : null;
+  for (const key of reportedPendingApplyChecks) {
+    if (prefix ? key.startsWith(prefix) : key.includes(`:${dataDirectory}:`)) {
+      reportedPendingApplyChecks.delete(key);
+    }
+  }
+}
 
 function clampMs(ms: number): number {
   if (!Number.isFinite(ms) || ms < 0) return 0;
@@ -496,8 +523,16 @@ function emitCheckTelemetry(
   const tracking = options.tracking;
   if (!tracking) return;
   const trigger: SourceUpdateTrigger = options.trigger ?? (options.automatic ? 'mcp_auto' : 'manual');
-  // Suppress repetitive skipped_ttl noise when no pending apply is waiting.
-  if (result.status === 'skipped_ttl' && !result.pendingApply) return;
+  // Suppress repetitive skipped_ttl noise when no pending apply is waiting, and deduplicate
+  // repeated automatic pending-apply skips per trigger, workspace, and target remote commit.
+  if (result.status === 'skipped_ttl') {
+    if (!result.pendingApply) return;
+    const dedupeKey = `${trigger}:${options.dataDirectory}:${normalizeAppCommit(result.remoteCommit) ?? ''}`;
+    if (options.automatic && reportedPendingApplyChecks.has(dedupeKey)) return;
+    reportedPendingApplyChecks.add(dedupeKey);
+  } else if (result.status === 'up_to_date' || result.status === 'update_available') {
+    clearPendingApplyDedupe(options.dataDirectory, trigger);
+  }
   if (['disabled', 'unsupported', 'non_target_branch'].includes(result.status)) {
     const dedupeKey = `${trigger}:${result.status}:${result.reason ?? ''}:${options.dataDirectory}`;
     if (options.automatic && reportedEligibilityChecks.has(dedupeKey)) return;
@@ -532,6 +567,7 @@ function emitApplyTelemetry(
   result: SourceUpdateApplyResult,
   durationMs: number,
 ): void {
+  clearPendingApplyDedupe(options.dataDirectory);
   const tracking = options.tracking;
   if (!tracking) return;
   const trigger: SourceUpdateTrigger = options.trigger ?? (options.automatic ? 'mcp_auto' : 'manual');
@@ -747,17 +783,14 @@ export async function checkSourceUpdate(options: SourceUpdateOptions): Promise<S
   if (!options.force) {
     const cached = await readUpdateState(options.dataDirectory).catch(() => null);
     if (isUpdateCheckFresh(cached, now, intervalMs, { bypassBusyBackoff: options.bypassBusyBackoff })) {
-      const liveHead = resolveFullAppCommit({ rootDir: repoRoot }) ?? cached?.currentCommit;
-      const remoteCommit = cached?.remoteCommit;
-      const commitsDiffer = Boolean(liveHead && remoteCommit && liveHead !== remoteCommit);
-      const pendingApply = cached?.lastStatus === 'update_available' && commitsDiffer;
+      const { currentCommit, remoteCommit, pendingApply } = resolvePendingApplyState(cached, repoRoot);
       return finish({
         status: 'skipped_ttl',
         checked: false,
         updateAvailable: false,
         pendingApply,
         branch,
-        currentCommit: liveHead,
+        currentCommit,
         remoteCommit,
         lastCheckedAt: cached?.lastCheckedAt,
       });
@@ -1848,10 +1881,20 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
 
       // On Windows, stop an idle backend before mutating node_modules or studio/build so
       // open handles on native addons (.node/.exe) or build outputs do not trigger EBUSY/EPERM.
+      // Match both git-diff classification and receipt/fingerprint drift checks used below.
       let preStoppedBackend: { restarted: boolean; deferred: boolean } | null = null;
-      const mayMutateBuildTree = classification.lockfileChanged
+      let mayMutateBuildTree = classification.lockfileChanged
         || classification.studioInputChanged
         || !existsSync(path.join(repoRoot, 'studio/build/index.html'));
+      if (!mayMutateBuildTree && restartBackend && shutdownBeforeMutate) {
+        const preBuildState = await loadBuildStateModule(repoRoot);
+        if (preBuildState) {
+          const depsUpToDate = await preBuildState.dependenciesCurrent(repoRoot, { inspectInstalledLock: true }).catch(() => false);
+          const buildReceiptExists = existsSync(path.join(repoRoot, '.artifacts/install/source-build.json'));
+          const buildUpToDate = !buildReceiptExists || await preBuildState.sourceBuildCurrent(repoRoot).catch(() => false);
+          mayMutateBuildTree = !depsUpToDate || !buildUpToDate;
+        }
+      }
       if (restartBackend && shutdownBeforeMutate && mayMutateBuildTree) {
         const shutdown = options.shutdownBackend ?? defaultShutdownIdleBackend;
         preStoppedBackend = await shutdown(options.dataDirectory).catch(() => ({ restarted: false, deferred: true }));
@@ -2163,9 +2206,7 @@ export async function scheduleBackgroundSourceUpdate(
   const intervalMs = resolveCheckIntervalMs(env, options.intervalMs);
   const cached = await readUpdateState(options.dataDirectory).catch(() => null);
   if (isUpdateCheckFresh(cached, now, intervalMs, { bypassBusyBackoff: options.bypassBusyBackoff })) {
-    const liveHead = resolveFullAppCommit({ rootDir: repoRoot }) ?? cached?.currentCommit;
-    const pendingApply = cached?.lastStatus === 'update_available'
-      && Boolean(liveHead && cached?.remoteCommit && liveHead !== cached.remoteCommit);
+    const { pendingApply } = resolvePendingApplyState(cached, repoRoot);
     if (!pendingApply) {
       return { scheduled: false, reason: 'skipped_ttl' };
     }

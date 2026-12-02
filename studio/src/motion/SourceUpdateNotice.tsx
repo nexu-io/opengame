@@ -115,8 +115,10 @@ export function SourceUpdateNotice({
   const [status, setStatus] = useState<SourceUpdateStatusResponse | null>(null);
   const [dismissedToken, setDismissedToken] = useState<string | null>(() => readDismissedToken());
   const [phase, setPhase] = useState<'idle' | 'applying' | 'applied'>('idle');
+  const [observingBackground, setObservingBackground] = useState(false);
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
+  const sawApplyingRef = useRef(false);
 
   useEffect(() => {
     if (desktopApp) return;
@@ -126,9 +128,19 @@ export function SourceUpdateNotice({
         if (!cancelled && hasPendingSourceUpdate(result)) {
           setStatus(result);
           if (result.restartRequired) {
+            sawApplyingRef.current = false;
             setPhase('applied');
+            setObservingBackground(false);
           } else if (result.updating) {
+            sawApplyingRef.current = true;
             setPhase('applying');
+            setObservingBackground(true);
+          } else {
+            // /api/update/status?automatic=1 schedules the detached updater asynchronously,
+            // so observe follow-up state transitions (updating -> restartRequired / up-to-date).
+            sawApplyingRef.current = false;
+            setPhase('idle');
+            setObservingBackground(true);
           }
         }
       })
@@ -141,35 +153,60 @@ export function SourceUpdateNotice({
   }, [desktopApp]);
 
   useEffect(() => {
-    if (desktopApp || !status?.updating || phase !== 'applying') return;
+    if (desktopApp || !observingBackground) return;
     let cancelled = false;
     let timer: number | null = null;
     const startedAt = Date.now();
-    // Cover the full server apply budget (90s fetch + 180s npm ci + 180s build:studio + rollback)
-    // using 5s polls for the first 3 minutes and 10s polls thereafter.
+    // Cover the full background apply budget (idle cooldown + 90s fetch + 180s npm ci +
+    // 180s build:studio + rollback) using 5s polls for the first 3 minutes and 10s polls thereafter.
     const pollBudgetMs = 10 * 60_000;
     const fastPhaseMs = 3 * 60_000;
 
     const applyPollResult = (result: SourceUpdateStatusResponse | null | undefined, finalAttempt: boolean): boolean => {
       if (cancelled) return true;
       if (result?.restartRequired) {
+        sawApplyingRef.current = false;
         setStatus(result);
         setPhase('applied');
+        setObservingBackground(false);
         return true;
+      }
+      if (result?.updating) {
+        if (finalAttempt) {
+          sawApplyingRef.current = false;
+          setStatus({ ...result, updating: false });
+          setPhase('idle');
+          setObservingBackground(false);
+          return true;
+        }
+        sawApplyingRef.current = true;
+        setStatus(result);
+        setPhase('applying');
+        return false;
       }
       if (result && !result.updating) {
-        if (hasPendingSourceUpdate(result)) {
-          setStatus(result);
-          setPhase('idle');
-        } else {
+        if (!hasPendingSourceUpdate(result)) {
+          sawApplyingRef.current = false;
           setStatus(null);
           setPhase('idle');
+          setObservingBackground(false);
+          return true;
         }
-        return true;
+        setStatus(result);
+        if (sawApplyingRef.current || finalAttempt) {
+          sawApplyingRef.current = false;
+          setPhase('idle');
+          setObservingBackground(false);
+          return true;
+        }
+        // Still waiting for the detached background worker to acquire the lock or finish.
+        return false;
       }
       if (finalAttempt) {
+        sawApplyingRef.current = false;
         setStatus(prev => (prev ? { ...prev, updating: false } : prev));
         setPhase('idle');
+        setObservingBackground(false);
         return true;
       }
       return false;
@@ -185,7 +222,7 @@ export function SourceUpdateNotice({
         : Math.min(remaining, elapsed < fastPhaseMs ? 5_000 : 10_000);
       timer = window.setTimeout(() => {
         timer = null;
-        void gatewayRequest<SourceUpdateStatusResponse>('update/status?automatic=1')
+        void gatewayRequest<SourceUpdateStatusResponse>('update/status?automatic=1&poll=1')
           .then(result => {
             if (!applyPollResult(result, finalAttempt)) {
               scheduleNext();
@@ -194,8 +231,10 @@ export function SourceUpdateNotice({
           .catch(() => {
             if (finalAttempt) {
               if (!cancelled) {
+                sawApplyingRef.current = false;
                 setStatus(prev => (prev ? { ...prev, updating: false } : prev));
                 setPhase('idle');
+                setObservingBackground(false);
               }
             } else {
               /* Backend may be briefly restarting on the same port; keep polling. */
@@ -213,7 +252,7 @@ export function SourceUpdateNotice({
         timer = null;
       }
     };
-  }, [desktopApp, phase, status?.updating]);
+  }, [desktopApp, observingBackground]);
 
   useEffect(() => () => {
     if (copiedTimerRef.current !== null) {
@@ -224,6 +263,8 @@ export function SourceUpdateNotice({
 
   const handleApply = useCallback(async () => {
     if (phase !== 'idle') return;
+    sawApplyingRef.current = false;
+    setObservingBackground(false);
     setPhase('applying');
     try {
       const outcome = await gatewayRequest<SourceUpdateApplyResponse>('update/apply', 'POST');
