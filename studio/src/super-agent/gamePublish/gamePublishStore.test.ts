@@ -594,6 +594,32 @@ describe('gamePublishStore', () => {
     });
   });
 
+  it('surfaces a 413 export size error cleanly without falling back to raw files or auto-adapting', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/export')) {
+        return new Response(JSON.stringify({ error: 'Game export exceeds 64 MiB limit' }), {
+          status: 413,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('should not be called', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    gamePublishActions.open(input);
+    gamePublishActions.setLinkToo(input.artifactId, false);
+    gamePublishActions.choose(input.artifactId, 'itch');
+    await settle();
+
+    expect(startBgTask).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(gamePublishSessionFor(input.artifactId)?.package).toMatchObject({
+      state: 'failed',
+      target: 'itch',
+      error: 'Game export exceeds 64 MiB limit. Compress large images, audio, or 3D models first.',
+    });
+  });
+
   it('settles cleanly to the error state without looping when silent adaptation is unavailable or cannot fix the issue', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url.endsWith('/play/index.html')) {
