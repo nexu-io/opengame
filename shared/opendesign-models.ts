@@ -155,26 +155,38 @@ export function compareModelsByDefaultPriority<T extends { id: string; provider:
 }
 
 /**
- * Reorder models by Plan A priority strictly *within* each provider group while preserving the
- * existing cross-provider order (e.g. keeping local Codex or working BYOK ahead of unentitled/paid
- * providers in `status()` and `listModels()`).
+ * Reorder models by Plan A priority strictly *in place* within each provider's existing array slots,
+ * preserving exact row-by-row interleaving across providers (so cached BYOK rows cannot push built-in
+ * models out of paginated windows like Super Agent's 80-row slice, and local Codex / working BYOK
+ * keep their exact precedence in `status()` and `listModels()`).
  */
 export function sortModelsWithinProviders<T extends { id: string; provider: string; modelId: string; modality: Modality | string; mode?: string }>(
   models: readonly T[],
 ): T[] {
-  const providerOrder = new Map<string, number>();
-  const originalOrder = new Map<T, number>();
+  const buckets = new Map<string, { indices: number[]; items: T[] }>();
   models.forEach((model, index) => {
-    if (!providerOrder.has(model.provider)) providerOrder.set(model.provider, providerOrder.size);
-    originalOrder.set(model, index);
+    let bucket = buckets.get(model.provider);
+    if (!bucket) {
+      bucket = { indices: [], items: [] };
+      buckets.set(model.provider, bucket);
+    }
+    bucket.indices.push(index);
+    bucket.items.push(model);
   });
-  return [...models].sort((a, b) => {
-    const pDiff = (providerOrder.get(a.provider) ?? 0) - (providerOrder.get(b.provider) ?? 0);
-    if (pDiff !== 0) return pDiff;
-    const mDiff = defaultModelPriorityRank(a) - defaultModelPriorityRank(b);
-    if (mDiff !== 0) return mDiff;
-    return (originalOrder.get(a) ?? 0) - (originalOrder.get(b) ?? 0);
-  });
+  const result = [...models];
+  for (const { indices, items } of buckets.values()) {
+    if (items.length <= 1) continue;
+    const originalPos = new Map(items.map((item, idx) => [item, idx]));
+    const sorted = [...items].sort((a, b) => {
+      const mDiff = defaultModelPriorityRank(a) - defaultModelPriorityRank(b);
+      if (mDiff !== 0) return mDiff;
+      return (originalPos.get(a) ?? 0) - (originalPos.get(b) ?? 0);
+    });
+    indices.forEach((slot, i) => {
+      result[slot] = sorted[i];
+    });
+  }
+  return result;
 }
 
 /** TODO(OPEND-5839): interim fallback until every image model publishes max_input_images in expand=schema.

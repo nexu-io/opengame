@@ -13,6 +13,7 @@ import { readCappedBytes } from '../gateway/network.ts';
 import { cloudSpatialCatalog, productionApi } from '../gateway/opendesign.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { clearOpenDesign3dDiscoveryCache, discoverOpenDesign3d, discoverOpenDesignSpatial, normalizeTripoAnimation } from '../gateway/opendesign-3d.ts';
+import { sortModelsWithinProviders } from '../shared/opendesign-models.ts';
 import {
   capabilityRun,
   registerCapabilityQuoteEstimator,
@@ -2732,6 +2733,21 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
 
     const quoteDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
     assert.equal(quoteDefault.quote.selectedModel, 'opendesign:seedream-5.0-flash');
+    const quoteVideo1080p = await api.call('openmotion_capability_discover', {
+      action: 'quote',
+      capabilityId: 'text-to-video',
+      parameters: { resolution: '1080p' },
+    });
+    assert.equal(quoteVideo1080p.quote.selectedModel, 'opendesign:magi-2');
+    await assert.rejects(
+      api.call('openmotion_capability_discover', {
+        action: 'quote',
+        capabilityId: 'image-edit',
+        model: 'opendesign:seedream-5.5',
+        referenceCount: 2,
+      }),
+      /CAPABILITY_MODEL_INCOMPATIBLE/,
+    );
 
     // 4. User Settings default route ALWAYS overrides Plan A for model capabilities, never presets, and quote honors referenceCount
     await gateway.setRoute('image', 'opendesign:seedream-5.5');
@@ -2770,6 +2786,33 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
       (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
       'codex:image-generation',
     );
+
+    // 6. sortModelsWithinProviders preserves exact cross-provider slot interleaving (prevents Super Agent 80-row pagination eviction)
+    const interleaved = [
+      { id: 'codex:image-generation', provider: 'codex', modelId: 'image-generation', modality: 'image', mode: 'text-to-image' },
+      { id: 'atlascloud:a0', provider: 'atlascloud', modelId: 'a0', modality: 'image', mode: 'text-to-image' },
+      { id: 'fal:fal-ai/kokoro/american-english', provider: 'fal', modelId: 'fal-ai/kokoro/american-english', modality: 'audio', mode: 'text-to-speech' },
+      { id: 'opendesign:gpt-image-2', provider: 'opendesign', modelId: 'gpt-image-2', modality: 'image', mode: 'text-to-image' },
+      ...Array.from({ length: 79 }, (_, i) => ({
+        id: `atlascloud:cached-${i}`, provider: 'atlascloud', modelId: `cached-${i}`, modality: 'image', mode: 'text-to-image',
+      })),
+      { id: 'opendesign:seedream-5.0-flash', provider: 'opendesign', modelId: 'seedream-5.0-flash', modality: 'image', mode: 'text-to-image' },
+    ];
+    const sortedInterleaved = sortModelsWithinProviders(interleaved);
+    assert.equal(sortedInterleaved[0].id, 'codex:image-generation');
+    assert.equal(sortedInterleaved[2].id, 'fal:fal-ai/kokoro/american-english');
+    assert.equal(sortedInterleaved[3].id, 'opendesign:seedream-5.0-flash');
+    assert.equal(sortedInterleaved.at(-1)?.id, 'opendesign:gpt-image-2');
+
+    // 7. Raw gateway.submit with explicit mode and omitted model swaps from default speech to matching music model
+    const rawMusicJob = await gateway.submit({
+      library: { title: 'Retro Loop' },
+      modality: 'audio',
+      mode: 'text-to-audio',
+      prompt: 'Upbeat retro game loop',
+      idempotencyKey: 'raw-audio-mode-swap-1',
+    });
+    assert.equal(rawMusicJob.model.id, 'opendesign:elevenlabs-music-v2');
   } finally {
     await gateway.close();
   }

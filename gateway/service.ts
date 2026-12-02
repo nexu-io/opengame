@@ -942,13 +942,13 @@ export class ModelGateway {
         rejection = { reason: 'MODEL_UNAVAILABLE', category: 'client_validation' };
         throw error;
       }
-      // When no model was explicitly passed and the default OpenDesign/account model serves a different
-      // operation (e.g. speech default when submitting music), pick the first runnable model matching input.mode.
+      // When no model was explicitly passed and the default model serves a different operation
+      // (e.g. speech default when submitting music, or music BYOK when submitting text-to-speech),
+      // pick the first runnable model matching input.mode (preferring the same provider first).
       if (
         input.model === undefined
         && input.mode
         && model
-        && ['account', 'opendesign'].includes(model.provider)
         && model.mode !== input.mode
         && capability?.modelIds.length
       ) {
