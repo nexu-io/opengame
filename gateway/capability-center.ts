@@ -309,7 +309,7 @@ function selectAutoModelForRequest(
   if (!hasExplicitParams && !options.explicitMode) return candidates[0];
 
   const capOptions = options.capabilityOptions ?? {};
-  const effectivePrompt = options.prompt ?? '';
+  const effectivePrompt = options.prompt ?? 'quote';
   return candidates.find(candidate => {
     if (requestedMode && ['account', 'opendesign'].includes(candidate.provider) && candidate.mode !== requestedMode) {
       return false;

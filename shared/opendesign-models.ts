@@ -165,6 +165,8 @@ export function sortModelsWithinProviders<T extends { id: string; provider: stri
 ): T[] {
   const buckets = new Map<string, { indices: number[]; items: T[] }>();
   models.forEach((model, index) => {
+    // Only reorder OpenDesign/account catalogues; keep BYOK/local provider rows in their exact original positions.
+    if (model.provider !== 'account' && model.provider !== 'opendesign') return;
     let bucket = buckets.get(model.provider);
     if (!bucket) {
       bucket = { indices: [], items: [] };
