@@ -2774,9 +2774,23 @@ function isMonetizationActionCard(card: SuperAgentActionCard): boolean {
   return card.kind === 'sign_in'
     || card.kind === 'upgrade_free'
     || card.kind === 'upgrade_go'
+    || card.kind === 'upgrade_tier'
     || card.kind === 'top_up'
     || card.kind === 'concurrency_limit'
+    || card.kind === 'billing_attention'
     || card.kind === 'web_publish_sign_in';
+}
+
+function formatPlanDisplayName(plan?: string): string {
+  const clean = plan?.trim();
+  if (!clean) return 'Plus';
+  const lower = clean.toLowerCase();
+  if (lower === 'plus') return 'Plus';
+  if (lower === 'pro') return 'Pro';
+  if (lower === 'max') return 'Max';
+  if (lower === 'go') return 'Go';
+  if (lower === 'free') return 'Free';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
 function actionCardMeta(card: SuperAgentActionCard): {
@@ -2800,6 +2814,22 @@ function actionCardMeta(card: SuperAgentActionCard): {
           : {}),
         cta: 'Upgrade plan',
         tag: 'Parallel Builds',
+      };
+    case 'upgrade_tier':
+      return {
+        icon: 'flashlight-line',
+        title: 'Upgrade plan for this model',
+        description: "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.",
+        cta: 'Upgrade plan',
+        tag: card.currentPlan?.toLowerCase() === 'pro' ? 'Pro → Max' : 'Plus → Pro',
+      };
+    case 'billing_attention':
+      return {
+        icon: 'error-warning-line',
+        title: 'Billing needs attention',
+        description: "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.",
+        cta: 'Update payment',
+        tag: 'Payment due',
       };
     case 'top_up':
       return {
@@ -2826,8 +2856,10 @@ function actionCardHookId(kind: SuperAgentActionCard['kind']) {
     case 'sign_in': return 'studio_generate' as const;
     case 'upgrade_free':
     case 'upgrade_go': return 'studio_free_gate' as const;
+    case 'upgrade_tier': return 'failure_card_tier_upgrade' as const;
     case 'top_up': return 'failure_card_topup' as const;
-    case 'concurrency_limit': return 'concurrency_gate_upgrade' as const;
+    case 'concurrency_limit': return 'failure_card_concurrency' as const;
+    case 'billing_attention': return 'failure_card_billing_attention' as const;
     case 'web_publish_sign_in': return 'game_publish_signin' as const;
     default: return null;
   }
@@ -2849,7 +2881,7 @@ function TurnActionCard({
   if (card.kind === 'sign_in' || card.kind === 'upgrade_free' || card.kind === 'upgrade_go' || card.kind === 'web_publish_sign_in') {
     return <AccountHandoffCard card={card} handoffKey={handoffKey} onResume={onResume} onOpenSettings={onOpenSettings} />;
   }
-  return <GateActionCard card={card} handoffKey={handoffKey} onTrigger={onTrigger} onResume={onResume} />;
+  return <GateActionCard card={card} handoffKey={handoffKey} onTrigger={onTrigger} onResume={onResume} onOpenSettings={onOpenSettings} />;
 }
 
 export type SuperAgentAuthRecovery = {
@@ -2991,11 +3023,13 @@ function GateActionCard({
   handoffKey,
   onTrigger,
   onResume,
+  onOpenSettings,
 }: {
   card: SuperAgentActionCard;
   handoffKey?: string;
   onTrigger?: (card: SuperAgentActionCard) => void;
   onResume?: AccountHandoffResume;
+  onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { t } = useI18n();
   const descriptionId = useId();
@@ -3017,7 +3051,8 @@ function GateActionCard({
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
-  const canOpenGate = isTopUp || isConcurrency;
+  const isTierUpgrade = card.kind === 'upgrade_tier';
+  const isBillingAttention = card.kind === 'billing_attention';
   const { account } = useAccountSummary({ eager: isTopUp });
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
@@ -3055,9 +3090,35 @@ function GateActionCard({
         pageName: 'creative_studio',
         studioId: 'game',
         entryId: clickedId,
-        hookId: hookId ?? 'concurrency_gate_upgrade',
+        hookId: hookId ?? 'failure_card_concurrency',
         ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
         ...(card.limitCount != null ? { limitCount: card.limitCount } : {}),
+        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      });
+      setEntryId(newCampaignEntryId());
+      return;
+    }
+    if (isTierUpgrade) {
+      const clickedId = entryId;
+      openBalanceGate({
+        reason: 'plan_not_included',
+        pageName: 'creative_studio',
+        studioId: 'game',
+        entryId: clickedId,
+        hookId: hookId ?? 'failure_card_tier_upgrade',
+        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      });
+      setEntryId(newCampaignEntryId());
+      return;
+    }
+    if (isBillingAttention) {
+      const clickedId = entryId;
+      openBalanceGate({
+        reason: 'billing_past_due',
+        pageName: 'creative_studio',
+        studioId: 'game',
+        entryId: clickedId,
+        hookId: hookId ?? 'failure_card_billing_attention',
         ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
       });
       setEntryId(newCampaignEntryId());
@@ -3067,6 +3128,14 @@ function GateActionCard({
   }
 
   function handleFocusRunningTasks() {
+    if (hookId) {
+      reportEntitlementGateClick(
+        'creative_studio',
+        'view_running_tasks',
+        hookId,
+        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+    }
     const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
     if (runningItem) {
       runningItem.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -3074,7 +3143,30 @@ function GateActionCard({
     }
   }
 
-  const ctaLabel = isConcurrency && campaign ? t('Upgrade · 50% OFF') : t(meta.cta);
+  function handleViewBilling() {
+    if (hookId) {
+      reportEntitlementGateClick(
+        'creative_studio',
+        'view_billing',
+        hookId,
+        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+    }
+    if (onOpenSettings) {
+      onOpenSettings(card, 'account');
+      return;
+    }
+    openBalanceGate({
+      reason: 'billing_past_due',
+      pageName: 'creative_studio',
+      studioId: 'game',
+      entryId,
+      hookId: hookId ?? 'failure_card_billing_attention',
+      ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+    });
+  }
+
+  const ctaLabel = (isConcurrency || isTierUpgrade) && campaign ? t('Upgrade · 50% OFF') : t(meta.cta);
 
   if (isTopUp) {
     return (
@@ -3185,6 +3277,122 @@ function GateActionCard({
               onClick={handleTrigger}
             >
               <span>{ctaLabel}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isTierUpgrade) {
+    const planDisplay = formatPlanDisplayName(card.currentPlan);
+    const requiredTier = card.currentPlan?.toLowerCase() === 'pro' ? 'Max' : t('Pro or above');
+    return (
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M13.2 2.8 5.6 12.2a.9.9 0 0 0 .7 1.45H11v7.55l7.4-9.4a.9.9 0 0 0-.7-1.45H13.2V2.8Z" />
+              </svg>
+            </span>
+            <strong>{t(meta.title)}</strong>
+          </div>
+          <span className="om-sa-action-card-tag">{campaign ? t('50% OFF') : meta.tag}</span>
+        </div>
+
+        <div className="om-sa-action-card-body om-sa-action-card-copy">
+          <p id={descriptionId}>{t(meta.description)}</p>
+          <div className="om-sa-action-card-kv-list">
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current plan')}</span>
+              <strong>{planDisplay}</strong>
+            </div>
+            <div className="om-sa-action-card-kv">
+              <span>{t('Required plan')}</span>
+              <strong>{requiredTier}</strong>
+            </div>
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current progress')}</span>
+              <strong>{t('Saved — continues automatically after upgrade')}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="om-sa-action-card-foot">
+          <div className="om-sa-action-card-actions">
+            {onOpenSettings && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-action-card-ghost om-sa-action-card-btn"
+                onClick={() => onOpenSettings(card, 'api_key')}
+              >
+                {t('Use my own API key')}
+              </Button>
+            )}
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              aria-describedby={descriptionId}
+              onClick={handleTrigger}
+            >
+              <span>{ctaLabel}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isBillingAttention) {
+    return (
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name={meta.icon} size={15} />
+            </span>
+            <strong>{t(meta.title)}</strong>
+          </div>
+          <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>
+        </div>
+
+        <div className="om-sa-action-card-body om-sa-action-card-copy">
+          <p id={descriptionId}>{t(meta.description)}</p>
+          <div className="om-sa-action-card-kv-list">
+            <div className="om-sa-action-card-kv">
+              <span>{t('Billing status')}</span>
+              <strong data-tone="warn">{t('Payment method required')}</strong>
+            </div>
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current progress')}</span>
+              <strong>{t('Saved — continues automatically once resolved')}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="om-sa-action-card-foot">
+          <div className="om-sa-action-card-actions">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              onClick={handleViewBilling}
+            >
+              {t('View billing')}
+            </Button>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              aria-describedby={descriptionId}
+              onClick={handleTrigger}
+            >
+              <span>{t(meta.cta)}</span>
             </Button>
           </div>
         </div>

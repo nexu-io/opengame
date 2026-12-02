@@ -53,7 +53,18 @@
     "Current progress": "当前进度",
     "Saved — continues automatically after top-up": "已保留，充值后自动继续",
     "Saved — continues automatically after upgrade": "已保留，升级后自动继续",
-    "Plan upgraded — please continue.": "套餐已升级，请继续。"
+    "Plan upgraded — please continue.": "套餐已升级，请继续。",
+    "Upgrade plan for this model": "升级套餐以使用高阶模型",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "当前套餐不包含该高阶模型或能力。升级更高套餐后，我会为你自动继续当前任务。",
+    "Pro or above": "Pro 及以上",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "你的 OpenDesign 订阅扣款未成功，素材与云端生成已暂停。更新支付方式后会自动恢复当前任务。",
+    "Update payment": "更新支付方式",
+    "Payment due": "扣款失败",
+    "Billing status": "订阅状态",
+    "Payment method required": "待更新支付方式",
+    "Saved — continues automatically once resolved": "已保留，处理后自动继续",
+    "View billing": "查看账单",
+    "Billing updated — please continue.": "账单已更新，请继续。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -109,7 +120,18 @@
     "Current progress": "現在の進捗",
     "Saved — continues automatically after top-up": "保存済み・チャージ後に自動で再開",
     "Saved — continues automatically after upgrade": "保存済み・アップグレード後に自動で再開",
-    "Plan upgraded — please continue.": "プランを更新しました。続行してください。"
+    "Plan upgraded — please continue.": "プランを更新しました。続行してください。",
+    "Upgrade plan for this model": "このモデルを使うにはプランをアップグレード",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "現在のプランにはこのモデルまたは機能が含まれていません。上位プランへアップグレードすると自動で続行します。",
+    "Pro or above": "Pro 以上",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "OpenDesign サブスクリプションのお支払いを処理できませんでした。お支払い方法を更新すると自動で再開します。",
+    "Update payment": "支払い方法を更新",
+    "Payment due": "支払いエラー",
+    "Billing status": "請求ステータス",
+    "Payment method required": "支払い方法の更新が必要",
+    "Saved — continues automatically once resolved": "保存済み・解決後に自動で再開",
+    "View billing": "請求を確認",
+    "Billing updated — please continue.": "請求情報を更新しました。続行してください。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -165,7 +187,18 @@
     "Current progress": "현재 진행 상태",
     "Saved — continues automatically after top-up": "저장됨 · 충전 후 자동으로 계속 진행",
     "Saved — continues automatically after upgrade": "저장됨 · 업그레이드 후 자동으로 계속 진행",
-    "Plan upgraded — please continue.": "요금제가 업그레이드되었습니다. 계속 진행하세요."
+    "Plan upgraded — please continue.": "요금제가 업그레이드되었습니다. 계속 진행하세요.",
+    "Upgrade plan for this model": "이 모델을 사용하려면 요금제 업그레이드",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "현재 요금제에는 이 모델 또는 기능이 포함되어 있지 않습니다. 상위 요금제로 업그레이드하면 자동으로 계속 진행됩니다.",
+    "Pro or above": "Pro 이상",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "OpenDesign 구독 결제를 처리할 수 없습니다. 결제 수단을 업데이트하면 자동으로 계속 진행됩니다.",
+    "Update payment": "결제 수단 업데이트",
+    "Payment due": "결제 실패",
+    "Billing status": "결제 상태",
+    "Payment method required": "결제 수단 업데이트 필요",
+    "Saved — continues automatically once resolved": "저장됨 · 해결 후 자동으로 계속 진행",
+    "View billing": "결제 내역 보기",
+    "Billing updated — please continue.": "결제 정보가 업데이트되었습니다. 계속 진행하세요."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -221,7 +254,18 @@
     "Current progress": "Aktueller Fortschritt",
     "Saved — continues automatically after top-up": "Gespeichert — läuft nach Aufladung weiter",
     "Saved — continues automatically after upgrade": "Gespeichert — läuft nach Upgrade weiter",
-    "Plan upgraded — please continue.": "Tarif aktualisiert — bitte fortfahren."
+    "Plan upgraded — please continue.": "Tarif aktualisiert — bitte fortfahren.",
+    "Upgrade plan for this model": "Tarif für dieses Modell upgraden",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "Dein aktueller Tarif enthält dieses Modell oder diese Funktion nicht. Nach dem Upgrade mache ich automatisch weiter.",
+    "Pro or above": "Pro oder höher",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "Deine OpenDesign-Abozahlung konnte nicht verarbeitet werden. Aktualisiere die Zahlungsmethode, dann geht es automatisch weiter.",
+    "Update payment": "Zahlung aktualisieren",
+    "Payment due": "Zahlung fällig",
+    "Billing status": "Abrechnungsstatus",
+    "Payment method required": "Zahlungsmethode nötig",
+    "Saved — continues automatically once resolved": "Gespeichert — läuft nach Klärung weiter",
+    "View billing": "Abrechnung ansehen",
+    "Billing updated — please continue.": "Abrechnung aktualisiert — bitte fortfahren."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -277,7 +321,18 @@
     "Current progress": "Progression",
     "Saved — continues automatically after top-up": "Enregistrée — reprise auto après recharge",
     "Saved — continues automatically after upgrade": "Enregistrée — reprise auto après mise à niveau",
-    "Plan upgraded — please continue.": "Forfait mis à niveau — veuillez continuer."
+    "Plan upgraded — please continue.": "Forfait mis à niveau — veuillez continuer.",
+    "Upgrade plan for this model": "Passer au forfait supérieur pour ce modèle",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "Votre forfait actuel n’inclut pas ce modèle ni cette capacité. Passez à un forfait supérieur pour reprendre automatiquement.",
+    "Pro or above": "Pro ou supérieur",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "Le paiement de votre abonnement OpenDesign a échoué. Mettez à jour votre moyen de paiement pour reprendre automatiquement.",
+    "Update payment": "Mettre à jour le paiement",
+    "Payment due": "Paiement requis",
+    "Billing status": "État de facturation",
+    "Payment method required": "Moyen de paiement requis",
+    "Saved — continues automatically once resolved": "Enregistrée — reprise auto dès résolution",
+    "View billing": "Voir la facturation",
+    "Billing updated — please continue.": "Facturation mise à jour — veuillez continuer."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -333,7 +388,18 @@
     "Current progress": "Текущий прогресс",
     "Saved — continues automatically after top-up": "Сохранён — продолжится после пополнения",
     "Saved — continues automatically after upgrade": "Сохранён — продолжится после смены тарифа",
-    "Plan upgraded — please continue.": "Тариф обновлён — продолжайте."
+    "Plan upgraded — please continue.": "Тариф обновлён — продолжайте.",
+    "Upgrade plan for this model": "Обновите тариф для этой модели",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "Ваш текущий тариф не включает эту модель или функцию. Перейдите на более высокий тариф, и задача продолжится автоматически.",
+    "Pro or above": "Pro и выше",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "Не удалось списать оплату за подписку OpenDesign. Обновите способ оплаты, и задача продолжится автоматически.",
+    "Update payment": "Обновить оплату",
+    "Payment due": "Ошибка оплаты",
+    "Billing status": "Статус оплаты",
+    "Payment method required": "Нужен способ оплаты",
+    "Saved — continues automatically once resolved": "Сохранён — продолжится после решения",
+    "View billing": "Открыть счета",
+    "Billing updated — please continue.": "Оплата обновлена — продолжайте."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -389,7 +455,18 @@
     "Current progress": "Progreso actual",
     "Saved — continues automatically after top-up": "Guardado — continúa tras recargar",
     "Saved — continues automatically after upgrade": "Guardado — continúa tras mejorar el plan",
-    "Plan upgraded — please continue.": "Plan actualizado — por favor continúa."
+    "Plan upgraded — please continue.": "Plan actualizado — por favor continúa.",
+    "Upgrade plan for this model": "Mejora tu plan para este modelo",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "Tu plan actual no incluye este modelo ni esta capacidad. Mejora a un plan superior y continuaré automáticamente.",
+    "Pro or above": "Pro o superior",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "No se pudo procesar el pago de tu suscripción de OpenDesign. Actualiza tu método de pago y continuaré automáticamente.",
+    "Update payment": "Actualizar pago",
+    "Payment due": "Pago pendiente",
+    "Billing status": "Estado de facturación",
+    "Payment method required": "Método de pago requerido",
+    "Saved — continues automatically once resolved": "Guardado — continúa al resolverlo",
+    "View billing": "Ver facturación",
+    "Billing updated — please continue.": "Facturación actualizada — por favor continúa."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -445,7 +522,18 @@
     "Current progress": "Progresso atual",
     "Saved — continues automatically after top-up": "Salvo — continua após a recarga",
     "Saved — continues automatically after upgrade": "Salvo — continua após o upgrade",
-    "Plan upgraded — please continue.": "Plano atualizado — pode continuar."
+    "Plan upgraded — please continue.": "Plano atualizado — pode continuar.",
+    "Upgrade plan for this model": "Faça upgrade para usar este modelo",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "Seu plano atual não inclui este modelo ou recurso. Faça upgrade para um plano superior e continuarei automaticamente.",
+    "Pro or above": "Pro ou superior",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "Não foi possível processar o pagamento da sua assinatura OpenDesign. Atualize a forma de pagamento para continuar automaticamente.",
+    "Update payment": "Atualizar pagamento",
+    "Payment due": "Pagamento pendente",
+    "Billing status": "Status da cobrança",
+    "Payment method required": "Forma de pagamento necessária",
+    "Saved — continues automatically once resolved": "Salvo — continua ao resolver",
+    "View billing": "Ver cobrança",
+    "Billing updated — please continue.": "Cobrança atualizada — pode continuar."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -501,7 +589,18 @@
     "Current progress": "Avanzamento",
     "Saved — continues automatically after top-up": "Salvato — riprende dopo la ricarica",
     "Saved — continues automatically after upgrade": "Salvato — riprende dopo l’upgrade",
-    "Plan upgraded — please continue.": "Piano aggiornato — continua pure."
+    "Plan upgraded — please continue.": "Piano aggiornato — continua pure.",
+    "Upgrade plan for this model": "Aggiorna il piano per questo modello",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "Il tuo piano attuale non include questo modello o funzionalità. Passa a un piano superiore e riprenderò automaticamente.",
+    "Pro or above": "Pro o superiore",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "Il pagamento del tuo abbonamento OpenDesign non è riuscito. Aggiorna il metodo di pagamento per riprendere automaticamente.",
+    "Update payment": "Aggiorna pagamento",
+    "Payment due": "Pagamento scaduto",
+    "Billing status": "Stato fatturazione",
+    "Payment method required": "Metodo di pagamento richiesto",
+    "Saved — continues automatically once resolved": "Salvato — riprende appena risolto",
+    "View billing": "Vedi fatturazione",
+    "Billing updated — please continue.": "Fatturazione aggiornata — continua pure."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -557,6 +656,17 @@
     "Current progress": "Mevcut ilerleme",
     "Saved — continues automatically after top-up": "Kaydedildi — yükleme sonrası devam eder",
     "Saved — continues automatically after upgrade": "Kaydedildi — yükseltme sonrası devam eder",
-    "Plan upgraded — please continue.": "Plan yükseltildi — lütfen devam edin."
+    "Plan upgraded — please continue.": "Plan yükseltildi — lütfen devam edin.",
+    "Upgrade plan for this model": "Bu model için planı yükseltin",
+    "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.": "Mevcut planınız bu modeli veya özelliği içermiyor. Üst plana geçtiğinizde otomatik olarak devam ederim.",
+    "Pro or above": "Pro ve üzeri",
+    "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.": "OpenDesign abonelik ödemeniz işlenemedi. Ödeme yönteminizi güncellediğinizde otomatik olarak devam ederim.",
+    "Update payment": "Ödemeyi güncelle",
+    "Payment due": "Ödeme gerekli",
+    "Billing status": "Fatura durumu",
+    "Payment method required": "Ödeme yöntemi gerekli",
+    "Saved — continues automatically once resolved": "Kaydedildi — çözüldüğünde devam eder",
+    "View billing": "Faturayı gör",
+    "Billing updated — please continue.": "Fatura güncellendi — lütfen devam edin."
   }
 }

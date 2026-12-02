@@ -2338,11 +2338,21 @@ export function SuperAgentWorkspace({
     const publish = card.kind === 'web_publish_sign_in';
     const topUp = card.kind === 'top_up';
     const concurrency = card.kind === 'concurrency_limit';
+    const tierUpgrade = card.kind === 'upgrade_tier';
+    const billing = card.kind === 'billing_attention';
     const target = publish
       ? [card.targetKind, card.targetId].filter(Boolean).join(' ')
       : '';
     const continued = await handleSend(
-      t(publish ? 'Signed in — please publish again.' : topUp ? 'Balance topped up — please continue.' : concurrency ? 'Plan upgraded — please continue.' : 'Signed in — please continue.'),
+      t(publish
+        ? 'Signed in — please publish again.'
+        : topUp
+          ? 'Balance topped up — please continue.'
+          : concurrency || tierUpgrade
+            ? 'Plan upgraded — please continue.'
+            : billing
+              ? 'Billing updated — please continue.'
+              : 'Signed in — please continue.'),
       {
         requestId,
         hiddenInstructions: publish
@@ -2353,8 +2363,12 @@ export function SuperAgentWorkspace({
             ? 'The user just topped up their OpenDesign balance or upgraded their plan. Re-check account status if needed and retry the media generation that was blocked by low balance in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
             : concurrency
               ? 'The user just upgraded their OpenDesign plan for higher concurrency. Re-check account status if needed and retry the media generation or build task that was blocked by concurrency limit in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
-              : 'The user just signed in to OpenDesign' + (plan ? ` (plan: ${plan})` : '')
-                + '. Retry the media generation that was blocked by sign-in or plan in the previous turn, with the same brief and settings. Do not ask the user to reply again.',
+              : tierUpgrade
+                ? 'The user just upgraded their OpenDesign plan to unlock the requested model or capability. Re-check account status if needed and retry the generation that was blocked by plan tier limits in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
+                : billing
+                  ? 'The user just resolved their OpenDesign billing issue. Re-check account status if needed and retry the task that was paused by billing attention in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
+                  : 'The user just signed in to OpenDesign' + (plan ? ` (plan: ${plan})` : '')
+                    + '. Retry the media generation that was blocked by sign-in or plan in the previous turn, with the same brief and settings. Do not ask the user to reply again.',
         followUpBehavior: 'queue',
         overrideAttachments: [],
         keepDraftAttachments: true,

@@ -194,6 +194,51 @@ describe('ExecutionTimeline inline action cards', () => {
     expect(container.querySelector('.om-sa-error-card')).toBeNull();
   });
 
+  it('renders upgrade_tier (Plus -> Pro/Max) and billing_attention cards without generic error fallback', async () => {
+    const cards: SuperAgentActionCard[] = [
+      { id: 'tier-1', kind: 'upgrade_tier', entry: 'agent_media_balance_low', provider: 'account', currentPlan: 'plus' },
+      { id: 'bill-1', kind: 'billing_attention', entry: 'agent_media_balance_low', provider: 'account' },
+    ];
+    const chat: SuperAgentChat = {
+      ...chatWithCards(cards),
+      state: 'failed',
+      error: 'tier_model_not_entitled',
+      errorCode: 'TURN_FAILED',
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ExecutionTimeline
+            chat={chat}
+            busy={false}
+            sending={false}
+            engineLabel="Codex"
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onCopyText={vi.fn()}
+            onApprove={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const renderedCards = container.querySelectorAll('.om-sa-action-card');
+    expect(renderedCards).toHaveLength(2);
+    expect(renderedCards[0]?.getAttribute('data-kind')).toBe('upgrade_tier');
+    expect(renderedCards[0]?.textContent).toContain('Upgrade plan for this model');
+    expect(renderedCards[0]?.textContent).toContain('Plus');
+    expect(renderedCards[0]?.textContent).toContain('Pro or above');
+    expect(renderedCards[1]?.getAttribute('data-kind')).toBe('billing_attention');
+    expect(renderedCards[1]?.textContent).toContain('Billing needs attention');
+    expect(renderedCards[1]?.textContent).toContain('Update payment');
+    expect(container.querySelector('.om-sa-error-card')).toBeNull();
+  });
+
   it('suppresses stale action cards on older turns once a newer turn exists', async () => {
     const now = Date.now();
     const multiTurnChat: SuperAgentChat = {

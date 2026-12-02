@@ -348,8 +348,10 @@ export type SuperAgentActionCardKind =
   | 'sign_in'
   | 'upgrade_free'
   | 'upgrade_go'
+  | 'upgrade_tier'
   | 'top_up'
   | 'concurrency_limit'
+  | 'billing_attention'
   | 'configure_key'
   | 'web_publish_sign_in';
 
@@ -362,6 +364,7 @@ export type SuperAgentActionCard = {
   targetId?: string;
   activeCount?: number;
   limitCount?: number;
+  currentPlan?: string;
 };
 
 export type SuperAgentToolValidation = {

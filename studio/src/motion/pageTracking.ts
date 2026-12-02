@@ -233,7 +233,7 @@ export function reportEntitlementModalClick(page: NonNullable<Fields<'ui_click'>
   send('ui_click', { page_name: page, area: 'entitlement_modal', element, hook_id: hookId, ...extra });
 }
 export function reportEntitlementGateClick(page: NonNullable<Fields<'ui_click'>['page_name']>,
-  element: Extract<Click['element'], 'open_pricing' | 'start_sign_in'>,
+  element: Extract<Click['element'], 'open_pricing' | 'start_sign_in' | 'view_running_tasks' | 'view_billing'>,
   hookId: EntitlementHookId,
   extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'publish_target' | 'destination'> = {}) {
   send('ui_click', { page_name: page, area: 'entitlement_gate', element, hook_id: hookId, ...extra });

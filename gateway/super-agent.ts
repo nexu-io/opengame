@@ -373,6 +373,7 @@ const ACTION_CARD_ERROR_MAX = 600;
 const PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
 const LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
 const CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
+const BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
 const MEDIA_SETUP_ERROR_RE = /Selected model is unavailable|CAPABILITY_UNAVAILABLE|configure an available provider|no usable provider|no available provider|Provider account is not ready/i;
 
 function extractConcurrencyCounts(payload: Record<string, unknown> | null, errorText: string): { activeCount?: number; limitCount?: number } {
@@ -586,6 +587,17 @@ export function extractActionCardFromTool(
     const errorText = extractActionCardErrorText(value);
     if (!errorText) return undefined;
     if (
+      BILLING_ATTENTION_ERROR_RE.test(errorText)
+      && isOpenDesignAccountMediaCall(args, payload, errorText)
+    ) {
+      return {
+        id: 'action:billing_attention:agent_media_balance_low',
+        kind: 'billing_attention',
+        entry: 'agent_media_balance_low',
+        provider: 'account',
+      };
+    }
+    if (
       LOW_BALANCE_ERROR_RE.test(errorText)
       && isOpenDesignAccountMediaCall(args, payload, errorText)
     ) {
@@ -604,12 +616,20 @@ export function extractActionCardFromTool(
       };
     }
     if (PLAN_ENTITLEMENT_ERROR_RE.test(errorText) && isOpenDesignAccountMediaCall(args, payload, errorText)) {
-      if (context?.accountMediaEntitlement === 'included') return undefined;
       if (context?.accountPlan === 'go') {
         return actionCardForProviderSetupEntry('agent_media_upgrade_go');
       }
       if (context?.accountPlan === 'free') {
         return actionCardForProviderSetupEntry('agent_media_upgrade_free');
+      }
+      if (context?.accountMediaEntitlement === 'included') {
+        return {
+          id: 'action:upgrade_tier:agent_media_upgrade_tier',
+          kind: 'upgrade_tier',
+          entry: 'agent_media_balance_low',
+          provider: 'account',
+          ...(context.accountPlan ? { currentPlan: context.accountPlan } : {}),
+        };
       }
       return undefined;
     }
