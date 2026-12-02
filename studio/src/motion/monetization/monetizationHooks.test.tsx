@@ -242,6 +242,39 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
   });
 
+  it('recovers billing_past_due gate once refreshed account reports healthy billing without plan or balance changes', async () => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const mockGateway = vi.mocked(gatewayRequest);
+    mockGateway
+      .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '2.00', billingUnavailable: true })
+      .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '2.00', billingUnavailable: false });
+
+    const onRecovered = vi.fn().mockResolvedValue(undefined);
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+    });
+    await act(async () => {
+      openBalanceGate({ reason: 'billing_past_due', hookId: 'failure_card_billing_attention', onRecovered });
+      await Promise.resolve();
+    });
+
+    const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    cta.addEventListener('click', event => event.preventDefault());
+    await act(async () => {
+      cta.click();
+    });
+
+    const checkBtn = document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!;
+    expect(checkBtn).not.toBeNull();
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
+  });
+
   it('surfaces a failed onRecovered auto-resume with an alert and Retry action instead of silently closing', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
     const mockGateway = vi.mocked(gatewayRequest);

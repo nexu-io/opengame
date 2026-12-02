@@ -148,7 +148,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings 
     && !(state.status === 'idle' && alreadySignedIn);
 
   const statusTag = state.status === 'done' || state.status === 'resuming'
-    ? t('Resumed')
+    ? ''
     : state.status === 'idle' && alreadySignedIn
       ? ''
       : state.status === 'authorizing'

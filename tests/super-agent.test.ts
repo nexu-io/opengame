@@ -3748,6 +3748,31 @@ test('extractActionCardFromTool maps provider handoffs, low-balance failures, an
       limitCount: 2,
     },
   );
+  assert.deepEqual(
+    extractActionCardFromTool(
+      'openmotion_assets_use',
+      { action: 'generate', model: 'account:seedance' },
+      { isError: true, structuredContent: { error: 'concurrency_limit_exceeded', activeCount: 3, limitCount: 5 } },
+      false,
+    ),
+    {
+      id: 'action:concurrency_limit:agent_media_balance_low',
+      kind: 'concurrency_limit',
+      entry: 'agent_media_balance_low',
+      provider: 'account',
+      activeCount: 3,
+      limitCount: 5,
+    },
+  );
+  // Negative cases: non-account providers must NOT trigger OpenDesign concurrency/billing/tier cards
+  assert.equal(
+    extractActionCardFromTool('openmotion_assets_use', { action: 'generate', model: 'fal:flux-pro' }, { error: 'concurrency_limit_exceeded: 2 of 2 concurrent tasks' }, false),
+    undefined,
+  );
+  assert.equal(
+    extractActionCardFromTool('openmotion_assets_use', { action: 'generate', model: 'fal:flux-pro' }, { error: 'billing_past_due' }, false),
+    undefined,
+  );
 
   // Plan restriction uses actual account context (Go -> upgrade_go, Free -> upgrade_free, Plus -> upgrade_tier)
   const planErr = { isError: true, structuredContent: { error: { code: 'tier_model_not_entitled', message: 'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.' } } };

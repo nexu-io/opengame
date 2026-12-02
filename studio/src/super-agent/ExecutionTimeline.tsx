@@ -2240,7 +2240,7 @@ export function ExecutionTimeline({
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
   const lastTurnActionCards = lastTurn?.actionCards ?? [];
-  const hasMonetizationCard = lastTurnActionCards.some(isMonetizationActionCard);
+  const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showInterruptedCard = !busy && !sending && !chat.error && (
     chat.state === 'cancelled'
     || (chat.state === 'idle' && Boolean(lastTurn) && lastTurn.workItems.length > 0 && lastTurn.assistantItems.length === 0 && lastTurn.artifacts.length === 0)
@@ -2704,7 +2704,7 @@ export function ExecutionTimeline({
         />
       )}
 
-      {chat.error && chat.errorCode !== 'AUTH_ERROR' && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !hasMonetizationCard && (() => {
+      {chat.error && chat.errorCode !== 'AUTH_ERROR' && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const formattedErr = formatConsumerChatError(chat.error, t);
         return (
           <div className="om-sa-error-card" role="alert">
@@ -2793,13 +2793,26 @@ function formatPlanDisplayName(plan?: string): string {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
+const MONETIZATION_ERROR_TEXT_RE = /insufficient[_ ](?:balance|credits)|balance is too low|credits[_ ]exhausted|quota[_ ]exceeded|quota depleted|concurrency[_ ]limit|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied|plan does not include|billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention|OPENDESIGN_SIGN_IN_REQUIRED|Sign in with OpenDesign|HTTP 402/i;
+
+function shouldSuppressPausedCardForMonetization(chat: SuperAgentChat, cards: SuperAgentActionCard[]): boolean {
+  if (!chat.error || !cards.some(isMonetizationActionCard)) return false;
+  if (chat.errorCode === 'TIMEOUT' || chat.errorCode === 'SPAWN_FAILED' || chat.errorCode === 'PROCESS_EXITED') {
+    return false;
+  }
+  if (chat.errorCode === 'RATE_LIMITED' && cards.some(c => c.kind === 'concurrency_limit')) {
+    return true;
+  }
+  return MONETIZATION_ERROR_TEXT_RE.test(chat.error);
+}
+
 function actionCardMeta(card: SuperAgentActionCard): {
   icon: string;
   title: string;
   description: string;
   descriptionParams?: Record<string, string | number>;
   cta: string;
-  tag: string;
+  tag?: string;
 } {
   switch (card.kind) {
     case 'concurrency_limit':
@@ -2846,7 +2859,6 @@ function actionCardMeta(card: SuperAgentActionCard): {
         title: 'Configure media provider',
         description: 'Open Model providers to sign in or update your API key, then reply here to continue.',
         cta: 'Open settings',
-        tag: 'Settings',
       };
   }
 }
@@ -3178,7 +3190,7 @@ function GateActionCard({
             </span>
             <strong>{t(meta.title)}</strong>
           </div>
-          <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>
+          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
@@ -3239,7 +3251,7 @@ function GateActionCard({
             </span>
             <strong>{t(meta.title)}</strong>
           </div>
-          <span className="om-sa-action-card-tag">{t(meta.tag)}</span>
+          {meta.tag && <span className="om-sa-action-card-tag">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
@@ -3357,7 +3369,7 @@ function GateActionCard({
             </span>
             <strong>{t(meta.title)}</strong>
           </div>
-          <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>
+          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">

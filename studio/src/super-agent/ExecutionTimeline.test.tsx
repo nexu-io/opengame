@@ -239,6 +239,44 @@ describe('ExecutionTimeline inline action cards', () => {
     expect(container.querySelector('.om-sa-error-card')).toBeNull();
   });
 
+  it('keeps generic Conversation paused card when an unrelated failure happens alongside an earlier monetization card', async () => {
+    const cards: SuperAgentActionCard[] = [
+      { id: 'topup-earlier', kind: 'top_up', entry: 'agent_media_balance_low', provider: 'account' },
+    ];
+    const chat: SuperAgentChat = {
+      ...chatWithCards(cards),
+      state: 'failed',
+      error: 'Unexpected network disconnect while streaming response',
+      errorCode: 'TURN_FAILED',
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ExecutionTimeline
+            chat={chat}
+            busy={false}
+            sending={false}
+            engineLabel="Codex"
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onCopyText={vi.fn()}
+            onApprove={vi.fn()}
+            onContinue={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    expect(container.querySelector('.om-sa-action-card[data-kind="top_up"]')).toBeTruthy();
+    expect(container.querySelector('.om-sa-error-card')).toBeTruthy();
+    expect(container.textContent).toContain('Conversation paused');
+  });
+
   it('suppresses stale action cards on older turns once a newer turn exists', async () => {
     const now = Date.now();
     const multiTurnChat: SuperAgentChat = {
