@@ -146,6 +146,38 @@ describe('TapTap /export end-to-end packaging', () => {
         tone: 'fail',
         vars: { count: 1, files: missingMediaUrl },
       });
+
+      // Crossing the 40-file VFS threshold triggers real optimizeGamePublishBundle packing into
+      // `_om_packs/vfs.js` + `p*.ompack`; verify the real VFS scanner catches unresolved Studio
+      // URLs inside packed JSON files and passes once every asset resolves.
+      const vfsMissingUrl = '/motion-api/assets/vfs_missing/versions/v7/media';
+      const vfsFiles = Array.from({ length: 42 }, (_, idx) => ({
+        path: `levels/level-${String(idx + 1).padStart(2, '0')}.json`,
+        content: idx === 41
+          ? JSON.stringify({ id: idx + 1, sprite: vfsMissingUrl })
+          : JSON.stringify({ id: idx + 1, sprite: mediaUrl }),
+      }));
+      await games.write(game.id, [
+        { path: 'game.js', content: `window.HERO_SPRITE = "${mediaUrl}";` },
+        ...vfsFiles,
+      ]);
+      clearPublishBundleCache();
+      const vfsBrokenPkg = await buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' });
+      const vfsExtracted = await unzipArchive(new Uint8Array(await vfsBrokenPkg.blob.arrayBuffer()));
+      expect(vfsExtracted.has('neon-castle/_om_packs/vfs.js')).toBe(true);
+      expect([...vfsExtracted.keys()].some(key => key.startsWith('neon-castle/_om_packs/') && key.endsWith('.ompack'))).toBe(true);
+      expect(vfsExtracted.has('neon-castle/levels/level-42.json')).toBe(false);
+      expect(vfsBrokenPkg.checks.find(check => check.label === 'Local files')).toMatchObject({
+        tone: 'fail',
+        vars: { count: 1, files: vfsMissingUrl },
+      });
+
+      await games.write(game.id, [
+        { path: 'levels/level-42.json', content: JSON.stringify({ id: 42, sprite: mediaUrl }) },
+      ]);
+      clearPublishBundleCache();
+      const vfsCleanPkg = await buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' });
+      expect(vfsCleanPkg.checks.some(check => check.tone === 'fail')).toBe(false);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
