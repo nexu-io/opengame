@@ -2229,3 +2229,64 @@ it('retains compatible preview parameters across account-to-Cloud activation, pr
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
   closeMonetizationGate();
 });
+
+it('opens the 2K Pro gate and closes Generation settings when a Plus user re-clicks a preselected locked 2K option', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  closeMonetizationGate();
+
+  const gptImage2Base: Model = {
+    id: 'account:gpt-image-2',
+    provider: 'account',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: {
+          profiles: [
+            { aspect_ratio: '16:9', resolution: '2k' },
+            { aspect_ratio: '1:1', resolution: '1k' },
+            { aspect_ratio: '1:1', resolution: '2k' },
+          ],
+          default: { aspect_ratio: '16:9', resolution: '2k' },
+        },
+      },
+    },
+  };
+  const gptImage2: Model = { ...gptImage2Base, generationOptions: generationOptions(gptImage2Base) };
+  const plusCatalog = {
+    models: [gptImage2],
+    status: {
+      routes: { image: gptImage2.id },
+      providers: [{ id: 'account', label: 'OpenDesign', available: true, plan: 'plus', mediaEntitlement: 'included' as const }],
+    },
+  };
+
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    draft={{ modality: 'image', model: gptImage2.id, prompt: 'Porcelain cup', references: [] }}
+    studio={{
+      catalog: { catalog: plusCatalog, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+      destination: mediaEditorDestination('text-to-image'),
+    }}
+  />));
+
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+  expect(document.querySelector('.om-generation-popover')).not.toBeNull();
+  const resTrigger = document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!;
+  await act(async () => resTrigger.click());
+  const locked2k = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent === '2K · Pro')!;
+  expect(locked2k).toBeTruthy();
+  await act(async () => locked2k.click());
+
+  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
+  expect(document.querySelector('.om-generation-popover')).toBeNull();
+  expect(generate).not.toHaveBeenCalled();
+  closeMonetizationGate();
+});

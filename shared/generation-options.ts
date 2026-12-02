@@ -249,6 +249,11 @@ function openDesignImageSizeError(
   return undefined;
 }
 
+/** Normalize shorthand resolution labels such as "2k" / "4k" to uppercase for consistent UI display. */
+export function formatResolutionLabel(text: string): string {
+  return /^\d+k$/i.test(text) ? text.toUpperCase() : text;
+}
+
 /** Published resolutions valid for a chosen image aspect ratio, when the catalogue publishes profile pairs. */
 export function compatibleImageResolutions(model: Model, aspectRatio: unknown, hasInputImage = false): string[] | undefined {
   const envelope = publishedImageProfiles(model, hasInputImage);

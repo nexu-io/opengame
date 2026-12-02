@@ -16,7 +16,7 @@ import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
 import { GenerationParameters, emptyParameters, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters, type ParameterDraft } from './GenerationParameters';
-import { generationOptions } from '../../../shared/generation-options';
+import { formatResolutionLabel, generationOptions } from '../../../shared/generation-options';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -281,7 +281,7 @@ export function AssetComposer({ active, studio, draft, setDraft, agentReferences
           : undefined;
       if (effectiveResolution && isLockedHighRes(effectiveResolution)) {
         const resField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.key === 'resolution');
-        const resLabel = resField?.choices?.find(choice => choice.value === effectiveResolution)?.label ?? effectiveResolution.toUpperCase();
+        const resLabel = formatResolutionLabel(resField?.choices?.find(choice => choice.value === effectiveResolution)?.label ?? effectiveResolution);
         openResolutionGate({ resolutionLabel: resLabel, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
         return;
       }
