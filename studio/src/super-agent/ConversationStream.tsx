@@ -98,6 +98,7 @@ import {
   type PickPromptMeta,
   type SuperAgentCreationModeId,
 } from './ModeResourceShowcase';
+import { rememberAutoPublishTarget } from './gamePublish/autoPublishTarget';
 import {
   buildModeContextTags,
   buildModeHiddenDirective,
@@ -109,6 +110,9 @@ import {
   ModeComposerTopBar,
   effectiveGameOrientation,
   isPlayableAd,
+  autoPublishTagLabel,
+  withAutoPublishDirective,
+  withoutAutoPublish,
   withoutImplicitPlayableAd,
   researchDesignScenario,
   visualizationDesignScenario,
@@ -1319,12 +1323,18 @@ export function ConversationStream({
             )
           : undefined;
         const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
+        const autoPublish = chat?.messages.length ? null : activeModeOptions.gamePublishTarget;
+        const copyHiddenInstructions = withAutoPublishDirective(hiddenInstructions, autoPublish);
+        if (autoPublish) rememberAutoPublishTarget(remixCopy.id, autoPublish);
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
         followRef.current = true;
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
-          ...(hiddenInstructions ? { hiddenInstructions } : {}),
-          contextTags: buildGameContextTags(copyForInstructions, t),
+          ...(copyHiddenInstructions ? { hiddenInstructions: copyHiddenInstructions } : {}),
+          contextTags: [
+            ...buildGameContextTags(copyForInstructions, t),
+            ...(autoPublish ? [{ kind: 'param' as const, label: autoPublishTagLabel(autoPublish, t) }] : []),
+          ],
           mode: 'game',
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
@@ -1443,7 +1453,7 @@ export function ConversationStream({
                   : created.game.playableAd,
               }
             : created.game;
-          const hiddenInstructions = buildGameHiddenInstructions(
+          const hiddenInstructions = withAutoPublishDirective(buildGameHiddenInstructions(
             effectiveGameForInstructions,
             created.agentInstruction,
             selectedTemplate && remixUserNotes ? remixUserNotes : undefined,
@@ -1456,7 +1466,8 @@ export function ConversationStream({
                   locale,
                 }
               : undefined,
-          );
+          ), activeModeOptions.gamePublishTarget);
+          if (activeModeOptions.gamePublishTarget) rememberAutoPublishTarget(created.game.id, activeModeOptions.gamePublishTarget);
           const contextTags: SuperAgentContextTag[] = [
             ...buildGameContextTags(
               { ...effectiveGameForInstructions, playableAd: isPlayableAd(activeModeOptions) || Boolean(effectiveGameForInstructions.playableAd) },
@@ -1465,6 +1476,7 @@ export function ConversationStream({
             ...(selectedTemplate
               ? [{ kind: 'param' as const, label: `${t('Remix')} · ${localizedGameTitle(selectedTemplate, locale)}` }]
               : []),
+            ...(activeModeOptions.gamePublishTarget ? [{ kind: 'param' as const, label: autoPublishTagLabel(activeModeOptions.gamePublishTarget, t) }] : []),
           ];
           const nextAttachments = [...cappedAttachments, toGameResourceAttachment(effectiveGameForInstructions, displayTitle)];
           clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
@@ -1509,7 +1521,17 @@ export function ConversationStream({
       };
       // The default-on playable ad only shapes a brand-new game; edits keep the attached game's format.
       const startsNewGame = activeMode?.id === 'game' && !chat?.messages.length && !cappedAttachments.some(att => att.kind === 'game-project');
-      const promptModeOptions = startsNewGame ? activeModeOptions : withoutImplicitPlayableAd(activeModeOptions);
+      // Auto-publish was set on the visible home switch, so it holds for the first turn (even with a game
+      // attached) and never for later edits in the same chat.
+      const firstTurnOptions = chat?.messages.length ? withoutAutoPublish(activeModeOptions) : activeModeOptions;
+      const promptModeOptions = startsNewGame ? firstTurnOptions : withoutImplicitPlayableAd(firstTurnOptions);
+      // A first turn on an attached game: open that game's picked platform once the turn has built it.
+      const attachedGameForPublish = activeMode?.id === 'game' && promptModeOptions.gamePublishTarget
+        ? cappedAttachments.find(att => att.kind === 'game-project')
+        : undefined;
+      if (attachedGameForPublish && promptModeOptions.gamePublishTarget) {
+        rememberAutoPublishTarget(attachedGameForPublish.id, promptModeOptions.gamePublishTarget);
+      }
       const prefix = activeMode
         ? formatModePromptPrefix(activeMode, promptModeOptions, mediaModelsRef.current, mediaExtra)
         : '';

@@ -9,7 +9,7 @@ import { PLAYABLE_NETWORKS } from './gamePublish/playableNetworks';
 import './publishTargets.css';
 
 /** One mark in the tray: design-system artwork when bundled, otherwise the same text badge the Publish panel shows. */
-interface Target { key: string; name: string; translate: boolean; src?: string; badge: string }
+export interface Target { key: string; name: string; translate: boolean; src?: string; badge: string }
 
 /**
  * Where a finished game can be published, read from the Publish wizard's own lists so the tray never claims a
@@ -35,10 +35,15 @@ const adTargets = (): Target[] => PLAYABLE_NETWORKS.filter(network => network.id
 }));
 
 const platforms = storeTargets();
+
+/** Every platform a finished game can be published to, OpenDesign first: the composer's publish-target choices. */
+export function publishTargetChoices(): readonly Target[] {
+  return platforms;
+}
 const networks = adTargets();
 const featured = platforms.filter(target => ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu'].includes(target.key));
 
-function TargetMark({ target }: { target: Target }) {
+export function TargetMark({ target }: { target: Target }) {
   return target.src
     ? <img className="om-game-target-icon" src={target.src} alt="" draggable={false} />
     : <span className="om-game-target-badge" aria-hidden="true">{target.badge}</span>;

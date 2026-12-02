@@ -3062,6 +3062,26 @@ it('keeps multiplayer games playable in the catalog and only scaffolds single-pl
     expect(topBar.textContent).toContain('Screen layout');
     expect(orientationTrigger.hasAttribute('data-active')).toBe(false);
 
+    // "Publish when done" is an Agent parameter in the same bar: nothing picked by default, one platform at a time.
+    const publishTrigger = [...topBar.querySelectorAll('button')].find(b => b.textContent?.includes('Publish when done')) as HTMLButtonElement;
+    expect(publishTrigger.hasAttribute('data-active')).toBe(false);
+    await act(async () => publishTrigger.click());
+    await flush();
+    const publishRows = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-game-publish-list .om-sa-game-choice-row')];
+    expect(publishRows.map(row => row.querySelector('strong')?.textContent)).toEqual(['OpenDesign', 'WeChat Mini Game', 'Douyin Mini Game', 'QQ Mini Game', 'TapTap', 'Xiaohongshu Mini Tool', 'itch.io', 'Telegram Mini App']);
+    expect(publishRows.every(row => row.getAttribute('aria-selected') === 'false')).toBe(true);
+    await act(async () => publishRows[1].click());
+    await flush();
+    expect(publishTrigger.textContent).toContain('Publish to WeChat Mini Game');
+    expect(publishTrigger.hasAttribute('data-active')).toBe(true);
+    await act(async () => publishTrigger.click());
+    await flush();
+    const dontPublish = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')].find(b => b.textContent === "Don't publish")!;
+    await act(async () => dontPublish.click());
+    await flush();
+    expect(publishTrigger.textContent).toContain('Publish when done');
+    expect(publishTrigger.hasAttribute('data-active')).toBe(false);
+
     // The hero switch turns the money-making game option on and off.
     await act(async () => adSwitch.click());
     await flush();

@@ -91,3 +91,20 @@
   gap: var(--motion-space-6);
   overflow-wrap: anywhere;
 }
+
+/* Composer "Publish when done" parameter: platform marks sized for the pill and the choice rows. */
+.om-sa-composer-top-pill .om-game-target-icon,
+.om-sa-composer-top-pill .om-game-target-badge {
+  --target-mark-size: var(--motion-space-16);
+}
+
+.om-sa-game-publish-list {
+  max-height: min(50dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.om-sa-game-publish-list .om-game-target-icon,
+.om-sa-game-publish-list .om-game-target-badge {
+  --target-mark-size: var(--motion-space-24);
+}

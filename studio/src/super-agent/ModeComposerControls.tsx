@@ -33,6 +33,8 @@ import { providerRank, providerReady } from '../motion/imageMenuModels';
 import { ModelAvatar } from '../motion/settingsPrimitives';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { Toggle } from '../ui';
+import { autoPublishTargetName, buildAutoPublishDirective, isAutoPublishTarget, type GameAutoPublishTarget } from './gamePublish/autoPublishTarget';
+import { publishTargetChoices, TargetMark } from './PublishTargets';
 import {
   buildMediaHiddenDirective,
   migrateModelParameters,
@@ -145,6 +147,8 @@ export type ModeComposerOptions = {
   gameOrientation: 'landscape' | 'portrait' | null;
   /** Portrait only: build a playable ad. */
   gamePlayableAd: boolean;
+  /** Picked on the home strip: where the finished game is published without a second ask (see autoPublishTarget.ts). */
+  gamePublishTarget: GameAutoPublishTarget | null;
   gameTemplate: GameCard | null;
 
   // Pure Coding
@@ -176,6 +180,26 @@ export function isPlayableAd(options: Pick<ModeComposerOptions, 'gameOrientation
  */
 export function withoutImplicitPlayableAd(options: ModeComposerOptions): ModeComposerOptions {
   return options.gameOrientation === null && options.gamePlayableAd ? { ...options, gamePlayableAd: false } : options;
+}
+
+/**
+ * The publish target only rides on the turn that starts a new game, where the player saw and picked it on
+ * the home strip. Follow-up edits never publish on their own.
+ */
+export function withoutAutoPublish(options: ModeComposerOptions): ModeComposerOptions {
+  return options.gamePublishTarget ? { ...options, gamePublishTarget: null } : options;
+}
+
+/** Chat tag for the picked target, such as "Publish to WeChat Mini Game when done". */
+export function autoPublishTagLabel(target: GameAutoPublishTarget, t: (text: string, vars?: Record<string, string | number>) => string): string {
+  const name = autoPublishTargetName(target);
+  return t('Publish to {platform} when done', { platform: target === 'opendesign' ? name : t(name) });
+}
+
+/** Appends the picked target's instruction to a game turn's hidden instructions. */
+export function withAutoPublishDirective(hiddenInstructions: string | undefined, target: GameAutoPublishTarget | null): string | undefined {
+  if (!target) return hiddenInstructions;
+  return [hiddenInstructions, buildAutoPublishDirective(target)].filter(Boolean).join('\n\n');
 }
 
 /** The layout a brief is built with: a playable ad is always portrait even before a layout is picked. */
@@ -248,6 +272,8 @@ export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
   gameOrientation: null,
   // New game briefs start as a money-making mini game (playable ad); users can switch it off.
   gamePlayableAd: true,
+  // Publishing is a public, outward action, so nothing is picked until the player chooses a platform.
+  gamePublishTarget: null,
   gameTemplate: null,
 
   codingWorkdir: '',
@@ -612,6 +638,9 @@ export function buildModeHiddenDirective(
   if (mode.id === 'design') {
     return buildDesignHiddenDirective(options, mediaModels, extra);
   }
+  if (mode.id === 'game') {
+    return options.gamePublishTarget ? buildAutoPublishDirective(options.gamePublishTarget) : undefined;
+  }
   if (mode.id === 'research') {
     const scenario = researchDesignScenario(options.researchFormat);
     const refUrl = options.webReferenceUrl.trim();
@@ -972,6 +1001,7 @@ export function formatModePromptPrefix(
     }
     parts.push('Players: Single player');
     if (isPlayableAd(options)) parts.push('Format hint: Playable ad (UI default, non-binding)');
+    if (options.gamePublishTarget) parts.push(`Publish: Auto-publish to ${autoPublishTargetName(options.gamePublishTarget)} when done (user picked)`);
     if (options.gameTemplate) parts.push(`Template: ${options.gameTemplate.title}`);
   } else {
     parts.push(`Mode: ${mode.label}`);
@@ -1056,6 +1086,7 @@ export function buildModeContextTags(
       kind: 'param',
       label: t(playableAd ? 'Ad-revenue game' : 'Single player'),
     });
+    if (options.gamePublishTarget) tags.push({ kind: 'param', label: autoPublishTagLabel(options.gamePublishTarget, t) });
     if (options.gameTemplate) {
       const tplTitle = options.gameTemplate.i18n?.[locale]?.title || options.gameTemplate.title;
       tags.push({ kind: 'param', label: `${t('Remix')} · ${tplTitle}` });
@@ -1243,6 +1274,7 @@ export function ModeComposerTopBar({
   );
   const { catalog } = useMediaCatalog(needsMediaCatalog);
   const [openMenu, setOpenMenu] = useState<
+    | 'game-publish'
     | 'video-model'
     | 'video-engine'
     | 'image-model'
@@ -3482,6 +3514,96 @@ export function ModeComposerTopBar({
       );
     };
 
+    // Where the finished game is published, as an Agent parameter (see gamePublish/autoPublishTarget.ts).
+    // Nothing is picked by default; one platform at a time.
+    const renderGamePublishPicker = () => {
+      const choices = publishTargetChoices();
+      const picked = choices.find(choice => choice.key === options.gamePublishTarget);
+      const choiceName = (choice: (typeof choices)[number]) => choice.translate ? t(choice.name) : choice.name;
+      return (
+        <Popover
+          open={openMenu === 'game-publish'}
+          onOpenChange={next => setOpenMenu(next ? 'game-publish' : null)}
+          side="top"
+          align="start"
+          aria-label={t('Publish when done')}
+          className="om-sa-mode-popover om-sa-game-choice-popover"
+          trigger={
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-composer-top-pill"
+              data-active={Boolean(picked) || openMenu === 'game-publish' || undefined}
+              data-open={openMenu === 'game-publish' || undefined}
+              aria-haspopup="listbox"
+              aria-expanded={openMenu === 'game-publish'}
+              disabled={disabled}
+            >
+              <span key={picked?.key ?? 'none'} className="om-sa-pill-swap">
+                {picked ? <TargetMark target={picked} /> : <RemixIcon name="upload-2-line" size={13} />}
+                <span className="om-sa-composer-top-pill-label">
+                  {picked ? t('Publish to {platform}', { platform: choiceName(picked) }) : t('Publish when done')}
+                </span>
+              </span>
+              <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
+            </Button>
+          }
+        >
+          <div className="om-sa-mode-menu">
+            <div className="om-sa-mode-menu-head">
+              <span className="om-sa-popover-label">{t('Publish when done')}</span>
+              {picked && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-popover-pill"
+                  onClick={() => {
+                    onChange({ gamePublishTarget: null });
+                    setOpenMenu(null);
+                  }}
+                >
+                  {t("Don't publish")}
+                </Button>
+              )}
+            </div>
+            <div className="om-sa-game-choice-list om-sa-game-publish-list" role="listbox" aria-label={t('Publish when done')}>
+              {choices.map(choice => {
+                const selected = options.gamePublishTarget === choice.key;
+                return (
+                  <Button
+                    key={choice.key}
+                    variant="plain"
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    data-active={selected || undefined}
+                    className="om-sa-game-choice-row"
+                    onClick={() => {
+                      onChange({ gamePublishTarget: selected || !isAutoPublishTarget(choice.key) ? null : choice.key });
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <span className="om-sa-game-choice-visual" aria-hidden="true">
+                      <TargetMark target={choice} />
+                    </span>
+                    <span className="om-sa-game-choice-copy">
+                      <span className="om-sa-game-choice-title"><strong>{choiceName(choice)}</strong></span>
+                      <span>{t(choice.key === 'opendesign'
+                        ? 'The Agent publishes it and gives you a play link'
+                        : "Opens this platform's publish steps when the game is done")}</span>
+                    </span>
+                    <span className="om-sa-game-choice-check" aria-hidden="true">
+                      {selected && <RemixIcon name="check-line" size={15} />}
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        </Popover>
+      );
+    };
+
     return (
       <div className="om-sa-composer-top-bar" role="group" aria-label={t('Game studio options')}>
         {renderGameArtPicker({
@@ -3627,6 +3749,7 @@ export function ModeComposerTopBar({
             </div>
           </div>
         </Popover>
+        {renderGamePublishPicker()}
         {/* On a new task the Game Studio hero picks the money-making game option; this switch only
             shows where the hero is not on screen, such as a conversation already under way. */}
         {showPlayableAdSwitch && canChoosePlayableAd(options) && (
