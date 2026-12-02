@@ -352,6 +352,40 @@ it('polls while a background source update is applying and transitions to restar
     expect(notice?.getAttribute('data-phase')).toBe('applied');
     expect(notice?.textContent).toContain('Restart to apply');
     expect(calls).toBe(2);
+
+    // Continues polling past 3 minutes (with 10s backoff) and recovers cleanly to idle when 10m budget expires
+    cleanupMounted();
+    let longCalls = 0;
+    vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
+      if (path === 'update/status?automatic=1') {
+        longCalls += 1;
+        return {
+          status: 'update_available',
+          checked: true,
+          updateAvailable: true,
+          updating: true,
+          currentCommit: '1111111aaaa',
+          remoteCommit: '5555555eeee',
+        };
+      }
+      return { version: 'test' };
+    });
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <SourceUpdateNotice />
+      </I18nProvider>,
+    );
+    await act(async () => { await Promise.resolve(); });
+    expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('applying');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+    });
+    expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('applying');
+    expect(longCalls).toBeGreaterThan(36);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7 * 60_000);
+    });
+    expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('idle');
   } finally {
     vi.useRealTimers();
   }

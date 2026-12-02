@@ -33,16 +33,18 @@ import {
   syncInstalledHostSkills,
   UPDATE_BG_LOCK_FILENAME,
   UPDATE_LOCK_FILENAME,
+  SERVER_RUNTIME_FILENAME,
   waitForWorkspaceIdle,
   withStudioBuildNodeOptions,
   type ExecRunner,
 } from '../shared/source-update.ts';
 import { waitForProcessLockRelease } from '../shared/process-lock.ts';
 import { editorBuild, ensureEditor } from '../editor-runtime.ts';
+import { openPreview, VERSION } from '../preview.ts';
 import { createTracker, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
 import { rpc } from '../mcp.ts';
-import { handler } from '../server.ts';
+import { handler, startServer } from '../server.ts';
 import { WorkspaceStore } from '../workspace.ts';
 
 const execFileAsync = promisify(execFile);
@@ -2081,4 +2083,112 @@ test('ensureEditor safely retires an idle outdated macOS daemon after a source u
     ensureEditor(data),
     (err: any) => err?.code === 'EDITOR_RUNTIME_INCOMPATIBLE' && /active work/i.test(err.message),
   );
+});
+
+test('openPreview refuses to launch when .source-update.lock remains held past its wait budget', async t => {
+  const dataDir = await realpath(await mkdtemp(path.join(tmpdir(), 'om-preview-update-lock-')));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const store = new WorkspaceStore(dataDir);
+  await writeFile(
+    path.join(dataDir, UPDATE_LOCK_FILENAME),
+    JSON.stringify({ pid: process.pid, token: crypto.randomUUID() }),
+  );
+
+  let launches = 0;
+  await assert.rejects(
+    openPreview(
+      store,
+      {
+        probe: async () => ({ kind: 'free' }),
+        launch: async () => {
+          launches += 1;
+          return { pid: 9999, alive: () => true, error: () => '', stop: () => {} };
+        },
+        wait: async () => {},
+        attempts: 1,
+      },
+      { editor: false, updateLockWaitMs: 30 },
+    ),
+    (err: any) => err?.code === 'SOURCE_UPDATE_IN_PROGRESS' && err?.retrySafe === true,
+  );
+  assert.equal(launches, 0, 'openPreview must never spawn a server while .source-update.lock is still held');
+});
+
+test('POST /motion-api/update/apply defers when a queued Model Gateway retry job exists with zero active workers', async t => {
+  const { checkout, dataDir, commitUpstream } = await createGitFixtures(t);
+  const initialCommit = await runGit(checkout, ['rev-parse', 'HEAD']);
+  await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 88;\n' }, 'Queued gateway busy test');
+
+  const gatewayJobsDir = path.join(dataDir, 'model-gateway', 'jobs');
+  await mkdir(gatewayJobsDir, { recursive: true });
+  await writeFile(
+    path.join(gatewayJobsDir, 'retry-job-1.json'),
+    JSON.stringify({
+      id: 'retry-job-1',
+      state: 'queued',
+      nextAttemptAt: Date.now() + 60_000,
+    }),
+  );
+
+  const store = new WorkspaceStore(dataDir);
+  const server = createServer((req, res) => {
+    void handler(req, res, store, { nativeRoot: checkout });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const port = (server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+
+  const res = await fetch(`${origin}/motion-api/update/apply`, {
+    method: 'POST',
+    headers: { Origin: origin },
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.status, 'deferred_busy');
+  assert.equal(body.updated, false);
+  assert.equal(await runGit(checkout, ['rev-parse', 'HEAD']), initialCommit);
+});
+
+test('directly launched startServer registers .server-runtime.json so isWorkspaceBusy sees activeWork and cooldown without preview.json', async t => {
+  const dataDir = await realpath(await mkdtemp(path.join(tmpdir(), 'om-direct-server-reg-')));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const store = new WorkspaceStore(dataDir);
+  const running = await startServer(store, 0, { editor: false });
+  const port = (running.server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+
+  try {
+    const reg = JSON.parse(await readFile(path.join(dataDir, SERVER_RUNTIME_FILENAME), 'utf8'));
+    assert.equal(reg.port, port);
+    assert.equal(reg.pid, process.pid);
+
+    // Initially idle (no preview.json exists)
+    assert.equal(
+      await isWorkspaceBusy(dataDir, { useSharedEditor: false, idleCooldownMs: DEFAULT_IDLE_COOLDOWN_MS }),
+      false,
+    );
+
+    // Send a mutating API request -> updates lastActivityAt -> detected via .server-runtime.json
+    await fetch(`${origin}/motion-api/super-agent/chats`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engine: 'codex', intent: 'game' }),
+    });
+    assert.equal(
+      await isWorkspaceBusy(dataDir, { useSharedEditor: false, idleCooldownMs: DEFAULT_IDLE_COOLDOWN_MS }),
+      true,
+    );
+    // Manual apply (idleCooldownMs = 0) still sees no in-flight work
+    assert.equal(
+      await isWorkspaceBusy(dataDir, { useSharedEditor: false, idleCooldownMs: 0 }),
+      false,
+    );
+  } finally {
+    await running.close();
+  }
+
+  // Closing the server cleans up its .server-runtime.json registration
+  await assert.rejects(readFile(path.join(dataDir, SERVER_RUNTIME_FILENAME), 'utf8'), { code: 'ENOENT' });
+  assert.equal(typeof VERSION, 'string');
 });

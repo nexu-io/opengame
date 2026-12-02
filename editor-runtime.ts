@@ -70,7 +70,7 @@ export async function editorRequest(registry: EditorRegistry, route: string, bod
 export async function ensureEditor(
   directory: string,
   mcpTool?: string,
-  options: { retirementTimeoutMs?: number; startDaemon?: (data: string, runtime: string) => Promise<void> } = {},
+  options: { retirementTimeoutMs?: number; updateLockWaitMs?: number; startDaemon?: (data: string, runtime: string) => Promise<void> } = {},
 ): Promise<EditorRegistry> {
   const { data, runtime } = await editorDirectory(directory);
   const broker = process.env.CODEBUDDY_SANDBOX_BROKER_IPC_ADDRESS;
@@ -146,7 +146,15 @@ export async function ensureEditor(
     } else if (!launcher || launcher.exitCode !== null || launcher.signalCode !== null) {
       const updateLockPath = path.join(data, '.source-update.lock');
       if (await isProcessLockHeld(updateLockPath).catch(() => false)) {
-        await waitForProcessLockRelease(updateLockPath, { maxWaitMs: 45_000 }).catch(() => {});
+        const released = await waitForProcessLockRelease(updateLockPath, {
+          maxWaitMs: options.updateLockWaitMs ?? 240_000,
+        }).catch(() => false);
+        if (!released) {
+          throw Object.assign(
+            new Error('A local source update is currently updating dependencies or rebuilding Studio; wait for it to finish and retry.'),
+            { terminal: true, code: 'SOURCE_UPDATE_IN_PROGRESS', retrySafe: true },
+          );
+        }
         continue;
       }
       // Refuse a pre-runtime server for this workspace instead of starting a second editor.

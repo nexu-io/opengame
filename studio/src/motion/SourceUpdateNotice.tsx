@@ -143,39 +143,75 @@ export function SourceUpdateNotice({
   useEffect(() => {
     if (desktopApp || !status?.updating || phase !== 'applying') return;
     let cancelled = false;
-    let polls = 0;
-    const maxPolls = 36;
-    const timer = window.setInterval(() => {
-      polls += 1;
-      if (polls > maxPolls) {
-        window.clearInterval(timer);
-        return;
+    let timer: number | null = null;
+    const startedAt = Date.now();
+    // Cover the full server apply budget (90s fetch + 180s npm ci + 180s build:studio + rollback)
+    // using 5s polls for the first 3 minutes and 10s polls thereafter.
+    const pollBudgetMs = 10 * 60_000;
+    const fastPhaseMs = 3 * 60_000;
+
+    const applyPollResult = (result: SourceUpdateStatusResponse | null | undefined, finalAttempt: boolean): boolean => {
+      if (cancelled) return true;
+      if (result?.restartRequired) {
+        setStatus(result);
+        setPhase('applied');
+        return true;
       }
-      void gatewayRequest<SourceUpdateStatusResponse>('update/status?automatic=1')
-        .then(result => {
-          if (cancelled || !result) return;
-          if (result.restartRequired) {
-            setStatus(result);
-            setPhase('applied');
-            window.clearInterval(timer);
-          } else if (!result.updating) {
-            if (hasPendingSourceUpdate(result)) {
-              setStatus(result);
-              setPhase('idle');
-            } else {
-              setStatus(null);
-              setPhase('idle');
+      if (result && !result.updating) {
+        if (hasPendingSourceUpdate(result)) {
+          setStatus(result);
+          setPhase('idle');
+        } else {
+          setStatus(null);
+          setPhase('idle');
+        }
+        return true;
+      }
+      if (finalAttempt) {
+        setStatus(prev => (prev ? { ...prev, updating: false } : prev));
+        setPhase('idle');
+        return true;
+      }
+      return false;
+    };
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const elapsed = Date.now() - startedAt;
+      const remaining = pollBudgetMs - elapsed;
+      const finalAttempt = remaining <= 0;
+      const delayMs = finalAttempt
+        ? 0
+        : Math.min(remaining, elapsed < fastPhaseMs ? 5_000 : 10_000);
+      timer = window.setTimeout(() => {
+        timer = null;
+        void gatewayRequest<SourceUpdateStatusResponse>('update/status?automatic=1')
+          .then(result => {
+            if (!applyPollResult(result, finalAttempt)) {
+              scheduleNext();
             }
-            window.clearInterval(timer);
-          }
-        })
-        .catch(() => {
-          /* Backend may be briefly restarting on the same port; keep polling. */
-        });
-    }, 5_000);
+          })
+          .catch(() => {
+            if (finalAttempt) {
+              if (!cancelled) {
+                setStatus(prev => (prev ? { ...prev, updating: false } : prev));
+                setPhase('idle');
+              }
+            } else {
+              /* Backend may be briefly restarting on the same port; keep polling. */
+              scheduleNext();
+            }
+          });
+      }, delayMs);
+    };
+
+    scheduleNext();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
     };
   }, [desktopApp, phase, status?.updating]);
 

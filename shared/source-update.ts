@@ -34,6 +34,7 @@ export const UPDATE_STATE_FILENAME = '.update-check.json';
 export const UPDATE_LOCK_FILENAME = '.source-update.lock';
 export const UPDATE_BG_LOCK_FILENAME = '.source-update-bg.lock';
 export const UPDATE_LOG_FILENAME = 'source-update.log';
+export const SERVER_RUNTIME_FILENAME = '.server-runtime.json';
 
 const GIT_NO_LFS_ARGS = [
   '-c', 'filter.lfs.process=',
@@ -1103,10 +1104,10 @@ function isGatewayJobActive(job: unknown, isPidAlive: (pid: number) => boolean):
   return false;
 }
 
-async function hasActiveWorkspaceJob(
+export async function hasActiveWorkspaceJob(
   dataDirectory: string,
-  nowMs: number,
-  isPidAlive: (pid: number) => boolean,
+  nowMs: number = Date.now(),
+  isPidAlive: (pid: number) => boolean = defaultIsPidAlive,
 ): Promise<boolean> {
   const seenExportIds = new Set<string>();
 
@@ -1278,14 +1279,29 @@ export async function isWorkspaceBusy(
     }
   }
 
-  let registration: { port?: unknown } | null = null;
-  try {
-    registration = JSON.parse(await readFile(path.join(resolvedDataDir, 'preview.json'), 'utf8'));
-  } catch {
-    registration = null;
+  const candidatePorts = new Set<number>();
+  for (const filename of ['preview.json', SERVER_RUNTIME_FILENAME] as const) {
+    let registration: { port?: unknown; pid?: unknown } | null = null;
+    try {
+      registration = JSON.parse(await readFile(path.join(resolvedDataDir, filename), 'utf8'));
+    } catch {
+      registration = null;
+    }
+    const port = registration?.port;
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1024 || port > 65535) continue;
+    if (
+      filename === SERVER_RUNTIME_FILENAME
+      && typeof registration?.pid === 'number'
+      && Number.isInteger(registration.pid)
+      && registration.pid > 0
+      && !isPidAlive(registration.pid)
+    ) {
+      continue;
+    }
+    candidatePorts.add(port);
   }
-  const port = registration?.port;
-  if (typeof port === 'number' && Number.isInteger(port) && port >= 1024 && port <= 65535) {
+
+  if (candidatePorts.size > 0) {
     const probeHealth = deps.probeHealth ?? (async (targetPort: number): Promise<PreviewHealthProbe | null> => {
       try {
         const response = await fetch(`http://127.0.0.1:${targetPort}/api/health`, {
@@ -1297,12 +1313,14 @@ export async function isWorkspaceBusy(
         return null;
       }
     });
-    const health = await probeHealth(port).catch(() => null);
-    if (health && health.service === 'motion-preview' && typeof health.dataDirectory === 'string') {
-      const expected = await normalizeDirectoryForCompare(resolvedDataDir);
-      const actual = await normalizeDirectoryForCompare(health.dataDirectory);
-      if (actual === expected && (health.activeWork === true || isWithinIdleCooldown(health.lastActivityAt, nowMs, idleCooldownMs))) {
-        return true;
+    const expected = await normalizeDirectoryForCompare(resolvedDataDir);
+    for (const port of candidatePorts) {
+      const health = await probeHealth(port).catch(() => null);
+      if (health && health.service === 'motion-preview' && typeof health.dataDirectory === 'string') {
+        const actual = await normalizeDirectoryForCompare(health.dataDirectory);
+        if (actual === expected && (health.activeWork === true || isWithinIdleCooldown(health.lastActivityAt, nowMs, idleCooldownMs))) {
+          return true;
+        }
       }
     }
   }

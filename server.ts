@@ -40,7 +40,7 @@ import { attachmentDisposition } from './shared/http-header.ts';
 import { isMain } from './shared/entry.ts';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { access, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { repairSnapshotFont } from './shared/export-font-repair.ts';
@@ -79,7 +79,7 @@ import { flushHostSessionTracking, syncActiveHostSessions } from './shared/host-
 import { flushSuperAgentSessionTracking } from './shared/super-agent-session-tracking.ts';
 import { studioEvents } from './tracking/events.ts';
 import { configureNativeEnvironment, nativeRuntimeStatus, startNativePreparation, requireNativeRuntime } from './scripts/npm-runtime.mjs';
-import { applySourceUpdate, checkSourceUpdate, isSourceUpdateApplying, scheduleBackgroundSourceUpdate } from './shared/source-update.ts';
+import { applySourceUpdate, checkSourceUpdate, hasActiveWorkspaceJob, isSourceUpdateApplying, scheduleBackgroundSourceUpdate, SERVER_RUNTIME_FILENAME } from './shared/source-update.ts';
 import { resolveFullAppCommit } from './shared/build-info.ts';
 import { nativeRouteCapability } from './shared/native-runtime.ts';
 import { validPending, uuid } from './tracking/core.ts';
@@ -122,6 +122,12 @@ function hasActiveServerWork(store: WorkspaceStore, context: Service): boolean {
     || gatewayFor(store, context.tracking).active.size > 0
     || assetConversations(store).pending > 0
     || superAgentConversations(store).pending > 0;
+}
+
+async function hasActiveServerOrQueuedWork(store: WorkspaceStore, context: Service): Promise<boolean> {
+  if (hasActiveServerWork(store, context)) return true;
+  const directory = (store.workspaceStore ?? store).directory;
+  return await hasActiveWorkspaceJob(directory).catch(() => false);
 }
 
 // Periodic queue_snapshot and worker_heartbeat telemetry was retired; keep the 60s Codex and host session sync only.
@@ -1384,7 +1390,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         automatic: false,
         restartBackend: false,
         skipIfBusy: true,
-        isBusy: async () => hasActiveServerWork(store, context),
+        isBusy: () => hasActiveServerOrQueuedWork(store, context),
         trigger: 'studio_notice',
         tracking: context.tracking,
         trackingEntrypoint: 'worker',
@@ -1509,7 +1515,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       return json(res, 200, {
         service: 'motion-preview', protocol: 2, version: VERSION, dataDirectory: store.directory, mcp: phase1McpCapabilities,
         engine: 'hyperframes', engineVersion: HYPERFRAMES_VERSION, editor: 'opendesign-motion', nativeRuntime, ffmpeg: nativeRuntime.managed ? nativeRuntime.capabilities.media : Boolean(context.ffmpeg),
-        ready: Boolean(context.runtimeRoot && (!context.studio || context.studio.alive())), editorReady: Boolean(context.studio?.alive()), activeWork: hasActiveServerWork(store, context), ...(context.lastActivityAt ? { lastActivityAt: context.lastActivityAt } : {}), studioUrl: context.studio?.alive() ? editorUrl : undefined, nativeStudioUrl: context.studio?.url,
+        ready: Boolean(context.runtimeRoot && (!context.studio || context.studio.alive())), editorReady: Boolean(context.studio?.alive()), activeWork: await hasActiveServerOrQueuedWork(store, context), ...(context.lastActivityAt ? { lastActivityAt: context.lastActivityAt } : {}), studioUrl: context.studio?.alive() ? editorUrl : undefined, nativeStudioUrl: context.studio?.url,
         ...(context.runtimeRoot ? { hyperframesCli: cliPath(context.runtimeRoot), authoringGuide: path.join(context.runtimeRoot, 'node_modules/hyperframes/dist/skills/hyperframes/SKILL.md') } : {}),
       });
     }
@@ -2027,17 +2033,37 @@ export async function startServer(store = sharedStore, port = Number(process.env
     warmupTimer.unref();
   }
   const updateDataDir = (store.workspaceStore ?? store).directory;
+  const serverRuntimeFile = path.join(updateDataDir, SERVER_RUNTIME_FILENAME);
+  // Register directly launched servers (e.g. npm run dev, desktop sidecar) so detached
+  // background updaters can probe /api/health for activeWork and idle cooldown.
+  const writeServerRuntimeRegistration = async () => {
+    try {
+      await mkdir(updateDataDir, { recursive: true });
+      const tmp = `${serverRuntimeFile}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(
+        tmp,
+        JSON.stringify({ port: portInUse, pid: process.pid, dataDirectory: updateDataDir, startedAt: Date.now() }),
+        { mode: 0o600 },
+      );
+      await rename(tmp, serverRuntimeFile);
+    } catch {
+      // Best-effort discovery file; never block server startup.
+    }
+  };
+  await writeServerRuntimeRegistration();
   if (!process.env.NODE_TEST_CONTEXT) {
     autoUpdateTimer = setTimeout(() => {
       autoUpdateTimer = undefined;
-      if (hasActiveServerWork(store, context)) return;
-      void scheduleBackgroundSourceUpdate({
-        repoRoot: pluginRoot,
-        dataDirectory: updateDataDir,
-        trigger: 'server_startup',
-        restartBackend: true,
-        relaunchOnRestart: true,
-      }).catch(() => {});
+      void (async () => {
+        if (await hasActiveServerOrQueuedWork(store, context)) return;
+        await scheduleBackgroundSourceUpdate({
+          repoRoot: pluginRoot,
+          dataDirectory: updateDataDir,
+          trigger: 'server_startup',
+          restartBackend: true,
+          relaunchOnRestart: true,
+        });
+      })().catch(() => {});
     }, 3_000);
     autoUpdateTimer.unref();
   }
@@ -2077,7 +2103,7 @@ export async function startServer(store = sharedStore, port = Number(process.env
           }
         })(),
         (async () => {
-          if (!process.env.NODE_TEST_CONTEXT && Date.now() - lastAutoUpdateTick >= 60 * 60 * 1000 && !hasActiveServerWork(store, context)) {
+          if (!process.env.NODE_TEST_CONTEXT && Date.now() - lastAutoUpdateTick >= 60 * 60 * 1000 && !(await hasActiveServerOrQueuedWork(store, context))) {
             lastAutoUpdateTick = Date.now();
             await scheduleBackgroundSourceUpdate({
               repoRoot: pluginRoot,
@@ -2160,6 +2186,16 @@ export async function startServer(store = sharedStore, port = Number(process.env
       closeDesignDeployFor(rootDir);
       server.closeAllConnections();
       server.close();
+      await (async () => {
+        try {
+          const current = JSON.parse(await readFile(serverRuntimeFile, 'utf8'));
+          if (current?.pid === process.pid && current?.port === portInUse) {
+            await rm(serverRuntimeFile, { force: true });
+          }
+        } catch {
+          // Ignore missing or overwritten registration.
+        }
+      })();
       await context.studio?.close();
       await Promise.allSettled([
         closeTracking(context.tracking),

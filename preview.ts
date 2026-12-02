@@ -89,7 +89,11 @@ export async function ensureService(store = new WorkspaceStore(), environment: P
   return openPreview(store, environment, { editor: false, mcpTool });
 }
 
-export async function openPreview(store = new WorkspaceStore(), environment: PreviewRuntime = runtime, options: { editor: boolean; mcpTool?: string } = { editor: true }) {
+export async function openPreview(
+  store = new WorkspaceStore(),
+  environment: PreviewRuntime = runtime,
+  options: { editor: boolean; mcpTool?: string; updateLockWaitMs?: number } = { editor: true },
+) {
   let existingLegacy = false;
   if (sharedEditorEnabled && environment === runtime && !await readEditor(store.directory)) {
     const port = await registeredPort(store);
@@ -149,7 +153,15 @@ export async function openPreview(store = new WorkspaceStore(), environment: Pre
     // was in progress, re-probe once after it releases the lock in case it relaunched.
     const updateLockPath = path.join(store.directory, '.source-update.lock');
     if (await isProcessLockHeld(updateLockPath).catch(() => false)) {
-      await waitForProcessLockRelease(updateLockPath, { maxWaitMs: 45_000 }).catch(() => {});
+      const released = await waitForProcessLockRelease(updateLockPath, {
+        maxWaitMs: options.updateLockWaitMs ?? 240_000,
+      }).catch(() => false);
+      if (!released) {
+        throw Object.assign(
+          new Error('A local source update is currently updating dependencies or rebuilding Studio; wait for it to finish and retry.'),
+          { code: 'SOURCE_UPDATE_IN_PROGRESS', retrySafe: true },
+        );
+      }
       for (const port of candidates) {
         const result = await environment.probe(port);
         if (matches(result)) return await ready(port, (result as { health: Health }).health, true);
