@@ -49,6 +49,19 @@ import { connectorAdvice, connectorRuntime, connectorVersion, ConnectorUnavailab
 
 const execute = promisify(execFile);
 const DEFAULT_PROFILE_READ_RETRY_DELAYS_MS = [25, 50, 100] as const;
+/** Bump whenever parsed media model fields change so upgraded installs refresh stale snapshots once automatically. */
+const ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION = 2;
+const DEFAULT_ACCOUNT_MEDIA_CATALOG_TTL_MS = 15 * 60_000;
+const ACCOUNT_MEDIA_CATALOG_FAILURE_COOLDOWN_MS = 60_000;
+
+type AccountCatalogSnapshot = {
+  id?: string;
+  catalogPlan?: string;
+  catalogRevision?: string;
+  mediaCatalogSchemaVersion?: number;
+  mediaCatalogFetchedAt?: number;
+  models?: DirectoryModel[];
+};
 
 export type Ipv4ConnectProxy = {
   url: string;
@@ -218,6 +231,8 @@ type AccountOptions = {
   spawn?: typeof spawn;
   fetcher?: Fetcher;
   download?: typeof import('./network.ts').streamMedia;
+  /** Override account media catalog TTL in ms (default 15 minutes). */
+  mediaCatalogTtlMs?: number;
   /** Receives one record per finished sign-in attempt. */
   track?: (record: SignInRecord, host?: HostContext) => void;
 };
@@ -473,6 +488,8 @@ export class OpenDesignAccount {
   private quota?: { value: NonNullable<AccountSummary['quota']>; keyId?: string };
   private billingRequestId = 0;
   private billingModelRefresh?: Promise<unknown>;
+  private mediaCatalogRefresh?: Promise<void>;
+  private mediaCatalogFailedUntil = 0;
   private billingUnavailable = false;
   private billingError?: { status: number; code?: string };
   /** Control key the account service rejected; cleared by a successful read or a new sign-in. */
@@ -1011,6 +1028,15 @@ export class OpenDesignAccount {
           if (this.billingModelRefresh === sync) this.billingModelRefresh = undefined;
         });
         this.billingModelRefresh = sync;
+      } else if (
+        session.id
+        && await this.mediaAccess()
+        && (this.isMediaCatalogSchemaStale(snapshot, session.id) || this.isMediaCatalogTtlStale(snapshot, session.id))
+      ) {
+        const sync = this.refreshMediaCatalog(session.id).catch(() => {}).finally(() => {
+          if (this.billingModelRefresh === sync) this.billingModelRefresh = undefined;
+        });
+        this.billingModelRefresh = sync;
       }
     } catch (error) {
       if (!isCurrent()) return;
@@ -1035,7 +1061,7 @@ export class OpenDesignAccount {
       return this.summary();
     }
     this.connecting = true; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false;
-    this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
+    this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.mediaCatalogRefresh = undefined; this.mediaCatalogFailedUntil = 0; this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
     this.authorizationUrl = undefined; this.userCode = undefined; this.syncing = false;
     const generation = ++this.generation;
     this.attempt = { id: randomUUID(), stages: [], persisted: false };
@@ -1376,7 +1402,7 @@ export class OpenDesignAccount {
     this.signingOut = true;
     try {
       await this.cancel();
-      this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.attempt = undefined;
+      this.billing = undefined; this.quota = undefined; this.billingModelRefresh = undefined; this.mediaCatalogRefresh = undefined; this.mediaCatalogFailedUntil = 0; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.attempt = undefined;
       this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
       await this.commit(this.generation, async () => {
         await writeSettings(path.join(this.root, 'session.json'), {});
@@ -1473,10 +1499,13 @@ export class OpenDesignAccount {
         // Write models.json for legacy readers, plus an atomic single-file catalog-snapshot.json binding rows and plan together.
         await writeSettings(path.join(this.root, 'models.json'), this.cachedModels);
         if (access) {
+          this.mediaCatalogFailedUntil = 0;
           await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {
             id: identity,
             ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
             catalogRevision,
+            mediaCatalogSchemaVersion: ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION,
+            mediaCatalogFetchedAt: Date.now(),
             models: this.cachedModels,
           });
           await writeSettings(path.join(this.root, 'session.json'), {
@@ -1494,9 +1523,105 @@ export class OpenDesignAccount {
     await this.adopt();
     return readSettings<{ id?: string; catalogPlan?: string; confirmedPlan?: string; catalogRevision?: string }>(path.join(this.root, 'session.json'), {});
   }
-  private async catalogSnapshot(): Promise<{ id?: string; catalogPlan?: string; catalogRevision?: string; models?: DirectoryModel[] }> {
+  private async catalogSnapshot(): Promise<AccountCatalogSnapshot> {
     await this.adopt();
-    return readSettings<{ id?: string; catalogPlan?: string; catalogRevision?: string; models?: DirectoryModel[] }>(path.join(this.root, 'catalog-snapshot.json'), {});
+    return readSettings<AccountCatalogSnapshot>(path.join(this.root, 'catalog-snapshot.json'), {});
+  }
+  private mediaCatalogTtlMs(): number {
+    const configured = this.options.mediaCatalogTtlMs;
+    return typeof configured === 'number' && Number.isFinite(configured) && configured > 0
+      ? configured
+      : DEFAULT_ACCOUNT_MEDIA_CATALOG_TTL_MS;
+  }
+  private isMediaCatalogSchemaStale(snapshot: AccountCatalogSnapshot, identity: string): boolean {
+    return snapshot.id === identity
+      && Array.isArray(snapshot.models)
+      && snapshot.mediaCatalogSchemaVersion !== ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION;
+  }
+  private isMediaCatalogTtlStale(snapshot: AccountCatalogSnapshot, identity: string): boolean {
+    return snapshot.id === identity
+      && Array.isArray(snapshot.models)
+      && (typeof snapshot.mediaCatalogFetchedAt !== 'number'
+        || !Number.isFinite(snapshot.mediaCatalogFetchedAt)
+        || (Date.now() - snapshot.mediaCatalogFetchedAt) >= this.mediaCatalogTtlMs());
+  }
+  /**
+   * Lightweight HTTP-only refresh for `/api/v1/media/models` so signed-in accounts automatically pick up
+   * newly onboarded AMR models and updated routing metadata (`description` / `recommendedCapabilities`)
+   * without spawning `vela model list` or requiring re-login. Never throws or wipes cached models on failure.
+   */
+  private refreshMediaCatalog(expectedIdentity: string): Promise<void> {
+    if (this.mediaCatalogRefresh) return this.mediaCatalogRefresh;
+    if (this.closing.signal.aborted || this.mediaCatalogFailedUntil > Date.now()) return Promise.resolve();
+    const generation = this.generation;
+    const task = (async () => {
+      try {
+        if (generation !== this.generation || this.closing.signal.aborted) return;
+        const access = await this.mediaAccess();
+        if (!access || generation !== this.generation || this.closing.signal.aborted) return;
+        const requestId = ++this.modelRequestId;
+        const billingAtStart = this.billing?.keyId === access.keyId
+          ? { keyId: this.billing.keyId, plan: this.billing.plan.trim().toLowerCase() }
+          : undefined;
+        const media = await apiJson(
+          this.options.fetcher ?? fetch,
+          `${access.baseUrl}${OPEN_DESIGN_MEDIA_MODELS_PATH}`,
+          { headers: { Authorization: `Bearer ${access.key}` }, signal: this.closing.signal },
+          { timeoutMs: 8_000, maxBytes: 16 * 1024 * 1024 },
+        );
+        if (!Array.isArray(media.models) || generation !== this.generation || this.closing.signal.aborted) return;
+        const freshMedia: DirectoryModel[] = parseOpenDesignMediaCatalog(media.models, 'account').map(({ modality, ...rest }) => ({
+          ...rest,
+          kind: modality,
+        }));
+        const billingUnchanged = Boolean(
+          billingAtStart
+          && this.billing?.keyId === billingAtStart.keyId
+          && this.billing.plan.trim().toLowerCase() === billingAtStart.plan,
+        );
+        await this.commit(generation, async () => {
+          await withProcessLock(path.join(this.root, 'catalog.lock'), async () => {
+            if (requestId !== this.modelRequestId || await this.identity() !== expectedIdentity) return;
+            const latestSnapshot = await this.catalogSnapshot();
+            if (latestSnapshot.id !== expectedIdentity || !Array.isArray(latestSnapshot.models)) return;
+            const latestSession = await this.sessionRecord();
+            const textRows = latestSnapshot.models.filter(model => model.kind === 'text');
+            const merged = [...new Map([...textRows, ...freshMedia].map(model => [model.id, model])).values()];
+            const catalogRevision = randomUUID();
+            const syncedPlan = billingUnchanged ? billingAtStart!.plan : latestSnapshot.catalogPlan;
+            this.cachedModels = merged;
+            this.cachedIdentity = expectedIdentity;
+            this.cachedCatalogRevision = catalogRevision;
+            this.catalogSyncedKeyId = access.keyId;
+            this.catalogPlan = syncedPlan;
+            this.mediaCatalogFailedUntil = 0;
+            await writeSettings(path.join(this.root, 'models.json'), merged);
+            await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {
+              id: expectedIdentity,
+              ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
+              catalogRevision,
+              mediaCatalogSchemaVersion: ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION,
+              mediaCatalogFetchedAt: Date.now(),
+              models: merged,
+            });
+            await writeSettings(path.join(this.root, 'session.json'), {
+              id: expectedIdentity,
+              ...(syncedPlan ? { catalogPlan: syncedPlan } : {}),
+              ...(latestSession.confirmedPlan ? { confirmedPlan: latestSession.confirmedPlan } : {}),
+              catalogRevision,
+            });
+          });
+        });
+      } catch {
+        if (generation === this.generation) {
+          this.mediaCatalogFailedUntil = Date.now() + ACCOUNT_MEDIA_CATALOG_FAILURE_COOLDOWN_MS;
+        }
+      }
+    })().finally(() => {
+      if (this.mediaCatalogRefresh === task) this.mediaCatalogRefresh = undefined;
+    });
+    this.mediaCatalogRefresh = task;
+    return task;
   }
   async identity() { return (await this.sessionRecord()).id; }
   async catalogVerifiedForPlan(plan?: string): Promise<boolean> {
@@ -1743,6 +1868,15 @@ export class OpenDesignAccount {
     return removed;
   }
   async mediaModels(): Promise<Model[]> {
+    const identity = await this.identity();
+    if (identity && await this.mediaAccess()) {
+      const snapshot = await this.catalogSnapshot();
+      if (this.isMediaCatalogSchemaStale(snapshot, identity)) {
+        await this.refreshMediaCatalog(identity);
+      } else if (this.isMediaCatalogTtlStale(snapshot, identity)) {
+        void this.refreshMediaCatalog(identity);
+      }
+    }
     return (await this.models()).filter(model => model.enabled && ['image', 'video', 'audio'].includes(model.kind)).map(model => {
       const maxInputs = model.kind === 'video' && model.maxInputImages === undefined && Number.isInteger(model.nativeOptions?.max_input_images) && (model.nativeOptions!.max_input_images as number) > 0 ? 1 : model.maxInputImages;
       return { ...model, ...(maxInputs !== undefined ? { maxInputImages: maxInputs } : {}), modality: model.kind as Model['modality'], mode: model.mode! };
