@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { readSettings, retryBusyFs, writeSettings } from '../gateway/settings-storage.ts';
+import { renameWithWinRetry } from '../shared/fs-retry.ts';
 import { mediaGenerationError, mediaGenerationErrorCategory } from '../tracking/tool-fields.ts';
 
 function errno(code: string, message = code): NodeJS.ErrnoException {
@@ -12,15 +13,39 @@ function errno(code: string, message = code): NodeJS.ErrnoException {
 
 test('retryBusyFs retries Windows EBUSY/EPERM/EACCES and succeeds', async () => {
   const codes = ['EBUSY', 'EPERM', 'EACCES'];
+  const delays: number[] = [];
   let calls = 0;
   const result = await retryBusyFs(async () => {
     const idx = calls++;
     if (idx < codes.length) throw errno(codes[idx]);
     return 'ok';
-  }, { platform: 'win32', maxAttempts: 5, baseDelayMs: 1, maxDelayMs: 5 });
+  }, {
+    platform: 'win32',
+    maxAttempts: 5,
+    baseDelayMs: 10,
+    maxDelayMs: 30,
+    delay: async (ms) => { delays.push(ms); },
+  });
 
   assert.equal(result, 'ok');
   assert.equal(calls, 4);
+  assert.deepEqual(delays, [10, 20, 30]);
+
+  // Deadline mode (used by shared/source-update.ts) + renameWithWinRetry
+  const deadlineDelays: number[] = [];
+  let renameCalls = 0;
+  await renameWithWinRetry('/a', '/b', {
+    platform: 'win32',
+    deadlineMs: 500,
+    baseDelayMs: 60,
+    delay: async (ms) => { deadlineDelays.push(ms); },
+    renameFn: (async () => {
+      renameCalls++;
+      if (renameCalls < 3) throw errno('EBUSY');
+    }) as unknown as typeof fs.rename,
+  });
+  assert.equal(renameCalls, 3);
+  assert.deepEqual(deadlineDelays, [60, 60]);
 });
 
 test('retryBusyFs does not retry on non-Windows platforms', async () => {

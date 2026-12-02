@@ -15,7 +15,7 @@ import { ProviderConnections, canAutoRouteCodex, type GatewayConfig } from './co
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
 import { OpenDesignAccount } from './account.ts';
-import { renameWithWinRetry, retryBusyFs } from './settings-storage.ts';
+import { renameWithWinRetry, retryBusyFs } from '../shared/fs-retry.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
 import { DEFAULT_MEDIA_RUNTIME_WAIT_MS, requireLibraryMediaRuntime } from './asset-probe.ts';

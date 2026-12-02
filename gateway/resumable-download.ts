@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_MEDIA_BYTES, streamMedia, withErrorMeta } from './network.ts';
-import { renameWithWinRetry } from './settings-storage.ts';
+import { renameWithWinRetry } from '../shared/fs-retry.ts';
 
 export type DownloadProgress = { assetId: string; receivedBytes: number; totalBytes: number };
 export type DownloadAsset = { assetId: string; size: number; mime: string; url: string };
