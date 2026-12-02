@@ -50,7 +50,7 @@ import { connectorAdvice, connectorRuntime, connectorVersion, ConnectorUnavailab
 const execute = promisify(execFile);
 const DEFAULT_PROFILE_READ_RETRY_DELAYS_MS = [25, 50, 100] as const;
 /** Bump whenever parsed media model fields change so upgraded installs refresh stale snapshots once automatically. */
-const ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION = 2;
+const ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION = 3;
 const DEFAULT_ACCOUNT_MEDIA_CATALOG_TTL_MS = 15 * 60_000;
 const ACCOUNT_MEDIA_CATALOG_FAILURE_COOLDOWN_MS = 60_000;
 
@@ -441,9 +441,9 @@ function failureCode(attempt: AccountAttempt, cancelled: boolean): AccountErrorC
 
 /** The account media catalogue does not list these audio models yet, though `/api/v1/media/audio/speech` and `/audio/music` accept them. */
 const builtinAccountAudioModels: readonly DirectoryModel[] = [
-  { id: 'account:elevenlabs-v3', provider: 'account', modelId: 'elevenlabs-v3', label: 'ElevenLabs Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech' },
-  { id: 'account:byteplus-tts-2', provider: 'account', modelId: 'byteplus-tts-2', label: 'BytePlus Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech' },
-  { id: 'account:elevenlabs-music-v2', provider: 'account', modelId: 'elevenlabs-music-v2', label: 'ElevenLabs Music', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-audio' },
+  { id: 'account:elevenlabs-v3', provider: 'account', modelId: 'elevenlabs-v3', label: 'ElevenLabs Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
+  { id: 'account:byteplus-tts-2', provider: 'account', modelId: 'byteplus-tts-2', label: 'BytePlus Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
+  { id: 'account:elevenlabs-music-v2', provider: 'account', modelId: 'elevenlabs-music-v2', label: 'ElevenLabs Music', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-audio', audioKind: 'music' },
 ];
 const withBuiltinAudio = (models: DirectoryModel[]): DirectoryModel[] => {
   const existing = new Set(models.map(model => model.id));

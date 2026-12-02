@@ -139,7 +139,7 @@ function SoundGeneratingRow({
   const reconnecting = working && job.phase === 'reconnecting';
   const queuedBusy = job.state === 'queued' && job.phase === 'queued_busy';
   const voiceName = resolveSavedVoiceName(job.parameters?.voice, job.model.id, models, true);
-  const tabKind = classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`);
+  const tabKind = classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind);
   const primaryTitle = voiceName
     ?? (tabKind === 'sfx' ? t('Sound effects') : tabKind === 'speech' ? t('Speech') : t('Music'));
 
@@ -871,7 +871,7 @@ export function SoundStudioWorkspace({
       job.prompt,
       job.model.id,
       job.parameters,
-      classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`),
+      classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind),
     );
   };
 

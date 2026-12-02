@@ -3157,3 +3157,248 @@ test('media-only refresh never cancels an in-flight full account models(true) sy
       await gateway.close();
     }
   }));
+
+test('AMR audio row.kind drives capability matching and endpoint routing without name heuristics', () =>
+  fixture(async store => {
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+    gateway.options.pollMs = 1;
+    gateway.options.download = async () => makeTinyWav();
+    const submitted: { url: string; body: any }[] = [];
+
+    gateway.options.fetcher = (async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/api/v1/media/models')) {
+        return Response.json({
+          models: [
+            { model: 'mmaudio-v2', kind: 'audio_sound_effects', enabled: true, capabilities: {} },
+            { model: 'foley-symphony-1', kind: 'audio_music', enabled: true, capabilities: {} },
+          ],
+        });
+      }
+      if (init.method === 'POST' && (target.endsWith('/audio/sound-effects') || target.endsWith('/audio/music'))) {
+        submitted.push({ url: target, body: JSON.parse(String(init.body ?? '{}')) });
+        return Response.json({ task_id: `audio_task_${submitted.length}` });
+      }
+      if (target.includes('/audio/tasks/audio_task_')) {
+        return Response.json({ status: 'succeeded', assets: [{ url: 'https://cdn.example/out.wav' }] });
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as Fetcher;
+
+    try {
+      await gateway.configureProvider('opendesign', { apiKey: 'od_audio_kind_key', baseUrl: productionApi });
+      await gateway.listModels({ provider: 'opendesign', refresh: true });
+
+      const sfxDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'sound-effects' });
+      const sfxIds = (sfxDesc.capability.compatibleModels as { id: string }[]).map(m => m.id);
+      assert.ok(sfxIds.includes('opendesign:mmaudio-v2'), `expected mmaudio-v2 in sound-effects, got ${sfxIds.join(', ')}`);
+      assert.ok(!sfxIds.includes('opendesign:foley-symphony-1'), 'audio_music model must not be classified as sound-effects by name');
+
+      const musicDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'music' });
+      const musicIds = (musicDesc.capability.compatibleModels as { id: string }[]).map(m => m.id);
+      assert.ok(musicIds.includes('opendesign:foley-symphony-1'), `expected foley-symphony-1 in music, got ${musicIds.join(', ')}`);
+      assert.ok(!musicIds.includes('opendesign:mmaudio-v2'), 'audio_sound_effects model must not be listed in music');
+
+      await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'audio-kind-sfx-run',
+        capabilityId: 'sound-effects',
+        model: 'opendesign:mmaudio-v2',
+        prompt: 'Laser door hiss',
+        parameters: { duration_seconds: 2 },
+      });
+      await gateway.tick();
+      await Promise.all([...gateway.active.values()].map(task => task.done));
+
+      await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'audio-kind-music-run',
+        capabilityId: 'music',
+        model: 'opendesign:foley-symphony-1',
+        prompt: 'Orchestral adventure theme',
+        parameters: { duration: 15 },
+      });
+      await gateway.tick();
+      await Promise.all([...gateway.active.values()].map(task => task.done));
+
+      assert.equal(submitted.length, 2);
+      assert.ok(submitted[0].url.endsWith('/audio/sound-effects'));
+      assert.equal(submitted[0].body.model, 'mmaudio-v2');
+      assert.equal(submitted[0].body.parameters.text, 'Laser door hiss');
+      assert.equal(submitted[0].body.parameters.duration_seconds, 2);
+
+      assert.ok(submitted[1].url.endsWith('/audio/music'));
+      assert.equal(submitted[1].body.model, 'foley-symphony-1');
+      assert.equal(submitted[1].body.parameters.prompt, 'Orchestral adventure theme');
+      assert.equal(submitted[1].body.parameters.music_length_ms, 15000);
+    } finally {
+      await gateway.close();
+    }
+  }));
+
+test('non-Tripo 3D models use minimal safe operations, honor capabilities.operations, and select explicit GLB artifacts', () =>
+  fixture(async store => {
+    clearOpenDesign3dDiscoveryCache();
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+    gateway.options.pollMs = 1;
+    const submitted: any[] = [];
+    const glbBytes = makeTinyGlb();
+    let artifactScenario: 'mixed-obj-first' | 'non-glb-only' = 'mixed-obj-first';
+
+    gateway.options.fetcher = (async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/api/v1/media/models')) {
+        return Response.json({
+          models: [
+            { model: 'hy-3d-3.6', kind: '3d_generations', capabilities: { operations: ['retopology'] } },
+            { model: 'tripo-4.0', kind: '3d_generations', capabilities: {} },
+            { model: 'tripo-3.0', kind: '3d_generations', capabilities: {} },
+          ],
+        });
+      }
+      if (target.endsWith('/api/v1/media/3d/tasks') && init.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        submitted.push(body);
+        return Response.json({ task_id: `hy_task_${submitted.length}` });
+      }
+      if (target.includes('/api/v1/media/3d/tasks/hy_task_')) {
+        if (artifactScenario === 'non-glb-only') {
+          return Response.json({
+            status: 'succeeded',
+            artifacts: [
+              { name: 'model', format: 'obj', content_path: '/api/v1/media/3d/content/model.obj' },
+              { name: 'preview', format: 'png', content_path: '/api/v1/media/3d/content/preview.png' },
+            ],
+          });
+        }
+        return Response.json({
+          status: 'succeeded',
+          artifacts: [
+            { name: 'model', format: 'obj', content_path: '/api/v1/media/3d/content/model.obj' },
+            { name: 'result', format: 'glb', content_path: '/api/v1/media/3d/content/result.glb' },
+          ],
+        });
+      }
+      if (target.includes('/api/v1/media/3d/content/result.glb')) {
+        return new Response(glbBytes, { status: 200, headers: { 'Content-Type': 'model/gltf-binary' } });
+      }
+      if (target.includes('/api/v1/media/3d/content/model.obj')) {
+        throw new Error('must never download OBJ artifact when GLB is required');
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as Fetcher;
+
+    try {
+      await gateway.configureProvider('opendesign', { apiKey: 'od_hy3d_key', baseUrl: productionApi });
+
+      // 1) Non-Tripo text_to_model preserves native params, skips Tripo defaults, and picks explicit GLB over OBJ named "model"
+      const baseRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-t2m-passthrough',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        prompt: 'Stylized ceramic teapot',
+        parameters: { slim: false, enable_pbr: true, face_count: 500000, generate_type: 'Normal', face_limit: true },
+      });
+      assert.equal(baseRun.result.model, 'hy-3d-3.6');
+      assert.equal(baseRun.result.faceLimit, undefined);
+      assert.deepEqual(submitted[0], {
+        model: 'hy-3d-3.6',
+        operation: 'text_to_model',
+        prompt: 'Stylized ceramic teapot',
+        parameters: { enable_pbr: true, face_count: 500000, generate_type: 'Normal', face_limit: true },
+      });
+
+      // 2) Server-advertised capabilities.operations ("retopology") is allowed and passes native params through
+      const retopoRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-retopo-advertised',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        parameters: { operation: 'retopology', slim: false, original_model_task_id: 'hy_task_1', target_faces: 12000 },
+      });
+      assert.equal(retopoRun.result.operation, 'retopology');
+      assert.deepEqual(submitted[1], {
+        model: 'hy-3d-3.6',
+        operation: 'retopology',
+        parameters: { original_model_task_id: 'hy_task_1', target_faces: 12000 },
+      });
+
+      // 3) Unverified future Tripo major version (tripo-4.0) does NOT silently inherit Tripo v3 hardcoding
+      await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'tripo4-native-passthrough',
+        capabilityId: '3d-asset',
+        model: 'opendesign:tripo-4.0',
+        prompt: 'Futuristic lantern',
+        parameters: { slim: false, v4_mode: 'ultra' },
+      });
+      assert.deepEqual(submitted[2], {
+        model: 'tripo-4.0',
+        operation: 'text_to_model',
+        prompt: 'Futuristic lantern',
+        parameters: { v4_mode: 'ultra' },
+      });
+
+      // 4) Unadvertised operations (motion, rig, rig_retarget, /v3/custom) are rejected locally before submitting
+      const submittedBeforeRejects = submitted.length;
+      for (const badOp of ['motion', 'rig', 'rig_retarget', '/v3/custom']) {
+        await assert.rejects(
+          api.call('openmotion_capability_run', {
+            action: 'run',
+            requestId: `hy3d-reject-${badOp.replace(/[^a-z0-9]/gi, '_')}`,
+            capabilityId: '3d-asset',
+            model: 'opendesign:hy-3d-3.6',
+            parameters: { operation: badOp, original_model_task_id: 'hy_task_1', slim: false },
+          }),
+          /Unsupported 3d-asset operation/,
+        );
+      }
+      assert.equal(submitted.length, submittedBeforeRejects, 'rejected operations must never submit paid tasks');
+
+      // 5) Tripo-only rigPreset and implicit original_model_task_id auto-rig fail fast on non-Tripo models
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-reject-rig-preset',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'Knight',
+          options: { rigPreset: 'mixamo-idle' },
+          parameters: { slim: false },
+        }),
+        /only supported on Tripo models/,
+      );
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-reject-auto-task-id',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          parameters: { original_model_task_id: 'hy_task_1', slim: false },
+        }),
+        /requires an explicit parameters\.operation/,
+      );
+
+      // 6) Non-Tripo response containing only OBJ/PNG fails clearly without downloading non-GLB artifacts
+      artifactScenario = 'non-glb-only';
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-non-glb-only',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'OBJ only asset',
+          parameters: { slim: false },
+        }),
+        /without a downloadable GLB model artifact.*model\(obj\).*preview\(png\)/,
+      );
+    } finally {
+      clearOpenDesign3dDiscoveryCache();
+      await gateway.close();
+    }
+  }));

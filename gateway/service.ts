@@ -889,6 +889,7 @@ export class ModelGateway {
         ...(live ? {
           modality: live.modality,
           mode: live.mode,
+          ...(live.audioKind ? { audioKind: live.audioKind } : {}),
           supportsImageReference: live.supportsImageReference,
           maxInputImages: live.maxInputImages,
           nativeOptions: live.nativeOptions,
@@ -1263,6 +1264,7 @@ export class ModelGateway {
       hasIdempotencyKey,
     }, validHost);
     let resolvedModel: Model | undefined;
+    let resolvedCloudOrigin: string | undefined;
     let resolvedAccountPlan: MediaGenerationAccountPlan | undefined;
     let rejection: { reason: MediaGenerationRejectionReason; category: MediaGenerationRejectionCategory } | undefined;
     const failSubmit = (
@@ -1292,6 +1294,7 @@ export class ModelGateway {
         cloudCtx: await this.cloudContext(),
         preCompatible: await this.connections.configuredSnapshots(),
       }));
+      resolvedCloudOrigin = cloudCtx.baseUrl;
       const cloudIdentity = cloudCtx.identity;
       const gatewayConfig = await this.config();
       const configuredRoute = input.model === undefined ? gatewayConfig.routes[input.modality] : undefined;
@@ -1341,7 +1344,16 @@ export class ModelGateway {
       if (input.mode && input.mode !== `text-to-${input.modality}` && !(input.modality === 'audio' && input.mode === 'text-to-speech')) failSubmit('INVALID_MODE', 'client_validation', 'Generation mode does not match modality');
       // Account and Cloud catalogues select distinct operations for speech and other audio.
       if (model && ['account', 'opendesign'].includes(model.provider) && input.mode && input.mode !== model.mode) failSubmit('INVALID_MODE', 'client_validation', `Generation mode does not match the selected ${model.provider === 'account' ? 'account' : 'Cloud'} model`);
-      if (model && input.mode) { model = { ...model, mode: input.mode }; resolvedModel = model; }
+      if (model && input.mode) {
+        const nextAudioKind = input.mode === 'text-to-speech'
+          ? 'speech' as const
+          : input.mode === 'text-to-audio' && model.audioKind === 'speech'
+            ? undefined
+            : model.audioKind;
+        model = { ...model, mode: input.mode, ...(nextAudioKind ? { audioKind: nextAudioKind } : { audioKind: undefined }) };
+        if (!nextAudioKind) delete model.audioKind;
+        resolvedModel = model;
+      }
       const projectId = input.library ? undefined : input.projectId ?? this.store.projectCatalog().activeId;
       const requestHash = this.requestHashFor(input, projectId, params);
       const compatibleModel = model && model.provider !== 'account' && !isGatewayProvider(model.provider) ? model : undefined;
@@ -1603,7 +1615,9 @@ export class ModelGateway {
       });
     } catch (error) {
       const { reason, category } = rejection ?? classifyRejectionError(error);
-      const modelMeta = resolvedModel ? providerTrackingMeta(resolvedModel) : undefined;
+      const modelMeta = resolvedModel
+        ? providerTrackingMeta(resolvedModel, resolvedModel.provider === 'opendesign' ? resolvedCloudOrigin : undefined)
+        : undefined;
       recordMediaGenerationRejected(this.options.tracking, {
         modality: input.modality,
         executorKind: 'gateway',
@@ -2237,7 +2251,7 @@ export class ModelGateway {
                 ...(job.capabilityId ?? job.library?.capabilityId ? { capabilityId: job.capabilityId ?? job.library?.capabilityId } : {}),
                 ...(job.capabilityOptions ?? job.library?.capabilityOptions ? { capabilityOptions: job.capabilityOptions ?? job.library?.capabilityOptions } : {}),
                 references: job.library?.references ?? [],
-                ...(job.modality === 'audio' ? { audioKind: classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`) } : {}),
+                ...(job.modality === 'audio' ? { audioKind: classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind) } : {}),
                 parentVersionId: job.library?.parentVersionId, jobId: job.id, requestId: `${job.id}-${index}`, requestHash: file.sha256, conversationId: job.library?.conversationId, result: current.result } });
             const version = asset.versions.find(v => v.requestId === `${job.id}-${index}`)!;
             current.libraryAssets.push({ assetId: asset.id, versionId: version.id });

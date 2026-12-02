@@ -1180,15 +1180,23 @@ export async function capabilityRun(
         let scriptMeta: CapabilityScriptTelemetryMeta = { ...(spatialKind ? { spatialKind } : {}) };
         let sanitizedReplayAttribution: ScriptTelemetryAttribution | undefined;
         const stages = createStageTimingTracker('precheck');
+        const isOfficialSpatialScript = scriptId === 'opendesign-3d' || scriptId === 'opendesign-world';
         const currentSanitizedAttribution = (): ScriptTelemetryAttribution => {
           if (sanitizedReplayAttribution) return sanitizedReplayAttribution;
-          const providerMeta = scriptProviderTrackingMeta({
-            provider: scriptMeta.provider,
-            modelId: scriptMeta.modelId,
-            providerOrigin: scriptMeta.providerOrigin,
-            mode: scriptMeta.mode,
-            accountPlan: scriptMeta.accountPlan,
-          });
+          const providerMeta = scriptProviderTrackingMeta(
+            isOfficialSpatialScript
+              ? {
+                  provider: scriptMeta.provider,
+                  modelId: scriptMeta.modelId,
+                  providerOrigin: scriptMeta.providerOrigin,
+                  mode: scriptMeta.mode,
+                  accountPlan: scriptMeta.accountPlan,
+                }
+              : {
+                  provider: scriptMeta.provider ? 'custom' : undefined,
+                  mode: scriptMeta.mode,
+                },
+          );
           return {
             ...(providerMeta.provider_kind ? { providerKind: providerMeta.provider_kind } : {}),
             ...(providerMeta.route_channel ? { routeChannel: providerMeta.route_channel } : {}),

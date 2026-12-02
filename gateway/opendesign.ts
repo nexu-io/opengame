@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { GenerationJob, Model } from '../shared/gateway.ts';
-import { isSfxModel } from '../shared/audio-kind.ts';
+import { isSfxModel, isSpeechModel } from '../shared/audio-kind.ts';
 import { openDesignImageReferenceCap } from '../shared/opendesign-models.ts';
 import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
 import { apiJson, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
@@ -60,23 +60,34 @@ function routingMetadata(row: any): { description?: string; recommendedCapabilit
 }
 
 /** Shared parser for `/api/v1/media/models` rows across OpenDesign Cloud (API key) and signed-in Account. */
+function openDesignAudioKind(kind: unknown): 'speech' | 'music' | 'sfx' | undefined {
+  if (kind === 'audio_sound_effects') return 'sfx';
+  if (kind === 'audio_music') return 'music';
+  if (kind === 'audio_speech' || kind === 'audio') return 'speech';
+  return undefined;
+}
+
 export function parseOpenDesignMediaCatalog(rows: unknown[], provider: 'opendesign' | 'account'): ParsedOpenDesignMediaModel[] {
   const idPattern = provider === 'account' ? ACCOUNT_MODEL_ID_PATTERN : CLOUD_MODEL_ID_PATTERN;
   return rows
     .filter((row: any) => typeof row?.model === 'string' && idPattern.test(row.model)
       && ['image', 'video', 'audio', 'audio_speech', 'audio_music', 'audio_sound_effects'].includes(row.kind))
-    .map((row: any) => ({
-      id: `${provider}:${row.model}`,
-      provider,
-      modelId: row.model,
-      label: row.model,
-      modality: row.kind.startsWith('audio') ? 'audio' : row.kind,
-      mode: row.kind === 'audio_music' || row.kind === 'audio_sound_effects' ? 'text-to-audio' : row.kind.startsWith('audio') ? 'text-to-speech' : 'text-to-' + row.kind,
-      enabled: row.enabled !== false,
-      source: 'live' as const,
-      ...routingMetadata(row),
-      ...inputImages(row, provider),
-    }));
+    .map((row: any) => {
+      const audioKind = openDesignAudioKind(row.kind);
+      return {
+        id: `${provider}:${row.model}`,
+        provider,
+        modelId: row.model,
+        label: row.model,
+        modality: row.kind.startsWith('audio') ? 'audio' : row.kind,
+        mode: row.kind === 'audio_music' || row.kind === 'audio_sound_effects' ? 'text-to-audio' : row.kind.startsWith('audio') ? 'text-to-speech' : 'text-to-' + row.kind,
+        ...(audioKind ? { audioKind } : {}),
+        enabled: row.enabled !== false,
+        source: 'live' as const,
+        ...routingMetadata(row),
+        ...inputImages(row, provider),
+      };
+    });
 }
 
 export async function cloudModels(baseUrl: string, key: string, fetcher: Fetcher = publicProviderFetch, signal?: AbortSignal): Promise<Model[]> {
@@ -168,7 +179,7 @@ export function buildOpenDesignMediaRequest(
   uploadedIds: string[],
 ): { endpoint: string; payload: Record<string, unknown> } {
   const audio = job.modality === 'audio';
-  const speech = audio && job.model.mode === 'text-to-speech';
+  const speech = audio && isSpeechModel(job.model);
   const soundEffects = audio && !speech && isSfxModel(job.model);
   if (audio) {
     const { voice, ...audioOptions } = parameters;

@@ -41,7 +41,6 @@ import {
 } from '../tracking/tool-fields.ts';
 import { productionApi } from './opendesign.ts';
 
-const APPROVED_SPATIAL_MODELS = new Set(['tripo-3.0', 'worldlabs-atlas']);
 const MAX_OUTPUT_BYTES_FIELD = 536_870_912;
 
 export function clampMs(value: number): number {
@@ -85,16 +84,20 @@ export function extractRequestReferenceMeta(input?: {
   return { referenceCount, isEdit };
 }
 
-export function providerTrackingMeta(model: Model) {
+export function providerTrackingMeta(model: Model, providerOrigin?: string) {
+  const normalizedOrigin = typeof providerOrigin === 'string' ? providerOrigin.trim().replace(/\/+$/, '') : '';
+  const isCustomCloudOrigin = model.provider === 'opendesign' && normalizedOrigin.length > 0 && normalizedOrigin !== productionApi;
   const provider_kind: 'builtin' | 'custom' | 'account' | 'agent' =
-    model.provider === 'account' ? 'account'
-      : model.provider === 'codex' ? 'agent'
-        : isGatewayProvider(model.provider) ? 'builtin' : 'custom';
+    isCustomCloudOrigin ? 'custom'
+      : model.provider === 'account' ? 'account'
+        : model.provider === 'codex' ? 'agent'
+          : isGatewayProvider(model.provider) ? 'builtin' : 'custom';
   const route_channel: MediaGenerationRouteChannel =
-    model.provider === 'account' ? 'amr_account'
-      : model.provider === 'opendesign' ? 'amr_opendesign'
-        : model.provider === 'codex' ? 'byok_agent'
-          : isGatewayProvider(model.provider) ? 'byok_builtin' : 'byok_custom';
+    isCustomCloudOrigin ? 'byok_custom'
+      : model.provider === 'account' ? 'amr_account'
+        : model.provider === 'opendesign' ? 'amr_opendesign'
+          : model.provider === 'codex' ? 'byok_agent'
+            : isGatewayProvider(model.provider) ? 'byok_builtin' : 'byok_custom';
   const model_provider = provider_kind !== 'custom' && slug.test(model.provider) ? model.provider : undefined;
   const model_id = provider_kind !== 'custom' && model.source !== 'custom' && modelIdPattern.test(model.modelId)
     ? model.modelId : undefined;
@@ -102,7 +105,7 @@ export function providerTrackingMeta(model: Model) {
     ? model.mode as MediaGenerationMode : undefined;
   let audio_kind: MediaGenerationAudioKind | undefined;
   if (model.modality === 'audio') {
-    const rawKind = classifyAudioKind(model.id, model.mode, 'generated', `${model.modelId} ${model.label}`);
+    const rawKind = classifyAudioKind(model.id, model.mode, 'generated', `${model.modelId} ${model.label}`, model.audioKind);
     audio_kind = rawKind === 'speech' || rawKind === 'music' || rawKind === 'sfx' ? rawKind : 'other';
   }
   return {
@@ -135,37 +138,33 @@ export function scriptProviderTrackingMeta(input: {
   if (!input.provider) {
     return generation_mode ? { generation_mode } : {};
   }
+  const normalizedOrigin = typeof input.providerOrigin === 'string' ? input.providerOrigin.trim().replace(/\/+$/, '') : '';
+  const validModelId = input.modelId && modelIdPattern.test(input.modelId) ? input.modelId : undefined;
   if (input.provider === 'account') {
-    const model_id = input.modelId && APPROVED_SPATIAL_MODELS.has(input.modelId) ? input.modelId : undefined;
+    if (normalizedOrigin !== productionApi) {
+      return {
+        provider_kind: 'custom' as const,
+        route_channel: 'byok_custom' as const,
+        ...(generation_mode ? { generation_mode } : {}),
+      };
+    }
     const account_plan = normalizeAccountPlan(input.accountPlan);
     return {
       provider_kind: 'account' as const,
       route_channel: 'amr_account' as const,
       model_provider: 'account',
-      ...(model_id ? { model_id } : {}),
+      ...(validModelId ? { model_id: validModelId } : {}),
       ...(generation_mode ? { generation_mode } : {}),
       ...(account_plan ? { account_plan } : {}),
     };
   }
-  if (input.provider === 'opendesign') {
-    const model_id = input.modelId && APPROVED_SPATIAL_MODELS.has(input.modelId) ? input.modelId : undefined;
-    return {
-      provider_kind: 'builtin' as const,
-      route_channel: 'amr_opendesign' as const,
-      model_provider: 'opendesign',
-      ...(model_id ? { model_id } : {}),
-      ...(generation_mode ? { generation_mode } : {}),
-    };
-  }
-  if (input.provider === 'env') {
-    const normalizedOrigin = input.providerOrigin?.replace(/\/+$/, '');
-    const isProdSpatial = normalizedOrigin === productionApi && !!input.modelId && APPROVED_SPATIAL_MODELS.has(input.modelId);
-    if (isProdSpatial) {
+  if (input.provider === 'opendesign' || input.provider === 'env') {
+    if (normalizedOrigin === productionApi) {
       return {
         provider_kind: 'builtin' as const,
         route_channel: 'amr_opendesign' as const,
         model_provider: 'opendesign',
-        model_id: input.modelId,
+        ...(validModelId ? { model_id: validModelId } : {}),
         ...(generation_mode ? { generation_mode } : {}),
       };
     }
@@ -192,7 +191,7 @@ export function generationTrackingFields(job: GenerationJob) {
   const account_plan = job.model.provider === 'account' ? job.accountPlan : undefined;
   return {
     executor_kind: 'gateway' as const,
-    ...providerTrackingMeta(job.model),
+    ...providerTrackingMeta(job.model, job.providerOrigin),
     ...(capability_id ? { capability_id } : {}),
     entry_surface,
     destination,
@@ -401,13 +400,18 @@ export function sanitizeScriptTelemetryAttribution(raw: unknown): {
     rec.routeChannel === 'amr_account' || rec.routeChannel === 'amr_opendesign'
     || rec.routeChannel === 'byok_builtin' || rec.routeChannel === 'byok_agent' || rec.routeChannel === 'byok_custom'
       ? rec.routeChannel : undefined;
-  const modelProvider = providerKind !== 'custom' && (rec.modelProvider === 'account' || rec.modelProvider === 'opendesign')
-    ? rec.modelProvider : undefined;
-  const modelId = providerKind !== 'custom' && typeof rec.modelId === 'string' && APPROVED_SPATIAL_MODELS.has(rec.modelId)
+  const isOfficialAccount = providerKind === 'account' && routeChannel === 'amr_account';
+  const isOfficialCloud = providerKind === 'builtin' && routeChannel === 'amr_opendesign';
+  const modelProvider = isOfficialAccount && rec.modelProvider === 'account'
+    ? 'account'
+    : isOfficialCloud && rec.modelProvider === 'opendesign'
+      ? 'opendesign'
+      : undefined;
+  const modelId = (isOfficialAccount || isOfficialCloud) && typeof rec.modelId === 'string' && modelIdPattern.test(rec.modelId)
     ? rec.modelId : undefined;
   const generationMode = typeof rec.generationMode === 'string' && (mediaGenerationModes as readonly string[]).includes(rec.generationMode)
     ? rec.generationMode as MediaGenerationMode : undefined;
-  const accountPlan = providerKind === 'account' ? normalizeAccountPlan(rec.accountPlan) : undefined;
+  const accountPlan = isOfficialAccount ? normalizeAccountPlan(rec.accountPlan) : undefined;
   const clean = {
     ...(providerKind ? { providerKind } : {}),
     ...(routeChannel ? { routeChannel } : {}),

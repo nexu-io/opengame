@@ -262,7 +262,7 @@ export const asset3dCapabilityControls: readonly CapabilityControl[] = [
   },
   {
     key: 'quality',
-    label: 'Mesh face budget',
+    label: 'Mesh face budget (Tripo 3.0)',
     defaultValue: 'hero-balanced',
     choices: [
       { value: 'prop-low', label: 'Prop (≤5k faces)', prompt: 'low-poly face budget (~5,000 faces; automatic WebP texture slimming) for signature weapons or instanced foreground landmarks (reuse >= 2)' },
@@ -272,7 +272,7 @@ export const asset3dCapabilityControls: readonly CapabilityControl[] = [
   },
   {
     key: 'rigPreset',
-    label: 'Rig / animation preset',
+    label: 'Rig / animation preset (Tripo 3.0)',
     defaultValue: 'none',
     choices: [
       { value: 'none', label: 'Static mesh only (rigid objects)', prompt: 'unrigged static PBR GLB for rigid vehicles, weapons, and instanced props only — never use with DIY bounding-box skinning for articulated humanoids' },
@@ -830,7 +830,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
   {
     id: '3d-asset',
     title: '3D asset generation',
-    summary: 'Generate PBR textured 3D mesh assets (.glb) from a clean isolated concept image (preferred) or text, with automatic texture slimming and real Mixamo humanoid rigging. Allocate 3D budget first to P0 near-camera focal subjects: for animated humanoid heroes/bosses/NPCs, prefer operation="rig_retarget" with multi-clip presets ("mixamo-locomotion" or "mixamo-combat", up to 5 clips in one retarget step) from front empty-handed A-pose concepts, or upgrade any existing 0-clip rigged asset in 1 step via operation="retarget" reusing its rigTaskId; use static image_to_model for rigid vehicles, weapons, and 1–2 reusable foreground props.',
+    summary: 'Generate PBR textured 3D mesh assets (.glb) from a clean isolated concept image (preferred) or text, with automatic texture slimming and real Mixamo humanoid rigging. Allocate 3D budget first to P0 near-camera focal subjects: for animated humanoid heroes/bosses/NPCs on tripo-3.0, prefer operation="rig_retarget" with multi-clip presets ("mixamo-locomotion" or "mixamo-combat", up to 5 clips in one retarget step) from front empty-handed A-pose concepts, or upgrade any existing 0-clip rigged asset in 1 step via operation="retarget" reusing its rigTaskId; use static image_to_model for rigid vehicles, weapons, and 1–2 reusable foreground props. Note: rigPreset, quality face budgets, rig/retarget, and chained operations are Tripo 3.0 only; other 3D models support text_to_model, image_to_model, multiview_to_model (and any server-advertised capabilities.operations via parameters.operation) with model-native parameters and GLB output.',
     modality: '3d',
     category: 'generate',
     icon: 'box-3-line',
