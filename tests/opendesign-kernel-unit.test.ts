@@ -14,7 +14,7 @@ import {
   kernelInstructions,
   kernelToolAnnotations,
 } from '../shared/opendesign-kernel-tools.ts';
-import { phase1Tools, phase1McpCapabilities, phase1TransportTool } from '../shared/phase1-tools.ts';
+import { phase1Tools, phase1McpCapabilities, phase1TransportTool, validateInput } from '../shared/phase1-tools.ts';
 import { STUDIO_SPECS, describeStudio, summarizeStudioSpecs } from '../shared/registries/studio-registry.ts';
 import { KERNEL_GATE_LIMITS } from '../shared/registries/types.ts';
 import {
@@ -1711,6 +1711,64 @@ test('every opendesign://workflow/* resource adapts legacy tool names and URIs w
         assert.ok(keys.includes('target'), `${resource.uri} target-scoped call ${tool}(${args}) is missing target`);
       }
     }
+
+    // Validate every documented JSON argument template (fenced and inline) against shipped Kernel v2 schemas.
+    const sanitizePlaceholders = (val: unknown): unknown => {
+      if (typeof val === 'string') {
+        if (val === '<new-uuid>' || val === 'A' || val === 'A1' || val === 'B' || val === 'B1') {
+          return '00000000-0000-4000-8000-000000000001';
+        }
+        return val.replace(/<[^>]+>/g, 'sample-id');
+      }
+      if (Array.isArray(val)) return val.map(sanitizePlaceholders);
+      if (val && typeof val === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+          if ((k === 'assetId' || k === 'versionId' || k === 'parentVersionId' || k === 'conversationId') && typeof v === 'string') {
+            out[k] = '00000000-0000-4000-8000-000000000001';
+          } else {
+            out[k] = sanitizePlaceholders(v);
+          }
+        }
+        return out;
+      }
+      return val;
+    };
+    const jsonCandidates = [
+      ...[...content.matchAll(/```json\n([\s\S]*?)```/g)].map(m => m[1].trim()),
+      ...[...content.matchAll(/`(\{[^`\n]+\})`/g)].map(m => m[1].trim()),
+    ];
+    for (const raw of jsonCandidates) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { continue; }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      const obj = parsed as Record<string, unknown>;
+      assert.ok(
+        !['generate', 'models', 'inspect', 'transcript', 'search_models', 'browse_models', 'acquire_model'].includes(String(obj.action ?? '')),
+        `${resource.uri} leaked legacy action="${String(obj.action)}" in JSON template: ${raw.slice(0, 120)}`,
+      );
+      let targetTool: string | null = null;
+      let targetArgs: unknown = obj;
+      if (typeof obj.tool === 'string' && obj.arguments && typeof obj.arguments === 'object') {
+        targetTool = obj.tool;
+        targetArgs = obj.arguments;
+      } else if ('requestId' in obj && ('model' in obj || 'capabilityId' in obj)) {
+        targetTool = 'opendesign_capability_run';
+      } else if (typeof obj.target === 'string' && ['studios', 'capabilities', 'providers', 'models', 'automation', 'workspace'].includes(obj.target)) {
+        targetTool = 'opendesign_discover';
+      } else if (typeof obj.kind === 'string' && ['templates', 'skills', 'design_systems', 'models_2d', 'models_3d', 'workflows'].includes(obj.kind)) {
+        targetTool = 'opendesign_catalog';
+      } else if (obj.action === 'status' && 'jobId' in obj) {
+        targetTool = 'opendesign_job_read';
+      }
+      if (!targetTool) continue;
+      const toolSchema = schemaByTool.get(targetTool);
+      assert.ok(toolSchema, `${resource.uri} JSON template references unknown tool ${targetTool}`);
+      assert.doesNotThrow(
+        () => validateInput(toolSchema as any, sanitizePlaceholders(targetArgs)),
+        `${resource.uri} JSON template failed ${targetTool} validateInput: ${raw.slice(0, 140)}`,
+      );
+    }
   }
 
   // Targeted semantic adaptation checks across studios and multi-purpose legacy tools.
@@ -1734,12 +1792,27 @@ test('every opendesign://workflow/* resource adapts legacy tool names and URIs w
   assert.match(v2DesignExport.content, /opendesign_studio_action\(studio="design", action="import"\)/);
   assert.match(v2DesignExport.content, /opendesign_studio_action\(studio="design", action="open_in"\)/);
 
-  const v2Fal = JSON.parse((await readWorkflowResource('opendesign://workflow/media/fal', '/unused')).text);
-  assert.match(v2Fal.content, /These are `opendesign_capability_run` arguments/);
-  assert.doesNotMatch(v2Fal.content, /\{"action":"generate","requestId":/);
+  for (const providerUri of [
+    'opendesign://workflow/media/fal',
+    'opendesign://workflow/media/account',
+    'opendesign://workflow/media/compatible',
+    'opendesign://workflow/media/atlascloud',
+    'opendesign://workflow/media/codex',
+  ]) {
+    const providerDoc = JSON.parse((await readWorkflowResource(providerUri, '/unused')).text);
+    assert.doesNotMatch(providerDoc.content, /\{"action":"generate","requestId":/, providerUri);
+    assert.doesNotMatch(providerDoc.content, /\{"action":"models",/, providerUri);
+  }
+  const v2Compatible = JSON.parse((await readWorkflowResource('opendesign://workflow/media/compatible', '/unused')).text);
+  assert.match(v2Compatible.content, /\{"target":"capabilities","action":"list","modality":"audio"\}/);
+  assert.match(v2Compatible.content, /\{"capabilityId":"asr-transcribe","projectId":/);
+  const v2Audio = JSON.parse((await readWorkflowResource('opendesign://workflow/game/audio', '/unused')).text);
+  assert.match(v2Audio.content, /\{"target":"providers","modality":"audio"\}/);
 
   const v2Sourcing = JSON.parse((await readWorkflowResource('opendesign://workflow/game/sourcing', '/unused')).text);
   assert.match(v2Sourcing.content, /opendesign_catalog\(kind="models_2d"\|"models_3d", action="search"\|"list"\)/);
+  assert.match(v2Sourcing.content, /\{"kind":"models_3d","action":"search","query":"low-poly lighthouse"\}/);
+  assert.match(v2Sourcing.content, /\{"kind":"models_3d","action":"list","query":"lighthouse"\}/);
   assert.match(v2Sourcing.content, /opendesign_asset_write\(action="acquire_catalog"/);
 
   const v2Jobs = JSON.parse((await readWorkflowResource('opendesign://workflow/media/jobs', '/unused')).text);

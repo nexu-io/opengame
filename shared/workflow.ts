@@ -236,7 +236,7 @@ function resolveContextualKernelV2Label(tool: string, before: string, after: str
     }
   }
   if (tool === 'openmotion_asset_manage') {
-    if (/\b(?:search_models|browse_models)\b/.test(after)) {
+    if (/\b(?:search_models|browse_models)\b|"kind":"models_(?:2d|3d)"/.test(after)) {
       return 'opendesign_catalog(kind="models_2d"|"models_3d", action="search"|"list")';
     }
     if (/\bacquire_model\b/.test(after)) return 'opendesign_asset_write(action="acquire_catalog")';
@@ -248,7 +248,7 @@ function resolveContextualKernelV2Label(tool: string, before: string, after: str
     if (/\btranscript\b/.test(after.slice(0, 80))) return 'opendesign_studio_action(studio="motion", action="captions")';
     if (/\bimport_to_project\b/.test(after.slice(0, 80))) return 'opendesign_file_write(action="import_asset", studio="motion"|"game"|"design")';
     if (/action\s*[=:]\s*"(?:get|read|list)"/.test(after.slice(0, 80))) return 'opendesign_asset_read';
-    if (/\bgenerate\b/i.test(before.slice(-80)) || /\bgenerate\b/i.test(after.slice(0, 80)) || /codex:image-generation/.test(before.slice(-80))) {
+    if (/\bgenerate\b/i.test(before.slice(-80)) || /\bgenerate\b/i.test(after.slice(0, 80)) || /codex:image-generation|submit through/i.test(before.slice(-80))) {
       return 'opendesign_capability_run';
     }
   }
@@ -420,9 +420,24 @@ export function adaptWorkflowForOpendesignKernel(content: string): string {
     /(These are |Its request templates are )`openmotion_assets_use`( arguments)/g,
     '$1`opendesign_capability_run`$2',
   );
-  if (adapted.includes('`opendesign_capability_run` arguments')) {
-    adapted = adapted.replace(/\{"action":"generate",(?="requestId":)/g, '{');
-  }
+  // Adapt legacy action-discriminated JSON argument templates across all provider and studio guides.
+  adapted = adapted.replace(/\{"action":"generate",(?="requestId":)/g, '{');
+  adapted = adapted.replace(/\{"action":"models",/g, '{"target":"models",');
+  adapted = adapted.replace(/\{"action":"inspect",/g, '{"target":"providers",');
+  adapted = adapted.replace(
+    /\{"action":"transcript","transcript":\{"command":"models"\}\}/g,
+    '{"target":"capabilities","action":"list","modality":"audio"}',
+  );
+  adapted = adapted.replace(
+    /\{"action":"transcript","transcript":\{"command":"submit",([^\n]+)\}\}/g,
+    '{"capabilityId":"asr-transcribe",$1}',
+  );
+  adapted = adapted.replace(/\{"action":"search_models",/g, '{"kind":"models_3d","action":"search",');
+  adapted = adapted.replace(
+    /\{"action":"browse_models","conversationId":"[^"]+",/g,
+    '{"kind":"models_3d","action":"list",',
+  );
+  adapted = adapted.replace(/\{"action":"browse_models",/g, '{"kind":"models_3d","action":"list",');
   adapted = adapted.replace(
     /then call `\{"action":"acquire_model","conversationId":"<conversation UUID>","id":"<selected result ID>"\}`/g,
     'then call `opendesign_asset_write(action="acquire_catalog", catalogId="<selected result ID>", dimension="2d"|"3d")`',
