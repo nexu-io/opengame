@@ -29,6 +29,17 @@ const wx = {
 vi.mock('./wechatClient', async importOriginal => ({ ...(await importOriginal<typeof import('./wechatClient')>()), wechatClient: wx }));
 const handoff = vi.fn();
 vi.mock('../../motion/superAgentHandoff', () => ({ queueSuperAgentHandoff: (payload: unknown) => handoff(payload) }));
+
+/** Choosing a platform hands the publish to the Agent exactly once; the panel's own work afterwards adds no Agent turns. */
+function expectPlatformHandoff() {
+  expect(handoff).toHaveBeenCalledTimes(1);
+  expect(handoff).toHaveBeenCalledWith(expect.objectContaining({
+    mode: 'game',
+    autoSend: true,
+    hiddenInstructions: expect.stringContaining('in the publish panel'),
+  }));
+  handoff.mockClear();
+}
 const startBgTask = vi.fn();
 vi.mock('../backgroundSuperAgentTask', () => ({
   startBackgroundSuperAgentTask: (...args: unknown[]) => startBgTask(...args),
@@ -136,20 +147,22 @@ describe('gamePublishStore', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('OpenDesign is selected by default: picking WeChat also publishes its link without touching the conversation', async () => {
+  it('OpenDesign is selected by default: picking WeChat also publishes its link and hands the publish to the Agent once', async () => {
     gamePublishActions.open(input);
     expect(gamePublishSessionFor(input.artifactId)?.linkToo).toBe(true);
     gamePublishActions.choose(input.artifactId, 'wechat');
+    expectPlatformHandoff();
     expect(publish).toHaveBeenCalledWith('game', 'abc12345', expect.objectContaining({ filePath: 'index.html', deployMode: 'publish' }));
     expect(handoff).not.toHaveBeenCalled();
     await settle();
     expect(gamePublishSessionFor(input.artifactId)?.linkUrl).toBe('https://play.opendesign.app/g/abc');
   });
 
-  it('with OpenDesign unselected, picking WeChat does not publish the link or message the Agent', async () => {
+  it('with OpenDesign unselected, picking WeChat does not publish the link and only hands the publish to the Agent', async () => {
     gamePublishActions.open(input);
     gamePublishActions.setLinkToo(input.artifactId, false);
     gamePublishActions.choose(input.artifactId, 'wechat');
+    expectPlatformHandoff();
     await settle();
     expect(publish).not.toHaveBeenCalled();
     expect(handoff).not.toHaveBeenCalled();
@@ -177,10 +190,11 @@ describe('gamePublishStore', () => {
     expect(session.linkError).toBeUndefined();
   });
 
-  it('WeChat runs inside the right-hand panel with silent background porting and local CI actions', async () => {
+  it('WeChat runs inside the right-hand panel with silent background porting and local CI actions after one Agent handoff', async () => {
     gamePublishActions.open(input);
     gamePublishActions.setLinkToo(input.artifactId, false);
     gamePublishActions.choose(input.artifactId, 'wechat');
+    expectPlatformHandoff();
     await settle();
     expect(handoff).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
@@ -242,6 +256,7 @@ describe('gamePublishStore', () => {
   it('the upload key goes from the file chooser to the local service only, then the progress is read again', async () => {
     gamePublishActions.open(input);
     gamePublishActions.choose(input.artifactId, 'wechat');
+    expectPlatformHandoff();
     await settle();
     wx.saveKey.mockResolvedValue({ appid: 'wx0123456789abcdef', hasKey: true, savedAt: 'now' });
     wx.state.mockResolvedValue(wechatStatus('ip'));
@@ -262,15 +277,34 @@ describe('gamePublishStore', () => {
     expect(gamePublishSessionFor(input.artifactId)?.wechat?.status).toBeUndefined();
   });
 
-  it('other platforms run locally in the right panel without queueing Agent turns or writing chat entries', async () => {
+  it('other platforms hand the publish to the Agent once, then panel steps add no further Agent turns', async () => {
     gamePublishActions.open(input);
     gamePublishActions.setLinkToo(input.artifactId, false);
     gamePublishActions.choose(input.artifactId, 'itch');
+    expectPlatformHandoff();
     expect(handoff).not.toHaveBeenCalled();
     await settle();
     gamePublishActions.completeStep(input.artifactId, { platformId: 'itch', stepIndex: 0 });
     expect(handoff).not.toHaveBeenCalled();
     expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(1);
+  });
+
+  it('every platform choice hands the publish to the Agent with that platform\'s steps, so nothing is copied by hand', () => {
+    for (const id of ['wechat', 'douyin-minigame', 'qq', 'xiaohongshu', 'douyin', 'itch', 'telegram'] as const) {
+      resetGamePublishStore();
+      handoff.mockClear();
+      gamePublishActions.open(input);
+      gamePublishActions.setLinkToo(input.artifactId, false);
+      gamePublishActions.choose(input.artifactId, id);
+      const platform = gamePublishPlatform(id)!;
+      expect(handoff, id).toHaveBeenCalledTimes(1);
+      const payload = handoff.mock.calls[0][0] as { prompt: string; hiddenInstructions: string; existingChatId?: string; newChat: boolean; autoSend: boolean };
+      expect(payload, id).toMatchObject({ existingChatId: input.chatId, newChat: false, autoSend: true });
+      expect(payload.prompt, id).toContain(input.gameTitle);
+      for (const step of platform.steps) expect(payload.hiddenInstructions, id).toContain(step.title);
+      expect(payload.hiddenInstructions, id).toContain('never submit for review for the user');
+      expect(gamePublishSessionFor(input.artifactId)?.status, id).toMatchObject({ tone: 'running', key: 'The Agent is guiding you in the conversation' });
+    }
   });
 
   it('copying the link reports a failed copy as a failure', async () => {
@@ -285,6 +319,7 @@ describe('gamePublishStore', () => {
   it('other platforms also publish the OpenDesign link by default when signed in', async () => {
     gamePublishActions.open(input);
     gamePublishActions.choose(input.artifactId, 'itch');
+    expectPlatformHandoff();
     expect(publish).toHaveBeenCalledTimes(1);
     expect(handoff).not.toHaveBeenCalled();
     await settle();
@@ -424,9 +459,10 @@ describe('gamePublishStore', () => {
     expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(1);
   });
 
-  it('runs Douyin Mini Game directly in the panel without auto-queuing Agent messages, and supports on-demand help', async () => {
+  it('runs Douyin Mini Game in the panel after one Agent handoff, and supports on-demand help', async () => {
     gamePublishActions.open(input);
     gamePublishActions.choose(input.artifactId, 'douyin-minigame');
+    expectPlatformHandoff();
     expect(publish).toHaveBeenCalledTimes(1);
     expect(gamePublishSessionFor(input.artifactId)).toMatchObject({
       platformId: 'douyin-minigame', view: 'step', stepIndex: 0, toolCheck: undefined, linkToo: true, linkPublishing: true,
@@ -525,7 +561,7 @@ describe('gamePublishStore', () => {
     await settle();
   });
 
-  it('silently adapts blocking package errors in the background and rebuilds cleanly without touching the user chat', async () => {
+  it('silently adapts blocking package errors in the background and rebuilds cleanly without another user chat message', async () => {
     let fixed = false;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url.endsWith('/play/index.html')) {
@@ -546,6 +582,7 @@ describe('gamePublishStore', () => {
     gamePublishActions.open(input);
     gamePublishActions.setLinkToo(input.artifactId, false);
     gamePublishActions.choose(input.artifactId, 'xiaohongshu');
+    expectPlatformHandoff();
     await settle();
 
     expect(startBgTask).toHaveBeenCalledTimes(1);
@@ -593,6 +630,7 @@ describe('gamePublishStore', () => {
     gamePublishActions.open(input);
     gamePublishActions.setLinkToo(input.artifactId, false);
     gamePublishActions.choose(input.artifactId, 'xiaohongshu');
+    expectPlatformHandoff();
     await settle();
 
     // Auto-adapt runs at most once per build attempt, cleans up its temporary chat, and never loops.
@@ -673,12 +711,13 @@ describe('gamePublishStore', () => {
     expect((handoff.mock.calls.at(-1)![0] as { existingChatId?: string }).existingChatId).toBeUndefined();
   });
 
-  it('completes Douyin in the panel alone after opening the same game without its previous chat', async () => {
+  it('completes Douyin in the panel after opening the same game without its previous chat', async () => {
     publish.mockRejectedValueOnce(new Error('OpenDesign unavailable'));
     gamePublishActions.open(input);
     gamePublishActions.close(input.artifactId);
     gamePublishActions.open({ ...input, chatId: null });
     gamePublishActions.choose(input.artifactId, 'douyin-minigame');
+    expectPlatformHandoff();
     expect(gamePublishSessionFor(input.artifactId)).toMatchObject({ open: true, chatId: input.chatId, view: 'step', stepIndex: 0, linkPublishing: true });
     await settle();
     expect(gamePublishSessionFor(input.artifactId)).toMatchObject({ view: 'step', stepIndex: 0, linkError: { message: 'OpenDesign unavailable' } });
@@ -694,6 +733,7 @@ describe('gamePublishStore', () => {
   it('guest choosing a non-Telegram platform skips OpenDesign link publish and builds package cleanly', async () => {
     gamePublishActions.open(input);
     gamePublishActions.choose(input.artifactId, 'xiaohongshu', { signedIn: false });
+    expectPlatformHandoff();
     await settle();
     expect(publish).not.toHaveBeenCalled();
     expect(handoff).not.toHaveBeenCalled();

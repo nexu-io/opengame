@@ -504,8 +504,11 @@ export const gamePublishActions = {
     if (latest.linkToo && !latest.linkUrl && !latest.linkPublishing && options?.signedIn !== false && !options?.deferLink) {
       void gamePublishActions.publishLink(artifactId);
     }
+    // Every platform choice also hands the publish to the Agent in the game's conversation, so the user never copies a
+    // prompt: the Agent walks through the same steps the panel shows, and the panel stays as the reference and controls.
     if (platform.id === 'wechat') {
       gamePublishActions.startWechat(artifactId);
+      gamePublishActions.startPlatformAgent(artifactId);
       return;
     }
     if (platform.id === 'taptap') {
@@ -516,9 +519,11 @@ export const gamePublishActions = {
     }
     if (platform.devTool) {
       update(artifactId, { toolCheck: { toolId: platform.devTool, state: 'missing' } });
+      gamePublishActions.startPlatformAgent(artifactId);
       return;
     }
     enterStep(artifactId, platform, 0);
+    gamePublishActions.startPlatformAgent(artifactId);
   },
   /** The user says the developer tool is installed. OpenDesign does not check the machine yet. */
   confirmDevTool(artifactId: string) {
@@ -779,6 +784,50 @@ export const gamePublishActions = {
       ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
       // From a standalone preview (no conversation) the new conversation is created with the game in it, so the
       // preview and the publish panel stay beside the Agent's steps.
+      ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
+    });
+  },
+  /**
+   * Every platform except TapTap (which has its own CLI handoff): choosing the card hands the publish to the Agent in the
+   * game's conversation (a new one when the game has none). The Agent guides the user through the panel's steps one at a
+   * time and does the parts it can do itself; the panel keeps building packages and holding the controls. Each explicit
+   * choice of the card hands off again, so a failed send can be retried by choosing the platform once more.
+   */
+  startPlatformAgent(artifactId: string) {
+    const session = sessions.get(artifactId);
+    const platform = sessionPublishPlatform(session);
+    if (!session || !platform || platform.id === 'taptap') return;
+    const origin = typeof location === 'undefined' ? '' : location.origin;
+    const gameUrl = `${origin}/motion-api/games/${encodeURIComponent(session.gameId)}`;
+    const name = say(platform.name);
+    const steps = platform.steps.map((step, index) => [
+      `Step ${index + 1} of ${platform.steps.length}: ${step.title}. ${step.why}`,
+      ...step.todo.map((item, todoIndex) => `  ${todoIndex + 1}. ${item}`),
+      ...(step.links ?? []).map(link => `  ${link.label}: ${link.href}`),
+      ...(step.kind === 'package' ? ['  The publish panel builds this package automatically; point the user to its download button.'] : []),
+      ...(step.kind === 'link' ? ['  The publish panel publishes the OpenDesign game link; point the user to it.'] : []),
+    ].join('\n'));
+    const platformNotes = platform.id === 'wechat'
+      ? ['The panel ports the game to a WeChat Mini Game in the background and repairs it itself. Do not port it again; check progress with openmotion_game_wechat(id, action="status") and the "wechat" section of openmotion_read_workflow(workflow="game"). The user enters the AppID and upload key in the panel; never ask for the key contents.']
+      : platform.devTool
+        ? [`The panel first asks whether the user has installed the platform developer tool (${platform.devTool}). Start by helping with that.`]
+        : [];
+    update(artifactId, { status: { tone: 'running', key: 'The Agent is guiding you in the conversation' } });
+    queueSuperAgentHandoff({
+      prompt: say('Publish “{title}” to {name}', { title: session.gameTitle, name }),
+      hiddenInstructions: [
+        `The user chose ${platform.name}${session.picked ? ` (${session.picked})` : ''} in the publish panel for “${session.gameTitle}” (game ID ${session.gameId}). Guide them through publishing it there, in this conversation, one step at a time.`,
+        `The publish panel on the right shows the same ${platform.steps.length} steps and their buttons. The steps:`,
+        ...steps,
+        ...platformNotes,
+        `Game files: ${gameUrl}/files; export ZIP: ${gameUrl}/export; play: ${gameUrl}/play/.`,
+        'Start with the first step now: say in one or two sentences what the user does and which panel button or link to use, then wait for them. Do the parts you can do yourself (checking the game, its files and packages) without asking.',
+        'Never handle the user\'s passwords, codes, keys or tokens, never accept platform agreements, never answer qualification facts and never submit for review for the user. Do not claim platform actions you cannot verify.',
+      ].join('\n'),
+      mode: 'game',
+      newChat: !session.chatId,
+      autoSend: true,
+      ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
       ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
     });
   },

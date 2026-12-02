@@ -102,6 +102,9 @@ describe('GamePublish right-panel consolidation', () => {
     gamePublishActions.open({ artifactId: 'game:farm', chatId: 'chat-1', gameId: 'farm', gameTitle: 'Farm' });
     gamePublishActions.setLinkToo('game:farm', false);
     gamePublishActions.choose('game:farm', 'xiaohongshu', { signedIn: false });
+    // Choosing the platform hands the publish to the Agent once; the panel's own steps add no more turns.
+    expect(handoff).toHaveBeenCalledTimes(1);
+    handoff.mockClear();
     await settle();
 
     await act(async () => {
@@ -190,10 +193,13 @@ describe('GamePublish right-panel consolidation', () => {
     expect(handoff).not.toHaveBeenCalled();
   });
 
-  it('completes Douyin Mini Game directly inside the right-hand panel without touching the Agent', async () => {
+  it('completes Douyin Mini Game inside the right-hand panel after one Agent handoff', async () => {
     gamePublishActions.open({ artifactId: 'game:dy', chatId: 'chat-1', gameId: 'dy', gameTitle: 'Runner' });
     gamePublishActions.setLinkToo('game:dy', false);
     gamePublishActions.choose('game:dy', 'douyin-minigame', { signedIn: false });
+    // Choosing the platform hands the publish to the Agent once; the panel's own steps add no more turns.
+    expect(handoff).toHaveBeenCalledTimes(1);
+    handoff.mockClear();
 
     await act(async () => {
       root.render(
@@ -214,7 +220,7 @@ describe('GamePublish right-panel consolidation', () => {
     expect(handoff).not.toHaveBeenCalled();
   });
 
-  it('runs WeChat Mini Game as a 3-step workflow inside the right-hand panel without polluting the conversation', async () => {
+  it('runs WeChat Mini Game as a 3-step workflow inside the right-hand panel after one Agent handoff', async () => {
     const blockedStatus = {
       gameId: 'wx-game',
       appid: 'wx0123456789abcdef',
@@ -254,6 +260,9 @@ describe('GamePublish right-panel consolidation', () => {
     gamePublishActions.open({ artifactId: 'game:wx', chatId: 'chat-1', gameId: 'wx-game', gameTitle: 'Goose' });
     gamePublishActions.setLinkToo('game:wx', false);
     gamePublishActions.choose('game:wx', 'wechat', { signedIn: false });
+    // Choosing the platform hands the publish to the Agent once; the panel's own steps add no more turns.
+    expect(handoff).toHaveBeenCalledTimes(1);
+    handoff.mockClear();
     await settle();
 
     await act(async () => {
@@ -264,7 +273,7 @@ describe('GamePublish right-panel consolidation', () => {
       );
     });
 
-    // WeChat stays inside the right-hand panel as a 3-step stepper without touching the Agent.
+    // WeChat stays inside the right-hand panel as a 3-step stepper; its steps add no Agent turns.
     expect(handoff).not.toHaveBeenCalled();
     expect(host.querySelectorAll('.om-gp-stepper-item')).toHaveLength(3);
     expect(host.textContent).toContain('Configure WeChat Mini Game');

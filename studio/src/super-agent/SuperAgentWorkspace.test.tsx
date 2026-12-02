@@ -2293,12 +2293,17 @@ async function openDouyinPublishPanel(lookup: 'linked' | 'empty' | 'failed', loo
   return { render, panel, chatPath, linkedChat, onChatIdChange, lookupChat, loadLinkedChat, postToChat };
 }
 
-it('completes Douyin Mini Game publishing directly inside the right-hand panel without switching chats or posting turns', async () => {
-  const { panel, onChatIdChange, lookupChat, loadLinkedChat, postToChat } = await openDouyinPublishPanel('linked');
+it('completes Douyin Mini Game publishing inside the right-hand panel after one Agent handoff from a standalone preview', async () => {
+  const { panel, onChatIdChange, lookupChat, loadLinkedChat, postToChat, linkedChat } = await openDouyinPublishPanel('linked');
   expect(lookupChat).not.toHaveBeenCalled();
   expect(loadLinkedChat).not.toHaveBeenCalled();
-  expect(onChatIdChange).not.toHaveBeenCalled();
-  expect(postToChat).not.toHaveBeenCalled();
+  // Choosing the platform hands the publish to the Agent: from a standalone preview that starts one conversation
+  // holding the game (as TapTap does); the panel's own steps then add no more turns.
+  await vi.waitFor(() => expect(postToChat.mock.calls.some(([, body]) => JSON.stringify(body).includes('Publish “Sling Castle” to Douyin Mini Game'))).toBe(true));
+  expect(onChatIdChange).toHaveBeenCalledTimes(1);
+  expect(onChatIdChange).toHaveBeenCalledWith(linkedChat.id, true);
+  postToChat.mockClear();
+  onChatIdChange.mockClear();
   expect(panel()?.querySelector('h2')?.textContent).toBe('Douyin Mini Game');
   expect(panel()?.textContent).toContain('Get a Mini Game AppID');
   const nextStep = [...panel()!.querySelectorAll('button')].find(button => button.textContent === 'Next step');
@@ -2306,6 +2311,7 @@ it('completes Douyin Mini Game publishing directly inside the right-hand panel w
   await act(async () => nextStep!.click());
   expect(panel()?.textContent).toContain('I uploaded it');
   expect(postToChat).not.toHaveBeenCalled();
+  expect(onChatIdChange).not.toHaveBeenCalled();
 });
 
 it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon, and views/codes game artifacts', async () => {
