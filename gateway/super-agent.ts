@@ -113,6 +113,10 @@ import {
   type SuperAgentTurnInput,
   type SuperAgentUsage,
   SUPER_AGENT_MODE_IDS,
+  SUPER_AGENT_BILLING_ATTENTION_ERROR_RE,
+  SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE,
+  SUPER_AGENT_LOW_BALANCE_ERROR_RE,
+  SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE,
   SUPER_AGENT_TURN_TIMEOUT_MS,
 } from '../shared/super-agent.ts';
 import { resolveProviderSetupEntry, type ProviderSetupEntry } from '../shared/workspace-url.ts';
@@ -370,10 +374,10 @@ Rules:
 - Never fabricate command outputs, file paths, or test results. When you complete edits or coding tasks, end with a clean structured summary in the user's language covering: (1) outcome overview, (2) **Key changes / 主要改动** listing modified/created files and the core edits, and (3) **Verification / 验证结果** listing exact commands, tests, or checks executed and their pass/fail results (or explicitly noting anything not run).`;
 
 const ACTION_CARD_ERROR_MAX = 600;
-const PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-const LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
-const CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
-const BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
+const PLAN_ENTITLEMENT_ERROR_RE = SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE;
+const LOW_BALANCE_ERROR_RE = SUPER_AGENT_LOW_BALANCE_ERROR_RE;
+const CONCURRENCY_LIMIT_ERROR_RE = SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE;
+const BILLING_ATTENTION_ERROR_RE = SUPER_AGENT_BILLING_ATTENTION_ERROR_RE;
 const MEDIA_SETUP_ERROR_RE = /Selected model is unavailable|CAPABILITY_UNAVAILABLE|configure an available provider|no usable provider|no available provider|Provider account is not ready/i;
 
 function extractConcurrencyCounts(payload: Record<string, unknown> | null, errorText: string): { activeCount?: number; limitCount?: number } {

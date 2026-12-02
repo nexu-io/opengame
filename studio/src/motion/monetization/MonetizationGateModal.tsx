@@ -34,20 +34,12 @@ function hasEntitlementImproved(
   prevPlan: string | undefined,
   prevBalance: number | null,
   updated: AccountSummary | null | undefined,
-  options?: {
-    reason?: MonetizationGateRequest['reason'];
-    prevBillingUnavailable?: boolean;
-    manualCheck?: boolean;
-  },
 ): boolean {
-  if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable || updated.billingError) return false;
+  if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
   const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
   if (planChanged) return true;
   const nextBalance = parseBalanceNumber(updated.balance);
   if (prevBalance !== null && nextBalance !== null && nextBalance > prevBalance) return true;
-  if (options?.reason === 'billing_past_due' && (options.prevBillingUnavailable || options.manualCheck)) {
-    return true;
-  }
   return false;
 }
 
@@ -82,11 +74,7 @@ export function MonetizationGateModal() {
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [retryingResume, setRetryingResume] = useState(false);
 
-  const baselineRef = useRef<{ plan: string | undefined; balance: number | null; billingUnavailable: boolean }>({
-    plan: undefined,
-    balance: null,
-    billingUnavailable: false,
-  });
+  const baselineRef = useRef<{ plan: string | undefined; balance: number | null }>({ plan: undefined, balance: null });
   const pollAttemptsRef = useRef(0);
   const checkInFlightRef = useRef(false);
   const lastReturnCheckAtRef = useRef(0);
@@ -138,7 +126,6 @@ export function MonetizationGateModal() {
       baselineRef.current = {
         plan: readAccountPlan(summary),
         balance: parseBalanceNumber(summary?.balance),
-        billingUnavailable: Boolean(summary?.billingUnavailable || summary?.billingError),
       };
     });
     return () => {
@@ -193,11 +180,7 @@ export function MonetizationGateModal() {
     try {
       const updated = await gatewayRequest<AccountSummary>('settings/account?refresh=true');
       const { billingOk, planChanged } = evaluateEntitlementRefresh(baselineRef.current.plan, updated);
-      const improved = hasEntitlementImproved(baselineRef.current.plan, baselineRef.current.balance, updated, {
-        reason: current.reason,
-        prevBillingUnavailable: baselineRef.current.billingUnavailable,
-        manualCheck: !fromPoll,
-      });
+      const improved = hasEntitlementImproved(baselineRef.current.plan, baselineRef.current.balance, updated);
       const refreshExtra = {
         ...(current.studioId ? { studio_id: current.studioId } : {}),
         ...(current.modality ? { modality: current.modality } : {}),
@@ -433,6 +416,18 @@ export function MonetizationGateModal() {
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={handleDismiss}>
               {t('Not now')}
             </Button>
+            {isPastDue && gate.onRecovered && !recovered && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-mg-secondary"
+                data-testid="monetization-gate-billing-continue"
+                disabled={retryingResume}
+                onClick={() => void runOnRecovered(gate)}
+              >
+                {t("I've updated payment — continue")}
+              </Button>
+            )}
             <a
               className="om-mg-primary"
               href={pricingHref}

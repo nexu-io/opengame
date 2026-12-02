@@ -367,6 +367,44 @@ export type SuperAgentActionCard = {
   currentPlan?: string;
 };
 
+/** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
+export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
+export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
+export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
+export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
+
+export function matchesSuperAgentMonetizationError(
+  errorText: string,
+  cards: readonly Pick<SuperAgentActionCard, 'kind'>[],
+): boolean {
+  for (const card of cards) {
+    switch (card.kind) {
+      case 'billing_attention':
+        if (SUPER_AGENT_BILLING_ATTENTION_ERROR_RE.test(errorText)) return true;
+        break;
+      case 'top_up':
+        if (SUPER_AGENT_LOW_BALANCE_ERROR_RE.test(errorText)) return true;
+        break;
+      case 'concurrency_limit':
+        if (SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE.test(errorText)) return true;
+        break;
+      case 'upgrade_free':
+      case 'upgrade_go':
+      case 'upgrade_tier':
+        if (SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE.test(errorText)) return true;
+        break;
+      case 'sign_in':
+      case 'web_publish_sign_in':
+        if (SUPER_AGENT_SIGN_IN_ERROR_RE.test(errorText)) return true;
+        break;
+      default:
+        break;
+    }
+  }
+  return false;
+}
+
 export type SuperAgentToolValidation = {
   passed: boolean;
   verifier?: string;

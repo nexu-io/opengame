@@ -64,7 +64,8 @@
     "Payment method required": "待更新支付方式",
     "Saved — continues automatically once resolved": "已保留，处理后自动继续",
     "View billing": "查看账单",
-    "Billing updated — please continue.": "账单已更新，请继续。"
+    "Billing updated — please continue.": "账单已更新，请继续。",
+    "I've updated payment — continue": "我已更新支付方式，继续生成"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -131,7 +132,8 @@
     "Payment method required": "支払い方法の更新が必要",
     "Saved — continues automatically once resolved": "保存済み・解決後に自動で再開",
     "View billing": "請求を確認",
-    "Billing updated — please continue.": "請求情報を更新しました。続行してください。"
+    "Billing updated — please continue.": "請求情報を更新しました。続行してください。",
+    "I've updated payment — continue": "支払い方法を更新しました・続行"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -198,7 +200,8 @@
     "Payment method required": "결제 수단 업데이트 필요",
     "Saved — continues automatically once resolved": "저장됨 · 해결 후 자동으로 계속 진행",
     "View billing": "결제 내역 보기",
-    "Billing updated — please continue.": "결제 정보가 업데이트되었습니다. 계속 진행하세요."
+    "Billing updated — please continue.": "결제 정보가 업데이트되었습니다. 계속 진행하세요.",
+    "I've updated payment — continue": "결제 수단 업데이트 완료 · 계속하기"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -265,7 +268,8 @@
     "Payment method required": "Zahlungsmethode nötig",
     "Saved — continues automatically once resolved": "Gespeichert — läuft nach Klärung weiter",
     "View billing": "Abrechnung ansehen",
-    "Billing updated — please continue.": "Abrechnung aktualisiert — bitte fortfahren."
+    "Billing updated — please continue.": "Abrechnung aktualisiert — bitte fortfahren.",
+    "I've updated payment — continue": "Zahlung aktualisiert — fortfahren"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -332,7 +336,8 @@
     "Payment method required": "Moyen de paiement requis",
     "Saved — continues automatically once resolved": "Enregistrée — reprise auto dès résolution",
     "View billing": "Voir la facturation",
-    "Billing updated — please continue.": "Facturation mise à jour — veuillez continuer."
+    "Billing updated — please continue.": "Facturation mise à jour — veuillez continuer.",
+    "I've updated payment — continue": "Paiement mis à jour — continuer"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -399,7 +404,8 @@
     "Payment method required": "Нужен способ оплаты",
     "Saved — continues automatically once resolved": "Сохранён — продолжится после решения",
     "View billing": "Открыть счета",
-    "Billing updated — please continue.": "Оплата обновлена — продолжайте."
+    "Billing updated — please continue.": "Оплата обновлена — продолжайте.",
+    "I've updated payment — continue": "Оплата обновлена — продолжить"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -466,7 +472,8 @@
     "Payment method required": "Método de pago requerido",
     "Saved — continues automatically once resolved": "Guardado — continúa al resolverlo",
     "View billing": "Ver facturación",
-    "Billing updated — please continue.": "Facturación actualizada — por favor continúa."
+    "Billing updated — please continue.": "Facturación actualizada — por favor continúa.",
+    "I've updated payment — continue": "Ya actualicé el pago — continuar"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -533,7 +540,8 @@
     "Payment method required": "Forma de pagamento necessária",
     "Saved — continues automatically once resolved": "Salvo — continua ao resolver",
     "View billing": "Ver cobrança",
-    "Billing updated — please continue.": "Cobrança atualizada — pode continuar."
+    "Billing updated — please continue.": "Cobrança atualizada — pode continuar.",
+    "I've updated payment — continue": "Já atualizei o pagamento — continuar"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -600,7 +608,8 @@
     "Payment method required": "Metodo di pagamento richiesto",
     "Saved — continues automatically once resolved": "Salvato — riprende appena risolto",
     "View billing": "Vedi fatturazione",
-    "Billing updated — please continue.": "Fatturazione aggiornata — continua pure."
+    "Billing updated — please continue.": "Fatturazione aggiornata — continua pure.",
+    "I've updated payment — continue": "Pagamento aggiornato — continua"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -667,6 +676,7 @@
     "Payment method required": "Ödeme yöntemi gerekli",
     "Saved — continues automatically once resolved": "Kaydedildi — çözüldüğünde devam eder",
     "View billing": "Faturayı gör",
-    "Billing updated — please continue.": "Fatura güncellendi — lütfen devam edin."
+    "Billing updated — please continue.": "Fatura güncellendi — lütfen devam edin.",
+    "I've updated payment — continue": "Ödemeyi güncelledim — devam et"
   }
 }

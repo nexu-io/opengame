@@ -4,6 +4,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import {
   describeSuperAgentApproval,
   gameValidationPassed,
+  matchesSuperAgentMonetizationError,
   normalizeOpenMotionToolName,
   type SuperAgentActionCard,
   type SuperAgentApproval,
@@ -2793,8 +2794,6 @@ function formatPlanDisplayName(plan?: string): string {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
-const MONETIZATION_ERROR_TEXT_RE = /insufficient[_ ](?:balance|credits)|balance is too low|credits[_ ]exhausted|quota[_ ]exceeded|quota depleted|concurrency[_ ]limit|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied|plan does not include|billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention|OPENDESIGN_SIGN_IN_REQUIRED|Sign in with OpenDesign|HTTP 402/i;
-
 function shouldSuppressPausedCardForMonetization(chat: SuperAgentChat, cards: SuperAgentActionCard[]): boolean {
   if (!chat.error || !cards.some(isMonetizationActionCard)) return false;
   if (chat.errorCode === 'TIMEOUT' || chat.errorCode === 'SPAWN_FAILED' || chat.errorCode === 'PROCESS_EXITED') {
@@ -2803,7 +2802,7 @@ function shouldSuppressPausedCardForMonetization(chat: SuperAgentChat, cards: Su
   if (chat.errorCode === 'RATE_LIMITED' && cards.some(c => c.kind === 'concurrency_limit')) {
     return true;
   }
-  return MONETIZATION_ERROR_TEXT_RE.test(chat.error);
+  return matchesSuperAgentMonetizationError(chat.error, cards);
 }
 
 function actionCardMeta(card: SuperAgentActionCard): {

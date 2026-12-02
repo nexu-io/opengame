@@ -277,6 +277,44 @@ describe('ExecutionTimeline inline action cards', () => {
     expect(container.textContent).toContain('Conversation paused');
   });
 
+  it('suppresses generic paused card for shared gateway phrases like out of credits and requires OpenDesign Plus', async () => {
+    for (const [kind, error] of [
+      ['top_up', 'Account is out of credits for image generation'],
+      ['upgrade_free', 'Video generation requires OpenDesign Plus'],
+      ['billing_attention', 'subscription_past_due'],
+    ] as const) {
+      const chat: SuperAgentChat = {
+        ...chatWithCards([{ id: `card-${kind}`, kind, entry: 'agent_media_balance_low', provider: 'account' }]),
+        state: 'failed',
+        error,
+        errorCode: 'TURN_FAILED',
+      };
+      const localContainer = document.createElement('div');
+      document.body.appendChild(localContainer);
+      const localRoot = createRoot(localContainer);
+      await act(async () => {
+        localRoot.render(
+          <I18nProvider initialLocale="en">
+            <ExecutionTimeline
+              chat={chat}
+              busy={false}
+              sending={false}
+              engineLabel="Codex"
+              onOpenArtifactId={vi.fn()}
+              onPreviewAttachment={vi.fn()}
+              onCopyText={vi.fn()}
+              onApprove={vi.fn()}
+              onContinue={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      expect(localContainer.querySelector('.om-sa-error-card')).toBeNull();
+      await act(async () => localRoot.unmount());
+      localContainer.remove();
+    }
+  });
+
   it('suppresses stale action cards on older turns once a newer turn exists', async () => {
     const now = Date.now();
     const multiTurnChat: SuperAgentChat = {
