@@ -10299,6 +10299,10 @@
   background: color-mix(in srgb, var(--motion-inset) 45%, var(--motion-bg));
 }
 
+.om-sa-action-card-copy {
+  min-width: 0;
+}
+
 .om-sa-action-card-main {
   display: flex;
   flex-direction: column;

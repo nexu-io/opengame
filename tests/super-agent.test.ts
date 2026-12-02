@@ -3716,11 +3716,10 @@ test('extractActionCardFromTool maps provider handoffs, low-balance failures, an
     extractActionCardFromTool('openmotion_assets_use', { action: 'generate', model: 'fal:flux-pro' }, { error: 'HTTP 402 payment required' }, false),
     undefined,
   );
-  // Expanded OpenDesign account quota / past-due / 402 failures all produce top_up cards
+  // Expanded OpenDesign account quota / 402 failures produce top_up cards, while billing_past_due produces billing_attention
   for (const error of [
     'OpenDesign quota_exceeded for this week',
     'Weekly quota depleted on your OpenDesign account',
-    'billing_past_due',
     'HTTP 402 from OpenDesign',
   ]) {
     assert.equal(
@@ -3729,8 +3728,28 @@ test('extractActionCardFromTool maps provider handoffs, low-balance failures, an
       `expected top_up card for: ${error}`,
     );
   }
+  assert.equal(
+    extractActionCardFromTool('openmotion_assets_use', { action: 'generate', model: 'account:gpt-image-2' }, { error: 'billing_past_due' }, false)?.kind,
+    'billing_attention',
+  );
+  assert.deepEqual(
+    extractActionCardFromTool(
+      'openmotion_assets_use',
+      { action: 'generate', model: 'account:seedance' },
+      { error: 'concurrency_limit_exceeded: 2 of 2 concurrent tasks running' },
+      false,
+    ),
+    {
+      id: 'action:concurrency_limit:agent_media_balance_low',
+      kind: 'concurrency_limit',
+      entry: 'agent_media_balance_low',
+      provider: 'account',
+      activeCount: 2,
+      limitCount: 2,
+    },
+  );
 
-  // Plan restriction uses actual account context (Go -> upgrade_go, Free -> upgrade_free, Plus -> undefined)
+  // Plan restriction uses actual account context (Go -> upgrade_go, Free -> upgrade_free, Plus -> upgrade_tier)
   const planErr = { isError: true, structuredContent: { error: { code: 'tier_model_not_entitled', message: 'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.' } } };
   assert.equal(
     extractActionCardFromTool('openmotion_assets_use', { action: 'generate', model: 'account:seedance' }, planErr, false, { accountPlan: 'go', accountMediaEntitlement: 'not-included' })?.kind,
@@ -3740,9 +3759,15 @@ test('extractActionCardFromTool maps provider handoffs, low-balance failures, an
     extractActionCardFromTool('openmotion_assets_use', { action: 'generate', model: 'account:seedance' }, planErr, false, { accountPlan: 'free', accountMediaEntitlement: 'not-included' })?.kind,
     'upgrade_free',
   );
-  assert.equal(
+  assert.deepEqual(
     extractActionCardFromTool('openmotion_assets_use', { action: 'generate', model: 'account:pro-only' }, planErr, false, { accountPlan: 'plus', accountMediaEntitlement: 'included' }),
-    undefined,
+    {
+      id: 'action:upgrade_tier:agent_media_upgrade_tier',
+      kind: 'upgrade_tier',
+      entry: 'agent_media_balance_low',
+      provider: 'account',
+      currentPlan: 'plus',
+    },
   );
 
   // Structured MCP content[] envelope for web_publish auth failure (publish only, not status)
