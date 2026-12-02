@@ -94,6 +94,7 @@ export function GamePublishPanel({
   }, [account, accountError, artifactId, session?.linkDeferred]);
 
   if (!session?.open) return null;
+  const resolvedAccountState = effectiveShareStatus?.accountState ?? account?.state;
   const platform = sessionPublishPlatform(session);
   const platformTitle = platform && session.network ? t('{name} playable ad', { name: platform.name }) : platform ? t(platform.name) : '';
   const close = () => gamePublishActions.close(artifactId);
@@ -154,7 +155,7 @@ export function GamePublishPanel({
   if (platform?.id === 'wechat' && session.view !== 'list') {
     // WeChat Mini Game runs end-to-end inside the right-hand publish panel (3-step stepper).
     head = header(platformTitle, { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
-    body = <WechatProgress session={session} onNotify={onNotify} />;
+    body = <WechatProgress session={session} accountState={resolvedAccountState} onNotify={onNotify} />;
     foot = (
       <>
         <Button variant="plain" type="button" className="om-gp-secondary" onClick={close}>{t('Hide for now')}</Button>
@@ -213,7 +214,7 @@ export function GamePublishPanel({
   } else {
     // All 7 non-WeChat platforms run end-to-end inside the right-hand publish panel.
     head = header(platformTitle, { label: t('Platforms'), onClick: () => gamePublishActions.showList(artifactId) });
-    body = <PlatformStepFlow session={session} onNotify={onNotify} />;
+    body = <PlatformStepFlow session={session} accountState={resolvedAccountState} onNotify={onNotify} />;
     foot = session.view === 'result' ? (
       <>
         <Button variant="plain" type="button" className="om-gp-secondary" onClick={() => gamePublishActions.showList(artifactId)}>{t('Publish to another platform')}</Button>
@@ -316,7 +317,7 @@ function OpenDesignChoice({
         <div className="om-gp-od-line" data-done>
           <RemixIcon name="checkbox-circle-fill" size={14} />
           <span className="om-gp-od-line-text">{t('Live on OpenDesign')}</span>
-          <CompactLink url={liveUrl} onNotify={onNotify} />
+          <CompactLink url={liveUrl} accountState={shareStatus?.accountState ?? account?.state} onNotify={onNotify} />
         </div>
       ) : (
         <div className="om-gp-od-line" data-failed={session.linkError ? true : undefined}>

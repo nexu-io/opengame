@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { formatBytes } from './gamePackage';
@@ -38,8 +39,9 @@ const GOING_LIVE_ITEMS: ReadonlyArray<{ key: WechatConfirmStepKey; label: string
  * Consolidates WeChat's steps into a clean 3-step numbered stepper (Config → Port → Preview & upload)
  * backed by gateway/wechat-minigame.ts and silent background porting, without touching the chat stream.
  */
-export function WechatProgress({ session, onNotify }: {
+export function WechatProgress({ session, accountState, onNotify }: {
   session: GamePublishSession;
+  accountState?: AccountSummary['state'];
   onNotify?: Notify;
 }) {
   const { t } = useI18n();
@@ -49,7 +51,7 @@ export function WechatProgress({ session, onNotify }: {
   if (!status) {
     return (
       <div className="om-gp-flow">
-        <OpenDesignLinkStrip session={session} onNotify={onNotify} />
+        <OpenDesignLinkStrip session={session} accountState={accountState} onNotify={onNotify} />
         <div className="om-gp-step-card">
           {wechat?.error ? (
             <div className="om-gp-pkg-body">
@@ -166,7 +168,7 @@ export function WechatProgress({ session, onNotify }: {
         })}
       </ol>
 
-      <OpenDesignLinkStrip session={session} onNotify={onNotify} />
+      <OpenDesignLinkStrip session={session} accountState={accountState} onNotify={onNotify} />
 
       <div className="om-gp-step-card">
         {activeStep === 0 && (
@@ -873,14 +875,18 @@ function WechatUploadCard({ session, status, byKey }: {
  * A published OpenDesign link as two actions, Open (new tab) and Copy link (the full URL). The URL itself is never
  * shown as text.
  */
-export function CompactLink({ url, onNotify }: { url: string; onNotify?: (message: string, tone?: 'info' | 'error') => void }) {
+export function CompactLink({ url, accountState, onNotify }: {
+  url: string;
+  accountState?: AccountSummary['state'];
+  onNotify?: (message: string, tone?: 'info' | 'error') => void;
+}) {
   const { t } = useI18n();
   const full = /^https?:\/\//i.test(url) ? url : `https://${url}`;
   return (
     <span className="om-gp-compact-link">
       <span className="om-gp-compact-link-row">
         <a className="om-gp-text-btn" href={full} target="_blank" rel="noopener noreferrer">{t('Open')}</a>
-        <Button variant="plain" type="button" className="om-gp-text-btn" onClick={() => void copyGamePublishLink(full, onNotify, t)}>{t('Copy link')}</Button>
+        <Button variant="plain" type="button" className="om-gp-text-btn" onClick={() => void copyGamePublishLink(full, onNotify, t, accountState)}>{t('Copy link')}</Button>
       </span>
     </span>
   );

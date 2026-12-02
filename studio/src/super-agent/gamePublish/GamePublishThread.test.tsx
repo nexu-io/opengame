@@ -6,6 +6,16 @@ import { I18nProvider } from '../../i18n/I18n';
 import { GamePublishPanel } from './GamePublishPanel';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublishStore';
 
+const sentEvents = vi.hoisted(() => [] as Array<{ event: string; properties: Record<string, unknown> }>);
+vi.mock('../../motion/reporting', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../motion/reporting')>();
+  return {
+    ...actual,
+    send: vi.fn((event: string, properties: Record<string, unknown>) => {
+      sentEvents.push({ event, properties });
+    }),
+  };
+});
 const handoff = vi.fn();
 vi.mock('../../motion/superAgentHandoff', () => ({ queueSuperAgentHandoff: (payload: unknown) => handoff(payload) }));
 const startBgTask = vi.fn();
@@ -66,6 +76,7 @@ describe('GamePublish right-panel consolidation', () => {
   let root: ReturnType<typeof createRoot>;
 
   beforeEach(() => {
+    sentEvents.length = 0;
     resetGamePublishStore();
     handoff.mockReset();
     startBgTask.mockReset();
@@ -792,5 +803,86 @@ describe('GamePublish right-panel consolidation', () => {
     await act(async () => signInCta.click());
     expect(authMock.startSignIn).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls.some(([u, init]) => String(u).includes('/web-publish/game/') && (init?.method ?? 'GET').toUpperCase() === 'POST')).toBe(false);
+  });
+
+  it('passes resolved accountState to copy_link events from PlatformStepControls and CompactLink', async () => {
+    const shareUrl = 'https://open-design.app/artifact/p1/tg-slug?kind=game';
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/web-publish/game/') && (init?.method ?? 'GET').toUpperCase() === 'POST') {
+        return new Response(JSON.stringify({ url: shareUrl, updated: true, publication: { status: 'published', url: shareUrl } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({
+        targetKind: 'game',
+        targetId: 'tg-game',
+        projectId: 'tg-game',
+        accountSignedIn: true,
+        accountState: 'signed-in',
+        freshness: 'fresh',
+        fileCount: 2,
+        totalBytes: 1024,
+        bundledAssetCount: 0,
+        publications: [],
+        deployments: [],
+        active: null,
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+
+    authMock.state = 'signed-in';
+    gamePublishActions.open({
+      artifactId: 'game:tg',
+      chatId: 'chat-1',
+      gameId: 'tg-game',
+      gameTitle: 'TG Runner',
+      link: { targetId: 'tg-game', filePath: 'index.html', title: 'TG Runner' },
+    });
+    gamePublishActions.choose('game:tg', 'telegram', { signedIn: true });
+    await settle();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GamePublishPanel artifactId="game:tg" />
+        </I18nProvider>,
+      );
+      await settle();
+    });
+
+    // Step 1 renders CompactLink inside LinkStepBody.
+    const step1Copy = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Copy link')) as HTMLButtonElement | undefined;
+    expect(step1Copy).toBeTruthy();
+    await act(async () => {
+      step1Copy!.click();
+      await settle();
+    });
+
+    // Advance to Step 2 where ActiveStepCard renders the reusable Telegram Copy link button.
+    await act(async () => {
+      gamePublishActions.completeStep('game:tg');
+      await settle();
+    });
+    const step2Copy = host.querySelector('button.om-gp-help-btn') as HTMLButtonElement | null;
+    expect(step2Copy?.textContent).toContain('Copy link');
+    await act(async () => {
+      step2Copy!.click();
+      await settle();
+    });
+
+    const copyEvents = sentEvents.filter(entry => entry.event === 'web_publish_result' && entry.properties.action === 'copy_link');
+    expect(copyEvents).toHaveLength(2);
+    for (const entry of copyEvents) {
+      expect(entry.properties).toMatchObject({
+        publish_target: 'game',
+        action: 'copy_link',
+        outcome: 'success',
+        copied: true,
+        account_state: 'signed_in',
+        is_guest: false,
+      });
+    }
   });
 });

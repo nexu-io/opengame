@@ -17,7 +17,7 @@ import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { publishAccountAttribution } from '../motion/pageTracking';
 import { newTrackingId, send } from '../motion/reporting';
 import { Popover } from './ui/Popover';
-import { WebPublishApiError, webPublishClient } from './webPublishClient';
+import { WebPublishApiError, webPublishClient, webPublishErrorKind, type WebPublishErrorKind } from './webPublishClient';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import './webPublishPopover.css';
 
@@ -168,7 +168,7 @@ export function WebPublishPopover({
   const accountStateRef = useRef<AccountSummary['state'] | undefined>(resolvedAccountState);
   accountStateRef.current = resolvedAccountState;
   const reportPublish = useCallback((action: 'publish' | 'resume' | 'new_link' | 'stop' | 'copy_link' | 'sign_in', outcome: 'success' | 'failure' | 'cancelled',
-    extra: { copied?: boolean; error_kind?: 'auth_required' | 'conflict' | 'other'; hook_id?: typeof publishHookId; entry_id?: string; accountState?: AccountSummary['state'] } = {}) => {
+    extra: { copied?: boolean; error_kind?: WebPublishErrorKind; hook_id?: typeof publishHookId; entry_id?: string; accountState?: AccountSummary['state'] } = {}) => {
     const { accountState: explicitAccountState, ...rest } = extra;
     send('web_publish_result', {
       publish_target: targetKind,
@@ -350,12 +350,12 @@ export function WebPublishPopover({
     } catch (err) {
       const msg = formatPublishError(err, t('Cloud share operation failed'), t);
       setError(msg);
-      const authRequired = err instanceof WebPublishApiError && (err.status === 401 || err.code === 'AUTH_REQUIRED');
-      reportPublish(op, 'failure', { error_kind: authRequired ? 'auth_required' : err instanceof WebPublishApiError && err.status === 409 ? 'conflict' : 'other' });
-      if (err instanceof WebPublishApiError && (err.status === 401 || err.code === 'AUTH_REQUIRED')) {
+      const errorKind = webPublishErrorKind(err);
+      reportPublish(op, 'failure', { error_kind: errorKind });
+      if (errorKind === 'auth_required') {
         void refreshAccount();
       }
-      if (err instanceof WebPublishApiError && err.status === 409) {
+      if (errorKind === 'conflict') {
         void refreshStatus(false);
       }
     } finally {

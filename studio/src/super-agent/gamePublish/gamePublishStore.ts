@@ -10,7 +10,8 @@ import { useSyncExternalStore } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { buildPlatformPackage, buildPlayablePackage, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
 import { buildTaptapStoreArt } from './taptapStoreArt';
-import { describeLinkError, linkErrorKind, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
+import { webPublishErrorKind } from '../../components/webPublishClient';
+import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishDevToolId } from './devTools';
 import { sessionPublishPlatform, storeLinkProblem, type GamePublishPlatform, type GamePublishPlatformId, type GamePublishStep } from './platforms';
 import { playableNetwork, type PlayableNetworkId } from './playableNetworks';
@@ -489,7 +490,7 @@ export const gamePublishActions = {
         publish_target: 'game',
         action: deployMode,
         outcome: 'failure',
-        error_kind: linkErrorKind(error),
+        error_kind: webPublishErrorKind(error),
         publish_attempt_id: newTrackingId(),
         ...publishAccountAttribution(options?.accountState ?? (linkError.authRequired ? 'signed-out' : undefined)),
       });

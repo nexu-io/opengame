@@ -5,13 +5,12 @@ import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
 
 const publish = vi.fn();
-vi.mock('../../components/webPublishClient', () => {
-  class WebPublishApiError extends Error {
-    constructor(readonly code: string, message: string, readonly status: number) { super(message); }
-  }
+vi.mock('../../components/webPublishClient', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../components/webPublishClient')>();
   return {
-    WebPublishApiError,
+    ...actual,
     webPublishClient: {
+      ...actual.webPublishClient,
       publish: (...args: unknown[]) => publish(...args),
     },
   };
