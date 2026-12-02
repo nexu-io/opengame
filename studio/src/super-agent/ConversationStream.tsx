@@ -1378,6 +1378,7 @@ export function ConversationStream({
         setScaffoldingGame(true);
         let gameScaffoldSent = false;
         let createdGameId: string | null = null;
+        let deleteDraftOnSendFailure = false;
         const trackedCreate = {
           ...(selectedTemplate ? { source: selectedTemplate } : {}),
           brief: {
@@ -1502,6 +1503,7 @@ export function ConversationStream({
               : []),
           ];
           const nextAttachments = [...cappedAttachments, toGameResourceAttachment(effectiveGameForInstructions, displayTitle)];
+          deleteDraftOnSendFailure = !ready && !isBuiltInTemplateRemix;
           clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
           followRef.current = true;
           gameScaffoldSent = true;
@@ -1518,13 +1520,13 @@ export function ConversationStream({
             reportGameCreate(createRoute, { game: created.game, handoff: 'super_agent' }, trackedCreate);
           } else {
             restoreComposerDraft(draftSnapshot);
-            void gameApi.delete(created.game.id).catch(() => {});
+            if (deleteDraftOnSendFailure) void gameApi.delete(created.game.id).catch(() => {});
           }
           return;
         } catch (error) {
           if (gameScaffoldSent) {
             restoreComposerDraft(draftSnapshot);
-            if (createdGameId) void gameApi.delete(createdGameId).catch(() => {});
+            if (createdGameId && deleteDraftOnSendFailure) void gameApi.delete(createdGameId).catch(() => {});
             return;
           }
           reportGameCreate(createRoute, { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, trackedCreate);

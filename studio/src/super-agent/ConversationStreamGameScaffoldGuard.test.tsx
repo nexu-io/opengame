@@ -337,3 +337,70 @@ it('still materializes a playable built-in template remix copy when the selected
   expect(sends).toHaveLength(1);
   expect(sends[0].meta?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: remixedId });
 });
+
+it('keeps the playable built-in template remix copy on disk when onSend fails so initialArtifact stays resolvable', async () => {
+  const fetchCalls: { url: string; method: string }[] = [];
+  const remixedId = 'remix-copy-keep-004';
+  const localTemplate: GameCard = {
+    id: 'lantern-hop',
+    title: 'Lantern Hop',
+    description: 'Hop across lanterns',
+    genre: 'platformer',
+    style: 'pixel',
+    setting: null,
+    multiplayer: false,
+    maxPlayers: 1,
+    orientation: 'landscape',
+    status: 'published',
+    cover: null,
+    playUrl: '/api/games/lantern-hop/play/index.html',
+    plays: 10,
+    likes: 2,
+    dislikes: 0,
+    reaction: 0,
+    favorite: false,
+    source: 'template',
+    remixOf: null,
+    controls: 'Arrow keys',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    fetchCalls.push({ url, method });
+    if (method === 'POST' && url.includes('/motion-api/games/lantern-hop/remix')) {
+      return new Response(JSON.stringify({
+        game: {
+          ...localTemplate,
+          id: remixedId,
+          source: 'mine',
+          status: 'draft',
+          remixOf: 'lantern-hop',
+          playUrl: `/api/games/${remixedId}/play/index.html`,
+        },
+        agentInstruction: `Remix game ${remixedId}`,
+      }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.includes('/motion-api/games')) {
+      return new Response(JSON.stringify({ games: [localTemplate] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }));
+
+  const { sends } = renderForSubmit({
+    agents: [
+      { id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-out', models: [] },
+      { id: 'claude', label: 'Claude', icon: 'claude', installed: true, auth: 'signed-in', models: [] },
+    ],
+    engine: 'codex',
+    onSendResult: false,
+    gameTemplateSeed: { id: 2, game: localTemplate },
+  });
+  await clickSend();
+
+  expect(fetchCalls.some(call => call.method === 'POST' && call.url.includes('/motion-api/games/lantern-hop/remix'))).toBe(true);
+  expect(fetchCalls.some(call => call.method === 'DELETE')).toBe(false);
+  expect(sends).toHaveLength(1);
+  expect(sends[0].meta?.initialArtifact).toMatchObject({ kind: 'game-project', projectId: remixedId });
+});
