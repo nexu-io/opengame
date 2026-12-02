@@ -7,12 +7,15 @@
  * packages, and WeChat local-service actions (gateway/wechat-minigame.ts).
  */
 import { useSyncExternalStore } from 'react';
+import type { AccountSummary } from '../../../../shared/provider-directory';
 import { buildPlatformPackage, buildPlayablePackage, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
 import { buildTaptapStoreArt } from './taptapStoreArt';
-import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
+import { describeLinkError, linkErrorKind, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishDevToolId } from './devTools';
 import { sessionPublishPlatform, storeLinkProblem, type GamePublishPlatform, type GamePublishPlatformId, type GamePublishStep } from './platforms';
 import { playableNetwork, type PlayableNetworkId } from './playableNetworks';
+import { publishAccountAttribution } from '../../motion/pageTracking';
+import { newTrackingId, send } from '../../motion/reporting';
 import { queueSuperAgentHandoff } from '../../motion/superAgentHandoff';
 import type { SuperAgentArtifact } from '../../../../shared/super-agent';
 import { startBackgroundSuperAgentTask } from '../backgroundSuperAgentTask';
@@ -455,7 +458,11 @@ export const gamePublishActions = {
     update(artifactId, { linkToo: false, linkDeferred: false, linkError: undefined });
   },
   /** Publishes (or resumes) the game on OpenDesign Cloud, the same way the toolbar Share button does. */
-  async publishLink(artifactId: string, deployMode: 'publish' | 'resume' = 'publish'): Promise<void> {
+  async publishLink(
+    artifactId: string,
+    deployMode: 'publish' | 'resume' = 'publish',
+    options?: { accountState?: AccountSummary['state'] },
+  ): Promise<void> {
     const session = sessions.get(artifactId);
     if (!session || session.linkPublishing) return;
     if (!session.link) {
@@ -467,9 +474,25 @@ export const gamePublishActions = {
     try {
       const { url } = await publishGameLink(session.link, deployMode);
       update(artifactId, { linkUrl: url, linkPublishing: false });
+      send('web_publish_result', {
+        publish_target: 'game',
+        action: deployMode,
+        outcome: 'success',
+        copied: false,
+        publish_attempt_id: newTrackingId(),
+        ...publishAccountAttribution(options?.accountState ?? 'signed-in'),
+      });
     } catch (error) {
       const linkError = describeLinkError(error);
       update(artifactId, { linkPublishing: false, linkError });
+      send('web_publish_result', {
+        publish_target: 'game',
+        action: deployMode,
+        outcome: 'failure',
+        error_kind: linkErrorKind(error),
+        publish_attempt_id: newTrackingId(),
+        ...publishAccountAttribution(options?.accountState ?? (linkError.authRequired ? 'signed-out' : undefined)),
+      });
     }
   },
   choose(artifactId: string, platformId: GamePublishPlatformId, options?: GamePublishChooseOptions) {
@@ -1313,13 +1336,34 @@ export function resetGamePublishStore() {
 }
 
 /** Copies the published link and reports the real outcome. */
-export async function copyGamePublishLink(url: string | undefined, notify: ((message: string, tone?: 'info' | 'error') => void) | undefined, t: (key: string) => string) {
+export async function copyGamePublishLink(
+  url: string | undefined,
+  notify: ((message: string, tone?: 'info' | 'error') => void) | undefined,
+  t: (key: string) => string,
+  accountState?: AccountSummary['state'],
+) {
   if (!url) return;
   const full = /^https?:\/\//i.test(url) ? url : `https://${url}`;
   try {
     await navigator.clipboard.writeText(full);
     notify?.(t('Link copied'));
+    send('web_publish_result', {
+      publish_target: 'game',
+      action: 'copy_link',
+      outcome: 'success',
+      copied: true,
+      publish_attempt_id: newTrackingId(),
+      ...publishAccountAttribution(accountState),
+    });
   } catch {
     notify?.(t('Could not copy the link'), 'error');
+    send('web_publish_result', {
+      publish_target: 'game',
+      action: 'copy_link',
+      outcome: 'failure',
+      copied: false,
+      publish_attempt_id: newTrackingId(),
+      ...publishAccountAttribution(accountState),
+    });
   }
 }

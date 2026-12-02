@@ -3,8 +3,21 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebPublishStatusResponse } from '../../../shared/web-publish';
+import { validProperties } from '../../../tracking/core.ts';
+import { studioEvents } from '../../../tracking/events.ts';
 import { I18nProvider } from '../i18n/I18n';
 import { GameShareStatsCard } from './GameShareStatsCard';
+
+const sentEvents: Array<{ event: string; properties: Record<string, unknown> }> = [];
+vi.mock('../motion/reporting', async importOriginal => {
+  const actual = await importOriginal<typeof import('../motion/reporting')>();
+  return {
+    ...actual,
+    send: vi.fn((event: string, properties: Record<string, unknown>) => {
+      sentEvents.push({ event, properties });
+    }),
+  };
+});
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -48,6 +61,7 @@ let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 beforeEach(() => {
+  sentEvents.length = 0;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -362,5 +376,78 @@ describe('GameShareStatsCard', () => {
     expect(activeCard.querySelector('[data-testid="game-share-kpi-plays"]')?.textContent).toContain('128');
     expect(activeCard.querySelector('[data-testid="game-share-card-refresh-error"]')).toBeNull();
     expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('Could not refresh play stats'), 'error');
+  });
+
+  it('emits schema-valid web_publish_result copy_link telemetry when copying the share link', async () => {
+    const publishedStatus = makeStatus({
+      active: {
+        slug: 'neon-runner',
+        url: 'https://play.opendesign.app/g/neon-runner',
+        status: 'published',
+        visibility: 'public',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        statsFetchedAt: Date.now(),
+        stats: {
+          plays: 12,
+          uniquePlayers: 7,
+          last7dPlays: 12,
+          last7dUniquePlayers: 7,
+          avgDurationSec: 45,
+          mobileRatio: 0.4,
+          errorCount: 0,
+          lastPlayedAt: 1764484800000,
+          updatedAt: 1764485100000,
+        },
+      },
+    });
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Clipboard blocked'));
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(publishedStatus)));
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <GameShareStatsCard
+            gameId="g-copy"
+            gameTitle="Neon Runner"
+            status={publishedStatus}
+            onStatusChange={vi.fn()}
+            onOpenShare={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const copyBtn = container!.querySelector('button[aria-label="Copy share link"]') as HTMLButtonElement;
+    expect(copyBtn).toBeTruthy();
+
+    await act(async () => { copyBtn.click(); });
+    await flushUi();
+    await act(async () => { copyBtn.click(); });
+    await flushUi();
+
+    const copyEvents = sentEvents.filter(entry => entry.event === 'web_publish_result');
+    expect(copyEvents).toHaveLength(2);
+    for (const entry of copyEvents) {
+      expect(validProperties(studioEvents, 'web_publish_result', entry.properties)).toBe(true);
+    }
+    expect(copyEvents[0]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'copy_link',
+      outcome: 'success',
+      copied: true,
+      account_state: 'signed_in',
+      is_guest: false,
+    });
+    expect(copyEvents[1]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'copy_link',
+      outcome: 'failure',
+      copied: false,
+      account_state: 'signed_in',
+      is_guest: false,
+    });
   });
 });

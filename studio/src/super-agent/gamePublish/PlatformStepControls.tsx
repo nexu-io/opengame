@@ -138,7 +138,7 @@ export function OpenDesignLinkStrip({ session, onNotify }: {
 }) {
   const { t } = useI18n();
   const shouldShow = Boolean(session.linkToo || session.linkUrl || session.linkPublishing || session.linkError);
-  const { authorizing, signingIn, startSignIn } = useOpenDesignPublishSignIn(
+  const { account, authorizing, signingIn, startSignIn } = useOpenDesignPublishSignIn(
     session.artifactId,
     onNotify,
     'game_publish_failed_signin',
@@ -194,7 +194,7 @@ export function OpenDesignLinkStrip({ session, onNotify }: {
               variant="plain"
               type="button"
               className="om-gp-secondary om-gp-btn-sm"
-              onClick={() => void gamePublishActions.publishLink(session.artifactId)}
+              onClick={() => void gamePublishActions.publishLink(session.artifactId, 'publish', { accountState: account?.state })}
             >
               {t('Try again')}
             </Button>
@@ -645,7 +645,7 @@ function LinkStepBody({ session, onNotify }: { session: GamePublishSession; onNo
         type="button"
         className="om-gp-secondary om-gp-btn-full"
         disabled={session.linkPublishing}
-        onClick={() => void gamePublishActions.publishLink(session.artifactId)}
+        onClick={() => void gamePublishActions.publishLink(session.artifactId, 'publish', { accountState: account?.state })}
       >
         {session.linkPublishing ? t('Publishing on OpenDesign…') : session.linkError ? t('Try again') : t('Publish on OpenDesign')}
       </Button>

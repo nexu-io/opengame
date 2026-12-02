@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebPublishStatusResponse } from '../../../shared/web-publish';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { publishAccountAttribution } from '../motion/pageTracking';
+import { newTrackingId, send } from '../motion/reporting';
 import { buildShareOnXUrl } from './WebPublishPopover';
 import { formatPlayDuration } from './WebPublishStatsStrip';
 import { webPublishClient } from './webPublishClient';
@@ -93,16 +95,34 @@ export function GameShareStatsCard({
     void loadStatus(true, true);
   }, [gameId, isPublished, loadStatus, pub, signedIn]);
 
+  const resolvedAccountState = status?.accountState ?? (status ? (status.accountSignedIn ? 'signed-in' : 'signed-out') : undefined);
+
   const handleCopy = async () => {
     if (!pub?.url) return;
     try {
       await navigator.clipboard.writeText(pub.url);
       setCopied(true);
       onNotify?.(t('Share link copied'), 'info');
+      send('web_publish_result', {
+        publish_target: 'game',
+        action: 'copy_link',
+        outcome: 'success',
+        copied: true,
+        publish_attempt_id: newTrackingId(),
+        ...publishAccountAttribution(resolvedAccountState),
+      });
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
     } catch {
       onNotify?.(t('Could not copy share link'), 'error');
+      send('web_publish_result', {
+        publish_target: 'game',
+        action: 'copy_link',
+        outcome: 'failure',
+        copied: false,
+        publish_attempt_id: newTrackingId(),
+        ...publishAccountAttribution(resolvedAccountState),
+      });
     }
   };
 

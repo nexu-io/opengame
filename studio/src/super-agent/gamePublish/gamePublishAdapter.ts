@@ -42,7 +42,15 @@ export async function publishGameLink(
   return { url: published.url, updated: published.updated };
 }
 
+export function linkErrorKind(error: unknown): 'auth_required' | 'conflict' | 'other' {
+  if (error instanceof WebPublishApiError) {
+    if (error.status === 401 || error.code === 'AUTH_REQUIRED') return 'auth_required';
+    if (error.status === 409) return 'conflict';
+  }
+  return 'other';
+}
+
 export function describeLinkError(error: unknown): GamePublishLinkError {
-  const authRequired = error instanceof WebPublishApiError && (error.status === 401 || error.code === 'AUTH_REQUIRED');
+  const authRequired = linkErrorKind(error) === 'auth_required';
   return { message: error instanceof Error ? error.message : String(error), authRequired };
 }

@@ -195,7 +195,8 @@ export function GamePublishPanel({
                 return;
               }
               const deployMode = effectiveShareStatus?.active?.status === 'stopped' ? 'resume' : 'publish';
-              void gamePublishActions.publishLink(session.artifactId, deployMode);
+              const accountState = effectiveShareStatus?.accountState ?? account?.state;
+              void gamePublishActions.publishLink(session.artifactId, deployMode, { accountState });
             }}
             onNotify={onNotify}
           />
@@ -338,12 +339,13 @@ function OpenDesignChoice({
               type="button"
               className="om-gp-text-btn"
               onClick={() => {
+                const accountState = shareStatus?.accountState ?? account?.state;
                 if (isStopped) {
                   if (onOpenShare) onOpenShare();
-                  else void gamePublishActions.publishLink(session.artifactId, 'resume');
+                  else void gamePublishActions.publishLink(session.artifactId, 'resume', { accountState });
                   return;
                 }
-                void gamePublishActions.publishLink(session.artifactId);
+                void gamePublishActions.publishLink(session.artifactId, 'publish', { accountState });
               }}
             >
               {session.linkError ? t('Try again') : isStopped ? t('Resume existing link') : t('Only OpenDesign')}

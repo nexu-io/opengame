@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { inflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { validProperties } from '../../../../tracking/core.ts';
+import { studioEvents } from '../../../../tracking/events.ts';
 
 const publish = vi.fn();
 vi.mock('../../components/webPublishClient', () => {
@@ -29,6 +31,16 @@ const wx = {
 vi.mock('./wechatClient', async importOriginal => ({ ...(await importOriginal<typeof import('./wechatClient')>()), wechatClient: wx }));
 const handoff = vi.fn();
 vi.mock('../../motion/superAgentHandoff', () => ({ queueSuperAgentHandoff: (payload: unknown) => handoff(payload) }));
+const sentEvents: Array<{ event: string; properties: Record<string, unknown> }> = [];
+vi.mock('../../motion/reporting', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../motion/reporting')>();
+  return {
+    ...actual,
+    send: vi.fn((event: string, properties: Record<string, unknown>) => {
+      sentEvents.push({ event, properties });
+    }),
+  };
+});
 const startBgTask = vi.fn();
 vi.mock('../backgroundSuperAgentTask', () => ({
   startBackgroundSuperAgentTask: (...args: unknown[]) => startBgTask(...args),
@@ -113,6 +125,7 @@ async function settle() {
 describe('gamePublishStore', () => {
   beforeEach(() => {
     resetGamePublishStore();
+    sentEvents.length = 0;
     publish.mockReset();
     publish.mockResolvedValue({ url: 'https://play.opendesign.app/g/abc', updated: false, publication: {}, deployment: {} });
     mockGameFiles();
@@ -789,6 +802,88 @@ describe('gamePublishStore', () => {
     expect(gamePublishSessionFor(input.artifactId)).toMatchObject({
       linkDeferred: false,
       linkUrl: 'https://play.opendesign.app/g/abc',
+    });
+  });
+
+  it('emits schema-valid web_publish_result events for publishLink success, resume, failures, and copyGamePublishLink', async () => {
+    gamePublishActions.open(input);
+    await gamePublishActions.publishLink(input.artifactId, 'publish', { accountState: 'signed-in' });
+    await gamePublishActions.publishLink(input.artifactId, 'resume', { accountState: 'signed-in' });
+
+    publish.mockRejectedValueOnce(new WebPublishApiError('AUTH_REQUIRED', 'Sign in first', 401));
+    await gamePublishActions.publishLink(input.artifactId, 'publish');
+
+    publish.mockRejectedValueOnce(new WebPublishApiError('CONFLICT', 'Already busy', 409));
+    await gamePublishActions.publishLink(input.artifactId, 'publish', { accountState: 'signed-in' });
+
+    publish.mockRejectedValueOnce(new Error('Network down'));
+    await gamePublishActions.publishLink(input.artifactId, 'publish', { accountState: 'signed-in' });
+
+    // Sessions without a shareable link do not invoke the API or emit web_publish_result.
+    gamePublishActions.open({ artifactId: 'game:nolink', chatId: 'chat-1', gameId: 'nolink', gameTitle: 'Draft' });
+    await gamePublishActions.publishLink('game:nolink');
+
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Clipboard denied'));
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await copyGamePublishLink('play.opendesign.app/g/abc', undefined, key => key, 'signed-in');
+    await copyGamePublishLink('play.opendesign.app/g/abc', undefined, key => key, 'signed-in');
+
+    const publishEvents = sentEvents.filter(entry => entry.event === 'web_publish_result');
+    expect(publishEvents).toHaveLength(7);
+    for (const entry of publishEvents) {
+      expect(validProperties(studioEvents, 'web_publish_result', entry.properties)).toBe(true);
+      expect(entry.properties).not.toHaveProperty('url');
+    }
+    expect(publishEvents[0]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'publish',
+      outcome: 'success',
+      copied: false,
+      account_state: 'signed_in',
+      is_guest: false,
+    });
+    expect(publishEvents[1]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'resume',
+      outcome: 'success',
+      copied: false,
+      account_state: 'signed_in',
+    });
+    expect(publishEvents[2]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'publish',
+      outcome: 'failure',
+      error_kind: 'auth_required',
+      account_state: 'signed_out',
+      is_guest: true,
+    });
+    expect(publishEvents[3]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'publish',
+      outcome: 'failure',
+      error_kind: 'conflict',
+      account_state: 'signed_in',
+    });
+    expect(publishEvents[4]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'publish',
+      outcome: 'failure',
+      error_kind: 'other',
+      account_state: 'signed_in',
+    });
+    expect(publishEvents[5]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'copy_link',
+      outcome: 'success',
+      copied: true,
+      account_state: 'signed_in',
+    });
+    expect(publishEvents[6]!.properties).toMatchObject({
+      publish_target: 'game',
+      action: 'copy_link',
+      outcome: 'failure',
+      copied: false,
+      account_state: 'signed_in',
     });
   });
 });

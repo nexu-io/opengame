@@ -49,7 +49,7 @@ export function useOpenDesignPublishSignIn(
       pendingPublishRef.current = false;
       notifyProvidersChanged();
       window.dispatchEvent(new Event('motion:account-changed'));
-      void gamePublishActions.publishLink(artifactId);
+      void gamePublishActions.publishLink(artifactId, 'publish', { accountState: account?.state });
     } else if (prevStateRef.current === 'authorizing' && !authorizing && !signedIn) {
       pendingPublishRef.current = false;
     }
@@ -83,7 +83,7 @@ export function useOpenDesignPublishSignIn(
       });
       if (next.state === 'signed-in') {
         pendingPublishRef.current = false;
-        void gamePublishActions.publishLink(artifactId);
+        void gamePublishActions.publishLink(artifactId, 'publish', { accountState: next.state });
       }
     } catch {
       pendingPublishRef.current = false;
