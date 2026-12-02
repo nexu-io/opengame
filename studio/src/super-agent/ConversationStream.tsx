@@ -267,6 +267,25 @@ function gameOptionsDifferFrom(
   );
 }
 
+/**
+ * True when the selected Agent runtime/engine is ready enough to pre-scaffold a workspace project
+ * before starting Turn 1. When an engine is offline, uninstalled, or known signed-out, skip
+ * pre-scaffolding so Studio does not create zombie empty drafts or emit false game_create_result events.
+ */
+export function canPreScaffoldForEngine(input: {
+  runtimeOnline: boolean;
+  agents: readonly Pick<LocalAgent, 'id' | 'installed' | 'auth'>[];
+  engine: SuperAgentEngine;
+}): boolean {
+  if (!input.runtimeOnline) return false;
+  if (input.agents.length === 0) return true;
+  const selected = input.agents.find(item => item.id === input.engine);
+  if (!selected) return false;
+  if (!selected.installed) return false;
+  if (selected.auth === 'signed-out') return false;
+  return true;
+}
+
 export function ConversationStream({
   catalogComposerRef,
   active = true,
@@ -1246,7 +1265,12 @@ export function ConversationStream({
       // replace the attached copy: those sends take the parameterized template remix path below, which only
       // runs for a new chat. In a chat that already has messages the copy stays attached: parameter changes
       // are forwarded to the in-place edit, and a newly picked template keeps the ordinary send path.
-      const canScaffoldGame = !editingQueuedId && activeMode?.id === 'game' && !chat?.messages.length;
+      const engineReadyForScaffold = canPreScaffoldForEngine({
+        runtimeOnline,
+        agents: effectiveAgents,
+        engine: selection.engine,
+      });
+      const canScaffoldGame = !editingQueuedId && activeMode?.id === 'game' && !chat?.messages.length && engineReadyForScaffold;
       const copyParamsDiffer = Boolean(attachedCopy && gameOptionsDifferFrom(activeModeOptions, attachedCopy));
       const copyPlan = planRemixCopySend({
         hasCopy: Boolean(attachedCopy),
@@ -1345,6 +1369,7 @@ export function ConversationStream({
           : null;
         setScaffoldingGame(true);
         let gameScaffoldSent = false;
+        let createdGameId: string | null = null;
         const trackedCreate = {
           ...(selectedTemplate ? { source: selectedTemplate } : {}),
           brief: {
@@ -1398,7 +1423,7 @@ export function ConversationStream({
                       playableAd: isPlayableAd(activeModeOptions),
                     },
               );
-          reportGameCreate(createRoute, { game: created.game, handoff: 'super_agent' }, trackedCreate);
+          createdGameId = created.game.id;
           rememberInstruction(created.game.id, created.agentInstruction);
           const displayTitle = localizedGameTitle(created.game, locale);
           const ready = created.game.status === 'ready' || created.game.status === 'published';
@@ -1481,13 +1506,17 @@ export function ConversationStream({
             // A built-in template copy is playable before the Agent starts editing it, so open it right away.
             ...(ready || isBuiltInTemplateRemix ? { initialArtifact: toGameArtifact(effectiveGameForInstructions, displayTitle) } : {}),
           });
-          if (!ok) {
+          if (ok) {
+            reportGameCreate(createRoute, { game: created.game, handoff: 'super_agent' }, trackedCreate);
+          } else {
             restoreComposerDraft(draftSnapshot);
+            void gameApi.delete(created.game.id).catch(() => {});
           }
           return;
         } catch (error) {
           if (gameScaffoldSent) {
             restoreComposerDraft(draftSnapshot);
+            if (createdGameId) void gameApi.delete(createdGameId).catch(() => {});
             return;
           }
           reportGameCreate(createRoute, { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, trackedCreate);
@@ -1547,6 +1576,7 @@ export function ConversationStream({
       if (
         !editingQueuedId
         && !chat?.messages.length
+        && engineReadyForScaffold
         && scaffoldDesignScenario
         && !cappedAttachments.some(att => att.kind === 'design-project')
       ) {

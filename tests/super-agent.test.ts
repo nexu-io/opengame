@@ -6310,3 +6310,207 @@ test('super_agent_turn_result keeps turn_index monotonic past 600-message prunin
     await service.close();
   }
 }));
+
+test('carries unfinished game draft across turns, reuses untouched draft on duplicate openmotion_game_create, and still creates a new game once the first is edited or ready', () => fixture(async store => {
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: async fn => fn(),
+    cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+  });
+  const tracked: PendingEvent[] = [];
+  const tracking = createTracker({
+    registry: omEvents,
+    entrypoint: 'worker',
+    enabled: true,
+    flushIntervalMs: 0,
+    send: async batch => { tracked.push(...batch); return 'accepted'; },
+  });
+
+  const games = gameProjectsFor(store.directory);
+  const scaffolded = await games.create({
+    prompt: 'Neon runner',
+    genre: 'shooter',
+    style: 'pixel',
+    setting: null,
+    multiplayer: false,
+    orientation: 'portrait',
+    playableAd: true,
+  });
+  const draftId = scaffolded.game.id;
+  assert.equal(await games.isUntouchedDraft(draftId), true);
+
+  const promptsByTurn: string[] = [];
+  const createToolResponses: any[] = [];
+  let turnCounter = 0;
+
+  class DraftContinuityCodexRpc {
+    private onMessage: (m: any) => void;
+    constructor(_bin: string, _cwd: string, onMessage: (m: any) => void) {
+      this.onMessage = onMessage;
+    }
+    send(payload: any) {
+      if (payload?.id === 951) {
+        const parsed = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+        createToolResponses.push(parsed);
+        this.onMessage({
+          id: 952,
+          method: 'item/tool/call',
+          params: {
+            callId: 'dc-write',
+            tool: 'openmotion_game_write_files',
+            arguments: {
+              id: parsed?.game?.id,
+              files: [{ path: 'index.html', content: '<!doctype html><canvas id="game"></canvas><script>window.__ok=1;</script>' }],
+            },
+          },
+        });
+      } else if (payload?.id === 952) {
+        this.onMessage({
+          id: 953,
+          method: 'item/tool/call',
+          params: {
+            callId: 'dc-ready',
+            tool: 'openmotion_game_set_status',
+            arguments: { id: draftId, status: 'ready' },
+          },
+        });
+      } else if (payload?.id === 953) {
+        this.onMessage({ method: 'item/completed', params: { item: { id: 'a-dc-2', type: 'agentMessage', text: 'Finished draft.' } } });
+        this.onMessage({ method: 'turn/completed', params: { turn: { id: 't-dc-2', status: 'completed' } } });
+      } else if (payload?.id === 954) {
+        const parsed = JSON.parse(payload?.result?.contentItems?.[0]?.text ?? '{}');
+        createToolResponses.push(parsed);
+        this.onMessage({ method: 'item/completed', params: { item: { id: 'a-dc-3', type: 'agentMessage', text: 'Created second game.' } } });
+        this.onMessage({ method: 'turn/completed', params: { turn: { id: 't-dc-3', status: 'completed' } } });
+      }
+    }
+    async request(method: string, params?: any) {
+      if (method === 'initialize') return { userAgent: 'codex-cli 0.166.0' };
+      if (method === 'model/list') return { data: [] };
+      if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: 'dc-codex-thread' }, model: 'gpt-5.3-codex' };
+      if (method === 'turn/start') {
+        turnCounter += 1;
+        const promptText = Array.isArray(params?.input)
+          ? params.input.map((part: any) => String(part?.text ?? '')).join('\n')
+          : '';
+        promptsByTurn.push(promptText);
+        if (turnCounter === 1) {
+          // Turn 1 pauses before writing any files (e.g. sign-in or clarification pause).
+          setTimeout(() => {
+            this.onMessage({ method: 'item/completed', params: { item: { id: 'a-dc-1', type: 'agentMessage', text: 'Please sign in first.' } } });
+            this.onMessage({ method: 'turn/completed', params: { turn: { id: 't-dc-1', status: 'completed' } } });
+          }, 5);
+        } else if (turnCounter === 2) {
+          // Turn 2 mistakenly calls openmotion_game_create without specifying orientation/playableAd.
+          setTimeout(() => {
+            this.onMessage({
+              id: 951,
+              method: 'item/tool/call',
+              params: {
+                callId: 'dc-create-dup',
+                tool: 'openmotion_game_create',
+                arguments: { prompt: 'Neon runner with double jump' },
+              },
+            });
+          }, 5);
+        } else if (turnCounter === 3) {
+          // Turn 3 asks for a brand-new second game after draftId is ready -> must create a new game ID.
+          setTimeout(() => {
+            this.onMessage({
+              id: 954,
+              method: 'item/tool/call',
+              params: {
+                callId: 'dc-create-second',
+                tool: 'openmotion_game_create',
+                arguments: { prompt: 'Minimalist chess puzzle' },
+              },
+            });
+          }, 5);
+        }
+        return { turn: { id: `t-dc-${turnCounter}` } };
+      }
+      return {};
+    }
+    close() {}
+  }
+
+  const service = new SuperAgentConversations(store, {
+    resolve: async bin => `/usr/local/bin/${bin}`,
+    rpc: DraftContinuityCodexRpc as unknown as typeof AssetAgentRpc,
+    tracking,
+  });
+
+  try {
+    const chat = await service.create({ engine: 'codex', model: 'default', intent: 'game', permissionMode: 'auto' });
+    await service.start(
+      chat.id,
+      {
+        requestId: 'dc-1',
+        mode: 'game',
+        text: 'Make a neon runner game',
+        attachments: [{ kind: 'game-project', id: draftId, title: 'Neon runner' }],
+      },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    // Turn 2 has no explicit attachments (simulating a user replying "Continue" after sign-in/upgrade).
+    await service.start(
+      chat.id,
+      { requestId: 'dc-2', text: 'Continue building the game' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    // Turn 2 must carry the unfinished draft forward in directives and workspace manifest.
+    assert.match(promptsByTurn[1], new RegExp(`Active workspace game draft for this conversation: id="${draftId}"`));
+    assert.match(promptsByTurn[1], new RegExp(`"id":\\s*"${draftId}"`));
+
+    // Duplicate openmotion_game_create must reuse draftId in place and preserve its portrait playableAd format.
+    assert.equal(createToolResponses.length, 1);
+    assert.equal(createToolResponses[0]?.reusedExistingDraft, true);
+    assert.equal(createToolResponses[0]?.game?.id, draftId);
+    assert.equal(createToolResponses[0]?.game?.orientation, 'portrait');
+    assert.equal(createToolResponses[0]?.game?.playableAd, true);
+    assert.equal(createToolResponses[0]?.game?.description, 'Neon runner with double jump');
+    assert.equal(await games.isUntouchedDraft(draftId), false);
+    const mineAfterTurn2 = (await games.catalog()).games.filter(g => g.source === 'mine');
+    assert.equal(mineAfterTurn2.length, 1);
+    assert.equal(mineAfterTurn2[0].id, draftId);
+
+    // Turn 3: once draftId is ready/edited, it must NOT be carried as an unfinished draft and openmotion_game_create creates a new game.
+    await service.start(
+      chat.id,
+      { requestId: 'dc-3', mode: 'game', text: 'Now build a totally separate chess puzzle game' },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    assert.equal((await service.waitForChat(chat.id)).state, 'idle');
+
+    assert.doesNotMatch(promptsByTurn[2], /Active workspace game draft for this conversation/);
+    assert.equal(createToolResponses.length, 2);
+    assert.notEqual(createToolResponses[1]?.game?.id, draftId);
+    assert.equal(createToolResponses[1]?.reusedExistingDraft, undefined);
+    const mineAfterTurn3 = (await games.catalog()).games.filter(g => g.source === 'mine');
+    assert.equal(mineAfterTurn3.length, 2);
+
+    await tracking.flush();
+    const createEvents = tracked.filter(e => e.event === 'mcp_tool_finished' && e.properties.tool_name === 'motion_game_create');
+    assert.equal(createEvents.length, 2);
+    assert.equal(createEvents[0].properties.game_id, draftId);
+    assert.equal(createEvents[1].properties.game_id, createToolResponses[1]?.game?.id);
+
+    // Edited drafts must not be reused by reuseDraft, and invalid multiplayer briefs must still throw.
+    const editedDraft = await games.create({ prompt: 'Edited draft', multiplayer: false });
+    await games.write(editedDraft.game.id, [{ path: 'index.html', content: '<!doctype html><p>custom</p>' }]);
+    assert.equal(await games.isUntouchedDraft(editedDraft.game.id), false);
+    assert.equal(await games.reuseDraft(editedDraft.game.id, { prompt: 'Attempt overwrite', multiplayer: false }), null);
+    await assert.rejects(
+      () => games.reuseDraft(editedDraft.game.id, { prompt: 'Bad', multiplayer: true }),
+      /single-player/i,
+    );
+  } finally {
+    await service.close();
+  }
+}));

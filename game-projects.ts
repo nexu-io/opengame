@@ -2124,6 +2124,122 @@ export class GameProjects {
     return { game: await this.get(id), agentInstruction: instruction(game, { ...brief, prompt: rawPrompt }) };
     });
   }); }
+  private async isUntouchedDraftUnlocked(id: string): Promise<boolean> {
+    let dir: string;
+    try {
+      dir = (await this.locate(id, true)).dir;
+    } catch {
+      return false;
+    }
+    const stored = await jsonFile<StoredGame>(path.join(dir, 'game.json')).catch(() => null);
+    if (
+      !stored
+      || stored.source !== 'mine'
+      || (stored.status !== 'draft' && stored.status !== 'building')
+      || stored.remixOf
+      || stored.multiplayer
+    ) {
+      return false;
+    }
+    const files = (await inventory(dir)).filter(file => file.path !== 'game.json');
+    if (stored.kit === 'arcade-2d') {
+      const kitDir = path.join(this.kits, 'arcade-2d');
+      const kitFiles = await inventory(kitDir).catch(() => null);
+      if (!kitFiles?.length) return false;
+      const expected = new Map<string, string>();
+      for (const file of kitFiles) expected.set(file.path, path.join(kitDir, file.path));
+      const actualPaths = new Set(files.map(file => file.path));
+      for (const rel of expected.keys()) {
+        if (!actualPaths.has(rel)) return false;
+      }
+      const vendorDir = path.join(this.kits, 'vendor');
+      for (const file of files) {
+        let baselinePath = expected.get(file.path);
+        if (!baselinePath && file.path.startsWith('vendor/')) {
+          baselinePath = await safeFile(vendorDir, file.path.slice('vendor/'.length)).catch(() => undefined);
+        }
+        if (!baselinePath) return false;
+        const [actualBuf, kitBuf] = await Promise.all([
+          readFile(await safeFile(dir, file.path)),
+          readFile(baselinePath).catch(() => null),
+        ]);
+        if (!kitBuf || Buffer.compare(actualBuf, kitBuf) !== 0) return false;
+      }
+      return true;
+    }
+    if (stored.kit === 'starter' || !stored.kit) {
+      const starterFiles = starter(false);
+      if (files.length !== starterFiles.length) return false;
+      const expected = new Map(starterFiles.map(file => [file.path, Buffer.from(file.content, 'utf8')]));
+      for (const file of files) {
+        const expectedBuf = expected.get(file.path);
+        if (!expectedBuf) return false;
+        const actualBuf = await readFile(await safeFile(dir, file.path));
+        if (Buffer.compare(actualBuf, expectedBuf) !== 0) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+  /** True when a workspace game is still an unmodified single-player starter draft. */
+  async isUntouchedDraft(id: string): Promise<boolean> {
+    await this.ensureStorage();
+    return this.isUntouchedDraftUnlocked(id);
+  }
+  /**
+   * Reuse an unmodified single-player workspace draft in place instead of creating a duplicate folder.
+   * Returns null when the draft no longer exists or has already been edited/promoted.
+   */
+  async reuseDraft(id: string, raw: any): Promise<GameCreated | null> { return this.mutate(async () => {
+    assertSinglePlayerAuthoring(raw?.multiplayer !== undefined && raw.multiplayer !== false);
+    const brief = briefInput({ ...raw, multiplayer: false });
+    if (!(await this.isUntouchedDraftUnlocked(id))) return null;
+    const { dir } = await this.locate(id, true);
+    const stored = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
+    const nextGenre = raw?.genre != null ? brief.genre! : (stored.genre ?? 'casual');
+    const nextStyle = raw?.style != null ? brief.style : (stored.style ?? brief.style ?? null);
+    const nextSetting = raw?.setting != null ? brief.setting : (stored.setting ?? null);
+    const nextOrientation = raw?.orientation != null ? brief.orientation : (stored.orientation ?? brief.orientation);
+    const nextPlayableAd = raw?.playableAd != null
+      ? (raw.playableAd === true && nextOrientation === 'portrait')
+      : (nextOrientation === 'portrait' ? Boolean(stored.playableAd) : false);
+    if (nextStyle === '3d' && stored.kit === 'arcade-2d') {
+      const vendorFiles = await inventory(path.join(this.kits, 'vendor')).catch(() => []);
+      for (const file of vendorFiles) {
+        const target = path.join(dir, 'vendor', file.path);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, await readFile(await safeFile(path.join(this.kits, 'vendor'), file.path)));
+      }
+    }
+    const rawPrompt = formatGameBriefPrompt(brief.prompt, { orientation: nextOrientation, playableAd: nextPlayableAd });
+    const now = new Date().toISOString();
+    const updated: StoredGame = {
+      ...stored,
+      rawPrompt,
+      title: stored.titleCustomized ? stored.title : brief.prompt.slice(0, 80),
+      description: brief.prompt,
+      genre: nextGenre,
+      style: nextStyle,
+      setting: nextSetting,
+      orientation: nextOrientation,
+      ...(nextPlayableAd ? { playableAd: true } : { playableAd: undefined }),
+      updatedAt: now,
+    };
+    if (!nextPlayableAd) delete updated.playableAd;
+    await this.save(id, updated);
+    return {
+      game: await this.get(id),
+      agentInstruction: instruction(updated, {
+        ...brief,
+        prompt: rawPrompt,
+        genre: nextGenre,
+        style: nextStyle,
+        setting: nextSetting,
+        orientation: nextOrientation,
+        playableAd: nextPlayableAd,
+      }),
+    };
+  }); }
   private async save(id: string, game: StoredGame) {
     idPart(id);
     const { reaction: _reaction, favorite: _favorite, trailer:_trailer, shareStats: _shareStats, ...stored } = game;
