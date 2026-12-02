@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { OmTracking } from '../shared/tracking.ts';
 import { WorkspaceStore } from '../workspace.ts';
@@ -15,6 +15,7 @@ import { ProviderConnections, canAutoRouteCodex, type GatewayConfig } from './co
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
 import { OpenDesignAccount } from './account.ts';
+import { renameWithWinRetry, retryBusyFs } from './settings-storage.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
 import { DEFAULT_MEDIA_RUNTIME_WAIT_MS, requireLibraryMediaRuntime } from './asset-probe.ts';
@@ -167,14 +168,28 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 const uuid = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id);
 function alive(pid?: number) { try { if (!pid) return false; process.kill(pid, 0); return true; } catch { return false; } }
 async function readJson<T>(file: string, fallback: T): Promise<T> {
-  try { return JSON.parse(await readFile(file, 'utf8')); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback; throw new Error('Model gateway data is unreadable'); }
+  try {
+    return await retryBusyFs(
+      async () => JSON.parse(await readFile(file, 'utf8')) as T,
+      { retrySyntaxError: true },
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return fallback;
+    throw Object.assign(new Error('Model gateway data is unreadable', { cause: error }), {
+      code: 'LOCAL_STORAGE_UNREADABLE',
+      errorSource: 'local' as const,
+    });
+  }
 }
 async function atomic(file: string, value: unknown) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = file + '.' + randomUUID() + '.tmp';
-  try { await writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 }); await rename(temp, file); }
-  finally { await rm(temp, { force: true }); }
+  try {
+    await writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 });
+    await renameWithWinRetry(temp, file);
+  } finally {
+    await rm(temp, { force: true }).catch(() => {});
+  }
 }
 function providerId(value: unknown): asserts value is ProviderId {
   if (!providerIds.includes(value as ProviderId)) throw new Error('Unknown model provider');

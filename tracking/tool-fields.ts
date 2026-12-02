@@ -696,7 +696,7 @@ function isTerminatedTransportText(lower: string): boolean {
   return trimmed === 'terminated' || /\b(?:stream|connection|socket)\s+terminated\b/.test(trimmed);
 }
 
-function inspectWrappedCause(error: unknown): 'timeout' | 'worker_interrupted' | 'provider_unavailable' | 'network' | undefined {
+function inspectWrappedCause(error: unknown): 'timeout' | 'worker_interrupted' | 'provider_unavailable' | 'local_storage' | 'network' | undefined {
   let cur: unknown = error && typeof error === 'object' && 'cause' in error ? (error as { cause?: unknown }).cause : undefined;
   for (let depth = 0; depth < 3 && cur && typeof cur === 'object'; depth++) {
     const rec = cur as { name?: unknown; code?: unknown; killed?: unknown; signal?: unknown; message?: unknown; cause?: unknown };
@@ -715,6 +715,15 @@ function inspectWrappedCause(error: unknown): 'timeout' | 'worker_interrupted' |
       || msg.includes('worker interrupted')
       || msg.includes('operation was aborted')
     ) return 'worker_interrupted';
+    if (
+      code === 'LOCAL_SETTINGS_UNREADABLE'
+      || code === 'LOCAL_STORAGE_UNREADABLE'
+      || code === 'EBUSY'
+      || code === 'EPERM'
+      || code === 'EACCES'
+      || msg.includes('settings could not be read')
+      || msg.includes('model gateway data is unreadable')
+    ) return 'local_storage';
     if (
       rec.name === 'ConnectorUnavailable'
       || code === 'ENOENT'
@@ -850,7 +859,20 @@ export function mediaGenerationError(error: unknown, phase?: string): MediaGener
     if (status === 401 && upstreamCode === 'unauthorized') return 'AUTH_REJECTED';
     return 'DOWNLOAD_FAILED';
   }
-  if (phase === 'save_failed' || phase === 'saving') return 'SAVE_FAILED';
+  if (
+    phase === 'save_failed'
+    || phase === 'saving'
+    || localCode === 'LOCAL_SETTINGS_UNREADABLE'
+    || localCode === 'LOCAL_STORAGE_UNREADABLE'
+    || (status === undefined && !upstreamCode && (
+      localCode === 'EBUSY'
+      || localCode === 'EPERM'
+      || localCode === 'EACCES'
+      || causeKind === 'local_storage'
+      || lower === 'settings could not be read'
+      || lower === 'model gateway data is unreadable'
+    ))
+  ) return 'SAVE_FAILED';
   if (phase === 'decoding') {
     if (lower.includes('returned no media') || lower.includes('returned no images') || lower.includes('returned no generated image') || lower.includes('without media output') || lower.includes('without a downloadable')) return 'EMPTY_OUTPUT';
     return 'INVALID_MEDIA';
