@@ -711,8 +711,7 @@ test('upgrade links track one result per stdio and HTTP MCP inspect, excluding W
   const checkUpgrade = (upgrade: { url: string; entryId: string }, expected: { channel: 'mcp_stdio' | 'mcp_http'; host: string; touchpoint: string }) => {
     const parsed = new URL(upgrade.url);
     assert.equal(parsed.origin, 'https://open-design.ai');
-    assert.equal(parsed.pathname, '/cloud/dashboard');
-    assert.equal(parsed.searchParams.get('billing'), 'plan');
+    assert.equal(parsed.pathname, '/pricing/');
     assert.equal(parsed.searchParams.get('od_origin'), PRODUCT_ID);
     assert.equal(parsed.searchParams.get('od_entry_id'), attributedEntryIdFor(PRODUCT_ID, upgrade.entryId));
     assert.equal(parsed.searchParams.get('od_entry_source'), expected.touchpoint);
@@ -853,8 +852,7 @@ for (const plan of ['free', 'go'] as const) {
       assert.equal(value.upgrade.plan, 'plus');
       const parsed = new URL(value.upgrade.url);
       assert.equal(parsed.origin, 'https://open-design.ai');
-      assert.equal(parsed.pathname, '/cloud/dashboard');
-      assert.equal(parsed.searchParams.get('billing'), 'plan');
+      assert.equal(parsed.pathname, '/pricing/');
       assert.equal(parsed.searchParams.get('od_origin'), PRODUCT_ID);
       assert.equal(parsed.searchParams.get('od_entry_id'), attributedEntryIdFor(PRODUCT_ID, value.upgrade.entryId));
       assert.equal(parsed.searchParams.get('od_entry_source'), `agent_media_upgrade_${plan}`);
