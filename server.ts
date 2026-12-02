@@ -2184,8 +2184,9 @@ export async function startServer(store = sharedStore, port = Number(process.env
       closeLocalAgentsFor(rootDir);
       closeWebPublishFor(rootDir);
       closeDesignDeployFor(rootDir);
-      server.closeAllConnections();
       server.close();
+      server.closeAllConnections();
+      localGamePreview?.close();
       await (async () => {
         try {
           const current = JSON.parse(await readFile(serverRuntimeFile, 'utf8'));

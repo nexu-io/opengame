@@ -4274,41 +4274,27 @@ export class SuperAgentConversations {
 
     if (agentDef.acpArgs !== undefined || agentDef.acpBin) {
       const mcpServer = adapterOpts.disableMcp ? null : await this.startClaudeMcpServer(active, runtime);
-      const relayPath = path.join(pluginRoot, 'gateway', 'mcp-http-relay.ts');
-      const mcpServers: AcpMcpServerEntry[] = mcpServer
-        ? [
-            {
-              name: 'openmotion',
-              command: process.execPath,
-              args: ['--experimental-strip-types', relayPath],
-              env: [
-                { name: 'OM_MCP_URL', value: mcpServer.url },
-                { name: 'OM_MCP_TOKEN', value: mcpServer.token },
-                { name: 'OPENGAME_CALLER_SURFACE', value: 'studio_super_agent' },
-              ],
-            },
-          ]
-        : [];
-      const acpRunner = this.options.runAcp ?? runAcpAdapter;
       try {
-        await acpRunner({
-          agentDef,
-          bin,
-          cwd,
-          prompt: fullPrompt,
-          instructions,
-          model,
-          reasoning,
-          threadId: active.chat.threadId,
-          permissionMode: active.chat.permissionMode,
-          mcpServers,
-          resolveBin: resolver,
-          signal,
-          callbacks,
-        });
-      } catch (err) {
-        if (err instanceof AcpBootstrapError && agentDef.id === 'antigravity' && !active.stopped && !signal.aborted) {
-          await runAgyPrintStreamAdapter({
+        if (active.stopped) return;
+        const relayPath = path.join(pluginRoot, 'gateway', 'mcp-http-relay.ts');
+        const mcpServers: AcpMcpServerEntry[] = mcpServer
+          ? [
+              {
+                name: 'openmotion',
+                command: process.execPath,
+                args: ['--experimental-strip-types', relayPath],
+                env: [
+                  { name: 'OM_MCP_URL', value: mcpServer.url },
+                  { name: 'OM_MCP_TOKEN', value: mcpServer.token },
+                  { name: 'OPENGAME_CALLER_SURFACE', value: 'studio_super_agent' },
+                ],
+              },
+            ]
+          : [];
+        const acpRunner = this.options.runAcp ?? runAcpAdapter;
+        try {
+          await acpRunner({
+            agentDef,
             bin,
             cwd,
             prompt: fullPrompt,
@@ -4317,11 +4303,28 @@ export class SuperAgentConversations {
             reasoning,
             threadId: active.chat.threadId,
             permissionMode: active.chat.permissionMode,
+            mcpServers,
+            resolveBin: resolver,
             signal,
             callbacks,
           });
-        } else {
-          throw err;
+        } catch (err) {
+          if (err instanceof AcpBootstrapError && agentDef.id === 'antigravity' && !active.stopped && !signal.aborted) {
+            await runAgyPrintStreamAdapter({
+              bin,
+              cwd,
+              prompt: fullPrompt,
+              instructions,
+              model,
+              reasoning,
+              threadId: active.chat.threadId,
+              permissionMode: active.chat.permissionMode,
+              signal,
+              callbacks,
+            });
+          } else {
+            throw err;
+          }
         }
       } finally {
         await Promise.allSettled([...active.inFlightTools]);
@@ -4502,8 +4505,8 @@ export class SuperAgentConversations {
       url: `http://127.0.0.1:${port}/mcp`,
       token,
       close: () => new Promise<void>(resolve => {
-        server.closeAllConnections?.();
         server.close(() => resolve());
+        server.closeAllConnections?.();
       }),
     };
   }
@@ -4521,21 +4524,23 @@ export class SuperAgentConversations {
     const mcpConfigPath = path.join(scratchCwd, `mcp-${randomUUID()}.json`);
     const hasAttachments = Boolean(_input.attachments?.length);
     const mcpServer = isCoding && !hasAttachments ? null : await this.startClaudeMcpServer(active, runtime);
-    const mcpConfig = mcpServer
-      ? {
-          mcpServers: {
-            openmotion: {
-              type: 'http',
-              url: mcpServer.url,
-              headers: {
-                Authorization: `Bearer ${mcpServer.token}`,
+    try {
+      if (active.stopped) return;
+      const mcpConfig = mcpServer
+        ? {
+            mcpServers: {
+              openmotion: {
+                type: 'http',
+                url: mcpServer.url,
+                headers: {
+                  Authorization: `Bearer ${mcpServer.token}`,
+                },
               },
             },
-          },
-        }
-      : { mcpServers: {} };
-    await writeFile(mcpConfigPath, JSON.stringify(mcpConfig), { mode: 0o600 });
-    const toolInputs = new Map<string, { name: string; args: Record<string, unknown>; startedAt: number }>();
+          }
+        : { mcpServers: {} };
+      await writeFile(mcpConfigPath, JSON.stringify(mcpConfig), { mode: 0o600 });
+      const toolInputs = new Map<string, { name: string; args: Record<string, unknown>; startedAt: number }>();
     let streamingAssistantId = randomUUID();
     let activeReasoningId: string | null = null;
     let activeReasoningStart = 0;
@@ -4820,14 +4825,15 @@ export class SuperAgentConversations {
       }
     };
 
-    try {
-      await executeClaude(active.chat.threadId, fullPrompt);
-      if (!active.stopped) {
-        await this.stop(active.chat.id, undefined, 'idle');
-      }
-    } catch (error) {
-      if (!active.stopped) {
-        await this.stop(active.chat.id, error instanceof Error ? error : 'Claude turn failed');
+      try {
+        await executeClaude(active.chat.threadId, fullPrompt);
+        if (!active.stopped) {
+          await this.stop(active.chat.id, undefined, 'idle');
+        }
+      } catch (error) {
+        if (!active.stopped) {
+          await this.stop(active.chat.id, error instanceof Error ? error : 'Claude turn failed');
+        }
       }
     } finally {
       if (mcpServer) await mcpServer.close().catch(() => {});
