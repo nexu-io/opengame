@@ -2612,12 +2612,14 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
     { model: 'seedream-5.0-pro', kind: 'image', capabilities: { edits: true, max_input_images: 5 } },
     { model: 'seedream-5.5', kind: 'image', capabilities: { edits: true, max_input_images: 1 } },
     { model: 'seedream-6.0-future', kind: 'image', capabilities: { edits: true, max_input_images: 4 } },
-    { model: 'doubao-seedance-2-5-260628', kind: 'video', capabilities: { max_input_images: 1 } },
-    { model: 'doubao-seedance-2-5-flash-261115', kind: 'video', capabilities: { max_input_images: 1 } },
-    { model: 'magi-2', kind: 'video', capabilities: { max_input_images: 5 } },
-    { model: 'wan-2.7', kind: 'video', capabilities: { max_input_images: 1 } },
+    { model: 'gpt-image-2-6-flare', kind: 'image', capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'doubao-seedance-2-5-260628', kind: 'video', capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'doubao-seedance-2-5-flash-261115', kind: 'video', capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['480p', '720p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'magi-2', kind: 'video', capabilities: { max_input_images: 5, durations: { values: [4, 5], default: 4 }, resolutions: { values: ['1080p'], default: '1080p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'wan-2.7', kind: 'video', capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
     { model: 'byteplus-tts-2', kind: 'audio_speech' },
     { model: 'elevenlabs-v3', kind: 'audio_speech' },
+    { model: 'elevenlabs-music-v2', kind: 'audio_music' },
   ];
 
   gateway.options.fetcher = (async (input: string | URL) => {
@@ -2656,6 +2658,7 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
         'gpt-image-2.6-sunburst',
         'nano-banana-2',
         'seedream-5.0-pro',
+        'gpt-image-2-6-flare',
         'seedream-6.0-future',
         'gpt-image-2',
       ],
@@ -2673,6 +2676,7 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
         'nano-banana-2-lite',
         'nano-banana-2',
         'seedream-5.0-pro',
+        'gpt-image-2-6-flare',
         'seedream-6.0-future',
         'gpt-image-2',
       ],
@@ -2690,15 +2694,16 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
       ['elevenlabs-v3', 'byteplus-tts-2'],
     );
 
-    // 2. status().capabilities & listModels() follow Plan A too
+    // 2. status().capabilities & listModels() follow Plan A within each provider and keep audio speech ahead of music
     const status = await gateway.status();
     assert.equal(status.capabilities.find(c => c.modality === 'image')?.selectedModelId, 'opendesign:seedream-5.0-flash');
     assert.equal(status.capabilities.find(c => c.modality === 'video')?.selectedModelId, 'opendesign:doubao-seedance-2-5-flash-261115');
+    assert.equal(status.capabilities.find(c => c.modality === 'audio')?.selectedModelId, 'opendesign:elevenlabs-v3');
     const listedImages = await gateway.listModels({ provider: 'opendesign', modality: 'image' });
     assert.equal(listedImages.models[0]?.modelId, 'seedream-5.0-flash');
     assert.equal(listedImages.models.at(-1)?.modelId, 'gpt-image-2');
 
-    // 3. Dry-run & quote without explicit model default to Plan A #1
+    // 3. Dry-run & quote without explicit model default to Plan A #1, and parameter-constrained video skips incompatible Flash
     const dryDefault = await api.call('openmotion_capability_run', {
       action: 'run',
       capabilityId: 'text-to-image',
@@ -2707,28 +2712,63 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
     });
     assert.equal(dryDefault.selectedModel, 'opendesign:seedream-5.0-flash');
 
+    const dryVideo1080p = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-video',
+      prompt: 'Glowing crystal floating in cave',
+      parameters: { resolution: '1080p' },
+      dryRun: true,
+    });
+    assert.equal(dryVideo1080p.selectedModel, 'opendesign:magi-2');
+
+    const dryVideo1080p10s = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-video',
+      prompt: 'Glowing crystal floating in cave',
+      parameters: { resolution: '1080p', duration: 10 },
+      dryRun: true,
+    });
+    assert.equal(dryVideo1080p10s.selectedModel, 'opendesign:doubao-seedance-2-5-260628');
+
     const quoteDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
     assert.equal(quoteDefault.quote.selectedModel, 'opendesign:seedream-5.0-flash');
 
-    // 4. User Settings default route ALWAYS overrides Plan A across discover, quote, run, and status()
-    await gateway.setRoute('image', 'opendesign:gpt-image-2.6-flare');
+    // 4. User Settings default route ALWAYS overrides Plan A for model capabilities, never presets, and quote honors referenceCount
+    await gateway.setRoute('image', 'opendesign:seedream-5.5');
     const listedUserDefault = await api.call('openmotion_capability_discover', { action: 'list', modality: 'image' });
     assert.equal(
       listedUserDefault.capabilities.find((c: any) => c.id === 'text-to-image')?.recommendedModel,
-      'opendesign:gpt-image-2.6-flare',
+      'opendesign:seedream-5.5',
+    );
+    assert.equal(
+      listedUserDefault.capabilities.find((c: any) => c.id === 'remove-background')?.recommendedModel,
+      'opendesign:gpt-image-2.6-sunburst',
     );
     const quoteUserDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
-    assert.equal(quoteUserDefault.quote.selectedModel, 'opendesign:gpt-image-2.6-flare');
+    assert.equal(quoteUserDefault.quote.selectedModel, 'opendesign:seedream-5.5');
+    const quoteMultiRef = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'image-edit', referenceCount: 2 });
+    assert.equal(quoteMultiRef.quote.selectedModel, 'opendesign:seedream-5.0-flash');
     const dryUserDefault = await api.call('openmotion_capability_run', {
       action: 'run',
       capabilityId: 'text-to-image',
       prompt: 'Fantasy treasure chest icon',
       dryRun: true,
     });
-    assert.equal(dryUserDefault.selectedModel, 'opendesign:gpt-image-2.6-flare');
+    assert.equal(dryUserDefault.selectedModel, 'opendesign:seedream-5.5');
     assert.equal(
       (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
-      'opendesign:gpt-image-2.6-flare',
+      'opendesign:seedream-5.5',
+    );
+
+    // 5. Local free Codex stays ahead of paid OpenDesign in status().capabilities when no user route is set
+    await gateway.setRoute('image', null);
+    gateway.options.detect = async () => [
+      { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
+    ];
+    await gateway.agents(true);
+    assert.equal(
+      (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
+      'codex:image-generation',
     );
   } finally {
     await gateway.close();

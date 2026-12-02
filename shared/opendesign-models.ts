@@ -5,13 +5,13 @@ import type { Modality } from './gateway.ts';
  * (2026-11-17). The live Cloud catalogue still decides capabilities once a key is configured.
  */
 export const openDesignModels: readonly { modelId: string; label: string; modality: Modality; mode: string; placeholder?: boolean }[] = [
-  { modelId: 'seedream-5.0-flash', label: 'Seedream 5.0 Flash', modality: 'image', mode: 'text-to-image' },
-  { modelId: 'seedream-5.5', label: 'Seedream 5.5', modality: 'image', mode: 'text-to-image' },
   { modelId: 'gpt-image-2.6-flare', label: 'GPT Image 2.6 Flare', modality: 'image', mode: 'text-to-image' },
   { modelId: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', modality: 'image', mode: 'text-to-image' },
-  { modelId: 'doubao-seedance-2-5-flash-261115', label: 'Seedance 2.5 Flash', modality: 'video', mode: 'text-to-video' },
-  { modelId: 'magi-2', label: 'Magi-2', modality: 'video', mode: 'text-to-video', placeholder: false },
+  { modelId: 'seedream-5.5', label: 'Seedream 5.5', modality: 'image', mode: 'text-to-image' },
+  { modelId: 'seedream-5.0-flash', label: 'Seedream 5.0 Flash', modality: 'image', mode: 'text-to-image' },
   { modelId: 'doubao-seedance-2-5-260628', label: 'Seedance 2.5', modality: 'video', mode: 'text-to-video' },
+  { modelId: 'magi-2', label: 'Magi-2', modality: 'video', mode: 'text-to-video', placeholder: false },
+  { modelId: 'doubao-seedance-2-5-flash-261115', label: 'Seedance 2.5 Flash', modality: 'video', mode: 'text-to-video' },
   { modelId: 'wan-2.7', label: 'Wan 2.7', modality: 'video', mode: 'text-to-video' },
   { modelId: 'elevenlabs-v3', label: 'Eleven v3', modality: 'audio', mode: 'text-to-speech' },
   { modelId: 'byteplus-tts-2', label: 'BytePlus TTS 2.0', modality: 'audio', mode: 'text-to-speech' },
@@ -70,13 +70,21 @@ const DEFAULT_AUDIO_ORDER: readonly string[] = [
   'elevenlabs-sound-effects-v3',
 ];
 
-const LEGACY_DEPRIORITIZED_MODELS: readonly string[] = [
-  'gpt-image-2',
-  'gpt-image-1.5',
-  'gpt-image-1',
-  'gpt-image-1-mini',
-  'doubao-seedance-2-0',
-  'seedance-2.0',
+// Unified audio order for modality-level fallback (`status()` / `listModels()`) so speech models
+// stay ahead of music/SFX instead of tying at rank 0 and falling back to lexicographical sort.
+const DEFAULT_COMBINED_AUDIO_ORDER: readonly string[] = [
+  ...DEFAULT_SPEECH_ORDER,
+  ...DEFAULT_AUDIO_ORDER,
+];
+
+const SPEECH_CAPABILITY_IDS = new Set(['speech', 'voice-clone', 'voice-changer', 'dubbing']);
+
+const LEGACY_DEPRIORITIZED_PATTERNS: readonly RegExp[] = [
+  // Exact gpt-image-2 (or vendor-prefixed openai/gpt-image-2[/edit|/text-to-image]), never 2.5 / 2.6 / 2-6
+  /^(?:[^/]+\/)?gpt-image-2(?:\/(?:text-to-image|edit))?$/i,
+  /^(?:[^/]+\/)?gpt-image-1(?:\.5|-mini)?(?:\/(?:text-to-image|edit))?$/i,
+  // Seedance 2.0 (dated or variant suffixes), never 2.5 / 2-5
+  /^(?:[^/]+\/)?(?:doubao-)?seedance-2[.-]0(?:-(?!5\b)[a-z0-9-]+)?(?:\/[a-z0-9-]+)?$/i,
 ];
 
 const UNKNOWN_MODEL_RANK = 500;
@@ -99,13 +107,19 @@ export function defaultModelPriorityRank(
   } else if (model.modality === 'video') {
     order = DEFAULT_VIDEO_ORDER;
   } else if (model.modality === 'audio') {
-    order = model.mode === 'text-to-speech' || capabilityId === 'speech' ? DEFAULT_SPEECH_ORDER : DEFAULT_AUDIO_ORDER;
+    if (capabilityId) {
+      order = SPEECH_CAPABILITY_IDS.has(capabilityId) || model.mode === 'text-to-speech'
+        ? DEFAULT_SPEECH_ORDER
+        : DEFAULT_AUDIO_ORDER;
+    } else {
+      order = DEFAULT_COMBINED_AUDIO_ORDER;
+    }
   }
   if (order) {
     const idx = order.indexOf(id);
     if (idx !== -1) return idx;
   }
-  const legacyIdx = LEGACY_DEPRIORITIZED_MODELS.findIndex(prefix => id === prefix || id.startsWith(`${prefix}-`));
+  const legacyIdx = LEGACY_DEPRIORITIZED_PATTERNS.findIndex(pattern => pattern.test(id));
   if (legacyIdx !== -1) return LEGACY_MODEL_BASE_RANK + legacyIdx;
   return UNKNOWN_MODEL_RANK;
 }
@@ -125,6 +139,9 @@ export function compareModelsByDefaultPriority<T extends { id: string; provider:
     const bRec = b.modelId === options.recommendedModelId ? 0 : 1;
     if (aRec !== bRec) return aRec - bRec;
   }
+  const rankProvider = options.providerRank ?? defaultGatewayProviderRank;
+  const pDiff = rankProvider(a.provider) - rankProvider(b.provider);
+  if (pDiff !== 0) return pDiff;
   if (options.preferredModelIds?.length) {
     const aIdx = options.preferredModelIds.indexOf(a.modelId);
     const bIdx = options.preferredModelIds.indexOf(b.modelId);
@@ -132,12 +149,32 @@ export function compareModelsByDefaultPriority<T extends { id: string; provider:
     const bRank = bIdx === -1 ? Number.MAX_SAFE_INTEGER : bIdx;
     if (aRank !== bRank) return aRank - bRank;
   }
-  const rankProvider = options.providerRank ?? defaultGatewayProviderRank;
-  const pDiff = rankProvider(a.provider) - rankProvider(b.provider);
-  if (pDiff !== 0) return pDiff;
   const mDiff = defaultModelPriorityRank(a, options.capabilityId) - defaultModelPriorityRank(b, options.capabilityId);
   if (mDiff !== 0) return mDiff;
   return a.id.localeCompare(b.id);
+}
+
+/**
+ * Reorder models by Plan A priority strictly *within* each provider group while preserving the
+ * existing cross-provider order (e.g. keeping local Codex or working BYOK ahead of unentitled/paid
+ * providers in `status()` and `listModels()`).
+ */
+export function sortModelsWithinProviders<T extends { id: string; provider: string; modelId: string; modality: Modality | string; mode?: string }>(
+  models: readonly T[],
+): T[] {
+  const providerOrder = new Map<string, number>();
+  const originalOrder = new Map<T, number>();
+  models.forEach((model, index) => {
+    if (!providerOrder.has(model.provider)) providerOrder.set(model.provider, providerOrder.size);
+    originalOrder.set(model, index);
+  });
+  return [...models].sort((a, b) => {
+    const pDiff = (providerOrder.get(a.provider) ?? 0) - (providerOrder.get(b.provider) ?? 0);
+    if (pDiff !== 0) return pDiff;
+    const mDiff = defaultModelPriorityRank(a) - defaultModelPriorityRank(b);
+    if (mDiff !== 0) return mDiff;
+    return (originalOrder.get(a) ?? 0) - (originalOrder.get(b) ?? 0);
+  });
 }
 
 /** TODO(OPEND-5839): interim fallback until every image model publishes max_input_images in expand=schema.

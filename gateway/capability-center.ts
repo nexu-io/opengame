@@ -543,7 +543,7 @@ export async function capabilityDiscover(
     }
     const compatible = selectCompatibleModels(cap, models, status.providers);
     const defaultRoute = cap.modality !== '3d' ? status.routes[cap.modality] : undefined;
-    const preferred = compatible.find(m => m.id === defaultRoute) ?? compatible[0];
+    const preferred = (cap.executor.kind === 'model' ? compatible.find(m => m.id === defaultRoute) : undefined) ?? compatible[0];
     return {
       id: cap.id,
       title: cap.title,
@@ -679,10 +679,13 @@ export async function capabilityDiscover(
     const cap = findCapability(args.capabilityId, catalog);
     if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${String(args.capabilityId)}`);
     const options = validateCapabilityOptions(cap, args.options);
-    const compatible = selectCompatibleModels(cap, models, status.providers);
+    const refCount = typeof args.referenceCount === 'number' && Number.isInteger(args.referenceCount) && args.referenceCount >= 0
+      ? args.referenceCount
+      : cap.input.minReferences;
+    const compatible = selectCompatibleModels(cap, models, status.providers, refCount);
     const routeId = cap.modality !== '3d' ? status.routes[cap.modality] : undefined;
     const chosen = args.model
-      ? models.find(m => m.id === args.model)
+      ? (compatible.find(m => m.id === args.model) ?? models.find(m => m.id === args.model))
       : ((cap.executor.kind === 'model' ? compatible.find(m => m.id === routeId) : undefined) ?? compatible[0]);
     const quote = await estimateCapabilityQuote({
       store,
@@ -690,7 +693,7 @@ export async function capabilityDiscover(
       model: chosen,
       options,
       parameters: args.parameters ?? {},
-      referenceCount: cap.input.minReferences,
+      referenceCount: refCount,
     });
     return { quote };
   }
@@ -1439,7 +1442,34 @@ export async function capabilityRun(
         }
       } else {
         const routeId = status.routes[cap.modality];
-        chosen = (cap.executor.kind === 'model' ? compatible.find(m => m.id === routeId) : undefined) ?? compatible[0];
+        const routedModel = cap.executor.kind === 'model' ? compatible.find(m => m.id === routeId) : undefined;
+        const candidates = routedModel
+          ? [routedModel, ...compatible.filter(m => m.id !== routedModel.id)]
+          : compatible;
+        const explicitParams = args.parameters && typeof args.parameters === 'object' && !Array.isArray(args.parameters)
+          ? (args.parameters as Record<string, unknown>)
+          : {};
+        const explicitMode = typeof args.mode === 'string' ? args.mode : undefined;
+        const hasExplicitParams = Object.keys(explicitParams).length > 0;
+        const hasInputImage = references.length > 0;
+        if (hasExplicitParams || explicitMode) {
+          chosen = candidates.find(candidate => {
+            if (explicitMode && ['account', 'opendesign'].includes(candidate.provider) && candidate.mode !== explicitMode) {
+              return false;
+            }
+            if (!hasExplicitParams) return true;
+            try {
+              const candidateModel: Model = explicitMode ? { ...candidate, mode: explicitMode } : candidate;
+              const resolved = resolveGenerationParameters(candidateModel, explicitParams, hasInputImage);
+              validateGenerationOptions(candidateModel, resolved, hasInputImage, candidateModel.generationOptions);
+              return true;
+            } catch {
+              return false;
+            }
+          }) ?? candidates[0];
+        } else {
+          chosen = candidates[0];
+        }
       }
       if (!chosen) {
         throw new Error(`CAPABILITY_UNAVAILABLE: No configured provider/model is ready for capability ${cap.id}`);

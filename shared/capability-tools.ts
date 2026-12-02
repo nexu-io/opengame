@@ -43,6 +43,7 @@ export const capabilityDiscoverTool = {
         model: { type: 'string', minLength: 1, maxLength: 300 },
         options: { type: 'object', additionalProperties: true },
         parameters: { type: 'object', additionalProperties: true },
+        referenceCount: { type: 'integer', minimum: 0, maximum: 20 },
         query: { type: 'string', maxLength: 200 },
         refresh: { type: 'boolean' },
         offset: { type: 'integer', minimum: 0 },
