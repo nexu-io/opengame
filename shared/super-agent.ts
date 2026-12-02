@@ -349,6 +349,7 @@ export type SuperAgentActionCardKind =
   | 'upgrade_free'
   | 'upgrade_go'
   | 'top_up'
+  | 'concurrency_limit'
   | 'configure_key'
   | 'web_publish_sign_in';
 
@@ -359,6 +360,8 @@ export type SuperAgentActionCard = {
   provider?: string;
   targetKind?: 'design' | 'game' | 'html' | 'motion';
   targetId?: string;
+  activeCount?: number;
+  limitCount?: number;
 };
 
 export type SuperAgentToolValidation = {

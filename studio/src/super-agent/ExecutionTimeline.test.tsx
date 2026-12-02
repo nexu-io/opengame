@@ -154,6 +154,46 @@ describe('ExecutionTimeline inline action cards', () => {
     expect(onTriggerActionCard).not.toHaveBeenCalled();
   });
 
+  it('renders concurrency_limit card with active/limit counts and suppresses generic error card', async () => {
+    const cards: SuperAgentActionCard[] = [
+      { id: 'concur-1', kind: 'concurrency_limit', entry: 'agent_media_balance_low', provider: 'account', activeCount: 2, limitCount: 2 },
+    ];
+    const chat: SuperAgentChat = {
+      ...chatWithCards(cards),
+      state: 'failed',
+      error: 'concurrency_limit_exceeded',
+      errorCode: 'RATE_LIMITED',
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ExecutionTimeline
+            chat={chat}
+            busy={false}
+            sending={false}
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onCopyText={vi.fn()}
+            onApprove={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const renderedCards = container.querySelectorAll('.om-sa-action-card');
+    expect(renderedCards).toHaveLength(1);
+    expect(renderedCards[0]?.getAttribute('data-kind')).toBe('concurrency_limit');
+    expect(container.textContent).toContain('Concurrency limit reached');
+    expect(container.textContent).toContain('2 / 2');
+    expect(container.textContent).toContain('View running tasks');
+    expect(container.querySelector('.om-sa-error-card')).toBeNull();
+  });
+
   it('suppresses stale action cards on older turns once a newer turn exists', async () => {
     const now = Date.now();
     const multiTurnChat: SuperAgentChat = {

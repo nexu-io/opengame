@@ -250,10 +250,21 @@
 }
 
 .om-mg-primary {
-  background: var(--motion-action);
-  color: var(--motion-on-action);
+  background: var(--motion-creation-home-accent);
+  color: var(--motion-creation-home-accent-ink);
+  font-weight: var(--motion-weight-semibold);
 }
 
 .om-mg-primary:hover {
-  background: var(--motion-action-hover);
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 88%, var(--motion-strong));
+}
+
+:where([data-theme="paper"]) .om-mg-primary {
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 92%, var(--motion-strong));
+  color: var(--motion-creation-home-accent-ink);
+}
+
+:where([data-theme="paper"]) .om-mg-primary:hover {
+  background: color-mix(in srgb, var(--motion-creation-home-accent) 84%, var(--motion-strong));
+  color: var(--motion-creation-home-accent-ink);
 }

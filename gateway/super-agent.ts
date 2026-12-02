@@ -372,7 +372,24 @@ Rules:
 const ACTION_CARD_ERROR_MAX = 600;
 const PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
 const LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
+const CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
 const MEDIA_SETUP_ERROR_RE = /Selected model is unavailable|CAPABILITY_UNAVAILABLE|configure an available provider|no usable provider|no available provider|Provider account is not ready/i;
+
+function extractConcurrencyCounts(payload: Record<string, unknown> | null, errorText: string): { activeCount?: number; limitCount?: number } {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined);
+  const active = num(payload?.activeCount) ?? num(payload?.active_count) ?? num(payload?.active);
+  const limit = num(payload?.limitCount) ?? num(payload?.limit_count) ?? num(payload?.limit);
+  if (active !== undefined && limit !== undefined && limit > 0) {
+    return { activeCount: active, limitCount: limit };
+  }
+  const match = errorText.match(/\b(\d+)\s*(?:of|\/)\s*(\d+)\s*(?:concurrent|parallel)/i);
+  if (match) {
+    const a = Number(match[1]);
+    const l = Number(match[2]);
+    if (Number.isInteger(a) && Number.isInteger(l) && l > 0) return { activeCount: a, limitCount: l };
+  }
+  return {};
+}
 
 function collectErrorFragments(value: unknown, out: string[], depth = 0): void {
   if (depth > 4 || value === null || value === undefined || out.length >= 8) return;
@@ -573,6 +590,18 @@ export function extractActionCardFromTool(
       && isOpenDesignAccountMediaCall(args, payload, errorText)
     ) {
       return actionCardForProviderSetupEntry('agent_media_balance_low');
+    }
+    if (
+      CONCURRENCY_LIMIT_ERROR_RE.test(errorText)
+      && isOpenDesignAccountMediaCall(args, payload, errorText)
+    ) {
+      return {
+        id: 'action:concurrency_limit:agent_media_balance_low',
+        kind: 'concurrency_limit',
+        entry: 'agent_media_balance_low',
+        provider: 'account',
+        ...extractConcurrencyCounts(payload, errorText),
+      };
     }
     if (PLAN_ENTITLEMENT_ERROR_RE.test(errorText) && isOpenDesignAccountMediaCall(args, payload, errorText)) {
       if (context?.accountMediaEntitlement === 'included') return undefined;
