@@ -806,11 +806,42 @@ export const gamePublishActions = {
       ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
     });
   },
+  /**
+   * CrazyGames: hands CrazyGames SDK v3 integration / QA prep to the Agent with
+   * `openmotion_read_workflow(workflow="game", section="crazygames")` and live package checks.
+   */
+  startCrazyGamesAgent(artifactId: string) {
+    const session = sessions.get(artifactId);
+    if (!session) return;
+    const checks = session.package?.result?.checks ?? [];
+    const checkSummary = checks.map(check => `- ${say(check.label)} [${check.tone}]: ${say(check.value, check.vars)}`);
+    queueSuperAgentHandoff({
+      prompt: say('Integrate CrazyGames SDK v3 and prepare “{title}” for CrazyGames', { title: session.gameTitle }),
+      hiddenInstructions: [
+        `The user requested CrazyGames SDK v3 integration / publishing assistance for “${session.gameTitle}” (game ID ${session.gameId}).`,
+        'Read the CrazyGames publishing & SDK v3 guide first via openmotion_read_workflow(workflow="game", section="crazygames") (references/crazygames-publish.md).',
+        'Inspect index.html and entry JS modules with openmotion_game_get / openmotion_game_read_file:',
+        '- For Full Launch monetization, add https://sdk.crazygames.com/crazygames-sdk-v3.js and wire window.CrazyGames.SDK defensively: await SDK.init(), SDK.game.loadingStart()/loadingStop(), gameplayStart()/gameplayStop(), SDK.game.settings.muteAudio + addSettingsChangeListener (portal mute overrides in-game toggles), and requestAd("midgame"|"rewarded", { adStarted, adFinished, adError }) callbacks that pause gameplay and mute audio during ads, with graceful fallback when environment === "disabled" or AdBlock is active.',
+        '- Keep all paths relative (no leading-slash /assets/... paths and zero unresolved /motion-api/... URLs), keep total size <= 50 MB without SDK (or <= 250 MB with SDK, <= 50 MB initial load, <= 1,500 files), run openmotion_game_validate + openmotion_game_playtest, and restore status to ready.',
+        ...(checkSummary.length ? ['Current CrazyGames package inspection results:', ...checkSummary] : []),
+        'Guide the user to download the updated zip from the right-hand Publish panel, verify it in https://www.crazygames.com/preview, and submit in https://developer.crazygames.com/. Do not claim portal actions you cannot verify.',
+      ].join('\n'),
+      mode: 'game',
+      newChat: !session.chatId,
+      autoSend: true,
+      ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
+      ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
+    });
+  },
   /** On-demand Agent help for a manual console step when the user explicitly requests assistance. */
   askAgentForHelp(artifactId: string) {
     const session = sessions.get(artifactId);
     const platform = sessionPublishPlatform(session);
     if (!session || !platform || platform.id === 'wechat') return;
+    if (platform.id === 'crazygames') {
+      gamePublishActions.startCrazyGamesAgent(artifactId);
+      return;
+    }
     const step = platform.steps[session.stepIndex];
     if (!step) return;
     queueSuperAgentHandoff({

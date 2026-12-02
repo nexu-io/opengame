@@ -266,7 +266,7 @@ function ActiveStepCard({ session, platform, step, stepIndex, accountState, onNo
   const isLinkStep = step.kind === 'link';
   const isFormStep = Boolean(step.pick || step.fields);
   const showHelpTrigger = !isPackageStep && !isLinkStep && !isFormStep
-    && (platform.id === 'douyin-minigame' || platform.id === 'qq');
+    && (platform.id === 'douyin-minigame' || platform.id === 'qq' || platform.id === 'crazygames');
 
   const reusableLink = !isLinkStep && platform.id === 'telegram' && session.linkUrl
     ? session.linkUrl
@@ -482,6 +482,10 @@ function PackageStepBody({ session, platform, stepRef }: {
   const { result } = pkg;
   const failedChecks = result.checks.filter((check): check is GamePackageCheck => check.tone === 'fail');
   const notices = result.checks.filter(check => check.notice && check.tone !== 'fail');
+  const sdkNotice = platform.id === 'crazygames'
+    ? result.checks.find(check => check.label === 'CrazyGames SDK v3')
+    : undefined;
+  const sdkIntegrated = sdkNotice?.tone === 'ok' && sdkNotice.value.startsWith('Full Launch SDK v3 integrated');
 
   if (failedChecks.length > 0) {
     return (
@@ -595,6 +599,18 @@ function PackageStepBody({ session, platform, stepRef }: {
           <span>{t('Open {console}', { console: t(network.console.label) })}</span>
           <RemixIcon name="external-link-line" size={12} />
         </a>
+      )}
+
+      {platform.id === 'crazygames' && (
+        <Button
+          variant="plain"
+          type="button"
+          className="om-gp-help-btn"
+          onClick={() => gamePublishActions.startCrazyGamesAgent(session.artifactId)}
+        >
+          <RemixIcon name="sparkling-line" size={13} />
+          <span>{t(sdkIntegrated ? 'Ask Agent to review CrazyGames SDK v3' : 'Let Agent integrate CrazyGames SDK v3')}</span>
+        </Button>
       )}
     </div>
   );

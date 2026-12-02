@@ -36,7 +36,7 @@ const adTargets = (): Target[] => PLAYABLE_NETWORKS.filter(network => network.id
 
 const platforms = storeTargets();
 const networks = adTargets();
-const featured = platforms.filter(target => ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu'].includes(target.key));
+const featured = platforms.filter(target => ['wechat', 'taptap', 'crazygames', 'xiaohongshu', 'itch'].includes(target.key));
 
 function TargetMark({ target }: { target: Target }) {
   return target.src

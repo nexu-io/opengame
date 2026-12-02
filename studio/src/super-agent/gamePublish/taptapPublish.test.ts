@@ -25,8 +25,10 @@ async function zipNames(blob: Blob): Promise<string[]> {
 }
 
 describe('TapTap publishing', () => {
-  it('lists TapTap after the other China mini game platforms and keeps tracking ids in sync', () => {
-    expect(ENABLED_PUBLISH_PLATFORMS.slice(0, 4)).toEqual(['wechat', 'douyin-minigame', 'qq', 'taptap']);
+  it('lists verified platforms first (TapTap #2, CrazyGames #3) and keeps tracking ids in sync', () => {
+    expect(ENABLED_PUBLISH_PLATFORMS.slice(0, 5)).toEqual(['wechat', 'taptap', 'crazygames', 'xiaohongshu', 'itch']);
+    expect(ENABLED_PUBLISH_PLATFORMS.indexOf('douyin-minigame')).toBeGreaterThanOrEqual(5);
+    expect(ENABLED_PUBLISH_PLATFORMS.indexOf('qq')).toBeGreaterThanOrEqual(5);
     expect([...gamePublishPlatforms].sort()).toEqual(GAME_PUBLISH_PLATFORMS.map(platform => platform.id).sort());
     const taptap = gamePublishPlatform('taptap')!;
     expect(taptap.steps.map(step => step.packageTarget ?? step.kind ?? 'guide')).toEqual(['guide', 'taptap', 'taptap-store', 'guide', 'guide']);

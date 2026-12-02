@@ -12,8 +12,9 @@
  */
 import { parse, type Literal, type Node } from 'acorn';
 import { playableNetwork, type PlayableNetwork } from './playableNetworks';
+import { buildCrazyGamesPackageFromLoaded } from './crazygamesPackage';
 
-export type GamePackageTarget = 'itch' | 'douyin' | 'xiaohongshu' | 'taptap' | 'taptap-store' | 'playable';
+export type GamePackageTarget = 'itch' | 'douyin' | 'xiaohongshu' | 'taptap' | 'taptap-store' | 'crazygames' | 'playable';
 
 export interface GamePackageCheck {
   /** English source key. */
@@ -1310,6 +1311,10 @@ export async function buildPlatformPackage(
   fetchImpl: typeof fetch = fetch,
   options: PlatformPackageOptions = {},
 ): Promise<GamePackageResult> {
+  if (target === 'crazygames') {
+    const loaded = (await loadGameExport(gameId, fetchImpl)) ?? (await loadGameDirectory(gameId, fetchImpl)) ?? (await loadGameHtml(gameId, fetchImpl));
+    return buildCrazyGamesPackageFromLoaded(slug, loaded);
+  }
   const folder = target === 'taptap' ? taptapFolderName(slug) : undefined;
   const checkOptions = { ...options, folder };
   const directory = (await loadGameExport(gameId, fetchImpl)) ?? (await loadGameDirectory(gameId, fetchImpl));

@@ -885,4 +885,49 @@ describe('GamePublish right-panel consolidation', () => {
       });
     }
   });
+
+  it('shows Basic Launch notice and one-click SDK v3 Agent button in CrazyGames package step, switching label once SDK v3 is integrated', async () => {
+    let integrated = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/play/index.html')) {
+        return new Response(
+          integrated
+            ? '<!DOCTYPE html><html><head><title>CG</title><script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script></head><body><canvas></canvas><script>async function boot(){await window.CrazyGames.SDK.init();window.CrazyGames.SDK.game.gameplayStart();window.CrazyGames.SDK.game.gameplayStop();const m=window.CrazyGames.SDK.game.settings.muteAudio;window.CrazyGames.SDK.ad.requestAd("midgame",{adStarted:()=>{},adFinished:()=>{},adError:()=>{}});}</script></body></html>'
+            : '<!DOCTYPE html><html><head><title>CG</title></head><body><canvas></canvas></body></html>',
+          { headers: { 'content-type': 'text/html' } },
+        );
+      }
+      return new Response('missing', { status: 404 });
+    }));
+
+    gamePublishActions.open({ artifactId: 'game:cg', chatId: 'chat-cg', gameId: 'cg', gameTitle: 'CG Runner' });
+    gamePublishActions.setLinkToo('game:cg', false);
+    gamePublishActions.choose('game:cg', 'crazygames', { signedIn: false });
+    await settle();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GamePublishPanel artifactId="game:cg" />
+        </I18nProvider>,
+      );
+    });
+
+    expect(handoff).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Ready for Basic Launch (no-SDK test)');
+    const integrateBtn = host.querySelector('button.om-gp-help-btn') as HTMLButtonElement | null;
+    expect(integrateBtn?.textContent).toContain('Let Agent integrate CrazyGames SDK v3');
+    await act(async () => integrateBtn!.click());
+    expect(handoff).toHaveBeenCalledTimes(1);
+    expect((handoff.mock.calls[0][0] as { hiddenInstructions: string }).hiddenInstructions).toContain('openmotion_read_workflow(workflow="game", section="crazygames")');
+
+    integrated = true;
+    await act(async () => {
+      await gamePublishActions.buildPackage('game:cg');
+      await settle();
+    });
+    expect(host.textContent).toContain('Full Launch SDK v3 integrated');
+    const reviewBtn = host.querySelector('button.om-gp-help-btn') as HTMLButtonElement | null;
+    expect(reviewBtn?.textContent).toContain('Ask Agent to review CrazyGames SDK v3');
+  });
 });

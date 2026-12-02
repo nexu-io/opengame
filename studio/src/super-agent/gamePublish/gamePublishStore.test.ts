@@ -911,4 +911,43 @@ describe('gamePublishStore', () => {
       account_state: 'signed_in',
     });
   });
+
+  it('builds CrazyGames zip quietly inside panel, accepts tracking schema, and triggers CrazyGames Skill handoff on demand', async () => {
+    gamePublishActions.open({ ...input, orientation: 'landscape' });
+    gamePublishActions.setLinkToo(input.artifactId, false);
+    gamePublishActions.choose(input.artifactId, 'crazygames', { signedIn: false });
+    expect(handoff).not.toHaveBeenCalled();
+    await settle();
+
+    const session = gamePublishSessionFor(input.artifactId)!;
+    expect(session).toMatchObject({
+      platformId: 'crazygames',
+      view: 'step',
+      stepIndex: 0,
+      package: { state: 'ready', target: 'crazygames', result: { fileName: 'coin-jar-crazygames.zip' } },
+    });
+    expect(validProperties(studioEvents, 'ui_click', {
+      page_name: 'creative_studio',
+      area: 'game_publish',
+      element: 'choose_platform',
+      studio_id: 'game',
+      publish_platform: 'crazygames',
+    })).toBe(true);
+
+    gamePublishActions.startCrazyGamesAgent(input.artifactId);
+    expect(handoff).toHaveBeenCalledTimes(1);
+    expect(handoff).toHaveBeenCalledWith(expect.objectContaining({
+      existingChatId: input.chatId,
+      newChat: false,
+      autoSend: true,
+      mode: 'game',
+      hiddenInstructions: expect.stringContaining('openmotion_read_workflow(workflow="game", section="crazygames")'),
+    }));
+
+    gamePublishActions.completeStep(input.artifactId);
+    expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(1);
+    gamePublishActions.askAgentForHelp(input.artifactId);
+    expect(handoff).toHaveBeenCalledTimes(2);
+    expect((handoff.mock.calls[1]![0] as { hiddenInstructions: string }).hiddenInstructions).toContain('references/crazygames-publish.md');
+  });
 });

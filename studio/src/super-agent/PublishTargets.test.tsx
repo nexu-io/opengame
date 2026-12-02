@@ -15,7 +15,7 @@ it('features five publishing destinations and opens the full platform and ad net
   try {
     await act(async () => root.render(<I18nProvider initialLocale="en"><PublishTargets /></I18nProvider>));
     const names = [...host.querySelectorAll('[role="img"]')].map(mark => mark.getAttribute('aria-label'));
-    expect(names).toEqual(['WeChat Mini Game', 'Douyin Mini Game', 'QQ Mini Game', 'TapTap', 'Xiaohongshu Mini Tool']);
+    expect(names).toEqual(['WeChat Mini Game', 'TapTap', 'CrazyGames', 'Xiaohongshu Mini Tool', 'itch.io']);
     const trigger = host.querySelector('button')!;
     expect(trigger.textContent).toBe('View all');
     await act(async () => trigger.click());
