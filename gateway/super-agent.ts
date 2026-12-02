@@ -18,6 +18,7 @@ import { designRoutes, isDesignScenario } from '../shared/design-project.ts';
 import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
 import { legacyToolName } from '../shared/public-names.mjs';
 import { isProviderSetupOpenTool, providerSetupOpenedFields, type OmTracking } from '../shared/tracking.ts';
+import { scheduleBackgroundSourceUpdate } from '../shared/source-update.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
 import { mcpRawToolNames, mcpToolNames } from '../tracking/events.ts';
@@ -6620,6 +6621,15 @@ export class SuperAgentConversations {
     }
     if (shouldAutoDequeue) {
       void this.drainNextQueued(id, runtimeCtx);
+    } else if (this.active.size === 0 && this.starting.size === 0) {
+      void scheduleBackgroundSourceUpdate({
+        repoRoot: pluginRoot,
+        dataDirectory: this.store.directory,
+        trigger: 'super_agent',
+        restartBackend: true,
+        relaunchOnRestart: true,
+        bypassBusyBackoff: true,
+      }).catch(() => {});
     }
     return structuredClone(active.chat);
   }

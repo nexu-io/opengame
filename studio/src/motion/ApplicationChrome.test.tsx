@@ -247,3 +247,112 @@ it('re-shows SourceUpdateNotice on a new session when skipped_ttl reports differ
   await settle();
   expect(document.querySelector('.om-header-update-notice')).toBeNull();
 });
+
+it('shows Restart to apply when background update already updated disk HEAD, and shows busy toast on deferred_busy apply', async () => {
+  const onNotify = vi.fn();
+  vi.mocked(gatewayRequest).mockImplementation(async (path: string, method?: string) => {
+    if (path === 'update/status?automatic=1') {
+      return {
+        status: 'up_to_date',
+        checked: false,
+        updateAvailable: false,
+        restartRequired: true,
+        runningCommit: '1111111aaaa',
+        currentCommit: '2222222bbbb',
+      };
+    }
+    return { version: 'test' };
+  });
+
+  mountHost(
+    <I18nProvider initialLocale="en">
+      <SourceUpdateNotice onNotify={onNotify} />
+    </I18nProvider>,
+  );
+  await settle();
+  const restartNotice = document.querySelector<HTMLElement>('.om-header-update-notice');
+  expect(restartNotice).not.toBeNull();
+  expect(restartNotice?.getAttribute('data-phase')).toBe('applied');
+  expect(restartNotice?.textContent).toContain('Restart to apply');
+  expect(restartNotice?.querySelector('button.om-header-update-action')).toBeNull();
+
+  // Clicking Update while active work is running notifies cleanly with deferred_busy message
+  cleanupMounted();
+  vi.mocked(gatewayRequest).mockImplementation(async (path: string, method?: string) => {
+    if (path === 'update/status?automatic=1') {
+      return {
+        status: 'update_available',
+        checked: true,
+        updateAvailable: true,
+        currentCommit: '1111111aaaa',
+        remoteCommit: '3333333cccc',
+      };
+    }
+    if (path === 'update/apply' && method === 'POST') {
+      return { status: 'deferred_busy', updated: false, restartRequired: false };
+    }
+    return { version: 'test' };
+  });
+  mountHost(
+    <I18nProvider initialLocale="en">
+      <SourceUpdateNotice onNotify={onNotify} />
+    </I18nProvider>,
+  );
+  await settle();
+  await click(document.querySelector('button.om-header-update-action'));
+  expect(onNotify).toHaveBeenCalledWith(
+    'An active task is still running. Wait for it to finish, then try updating again.',
+    'info',
+  );
+  expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('idle');
+});
+
+it('polls while a background source update is applying and transitions to restartRequired', async () => {
+  vi.useFakeTimers();
+  try {
+    let calls = 0;
+    vi.mocked(gatewayRequest).mockImplementation(async (path: string) => {
+      if (path === 'update/status?automatic=1') {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            status: 'update_available',
+            checked: true,
+            updateAvailable: true,
+            updating: true,
+            currentCommit: '1111111aaaa',
+            remoteCommit: '4444444dddd',
+          };
+        }
+        return {
+          status: 'up_to_date',
+          checked: false,
+          updateAvailable: false,
+          updating: false,
+          restartRequired: true,
+          runningCommit: '1111111aaaa',
+          currentCommit: '4444444dddd',
+        };
+      }
+      return { version: 'test' };
+    });
+
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <SourceUpdateNotice />
+      </I18nProvider>,
+    );
+    await act(async () => { await Promise.resolve(); });
+    expect(document.querySelector<HTMLElement>('.om-header-update-notice')?.getAttribute('data-phase')).toBe('applying');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    const notice = document.querySelector<HTMLElement>('.om-header-update-notice');
+    expect(notice?.getAttribute('data-phase')).toBe('applied');
+    expect(notice?.textContent).toContain('Restart to apply');
+    expect(calls).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { WorkspaceStore } from './workspace.ts';
 import { ensureEditor, editorRequest, readEditor, sharedEditorEnabled } from './editor-runtime.ts';
 import { supportsPhase1Tool } from './shared/phase1-tools.ts';
-import { withProcessLock } from './shared/process-lock.ts';
+import { isProcessLockHeld, waitForProcessLockRelease, withProcessLock } from './shared/process-lock.ts';
 
 const pluginRoot = fileURLToPath(new URL('./', import.meta.url));
 export const VERSION: string = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
@@ -144,6 +144,17 @@ export async function openPreview(store = new WorkspaceStore(), environment: Pre
       if (result.kind === 'free' && available === null) available = port;
     }
     if (available === null) throw new Error('本地预览端口均已占用；未停止或替换任何已有服务。');
+    // Avoid launching a fresh backend in the middle of an active source update
+    // (which may be replacing node_modules or rebuilding studio/build). If an update
+    // was in progress, re-probe once after it releases the lock in case it relaunched.
+    const updateLockPath = path.join(store.directory, '.source-update.lock');
+    if (await isProcessLockHeld(updateLockPath).catch(() => false)) {
+      await waitForProcessLockRelease(updateLockPath, { maxWaitMs: 45_000 }).catch(() => {});
+      for (const port of candidates) {
+        const result = await environment.probe(port);
+        if (matches(result)) return await ready(port, (result as { health: Health }).health, true);
+      }
+    }
     const log = path.join(store.directory, 'preview.log');
     const child = await environment.launch(available, store.directory, log, !options.editor);
     try {
@@ -162,6 +173,9 @@ export async function openPreview(store = new WorkspaceStore(), environment: Pre
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { console.log(JSON.stringify(await openPreview(), null, 2)); }
+  try {
+    const headless = process.env.MOTION_HEADLESS === '1' || process.argv.includes('--headless');
+    console.log(JSON.stringify(await openPreview(undefined, undefined, { editor: !headless }), null, 2));
+  }
   catch (error) { console.error(error instanceof Error ? error.message : error); process.exitCode = 1; }
 }

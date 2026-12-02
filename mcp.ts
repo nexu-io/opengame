@@ -47,7 +47,15 @@ import {
 import { applyProtocolEnvelope, normalizePlayableUrls } from './shared/protocol-envelope.ts';
 import { hasMcpEnvelope, loadModernMcpSdk, type ModernMcpSdk } from './shared/mcp-modern.ts';
 import { resolvePublicOrigin } from './gateway/agent-runtimes.ts';
-import { compactRuntimeUpdateNotice, maybeAutoUpdateBeforeCreation, shouldAutoUpdateForToolCall, type RuntimeUpdateNotice, type SourceUpdateApplyResult, type SourceUpdateCheckResult } from './shared/source-update.ts';
+import {
+  compactRuntimeUpdateNotice,
+  readPendingBackgroundUpdateNotice,
+  scheduleBackgroundSourceUpdate,
+  shouldAutoUpdateForToolCall,
+  type RuntimeUpdateNotice,
+  type SourceUpdateApplyResult,
+  type SourceUpdateCheckResult,
+} from './shared/source-update.ts';
 
 export function mcpRegistry(profile = releaseProfile) {
   if (profile === 'opendesign') {
@@ -78,6 +86,53 @@ function trackingFor(store: WorkspaceStore) {
 }
 const runtimeRoot = fileURLToPath(new URL('./', import.meta.url));
 const runtimeDirectory = statSync(runtimeRoot);
+const mcpProcessStartedAt = Date.now();
+let lastSurfacedBackgroundUpdateCommit: string | undefined;
+
+async function handleMcpCreationAutoUpdate(
+  store: WorkspaceStore,
+  options?: McpRpcOptions,
+): Promise<RuntimeUpdateNotice | undefined> {
+  const restartBackend = !options?.callPhase1 && options?.transport !== 'http';
+  if (options?.autoUpdate) {
+    const updateOutcome = await options.autoUpdate({
+      repoRoot: runtimeRoot,
+      dataDirectory: store.directory,
+      restartBackend,
+    }).catch(() => undefined);
+    const runtimeUpdate = compactRuntimeUpdateNotice(updateOutcome);
+    if (runtimeUpdate && options.transport === 'http' && !runtimeUpdate.restarted) {
+      return { ...runtimeUpdate, restartDeferred: true };
+    }
+    return runtimeUpdate;
+  }
+
+  // Never block an MCP creation tool call on git fetch / npm ci / build:studio.
+  // Surface any update that already finished in the background during this session,
+  // and schedule a detached idle-aware background update if the 24h TTL is due.
+  const pendingNotice = await readPendingBackgroundUpdateNotice(store.directory, {
+    sinceMs: mcpProcessStartedAt,
+    lastSurfacedCommit: lastSurfacedBackgroundUpdateCommit,
+  }).catch(() => undefined);
+  if (pendingNotice) {
+    lastSurfacedBackgroundUpdateCommit = pendingNotice.currentCommit;
+  }
+
+  if (!options?.callPhase1 || options?.transport === 'http') {
+    void scheduleBackgroundSourceUpdate({
+      repoRoot: runtimeRoot,
+      dataDirectory: store.directory,
+      trigger: 'mcp_background',
+      restartBackend,
+      relaunchOnRestart: restartBackend,
+    }).catch(() => {});
+  }
+
+  if (pendingNotice && options?.transport === 'http' && !pendingNotice.restarted) {
+    return { ...pendingNotice, restartDeferred: true };
+  }
+  return pendingNotice;
+}
 const serverIcons = (['light', 'dark'] as const).map(theme => ({
   src: 'data:image/svg+xml;base64,' + readFileSync(new URL(`./docs/readme/opendesign-symbol${theme === 'dark' ? '-dark' : ''}.svg`, import.meta.url)).toString('base64'),
   mimeType: 'image/svg+xml', sizes: ['any'], theme,
@@ -292,7 +347,19 @@ export function modernMcpServer(sdk: ModernMcpSdk, store: WorkspaceStore, option
     capabilities: { tools: {}, ...(managed ? { resources: {} } : {}) },
     ...(mode === 'v2' ? { instructions: kernelInstructions() } : legacyInstructions ? { instructions: legacyInstructions } : {}),
   };
+  let scheduledModernInitUpdate = false;
   return sdk.createModernMcpServer(discovery, (message, capabilities) => {
+    if (!scheduledModernInitUpdate && managed && !options.autoUpdate && (!options.callPhase1 || options.transport === 'http')) {
+      scheduledModernInitUpdate = true;
+      const restartBackend = !options.callPhase1 && options.transport !== 'http';
+      void scheduleBackgroundSourceUpdate({
+        repoRoot: runtimeRoot,
+        dataDirectory: store.directory,
+        trigger: 'mcp_init',
+        restartBackend,
+        relaunchOnRestart: restartBackend,
+      }).catch(() => {});
+    }
     const clientState = createMcpClientState();
     const rawName = message.params?.name;
     const needsPresentation = message.method === 'tools/list' || message.method === 'resources/list'
@@ -316,6 +383,16 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
   const isV2 = isV2ForProfile(registry.profile, options);
   if (message.method === 'initialize') {
     configureClient(clientState ?? connection ?? store, registry.profile, message.params?.capabilities, clientState);
+    if (managed && !options?.autoUpdate && (!options?.callPhase1 || options?.transport === 'http')) {
+      const restartBackend = !options?.callPhase1 && options?.transport !== 'http';
+      void scheduleBackgroundSourceUpdate({
+        repoRoot: runtimeRoot,
+        dataDirectory: store.directory,
+        trigger: 'mcp_init',
+        restartBackend,
+        relaunchOnRestart: restartBackend,
+      }).catch(() => {});
+    }
     const protocolVersion = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(message.params?.protocolVersion) ? message.params.protocolVersion : '2025-11-25';
     const legacyInstructions = registry.profile === 'opendesign'
       ? mcpRegistry('phase1').instructions
@@ -415,15 +492,7 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
         const transportArgs = isFinalVideo ? { projectId: args.projectId, workId: args.workId, includeVideo: true } : args;
         let runtimeUpdate: RuntimeUpdateNotice | undefined;
         if (shouldAutoUpdateForToolCall(transportName, transportArgs)) {
-          const restartBackend = !options?.callPhase1 && options?.transport !== 'http';
-          const updateRunner = options?.autoUpdate ?? (!options?.callPhase1 || options?.transport === 'http' ? maybeAutoUpdateBeforeCreation : undefined);
-          if (updateRunner) {
-            const updateOutcome = await updateRunner({ repoRoot: runtimeRoot, dataDirectory: store.directory, restartBackend }).catch(() => undefined);
-            runtimeUpdate = compactRuntimeUpdateNotice(updateOutcome);
-            if (runtimeUpdate && options?.transport === 'http' && !runtimeUpdate.restarted) {
-              runtimeUpdate = { ...runtimeUpdate, restartDeferred: true };
-            }
-          }
+          runtimeUpdate = await handleMcpCreationAutoUpdate(store, options);
         }
         const mcpChannel: 'mcp_stdio' | 'mcp_http' = options?.transport === 'http' ? 'mcp_http' : 'mcp_stdio';
         let raw: any;
@@ -544,15 +613,7 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
         const transportArgs = finalVideo ? { projectId: args.projectId, workId: args.workId, includeVideo: true } : args;
         let runtimeUpdate: RuntimeUpdateNotice | undefined;
         if (shouldAutoUpdateForToolCall(transportName, transportArgs)) {
-          const restartBackend = !options?.callPhase1 && options?.transport !== 'http';
-          const updateRunner = options?.autoUpdate ?? (!options?.callPhase1 || options?.transport === 'http' ? maybeAutoUpdateBeforeCreation : undefined);
-          if (updateRunner) {
-            const updateOutcome = await updateRunner({ repoRoot: runtimeRoot, dataDirectory: store.directory, restartBackend }).catch(() => undefined);
-            runtimeUpdate = compactRuntimeUpdateNotice(updateOutcome);
-            if (runtimeUpdate && options?.transport === 'http' && !runtimeUpdate.restarted) {
-              runtimeUpdate = { ...runtimeUpdate, restartDeferred: true };
-            }
-          }
+          runtimeUpdate = await handleMcpCreationAutoUpdate(store, options);
         }
         const mcpChannel: 'mcp_stdio' | 'mcp_http' = options?.transport === 'http' ? 'mcp_http' : 'mcp_stdio';
         let raw: any;

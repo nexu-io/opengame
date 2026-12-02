@@ -28,6 +28,43 @@ async function ownerOf(filename: string): Promise<Owner | null | undefined> {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
 }
+export async function isProcessLockHeld(
+  filename: string,
+  options: { isPidAlive?: (pid: number) => boolean } = {},
+): Promise<boolean> {
+  const checkAlive = options.isPidAlive ?? alive;
+  try {
+    const owner = await ownerOf(filename);
+    return Boolean(owner && checkAlive(owner.pid));
+  } catch {
+    return false;
+  }
+}
+
+export async function waitForProcessLockRelease(
+  filename: string,
+  options: {
+    maxWaitMs?: number;
+    pollIntervalMs?: number;
+    isPidAlive?: (pid: number) => boolean;
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
+  } = {},
+): Promise<boolean> {
+  const maxWaitMs = options.maxWaitMs ?? 45_000;
+  const pollIntervalMs = options.pollIntervalMs ?? 250;
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const deadline = now() + maxWaitMs;
+  for (;;) {
+    const held = await isProcessLockHeld(filename, { isPidAlive: options.isPidAlive });
+    if (!held) return true;
+    const remaining = deadline - now();
+    if (remaining <= 0) return false;
+    await sleep(Math.min(pollIntervalMs, remaining));
+  }
+}
+
 export async function withProcessLock<T>(filename: string, work: () => Promise<T>, timeoutMs = 30_000): Promise<T> {
   await mkdir(path.dirname(filename), { recursive: true });
   const token = randomUUID(), candidate = filename + '.' + token;

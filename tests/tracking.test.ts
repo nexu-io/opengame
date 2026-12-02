@@ -1380,3 +1380,52 @@ test('PostHog sender, createAppTracking, and session traces stamp validated 7-ch
   });
   assert.equal(traceEvent.properties.app_commit, APP_COMMIT);
 }, false));
+
+test('source_update_check_result and source_update_apply_result enforce closed enums and reject raw stderr or paths', () => {
+  assert.deepEqual(omEvents.source_update_check_result.producers, ['mcp', 'worker']);
+  assert.deepEqual(omEvents.source_update_apply_result.producers, ['mcp', 'worker']);
+
+  const validCheck = {
+    trigger: 'studio_notice',
+    status: 'update_available',
+    automatic: true,
+    update_available: true,
+    pending_apply: true,
+    reason: 'none',
+    duration_ms: 350,
+    from_commit: 'bdf0223',
+    remote_commit: '3c2e172',
+  };
+  assert.equal(validProperties(omEvents, 'source_update_check_result', validCheck), true);
+  assert.equal(validProperties(omEvents, 'source_update_check_result', { ...validCheck, reason: 'checked_out_on_feat/secret-branch' }), false);
+  assert.equal(validProperties(omEvents, 'source_update_check_result', { ...validCheck, error: 'raw git stderr' }), false);
+
+  const validApply = {
+    trigger: 'mcp_background',
+    status: 'deferred_busy',
+    automatic: true,
+    updated: false,
+    rolled_back: false,
+    duration_ms: 1200,
+    fetch_ms: 900,
+    deps_ms: 0,
+    build_ms: 0,
+    from_commit: 'bdf0223',
+    to_commit: 'bdf0223',
+    changed_file_count: 5,
+    dirty_file_count: 0,
+    skill_changed: false,
+    mcp_schema_changed: false,
+    deps_installed: false,
+    studio_rebuilt: false,
+    restarted: false,
+    restart_deferred: true,
+    failure_stage: 'busy',
+    error_kind: 'file_locked',
+    npm_registry_kind: 'npmmirror',
+  };
+  assert.equal(validProperties(omEvents, 'source_update_apply_result', validApply), true);
+  assert.equal(validProperties(omEvents, 'source_update_apply_result', { ...validApply, failure_stage: 'C:\\Users\\secret\\repo' }), false);
+  assert.equal(validProperties(omEvents, 'source_update_apply_result', { ...validApply, error_kind: 'EBUSY unlink node_modules' }), false);
+  assert.equal(validProperties(omEvents, 'source_update_apply_result', { ...validApply, dirty_files: ['secret.txt'] }), false);
+});

@@ -79,7 +79,8 @@ import { flushHostSessionTracking, syncActiveHostSessions } from './shared/host-
 import { flushSuperAgentSessionTracking } from './shared/super-agent-session-tracking.ts';
 import { studioEvents } from './tracking/events.ts';
 import { configureNativeEnvironment, nativeRuntimeStatus, startNativePreparation, requireNativeRuntime } from './scripts/npm-runtime.mjs';
-import { applySourceUpdate, checkSourceUpdate } from './shared/source-update.ts';
+import { applySourceUpdate, checkSourceUpdate, isSourceUpdateApplying, scheduleBackgroundSourceUpdate } from './shared/source-update.ts';
+import { resolveFullAppCommit } from './shared/build-info.ts';
 import { nativeRouteCapability } from './shared/native-runtime.ts';
 import { validPending, uuid } from './tracking/core.ts';
 import { validHostContext, unknownHost, previewTrackingContext } from './tracking/host.ts';
@@ -95,11 +96,33 @@ import { scenarioHttp } from './gateway/scenario-http.ts';
 import { designHttp } from './design-projects.ts';
 
 const sharedStore = new WorkspaceStore();
-export type Service = { trackingHosts?: Map<string, { host: HostContext; createdAt: number }>; diagnostics?: { running: boolean; lastExport: number; events: number; window: number }; studio?: Studio; runtimeRoot?: string; nativeRoot?: string; ffmpeg?: boolean; ffmpegPromise?: Promise<boolean>; poller?: Pick<AdaptivePoller, 'nudge'>; switching?: boolean; studioPort?: number; browser?: WorkspaceBrowser; editorToken?: string; ensureStudio?: (projectId?: string) => Promise<Studio>; launchStudio?: (directory: string, port: number) => Promise<Studio>; phase1?: Phase1Service; phase1Mutation?: Promise<void>; tracking?: OmTracking; localGamePreview?: (id: string, search?: string) => string };
+export type Service = { trackingHosts?: Map<string, { host: HostContext; createdAt: number }>; diagnostics?: { running: boolean; lastExport: number; events: number; window: number }; studio?: Studio; runtimeRoot?: string; nativeRoot?: string; startupCommit?: string; lastActivityAt?: number; ffmpeg?: boolean; ffmpegPromise?: Promise<boolean>; poller?: Pick<AdaptivePoller, 'nudge'>; switching?: boolean; studioPort?: number; browser?: WorkspaceBrowser; editorToken?: string; ensureStudio?: (projectId?: string) => Promise<Studio>; launchStudio?: (directory: string, port: number) => Promise<Studio>; phase1?: Phase1Service; phase1Mutation?: Promise<void>; tracking?: OmTracking; localGamePreview?: (id: string, search?: string) => string };
 const service: Service = {};
 const working = new Set<string>();
 const runningExports = new Map<string, AbortController>();
 let lastCodexSessionSync = 0;
+
+function isPassiveActivityPath(rawPath: string): boolean {
+  const normalized = rawPath.replace(/^\/(?:motion|design)-api(?=\/|$)/, '/api');
+  return normalized === '/api/health'
+    || normalized === '/api/tracking'
+    || normalized === '/api/tracking/preferences'
+    || normalized === '/api/update/status'
+    || normalized === '/api/update/apply';
+}
+
+function touchServerActivity(context: Service): void {
+  context.lastActivityAt = Date.now();
+}
+
+function hasActiveServerWork(store: WorkspaceStore, context: Service): boolean {
+  return runningExports.size > 0
+    || working.size > 0
+    || (context.phase1?.pending ?? 0) > 0
+    || gatewayFor(store, context.tracking).active.size > 0
+    || assetConversations(store).pending > 0
+    || superAgentConversations(store).pending > 0;
+}
 
 // Periodic queue_snapshot and worker_heartbeat telemetry was retired; keep the 60s Codex and host session sync only.
 function syncCodexSessionsIfDue(store: WorkspaceStore) {
@@ -354,23 +377,29 @@ async function invokePhase1WithTracking(
   emitUpgradeLinkResult = true,
 ) {
   if (!context.runtimeRoot) throw new Error('RUNTIME_NOT_READY');
+  touchServerActivity(context);
   const phase1 = ensurePhase1(store, context, originUrl);
   const host = validHostContext(data.trackingHost) ? data.trackingHost : unknownHost;
   const channel: 'gui' | 'mcp' = data.channel === 'gui' ? 'gui' : 'mcp';
   const mcpChannel: 'mcp_stdio' | 'mcp_http' = data.channel === 'mcp_http' ? 'mcp_http' : 'mcp_stdio';
-  let result = isKernelToolName(data.name)
-    ? await phase1.callKernel(data.name, data.arguments ?? {}, host, {
-        attributeEntry: Object.hasOwn(data, 'trackingHost'),
-        channel,
-        mcpChannel,
-        emitUpgradeLinkResult,
-      })
-    : await phase1.call(data.name, data.arguments ?? {}, host, {
-        attributeEntry: Object.hasOwn(data, 'trackingHost'),
-        channel,
-        mcpChannel,
-        emitUpgradeLinkResult,
-      });
+  let result;
+  try {
+    result = isKernelToolName(data.name)
+      ? await phase1.callKernel(data.name, data.arguments ?? {}, host, {
+          attributeEntry: Object.hasOwn(data, 'trackingHost'),
+          channel,
+          mcpChannel,
+          emitUpgradeLinkResult,
+        })
+      : await phase1.call(data.name, data.arguments ?? {}, host, {
+          attributeEntry: Object.hasOwn(data, 'trackingHost'),
+          channel,
+          mcpChannel,
+          emitUpgradeLinkResult,
+        });
+  } finally {
+    touchServerActivity(context);
+  }
   // The page context also tells Studio which app opened it so it can preselect that app's Agent.
   // It stays in memory on this machine; events and sign-in attribution still require tracking consent.
   if (host.host_agent !== 'unknown' && (result.previewUrl || result.previewHandoff)) {
@@ -525,13 +554,19 @@ const sideEffectingGet = [/^\/api\/settings\/account$/, /^\/api\/models$/, /^\/a
 
 export async function handler(req: IncomingMessage, res: ServerResponse, store = sharedStore, context = service) {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store');
-  if (req.method && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && context.poller) {
-    res.once('finish', () => context.poller?.nudge());
+  const rawPath = (req.url || '/').split('?', 1)[0];
+  if (req.method && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    if (!isPassiveActivityPath(rawPath)) {
+      touchServerActivity(context);
+      res.once('finish', () => touchServerActivity(context));
+    }
+    if (context.poller) {
+      res.once('finish', () => context.poller?.nudge());
+    }
   }
   try {
     const host = req.headers.host;
     if (host && !isHostAllowed(host)) return json(res, 403, { error: '只允许本地访问' });
-    const rawPath = (req.url || '/').split('?', 1)[0];
     if (rawPath === MCP_HTTP_PATH) {
       const mcpProtoHeader = Array.isArray(req.headers['x-forwarded-proto']) ? req.headers['x-forwarded-proto'][0] : req.headers['x-forwarded-proto'];
       const mcpProto = mcpProtoHeader?.split(',')[0]?.trim().toLowerCase() === 'https' && (process.env.MOTION_PUBLIC_ORIGIN || process.env.MOTION_DEPLOYMENT_MODE) ? 'https' : 'http';
@@ -1312,13 +1347,48 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const directory = (store.workspaceStore ?? store).directory;
       const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
       const automatic = url.searchParams.get('automatic') === '1' || url.searchParams.get('automatic') === 'true';
-      return json(res, 200, await checkSourceUpdate({ repoRoot: root, dataDirectory: directory, force, automatic }));
+      const statusResult = await checkSourceUpdate({
+        repoRoot: root,
+        dataDirectory: directory,
+        force,
+        automatic,
+        trigger: 'studio_notice',
+        tracking: context.tracking,
+        trackingEntrypoint: 'worker',
+      });
+      const updating = await isSourceUpdateApplying(directory).catch(() => false);
+      const liveHead = root === pluginRoot ? resolveFullAppCommit({ rootDir: root }) : undefined;
+      const restartRequired = Boolean(context.startupCommit && liveHead && liveHead !== context.startupCommit);
+      if (automatic && !updating && !restartRequired && (statusResult.status === 'update_available' || statusResult.pendingApply)) {
+        void scheduleBackgroundSourceUpdate({
+          repoRoot: root,
+          dataDirectory: directory,
+          trigger: 'studio_notice',
+          restartBackend: true,
+          relaunchOnRestart: true,
+        }).catch(() => {});
+      }
+      return json(res, 200, {
+        ...statusResult,
+        ...(updating ? { updating: true } : {}),
+        ...(restartRequired ? { restartRequired: true, runningCommit: context.startupCommit, currentCommit: liveHead } : {}),
+      });
     }
     if (motionRequest && url.pathname === '/api/update/apply' && req.method === 'POST') {
       if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { error: 'UPDATE_SCOPE_REJECTED' });
       const root = context.nativeRoot ?? pluginRoot;
       const directory = (store.workspaceStore ?? store).directory;
-      const outcome = await applySourceUpdate({ repoRoot: root, dataDirectory: directory, automatic: false, restartBackend: false });
+      const outcome = await applySourceUpdate({
+        repoRoot: root,
+        dataDirectory: directory,
+        automatic: false,
+        restartBackend: false,
+        skipIfBusy: true,
+        isBusy: async () => hasActiveServerWork(store, context),
+        trigger: 'studio_notice',
+        tracking: context.tracking,
+        trackingEntrypoint: 'worker',
+      });
       return json(res, ['failed', 'failed_rolled_back'].includes(outcome.status) ? 500 : 200, {
         ...outcome,
         restartRequired: outcome.updated,
@@ -1439,7 +1509,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       return json(res, 200, {
         service: 'motion-preview', protocol: 2, version: VERSION, dataDirectory: store.directory, mcp: phase1McpCapabilities,
         engine: 'hyperframes', engineVersion: HYPERFRAMES_VERSION, editor: 'opendesign-motion', nativeRuntime, ffmpeg: nativeRuntime.managed ? nativeRuntime.capabilities.media : Boolean(context.ffmpeg),
-        ready: Boolean(context.runtimeRoot && (!context.studio || context.studio.alive())), editorReady: Boolean(context.studio?.alive()), activeWork: runningExports.size > 0 || (context.phase1?.pending ?? 0) > 0, studioUrl: context.studio?.alive() ? editorUrl : undefined, nativeStudioUrl: context.studio?.url,
+        ready: Boolean(context.runtimeRoot && (!context.studio || context.studio.alive())), editorReady: Boolean(context.studio?.alive()), activeWork: hasActiveServerWork(store, context), ...(context.lastActivityAt ? { lastActivityAt: context.lastActivityAt } : {}), studioUrl: context.studio?.alive() ? editorUrl : undefined, nativeStudioUrl: context.studio?.url,
         ...(context.runtimeRoot ? { hyperframesCli: cliPath(context.runtimeRoot), authoringGuide: path.join(context.runtimeRoot, 'node_modules/hyperframes/dist/skills/hyperframes/SKILL.md') } : {}),
       });
     }
@@ -1870,6 +1940,7 @@ export async function startServer(store = sharedStore, port = Number(process.env
   const context: Service = {
     runtimeRoot,
     nativeRoot: pluginRoot,
+    startupCommit: resolveFullAppCommit({ rootDir: pluginRoot }),
     studioPort: !port || port === 65535 ? 4174 : port + 1,
     editorToken: options.editorToken,
     tracking,
@@ -1947,6 +2018,7 @@ export async function startServer(store = sharedStore, port = Number(process.env
   // `node --test` runs use synthetic connectors; skip the real installation there. Closing the service stops an unfinished one.
   if (!process.env.NODE_TEST_CONTEXT) gateway.account.prefetch();
   let warmupTimer: ReturnType<typeof setTimeout> | undefined;
+  let autoUpdateTimer: ReturnType<typeof setTimeout> | undefined;
   if (!process.env.NODE_TEST_CONTEXT && isLocalDirectEnabled()) {
     warmupTimer = setTimeout(() => {
       warmupTimer = undefined;
@@ -1954,7 +2026,23 @@ export async function startServer(store = sharedStore, port = Number(process.env
     }, 1800);
     warmupTimer.unref();
   }
+  const updateDataDir = (store.workspaceStore ?? store).directory;
+  if (!process.env.NODE_TEST_CONTEXT) {
+    autoUpdateTimer = setTimeout(() => {
+      autoUpdateTimer = undefined;
+      if (hasActiveServerWork(store, context)) return;
+      void scheduleBackgroundSourceUpdate({
+        repoRoot: pluginRoot,
+        dataDirectory: updateDataDir,
+        trigger: 'server_startup',
+        restartBackend: true,
+        relaunchOnRestart: true,
+      }).catch(() => {});
+    }, 3_000);
+    autoUpdateTimer.unref();
+  }
   let lastTriggerTick = 0;
+  let lastAutoUpdateTick = Date.now();
   const triggerHost = createAutomationHost({
     store: store.workspaceStore ?? store,
     origin: () => origin,
@@ -1988,6 +2076,18 @@ export async function startServer(store = sharedStore, port = Number(process.env
             triggeredCount = await triggersFor(store).tick(triggerHost).catch(() => 0);
           }
         })(),
+        (async () => {
+          if (!process.env.NODE_TEST_CONTEXT && Date.now() - lastAutoUpdateTick >= 60 * 60 * 1000 && !hasActiveServerWork(store, context)) {
+            lastAutoUpdateTick = Date.now();
+            await scheduleBackgroundSourceUpdate({
+              repoRoot: pluginRoot,
+              dataDirectory: updateDataDir,
+              trigger: 'server_idle',
+              restartBackend: true,
+              relaunchOnRestart: true,
+            }).catch(() => {});
+          }
+        })(),
       ]);
       return working.size > 0 || runningExports.size > 0 || gateway.active.size > 0 || triggeredCount > 0;
     },
@@ -2001,6 +2101,9 @@ export async function startServer(store = sharedStore, port = Number(process.env
     server,
     get activeToolCalls() {
       return (context.phase1?.pending ?? 0) + assetConversations(store).pending + superAgentConversations(store).pending;
+    },
+    get lastActivityAt() {
+      return context.lastActivityAt;
     },
     openProject: async (projectId: string) =>
       openProject(store, context, origin, (await store.get()).revision, { projectId }, store.projectId),
@@ -2033,6 +2136,10 @@ export async function startServer(store = sharedStore, port = Number(process.env
       if (warmupTimer) {
         clearTimeout(warmupTimer);
         warmupTimer = undefined;
+      }
+      if (autoUpdateTimer) {
+        clearTimeout(autoUpdateTimer);
+        autoUpdateTimer = undefined;
       }
       for (const controller of runningExports.values()) {
         controller.abort();

@@ -21,6 +21,10 @@ export interface SourceUpdateStatusResponse {
     | 'check_failed';
   checked?: boolean;
   updateAvailable: boolean;
+  pendingApply?: boolean;
+  updating?: boolean;
+  restartRequired?: boolean;
+  runningCommit?: string;
   reason?: string;
   branch?: string;
   currentCommit?: string;
@@ -36,6 +40,7 @@ export interface SourceUpdateApplyResponse {
     | 'non_target_branch'
     | 'dirty_worktree'
     | 'non_fast_forward'
+    | 'deferred_busy'
     | 'up_to_date'
     | 'updated'
     | 'failed_rolled_back'
@@ -75,7 +80,8 @@ function hasPendingSourceUpdate(
   result: SourceUpdateStatusResponse | null | undefined,
 ): result is SourceUpdateStatusResponse {
   if (!result || typeof result !== 'object') return false;
-  if (result.updateAvailable === true) return true;
+  if (result.restartRequired === true || result.updating === true) return true;
+  if (result.updateAvailable === true || result.pendingApply === true) return true;
   if (result.status !== 'skipped_ttl') return false;
   const current = result.currentCommit?.trim();
   const remote = result.remoteCommit?.trim();
@@ -119,6 +125,11 @@ export function SourceUpdateNotice({
       .then(result => {
         if (!cancelled && hasPendingSourceUpdate(result)) {
           setStatus(result);
+          if (result.restartRequired) {
+            setPhase('applied');
+          } else if (result.updating) {
+            setPhase('applying');
+          }
         }
       })
       .catch(() => {
@@ -128,6 +139,45 @@ export function SourceUpdateNotice({
       cancelled = true;
     };
   }, [desktopApp]);
+
+  useEffect(() => {
+    if (desktopApp || !status?.updating || phase !== 'applying') return;
+    let cancelled = false;
+    let polls = 0;
+    const maxPolls = 36;
+    const timer = window.setInterval(() => {
+      polls += 1;
+      if (polls > maxPolls) {
+        window.clearInterval(timer);
+        return;
+      }
+      void gatewayRequest<SourceUpdateStatusResponse>('update/status?automatic=1')
+        .then(result => {
+          if (cancelled || !result) return;
+          if (result.restartRequired) {
+            setStatus(result);
+            setPhase('applied');
+            window.clearInterval(timer);
+          } else if (!result.updating) {
+            if (hasPendingSourceUpdate(result)) {
+              setStatus(result);
+              setPhase('idle');
+            } else {
+              setStatus(null);
+              setPhase('idle');
+            }
+            window.clearInterval(timer);
+          }
+        })
+        .catch(() => {
+          /* Backend may be briefly restarting on the same port; keep polling. */
+        });
+    }, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [desktopApp, phase, status?.updating]);
 
   useEffect(() => () => {
     if (copiedTimerRef.current !== null) {
@@ -144,6 +194,14 @@ export function SourceUpdateNotice({
       if (outcome?.updated || outcome?.status === 'up_to_date') {
         setPhase('applied');
         onNotify?.(t('Updated to the latest version. Restart the local server to finish.'), 'info');
+        return;
+      }
+      if (outcome?.status === 'deferred_busy') {
+        setPhase('idle');
+        onNotify?.(
+          t('An active task is still running. Wait for it to finish, then try updating again.'),
+          'info',
+        );
         return;
       }
       setPhase('idle');
@@ -189,11 +247,13 @@ export function SourceUpdateNotice({
 
   if (desktopApp || !hasPendingSourceUpdate(status)) return null;
 
-  const updateToken = status.remoteCommit || 'available';
+  const updateToken = status.restartRequired
+    ? `restart:${status.currentCommit || 'applied'}`
+    : status.remoteCommit || 'available';
   if (phase !== 'applied' && dismissedToken === updateToken) return null;
 
-  const fromHash = shortCommit(status.currentCommit);
-  const toHash = shortCommit(status.remoteCommit);
+  const fromHash = shortCommit(status.restartRequired ? status.runningCommit : status.currentCommit);
+  const toHash = shortCommit(status.restartRequired ? status.currentCommit : status.remoteCommit);
   const versionDetail = fromHash && toHash ? `${fromHash} → ${toHash}` : toHash || undefined;
 
   return (
