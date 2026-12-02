@@ -451,103 +451,53 @@ type BlueprintVariant =
 function DeliveryBlueprint({
   variant,
   phase,
+  spec,
   isZh,
 }: {
   variant: BlueprintVariant;
   phase: 'sample' | 'waiting' | 'making' | 'ready';
+  spec?: string;
   isZh: boolean;
 }) {
+  const showStatus = phase === 'making' || phase === 'waiting';
   const statusText =
     phase === 'making'
       ? isZh ? '正在生成…' : 'Generating…'
-      : phase === 'waiting'
-        ? isZh ? '排队中' : 'Queued'
-        : isZh ? '待生成' : 'Blueprint';
+      : isZh ? '排队中' : 'Queued';
+  const isVideo = variant === 'video-16-9' || variant === 'video-9-16' || variant === 'social-tiktok';
+  const isNarrow =
+    variant === 'icon-squircle' ||
+    variant === 'vertical-cover' ||
+    variant === 'video-9-16' ||
+    variant === 'social-xhs' ||
+    variant === 'social-tiktok' ||
+    variant === 'offer-vertical';
+  const specLines = spec
+    ? isNarrow
+      ? spec.split('·').map(part => part.trim()).filter(Boolean)
+      : [spec]
+    : [];
 
   return (
     <div className="om-ads-blueprint" data-variant={variant} data-phase={phase} aria-hidden="true">
-      <div className="om-ads-blueprint-safe">
-        {variant === 'gp-banner' && (
-          <div className="om-ads-bp-row">
-            <div className="om-ads-bp-lines">
-              <span className="om-ads-bp-bar om-ads-bp-bar--lg" />
-              <span className="om-ads-bp-bar om-ads-bp-bar--sm" />
-            </div>
-            <span className="om-ads-bp-emblem" />
-          </div>
-        )}
-        {variant === 'hero-16-9' && (
-          <div className="om-ads-bp-capsule">
-            <span className="om-ads-bp-bar om-ads-bp-bar--md" />
-          </div>
-        )}
-        {variant === 'icon-squircle' && (
-          <div className="om-ads-bp-squircle">
-            <span className="om-ads-bp-emblem om-ads-bp-emblem--lg" />
-          </div>
-        )}
-        {variant === 'vertical-cover' && (
-          <div className="om-ads-bp-col">
-            <span className="om-ads-bp-bar om-ads-bp-bar--md" />
-            <span className="om-ads-bp-pillar" />
-          </div>
-        )}
-        {(variant === 'shot-combat' || variant === 'shot-world' || variant === 'shot-feature') && (
-          <div className="om-ads-bp-shot">
-            <span className="om-ads-bp-chip" />
-            <span className="om-ads-bp-reticle" />
-          </div>
-        )}
-        {(variant === 'video-16-9' || variant === 'video-9-16') && (
-          <div className="om-ads-bp-video">
-            <span className="om-ads-bp-play">
-              <RemixIcon name="play-line" size={16} />
-            </span>
-            <span className="om-ads-bp-timeline">
-              <i />
-            </span>
-          </div>
-        )}
-        {variant === 'social-x' && (
-          <div className="om-ads-bp-col om-ads-bp-col--center">
-            <span className="om-ads-bp-bar om-ads-bp-bar--md" />
-            <span className="om-ads-bp-bar om-ads-bp-bar--sm" />
-          </div>
-        )}
-        {variant === 'social-xhs' && (
-          <div className="om-ads-bp-col om-ads-bp-col--end">
-            <span className="om-ads-bp-bar om-ads-bp-bar--md" />
-            <span className="om-ads-bp-dots">
-              <i />
-              <i />
-              <i />
-            </span>
-          </div>
-        )}
-        {variant === 'social-tiktok' && (
-          <div className="om-ads-bp-tiktok">
-            <div className="om-ads-bp-tiktok-rail">
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="om-ads-bp-tiktok-caption">
-              <span className="om-ads-bp-bar om-ads-bp-bar--md" />
-              <span className="om-ads-bp-bar om-ads-bp-bar--sm" />
-            </div>
-          </div>
-        )}
-        {(variant === 'offer-vertical' || variant === 'offer-banner') && (
-          <div className="om-ads-bp-col om-ads-bp-col--end">
-            <span className="om-ads-bp-emblem" />
-            <span className="om-ads-bp-cta" />
-          </div>
-        )}
-      </div>
-      <span className="om-ads-blueprint-status" data-phase={phase}>
-        {phase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
-        <span>{statusText}</span>
-      </span>
+      {isVideo && (
+        <span className="om-ads-blueprint-play">
+          <RemixIcon name="play-line" size={14} />
+        </span>
+      )}
+      {specLines.length > 0 && (
+        <span className="om-ads-blueprint-spec" lang="en">
+          {specLines.map(line => (
+            <span key={line} className="om-ads-blueprint-spec-line">{line}</span>
+          ))}
+        </span>
+      )}
+      {showStatus && (
+        <span className="om-ads-blueprint-status" data-phase={phase}>
+          {phase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
+          <span>{statusText}</span>
+        </span>
+      )}
     </div>
   );
 }
@@ -1590,6 +1540,8 @@ export function ScenarioStudioView({
         cropVariant: 'banner' as const,
         noteZh: 'Google Play 必填置顶宣传横图与预告片封面（无透明通道）',
         noteEn: 'Required Google Play feature graphic & trailer cover',
+        shortZh: 'Google Play 置顶',
+        shortEn: 'Google Play',
         img: realImageUrls[0] ?? primaryGameVisual,
       },
       {
@@ -1602,6 +1554,8 @@ export function ScenarioStudioView({
         cropVariant: 'hero' as const,
         noteZh: 'TapTap 详情页顶部主视觉、Steam 展示与官网首屏（附 920×430 胶囊裁切）',
         noteEn: 'TapTap detail hero, Steam 920×430 header & landing art',
+        shortZh: 'Steam · TapTap',
+        shortEn: 'Steam · TapTap',
         img: realImageUrls[1] ?? realImageUrls[0] ?? activeVisualStyle.trailer,
       },
       {
@@ -1614,6 +1568,8 @@ export function ScenarioStudioView({
         cropVariant: 'icon' as const,
         noteZh: 'App Store 1024² / TapTap & Google Play 512²（直角原图，端内自动裁圆角）',
         noteEn: 'App Store 1024² & TapTap / Google Play 512² square icon',
+        shortZh: 'App Store · 商店图标',
+        shortEn: 'App Store · GP Icon',
         img: realImageUrls[2] ?? realImageUrls[0] ?? primaryGameVisual,
       },
       {
@@ -1626,6 +1582,8 @@ export function ScenarioStudioView({
         cropVariant: 'vertical' as const,
         noteZh: 'Steam 游戏库 600×900 竖版封皮与 TapTap 竖版卡位',
         noteEn: 'Steam Library 600×900 & TapTap 2:3 vertical cover',
+        shortZh: 'Steam 游戏库 · TapTap',
+        shortEn: 'Steam Library · TapTap',
         img: realImageUrls[3] ?? realImageUrls[0] ?? activeVisualStyle.socialXhs,
       },
     ],
@@ -1643,6 +1601,8 @@ export function ScenarioStudioView({
         cropVariant: 'shot-1' as const,
         calloutZh: '核心实机玩法',
         calloutEn: 'Core Gameplay',
+        shortZh: '核心战斗与实机操作',
+        shortEn: 'Core combat & gameplay',
         noteZh: '突出主角操作与核心战斗机制，适合商店首张截图',
         noteEn: 'Highlights core combat & mechanics for slot 1',
         img: realImageUrls[4] ?? realImageUrls[1] ?? realImageUrls[0] ?? activeVisualStyle.combat,
@@ -1656,6 +1616,8 @@ export function ScenarioStudioView({
         cropVariant: 'shot-2' as const,
         calloutZh: '沉浸世界观场景',
         calloutEn: 'World & Scale',
+        shortZh: '世界观与大场景氛围',
+        shortEn: 'Art direction & world scale',
         noteZh: '展现美术风格与大场景层次，建立第一眼质感',
         noteEn: 'Showcases art direction and world scale',
         img: realImageUrls[5] ?? realImageUrls[2] ?? realImageUrls[0] ?? activeVisualStyle.world,
@@ -1669,6 +1631,8 @@ export function ScenarioStudioView({
         cropVariant: 'shot-3' as const,
         calloutZh: '高燃实机瞬间',
         calloutEn: 'Signature Moment',
+        shortZh: '商店展示与卖点标语',
+        shortEn: 'Store gallery callout shot',
         noteZh: '适合叠加简短卖点标语，补齐 Steam / TapTap 展示套图',
         noteEn: 'Ready for callout captions across store galleries',
         img: realImageUrls[6] ?? realImageUrls[0] ?? primaryGameVisual,
@@ -1685,6 +1649,8 @@ export function ScenarioStudioView({
         labelEn: '30s Gameplay Trailer',
         spec: '16:9 · 1920×1080 · 00:30',
         ratioKey: '16-9' as const,
+        shortZh: 'Steam · TapTap · YouTube / B站',
+        shortEn: 'Steam · TapTap · YouTube',
         noteZh: '3 秒高能钩子 + 核心实机剪辑 + 愿望单/试玩尾帧，适配 Steam / TapTap / YouTube / B站',
         noteEn: '3s hook, gameplay beats & demo CTA for Steam / TapTap / YouTube',
         img: realImageUrls[1] ?? realImageUrls[0] ?? activeVisualStyle.trailer,
@@ -1697,6 +1663,8 @@ export function ScenarioStudioView({
         labelEn: '15s Vertical UA Ad',
         spec: '9:16 · 1080×1920 · 00:15',
         ratioKey: '9-16' as const,
+        shortZh: '抖音 · TikTok · Shorts',
+        shortEn: 'TikTok · Reels · Shorts',
         noteZh: '节奏紧凑的前 3 秒强冲突开场，避开抖音 / TikTok 右侧与底部遮挡区',
         noteEn: 'High-retention vertical cut keeping clear of TikTok / Reels UI safe zones',
         img: realImageUrls[3] ?? realImageUrls[0] ?? activeVisualStyle.socialTiktok,
@@ -2149,7 +2117,7 @@ export function ScenarioStudioView({
                   </span>
                 ) : (
                   <span className="om-ads-progress-sample-hint">
-                    {isZh ? `待生成 · 共 ${activeDeliverySlots.length} 类规格` : `Blueprint · ${activeDeliverySlots.length} sets`}
+                    {isZh ? `共 ${activeDeliverySlots.length} 类规格` : `${activeDeliverySlots.length} deliverable sets`}
                   </span>
                 )}
               </div>
@@ -2203,15 +2171,15 @@ export function ScenarioStudioView({
                   <p>
                     {isKitGenerating
                       ? isZh
-                        ? `正在按此风格并行生成 ${readySlotCount}/${activeDeliverySlots.length} 类物料，做完一张立刻点亮`
-                        : `Generating ${readySlotCount}/${activeDeliverySlots.length} deliverable sets in this style…`
+                        ? `正在并行生成 ${readySlotCount}/${activeDeliverySlots.length} 类物料…`
+                        : `Generating ${readySlotCount}/${activeDeliverySlots.length} sets…`
                       : allSelectedReady
                         ? isZh
-                          ? '已按此视觉生成全部勾选规格，点击下方卡片可校验 Steam / TapTap / 社媒真实样机'
-                          : 'All selected ratios generated — click any card below to inspect real platform mockups'
+                          ? '点击下方任意成品可校验 Steam / TapTap / 社媒实景'
+                          : 'Click any deliverable to inspect platform previews'
                         : isZh
-                          ? '下方为待生成规格蓝图，点击右侧「一键生成整套」后将按此参考风格逐项生成成品'
-                          : 'Spec blueprints below — click Generate on the right to render finished deliverables in this style'}
+                          ? '点击右侧「一键生成整套」即可按此风格生成全部规格'
+                          : 'Click Generate on the right to render all selected specs'}
                   </p>
                 </div>
               </div>
@@ -2340,13 +2308,15 @@ export function ScenarioStudioView({
                     <div className="om-ads-platform-block-head">
                       <div className="om-ads-platform-title-wrap">
                         <h3>{isZh ? '封面与图标' : 'Covers & Icon'}</h3>
-                        <span className="om-ads-phase-pill" data-phase={coverSectionPhase}>
-                          {coverSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
-                          {coverSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
-                          {phaseLabel(coverSectionPhase)}
-                        </span>
+                        {coverSectionPhase !== 'sample' && (
+                          <span className="om-ads-phase-pill" data-phase={coverSectionPhase}>
+                            {coverSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
+                            {coverSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
+                            {phaseLabel(coverSectionPhase)}
+                          </span>
+                        )}
                       </div>
-                      <span>{isZh ? '一次输出 4 种商店常用比例（1024×500 / 16:9 / 1:1 / 2:3），点击校验真实平台页面' : '4 official store ratios (1024×500 / 16:9 / 1:1 / 2:3) · click to preview on real storefronts'}</span>
+                      <span>{isZh ? `${gameCoverAssets.length} 张` : `${gameCoverAssets.length} assets`}</span>
                     </div>
 
                     <div className="om-ads-deliv-grid om-ads-deliv-grid--4">
@@ -2413,7 +2383,7 @@ export function ScenarioStudioView({
                                   )}
                                 </>
                               ) : (
-                                <DeliveryBlueprint variant={item.blueprint} phase={coverSectionPhase} isZh={isZh} />
+                                <DeliveryBlueprint variant={item.blueprint} phase={coverSectionPhase} spec={item.spec} isZh={isZh} />
                               )}
                             </div>
                             {coverSectionPhase === 'making' && <span className="om-ads-progress-slot-shimmer" aria-hidden="true" />}
@@ -2424,15 +2394,17 @@ export function ScenarioStudioView({
                             )}
                             <span className="om-ads-preview-zoom-hint" aria-hidden="true">
                               <RemixIcon name="fullscreen-line" size={12} />
-                              <span>{isZh ? '上架预览' : 'Preview'}</span>
+                              <span>{isZh ? '预览' : 'Preview'}</span>
                             </span>
-                            <span className="om-ads-plat-ratio-tag" lang="en">{item.spec}</span>
+                            {coverSectionPhase === 'ready' && (
+                              <span className="om-ads-plat-ratio-tag" lang="en">{item.spec}</span>
+                            )}
                           </div>
                           <div className="om-ads-store-asset-foot">
                             <div>
                               <strong>{isZh ? item.labelZh : item.labelEn}</strong>
                             </div>
-                            <small>{isZh ? item.noteZh : item.noteEn}</small>
+                            <small>{isZh ? item.shortZh : item.shortEn}</small>
                           </div>
                         </article>
                       ))}
@@ -2451,13 +2423,15 @@ export function ScenarioStudioView({
                     <div className="om-ads-platform-block-head">
                       <div className="om-ads-platform-title-wrap">
                         <h3>{isZh ? '商店截图' : 'Store Screenshots'}</h3>
-                        <span className="om-ads-phase-pill" data-phase={shotsSectionPhase}>
-                          {shotsSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
-                          {shotsSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
-                          {phaseLabel(shotsSectionPhase)}
-                        </span>
+                        {shotsSectionPhase !== 'sample' && (
+                          <span className="om-ads-phase-pill" data-phase={shotsSectionPhase}>
+                            {shotsSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
+                            {shotsSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
+                            {phaseLabel(shotsSectionPhase)}
+                          </span>
+                        )}
                       </div>
-                      <span>{isZh ? '1920×1080 高清实机与卖点展示套图，支持直接校验商店详情页' : '1920×1080 gameplay & feature showcase shots for store listings'}</span>
+                      <span>{isZh ? `${gameScreenshotAssets.length} 张` : `${gameScreenshotAssets.length} shots`}</span>
                     </div>
 
                     <div className="om-ads-deliv-grid om-ads-deliv-grid--3">
@@ -2507,7 +2481,7 @@ export function ScenarioStudioView({
                                 </span>
                               </>
                             ) : (
-                              <DeliveryBlueprint variant={shot.blueprint} phase={shotsSectionPhase} isZh={isZh} />
+                              <DeliveryBlueprint variant={shot.blueprint} phase={shotsSectionPhase} spec={shot.spec} isZh={isZh} />
                             )}
                             {shotsSectionPhase === 'making' && <span className="om-ads-progress-slot-shimmer" aria-hidden="true" />}
                             {cardBadgeLabel(shotsSectionPhase) && (
@@ -2517,15 +2491,17 @@ export function ScenarioStudioView({
                             )}
                             <span className="om-ads-preview-zoom-hint" aria-hidden="true">
                               <RemixIcon name="fullscreen-line" size={12} />
-                              <span>{isZh ? '上架预览' : 'Preview'}</span>
+                              <span>{isZh ? '预览' : 'Preview'}</span>
                             </span>
-                            <span className="om-ads-plat-ratio-tag" lang="en">{shot.spec}</span>
+                            {shotsSectionPhase === 'ready' && (
+                              <span className="om-ads-plat-ratio-tag" lang="en">{shot.spec}</span>
+                            )}
                           </div>
                           <div className="om-ads-store-asset-foot">
                             <div>
                               <strong>{isZh ? shot.labelZh : shot.labelEn}</strong>
                             </div>
-                            <small>{isZh ? shot.noteZh : shot.noteEn}</small>
+                            <small>{isZh ? shot.shortZh : shot.shortEn}</small>
                           </div>
                         </article>
                       ))}
@@ -2544,13 +2520,15 @@ export function ScenarioStudioView({
                     <div className="om-ads-platform-block-head">
                       <div className="om-ads-platform-title-wrap">
                         <h3>{isZh ? '宣传视频' : 'Promo Videos'}</h3>
-                        <span className="om-ads-phase-pill" data-phase={videoSectionPhase}>
-                          {videoSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
-                          {videoSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
-                          {phaseLabel(videoSectionPhase)}
-                        </span>
+                        {videoSectionPhase !== 'sample' && (
+                          <span className="om-ads-phase-pill" data-phase={videoSectionPhase}>
+                            {videoSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
+                            {videoSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
+                            {phaseLabel(videoSectionPhase)}
+                          </span>
+                        )}
                       </div>
-                      <span>{isZh ? '横屏商店预告 + 竖屏买量短片双版本同步产出' : 'Widescreen store trailer + vertical UA short generated together'}</span>
+                      <span>{isZh ? `${gameVideoAssets.length} 条` : `${gameVideoAssets.length} clips`}</span>
                     </div>
 
                     <div className="om-ads-deliv-grid om-ads-deliv-grid--video">
@@ -2605,7 +2583,7 @@ export function ScenarioStudioView({
                                     <img src={video.img} alt={isZh ? video.labelZh : video.labelEn} loading="lazy" className="om-ads-reveal-media" data-crop="vertical" />
                                   )
                                 ) : (
-                                  <DeliveryBlueprint variant="video-9-16" phase={videoSectionPhase} isZh={isZh} />
+                                  <DeliveryBlueprint variant="video-9-16" phase={videoSectionPhase} spec={video.spec} isZh={isZh} />
                                 )}
                               </div>
                             ) : videoSectionPhase === 'ready' ? (
@@ -2615,7 +2593,7 @@ export function ScenarioStudioView({
                                 <img src={video.img} alt={isZh ? video.labelZh : video.labelEn} loading="lazy" className="om-ads-reveal-media" />
                               )
                             ) : (
-                              <DeliveryBlueprint variant="video-16-9" phase={videoSectionPhase} isZh={isZh} />
+                              <DeliveryBlueprint variant="video-16-9" phase={videoSectionPhase} spec={video.spec} isZh={isZh} />
                             )}
                             {videoSectionPhase === 'making' && <span className="om-ads-progress-slot-shimmer" aria-hidden="true" />}
                             {cardBadgeLabel(videoSectionPhase) && (
@@ -2637,16 +2615,18 @@ export function ScenarioStudioView({
                             )}
                             <span className="om-ads-preview-zoom-hint" aria-hidden="true">
                               <RemixIcon name="fullscreen-line" size={12} />
-                              <span>{isZh ? '预览视频' : 'Preview'}</span>
+                              <span>{isZh ? '预览' : 'Preview'}</span>
                             </span>
-                            <span className="om-ads-plat-ratio-tag" lang="en">{video.spec}</span>
+                            {videoSectionPhase === 'ready' && (
+                              <span className="om-ads-plat-ratio-tag" lang="en">{video.spec}</span>
+                            )}
                           </div>
                           <div className="om-ads-store-asset-foot">
                             <div>
                               <strong>{isZh ? video.labelZh : video.labelEn}</strong>
-                              <span lang="en">· {video.spec}</span>
+                              {videoSectionPhase === 'ready' && <span lang="en">· {video.spec}</span>}
                             </div>
-                            <small>{isZh ? video.noteZh : video.noteEn}</small>
+                            <small>{isZh ? video.shortZh : video.shortEn}</small>
                           </div>
                         </article>
                       ))}
@@ -2665,13 +2645,15 @@ export function ScenarioStudioView({
                     <div className="om-ads-platform-block-head">
                       <div className="om-ads-platform-title-wrap">
                         <h3>{isZh ? '社媒素材' : 'Social Kit'}</h3>
-                        <span className="om-ads-phase-pill" data-phase={socialSectionPhase}>
-                          {socialSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
-                          {socialSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
-                          {phaseLabel(socialSectionPhase)}
-                        </span>
+                        {socialSectionPhase !== 'sample' && (
+                          <span className="om-ads-phase-pill" data-phase={socialSectionPhase}>
+                            {socialSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
+                            {socialSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
+                            {phaseLabel(socialSectionPhase)}
+                          </span>
+                        )}
                       </div>
-                      <span>{isZh ? '适配 X / YouTube / 小红书 / 抖音的高点击宣发图与配文' : 'Platform-ready visuals and captions for X, Xiaohongshu & TikTok'}</span>
+                      <span>{isZh ? `${socialPlatformCards.length} 套` : `${socialPlatformCards.length} posts`}</span>
                     </div>
 
                     <div className="om-ads-deliv-grid om-ads-deliv-grid--3">
@@ -2749,6 +2731,7 @@ export function ScenarioStudioView({
                                         : 'social-x'
                                   }
                                   phase={socialSectionPhase}
+                                  spec={post.ratio}
                                   isZh={isZh}
                                 />
                               )}
@@ -2761,9 +2744,11 @@ export function ScenarioStudioView({
                             )}
                             <span className="om-ads-preview-zoom-hint" aria-hidden="true">
                               <RemixIcon name="fullscreen-line" size={12} />
-                              <span>{isZh ? '放大预览' : 'Preview'}</span>
+                              <span>{isZh ? '预览' : 'Preview'}</span>
                             </span>
-                            <span className="om-ads-plat-ratio-tag" lang="en">{post.ratio}</span>
+                            {socialSectionPhase === 'ready' && (
+                              <span className="om-ads-plat-ratio-tag" lang="en">{post.ratio}</span>
+                            )}
                           </div>
                           <div className="om-ads-store-asset-foot">
                             <div className="om-ads-deliv-card-head-row">
@@ -2800,13 +2785,15 @@ export function ScenarioStudioView({
                     <div className="om-ads-platform-block-head">
                       <div className="om-ads-platform-title-wrap">
                         <h3>{isZh ? '游戏内优惠' : 'In-Game Offers'}</h3>
-                        <span className="om-ads-phase-pill" data-phase={offersSectionPhase}>
-                          {offersSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
-                          {offersSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
-                          {phaseLabel(offersSectionPhase)}
-                        </span>
+                        {offersSectionPhase !== 'sample' && (
+                          <span className="om-ads-phase-pill" data-phase={offersSectionPhase}>
+                            {offersSectionPhase === 'making' && <RemixIcon name="loader-4-line" size={11} className="om-studio-handoff-spin" />}
+                            {offersSectionPhase === 'ready' && <RemixIcon name="check-line" size={11} />}
+                            {phaseLabel(offersSectionPhase)}
+                          </span>
+                        )}
                       </div>
-                      <span>{isZh ? '首充礼包、赛季战令与限时活动促销主视觉，主体居中构图干净' : 'Clean promotional artwork for starter packs, season pass & limited events'}</span>
+                      <span>{isZh ? `${gameOfferAssets.length} 张` : `${gameOfferAssets.length} offers`}</span>
                     </div>
 
                     <div className="om-ads-deliv-grid om-ads-deliv-grid--3">
@@ -2855,6 +2842,7 @@ export function ScenarioStudioView({
                                 <DeliveryBlueprint
                                   variant={offer.ratioKey === '16-9' ? 'offer-banner' : 'offer-vertical'}
                                   phase={offersSectionPhase}
+                                  spec={offer.spec}
                                   isZh={isZh}
                                 />
                               )}
@@ -2867,9 +2855,11 @@ export function ScenarioStudioView({
                             )}
                             <span className="om-ads-preview-zoom-hint" aria-hidden="true">
                               <RemixIcon name="fullscreen-line" size={12} />
-                              <span>{isZh ? '放大预览' : 'Preview'}</span>
+                              <span>{isZh ? '预览' : 'Preview'}</span>
                             </span>
-                            <span className="om-ads-plat-ratio-tag" lang="en">{offer.spec}</span>
+                            {offersSectionPhase === 'ready' && (
+                              <span className="om-ads-plat-ratio-tag" lang="en">{offer.spec}</span>
+                            )}
                           </div>
                           <div className="om-ads-store-asset-foot">
                             <div>
