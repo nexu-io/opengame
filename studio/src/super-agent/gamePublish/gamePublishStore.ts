@@ -8,7 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
-import { buildPlatformPackage, buildPlayablePackage, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
+import { buildPlatformPackage, buildPlayablePackage, formatBytes, gameSlug, taptapFolderName, type GamePackageCheck, type GamePackageResult, type GamePackageTarget } from './gamePackage';
 import { buildTaptapStoreArt } from './taptapStoreArt';
 import { webPublishErrorKind } from '../../components/webPublishClient';
 import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
@@ -355,6 +355,67 @@ function wechatPortInstructions(session: GamePublishSession) {
   ].join('\n');
 }
 
+/** Builds Skill instructions referencing `section="playable"` with target ad network rules and current check gaps. */
+function buildPlayableSkillInstructions(
+  session: GamePublishSession,
+  options: {
+    failureItems?: string[];
+    warningItems?: string[];
+    stepTitle?: string;
+    stepWhy?: string;
+    stepTodo?: string[];
+    interactive?: boolean;
+  } = {},
+): string {
+  const network = playableNetwork(session.picked ?? session.network);
+  const networkLabel = network?.name ?? session.picked ?? 'Playable ad';
+  const checks = session.package?.result?.checks ?? [];
+  const formatCheck = (check: GamePackageCheck) => {
+    const detail = `${say(check.label)}: ${say(check.value, check.vars)}`;
+    return check.fix ? `${detail} (${say(check.fix, check.fixVars)})` : detail;
+  };
+  const failureItems = options.failureItems ?? checks.filter(c => c.tone === 'fail').map(formatCheck);
+  const warningItems = options.warningItems ?? checks.filter(c => c.tone === 'warn').map(formatCheck);
+  const buildError = !session.package?.result && session.package?.error ? session.package.error : undefined;
+
+  const lines: string[] = [
+    `Read the playable ad workflow via openmotion_read_workflow(workflow="game", section="playable") (skills/openmotion-game/references/game-playable-ad.md) before modifying “${session.gameTitle}” (game ID ${session.gameId}) for ${networkLabel}.`,
+  ];
+  if (network) {
+    const capText = network.zipLimitMb
+      ? `${network.limitMb} MB single HTML / ${network.zipLimitMb} MB zip`
+      : `${network.limitMb} MB`;
+    lines.push(
+      `Target ad network spec — ${network.name}: format=${network.format}, limit=${capText}, CTA=${network.cta}, container rule=${network.mraid}${network.extra ? `, extra=${network.extra}` : ''}, orientation=${session.orientation ?? 'unknown'}.`,
+    );
+  }
+  if (options.stepTitle) {
+    lines.push(`Current publish step: ${options.stepTitle}${options.stepWhy ? ` — ${options.stepWhy}` : ''}`);
+  }
+  if (options.stepTodo?.length) {
+    lines.push(...options.stepTodo);
+  }
+  if (buildError) {
+    lines.push(`Current package build error: ${buildError}`);
+  }
+  if (failureItems.length) {
+    lines.push('Blocking compliance gaps to resolve:');
+    lines.push(...failureItems.map((item, idx) => `${idx + 1}. ${item}`));
+  }
+  if (warningItems.length) {
+    lines.push('Compliance warnings / recommended playable-ad hooks to inspect:');
+    lines.push(...warningItems.map((item, idx) => `${idx + 1}. ${item}`));
+  }
+  lines.push(
+    'Inspect and update the game files directly using openmotion_game_* tools while preserving gameplay, audio/looping BGM, and first-frame interactivity. Use /motion-api/games/:id/export?bundle=classic semantics: eliminate ES module/importmap incompatibilities, remove forbidden APIs/external hosts, and verify the game remains playable.',
+    NON_DESTRUCTIVE_ASSET_RULE,
+  );
+  if (options.interactive) {
+    lines.push('Answer concisely and practically. Do not claim ad-console actions you cannot verify.');
+  }
+  return lines.join('\n');
+}
+
 function say(key: string, vars?: Record<string, string | number>) {
   return translate(readLocale(), key, vars);
 }
@@ -608,6 +669,7 @@ export const gamePublishActions = {
     const runAutoAdapt = async (
       failureItems: string[],
       fallbackPatch: { package: GamePublishPackageState; status: GamePublishStatus },
+      warningItems: string[] = [],
     ) => {
       if (!allowAutoFix || !failureItems.length) {
         update(artifactId, fallbackPatch);
@@ -616,6 +678,14 @@ export const gamePublishActions = {
       const targetName = target === 'playable' && session.picked
         ? `${say(platform.name)} · ${session.picked}`
         : say(platform.name);
+      const hiddenInstructions = target === 'playable'
+        ? buildPlayableSkillInstructions(session, { failureItems, warningItems })
+        : [
+          `Automatically adapt game “${session.gameTitle}” (game ID ${session.gameId}) so it passes packaging checks for ${targetName}:`,
+          ...failureItems.map((item, idx) => `${idx + 1}. ${item}`),
+          'Inspect and update the game files directly using openmotion_game_* tools while preserving gameplay. Keep changes minimal, remove any forbidden external links or APIs, and verify the game remains playable.',
+          NON_DESTRUCTIVE_ASSET_RULE,
+        ].join('\n');
       update(artifactId, {
         package: { state: 'adapting', target, autoFixAttempted: true },
         status: { tone: 'running', key: 'Adapting for {name}…', vars: { name: targetName } },
@@ -624,12 +694,7 @@ export const gamePublishActions = {
         const started = await startBackgroundSuperAgentTask({
           title: `${SILENT_PUBLISH_CHAT_PREFIX}adapt:${session.gameId}`,
           prompt: say('Fix packaging issues for “{title}” ({name})', { title: session.gameTitle, name: targetName }),
-          hiddenInstructions: [
-            `Automatically adapt game “${session.gameTitle}” (game ID ${session.gameId}) so it passes packaging checks for ${targetName}:`,
-            ...failureItems.map((item, idx) => `${idx + 1}. ${item}`),
-            'Inspect and update the game files directly using openmotion_game_* tools while preserving gameplay. Keep changes minimal, remove any forbidden external links or APIs, and verify the game remains playable.',
-            NON_DESTRUCTIVE_ASSET_RULE,
-          ].join('\n'),
+          hiddenInstructions,
           mode: 'game',
         });
         if (!isCurrent()) {
@@ -714,14 +779,16 @@ export const gamePublishActions = {
       if (!isCurrent()) return;
       const failedChecks = result.checks.filter(check => check.tone === 'fail');
       if (failedChecks.length > 0) {
-        const failureItems = failedChecks.map(check => {
+        const formatCheck = (check: GamePackageCheck) => {
           const detail = `${say(check.label)}: ${say(check.value, check.vars)}`;
           return check.fix ? `${detail} (${say(check.fix, check.fixVars)})` : detail;
-        });
+        };
+        const failureItems = failedChecks.map(formatCheck);
+        const warningItems = result.checks.filter(check => check.tone === 'warn').map(formatCheck);
         await runAutoAdapt(failureItems, {
           package: { state: 'ready', target, result, autoFixAttempted: true },
           status: { tone: 'error', key: '{count} check(s) failed', vars: { count: failedChecks.length } },
-        });
+        }, warningItems);
         return;
       }
       update(artifactId, { package: { state: 'ready', target, result, autoFixAttempted: !allowAutoFix }, status: WAITING });
@@ -806,30 +873,43 @@ export const gamePublishActions = {
       ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
     });
   },
-  /** On-demand Agent help for a manual console step when the user explicitly requests assistance. */
+  /** Hands off Playable Ad compliance adaptation or troubleshooting to the Agent using `section="playable"`. */
+  startPlayableAdAgent(artifactId: string) {
+    gamePublishActions.askAgentForHelp(artifactId);
+  },
+  /** On-demand Agent help for a manual console step (or Playable Ad compliance adaptation) when requested. */
   askAgentForHelp(artifactId: string) {
     const session = sessions.get(artifactId);
     const platform = sessionPublishPlatform(session);
     if (!session || !platform || platform.id === 'wechat') return;
     const step = platform.steps[session.stepIndex];
     if (!step) return;
+    const hiddenInstructions = platform.id === 'playable-ad'
+      ? buildPlayableSkillInstructions(session, {
+        stepTitle: say(step.title),
+        stepWhy: say(step.why),
+        stepTodo: step.todo.map(item => say(item)),
+        interactive: true,
+      })
+      : [
+        `The user asked for help on step ${session.stepIndex + 1} of ${platform.steps.length} (${say(step.title)}) while publishing “${session.gameTitle}” (game ID ${session.gameId}) to ${say(platform.name)}.`,
+        say(step.why),
+        ...step.todo.map(item => say(item)),
+        ...(step.links ?? []).map(link => `${say(link.label)}: ${link.href}`),
+        'Answer concisely and practically. Do not claim platform actions you cannot verify.',
+      ].join('\n');
     queueSuperAgentHandoff({
       prompt: say('Help me with “{title}” — {name}: {step}', {
         title: session.gameTitle,
         name: say(platform.name),
         step: say(step.title),
       }),
-      hiddenInstructions: [
-        `The user asked for help on step ${session.stepIndex + 1} of ${platform.steps.length} (${say(step.title)}) while publishing “${session.gameTitle}” (game ID ${session.gameId}) to ${say(platform.name)}.`,
-        say(step.why),
-        ...step.todo.map(item => say(item)),
-        ...(step.links ?? []).map(link => `${say(link.label)}: ${link.href}`),
-        'Answer concisely and practically. Do not claim platform actions you cannot verify.',
-      ].join('\n'),
+      hiddenInstructions,
       mode: 'game',
       newChat: !session.chatId,
       autoSend: true,
       ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
+      ...(!session.chatId && session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId }, title: session.gameTitle } : {}),
     });
   },
   /**

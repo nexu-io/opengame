@@ -779,4 +779,132 @@ describe('gamePackage', () => {
       vars: { count: 1, files: '/motion-api/assets/missing1/versions/v1/media' },
     });
   });
+
+  it('does not flag link.download or anchor download attributes as missing assets on loadGameHtml fallback', async () => {
+    const html = `<!DOCTYPE html>
+<html><head><title>Slacking</title></head><body>
+  <a id="dl" href="#save" download="slacking-poster.png">Save</a>
+  <script>
+    const link = document.createElement('a');
+    link.download = 'slacking-evolution-card.png';
+    link.setAttribute('download', 'slacking-badge.webp');
+    window.openStore();
+  </script>
+</body></html>`;
+    const fetchMock: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/export?bundle=classic') || url.endsWith('/export') || url.endsWith('/files')) {
+        return new Response('Not found', { status: 404 });
+      }
+      if (url.endsWith('/play/index.html')) {
+        return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const pkg = await buildPlayablePackage('g-dl', {
+      orientation: 'portrait',
+      ios: 'https://apps.apple.com/app/id1',
+      android: '',
+      buttonText: 'Play',
+      networkName: 'MRAID',
+      slug: 'slacking-dl',
+    }, fetchMock);
+
+    expect(pkg.checks.find(check => check.label === 'Local files')).toMatchObject({ tone: 'ok' });
+    expect(pkg.checks.filter(check => check.tone === 'fail')).toEqual([]);
+  });
+
+  it('audits localStorage via AST, ignoring comments and property keys while noticing runtime calls', () => {
+    const clean = buildPlayable(
+      {
+        html: '<!DOCTYPE html><html><head><title>Safe</title></head><body><script>/* localStorage.setItem("a","1") */\n// localStorage.getItem("b")\nconst cfg = { localStorage: false }; void cfg; window.openStore();</script></body></html>',
+        inlined: 0,
+        missing: [],
+      },
+      { orientation: 'portrait', ios: '', android: '', buttonText: 'Play', networkName: 'MRAID', slug: 'safe' },
+    );
+    expect(clean.checks.find(c => c.label === 'localStorage')).toMatchObject({ tone: 'ok' });
+
+    const warned = buildPlayable(
+      {
+        html: '<!DOCTYPE html><html><head><title>Warn</title></head><body><script>try{localStorage.setItem("score","5")}catch{} window.openStore();</script></body></html>',
+        inlined: 0,
+        missing: [],
+      },
+      { orientation: 'portrait', ios: '', android: '', buttonText: 'Play', networkName: 'MRAID', slug: 'warn' },
+    );
+    expect(warned.checks.find(c => c.label === 'localStorage')).toMatchObject({ tone: 'warn', notice: true });
+  });
+
+  it('fails ES modules check when module scripts or import maps remain and audits Mintegral AST hooks', () => {
+    const withImportMap = buildPlayable(
+      {
+        html: '<!DOCTYPE html><html><head><script type="importmap">{"imports":{"a":"./a.js"}}</script></head><body><script>window.openStore();</script></body></html>',
+        inlined: 0,
+        missing: [],
+      },
+      { orientation: 'portrait', ios: '', android: '', buttonText: 'Play', networkName: 'MRAID', slug: 'im' },
+    );
+    expect(withImportMap.checks.find(c => c.label === 'ES modules')).toMatchObject({ tone: 'fail' });
+
+    const withModuleTag = buildPlayable(
+      {
+        html: '<!DOCTYPE html><html><head></head><body><script type="module">console.log(1); window.openStore();</script></body></html>',
+        inlined: 0,
+        missing: [],
+      },
+      { orientation: 'portrait', ios: '', android: '', buttonText: 'Play', networkName: 'MRAID', slug: 'mod' },
+    );
+    expect(withModuleTag.checks.find(c => c.label === 'ES modules')).toMatchObject({ tone: 'fail' });
+
+    const commentedHooks = buildPlayable(
+      {
+        html: '<!DOCTYPE html><html><head></head><body><script>// window.gameReady(); gameEnd(); gameRetry();\nwindow.openStore();</script></body></html>',
+        inlined: 0,
+        missing: [],
+      },
+      { orientation: 'portrait', ios: '', android: '', buttonText: 'Play', networkName: 'Mintegral', slug: 'mtg-comment' },
+    );
+    expect(commentedHooks.checks.find(c => c.label === 'Mintegral hooks')).toMatchObject({ tone: 'warn', notice: true });
+
+    const activeHooks = buildPlayable(
+      {
+        html: '<!DOCTYPE html><html><head></head><body><script>window.gameReady?.(); function over(){gameEnd();} function again(){gameRetry();} window.openStore();</script></body></html>',
+        inlined: 0,
+        missing: [],
+      },
+      { orientation: 'portrait', ios: '', android: '', buttonText: 'Play', networkName: 'Mintegral', slug: 'mtg-ok' },
+    );
+    expect(activeHooks.checks.find(c => c.label === 'Mintegral hooks')).toMatchObject({ tone: 'ok' });
+    expect(activeHooks.checks.find(c => c.label === 'ES modules')).toMatchObject({ tone: 'ok' });
+  });
+
+  it('switches Meta over 2 MB to ZIP fallback in buildPlayablePackage', async () => {
+    const largeFiller = ' '.repeat(2_200_000);
+    const html = `<!DOCTYPE html><html><head><title>Large Meta</title></head><body><!-- ${largeFiller} --><script>window.openStore();</script></body></html>`;
+    const fetchMock: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/export?bundle=classic') || url.endsWith('/export') || url.endsWith('/files')) {
+        return new Response('Not found', { status: 404 });
+      }
+      if (url.endsWith('/play/index.html')) {
+        return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const pkg = await buildPlayablePackage('g-meta-fallback', {
+      orientation: 'portrait',
+      ios: 'https://apps.apple.com/app/id2',
+      android: '',
+      buttonText: 'Play',
+      networkName: 'Meta (≤2 MB)',
+      slug: 'meta-fb',
+    }, fetchMock);
+
+    expect(pkg.fileName).toBe('meta-fb-meta.zip');
+    expect(pkg.limitBytes).toBe(5 * 1024 * 1024);
+    expect(pkg.checks.find(c => c.label === 'Package size')).toMatchObject({ tone: 'ok' });
+  });
 });

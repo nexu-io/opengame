@@ -2413,7 +2413,7 @@ export class GameProjects {
       ...(!bundleReady ? { bundleReady: false, bundleError } : {}),
     };
   }
-  async exportZip(id: string): Promise<{ filename: string; data: Buffer }> {
+  async exportZip(id: string, options?: { bundle?: 'default' | 'classic' }): Promise<{ filename: string; data: Buffer }> {
     const offlineServeScript = `import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -2484,6 +2484,7 @@ server.listen(port, '127.0.0.1', () => {
         sourcePath: dir,
         entryPath: 'index.html',
         maxBytes: maxExportBytes,
+        bundleMode: options?.bundle ?? 'default',
       });
       entries = bundle.files.map(item => ({ name: item.file, data: item.data }));
     } catch (error) {
@@ -3622,7 +3623,8 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
     if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
     if (action === 'files' && !rest.length && req.method==='GET')return json(200,{ files: (await service.detail(id)).files });
     if (action === 'export' && !rest.length && req.method === 'GET') {
-      const archive = await service.exportZip(id);
+      const bundleMode = url.searchParams.get('bundle') === 'classic' ? 'classic' : 'default';
+      const archive = await service.exportZip(id, bundleMode === 'classic' ? { bundle: 'classic' } : undefined);
       res.writeHead(200, {
         'Content-Type': 'application/zip',
         'Content-Length': archive.data.length,

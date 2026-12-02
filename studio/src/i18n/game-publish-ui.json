@@ -767,7 +767,19 @@
     "{count} load errors detected": "检测到 {count} 次加载异常",
     "Live": "在线中",
     "Live · Ready to share": "已上线 · 快去分享",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "游戏已上线，快去分享让大家来玩吧！有人打开后，人数与游玩时长会实时显示在这里。"
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "游戏已上线，快去分享让大家来玩吧！有人打开后，人数与游玩时长会实时显示在这里。",
+    "ES modules": "ES 模块",
+    "Classic script bundle": "已转为经典脚本包",
+    "Module scripts or import maps are not allowed in playable ads": "可玩广告不允许保留 ES 模块或 importmap",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "请将所有 ES 模块和 importmap 打包为无外链依赖的经典脚本。",
+    "None besides playable-sdk.js": "除 playable-sdk.js 外没有",
+    "Added playable-sdk.js": "已加入 playable-sdk.js",
+    "Missing playable-sdk.js": "缺少 playable-sdk.js",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "请在 index.html 中加入官方 TikTok playable-sdk.js 脚本标签。",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "请在首帧就绪、结束卡弹出及重玩时分别调用 window.gameReady?.()、window.gameEnd?.() 和 window.gameRetry?.()。",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "游戏代码中使用了 localStorage；部分广告 WebView 沙盒禁用存储",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "请用 try/catch 包裹并提供内存兜底，或移除 localStorage 调用。"
   },
   "ja": {
     "WeChat Mini Game": "WeChat ミニゲーム",
@@ -1537,7 +1549,19 @@
     "{count} load errors detected": "{count} 件の読み込みエラーを検出",
     "Live": "公開中",
     "Live · Ready to share": "公開中 · シェアしよう",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "ゲームを公開しました。シェアしてみんなを遊びに誘おう！プレイヤー数とプレイ時間がここにリアルタイム表示されます。"
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "ゲームを公開しました。シェアしてみんなを遊びに誘おう！プレイヤー数とプレイ時間がここにリアルタイム表示されます。",
+    "ES modules": "ES モジュール",
+    "Classic script bundle": "クラシックスクリプトにバンドル済み",
+    "Module scripts or import maps are not allowed in playable ads": "プレイアブル広告では ES モジュールや importmap を使用できません",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "すべての ES モジュールと importmap を外部参照なしのクラシックスクリプトにバンドルしてください。",
+    "None besides playable-sdk.js": "playable-sdk.js 以外はなし",
+    "Added playable-sdk.js": "playable-sdk.js を追加済み",
+    "Missing playable-sdk.js": "playable-sdk.js がありません",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "index.html に公式 TikTok playable-sdk.js スクリプトタグを追加してください。",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "準備完了、エンドカード表示、リプレイ時にそれぞれ window.gameReady?.()、window.gameEnd?.()、window.gameRetry?.() を呼び出してください。",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "ゲームコードで使用されています；広告 WebView でブロックされる場合があります",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "try/catch とメモリ内フォールバックで囲むか、localStorage を削除してください。"
   },
   "ko": {
     "WeChat Mini Game": "WeChat 미니게임",
@@ -2307,7 +2331,19 @@
     "{count} load errors detected": "로드 오류 {count}건 감지됨",
     "Live": "라이브",
     "Live · Ready to share": "공개됨 · 공유하기",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "게임이 공개되었습니다. 링크를 공유해 사람들을 초대해 보세요! 플레이어 수와 플레이 시간이 여기에 실시간으로 표시됩니다."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "게임이 공개되었습니다. 링크를 공유해 사람들을 초대해 보세요! 플레이어 수와 플레이 시간이 여기에 실시간으로 표시됩니다.",
+    "ES modules": "ES 모듈",
+    "Classic script bundle": "클래식 스크립트 번들",
+    "Module scripts or import maps are not allowed in playable ads": "플레이어블 광고에서는 모듈 스크립트나 importmap을 사용할 수 없습니다",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "모든 ES 모듈과 importmap을 외부 모듈 가져오기 없는 클래식 스크립트로 번들하세요.",
+    "None besides playable-sdk.js": "playable-sdk.js 외에는 없음",
+    "Added playable-sdk.js": "playable-sdk.js 추가됨",
+    "Missing playable-sdk.js": "playable-sdk.js 누락됨",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "index.html에 공식 TikTok playable-sdk.js 스크립트 태그를 포함하세요.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "준비 완료, 엔드 카드, 다시 하기 시 각각 window.gameReady?.(), window.gameEnd?.(), window.gameRetry?.()를 호출하세요.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "게임 코드에서 사용됨; 광고 WebView가 저장소를 차단할 수 있습니다",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "메모리 내 대체 저장소와 함께 try/catch로 감싸거나 localStorage를 제거하세요."
   },
   "de": {
     "WeChat Mini Game": "WeChat-Minispiel",
@@ -3077,7 +3113,19 @@
     "{count} load errors detected": "{count} Ladefehler erkannt",
     "Live": "Live",
     "Live · Ready to share": "Live · Bereit zum Teilen",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Dein Spiel ist live — teile es und lade andere zum Spielen ein! Spielerzahlen und Spielzeit erscheinen hier in Echtzeit."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Dein Spiel ist live — teile es und lade andere zum Spielen ein! Spielerzahlen und Spielzeit erscheinen hier in Echtzeit.",
+    "ES modules": "ES-Module",
+    "Classic script bundle": "Klassisches Skript-Bundle",
+    "Module scripts or import maps are not allowed in playable ads": "Modul-Skripte oder Import-Maps sind in Playable Ads nicht erlaubt",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "Bündle alle ES-Module und Import-Maps ohne externe Modulimporte in klassische Skripte.",
+    "None besides playable-sdk.js": "Keine außer playable-sdk.js",
+    "Added playable-sdk.js": "playable-sdk.js hinzugefügt",
+    "Missing playable-sdk.js": "playable-sdk.js fehlt",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "Füge das offizielle TikTok-Skript-Tag playable-sdk.js in index.html ein.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "Rufe beim Bereitzustand, der Endcard und beim Neustart window.gameReady?.(), window.gameEnd?.() und window.gameRetry?.() auf.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "Im Spielcode verwendet; Werbe-WebViews können Speicher blockieren",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "Kapsle den Speicherzugriff in try/catch mit In-Memory-Fallback oder entferne localStorage."
   },
   "fr": {
     "WeChat Mini Game": "Mini-jeu WeChat",
@@ -3847,7 +3895,19 @@
     "{count} load errors detected": "{count} erreurs de chargement détectées",
     "Live": "En ligne",
     "Live · Ready to share": "En ligne · Prêt à partager",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Votre jeu est en ligne — partagez-le pour inviter des joueurs ! Les joueurs et le temps de jeu s’afficheront ici en direct."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Votre jeu est en ligne — partagez-le pour inviter des joueurs ! Les joueurs et le temps de jeu s’afficheront ici en direct.",
+    "ES modules": "Modules ES",
+    "Classic script bundle": "Bundle de script classique",
+    "Module scripts or import maps are not allowed in playable ads": "Les scripts module et import maps sont interdits dans les annonces jouables",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "Empaquetez tous les modules ES et import maps en scripts classiques sans imports externes.",
+    "None besides playable-sdk.js": "Aucun à part playable-sdk.js",
+    "Added playable-sdk.js": "playable-sdk.js ajouté",
+    "Missing playable-sdk.js": "playable-sdk.js manquant",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "Ajoutez la balise script officielle TikTok playable-sdk.js dans index.html.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "Appelez window.gameReady?.(), window.gameEnd?.() et window.gameRetry?.() au lancement, à la carte de fin et au rejeu.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "Utilisé dans le code ; les WebViews publicitaires peuvent bloquer le stockage",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "Enveloppez le stockage dans un try/catch avec secours en mémoire ou supprimez localStorage."
   },
   "ru": {
     "WeChat Mini Game": "Мини-игра WeChat",
@@ -4617,7 +4677,19 @@
     "{count} load errors detected": "Обнаружено ошибок загрузки: {count}",
     "Live": "Онлайн",
     "Live · Ready to share": "Онлайн · Поделитесь",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Игра уже онлайн — поделитесь ссылкой и пригласите игроков! Количество игроков и время игры появятся здесь в реальном времени."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Игра уже онлайн — поделитесь ссылкой и пригласите игроков! Количество игроков и время игры появятся здесь в реальном времени.",
+    "ES modules": "ES-модули",
+    "Classic script bundle": "Классический скрипт-бандл",
+    "Module scripts or import maps are not allowed in playable ads": "Модульные скрипты и importmap запрещены в playable-рекламе",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "Соберите все ES-модули и importmap в классические скрипты без внешних импортов.",
+    "None besides playable-sdk.js": "Нет, кроме playable-sdk.js",
+    "Added playable-sdk.js": "Добавлен playable-sdk.js",
+    "Missing playable-sdk.js": "Отсутствует playable-sdk.js",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "Добавьте официальный тег скрипта TikTok playable-sdk.js в index.html.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "Вызывайте window.gameReady?.(), window.gameEnd?.() и window.gameRetry?.() при готовности, финальном экране и повторе.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "Используется в коде игры; рекламные WebView могут блокировать хранилище",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "Оберните доступ в try/catch с резервом в памяти или удалите localStorage."
   },
   "es": {
     "WeChat Mini Game": "Minijuego de WeChat",
@@ -5387,7 +5459,19 @@
     "{count} load errors detected": "Se detectaron {count} errores de carga",
     "Live": "En vivo",
     "Live · Ready to share": "En vivo · Listo para compartir",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Tu juego ya está en vivo: compártelo e invita a jugar. Los jugadores y el tiempo de juego aparecerán aquí en tiempo real."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Tu juego ya está en vivo: compártelo e invita a jugar. Los jugadores y el tiempo de juego aparecerán aquí en tiempo real.",
+    "ES modules": "Módulos ES",
+    "Classic script bundle": "Paquete de script clásico",
+    "Module scripts or import maps are not allowed in playable ads": "No se permiten scripts de módulo ni import maps en anuncios jugables",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "Empaqueta todos los módulos ES e import maps en scripts clásicos sin importaciones externas.",
+    "None besides playable-sdk.js": "Ninguno salvo playable-sdk.js",
+    "Added playable-sdk.js": "Se añadió playable-sdk.js",
+    "Missing playable-sdk.js": "Falta playable-sdk.js",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "Incluye la etiqueta script oficial de TikTok playable-sdk.js en index.html.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "Llama a window.gameReady?.(), window.gameEnd?.() y window.gameRetry?.() al iniciar, al mostrar la tarjeta final y al reintentar.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "Usado en el código del juego; los WebViews publicitarios pueden bloquear el almacenamiento",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "Envuelve el almacenamiento en try/catch con respaldo en memoria o elimina localStorage."
   },
   "pt-BR": {
     "WeChat Mini Game": "Minijogo do WeChat",
@@ -6157,7 +6241,19 @@
     "{count} load errors detected": "{count} erros de carregamento detectados",
     "Live": "No ar",
     "Live · Ready to share": "No ar · Pronto para compartilhar",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Seu jogo está no ar — compartilhe e convide pessoas para jogar! Os jogadores e o tempo de jogo aparecerão aqui ao vivo."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Seu jogo está no ar — compartilhe e convide pessoas para jogar! Os jogadores e o tempo de jogo aparecerão aqui ao vivo.",
+    "ES modules": "Módulos ES",
+    "Classic script bundle": "Pacote de script clássico",
+    "Module scripts or import maps are not allowed in playable ads": "Scripts de módulo ou import maps não são permitidos em anúncios jogáveis",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "Empacote todos os módulos ES e import maps em scripts clássicos sem importações externas.",
+    "None besides playable-sdk.js": "Nenhum além de playable-sdk.js",
+    "Added playable-sdk.js": "playable-sdk.js adicionado",
+    "Missing playable-sdk.js": "playable-sdk.js ausente",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "Inclua a tag de script oficial do TikTok playable-sdk.js em index.html.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "Chame window.gameReady?.(), window.gameEnd?.() e window.gameRetry?.() ao ficar pronto, no cartão final e ao jogar novamente.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "Usado no código do jogo; WebViews de anúncios podem bloquear armazenamento",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "Envolva o armazenamento em try/catch com fallback em memória ou remova o localStorage."
   },
   "it": {
     "WeChat Mini Game": "Minigioco WeChat",
@@ -6927,7 +7023,19 @@
     "{count} load errors detected": "{count} errori di caricamento rilevati",
     "Live": "Online",
     "Live · Ready to share": "Online · Pronto da condividere",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Il tuo gioco è online: condividilo e invita tutti a giocare! Giocatori e durata appariranno qui in tempo reale."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Il tuo gioco è online: condividilo e invita tutti a giocare! Giocatori e durata appariranno qui in tempo reale.",
+    "ES modules": "Moduli ES",
+    "Classic script bundle": "Bundle di script classico",
+    "Module scripts or import maps are not allowed in playable ads": "Gli script modulo e le import map non sono consentiti negli annunci giocabili",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "Impacchetta tutti i moduli ES e le import map in script classici senza import esterni.",
+    "None besides playable-sdk.js": "Nessuno oltre a playable-sdk.js",
+    "Added playable-sdk.js": "playable-sdk.js aggiunto",
+    "Missing playable-sdk.js": "playable-sdk.js mancante",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "Includi il tag script ufficiale di TikTok playable-sdk.js in index.html.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "Chiama window.gameReady?.(), window.gameEnd?.() e window.gameRetry?.() al caricamento, alla schermata finale e al riavvio.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "Usato nel codice di gioco; le WebView pubblicitarie possono bloccare lo storage",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "Racchiudi lo storage in un try/catch con fallback in memoria o rimuovi localStorage."
   },
   "tr": {
     "WeChat Mini Game": "WeChat Mini Oyunu",
@@ -7697,6 +7805,18 @@
     "{count} load errors detected": "{count} yükleme hatası algılandı",
     "Live": "Yayında",
     "Live · Ready to share": "Yayında · Paylaşmaya hazır",
-    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Oyunun yayında — paylaş ve herkesi oynamaya davet et! Oyuncu sayısı ve oyun süresi burada canlı olarak görünecek."
+    "Your game is live — share it and invite people to play! Players and play time will appear here live.": "Oyunun yayında — paylaş ve herkesi oynamaya davet et! Oyuncu sayısı ve oyun süresi burada canlı olarak görünecek.",
+    "ES modules": "ES modülleri",
+    "Classic script bundle": "Klasik betik paketi",
+    "Module scripts or import maps are not allowed in playable ads": "Oynanabilir reklamlarda modül betiklerine veya import map’lere izin verilmez",
+    "Bundle all ES modules and import maps into classic scripts without external module imports.": "Tüm ES modüllerini ve import map’leri harici modül içe aktarması olmadan klasik betiklere paketleyin.",
+    "None besides playable-sdk.js": "playable-sdk.js dışında yok",
+    "Added playable-sdk.js": "playable-sdk.js eklendi",
+    "Missing playable-sdk.js": "playable-sdk.js eksik",
+    "Include the official TikTok playable-sdk.js script tag in index.html.": "index.html dosyasına resmi TikTok playable-sdk.js betik etiketini ekleyin.",
+    "Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.": "Hazır olduğunda, bitiş kartında ve yeniden oynatmada window.gameReady?.(), window.gameEnd?.() ve window.gameRetry?.() çağrılarını yapın.",
+    "localStorage": "localStorage",
+    "Used in game code; ad WebViews may block storage": "Oyun kodunda kullanılıyor; reklam WebView’ları depolamayı engelleyebilir",
+    "Wrap storage in try/catch with an in-memory fallback or remove localStorage.": "Depolamayı bellek içi yedekli try/catch içine alın veya localStorage’ı kaldırın."
   }
 }

@@ -452,8 +452,10 @@ export async function buildPublishBundle(input: {
   title?: string;
   description?: string;
   coverImage?: string;
+  bundleMode?: 'default' | 'classic';
 }): Promise<PublishBundle> {
   const maxBytes = input.maxBytes ?? MAX_PUBLISH_BYTES;
+  const bundleMode = input.bundleMode ?? 'default';
   const product = currentProductId();
   const shouldUseCache = input.kind === 'game' && input.virtualEntryHtml === undefined && Boolean(input.sourcePath);
   const statSig = shouldUseCache ? await computeSourceStatSignature(input.sourcePath, input.kind).catch(() => null) : null;
@@ -464,6 +466,7 @@ export async function buildPublishBundle(input: {
         path.resolve(input.sourcePath),
         input.entryPath,
         maxBytes,
+        bundleMode,
         product,
         input.title ?? '',
         input.description ?? '',
@@ -653,6 +656,7 @@ export async function buildPublishBundle(input: {
       optimizedRasterCount,
       maxFiles: MAX_PUBLISH_FILES,
       maxBytes,
+      bundleMode,
     });
     finalFiles = optResult.files;
     totalBytes = optResult.totalBytes;
@@ -660,7 +664,7 @@ export async function buildPublishBundle(input: {
     optimization = optResult.optimization;
     extraAdvisories = optResult.advisories;
 
-    if (finalFiles.length > MAX_PUBLISH_FILES) {
+    if (bundleMode !== 'classic' && finalFiles.length > MAX_PUBLISH_FILES) {
       throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_FILES} files limit`);
     }
     if (totalBytes > maxBytes) {
@@ -668,7 +672,7 @@ export async function buildPublishBundle(input: {
     }
   }
 
-  if (input.kind === 'game') {
+  if (input.kind === 'game' && bundleMode !== 'classic') {
     const gameMeta = input.virtualEntryHtml === undefined ? await readLocalGameMetadata(input.sourcePath) : {};
 
     // Open Graph and Twitter Card unfurlers require absolute HTTPS image URLs.

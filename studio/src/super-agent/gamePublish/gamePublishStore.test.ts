@@ -426,6 +426,73 @@ describe('gamePublishStore', () => {
     expect(gamePublishSessionFor(input.artifactId)?.view).toBe('result');
   });
 
+  it('invokes section="playable" skill with network spec and check gaps on playable build failure auto-adapt', async () => {
+    const htmlWithFailures = '<!DOCTYPE html><html><head><title>Coin Jar</title><script src="https://cdn.example.com/lib.js"></script></head><body><script>localStorage.setItem("k","1"); new XMLHttpRequest(); window.openStore();</script></body></html>';
+    vi.stubGlobal('fetch', vi.fn(async (req: RequestInfo | URL) => {
+      const url = typeof req === 'string' ? req : String(req);
+      if (url.endsWith('/play/index.html')) return new Response(htmlWithFailures, { headers: { 'content-type': 'text/html' } });
+      return new Response('not found', { status: 404 });
+    }));
+    startBgTask.mockResolvedValueOnce({ ok: true, chat: { id: 'playable-fix-1', state: 'idle' } });
+
+    gamePublishActions.open(input);
+    gamePublishActions.setLinkToo(input.artifactId, false);
+    gamePublishActions.choose(input.artifactId, 'playable-ad');
+    gamePublishActions.pick(input.artifactId, 'Moloco');
+    gamePublishActions.setInput(input.artifactId, 'iOS App Store link', 'https://apps.apple.com/app/id1');
+    gamePublishActions.completeStep(input.artifactId);
+    await settle();
+
+    expect(startBgTask).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'game',
+      hiddenInstructions: expect.stringContaining('openmotion_read_workflow(workflow="game", section="playable")'),
+    }));
+    const hidden = (startBgTask.mock.calls[0]![0] as { hiddenInstructions: string }).hiddenInstructions;
+    expect(hidden).toContain('Target ad network spec — Moloco');
+    expect(hidden).toContain('Blocking compliance gaps to resolve:');
+    expect(hidden).toContain('XMLHttpRequest');
+    expect(hidden).toContain('cdn.example.com');
+    expect(hidden).toContain('Compliance warnings / recommended playable-ad hooks to inspect:');
+    expect(hidden).toContain('localStorage');
+    gamePublishActions.close(input.artifactId);
+  });
+
+  it('routes askAgentForHelp and startPlayableAdAgent on playable-ad directly through section="playable" skill', async () => {
+    const htmlWithMintegralGaps = '<!DOCTYPE html><html><head><title>Coin Jar</title></head><body><img src="/motion-api/assets/missing1/versions/v1/media"><script>localStorage.setItem("s","1"); window.openStore();</script></body></html>';
+    vi.stubGlobal('fetch', vi.fn(async (req: RequestInfo | URL) => {
+      const url = typeof req === 'string' ? req : String(req);
+      if (url.endsWith('/play/index.html')) return new Response(htmlWithMintegralGaps, { headers: { 'content-type': 'text/html' } });
+      return new Response('not found', { status: 404 });
+    }));
+
+    gamePublishActions.open(input);
+    gamePublishActions.setLinkToo(input.artifactId, false);
+    gamePublishActions.choose(input.artifactId, 'playable-ad');
+    gamePublishActions.pick(input.artifactId, 'Mintegral');
+    gamePublishActions.setInput(input.artifactId, 'iOS App Store link', 'https://apps.apple.com/app/id1');
+    gamePublishActions.completeStep(input.artifactId);
+    await settle();
+
+    gamePublishActions.askAgentForHelp(input.artifactId);
+    expect(handoff).toHaveBeenCalledTimes(1);
+    const helpPayload = handoff.mock.calls[0]![0] as { mode: string; autoSend: boolean; hiddenInstructions: string };
+    expect(helpPayload.mode).toBe('game');
+    expect(helpPayload.autoSend).toBe(true);
+    expect(helpPayload.hiddenInstructions).toContain('openmotion_read_workflow(workflow="game", section="playable")');
+    expect(helpPayload.hiddenInstructions).toContain('Target ad network spec — Mintegral');
+    expect(helpPayload.hiddenInstructions).toContain('window.install()');
+    expect(helpPayload.hiddenInstructions).toContain('missing1');
+    expect(helpPayload.hiddenInstructions).toContain('gameReady');
+    expect(helpPayload.hiddenInstructions).toContain('localStorage');
+
+    handoff.mockReset();
+    gamePublishActions.startPlayableAdAgent(input.artifactId);
+    expect(handoff).toHaveBeenCalledTimes(1);
+    const agentPayload = handoff.mock.calls[0]![0] as { hiddenInstructions: string };
+    expect(agentPayload.hiddenInstructions).toContain('openmotion_read_workflow(workflow="game", section="playable")');
+    expect(agentPayload.hiddenInstructions).toContain('Target ad network spec — Mintegral');
+  });
+
   it.each(['xiaohongshu', 'douyin', 'itch'] as const)('builds the package declared by the %s guide', async id => {
     gamePublishActions.open(input);
     gamePublishActions.setLinkToo(input.artifactId, false);

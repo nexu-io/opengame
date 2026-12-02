@@ -92,7 +92,7 @@ window.addEventListener('blur', () => setPaused('blur', true));
 window.addEventListener('focus', () => setPaused('blur', false));
 ```
 
-Track `first_input`, `level_start`, `level_clear`, `win`, `loss`, `end_card`, `replay`, `cta_click`, `mute`; call `window.gameEnd?.()` when the end card opens. Skip loop simulation, level timer, and player input (`if (pauseReasons.size > 0) return;`) whenever paused. Expose `{ selfId: 'player-1', players: { 'player-1': { connected: true, x, y, z: 0 } }, phase, result, paused: pauseReasons.size > 0, ad: { events: adEvents.slice(-40), endCard: endShown }, audio }` in `window.__omGame.getState()`.
+Track `first_input`, `level_start`, `level_clear`, `win`, `loss`, `end_card`, `replay`, `cta_click`, `mute`; invoke `window.gameReady?.()` once the first interactive frame renders, `window.gameEnd?.()` when the end card opens, and `window.gameRetry?.()` on replay. Skip loop simulation, level timer, and player input (`if (pauseReasons.size > 0) return;`) whenever paused. Expose `{ selfId: 'player-1', players: { 'player-1': { connected: true, x, y, z: 0 } }, phase, result, paused: pauseReasons.size > 0, ad: { events: adEvents.slice(-40), endCard: endShown }, audio }` in `window.__omGame.getState()`.
 
 ## 4. Common Genre Archetypes & Acceptance Guards
 
@@ -128,12 +128,24 @@ Pick the closest preset for the brief's verb (use `movementThreshold: 0` in `pla
 
 | Network | Format | Cap | CTA | Key Rule |
 |---|---|---|---|---|
-| AppLovin / Unity / Liftoff / Chartboost | Single HTML (or zip) | 3–5 MB | `mraid.open(url)` | Wait for MRAID ready+viewable; no `window.open` |
-| Meta / Moloco | Single HTML / zip | 2–5 MB | `FbPlayableAd.onCTAClick()` | No MRAID, `XMLHttpRequest`, or JS redirects |
-| Google App Campaigns | Zip (`index.html`) | 5 MB | `ExitApi.exit()` | `exitapi.js` + `<meta name="ad.orientation" content="portrait">` |
-| TikTok / Pangle | Zip + `config.json` | 5 MB | `openAppStore()` | Orientation in `config.json` |
-| Mintegral | Single HTML | 5 MB | `install()` | Call `gameReady`/`gameEnd`/`gameRetry` |
+| AppLovin / Unity / Liftoff / MRAID | Single HTML | 5 MB | `mraid.open(url)` | AppLovin/MRAID/Liftoff inject `mraid.js` first; Unity injects it via container; Liftoff waits for ready+viewable |
+| Meta | Single HTML (`<= 2 MB`) / Zip (`2–5 MB`) | 2 MB HTML / 5 MB zip | `FbPlayableAd.onCTAClick()` | Auto-switches to compressed zip above 2 MB; no `mraid.js`; upload lead-in video separately |
+| Moloco | Single HTML (data URIs) | 5 MB | `FbPlayableAd.onCTAClick()` | No `mraid.js`, `XMLHttpRequest`, or JS redirects |
+| Google App Campaigns | Zip (`index.html`) | 5 MB | `ExitApi.exit()` | `exitapi.js` + `<meta name="ad.orientation" content="portrait\|landscape">` |
+| TikTok / Pangle | Zip + `config.json` | 5 MB | `window.openAppStore()` | Official `playable-sdk.js` + `config.json` orientation (`0` auto / `1` portrait / `2` landscape); no `mraid.js` |
+| Mintegral | Single HTML | 5 MB | `window.install()` | No `mraid.js`; call `gameReady()`, `gameEnd()`, and `gameRetry()` |
 
 When the user explicitly requests external ad-network single-file/zip delivery (do **not** do this on standard Studio builds):
-1. **Inline code & assets:** Bundle into one standalone `index.html` using a **classic `<script>`** (not `type="module"`, which some ad webviews reject), strip `import`/`export`, use explicit closing tags on inline SVGs, inline small sprites/audio as data URIs (or procedural Web Audio), strip `window.open` fallbacks, and regenerate the inlined bundle in the same batch after any source edit.
-2. **Offline & compliance check:** Confirm zero `http(s)://` fetches, zero `fetch()`/`XHR`/storage calls, CTA fires only on explicit user tap, verify target network's current size/spec cap, and report final byte size.
+1. **Materialize & classic-bundle from `/export?bundle=classic`:** Export via `/motion-api/games/:id/export?bundle=classic` so `_shared-assets/` AI sprites/BGM are materialized and ES modules + `<script type="importmap">` are compiled into classic IIFE `<script>` tags (never leave `<script type="module">` or `<script type="importmap">`, which ad webviews reject). Inline or map all remaining local/dynamic assets (zero `http(s)://` besides approved network SDKs, zero `XMLHttpRequest`, zero `localStorage` warnings) and strip `window.open` fallbacks.
+2. **Mintegral lifecycle pattern (ready / end / retry + install):**
+   ```js
+   // Fire once after first interactive frame renders:
+   if (typeof window.gameReady === 'function') window.gameReady();
+   // Fire when win/loss end card opens:
+   if (typeof window.gameEnd === 'function') window.gameEnd();
+   // Fire inside Play-again reset before restarting level 1:
+   if (typeof window.gameRetry === 'function') window.gameRetry();
+   ```
+3. **TikTok / Pangle SDK & `config.json` pattern:**
+   Include `<script type="text/javascript" src="https://sf16-muse-va.ibytedtos.com/obj/union-fe-nc-i18n/playable/sdk/playable-sdk.js"></script>` in `index.html` (no `mraid.js`), route CTA taps to `window.openAppStore?.()` (or `window.playableSDK?.openAppStore?.()`), and include `config.json` (`{"playable_orientation":1,"playable_languages":["zh","en"]}`, using `2` for landscape).
+4. **Offline & compliance verification:** Confirm zero `http(s)://` fetches (apart from `exitapi.js` on Google or `playable-sdk.js` on TikTok), zero unresolved `/motion-api/` URLs, zero `localStorage` crashes, CTA fires only on explicit user tap, verify target network's cap (auto-zipping Meta between 2–5 MB), and report final byte size.

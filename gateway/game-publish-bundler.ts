@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { parse, type Node } from 'acorn';
 import type { WebPublishOptimizationSummary } from '../shared/web-publish.ts';
 import { transcodeRasterToWebp } from './glb-optimize.ts';
 
@@ -34,6 +35,7 @@ export interface GamePublishOptimizeInput {
   vfsPackThreshold?: number;
   maxFiles?: number;
   maxBytes?: number;
+  bundleMode?: 'default' | 'classic';
 }
 
 export interface GamePublishOptimizeResult {
@@ -217,10 +219,469 @@ function readAttr(attrs: string, name: string): string | null {
   return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
 }
 
+type ImportMapData = {
+  imports?: Record<string, string>;
+  scopes?: Record<string, Record<string, string>>;
+};
+
+const IMPORTMAP_BASE = 'https://om.local/';
+
+function extractImportMaps(html: string): ImportMapData[] {
+  const maps: ImportMapData[] = [];
+  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  for (const match of html.matchAll(re)) {
+    const type = (readAttr(match[1] ?? '', 'type') ?? '').trim().toLowerCase();
+    if (type !== 'importmap') continue;
+    try {
+      const parsed = JSON.parse(match[2] ?? '{}') as ImportMapData;
+      if (parsed && typeof parsed === 'object') maps.push(parsed);
+    } catch {
+      /* Ignore malformed importmap JSON; conversion will fail safely if bare specifiers stay unresolved. */
+    }
+  }
+  return maps;
+}
+
+function normalizeImportMapKey(rawKey: string, entryDirUrl: string): string {
+  if (/^(?:\.{1,2}\/|\/)/.test(rawKey)) {
+    return new URL(rawKey, entryDirUrl).href;
+  }
+  return rawKey;
+}
+
+function lookupImportMapTable(
+  table: Record<string, string> | undefined,
+  specifiers: string[],
+  entryDirUrl: string,
+): string | null {
+  if (!table) return null;
+  let prefixMatch: [number, string] | null = null;
+  for (const [rawKey, target] of Object.entries(table)) {
+    if (typeof target !== 'string') continue;
+    const key = normalizeImportMapKey(rawKey, entryDirUrl);
+    for (const specifier of specifiers) {
+      if (specifier === key) return target;
+      if (key.endsWith('/') && specifier.startsWith(key) && (!prefixMatch || key.length > prefixMatch[0])) {
+        prefixMatch = [key.length, target + specifier.slice(key.length)];
+      }
+    }
+  }
+  return prefixMatch?.[1] ?? null;
+}
+
+function resolveImportMapTarget(
+  specifier: string,
+  importerRelPath: string,
+  entryPath: string,
+  maps: readonly ImportMapData[],
+): string | null {
+  if (!maps.length) return null;
+  const entryDir = path.posix.dirname(entryPath);
+  const entryDirUrl = new URL(entryDir === '.' ? '' : `${entryDir}/`, IMPORTMAP_BASE).href;
+  const importerUrl = new URL(importerRelPath, IMPORTMAP_BASE).href;
+  const specifiers = /^(?:\.{1,2}\/|\/)/.test(specifier)
+    ? [specifier, new URL(specifier, importerUrl).href]
+    : [specifier];
+  for (const map of maps) {
+    const scopes = Object.entries(map.scopes ?? {})
+      .map(([scope, table]) => [new URL(scope, entryDirUrl).href, table] as const)
+      .sort((a, b) => b[0].length - a[0].length);
+    for (const [scopeUrl, table] of scopes) {
+      if (importerUrl.startsWith(scopeUrl)) {
+        const hit = lookupImportMapTable(table, specifiers, entryDirUrl);
+        if (hit !== null) return hit;
+      }
+    }
+    const topHit = lookupImportMapTable(map.imports, specifiers, entryDirUrl);
+    if (topHit !== null) return topHit;
+  }
+  return null;
+}
+
+function decodeDataModuleUri(uri: string): { contents: string; loader: 'js' | 'json' } | null {
+  const match = /^data:([^,;]+)?(?:;(base64))?,([\s\S]*)$/i.exec(uri);
+  if (!match) return null;
+  const mime = (match[1] ?? 'text/javascript').toLowerCase();
+  const isBase64 = Boolean(match[2]);
+  const rawPayload = match[3].split('#')[0];
+  const contents = isBase64
+    ? Buffer.from(rawPayload, 'base64').toString('utf8')
+    : decodeURIComponent(rawPayload);
+  return {
+    contents,
+    loader: mime.includes('json') ? 'json' : 'js',
+  };
+}
+
+/**
+ * Rewrites `import.meta.url` and `new URL('...', import.meta.url)` before `esbuild` bundles
+ * modules as classic IIFE scripts, preserving discoverable relative paths for asset inlining.
+ */
+function rewriteImportMetaForClassic(source: string, relPath: string, fileMap: ReadonlyMap<string, Buffer>): string {
+  if (!source.includes('import.meta')) return source;
+  let program: Node;
+  try {
+    program = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
+  } catch {
+    return source;
+  }
+  type LooseNode = Node & {
+    object?: LooseNode;
+    meta?: { name?: string };
+    property?: { name?: string };
+    computed?: boolean;
+    callee?: LooseNode & { name?: string };
+    arguments?: LooseNode[];
+    value?: unknown;
+  };
+  const isMetaUrl = (node?: LooseNode) =>
+    node?.type === 'MemberExpression'
+    && !node.computed
+    && node.object?.type === 'MetaProperty'
+    && node.object.meta?.name === 'import'
+    && node.property?.name === 'url';
+
+  const edits: Array<{ start: number; end: number; replacement: string }> = [];
+  const pending: LooseNode[] = [program as LooseNode];
+  while (pending.length) {
+    const node = pending.pop()!;
+    const [first, second] = node.arguments ?? [];
+    if (
+      node.type === 'NewExpression'
+      && node.callee?.type === 'Identifier'
+      && node.callee.name === 'URL'
+      && first?.type === 'Literal'
+      && typeof first.value === 'string'
+      && isMetaUrl(second)
+      && node.arguments!.length === 2
+    ) {
+      const asset = first.value;
+      const cleanAsset = asset.split(/[?#]/)[0];
+      const suffix = asset.slice(cleanAsset.length);
+      const relClean = resolveRelativePosix(relPath, cleanAsset);
+      const modDir = path.posix.dirname(relPath);
+      const fallbackRel = modDir === '.' ? cleanAsset.replace(/^\.\//, '') : path.posix.normalize(`${modDir}/${cleanAsset}`);
+      const targetRel = relClean && fileMap.has(relClean) ? `./${relClean}${suffix}` : `./${fallbackRel.replace(/^\.\//, '')}${suffix}`;
+      edits.push({
+        start: node.start,
+        end: node.end,
+        replacement: `(function(u){try{return new URL(u,document.baseURI)}catch(e){return {href:u,toString:function(){return u}}}}(${JSON.stringify(targetRel)}))`,
+      });
+      continue;
+    }
+    if (isMetaUrl(node)) {
+      const fullRel = `./${relPath}`;
+      const cut = Math.max(1, fullRel.length - 4);
+      const partsLiteral = JSON.stringify([fullRel.slice(0, cut), fullRel.slice(cut)]);
+      edits.push({
+        start: node.start,
+        end: node.end,
+        replacement: `(function(u){try{return new URL(u,document.baseURI).href}catch(e){return u}}(${partsLiteral}.join("")))`,
+      });
+      continue;
+    }
+    for (const value of Object.values(node)) {
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child === 'object' && typeof (child as LooseNode).type === 'string') {
+          pending.push(child as LooseNode);
+        }
+      }
+    }
+  }
+  if (!edits.length) return source;
+  edits.sort((a, b) => b.start - a.start);
+  let out = source;
+  for (const edit of edits) {
+    out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
+  }
+  return out;
+}
+
+async function bundleClassicEntryModules(
+  entryPath: string,
+  html: string,
+  fileMap: Map<string, Buffer>,
+  esbuild: EsbuildModule | null,
+): Promise<{ html: string; treeShakenModules: number; minifiedFiles: number }> {
+  if (!esbuild) return { html, treeShakenModules: 0, minifiedFiles: 0 };
+  const sourceSnapshot = new Map(fileMap);
+  const importMaps = extractImportMaps(html);
+  const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+
+  type ModuleTag = {
+    full: string;
+    start: number;
+    end: number;
+    attrs: string;
+    content: string;
+    src: string | null;
+    inHead: boolean;
+  };
+  const headCloseIdx = html.search(/<\/head>/i);
+  const moduleTags: ModuleTag[] = [];
+  for (const match of html.matchAll(scriptRe)) {
+    const attrs = match[1] ?? '';
+    const type = (readAttr(attrs, 'type') ?? '').trim().toLowerCase();
+    if (type !== 'module') continue;
+    const start = match.index ?? 0;
+    moduleTags.push({
+      full: match[0],
+      start,
+      end: start + match[0].length,
+      attrs,
+      content: match[2] ?? '',
+      src: readAttr(attrs, 'src'),
+      inHead: headCloseIdx >= 0 && start < headCloseIdx,
+    });
+  }
+
+  let allConverted = true;
+  let treeShakenModules = 0;
+  let minifiedFiles = 0;
+  const keptEntryFiles = new Set<string>();
+  const allAbsorbed = new Set<string>();
+  const replacements = new Map<number, { tag: ModuleTag; code?: string; outPath?: string }>();
+  let inlineSeq = 0;
+
+  for (const tag of moduleTags) {
+    if (tag.src && /^(?:https?:|\/\/)/i.test(tag.src.trim())) {
+      allConverted = false;
+      continue;
+    }
+
+    let virtualEntryPath: string;
+    let virtualEntryDir = '/';
+    let entryRelPath: string | null = null;
+    let inlineEntryCode: string | null = null;
+
+    if (tag.src) {
+      const rel = resolveRelativePosix(entryPath, tag.src);
+      if (!rel || !sourceSnapshot.has(rel)) {
+        allConverted = false;
+        continue;
+      }
+      entryRelPath = rel;
+      virtualEntryPath = rel;
+      const dir = path.posix.dirname(rel);
+      virtualEntryDir = dir === '.' ? '/' : `/${dir}`;
+    } else {
+      inlineSeq += 1;
+      virtualEntryPath = `__om_inline_module_${inlineSeq}.js`;
+      inlineEntryCode = rewriteImportMetaForClassic(tag.content, entryPath, sourceSnapshot);
+    }
+
+    let abortExternal = false;
+    const classicVfsPlugin = {
+      name: 'om-classic-vfs',
+      setup(build: import('esbuild').PluginBuild) {
+        build.onResolve({ filter: /.*/ }, args => {
+          if (args.kind === 'entry-point') {
+            if (inlineEntryCode !== null && args.path === virtualEntryPath) {
+              return { path: virtualEntryPath, namespace: 'om-inline' };
+            }
+            const cleanEntry = path.posix.normalize(args.path.replace(/^\/+/, ''));
+            if (sourceSnapshot.has(cleanEntry)) {
+              return { path: cleanEntry, namespace: 'om-vfs' };
+            }
+          }
+
+          const cleanResolveDir = args.resolveDir.replace(/^\/+/, '');
+          const importerRel = args.importer
+            ? args.importer.replace(/^om-(?:vfs|inline|data):/, '').replace(/^\/+/, '')
+            : (entryRelPath ?? entryPath);
+          const effectiveImporter = importerRel.startsWith('__om_inline_module_') ? entryPath : importerRel;
+
+          const mapped = resolveImportMapTarget(args.path, effectiveImporter, entryPath, importMaps);
+          const candidateSpec = mapped ?? args.path;
+
+          if (/^data:/i.test(candidateSpec)) {
+            if (decodeDataModuleUri(candidateSpec)) {
+              return { path: candidateSpec, namespace: 'om-data' };
+            }
+            abortExternal = true;
+            return { path: candidateSpec, external: true };
+          }
+          if (/^(?:https?:|blob:|mailto:|\/\/)/i.test(candidateSpec)) {
+            abortExternal = true;
+            return { path: candidateSpec, external: true };
+          }
+
+          const fromImportMap = mapped !== null;
+          if (!candidateSpec.startsWith('.') && !candidateSpec.startsWith('/')) {
+            abortExternal = true;
+            return { path: candidateSpec, external: true };
+          }
+          const entryBaseDir = path.posix.dirname(entryPath);
+          const base = candidateSpec.startsWith('/')
+            ? path.posix.normalize(candidateSpec.replace(/^\/+/, ''))
+            : fromImportMap
+              ? path.posix.normalize(entryBaseDir === '.' ? candidateSpec : `${entryBaseDir}/${candidateSpec}`)
+              : path.posix.normalize(cleanResolveDir && cleanResolveDir !== '.' ? `${cleanResolveDir}/${candidateSpec}` : candidateSpec);
+
+          for (const candidate of [base, `${base}.js`, `${base}.mjs`, `${base}/index.js`]) {
+            if (sourceSnapshot.has(candidate)) {
+              return { path: candidate, namespace: 'om-vfs' };
+            }
+          }
+          abortExternal = true;
+          return { path: candidateSpec, external: true };
+        });
+
+        build.onLoad({ filter: /.*/, namespace: 'om-inline' }, () => ({
+          contents: inlineEntryCode ?? '',
+          loader: 'js',
+          resolveDir: virtualEntryDir,
+        }));
+
+        build.onLoad({ filter: /.*/, namespace: 'om-data' }, args => {
+          const decoded = decodeDataModuleUri(args.path);
+          if (!decoded) return null;
+          return {
+            contents: decoded.contents,
+            loader: decoded.loader,
+            resolveDir: '/',
+          };
+        });
+
+        build.onLoad({ filter: /.*/, namespace: 'om-vfs' }, args => {
+          const data = sourceSnapshot.get(args.path);
+          if (!data) return null;
+          const dir = path.posix.dirname(args.path);
+          const raw = data.toString('utf8');
+          const isJson = args.path.endsWith('.json');
+          return {
+            contents: isJson ? raw : rewriteImportMetaForClassic(raw, args.path, sourceSnapshot),
+            loader: isJson ? 'json' : 'js',
+            resolveDir: dir === '.' ? '/' : `/${dir}`,
+          };
+        });
+      },
+    };
+
+    try {
+      const result = await esbuild.build({
+        entryPoints: [virtualEntryPath],
+        absWorkingDir: '/',
+        bundle: true,
+        treeShaking: true,
+        minifyWhitespace: true,
+        minifySyntax: true,
+        minifyIdentifiers: false,
+        format: 'iife',
+        splitting: false,
+        target: ['es2020'],
+        outdir: '/',
+        write: false,
+        metafile: true,
+        logLevel: 'silent',
+        plugins: [classicVfsPlugin],
+      });
+
+      if (abortExternal || !result.outputFiles?.length) {
+        allConverted = false;
+        continue;
+      }
+
+      const bundledBytes = Buffer.from(result.outputFiles[0].contents);
+      for (const key of Object.keys(result.metafile?.inputs ?? {})) {
+        const clean = key.replace(/^om-vfs:/, '').replace(/^\/+/, '');
+        if (clean !== entryRelPath && sourceSnapshot.has(clean)) {
+          allAbsorbed.add(clean);
+        }
+      }
+
+      if (entryRelPath) {
+        fileMap.set(entryRelPath, bundledBytes);
+        keptEntryFiles.add(entryRelPath);
+        replacements.set(tag.start, { tag, outPath: entryRelPath });
+      } else {
+        replacements.set(tag.start, { tag, code: bundledBytes.toString('utf8') });
+      }
+      minifiedFiles += 1;
+    } catch {
+      allConverted = false;
+    }
+  }
+
+  if (replacements.size === 0 && !allConverted) {
+    return { html, treeShakenModules, minifiedFiles };
+  }
+
+  const deferredToBodyEnd: string[] = [];
+  let cursor = 0;
+  const parts: string[] = [];
+  for (const match of html.matchAll(scriptRe)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const attrs = match[1] ?? '';
+    const type = (readAttr(attrs, 'type') ?? '').trim().toLowerCase();
+
+    if (type === 'importmap' && allConverted) {
+      parts.push(html.slice(cursor, start));
+      cursor = end;
+      continue;
+    }
+
+    const rep = replacements.get(start);
+    if (!rep) continue;
+
+    parts.push(html.slice(cursor, start));
+    cursor = end;
+
+    const cleanAttrs = attrs
+      .replace(/\s*\btype\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/\s*\bcrossorigin(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '')
+      .replace(/\s*\bnomodule\b/gi, '');
+
+    if (rep.outPath) {
+      const hasDefer = /\bdefer\b/i.test(cleanAttrs);
+      const nextTag = `<script${hasDefer ? '' : ' defer'}${cleanAttrs}></script>`;
+      if (rep.tag.inHead) {
+        deferredToBodyEnd.push(nextTag);
+      } else {
+        parts.push(nextTag);
+      }
+    } else if (rep.code !== undefined) {
+      const safeCode = rep.code.replace(/<\/script/gi, '<\\/script');
+      const nextTag = `<script${cleanAttrs}>${safeCode}</script>`;
+      if (rep.tag.inHead) {
+        deferredToBodyEnd.push(nextTag);
+      } else {
+        parts.push(nextTag);
+      }
+    }
+  }
+  parts.push(html.slice(cursor));
+  let nextHtml = parts.join('');
+  if (deferredToBodyEnd.length > 0) {
+    const block = deferredToBodyEnd.join('\n');
+    nextHtml = /<\/body>/i.test(nextHtml)
+      ? nextHtml.replace(/<\/body>/i, match => `${block}\n${match}`)
+      : `${nextHtml}\n${block}`;
+  }
+  fileMap.set(entryPath, Buffer.from(nextHtml, 'utf8'));
+
+  for (const mod of keptEntryFiles) {
+    allAbsorbed.delete(mod);
+  }
+  if (allAbsorbed.size > 0) {
+    const corpus = buildTextCorpus(fileMap, allAbsorbed);
+    const stillReferenced = findReferencedPaths(corpus, allAbsorbed);
+    for (const mod of allAbsorbed) {
+      if (!stillReferenced.has(mod)) {
+        fileMap.delete(mod);
+        treeShakenModules += 1;
+      }
+    }
+  }
+  return { html: nextHtml, treeShakenModules, minifiedFiles };
+}
+
 async function bundleEntryModulesAndStyles(
   entryPath: string,
   fileMap: Map<string, Buffer>,
   esbuild: EsbuildModule | null,
+  bundleMode: 'default' | 'classic' = 'default',
 ): Promise<{ treeShakenModules: number; minifiedFiles: number }> {
   const htmlBuf = fileMap.get(entryPath);
   if (!htmlBuf) return { treeShakenModules: 0, minifiedFiles: 0 };
@@ -228,7 +689,13 @@ async function bundleEntryModulesAndStyles(
   let treeShakenModules = 0;
   let minifiedFiles = 0;
 
-  // 1. ES Module bundling + tree-shaking + dynamic import() code splitting
+  // 1. ES Module bundling + tree-shaking + dynamic import() code splitting (or IIFE classic collapse)
+  if (bundleMode === 'classic') {
+    const classicResult = await bundleClassicEntryModules(entryPath, html, fileMap, esbuild);
+    html = classicResult.html;
+    treeShakenModules += classicResult.treeShakenModules;
+    minifiedFiles += classicResult.minifiedFiles;
+  } else {
   const usesImportMap = /<script\b[^>]*type=["']importmap["']/i.test(html) || /\bSystem\.import\b/.test(html);
   if (esbuild && !usesImportMap) {
     const scriptRe = /<script\b([^>]*)>\s*<\/script>/gi;
@@ -341,6 +808,7 @@ async function bundleEntryModulesAndStyles(
         /* Preserve unbundled modules gracefully when source syntax relies on non-standard constructs. */
       }
     }
+  }
   }
 
   // 2. Multi-stylesheet merge + URL rebasing into one minified CSS bundle
@@ -1165,13 +1633,15 @@ export async function optimizeGamePublishBundle(input: GamePublishOptimizeInput)
   }
 
   // Stage 2: ES module bundling, tree-shaking & code splitting + multi-CSS merge
-  const stage2Stats = await bundleEntryModulesAndStyles(input.entryPath, fileMap, esbuild);
+  const bundleMode = input.bundleMode ?? 'default';
+  const stage2Stats = await bundleEntryModulesAndStyles(input.entryPath, fileMap, esbuild, bundleMode);
 
   // Stage 3: JSON, CSS & standalone JS minification
   const stage3Minified = await minifyTextAssets(input.entryPath, fileMap, esbuild);
 
   // Decide whether VFS packing will run before running raster compression
-  const willPackVfs = fileMap.size > vfsThreshold || fileMap.size > maxFiles;
+  // Classic export (for playable ads) preserves actual relative files rather than VFS packs.
+  const willPackVfs = bundleMode !== 'classic' && (fileMap.size > vfsThreshold || fileMap.size > maxFiles);
   const pinned = willPackVfs ? collectPinnedAssets(input.entryPath, fileMap) : new Set<string>();
 
   // Stage 4: Game-local raster compression to WebP when packed inside VFS
@@ -1180,7 +1650,9 @@ export async function optimizeGamePublishBundle(input: GamePublishOptimizeInput)
     : 0;
 
   // Stage 5: HTML preload & lazy-loading hints
-  applyHtmlPerformanceHints(input.entryPath, fileMap);
+  if (bundleMode !== 'classic') {
+    applyHtmlPerformanceHints(input.entryPath, fileMap);
+  }
 
   // Stage 6: Tiered Lazy-Loaded VFS Asset Packing
   let packCount = 0;

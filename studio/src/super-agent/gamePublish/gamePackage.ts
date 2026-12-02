@@ -345,7 +345,7 @@ export async function zipDeflate(files: Array<{ name: string; data: Uint8Array |
 
 // ---- Reading the game ----
 
-const ASSET_REF = /(["'`(])((?:\.{1,2}\/)*[\w\-.]+(?:\/[\w\-.]+)*\.(?:png|jpe?g|gif|webp|svg|mp3|ogg|wav|m4a|json|woff2?|ttf|otf)(?:\?[^"'`()\s]*)?)(["'`)])/gi;
+const ASSET_REF = /(["'`(])((?:\.{1,2}\/)*[\w\-.]+(?:\/[\w\-.]+)*\.(?:png|jpe?g|gif|webp|avif|svg|mp3|ogg|wav|m4a|json|woff2?|ttf|otf|glb|gltf)(?:\?[^"'`()\s]*)?)(["'`)])/gi;
 const MODULE_DATA_PREFIX = 'data:text/javascript;base64,';
 
 /** Parse syntax, not text: comments, strings, regexes and template text are not imports. */
@@ -397,15 +397,69 @@ function importMetaUrlUses(source: string): Array<{ start: number; end: number; 
 
 const JSON_MODULE_DATA_PREFIX = 'data:application/json;base64,';
 
-/** Where string and template text sit in a module, so paths written in comments are not treated as files. */
+function parseJsForScan(source: string): Node | null {
+  try { return parse(source, { ecmaVersion: 'latest', sourceType: 'module' }); } catch {
+    try { return parse(source, { ecmaVersion: 'latest', sourceType: 'script' }); } catch { return null; }
+  }
+}
+
+function isDownloadTargetAssignment(node: Node): boolean {
+  if (node.type !== 'AssignmentExpression') return false;
+  const left = (node as Node & { left?: Node }).left;
+  if (!left || left.type !== 'MemberExpression') return false;
+  const mem = left as Node & { computed?: boolean; property?: Node };
+  if (!mem.computed && mem.property?.type === 'Identifier') {
+    return (mem.property as Node & { name?: string }).name === 'download';
+  }
+  if (mem.computed && mem.property?.type === 'Literal') {
+    return (mem.property as Literal).value === 'download';
+  }
+  return false;
+}
+
+function isDownloadSetAttribute(node: Node): boolean {
+  if (node.type !== 'CallExpression') return false;
+  const call = node as Node & { callee?: Node; arguments?: Node[] };
+  const callee = call.callee;
+  if (!callee || callee.type !== 'MemberExpression') return false;
+  const mem = callee as Node & { computed?: boolean; property?: Node };
+  const isSetAttr = (!mem.computed && mem.property?.type === 'Identifier' && (mem.property as Node & { name?: string }).name === 'setAttribute')
+    || (mem.computed && mem.property?.type === 'Literal' && (mem.property as Literal).value === 'setAttribute');
+  if (!isSetAttr || !call.arguments || call.arguments.length < 2) return false;
+  const first = call.arguments[0];
+  const value = first.type === 'Literal' ? (first as Literal).value : undefined;
+  return typeof value === 'string' && value.toLowerCase() === 'download';
+}
+
+/**
+ * Where asset-candidate string and template text sit in JS, ignoring comments and DOM download
+ * filename assignments (e.g. `link.download = 'card.png'`).
+ */
 function stringRanges(source: string): Array<[number, number]> | null {
-  let program: Node;
-  try { program = parse(source, { ecmaVersion: 'latest', sourceType: 'module' }); } catch { return null; }
+  const program = parseJsForScan(source);
+  if (!program) return null;
   const ranges: Array<[number, number]> = [];
   const pending: Node[] = [program];
   while (pending.length) {
     const node = pending.pop()!;
-    if ((node.type === 'Literal' && typeof (node as Literal).value === 'string') || node.type === 'TemplateElement') ranges.push([node.start, node.end]);
+    if ((node.type === 'Literal' && typeof (node as Literal).value === 'string') || node.type === 'TemplateElement') {
+      ranges.push([node.start, node.end]);
+    }
+    if (isDownloadTargetAssignment(node)) {
+      const left = (node as Node & { left?: Node }).left;
+      if (left) pending.push(left);
+      continue;
+    }
+    if (isDownloadSetAttribute(node)) {
+      const call = node as Node & { callee?: Node; arguments?: Node[] };
+      if (call.callee) pending.push(call.callee);
+      if (call.arguments) {
+        for (let i = 0; i < call.arguments.length; i += 1) {
+          if (i !== 1) pending.push(call.arguments[i]);
+        }
+      }
+      continue;
+    }
     for (const value of Object.values(node)) {
       const children = Array.isArray(value) ? value : [value];
       for (const child of children) if (child && typeof child === 'object' && typeof child.type === 'string') pending.push(child as Node);
@@ -591,6 +645,7 @@ export async function loadGameHtml(gameId: string, fetchImpl: typeof fetch = fet
     }) : [];
     const matches = [...text.matchAll(ASSET_REF)].filter(match => (!ranges
       || ranges.some(([start, end]) => match.index! >= start - 1 && match.index! + match[0].length <= end + 1))
+      && !(context === 'html' && /\bdownload\s*=\s*$/i.test(text.slice(Math.max(0, match.index! - 32), match.index!)))
       && !scripts.some(script => match.index! >= script.index! && match.index! < script.index! + script[0].length));
     for (const match of matches.reverse()) {
       const uri = await readDataUri(match[2]);
@@ -678,6 +733,7 @@ export async function loadGameHtml(gameId: string, fetchImpl: typeof fetch = fet
       continue;
     }
     if (src && !isLocal(src)) continue;
+    if (src && /(?:^|\/)mraid\.js(?:[?#].*)?$/i.test(src)) continue;
     if (!src && type && !/^(?:text|application)\/javascript$/.test(type)) continue;
     const text = src ? await readText(src) : script.textContent ?? '';
     if (text == null) continue;
@@ -892,8 +948,13 @@ async function listGameOwnedPaths(gameId: string, fetchImpl: typeof fetch): Prom
  * - Throws on `413` (>64 MiB), `GAME_NOT_FOUND` / server-side `ENOENT` `404`, and all other non-OK
  *   export responses so packaging never silently falls back to raw files with broken Studio URLs.
  */
-export async function loadGameExport(gameId: string, fetchImpl: typeof fetch = fetch): Promise<LoadedGameDirectory | null> {
-  const res = await fetchImpl(`/motion-api/games/${encodeURIComponent(gameId)}/export`, { cache: 'no-store' });
+export async function loadGameExport(
+  gameId: string,
+  fetchImpl: typeof fetch = fetch,
+  options?: { bundle?: 'default' | 'classic' },
+): Promise<LoadedGameDirectory | null> {
+  const bundleQuery = options?.bundle === 'classic' ? '?bundle=classic' : '';
+  const res = await fetchImpl(`/motion-api/games/${encodeURIComponent(gameId)}/export${bundleQuery}`, { cache: 'no-store' });
   if (res.status === 405 || res.status === 501) return null;
   if (res.status === 404) {
     const detail = await readErrorMessage(res);
@@ -1013,41 +1074,151 @@ export interface PlayableRewrite {
 
 const MRAID_REQUIRED = new Set(['mraid', 'applovin', 'liftoff']);
 const GOOGLE_EXIT_API = 'https://tpc.googlesyndication.com/pagead/gadgets/html5/api/exitapi.js';
+const TIKTOK_PLAYABLE_SDK = 'https://sf16-muse-va.ibytedtos.com/obj/union-fe-nc-i18n/playable/sdk/playable-sdk.js';
+const AD_CONTAINER_SCRIPT_RE = /^(?:\.{1,2}\/|\/)?(?:mraid\.js|exitapi\.js|playable-sdk\.js)$/i;
+
+const PLAYABLE_MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.json': 'application/json',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.wasm': 'application/wasm',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.cjs': 'text/javascript',
+};
+
+function playableMimeType(relPath: string): string {
+  const clean = relPath.split(/[?#]/)[0].toLowerCase();
+  const dot = clean.lastIndexOf('.');
+  return dot >= 0 ? (PLAYABLE_MIME_BY_EXT[clean.slice(dot)] ?? 'application/octet-stream') : 'application/octet-stream';
+}
+
+function normalizePosixPath(raw: string): string | null {
+  const parts = raw.replace(/\\/g, '/').split('/');
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (!out.length) return null;
+      out.pop();
+      continue;
+    }
+    try { out.push(decodeURIComponent(part)); } catch { out.push(part); }
+  }
+  return out.join('/');
+}
+
+function resolveDirRelPath(fromFile: string, ref: string): string | null {
+  const clean = ref.split(/[?#]/)[0].trim();
+  if (!clean || !isLocal(clean)) return null;
+  if (clean.startsWith('/')) {
+    return normalizePosixPath(clean.replace(/^\/+/, ''));
+  }
+  const slash = fromFile.lastIndexOf('/');
+  const baseDir = slash >= 0 ? fromFile.slice(0, slash + 1) : '';
+  return normalizePosixPath(`${baseDir}${clean}`);
+}
+
+function splitUrlSuffix(ref: string): { pathPart: string; suffix: string } {
+  const match = /^([^?#]*)([?#][\s\S]*)?$/.exec(ref.trim());
+  return { pathPart: match?.[1] ?? ref, suffix: match?.[2] ?? '' };
+}
+
+function readTagAttr(attrs: string, name: string): string | null {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const match = attrs.match(re);
+  return match ? (match[1] ?? match[2] ?? match[3] ?? '') : null;
+}
+
+function replaceTagAttr(attrs: string, name: string, value: string): string {
+  const re = new RegExp(`(\\b${name}\\s*=\\s*)(?:"[^"]*"|'[^']*'|[^\\s>]+)`, 'i');
+  const escaped = value.replace(/"/g, '&quot;');
+  return re.test(attrs) ? attrs.replace(re, `$1"${escaped}"`) : `${attrs} ${name}="${escaped}"`;
+}
 
 function escapeHtml(text: string) {
   return text.replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[char]!));
 }
 
-/** Routes the game's store button to the network CTA and adds the files the network asks for. */
-export function rewritePlayableHtml(input: PlayableBuildInput): PlayableRewrite {
-  const { network } = input;
+function rewriteClassicStoreCalls(source: string): { code: string; rewrites: number } {
   let rewrites = 0;
-  const rewriteCalls = (source: string) => source
+  const code = source
     .replace(/\bfunction\s+openStore\s*\(/g, () => { rewrites += 1; return 'function __omGameOpenStore('; })
     .replace(/\bwindow\.open\s*\(/g, () => { rewrites += 1; return 'window.__omCta('; });
+  return { code, rewrites };
+}
+
+function rewriteModuleStoreCalls(source: string): { code: string; rewrites: number } {
+  let program: Node;
+  try { program = parse(source, { ecmaVersion: 'latest', sourceType: 'module' }); } catch { return { code: source, rewrites: 0 }; }
+  let rewrites = 0;
+  const bodies: Node[] = [];
+  const pending: Node[] = [program];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.type === 'FunctionDeclaration' && (node as Node & { id?: { name: string } }).id?.name === 'openStore') {
+      bodies.push((node as Node & { body: Node }).body);
+      continue;
+    }
+    for (const value of Object.values(node)) {
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child === 'object' && typeof child.type === 'string') pending.push(child as Node);
+      }
+    }
+  }
+  // Keep the binding, export and async modifier intact for callers in other modules.
+  for (const body of bodies.sort((a, b) => b.start - a.start)) {
+    rewrites += 1;
+    source = source.slice(0, body.start) + '{return window.__omCta();}' + source.slice(body.end);
+  }
+  const code = source.replace(/\bwindow\.open\s*\(/g, () => { rewrites += 1; return 'window.__omCta('; });
+  return { code, rewrites };
+}
+
+function injectHtmlHead(html: string, headTags: string[]): string {
+  if (!headTags.length) return html;
+  const block = headTags.join('');
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, match => `${match}${block}`);
+  }
+  if (/<html\b[^>]*>/i.test(html)) {
+    return html.replace(/<html\b[^>]*>/i, match => `${match}<head>${block}</head>`);
+  }
+  return `${block}${html}`;
+}
+
+/** Routes the game's store button to the network CTA and adds the files the network asks for. */
+export function rewritePlayableHtml(input: PlayableBuildInput & { externalRewrites?: number }): PlayableRewrite {
+  const { network } = input;
+  let rewrites = input.externalRewrites ?? 0;
+  const rewriteCalls = (source: string) => {
+    const res = rewriteClassicStoreCalls(source);
+    rewrites += res.rewrites;
+    return res.code;
+  };
   const rewriteModuleCalls = (source: string) => {
-    let program: Node;
-    try { program = parse(source, { ecmaVersion: 'latest', sourceType: 'module' }); } catch { return source; }
-    const bodies: Node[] = [];
-    const pending: Node[] = [program];
-    while (pending.length) {
-      const node = pending.pop()!;
-      if (node.type === 'FunctionDeclaration' && (node as Node & { id?: { name: string } }).id?.name === 'openStore') {
-        bodies.push((node as Node & { body: Node }).body);
-        continue;
-      }
-      for (const value of Object.values(node)) {
-        for (const child of Array.isArray(value) ? value : [value]) {
-          if (child && typeof child === 'object' && typeof child.type === 'string') pending.push(child as Node);
-        }
-      }
-    }
-    // Keep the binding, export and async modifier intact for callers in other modules.
-    for (const body of bodies.sort((a, b) => b.start - a.start)) {
-      rewrites += 1;
-      source = source.slice(0, body.start) + '{return window.__omCta();}' + source.slice(body.end);
-    }
-    return source.replace(/\bwindow\.open\s*\(/g, () => { rewrites += 1; return 'window.__omCta('; });
+    const res = rewriteModuleStoreCalls(source);
+    rewrites += res.rewrites;
+    return res.code;
   };
   let html = mapEmbeddedModules(input.html, rewriteModuleCalls)
     .split(/(<script\b[^>]*>[\s\S]*?<\/script\s*>)/gi)
@@ -1063,13 +1234,22 @@ export function rewritePlayableHtml(input: PlayableBuildInput): PlayableRewrite 
   const store = JSON.stringify({ ios: input.ios ?? '', android: input.android ?? '' }).replace(/</g, '\\u003c');
   const shim = `<script>(function(){var s=${store};window.__omStoreUrl=function(){return /android/i.test(navigator.userAgent)?(s.android||s.ios):(s.ios||s.android)};window.__omCta=function(){var url=window.__omStoreUrl();try{${network.ctaCode}}catch(e){}window.__omCtaCount=(window.__omCtaCount||0)+1;};window.openStore=function(){window.__omCta();};})();</script>`;
   const headParts: string[] = [];
-  if (MRAID_REQUIRED.has(network.id)) headParts.push('<script src="mraid.js"></script>');
+  if (MRAID_REQUIRED.has(network.id) && !/<script\b[^>]*\bsrc\s*=\s*["'][^"']*mraid\.js["']/i.test(html)) {
+    headParts.push('<script src="mraid.js"></script>');
+  }
   if (network.id === 'google') {
-    headParts.push(`<meta name="ad.orientation" content="${input.orientation ?? 'portrait'}">`);
-    headParts.push(`<script type="text/javascript" src="${GOOGLE_EXIT_API}"></script>`);
+    if (!/<meta\b[^>]*\bname\s*=\s*["']ad\.orientation["']/i.test(html)) {
+      headParts.push(`<meta name="ad.orientation" content="${input.orientation ?? 'portrait'}">`);
+    }
+    if (!html.includes(GOOGLE_EXIT_API)) {
+      headParts.push(`<script type="text/javascript" src="${GOOGLE_EXIT_API}"></script>`);
+    }
+  }
+  if (network.id === 'tiktok' && !/<script\b[^>]*\bsrc\s*=\s*["'][^"']*playable-sdk\.js["']/i.test(html)) {
+    headParts.push(`<script type="text/javascript" src="${TIKTOK_PLAYABLE_SDK}"></script>`);
   }
   headParts.push(shim);
-  html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, match => `${match}${headParts.join('')}`) : `${headParts.join('')}${html}`;
+  html = injectHtmlHead(html, headParts);
 
   const injectedButton = rewrites === 0;
   if (injectedButton) {
@@ -1079,56 +1259,210 @@ export function rewritePlayableHtml(input: PlayableBuildInput): PlayableRewrite 
   return { html, rewrites, injectedButton };
 }
 
-function externalHosts(html: string, allowed: string[]): string[] {
+function externalHosts(html: string, allowed: string[], extraTexts: string[] = []): string[] {
   const hosts = new Set<string>();
-  for (const match of html.matchAll(/\b(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) {
-    if (allowed.includes(match[1])) continue;
-    try { hosts.add(new URL(match[1]).host); } catch { hosts.add(match[1]); }
+  const addUrl = (raw: string) => {
+    if (allowed.includes(raw)) return;
+    try { hosts.add(new URL(raw).host); } catch { hosts.add(raw); }
+  };
+  for (const text of [html, ...extraTexts]) {
+    for (const match of text.matchAll(/\b(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) {
+      addUrl(match[1]);
+    }
+    for (const match of text.matchAll(/url\(\s*["']?(https?:\/\/[^"')\s]+)["']?\s*\)/gi)) {
+      addUrl(match[1]);
+    }
+    for (const match of text.matchAll(/\b(?:import|export)\s+[^;\n]*\bfrom\s*["'](https?:\/\/[^"']+)["']/gi)) {
+      addUrl(match[1]);
+    }
+    for (const match of text.matchAll(/\bimport\s*\(\s*["'](https?:\/\/[^"']+)["']\s*\)/gi)) {
+      addUrl(match[1]);
+    }
   }
   return [...hosts];
 }
 
-export function buildPlayable(loaded: LoadedGameHtml, input: Omit<PlayableBuildInput, 'html' | 'network'> & { networkName: string; slug: string }): GamePackageResult {
-  const network = playableNetwork(input.networkName);
-  if (!network) throw new Error('Unknown ad network');
-  const rewrite = rewritePlayableHtml({ ...input, html: loaded.html, network });
-  const html = rewrite.html;
-  let inspectedSource = html;
-  mapEmbeddedModules(html, source => { inspectedSource += `\n${source}`; return source; });
-  const zipped = network.id === 'google' || network.id === 'tiktok';
-  const files: Array<{ name: string; data: string }> = [{ name: 'index.html', data: html }];
-  if (network.id === 'tiktok') files.push({ name: 'config.json', data: JSON.stringify({ playable_orientation: input.orientation === 'landscape' ? 2 : 1, playable_languages: ['zh', 'en'] }) });
-  const data = zipped ? zipStore(files) : new TextEncoder().encode(html);
-  const limitBytes = network.limitMb * 1024 * 1024;
-  const hasMraidScript = /<script[^>]+src=["'][^"']*mraid\.js["']/i.test(html);
+interface PlayableCodeAudit {
+  hasModuleOrImportMap: boolean;
+  usesLocalStorage: boolean;
+  usesXmlHttpRequest: boolean;
+  missingMintegralHooks: string[];
+}
+
+function collectExecutableJsSources(html: string, extraJsFiles: string[] = []): { sources: string[]; hasModuleTag: boolean; hasImportMapTag: boolean } {
+  const sources: string[] = [...extraJsFiles];
+  let hasModuleTag = false;
+  let hasImportMapTag = false;
+
+  mapEmbeddedModules(html, source => { sources.push(source); return source; });
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+    const attrs = match[1] ?? '';
+    const type = (readTagAttr(attrs, 'type') ?? '').trim().toLowerCase();
+    if (type === 'importmap') {
+      hasImportMapTag = true;
+      continue;
+    }
+    if (type === 'module') {
+      hasModuleTag = true;
+    }
+    if (type && !/^(?:module|(?:text|application)\/javascript)$/i.test(type)) continue;
+    if (/\bdata-game-package-modules(?:\s|=|$)/.test(attrs)) continue;
+    const body = match[2] ?? '';
+    if (body.trim()) sources.push(body);
+  }
+  return { sources, hasModuleTag, hasImportMapTag };
+}
+
+function inspectPlayableCode(html: string, extraJsFiles: string[] = []): PlayableCodeAudit {
+  const { sources, hasModuleTag, hasImportMapTag } = collectExecutableJsSources(html, extraJsFiles);
+  let hasModuleSyntax = false;
+  let usesLocalStorage = false;
+  let usesXmlHttpRequest = false;
+  const calledHooks = new Set<string>();
+  const targetHooks = new Set(['gameReady', 'gameEnd', 'gameRetry']);
+
+  for (const source of sources) {
+    let classicOk = true;
+    try { parse(source, { ecmaVersion: 'latest', sourceType: 'script' }); } catch { classicOk = false; }
+    let program: Node | null = null;
+    if (classicOk) {
+      program = parseJsForScan(source);
+    } else {
+      try {
+        program = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
+        hasModuleSyntax = true;
+      } catch {
+        program = null;
+      }
+    }
+
+    if (!program) {
+      if (/\blocalStorage\b/.test(source)) usesLocalStorage = true;
+      if (/\bXMLHttpRequest\b/.test(source)) usesXmlHttpRequest = true;
+      for (const hook of targetHooks) {
+        if (new RegExp(`\\b${hook}\\s*(?:\\?\\.\\s*)?\\(`).test(source)) calledHooks.add(hook);
+      }
+      continue;
+    }
+
+    type WalkNode = Node & {
+      name?: string;
+      callee?: WalkNode;
+      object?: WalkNode;
+      property?: WalkNode;
+      computed?: boolean;
+      expression?: WalkNode;
+      key?: WalkNode;
+      value?: unknown;
+      shorthand?: boolean;
+      id?: WalkNode;
+      params?: WalkNode[];
+    };
+    const pending: Array<{ node: WalkNode; skipKey?: boolean }> = [{ node: program as WalkNode }];
+    while (pending.length) {
+      const { node, skipKey } = pending.pop()!;
+      if (!skipKey && node.type === 'Identifier') {
+        if (node.name === 'localStorage') usesLocalStorage = true;
+        if (node.name === 'XMLHttpRequest') usesXmlHttpRequest = true;
+      }
+      if (node.type === 'CallExpression') {
+        const callee = node.callee?.type === 'ChainExpression' ? node.callee.expression : node.callee;
+        if (callee?.type === 'Identifier' && callee.name && targetHooks.has(callee.name)) {
+          calledHooks.add(callee.name);
+        } else if (
+          callee?.type === 'MemberExpression'
+          && !callee.computed
+          && callee.property?.type === 'Identifier'
+          && callee.property.name
+          && targetHooks.has(callee.property.name)
+        ) {
+          calledHooks.add(callee.property.name);
+        }
+      }
+      if (node.type === 'Property' && !node.computed && !node.shorthand) {
+        if (node.value && typeof node.value === 'object' && typeof (node.value as WalkNode).type === 'string') {
+          pending.push({ node: node.value as WalkNode });
+        }
+        continue;
+      }
+      for (const [field, value] of Object.entries(node)) {
+        if (field === 'key' && node.type === 'Property' && !node.computed && !node.shorthand) continue;
+        const children = Array.isArray(value) ? value : [value];
+        for (const child of children) {
+          if (child && typeof child === 'object' && typeof (child as WalkNode).type === 'string') {
+            pending.push({ node: child as WalkNode });
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    hasModuleOrImportMap: hasModuleTag || hasImportMapTag || hasModuleSyntax,
+    usesLocalStorage,
+    usesXmlHttpRequest,
+    missingMintegralHooks: ['gameReady', 'gameEnd', 'gameRetry'].filter(hook => !calledHooks.has(hook)),
+  };
+}
+
+function evaluatePlayableChecks(params: {
+  network: PlayableNetwork;
+  bytes: number;
+  limitMb: number;
+  rewrite: PlayableRewrite;
+  input: { ios?: string; android?: string };
+  inlined: number;
+  missing: string[];
+  html: string;
+  extraTexts?: string[];
+  extraJsFiles?: string[];
+}): GamePackageCheck[] {
+  const { network, bytes, limitMb, rewrite, input, inlined, missing, html, extraTexts = [], extraJsFiles = [] } = params;
+  const limitBytes = limitMb * 1024 * 1024;
+  const hasMraidScript = /<script\b[^>]*\bsrc\s*=\s*["'][^"']*mraid\.js["']/i.test(html);
+  const audit = inspectPlayableCode(html, extraJsFiles);
   const checks: GamePackageCheck[] = [
     {
       label: 'Package size',
       value: '{size} of {limit} MB',
-      vars: { size: formatBytes(data.length), limit: network.limitMb },
-      ...(data.length > limitBytes
+      vars: { size: formatBytes(bytes), limit: limitMb },
+      ...(bytes > limitBytes
         ? {
           fix: 'Compress or remove large images, audio, or assets so the package stays under {limit} MB.',
-          fixVars: { limit: network.limitMb },
+          fixVars: { limit: limitMb },
         }
         : {}),
-      tone: data.length <= limitBytes ? 'ok' : 'fail',
+      tone: bytes <= limitBytes ? 'ok' : 'fail',
     },
     rewrite.injectedButton
       ? { label: 'Store button', value: 'The game had no store button; added one that calls {cta}', vars: { cta: network.cta }, tone: 'ok' }
       : { label: 'Store button', value: 'Routed {count} store call(s) to {cta}', vars: { count: rewrite.rewrites, cta: network.cta }, tone: 'ok' },
     { label: 'Store links', value: 'iOS: {ios} · Android: {android}', vars: { ios: input.ios || '—', android: input.android || '—' }, tone: input.ios && input.android ? 'ok' : 'warn' },
-    loaded.missing.length
+    missing.length
       ? {
         label: 'Local files',
         value: '{count} file(s) could not be read: {files}',
-        vars: { count: loaded.missing.length, files: loaded.missing.join(', ') },
+        vars: { count: missing.length, files: missing.join(', ') },
         fix: 'Restore the missing file(s) or fix broken relative paths in index.html, then rebuild.',
         tone: 'fail',
       }
-      : { label: 'Local files', value: 'Inlined {count} file(s) into the package', vars: { count: loaded.inlined }, tone: 'ok' },
+      : { label: 'Local files', value: 'Inlined {count} file(s) into the package', vars: { count: inlined }, tone: 'ok' },
+    audit.hasModuleOrImportMap
+      ? {
+        label: 'ES modules',
+        value: 'Module scripts or import maps are not allowed in playable ads',
+        fix: 'Bundle all ES modules and import maps into classic scripts without external module imports.',
+        tone: 'fail',
+      }
+      : { label: 'ES modules', value: 'Classic script bundle', tone: 'ok' },
   ];
-  const external = externalHosts(html, network.id === 'google' ? [GOOGLE_EXIT_API] : []);
+
+  const allowedExternal = network.id === 'google'
+    ? [GOOGLE_EXIT_API]
+    : network.id === 'tiktok'
+      ? [TIKTOK_PLAYABLE_SDK]
+      : [];
+  const external = externalHosts(html, allowedExternal, extraTexts);
   checks.push(external.length
     ? {
       label: 'External resources',
@@ -1137,7 +1471,16 @@ export function buildPlayable(loaded: LoadedGameHtml, input: Omit<PlayableBuildI
       fix: 'Move external scripts, fonts, or images into local game files so the package runs offline.',
       tone: 'fail',
     }
-    : { label: 'External resources', value: network.id === 'google' ? 'None besides exitapi.js' : 'None', tone: 'ok' });
+    : {
+      label: 'External resources',
+      value: network.id === 'google'
+        ? 'None besides exitapi.js'
+        : network.id === 'tiktok'
+          ? 'None besides playable-sdk.js'
+          : 'None',
+      tone: 'ok',
+    });
+
   if (MRAID_REQUIRED.has(network.id)) {
     checks.push({
       label: 'mraid.js',
@@ -1155,25 +1498,68 @@ export function buildPlayable(loaded: LoadedGameHtml, input: Omit<PlayableBuildI
   }
   if (network.id === 'google') checks.push({ label: 'Google tags', value: 'Added ad.orientation and exitapi.js', tone: 'ok' });
   if (network.id === 'tiktok') {
+    const hasTikTokSdk = html.includes(TIKTOK_PLAYABLE_SDK) || /<script\b[^>]*\bsrc\s*=\s*["'][^"']*playable-sdk\.js["']/i.test(html);
     checks.push({ label: 'config.json', value: 'Included in the zip', tone: 'ok' });
-    checks.push({ label: 'TikTok SDK', value: 'Not added; add it as the TikTok console asks', tone: 'warn' });
+    checks.push({
+      label: 'TikTok SDK',
+      value: hasTikTokSdk ? 'Added playable-sdk.js' : 'Missing playable-sdk.js',
+      ...(!hasTikTokSdk ? { fix: 'Include the official TikTok playable-sdk.js script tag in index.html.' } : {}),
+      tone: hasTikTokSdk ? 'ok' : 'fail',
+    });
   }
   if (network.id === 'mintegral') {
-    const hooks = ['gameReady', 'gameEnd', 'gameRetry'].filter(hook => !inspectedSource.includes(hook));
-    checks.push(hooks.length
-      ? { label: 'Mintegral hooks', value: 'Not called by the game: {hooks}', vars: { hooks: hooks.join(', ') }, tone: 'warn' }
+    checks.push(audit.missingMintegralHooks.length
+      ? {
+        label: 'Mintegral hooks',
+        value: 'Not called by the game: {hooks}',
+        vars: { hooks: audit.missingMintegralHooks.join(', ') },
+        fix: 'Call window.gameReady?.(), window.gameEnd?.(), and window.gameRetry?.() at ready, end-card, and replay.',
+        tone: 'warn',
+        notice: true,
+      }
       : { label: 'Mintegral hooks', value: 'gameReady, gameEnd and gameRetry are called', tone: 'ok' });
   }
   if (network.id === 'moloco') {
-    const xhr = inspectedSource.includes('XMLHttpRequest');
     checks.push({
       label: 'XMLHttpRequest',
-      value: xhr ? 'Found; Moloco does not allow it' : 'Not used',
-      ...(xhr ? { fix: 'Remove XMLHttpRequest calls from the game code so Moloco accepts the package.' } : {}),
-      tone: xhr ? 'fail' : 'ok',
+      value: audit.usesXmlHttpRequest ? 'Found; Moloco does not allow it' : 'Not used',
+      ...(audit.usesXmlHttpRequest ? { fix: 'Remove XMLHttpRequest calls from the game code so Moloco accepts the package.' } : {}),
+      tone: audit.usesXmlHttpRequest ? 'fail' : 'ok',
     });
   }
+  checks.push(audit.usesLocalStorage
+    ? {
+      label: 'localStorage',
+      value: 'Used in game code; ad WebViews may block storage',
+      fix: 'Wrap storage in try/catch with an in-memory fallback or remove localStorage.',
+      tone: 'warn',
+      notice: true,
+    }
+    : { label: 'localStorage', value: 'Not used', tone: 'ok' });
   if (network.extra) checks.push({ label: 'Extra assets', value: '{asset} (upload it in the ad console)', vars: { asset: network.extra }, tone: 'warn' });
+  return checks;
+}
+
+export function buildPlayable(loaded: LoadedGameHtml, input: Omit<PlayableBuildInput, 'html' | 'network'> & { networkName: string; slug: string }): GamePackageResult {
+  const network = playableNetwork(input.networkName);
+  if (!network) throw new Error('Unknown ad network');
+  const rewrite = rewritePlayableHtml({ ...input, html: loaded.html, network });
+  const html = rewrite.html;
+  const zipped = network.id === 'google' || network.id === 'tiktok';
+  const files: Array<{ name: string; data: string }> = [{ name: 'index.html', data: html }];
+  if (network.id === 'tiktok') files.push({ name: 'config.json', data: JSON.stringify({ playable_orientation: input.orientation === 'landscape' ? 2 : 1, playable_languages: ['zh', 'en'] }) });
+  const data = zipped ? zipStore(files) : new TextEncoder().encode(html);
+  const limitBytes = network.limitMb * 1024 * 1024;
+  const checks = evaluatePlayableChecks({
+    network,
+    bytes: data.length,
+    limitMb: network.limitMb,
+    rewrite,
+    input,
+    inlined: loaded.inlined,
+    missing: loaded.missing,
+    html,
+  });
   const fileName = `${input.slug}-${network.id}.${zipped ? 'zip' : 'html'}`;
   return { fileName, bytes: data.length, limitBytes, checks, blob: new Blob([data], { type: zipped ? 'application/zip' : 'text/html' }) };
 }
@@ -1351,36 +1737,605 @@ export async function buildPlatformPackage(
   return { fileName: `${slug}-${target}.zip`, bytes: data.length, limitBytes, checks, blob: new Blob([data], { type: 'application/zip' }) };
 }
 
-/** Async playable ad builder using Deflate compression for zipped networks (Google Ads / TikTok). */
+const COVER_ARTIFACT_RE = /^assets\/cover\.(?:png|webp|jpe?g)$/i;
+const STUDIO_TEXT_ENTRY_RE = /\.(?:html?|css|m?js|cjs|json|svg|webmanifest)$/i;
+
+function toPlayableDataUri(relPath: string, bytes: Uint8Array, suffix = ''): string {
+  const hashOnly = suffix.includes('#') ? suffix.slice(suffix.indexOf('#')) : '';
+  return `data:${playableMimeType(relPath)};base64,${bytesToBase64(bytes)}${hashOnly}`;
+}
+
+function buildPlayableAssetMapShim(assetMap: Record<string, string>): string {
+  const serialized = JSON.stringify(assetMap).replace(/</g, '\\u003c');
+  return [
+    '(function(){',
+    `var M=window.__OM_ASSETS__=${serialized};`,
+    'function K(u){if(typeof u!=="string"||!u||/^(?:data:|blob:|https?:|mailto:|javascript:|\\/\\/|#)/i.test(u))return null;',
+    'var s=u.split(/[?#]/)[0].replace(/^\\.\\//,"").replace(/^\\/+/,"");',
+    'var p=s.split("/"),o=[];for(var i=0;i<p.length;i++){if(!p[i]||p[i]===".")continue;if(p[i]===".."){if(o.length)o.pop();}else{try{o.push(decodeURIComponent(p[i]));}catch(e){o.push(p[i]);}}}',
+    'var k=o.join("/");return Object.prototype.hasOwnProperty.call(M,k)?M[k]:null;}',
+    'function W(P){if(!P||!P.prototype)return;var d=Object.getOwnPropertyDescriptor(P.prototype,"src"),sa=P.prototype.setAttribute;',
+    'if(d&&d.set){Object.defineProperty(P.prototype,"src",{configurable:true,enumerable:true,get:d.get,set:function(v){var r=K(v);return d.set.call(this,r||v);}});}',
+    'if(sa){P.prototype.setAttribute=function(n,v){if(String(n).toLowerCase()==="src"){var r=K(v);if(r)return sa.call(this,n,r);}return sa.call(this,n,v);};}}',
+    'W(typeof HTMLImageElement!=="undefined"&&HTMLImageElement);',
+    'W(typeof HTMLMediaElement!=="undefined"&&HTMLMediaElement);',
+    'W(typeof HTMLSourceElement!=="undefined"&&HTMLSourceElement);',
+    'if(typeof window.fetch==="function"){var OF=window.fetch.bind(window);window.fetch=function(input,init){',
+    'var u=typeof input==="string"?input:(input&&typeof input==="object"&&input.url)||"";var d=K(u);if(!d)return OF(input,init);',
+    'var c=d.indexOf(","),meta=d.slice(5,c),b64=d.slice(c+1),mime=meta.split(";")[0]||"application/octet-stream";',
+    'var bin=atob(b64),arr=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);',
+    'return Promise.resolve(new Response(arr,{status:200,headers:{"Content-Type":mime}}));};}',
+    '})();',
+  ].join('');
+}
+
+function collectDirectoryTextEntries(files: ReadonlyMap<string, Uint8Array>): Array<{ name: string; data: Uint8Array }> {
+  const entries: Array<{ name: string; data: Uint8Array }> = [];
+  for (const [name, data] of files) {
+    if (STUDIO_TEXT_ENTRY_RE.test(name)) entries.push({ name, data });
+  }
+  return entries;
+}
+
+function hasDynamicPathForFile(jsSources: readonly string[], relPath: string): boolean {
+  const slash = relPath.lastIndexOf('/');
+  const dirPrefix = slash >= 0 ? relPath.slice(0, slash + 1) : '';
+  const dot = relPath.lastIndexOf('.');
+  const ext = dot >= 0 ? relPath.slice(dot) : '';
+  for (const src of jsSources) {
+    const hasConcatOrTemplate = src.includes('+') || src.includes('${');
+    if (!hasConcatOrTemplate) continue;
+    if (dirPrefix && src.includes(dirPrefix)) return true;
+    if (!dirPrefix && ext && src.includes(ext)) return true;
+  }
+  return false;
+}
+
+function inlineCssAssetUrls(
+  css: string,
+  fromCssPath: string,
+  files: ReadonlyMap<string, Uint8Array>,
+  bundled: Set<string>,
+  missing: Set<string>,
+): string {
+  return css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi, (full, d: string, s: string, u: string) => {
+    const raw = (d ?? s ?? u ?? '').trim();
+    if (!raw || !isLocal(raw)) return full;
+    const { pathPart, suffix } = splitUrlSuffix(raw);
+    const rel = resolveDirRelPath(fromCssPath, pathPart);
+    const bytes = rel ? files.get(rel) : undefined;
+    if (!rel || !bytes) {
+      missing.add(rel ?? pathPart);
+      return full;
+    }
+    bundled.add(rel);
+    return `url("${toPlayableDataUri(rel, bytes, suffix)}")`;
+  });
+}
+
+function inlineJsLiteralAssetRefs(
+  js: string,
+  files: ReadonlyMap<string, Uint8Array>,
+  bundled: Set<string>,
+  missing: Set<string>,
+): string {
+  const ranges = stringRanges(js);
+  const matches = [...js.matchAll(ASSET_REF)].filter(match =>
+    !ranges || ranges.some(([start, end]) => match.index! >= start - 1 && match.index! + match[0].length <= end + 1),
+  );
+  let out = js;
+  for (const match of matches.reverse()) {
+    const raw = match[2];
+    if (!isLocal(raw) || AD_CONTAINER_SCRIPT_RE.test(raw)) continue;
+    const { pathPart, suffix } = splitUrlSuffix(raw);
+    const rel = resolveDirRelPath('index.html', pathPart);
+    const bytes = rel ? files.get(rel) : undefined;
+    if (!rel || !bytes) {
+      missing.add(rel ?? pathPart);
+      continue;
+    }
+    bundled.add(rel);
+    const uri = toPlayableDataUri(rel, bytes, suffix);
+    out = out.slice(0, match.index) + match[1] + uri + match[3] + out.slice(match.index! + match[0].length);
+  }
+  return out;
+}
+
+/**
+ * Collapses a materialized `/export?bundle=classic` directory into one standalone HTML package
+ * with inlined CSS, classic scripts, static literals, and a zero-XHR `window.__OM_ASSETS__` map
+ * for dynamically constructed local paths (e.g. `./assets/${i}.webp`) and `_shared-assets/*`.
+ */
+function inlineDirectoryToSingleHtml(directory: LoadedGameDirectory): LoadedGameHtml {
+  const decoder = new TextDecoder('utf-8');
+  const files = directory.files;
+  const reachableCode = collectReachableCodeFiles(directory);
+  const bundled = new Set<string>();
+  const consumedCodeFiles = new Set<string>();
+  const activeTextFiles = new Map<string, Uint8Array>();
+  const allTextChunks: string[] = [directory.html];
+  for (const [name, bytes] of files) {
+    if (name !== 'index.html' && CODE_ENTRY_RE.test(name) && !reachableCode.has(name)) continue;
+    activeTextFiles.set(name, bytes);
+    if (name !== 'index.html' && STUDIO_TEXT_ENTRY_RE.test(name)) {
+      allTextChunks.push(decoder.decode(bytes));
+    }
+  }
+  const missing = new Set<string>([
+    ...directory.missing,
+    ...findUnresolvedStudioUrls(collectDirectoryTextEntries(activeTextFiles)),
+  ]);
+  const jsSources: string[] = [];
+  const allTextCorpus = allTextChunks.join('\n');
+
+  let html = directory.html;
+
+  // 1. Inline local stylesheet <link> tags (rebasing url(...) relative to each stylesheet path).
+  html = html.replace(/<link\b([^>]*)>/gi, (full, attrs: string) => {
+    const relAttr = (readTagAttr(attrs, 'rel') ?? '').trim().toLowerCase().split(/\s+/);
+    const href = readTagAttr(attrs, 'href');
+    if (relAttr.includes('stylesheet') && !relAttr.includes('alternate') && !/\bdisabled\b/i.test(attrs) && href && isLocal(href)) {
+      const { pathPart } = splitUrlSuffix(href);
+      const cssRel = resolveDirRelPath('index.html', pathPart);
+      const bytes = cssRel ? files.get(cssRel) : undefined;
+      if (!cssRel || !bytes) {
+        missing.add(cssRel ?? pathPart);
+        return full;
+      }
+      consumedCodeFiles.add(cssRel);
+      bundled.add(cssRel);
+      const css = inlineCssAssetUrls(decoder.decode(bytes), cssRel, files, bundled, missing);
+      return `<style>${css}</style>`;
+    }
+    if (relAttr.includes('icon') && href && isLocal(href)) {
+      const { pathPart, suffix } = splitUrlSuffix(href);
+      const iconRel = resolveDirRelPath('index.html', pathPart);
+      const bytes = iconRel ? files.get(iconRel) : undefined;
+      if (!iconRel || !bytes) {
+        missing.add(iconRel ?? pathPart);
+        return full;
+      }
+      bundled.add(iconRel);
+      return `<link${replaceTagAttr(attrs, 'href', toPlayableDataUri(iconRel, bytes, suffix))}>`;
+    }
+    return full;
+  });
+
+  // 2. Inline <style> blocks and style="..." attributes.
+  html = html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi, (_full, attrs: string, css: string) =>
+    `<style${attrs}>${inlineCssAssetUrls(css, 'index.html', files, bundled, missing)}</style>`,
+  );
+  html = html.replace(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (full, dbl?: string, sgl?: string) => {
+    const quote = dbl !== undefined ? '"' : "'";
+    const raw = dbl ?? sgl ?? '';
+    const next = inlineCssAssetUrls(raw, 'index.html', files, bundled, missing);
+    return `style=${quote}${next.replace(/"/g, '&quot;')}${quote}`;
+  });
+
+  // 3. Inline classic <script src="..."> and asset references in inline scripts.
+  //    Scripts from <head> (or with `defer`) move before </body> so DOM nodes exist when run inline.
+  const headCloseIdx = html.search(/<\/head>/i);
+  const deferredToBodyEnd: string[] = [];
+  let offsetShift = 0;
+  const scriptMatches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
+  if (scriptMatches.length) {
+    let nextHtml = '';
+    let cursor = 0;
+    for (const match of scriptMatches) {
+      const start = match.index!;
+      const end = start + match[0].length;
+      nextHtml += html.slice(cursor, start);
+      cursor = end;
+      const attrs = match[1] ?? '';
+      const content = match[2] ?? '';
+      const type = (readTagAttr(attrs, 'type') ?? '').trim().toLowerCase();
+      const src = readTagAttr(attrs, 'src');
+
+      if (type === 'importmap' || type === 'module') {
+        if (src && isLocal(src)) {
+          const { pathPart } = splitUrlSuffix(src);
+          const modRel = resolveDirRelPath('index.html', pathPart);
+          if (!modRel || !files.has(modRel)) missing.add(modRel ?? pathPart);
+          else jsSources.push(decoder.decode(files.get(modRel)!));
+        } else if (content.trim()) {
+          jsSources.push(content);
+        }
+        nextHtml += match[0];
+        continue;
+      }
+
+      if (type && !/^(?:text|application)\/javascript$/i.test(type)) {
+        nextHtml += match[0];
+        continue;
+      }
+
+      if (src) {
+        if (!isLocal(src) || AD_CONTAINER_SCRIPT_RE.test(src.trim())) {
+          nextHtml += match[0];
+          continue;
+        }
+        const { pathPart } = splitUrlSuffix(src);
+        const jsRel = resolveDirRelPath('index.html', pathPart);
+        const bytes = jsRel ? files.get(jsRel) : undefined;
+        if (!jsRel || !bytes) {
+          missing.add(jsRel ?? pathPart);
+          nextHtml += match[0];
+          continue;
+        }
+        consumedCodeFiles.add(jsRel);
+        bundled.add(jsRel);
+        const inlinedJs = inlineJsLiteralAssetRefs(decoder.decode(bytes), files, bundled, missing);
+        jsSources.push(inlinedJs);
+        const cleanAttrs = attrs
+          .replace(/\s*\bsrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+          .replace(/\s*\b(?:defer|async)\b/gi, '');
+        const tag = `<script${cleanAttrs}>${inlinedJs.replace(/<\/script/gi, '<\\/script')}</script>`;
+        const inHead = headCloseIdx >= 0 && start < headCloseIdx + offsetShift;
+        if (inHead || /\bdefer\b/i.test(attrs)) {
+          deferredToBodyEnd.push(tag);
+        } else {
+          nextHtml += tag;
+        }
+        continue;
+      }
+
+      const inlinedInline = inlineJsLiteralAssetRefs(content, files, bundled, missing);
+      jsSources.push(inlinedInline);
+      nextHtml += `<script${attrs}>${inlinedInline.replace(/<\/script/gi, '<\\/script')}</script>`;
+    }
+    nextHtml += html.slice(cursor);
+    html = nextHtml;
+    if (deferredToBodyEnd.length) {
+      const block = deferredToBodyEnd.join('\n');
+      html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, m => `${block}\n${m}`) : `${html}\n${block}`;
+    }
+  }
+
+  // 4. Inline local media element src attributes (<img>, <audio>, <video>, <source>, <track>).
+  html = html.replace(/<(img|audio|video|source|track)\b([^>]*)>/gi, (full, tagName: string, attrs: string) => {
+    const src = readTagAttr(attrs, 'src');
+    if (!src || !isLocal(src)) return full;
+    const { pathPart, suffix } = splitUrlSuffix(src);
+    const rel = resolveDirRelPath('index.html', pathPart);
+    const bytes = rel ? files.get(rel) : undefined;
+    if (!rel || !bytes) {
+      missing.add(rel ?? pathPart);
+      return full;
+    }
+    bundled.add(rel);
+    return `<${tagName}${replaceTagAttr(attrs, 'src', toPlayableDataUri(rel, bytes, suffix))}>`;
+  });
+
+  // 5. Inline remaining literal ASSET_REF references in HTML outside scripts/styles/download attributes.
+  const excludedSpans: Array<[number, number]> = [
+    ...[...html.matchAll(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi)].map(m => [m.index!, m.index! + m[0].length] as [number, number]),
+    ...[...html.matchAll(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi)].map(m => [m.index!, m.index! + m[0].length] as [number, number]),
+  ];
+  const htmlAssetMatches = [...html.matchAll(ASSET_REF)].filter(match =>
+    !excludedSpans.some(([s, e]) => match.index! >= s && match.index! < e)
+    && !/\bdownload\s*=\s*$/i.test(html.slice(Math.max(0, match.index! - 32), match.index!)),
+  );
+  for (const match of htmlAssetMatches.reverse()) {
+    const raw = match[2];
+    if (!isLocal(raw) || AD_CONTAINER_SCRIPT_RE.test(raw)) continue;
+    const { pathPart, suffix } = splitUrlSuffix(raw);
+    const rel = resolveDirRelPath('index.html', pathPart);
+    const bytes = rel ? files.get(rel) : undefined;
+    if (!rel || !bytes) {
+      missing.add(rel ?? pathPart);
+      continue;
+    }
+    bundled.add(rel);
+    html = html.slice(0, match.index) + match[1] + toPlayableDataUri(rel, bytes, suffix) + match[3] + html.slice(match.index! + match[0].length);
+  }
+
+  // 6. Map any remaining or dynamically-addressed directory assets into window.__OM_ASSETS__.
+  const assetMap: Record<string, string> = {};
+  for (const [relPath, bytes] of [...files.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (relPath === 'index.html' || consumedCodeFiles.has(relPath)) continue;
+    if (CODE_ENTRY_RE.test(relPath) && !reachableCode.has(relPath)) continue;
+    if (COVER_ARTIFACT_RE.test(relPath) && !allTextCorpus.includes(relPath)) continue;
+    if (!bundled.has(relPath) || hasDynamicPathForFile(jsSources, relPath)) {
+      assetMap[relPath] = toPlayableDataUri(relPath, bytes);
+      bundled.add(relPath);
+    }
+  }
+  if (Object.keys(assetMap).length > 0) {
+    const assetScript = `<script>${buildPlayableAssetMapShim(assetMap).replace(/<\/script/gi, '<\\/script')}</script>`;
+    if (/<\/head>/i.test(html)) {
+      html = html.replace(/<\/head>/i, m => `${assetScript}\n${m}`);
+    } else {
+      html = injectHtmlHead(html, [assetScript]);
+    }
+  }
+
+  return { html, inlined: bundled.size, missing: [...missing] };
+}
+
+const CODE_ENTRY_RE = /\.(?:html?|htm|css|m?js|cjs)$/i;
+
+function collectReachableCodeFiles(directory: LoadedGameDirectory): Set<string> {
+  const decoder = new TextDecoder('utf-8');
+  const files = directory.files;
+  const reachable = new Set<string>(['index.html']);
+  const queue: string[] = ['index.html'];
+  const jsSources: string[] = [];
+
+  const enqueueRef = (fromFile: string, rawRef: string | null) => {
+    if (!rawRef || !isLocal(rawRef) || AD_CONTAINER_SCRIPT_RE.test(rawRef.trim())) return;
+    const { pathPart } = splitUrlSuffix(rawRef);
+    for (const base of [fromFile, 'index.html']) {
+      const rel = resolveDirRelPath(base, pathPart);
+      if (rel && files.has(rel) && !reachable.has(rel)) {
+        reachable.add(rel);
+        if (CODE_ENTRY_RE.test(rel)) queue.push(rel);
+        break;
+      }
+    }
+  };
+
+  while (queue.length) {
+    const cur = queue.shift()!;
+    const rawText = cur === 'index.html'
+      ? directory.html
+      : decoder.decode(files.get(cur) ?? new Uint8Array());
+    if (/\.(?:html?|htm)$/i.test(cur)) {
+      for (const m of rawText.matchAll(/<(?:img|audio|video|source|track|script|iframe|embed)\b([^>]*)>/gi)) {
+        enqueueRef(cur, readTagAttr(m[1] ?? '', 'src'));
+      }
+      for (const m of rawText.matchAll(/<link\b([^>]*)>/gi)) {
+        const attrs = m[1] ?? '';
+        const relAttr = (readTagAttr(attrs, 'rel') ?? '').toLowerCase();
+        if (relAttr.includes('stylesheet') || relAttr.includes('icon')) {
+          enqueueRef(cur, readTagAttr(attrs, 'href'));
+        }
+      }
+      for (const m of rawText.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) {
+        for (const u of (m[1] ?? '').matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi)) {
+          enqueueRef(cur, u[1] ?? u[2] ?? u[3] ?? null);
+        }
+      }
+      for (const m of rawText.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+        const attrs = m[1] ?? '';
+        const type = (readTagAttr(attrs, 'type') ?? '').trim().toLowerCase();
+        if (type && !/^(?:module|importmap|(?:text|application)\/javascript)$/i.test(type)) continue;
+        const js = m[2] ?? '';
+        if (type !== 'importmap') jsSources.push(js);
+        for (const lit of js.matchAll(/(?:"([^"\n]+)"|'([^'\n]+)')/g)) {
+          enqueueRef(cur, lit[1] ?? lit[2] ?? null);
+        }
+      }
+    } else if (/\.css$/i.test(cur)) {
+      for (const u of rawText.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi)) {
+        enqueueRef(cur, u[1] ?? u[2] ?? u[3] ?? null);
+      }
+      for (const imp of rawText.matchAll(/@import\s+(?:"([^"\n]+)"|'([^'\n]+)')/gi)) {
+        enqueueRef(cur, imp[1] ?? imp[2] ?? null);
+      }
+    } else if (/\.(?:m?js|cjs)$/i.test(cur)) {
+      jsSources.push(rawText);
+      const ranges = stringRanges(rawText);
+      for (const lit of rawText.matchAll(/(?:"([^"\n]+)"|'([^'\n]+)')/g)) {
+        if (!ranges || ranges.some(([s, e]) => lit.index! >= s && lit.index! + lit[0].length <= e)) {
+          enqueueRef(cur, lit[1] ?? lit[2] ?? null);
+        }
+      }
+    }
+  }
+
+  return reachable;
+}
+
+function collectMissingRefsFromDirectory(directory: LoadedGameDirectory, reachableCode: ReadonlySet<string>): string[] {
+  const decoder = new TextDecoder('utf-8');
+  const files = directory.files;
+  const activeTextFiles = new Map<string, Uint8Array>();
+  for (const [name, data] of files) {
+    if (name !== 'index.html' && CODE_ENTRY_RE.test(name) && !reachableCode.has(name)) continue;
+    activeTextFiles.set(name, data);
+  }
+  const missing = new Set<string>([
+    ...directory.missing,
+    ...findUnresolvedStudioUrls(collectDirectoryTextEntries(activeTextFiles)),
+  ]);
+
+  const checkRel = (fromFile: string, ref: string | null) => {
+    if (!ref || !isLocal(ref) || AD_CONTAINER_SCRIPT_RE.test(ref.trim())) return;
+    const { pathPart } = splitUrlSuffix(ref);
+    const rel = resolveDirRelPath(fromFile, pathPart);
+    if (!rel || !files.has(rel)) missing.add(rel ?? pathPart);
+  };
+
+  for (const [relPath, bytes] of files) {
+    if (relPath !== 'index.html' && CODE_ENTRY_RE.test(relPath) && !reachableCode.has(relPath)) continue;
+    if (/\.(?:html?|htm)$/i.test(relPath)) {
+      const html = decoder.decode(bytes);
+      for (const m of html.matchAll(/<(?:img|audio|video|source|track|script)\b([^>]*)>/gi)) {
+        checkRel(relPath, readTagAttr(m[1] ?? '', 'src'));
+      }
+      for (const m of html.matchAll(/<link\b([^>]*)>/gi)) {
+        const attrs = m[1] ?? '';
+        const relAttr = (readTagAttr(attrs, 'rel') ?? '').toLowerCase();
+        if (relAttr.includes('stylesheet') || relAttr.includes('icon')) checkRel(relPath, readTagAttr(attrs, 'href'));
+      }
+      for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)) {
+        for (const u of (m[1] ?? '').matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi)) {
+          checkRel(relPath, u[1] ?? u[2] ?? u[3] ?? null);
+        }
+      }
+      for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+        const attrs = m[1] ?? '';
+        const type = (readTagAttr(attrs, 'type') ?? '').trim().toLowerCase();
+        if (type && !/^(?:module|(?:text|application)\/javascript)$/i.test(type)) continue;
+        const js = m[2] ?? '';
+        const ranges = stringRanges(js);
+        for (const am of js.matchAll(ASSET_REF)) {
+          if (!ranges || ranges.some(([s, e]) => am.index! >= s - 1 && am.index! + am[0].length <= e + 1)) {
+            checkRel('index.html', am[2]);
+          }
+        }
+      }
+    } else if (/\.css$/i.test(relPath)) {
+      const css = decoder.decode(bytes);
+      for (const u of css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi)) {
+        checkRel(relPath, u[1] ?? u[2] ?? u[3] ?? null);
+      }
+    } else if (/\.(?:m?js|cjs)$/i.test(relPath)) {
+      const js = decoder.decode(bytes);
+      const ranges = stringRanges(js);
+      for (const am of js.matchAll(ASSET_REF)) {
+        if (!ranges || ranges.some(([s, e]) => am.index! >= s - 1 && am.index! + am[0].length <= e + 1)) {
+          checkRel('index.html', am[2]);
+        }
+      }
+    }
+  }
+  return [...missing];
+}
+
+async function buildPlayableZipFromDirectory(
+  directory: LoadedGameDirectory,
+  input: Omit<PlayableBuildInput, 'html' | 'network'> & { networkName: string; slug: string },
+  network: PlayableNetwork,
+  limitMb: number,
+): Promise<GamePackageResult> {
+  const decoder = new TextDecoder('utf-8');
+  const reachableCode = collectReachableCodeFiles(directory);
+  const missing = collectMissingRefsFromDirectory(directory, reachableCode);
+  const reachableTextCorpus = [
+    directory.html,
+    ...[...reachableCode]
+      .filter(rel => rel !== 'index.html' && directory.files.has(rel))
+      .map(rel => decoder.decode(directory.files.get(rel)!)),
+  ].join('\n');
+  const entries: Array<{ name: string; data: Uint8Array | string }> = [];
+  const extraJsFiles: string[] = [];
+  const extraTexts: string[] = [];
+  let externalRewrites = 0;
+
+  for (const [relPath, bytes] of directory.files) {
+    if (relPath === 'index.html') continue;
+    if (CODE_ENTRY_RE.test(relPath) && !reachableCode.has(relPath)) continue;
+    if (COVER_ARTIFACT_RE.test(relPath) && !reachableTextCorpus.includes(relPath)) continue;
+    if (/\.(?:m?js|cjs)$/i.test(relPath)) {
+      const raw = decoder.decode(bytes);
+      const isModule = /\b(?:import|export)\b/.test(raw) && (() => {
+        try { parse(raw, { ecmaVersion: 'latest', sourceType: 'script' }); return false; } catch { return true; }
+      })();
+      const rewritten = isModule ? rewriteModuleStoreCalls(raw) : rewriteClassicStoreCalls(raw);
+      externalRewrites += rewritten.rewrites;
+      extraJsFiles.push(rewritten.code);
+      entries.push({ name: relPath, data: rewritten.code });
+    } else {
+      if (/\.css$/i.test(relPath)) extraTexts.push(decoder.decode(bytes));
+      entries.push({ name: relPath, data: bytes });
+    }
+  }
+
+  const rewrite = rewritePlayableHtml({ ...input, html: directory.html, network, externalRewrites });
+  entries.unshift({ name: 'index.html', data: rewrite.html });
+  if (network.id === 'tiktok') {
+    entries.push({
+      name: 'config.json',
+      data: JSON.stringify({
+        playable_orientation: input.orientation === 'landscape' ? 2 : 1,
+        playable_languages: ['zh', 'en'],
+      }),
+    });
+  }
+
+  const data = await zipDeflate(entries);
+  const limitBytes = limitMb * 1024 * 1024;
+  const checks = evaluatePlayableChecks({
+    network,
+    bytes: data.length,
+    limitMb,
+    rewrite,
+    input,
+    inlined: directory.files.size,
+    missing,
+    html: rewrite.html,
+    extraTexts,
+    extraJsFiles,
+  });
+  return {
+    fileName: `${input.slug}-${network.id}.zip`,
+    bytes: data.length,
+    limitBytes,
+    checks,
+    blob: new Blob([data], { type: 'application/zip' }),
+  };
+}
+
+/**
+ * Builds a compliant playable ad package for the target network from `/motion-api/games/:id/export?bundle=classic`
+ * (resolving AI `_shared-assets/`, classic-bundling ESM/importmap via `esbuild`, mapping dynamic local assets,
+ * and switching Meta > 2 MB packages automatically to ZIP up to 5 MB).
+ */
 export async function buildPlayablePackage(
   gameId: string,
   input: Omit<PlayableBuildInput, 'html' | 'network'> & { networkName: string; slug: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<GamePackageResult> {
-  const loaded = await loadGameHtml(gameId, fetchImpl);
   const network = playableNetwork(input.networkName);
   if (!network) throw new Error('Unknown ad network');
-  const zipped = network.id === 'google' || network.id === 'tiktok';
-  const result = buildPlayable(loaded, input);
-  if (!zipped) return result;
+
+  const directory = (await loadGameExport(gameId, fetchImpl, { bundle: 'classic' }))
+    ?? (await loadGameDirectory(gameId, fetchImpl));
+
+  if (directory) {
+    const alwaysZipped = network.id === 'google' || network.id === 'tiktok';
+    if (alwaysZipped) {
+      return buildPlayableZipFromDirectory(directory, input, network, network.limitMb);
+    }
+
+    const loadedSingle = inlineDirectoryToSingleHtml(directory);
+    const singleResult = buildPlayable(loadedSingle, input);
+    if (network.id === 'meta' && singleResult.bytes > network.limitMb * 1024 * 1024) {
+      return buildPlayableZipFromDirectory(directory, input, network, network.zipLimitMb ?? 5);
+    }
+    return singleResult;
+  }
+
+  const loaded = await loadGameHtml(gameId, fetchImpl);
+  const singleResult = buildPlayable(loaded, input);
+  const metaNeedsZip = network.id === 'meta' && singleResult.bytes > network.limitMb * 1024 * 1024;
+  const zipped = network.id === 'google' || network.id === 'tiktok' || metaNeedsZip;
+  if (!zipped) return singleResult;
+
   const rewrite = rewritePlayableHtml({ ...input, html: loaded.html, network });
   const files: Array<{ name: string; data: string }> = [{ name: 'index.html', data: rewrite.html }];
   if (network.id === 'tiktok') {
-    files.push({ name: 'config.json', data: JSON.stringify({ playable_orientation: input.orientation === 'landscape' ? 2 : 1, playable_languages: ['zh', 'en'] }) });
+    files.push({
+      name: 'config.json',
+      data: JSON.stringify({ playable_orientation: input.orientation === 'landscape' ? 2 : 1, playable_languages: ['zh', 'en'] }),
+    });
   }
   const data = await zipDeflate(files);
-  const limitBytes = network.limitMb * 1024 * 1024;
-  const checks = result.checks.map(check => (
+  const activeLimitMb = metaNeedsZip ? (network.zipLimitMb ?? 5) : network.limitMb;
+  const limitBytes = activeLimitMb * 1024 * 1024;
+  const checks = singleResult.checks.map(check => (
     check.label === 'Package size'
       ? {
         ...check,
-        vars: { size: formatBytes(data.length), limit: network.limitMb },
+        vars: { size: formatBytes(data.length), limit: activeLimitMb },
+        ...(data.length > limitBytes
+          ? {
+            fix: 'Compress or remove large images, audio, or assets so the package stays under {limit} MB.',
+            fixVars: { limit: activeLimitMb },
+          }
+          : { fix: undefined, fixVars: undefined }),
         tone: (data.length <= limitBytes ? 'ok' : 'fail') as GamePackageCheck['tone'],
-        ...(data.length <= limitBytes ? { fix: undefined, fixVars: undefined } : {}),
       }
       : check
   ));
-  return { ...result, bytes: data.length, checks, blob: new Blob([data], { type: 'application/zip' }) };
+  return {
+    fileName: `${input.slug}-${network.id}.zip`,
+    bytes: data.length,
+    limitBytes,
+    checks,
+    blob: new Blob([data], { type: 'application/zip' }),
+  };
 }
 
 export function formatBytes(bytes: number): string {
