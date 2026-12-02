@@ -45,6 +45,40 @@ export function shotParameters(model: Model, preferences?: { aspect: string; dur
   }
   return { values, advanced: '{}' };
 }
+/** Prune structured quick-control overrides that are no longer valid for the active model schema. */
+export function sanitizeParameterDraft(draft: ParameterDraft, model: Model, hasInputImage = false): ParameterDraft {
+  const entries = Object.entries(draft.values);
+  if (!entries.length) return draft;
+  const fields = ((hasInputImage ? generationOptions(model, true) : undefined) ?? model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
+  const fieldByKey = new Map(fields.map(field => [field.key, field]));
+  const aspectField = fieldByKey.get('aspect_ratio');
+  const activeRatio = draft.values.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default;
+  const allowedResolutions = compatibleImageResolutions(model, activeRatio, hasInputImage);
+  let changed = false;
+  const nextValues: Record<string, unknown> = {};
+  for (const [key, val] of entries) {
+    const field = fieldByKey.get(key);
+    if (!field) { changed = true; continue; }
+    let valid = false;
+    if (field.kind === 'choice') {
+      const inChoices = Boolean(field.choices?.some(choice => choice.value === val))
+        || Boolean(field.allowCustom && typeof val === 'string' && val.trim());
+      valid = inChoices && (key !== 'resolution' || !allowedResolutions || allowedResolutions.includes(String(val)));
+    } else if (field.kind === 'boolean') {
+      valid = typeof val === 'boolean';
+    } else if (field.kind === 'number') {
+      valid = typeof val === 'number' && Number.isFinite(val)
+        && (field.step !== 1 || Number.isInteger(val))
+        && (field.min === undefined || val >= field.min)
+        && (field.max === undefined || val <= field.max);
+    } else if (field.kind === 'text') {
+      valid = typeof val === 'string';
+    }
+    if (valid) nextValues[key] = val;
+    else changed = true;
+  }
+  return changed ? { ...draft, values: nextValues } : draft;
+}
 export function requestParameters(draft: ParameterDraft, model?: Model, hasInputImage = false, defaultValues?: Record<string, unknown>): Record<string, unknown> {
   const extra = JSON.parse(draft.advanced);
   if (!extra || typeof extra !== 'object' || Array.isArray(extra)) throw new Error('Model parameters must be a JSON object');
