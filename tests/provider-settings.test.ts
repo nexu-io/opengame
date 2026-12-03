@@ -1341,6 +1341,12 @@ test('the subscription page opens in the system browser through a one-time accou
   // The model hub's placement keeps its underscore, matching the Pricing link it replaces.
   const hub = await account.openSubscription(launch, { hookId: 'studio_free_gate', entryId: randomUUID(), studioId: 'model_hub', modality: 'all' });
   assert.equal(new URL(hub.url).searchParams.get('od_placement_id'), 'gui__studio__model_hub__all');
+  assert.equal(new URL(hub.url).searchParams.has('game_id'), false);
+  // A game detail free gate forwards its catalog game_id to console billing; malformed ids are omitted.
+  const gameGate = await account.openSubscription(launch, { hookId: 'studio_free_gate', entryId: randomUUID(), studioId: 'game', modality: 'all', gameId: 'gold-miner' });
+  assert.equal(new URL(gameGate.url).searchParams.get('game_id'), 'gold-miner');
+  const badGameGate = await account.openSubscription(launch, { hookId: 'studio_free_gate', entryId: randomUUID(), studioId: 'game', modality: 'all', gameId: 'bad id/1' });
+  assert.equal(new URL(badGameGate.url).searchParams.has('game_id'), false);
   // A launcher failure hands the link back to Studio.
   response = () => Response.json({ intentId: 'intent-2' });
   assert.deepEqual(await account.openSubscription(async () => { throw new Error('no browser'); }), { url: 'https://open-design.ai/cloud/login?intentId=intent-2', opened: false });

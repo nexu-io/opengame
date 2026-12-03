@@ -220,7 +220,7 @@ export function reportSettingsClick(area: SettingsClickArea, element: Click['ele
   send('ui_click', { ...settingsPage, area, element, ...rest, ...(entry ? { entry_from: entry } : {}), ...(provider ? providerFields(provider) : {}), ...slugField('agent_id', agent) });
 }
 export function reportEntitlementGateView(page: NonNullable<Fields<'surface_view'>['page_name']>, hookId: EntitlementHookId,
-  extra: Pick<Fields<'surface_view'>, 'publish_target' | 'studio_id' | 'modality' | 'entry_id' | 'campaign_id'> = {}) {
+  extra: Pick<Fields<'surface_view'>, 'publish_target' | 'studio_id' | 'modality' | 'entry_id' | 'campaign_id' | 'game_id'> = {}) {
   send('surface_view', { page_name: page, area: 'entitlement_gate', element: 'gate_card', hook_id: hookId, ...extra });
 }
 export function reportEntitlementModalView(page: NonNullable<Fields<'surface_view'>['page_name']>, hookId: EntitlementHookId,

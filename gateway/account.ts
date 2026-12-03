@@ -163,6 +163,7 @@ export type AccountAttribution = {
   studioId?: unknown;
   modality?: unknown;
   entryFrom?: unknown;
+  gameId?: unknown;
   hostContext?: HostContext;
 };
 export type MonetizationLinkOptions = {
@@ -192,6 +193,9 @@ const validEntryFrom = (value: unknown): ProviderSetupEntry | undefined =>
   typeof value === 'string' && (providerSetupEntries as readonly string[]).includes(value)
     ? value as ProviderSetupEntry
     : undefined;
+const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
+const validGameId = (value: unknown): string | undefined =>
+  typeof value === 'string' && gameIdPattern.test(value) ? value : undefined;
 export type OpenDesignWorkspacePrincipal = {
   workspaceId: string;
   workspaceName: string;
@@ -459,6 +463,7 @@ function consoleAttributionParams(entryId: string, attribution?: AccountAttribut
   const hookId = validHookId(attribution?.hookId) ?? 'settings_subscription';
   const studioId = validPlacementStudioId(attribution?.studioId) ?? 'settings';
   const modality = validModality(attribution?.modality) ?? 'all';
+  const gameId = validGameId(attribution?.gameId);
   return {
     billing: 'plan',
     od_origin: currentProductId(),
@@ -466,6 +471,7 @@ function consoleAttributionParams(entryId: string, attribution?: AccountAttribut
     od_entry_id: attributedEntryId(entryId),
     od_entry_at: new Date().toISOString(),
     od_placement_id: buildPlacementId('gui', 'studio', studioId, modality),
+    ...(gameId ? { game_id: gameId } : {}),
   };
 }
 

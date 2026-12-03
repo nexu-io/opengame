@@ -41,6 +41,7 @@ const intersect = (id: string, ratio: number) => act(() => { observed.get(header
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const openedGames: GameCard[] = [];
+const openedOrigins: Array<{ id: string; data: string } | undefined> = [];
 const remixedGames: GameCard[] = [];
 const createdOpportunities: OpportunitySelection[] = [];
 
@@ -50,6 +51,7 @@ beforeEach(async () => {
   observed.clear();
   hidden = false;
   openedGames.length = 0;
+  openedOrigins.length = 0;
   remixedGames.length = 0;
   createdOpportunities.length = 0;
   vi.stubGlobal('IntersectionObserver', class {
@@ -70,7 +72,7 @@ beforeEach(async () => {
       games={games}
       externalGames={externalGames}
       getTitle={game => game.title}
-      onOpen={game => openedGames.push(game)}
+      onOpen={(game, origin) => { openedGames.push(game); openedOrigins.push(origin); }}
       onRemix={game => remixedGames.push(game)}
       onCreateFromTrend={opp => createdOpportunities.push(opp)}
       defaultRegion="global"
@@ -100,7 +102,7 @@ it('reports the tab view once and shows live/curated boards in region-aware orde
       games={games}
       externalGames={externalGames}
       getTitle={game => game.title}
-      onOpen={game => openedGames.push(game)}
+      onOpen={(game, origin) => { openedGames.push(game); openedOrigins.push(origin); }}
       onRemix={game => remixedGames.push(game)}
       onCreateFromTrend={opp => createdOpportunities.push(opp)}
       defaultRegion="cn"
@@ -182,6 +184,7 @@ it('reports chip presses, game opens, inline Remix, and original opportunity cre
   const secondPlay = document.querySelectorAll<HTMLButtonElement>('[data-board="social"] .om-game-board-main')[1];
   await act(async () => secondPlay.click());
   expect(openedGames).toHaveLength(1);
+  expect(openedOrigins[0]).toEqual({ id: 'social', data: 'live' });
 
   const firstRemix = document.querySelectorAll<HTMLButtonElement>('[data-board="market_trends"] .om-game-board-action')[0];
   await act(async () => firstRemix.click());
@@ -332,7 +335,7 @@ it('keeps region select labels clean and renders the public-sample footnote belo
       games={games}
       externalGames={externalGames}
       getTitle={game => game.title}
-      onOpen={game => openedGames.push(game)}
+      onOpen={(game, origin) => { openedGames.push(game); openedOrigins.push(origin); }}
       trendsSnapshot={{
         ...bundledMarketTrendsSnapshot,
         regionSamples: { ...bundledMarketTrendsSnapshot.regionSamples, cn: 0 },

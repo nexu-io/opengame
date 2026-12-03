@@ -25,8 +25,13 @@ export function gameFields(game: GameCard) {
   };
 }
 
+export type LeaderboardOrigin = {
+  id: NonNullable<Click['leaderboard_id']>;
+  data: NonNullable<Click['leaderboard_data']>;
+};
+
 export function reportGameClick(area: GameArea, element: Click['element'], game?: GameCard | null,
-  extra: Pick<Click, 'game_option_kind' | 'game_view' | 'selected' | 'position' | 'filter_value' | 'collection_id' | 'hub_id'> = {}) {
+  extra: Pick<Click, 'game_option_kind' | 'game_view' | 'selected' | 'position' | 'filter_value' | 'collection_id' | 'hub_id' | 'leaderboard_id' | 'leaderboard_data'> = {}) {
   send('ui_click', { ...studio, area, element, ...(game ? gameFields(game) : {}), ...extra });
 }
 
@@ -84,7 +89,7 @@ export function reportGameSearch(searchId: string, query: string, resultCount: n
   });
 }
 
-type Leaderboard = { id: NonNullable<Click['leaderboard_id']>; data: NonNullable<Click['leaderboard_data']> };
+type Leaderboard = LeaderboardOrigin;
 
 /** One leaderboard column became visible (at least half on screen for a second); reported once per column per visit. */
 export function reportLeaderboardShown(board: Leaderboard) {

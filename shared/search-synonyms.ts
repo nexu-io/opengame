@@ -297,7 +297,7 @@ export const SYNONYM_CLUSTERS: readonly SynonymCluster[] = [
   {
     id: 'game-strategy-td',
     terms: [
-      '塔防', '策略', '策略塔防', '防守', '守城', '炮塔', '炮台', '防御', '猛鬼', '猛鬼宿舍', '躺平发育',
+      '塔防', '策略', '策略塔防', '防守', '守城', '保卫战', '守卫战', '炮塔', '炮台', '防御', '猛鬼', '猛鬼宿舍', '躺平发育',
       '植物大战僵尸', '战棋', '排兵布阵', '攻城', '推塔', 'ta fang', 'ce lue',
       'strategy', 'tower defense', 'td', 'turret', 'defense', 'tactics', 'bastion', 'siege',
       'ストラテジー', 'タワーディフェンス', '전략', '타워 디펜스',
@@ -328,7 +328,7 @@ export const SYNONYM_CLUSTERS: readonly SynonymCluster[] = [
     terms: [
       '消除', '三消', '消消乐', '合成', '二合', '堆叠', '叠叠乐', '大西瓜', '抓大鹅', '羊了个羊',
       '拧螺丝', '拆螺丝', '打螺丝', '螺丝', '水排序', '倒水', '排序', '收纳', '整理', '俄罗斯方块',
-      '麻将', '连连看', '泡泡龙',
+      '方块', 'fangkuai', 'fangkua', '麻将', '连连看', '泡泡龙',
       'match', 'match-3', 'match3', 'merge', 'stack', 'sort', 'screw', 'mahjong', 'tetris', 'bubble', 'block', 'tile',
     ],
     related: ['益智', '解压', '休闲', '闯关', 'puzzle', 'casual', 'brain'],
@@ -336,8 +336,8 @@ export const SYNONYM_CLUSTERS: readonly SynonymCluster[] = [
   {
     id: 'game-runner-parkour',
     terms: [
-      '跑酷', '地铁', '地铁跑酷', '铁路', '火车', '铁道', '疾跑', '冲刺', '跳跃', '平台跳跃', '跳一跳', '翻越', '攀爬',
-      'di tie', 'tie lu', 'pao ku', 'huo che',
+      '跑酷', '地铁', '地铁跑酷', '铁路', '鐵路', '火车', '铁道', '疾跑', '冲刺', '跳跃', '平台跳跃', '跳一跳', '翻越', '攀爬',
+      'di tie', 'tie lu', 'pao ku', 'huo che', 'tiao yi tiao', 'tiaoyitiao',
       'runner', 'parkour', 'platformer', 'subway', 'railway', 'train', 'dash', 'jump', 'hop', 'endless runner',
     ],
     related: ['3d', '赛道', '躲避', '闯关', '街机', 'arcade', 'action', 'racing'],
@@ -354,8 +354,8 @@ export const SYNONYM_CLUSTERS: readonly SynonymCluster[] = [
     id: 'game-sim-idle',
     terms: [
       '模拟', '模拟经营', '经营', '放置', '挂机', '开店', '餐厅', '厨房', '烹饪', '做饭', '汉堡', '超市',
-      '诊所', '农场', '花园', '养成', '大亨', '赚钱', '挖矿', '钓鱼',
-      'tycoon', 'idle', 'sim', 'simulator', 'cafe', 'bistro', 'kitchen', 'chef', 'shop', 'mart', 'farm', 'clinic', 'miner',
+      '诊所', '农场', '花园', '养成', '大亨', '赚钱', '挖矿', '钓鱼', '民宿', '酒店', '奶茶', '奶茶店',
+      'management', 'tycoon', 'idle', 'sim', 'simulator', 'cafe', 'bistro', 'kitchen', 'chef', 'shop', 'mart', 'farm', 'clinic', 'miner',
     ],
     related: ['休闲', '管理', '升级', '策略', 'casual', 'cozy'],
   },

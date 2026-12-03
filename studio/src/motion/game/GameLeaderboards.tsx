@@ -46,6 +46,7 @@ import {
   reportLeaderboardRemix,
   reportLeaderboardShown,
   reportLeaderboardTabShown,
+  type LeaderboardOrigin,
 } from './gameTracking';
 import guideHandUrl from './art/guide-hand.webp';
 import './gameLeaderboards.css';
@@ -91,7 +92,7 @@ export function GameLeaderboards({
   games: GameCard[];
   externalGames?: GameCard[];
   getTitle: (game: GameCard) => string;
-  onOpen: (game: GameCard) => void;
+  onOpen: (game: GameCard, origin?: LeaderboardOrigin) => void;
   onRemix?: (game: GameCard) => void;
   remixingGameId?: string | null;
   onCreateFromTrend?: (opportunity: OpportunitySelection) => void;
@@ -312,7 +313,7 @@ export function GameLeaderboards({
               onOpen={(entry) => {
                 dismissGuide();
                 reportLeaderboardClick(board, entry.rank, entry.game);
-                onOpen(entry.game);
+                onOpen(entry.game, { id: board.id, data: board.data });
               }}
               onRemix={onRemix
                 ? (entry) => {

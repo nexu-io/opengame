@@ -149,9 +149,13 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   opengame_explore_bf_hero: 'explore',
 };
 
+const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
+const validGameId = (value?: string) => (value && gameIdPattern.test(value) ? value : undefined);
+
 export type CampaignPricingContext = {
   studioId?: string;
   modality?: MonetizationModality;
+  gameId?: string;
   at?: Date;
   campaign?: boolean;
 };
@@ -166,12 +170,13 @@ export function campaignPricingUrl(
   entryId: string,
   atOrContext?: Date | CampaignPricingContext,
   campaignOverride?: boolean,
-  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality'>,
+  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId'>,
 ) {
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
   const campaign = campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime());
+  const gameId = validGameId(context?.gameId);
   const url = new URL((locale ?? '').startsWith('zh') ? 'https://open-design.ai/zh/pricing/' : 'https://open-design.ai/pricing/');
   url.search = new URLSearchParams({
     od_origin: currentProductId(),
@@ -185,6 +190,7 @@ export function campaignPricingUrl(
       context?.modality ?? 'all',
     ),
     ...(campaign ? { od_campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+    ...(gameId ? { game_id: gameId } : {}),
   }).toString();
   return url.toString();
 }
@@ -194,12 +200,14 @@ export function campaignPricingUrl(
  * console plans dialog (`/dashboard?billing=plan`) with the same `od_entry_source`, `od_entry_id` (product-prefixed) and
  * `od_placement_id` this entry's Pricing link carries.
  */
-export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality'>) {
+export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId'>) {
+  const gameId = validGameId(context?.gameId);
   return {
     hookId: entrySourceHookId[source],
     entryId,
     studioId: context?.studioId ?? defaultStudioForSource[source],
     modality: context?.modality ?? 'all',
+    ...(gameId ? { gameId } : {}),
   };
 }
 

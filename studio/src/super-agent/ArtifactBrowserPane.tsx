@@ -72,7 +72,7 @@ import {
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
 import { GameFeedStage } from '../motion/game/GameFeedStage';
-import { reportGameAction, reportGameClick, reportGameDetailShown } from '../motion/game/gameTracking';
+import { reportGameAction, reportGameClick, reportGameDetailShown, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitStage } from './GameBuildWait';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
@@ -1098,6 +1098,7 @@ export interface GameFeedPaneBridge {
   onPreviousGame: () => void;
   onSurpriseMe: () => void;
   onGameUpdated?: (game: GameCard) => void;
+  leaderboardOrigin?: LeaderboardOrigin | null;
 }
 
 function matchCurrentFeedGame(artifact: SuperAgentArtifact, game?: GameCard | null) {
@@ -1675,7 +1676,14 @@ function GameProjectArtifactView({
         onNext={feed.onNextGame}
         onReplay={onFeedReplay ?? (() => {})}
         onRemix={onFeedRemix ? (area => {
-          reportGameClick(area === 'game_news' ? 'game_news' : 'game_detail', 'remix_game', game);
+          reportGameClick(
+            area === 'game_news' ? 'game_news' : 'game_detail',
+            'remix_game',
+            game,
+            gameFeed?.leaderboardOrigin
+              ? { leaderboard_id: gameFeed.leaderboardOrigin.id, leaderboard_data: gameFeed.leaderboardOrigin.data }
+              : {},
+          );
           onFeedRemix();
         }) : undefined}
         onShare={onFeedShare}

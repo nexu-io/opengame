@@ -57,6 +57,12 @@ it('builds a Pricing link that carries the 4D od_* attribution without utm_* par
   expect(headerUrl.pathname).toBe('/pricing/');
   expect(headerUrl.searchParams.get('od_entry_source')).toBe('header_pricing');
   expect(headerUrl.searchParams.get('od_placement_id')).toBe('gui__studio__header__all');
+  expect(headerUrl.searchParams.has('game_id')).toBe(false);
+
+  const gameGateUrl = new URL(campaignPricingUrl('en', 'opengame_studio_free_gate', 'x', { studioId: 'game', modality: 'all', gameId: 'gold-miner' }));
+  expect(gameGateUrl.searchParams.get('game_id')).toBe('gold-miner');
+  const invalidGameUrl = new URL(campaignPricingUrl('en', 'opengame_studio_free_gate', 'x', { studioId: 'game', modality: 'all', gameId: 'bad id/with spaces' }));
+  expect(invalidGameUrl.searchParams.has('game_id')).toBe(false);
 });
 
 it('reports one banner impression per page load and joins each claim click to its Pricing link', async () => {

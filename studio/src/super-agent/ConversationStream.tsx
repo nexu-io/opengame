@@ -73,7 +73,7 @@ import {
   toGameResourceAttachment,
 } from '../motion/game/gameSuperAgent';
 import { isExternalEmbedRemixBlocked } from '../motion/game/externalPlayableGames';
-import { reportGameCreate } from '../motion/game/gameTracking';
+import { reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRuntimes';
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
@@ -429,7 +429,7 @@ export function ConversationStream({
   followUpBehavior?: SuperAgentFollowUpMode;
   onBack?: () => void;
   onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null) => void;
-  onPlayGame?: (game: GameCard) => void;
+  onPlayGame?: (game: GameCard, leaderboardOrigin?: LeaderboardOrigin) => void;
   onDeployGame?: (game: GameCard) => void;
   onRemixGame?: (game: GameCard) => void | Promise<GameCard | null | void>;
   latestRemixedGame?: GameCard | null;

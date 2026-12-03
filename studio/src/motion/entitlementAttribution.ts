@@ -12,6 +12,7 @@ export type AttributionContext = {
   studioId?: string;
   modality?: AttributionModality;
   entryFrom?: ProviderSetupEntry;
+  gameId?: string;
 };
 export type EntryAttribution = {
   hookId: EntitlementHookId;
@@ -19,6 +20,7 @@ export type EntryAttribution = {
   studioId?: string;
   modality?: AttributionModality;
   entryFrom?: ProviderSetupEntry;
+  gameId?: string;
 };
 export type ConsumedAttribution = EntryAttribution;
 type PendingAttribution = EntryAttribution & { expiresAt: number };
@@ -38,6 +40,7 @@ export function setPendingAttribution(
     ...(context?.studioId ? { studioId: context.studioId } : {}),
     ...(context?.modality ? { modality: context.modality } : {}),
     ...(context?.entryFrom ? { entryFrom: context.entryFrom } : {}),
+    ...(context?.gameId ? { gameId: context.gameId } : {}),
     expiresAt: Date.now() + PENDING_TTL_MS,
   });
 }
@@ -52,6 +55,7 @@ export function consumePendingAttribution(kind: AttributionKind, fallbackHookId:
       ...(entry.studioId ? { studioId: entry.studioId } : {}),
       ...(entry.modality ? { modality: entry.modality } : {}),
       ...(entry.entryFrom ? { entryFrom: entry.entryFrom } : {}),
+      ...(entry.gameId ? { gameId: entry.gameId } : {}),
     };
   }
   return { hookId: fallbackHookId, entryId: newTrackingId() };
@@ -72,6 +76,7 @@ export function resolveSettingsAttribution(attribution: EntryAttribution): Entry
     ...(studioId ? { studioId } : {}),
     ...(attribution.modality ? { modality: attribution.modality } : {}),
     ...(entryFrom ? { entryFrom } : {}),
+    ...(attribution.gameId ? { gameId: attribution.gameId } : {}),
   };
 }
 

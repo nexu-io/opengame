@@ -49,7 +49,7 @@ import {
 } from '../motion/game/gameSearch';
 import { GameSearchRecovery } from '../motion/game/GameSearchRecovery';
 import { findRemixSource, gameStatusBadge } from '../motion/game/gameStatusBadge';
-import { reportGameClick, reportGameSearch } from '../motion/game/gameTracking';
+import { reportGameClick, reportGameSearch, type LeaderboardOrigin } from '../motion/game/gameTracking';
 
 import { newTrackingId, optionId as optionFilter } from '../motion/reporting';
 import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
@@ -1023,7 +1023,7 @@ export function ModeResourceShowcase({
   playingGameId?: string | null;
   onChangeModeOptions?: (patch: Partial<ModeComposerOptions>) => void;
   onToggleAttachment: (item: SuperAgentResourceAttachment) => boolean | void;
-  onPlayGame?: (game: GameCard) => void;
+  onPlayGame?: (game: GameCard, leaderboardOrigin?: LeaderboardOrigin) => void;
   onDeployGame?: (game: GameCard) => void;
   /** Copy a template into the user's own games straight from the tile. */
   onRemixGame?: (game: GameCard) => void | Promise<GameCard | null | void>;
@@ -1728,11 +1728,11 @@ export function ModeResourceShowcase({
       onFocusComposer?.();
     }
   };
-  const playShowcaseGame = (game: GameCard, options?: { fromLeaderboard?: boolean; position?: number }) => {
+  const playShowcaseGame = (game: GameCard, options?: { fromLeaderboard?: boolean; position?: number; leaderboardOrigin?: LeaderboardOrigin }) => {
     if (!options?.fromLeaderboard) {
       reportGameClick('game_market', 'open_game', game, options?.position === undefined ? {} : { position: options.position });
     }
-    if (onPlayGame) onPlayGame(game);
+    if (onPlayGame) onPlayGame(game, options?.leaderboardOrigin);
     else selectGameForAgent(game);
   };
   // Remixing a template used to only queue it for the composer; the tile now copies it
@@ -2009,7 +2009,7 @@ export function ModeResourceShowcase({
             games={publishedGameTemplates}
             externalGames={externalPlayableGames}
             getTitle={game => localizedGameTitle(game, locale)}
-            onOpen={game => playShowcaseGame(game, { fromLeaderboard: true })}
+            onOpen={(game, leaderboardOrigin) => playShowcaseGame(game, { fromLeaderboard: true, leaderboardOrigin })}
             onRemix={game => {
               if (isExternalEmbedRemixBlocked(game.id)) return;
               // Start remix creation directly with the template attached and its prompt auto-sent,

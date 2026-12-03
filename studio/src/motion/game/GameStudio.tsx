@@ -1072,6 +1072,7 @@ function GameProject({
             pageName="creative_studio"
             studioId="game"
             modality="all"
+            gameId={game.id}
             testId="game-detail-free-gate"
             iconSize={18}
             onManageSubscription={onManageSubscription}
