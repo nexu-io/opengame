@@ -639,7 +639,9 @@ export function buildModeHiddenDirective(
       options.gameStyle ? `style="${options.gameStyle}"` : '',
       options.gameSetting ? `setting="${options.gameSetting}"` : '',
       layout ? `orientation="${layout}"` : '',
-      isPlayableAd(options) ? 'formatHint="playable-ad (UI default, non-binding)"' : '',
+      isPlayableAd(options)
+        ? 'formatHint="playable-ad (UI default, non-binding)"'
+        : 'goal=publishable mini-game with monetization potential',
     ].filter(Boolean);
     return `Game Studio mode${details.length ? ` (${details.join(', ')})` : ''}: prioritize the user's explicit request over neutral UI composer metadata—if the user is asking a question, comparing templates, inspecting local code, or asking to align before building, answer or inspect first without creating a game project. When building a new game (and no game-project is already attached), read openmotion://workflow/game/start via openmotion_read_workflow, create the workspace game via openmotion_game_create, write and verify its files, and finish by calling openmotion_present_artifact(kind="game-project", projectId=...) so the playable game opens in the Browser Artifact Viewer; if a game-project is already attached or open in this conversation, edit that existing game directly instead of creating a duplicate.`;
   }
