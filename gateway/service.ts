@@ -18,6 +18,7 @@ import { OpenDesignAccount } from './account.ts';
 import { renameWithWinRetry, retryBusyFs } from '../shared/fs-retry.ts';
 import { accountMediaState } from './account-media.ts';
 import { AssetLibrary } from './asset-library.ts';
+import { paidGenerationForbiddenError, readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
 import {
   checkPreQueueMediaRuntime,
   DEFAULT_MEDIA_RUNTIME_WAIT_MS,
@@ -80,6 +81,7 @@ type SubmitTrackingOptions = { entrySurface?: MediaGenerationEntrySurface };
 type CancelTrackingOptions = { source?: MediaGenerationCancelSource };
 type ResultTelemetry = LiveTimings & {
   cause?: unknown;
+  structuredErrorCode?: string;
   failurePhase?: MediaGenerationFailurePhase;
   phaseBeforeCancel?: MediaGenerationCancelPhase;
   lastActivePhase?: MediaGenerationCancelPhase;
@@ -93,6 +95,40 @@ type ResultTelemetry = LiveTimings & {
 /** Queued input-image snapshot; the first keeps its historical name for older jobs. */
 const referenceFile = (index: number, mimeType: string) => (index ? `reference-${index}.` : 'reference.') + (mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1]);
 
+/** Modality-specific generation timeouts replacing the legacy flat 15m/30m cap. */
+export const DEFAULT_MODALITY_TIMEOUT_MS: Readonly<Record<string, number>> = {
+  image: 3 * 60_000,
+  audio: 2.5 * 60_000,
+  '3d': 12 * 60_000,
+  mesh: 12 * 60_000,
+  model3d: 12 * 60_000,
+  world: 12 * 60_000,
+  video: 20 * 60_000,
+};
+
+export function resolveModalityTimeoutMs(
+  modalityKind: string,
+  overrides?: { modalityTimeoutsMs?: Partial<Record<string, number>>; jobTimeoutMs?: number },
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const key = String(modalityKind || '').trim().toLowerCase();
+  const explicitOverride = overrides?.modalityTimeoutsMs?.[key];
+  if (typeof explicitOverride === 'number' && Number.isFinite(explicitOverride) && explicitOverride > 0) {
+    return Math.floor(explicitOverride);
+  }
+  if (typeof overrides?.jobTimeoutMs === 'number' && Number.isFinite(overrides.jobTimeoutMs) && overrides.jobTimeoutMs > 0) {
+    return Math.floor(overrides.jobTimeoutMs);
+  }
+  const envKey = key === '3d' || key === 'mesh' || key === 'model3d' || key === 'world'
+    ? 'OPENMOTION_GENERATION_TIMEOUT_3D_MS'
+    : `OPENMOTION_GENERATION_TIMEOUT_${key.toUpperCase()}_MS`;
+  const envSpecific = Number(env[envKey]);
+  if (Number.isFinite(envSpecific) && envSpecific > 0) return Math.floor(envSpecific);
+  const envGlobal = Number(env.OPENMOTION_GENERATION_TIMEOUT_MS);
+  if (Number.isFinite(envGlobal) && envGlobal > 0) return Math.floor(envGlobal);
+  return DEFAULT_MODALITY_TIMEOUT_MS[key] ?? DEFAULT_MODALITY_TIMEOUT_MS.image;
+}
+
 type Options = {
   tracking?: OmTracking; fetcher?: Fetcher; detect?: () => Promise<Agent[]>;
   codex?: typeof generateCodexImage; download?: typeof downloadMedia;
@@ -103,6 +139,8 @@ type Options = {
   agentProbeGraceMs?: number; agentNegativeCacheTtlMs?: number;
   cloudCatalogTtlMs?: number; mediaRuntimeWaitMs?: number;
   codexCircuitCooldownMs?: number;
+  modalityTimeoutsMs?: Partial<Record<string, number>>;
+  jobTimeoutMs?: number;
 };
 // 4 keeps OpenDesign Cloud/account batches 2x faster than the previous cap of 2 while staying below Cloud's 5-concurrent per-tier limit.
 // Other providers (local Codex CLI and BYOK APIs without verified higher concurrency limits) remain capped at 2.
@@ -364,10 +402,28 @@ export class ModelGateway {
   private ticking = false;
   private closed = false;
   private closing = new AbortController();
+  private jobUpdateListeners = new Set<(job: GenerationJob) => void>();
   constructor(store: WorkspaceStore, options: Options = {}) {
     this.store = store; this.options = options; this.root = path.join(store.directory, 'model-gateway');
     this.connections = new ProviderConnections(store, options.fetcher ?? publicProviderFetch);
     this.account = new OpenDesignAccount(store.directory);
+  }
+  subscribeJobUpdates(listener: (job: GenerationJob) => void): () => void {
+    this.jobUpdateListeners.add(listener);
+    return () => {
+      this.jobUpdateListeners.delete(listener);
+    };
+  }
+  private notifyJobUpdate(job: GenerationJob) {
+    if (!this.jobUpdateListeners.size) return;
+    const snapshot = structuredClone(job);
+    for (const listener of this.jobUpdateListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Job update listeners are best-effort observers and must never affect persistence.
+      }
+    }
   }
   private maxQueueDepth(): number {
     const configured = this.options.maxQueueDepth;
@@ -1073,7 +1129,10 @@ export class ModelGateway {
     const jobs = await Promise.all(names.filter(name => uuid(name.slice(0, -5)) && name.endsWith('.json')).map(name => this.getJob(name.slice(0, -5))));
     return jobs.filter(job => !projectId || job.projectId === projectId).sort((a, b) => b.createdAt - a.createdAt);
   }
-  private saveJob(job: GenerationJob) { return atomic(path.join(this.root, 'jobs', job.id + '.json'), job); }
+  private async saveJob(job: GenerationJob) {
+    await atomic(path.join(this.root, 'jobs', job.id + '.json'), job);
+    this.notifyJobUpdate(job);
+  }
   private async saveResult(job: GenerationJob, details: ResultTelemetry = {}) {
     if (job.state === 'queued' || job.state === 'running') throw new Error('Expected a terminal generation job');
     const attemptStart = job.startedAt ?? job.attemptCreatedAt ?? job.createdAt;
@@ -1104,7 +1163,8 @@ export class ModelGateway {
     const previousFailurePhase = details.previousFailurePhase ?? (job.attemptKind && job.attemptKind !== 'initial' ? job.lastFailurePhase : undefined);
     if (errorCode) job.lastErrorCode = errorCode;
     if (failurePhase) job.lastFailurePhase = failurePhase;
-    if (job.state === 'failed' && errorCode) job.errorCode = errorCode;
+    const exposedErrorCode = details.structuredErrorCode ?? errorCode;
+    if (job.state === 'failed' && exposedErrorCode) job.errorCode = exposedErrorCode;
     else delete job.errorCode;
     await this.saveJob(job);
     const totalOutputBytes = details.totalOutputBytes !== undefined
@@ -1362,7 +1422,8 @@ export class ModelGateway {
       const compatibleRevision = preCompatState?.revision;
       const compatibleKeyHash = preCompatState?.keyHash;
       const preProviderAvailable = Boolean(model && status.providers.find(p => p.id === model.provider)?.available);
-      if (modalityRequiresMediaRuntime(input.modality) && preProviderAvailable) {
+      const workspacePaidPolicy = await readWorkspacePaidGenerationPolicy(this.store.directory);
+      if (modalityRequiresMediaRuntime(input.modality) && preProviderAvailable && workspacePaidPolicy !== 'forbid') {
         const replayHit = await this.findExactReplay(input);
         if (!replayHit) {
           try {
@@ -1421,6 +1482,10 @@ export class ModelGateway {
             existingJobState: previous.state,
           }, validHost);
           return previous;
+        }
+        if (workspacePaidPolicy === 'forbid') {
+          rejection = { reason: 'PAID_GENERATION_FORBIDDEN', category: 'commercial_gate' };
+          throw paidGenerationForbiddenError();
         }
         const providerState = model ? status.providers.find(p => p.id === model.provider) : undefined;
         // Re-check live Codex circuit state inside store.lock so a submit that read an older
@@ -1723,7 +1788,7 @@ export class ModelGateway {
         job.attemptCount = (job.attemptCount ?? 1) + 1; job.attemptId = randomUUID(); job.attemptCreatedAt = now;
         job.queuedSinceAt = now; job.queueWaitAccumMs = 0;
         delete job.startedAt; delete job.workerPid; delete job.nextAttemptAt;
-        job.updatedAt = now; delete job.error; delete job.errorCode;
+        job.updatedAt = now; delete job.error; delete job.errorCode; delete job.retryable;
         await this.saveJob(job);
         const retryFields = generationTrackingFields(job);
         recordMediaGenerationRetryStarted(this.options.tracking, {
@@ -1858,7 +1923,7 @@ export class ModelGateway {
       job.attemptCount = (job.attemptCount ?? 1) + 1; job.attemptId = randomUUID(); job.attemptCreatedAt = now;
       job.queuedSinceAt = now; job.queueWaitAccumMs = 0;
       delete job.startedAt; delete job.workerPid; delete job.nextAttemptAt;
-      job.updatedAt = now; delete job.error; delete job.errorCode;
+      job.updatedAt = now; delete job.error; delete job.errorCode; delete job.retryable;
       await this.saveJob(job);
       const retryFields = generationTrackingFields(job);
       recordMediaGenerationRetryStarted(this.options.tracking, {
@@ -2036,7 +2101,12 @@ export class ModelGateway {
     if (activeEntry) {
       activeEntry.snapshotTimings = () => stages.snapshot();
     }
-    const timeout = setTimeout(() => controller.abort(new Error('Generation timed out')), (job.modality === 'video' ? 30 : 15) * 60_000);
+    const jobTimeoutMs = resolveModalityTimeoutMs(job.modality, this.options);
+    const timeoutError = Object.assign(
+      new Error(`Generation timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality})`),
+      { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', retryable: false },
+    );
+    const timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
     let checking = false;
     let cancelPollFailures = 0;
     const cancelPoll = setInterval(() => {
@@ -2288,7 +2358,7 @@ export class ModelGateway {
           const totalOutputBytes = files.reduce((sum, f) => sum + f.bytes, 0);
           const attemptBusyRequeues = !current.attemptKind || current.attemptKind === 'initial' ? (current.busyRequeueCount ?? 0) : 0;
           const reconnectedCount = (finalTimings.reconnectedCount ?? 0) + attemptBusyRequeues;
-          current.state = 'completed'; current.phase = 'completed'; current.savePending = false; delete current.error; delete current.nextAttemptAt; delete current.queuedSinceAt; current.updatedAt = doneAt;
+          current.state = 'completed'; current.phase = 'completed'; current.savePending = false; delete current.error; delete current.retryable; delete current.nextAttemptAt; delete current.queuedSinceAt; current.updatedAt = doneAt;
           await this.saveResult(current, {
             ...finalTimings,
             ...(reconnectedCount ? { reconnectedCount } : {}),
@@ -2368,6 +2438,7 @@ export class ModelGateway {
           delete current.workerPid;
           delete current.error;
           delete current.errorCode;
+          delete current.retryable;
           if (busy.kind === 'remote_terminal_busy') {
             delete current.remoteId;
             delete current.remoteTerminal;
@@ -2383,15 +2454,37 @@ export class ModelGateway {
         const finalTimings = stages.finish(failedAt);
         const unavailable = error instanceof Error && error.message.startsWith('SAVE_NOT_AVAILABLE:');
         const cause = abortedAtCatch && abortReason instanceof Error ? abortReason : error;
+        const timedOut = abortedAtCatch
+          && abortReason instanceof Error
+          && (abortReason as { code?: unknown }).code === 'GENERATION_TIMED_OUT';
         const interruptedByShutdown = (abortedAtCatch && abortReason instanceof Error && /^Worker (stopped|interrupted)\b/i.test(abortReason.message))
           || (error instanceof Error && /^Worker (stopped|interrupted)\b/i.test(error.message));
         current.state = 'failed';
         current.phase = unavailable ? 'save_unavailable' : retained ? 'save_failed' : interruptedByShutdown ? 'interrupted' : 'failed';
         current.savePending = retained && !unavailable;
+        if (timedOut) {
+          // Keep live remote Cloud/account tasks resumable so callers can re-attach without paying again;
+          // only non-resumable timed-out jobs without retained local outputs mark retryable=false.
+          if (resumableJob({ ...current, retryable: undefined })) {
+            delete current.retryable;
+          } else {
+            current.retryable = Boolean(current.savePending);
+          }
+        } else if (typeof (cause as { retryable?: unknown })?.retryable === 'boolean') {
+          current.retryable = (cause as { retryable: boolean }).retryable;
+        } else {
+          delete current.retryable;
+        }
         delete current.nextAttemptAt;
         delete current.queuedSinceAt;
         current.updatedAt = failedAt;
-        let message = abortedAtCatch ? 'Generation stopped or timed out; no automatic retry was made' : error instanceof Error ? error.message : 'Generation failed';
+        let message = timedOut
+          ? `Generation timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality}); no automatic retry was made`
+          : abortedAtCatch
+            ? 'Generation stopped or timed out; no automatic retry was made'
+            : error instanceof Error
+              ? error.message
+              : 'Generation failed';
         if (key) message = message.replaceAll(key, '[redacted]');
         if (resumableJob(current) && current.model.provider === 'opendesign') message += ' Check the original Cloud task with action=resume without paying again.';
         current.error = message.slice(0, 500);
@@ -2408,6 +2501,7 @@ export class ModelGateway {
         const reconnectedCount = (finalTimings.reconnectedCount ?? 0) + attemptBusyRequeues;
         await this.saveResult(current, {
           cause,
+          ...(timedOut ? { structuredErrorCode: 'GENERATION_TIMED_OUT' } : {}),
           failurePhase,
           ...finalTimings,
           ...(reconnectedCount ? { reconnectedCount } : {}),

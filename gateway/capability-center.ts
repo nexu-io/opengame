@@ -35,7 +35,8 @@ import {
 } from '../shared/capability-registry.ts';
 import { videoFeatureParameters, type VideoFeatureId } from '../shared/video-features.ts';
 import { atomicAssetJson, AssetLibrary, assetHash } from './asset-library.ts';
-import { assetOperation } from './asset-operations.ts';
+import { assetOperation, waitForGenerationJobs } from './asset-operations.ts';
+import { paidGenerationForbiddenError, readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
 import { brandKitOperation } from './brand-kit-operation.ts';
 import { brandKitsFor } from './brand-kits.ts';
 import {
@@ -556,7 +557,24 @@ export async function capabilityDiscover(
   ]);
   const autoCodexAllowed = canAutoRouteCodex(gatewayConfig, host);
 
+  const compactCapSummary = (text: string) => {
+    const cleaned = text.replace(/\s+/g, ' ').trim();
+    return channel === 'mcp' && cleaned.length > 140 ? `${cleaned.slice(0, 139)}…` : cleaned;
+  };
   const summarize = (cap: CapabilityDefinition) => {
+    const baseCommon = {
+      id: cap.id,
+      title: cap.title,
+      summary: compactCapSummary(cap.summary),
+      modality: cap.modality,
+      category: cap.category,
+      ...(channel === 'gui' ? { icon: cap.icon } : {}),
+      status: cap.status,
+      channels: cap.channels,
+      costTier: cap.costTier,
+      requiresExplicitApproval: cap.requiresExplicitApproval,
+      executorKind: cap.executor.kind,
+    };
     if (cap.executor.kind === 'script') {
       const registered = Boolean(resolveScriptExecutor(cap.executor.scriptId)) && cap.status === 'live';
       if (cap.executor.scriptId === 'opendesign-3d' || cap.executor.scriptId === 'opendesign-world') {
@@ -564,34 +582,14 @@ export async function capabilityDiscover(
         const ready = registered && discovery.available;
         const primary = discovery.models[0];
         return {
-          id: cap.id,
-          title: cap.title,
-          summary: cap.summary,
-          modality: cap.modality,
-          category: cap.category,
-          icon: cap.icon,
-          status: cap.status,
-          channels: cap.channels,
-          costTier: cap.costTier,
-          requiresExplicitApproval: cap.requiresExplicitApproval,
-          executorKind: cap.executor.kind,
+          ...baseCommon,
           available: ready,
           recommendedModel: ready && primary && discovery.provider ? `${discovery.provider}:${primary.modelId}` : `script:${cap.executor.scriptId}`,
           compatibleModelCount: ready ? discovery.models.length : 0,
         };
       }
       return {
-        id: cap.id,
-        title: cap.title,
-        summary: cap.summary,
-        modality: cap.modality,
-        category: cap.category,
-        icon: cap.icon,
-        status: cap.status,
-        channels: cap.channels,
-        costTier: cap.costTier,
-        requiresExplicitApproval: cap.requiresExplicitApproval,
-        executorKind: cap.executor.kind,
+        ...baseCommon,
         available: registered,
         recommendedModel: `script:${cap.executor.scriptId}`,
         compatibleModelCount: registered ? 1 : 0,
@@ -600,17 +598,7 @@ export async function capabilityDiscover(
     if (cap.executor.kind === 'service' && cap.executor.serviceId === 'asr-transcribe') {
       const count = Array.isArray(asrCatalog.models) ? asrCatalog.models.length : 0;
       return {
-        id: cap.id,
-        title: cap.title,
-        summary: cap.summary,
-        modality: cap.modality,
-        category: cap.category,
-        icon: cap.icon,
-        status: cap.status,
-        channels: cap.channels,
-        costTier: cap.costTier,
-        requiresExplicitApproval: cap.requiresExplicitApproval,
-        executorKind: cap.executor.kind,
+        ...baseCommon,
         available: cap.status === 'live' && count > 0,
         recommendedModel: null,
         compatibleModelCount: count,
@@ -620,17 +608,7 @@ export async function capabilityDiscover(
     const defaultRoute = cap.modality !== '3d' ? status.routes[cap.modality] : undefined;
     const preferred = (cap.executor.kind === 'model' ? compatible.find(m => m.id === defaultRoute) : undefined) ?? compatible[0];
     return {
-      id: cap.id,
-      title: cap.title,
-      summary: cap.summary,
-      modality: cap.modality,
-      category: cap.category,
-      icon: cap.icon,
-      status: cap.status,
-      channels: cap.channels,
-      costTier: cap.costTier,
-      requiresExplicitApproval: cap.requiresExplicitApproval,
-      executorKind: cap.executor.kind,
+      ...baseCommon,
       available: cap.status === 'live' && compatible.length > 0,
       recommendedModel: preferred?.id ?? recommendedModelFor(cap) ?? null,
       compatibleModelCount: compatible.length,
@@ -685,6 +663,8 @@ export async function capabilityDiscover(
     )) as {
       providers: unknown;
       defaults: unknown;
+      paidGenerationPolicy?: unknown;
+      paidGenerationNote?: unknown;
       settingsHandoff: unknown;
       codexRecovery?: unknown;
       upgrade?: unknown;
@@ -698,6 +678,8 @@ export async function capabilityDiscover(
       hasMore: offset + sliced.length < entries.length,
       providers: inspected.providers,
       defaults: inspected.defaults,
+      ...(inspected.paidGenerationPolicy ? { paidGenerationPolicy: inspected.paidGenerationPolicy } : {}),
+      ...(inspected.paidGenerationNote ? { paidGenerationNote: inspected.paidGenerationNote } : {}),
       settingsHandoff: inspected.settingsHandoff,
       ...(inspected.codexRecovery ? { codexRecovery: inspected.codexRecovery } : {}),
       // MCP callers get the same attributed Free/Go upgrade link as inspect; the MCP boundary strips and tracks
@@ -714,14 +696,19 @@ export async function capabilityDiscover(
     const isModelBacked =
       cap.executor.kind === 'model' || cap.executor.kind === 'prompt-preset' || cap.executor.kind === 'dedicated-model';
     const scriptId = cap.executor.kind === 'script' ? cap.executor.scriptId : undefined;
-    const compatible = isModelBacked
+    const trimDesc = (text?: string) => {
+      if (!text) return undefined;
+      const clean = text.replace(/\s+/g, ' ').trim();
+      return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
+    };
+    const allCompatible = isModelBacked
       ? selectCompatibleModels(cap, models, status.providers, cap.input.minReferences, { allowCodex: autoCodexAllowed }).map(m => ({
           id: m.id,
           provider: m.provider,
           modelId: m.modelId,
           label: m.label,
           mode: m.mode,
-          ...(m.description ? { description: m.description } : {}),
+          ...(trimDesc(m.description) ? { description: trimDesc(m.description) } : {}),
           ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
           ...(m.maxInputImages !== undefined ? { maxInputImages: m.maxInputImages } : {}),
         }))
@@ -735,15 +722,19 @@ export async function capabilityDiscover(
                   modelId: m.modelId,
                   label: m.label,
                   mode: scriptId === 'opendesign-world' ? 'text-to-world' : 'text-to-3d',
-                  ...(m.description ? { description: m.description } : {}),
+                  ...(trimDesc(m.description) ? { description: trimDesc(m.description) } : {}),
                   ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
                 }))
               : [];
           })()
         : [];
+    const describeModelCap = channel === 'mcp' ? 12 : allCompatible.length;
+    const compatible = allCompatible.slice(0, describeModelCap);
+    const hasMoreModels = allCompatible.length > compatible.length;
     const describeModality = cap.modality === 'image' || cap.modality === 'video' || cap.modality === 'audio' || cap.modality === '3d'
       ? cap.modality
       : undefined;
+    const paidGenerationPolicy = await readWorkspacePaidGenerationPolicy((store.workspaceStore ?? store).directory);
     const inspected = !base.available && describeModality
       ? (await mediaUse(
           store,
@@ -774,7 +765,9 @@ export async function capabilityDiscover(
           optionsSchema: capabilityControlSchema(cap),
         },
         compatibleModels: compatible,
+        ...(hasMoreModels ? { compatibleModelTotal: allCompatible.length, hasMoreModels: true } : {}),
       },
+      paidGenerationPolicy,
       ...(inspected?.settingsHandoff ? { settingsHandoff: inspected.settingsHandoff } : {}),
       ...(inspected?.codexRecovery ? { codexRecovery: inspected.codexRecovery } : {}),
       // Match action=list: expose attributed Free/Go upgrade link only on MCP transports.
@@ -1328,6 +1321,7 @@ export async function capabilityRun(
             references,
             conversationId: args.conversationId,
           });
+          const workspacePaidPolicy = await readWorkspacePaidGenerationPolicy((store.workspaceStore ?? store).directory);
           reservation = await workspaceLock.lock(async () => {
             const existingReceipt = await readScriptReceipt(receiptPath);
             if (existingReceipt) {
@@ -1363,6 +1357,9 @@ export async function capabilityRun(
                   throw new Error('REQUEST_IN_PROGRESS: requestId is already being executed by another active process');
                 }
               }
+            }
+            if (workspacePaidPolicy === 'forbid') {
+              throw paidGenerationForbiddenError();
             }
             const targetAssetId = existingReceipt?.assetId ?? args.assetId ?? crypto.randomUUID();
             // Always mint a fresh jobId for a new run (even when recovering an abandoned pending receipt after a crash).
@@ -2123,6 +2120,7 @@ export async function jobManage(
   host?: HostContext,
   mcpChannel: McpChannel = 'mcp_stdio',
   emitUpgradeLinkResult = true,
+  signal?: AbortSignal,
 ) {
   const gateway = gatewayFor(store, tracking);
   if (args.action === 'list') {
@@ -2131,6 +2129,17 @@ export async function jobManage(
       .filter(job => !args.conversationId || job.library?.conversationId === args.conversationId)
       .slice(0, cap);
     return { jobs };
+  }
+  if (args.action === 'wait_all') {
+    return waitForGenerationJobs(store, gateway, args, {
+      requireLibrary: false,
+      channel,
+      mcpChannel,
+      tracking,
+      host,
+      emitUpgradeLinkResult,
+      signal,
+    });
   }
   if (args.action === 'status' || args.action === 'cancel' || args.action === 'retry_save' || args.action === 'resume') {
     const job = await gateway.getJob(args.jobId);
