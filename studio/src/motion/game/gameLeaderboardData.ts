@@ -188,14 +188,21 @@ export function buildRegionalTrendEntries(
 }
 
 /**
- * Display order of the live/curated leaderboard columns for the active region.
- * China-located users see WeChat Mini Game earners alongside China trends; other regions
- * surface Global H5, regional trends, blue-ocean opportunities, social hits, and new games first.
+ * Display order of the live/curated leaderboard tabs for the active region.
+ * Lead with OpenGame's localized, playable + remixable regional trends board so the landing view
+ * always opens on crisp covers and immediately responds to region switching. China-located users
+ * see WeChat Mini Game earners right beside China trends; other regions surface blue-ocean
+ * opportunities and global H5 games next.
  */
 export function boardOrderForRegion(region: MarketTrendRegion): readonly LeaderboardId[] {
   return region === 'cn'
-    ? ['h5_playable', 'market_trends', 'monetize', 'opportunities', 'social', 'new']
-    : ['h5_playable', 'market_trends', 'opportunities', 'social', 'new', 'monetize'];
+    ? ['market_trends', 'monetize', 'opportunities', 'h5_playable', 'social', 'new']
+    : ['market_trends', 'opportunities', 'h5_playable', 'social', 'new', 'monetize'];
+}
+
+/** Boards whose rankings or supply-gap scores change when the user switches the trend region. */
+export function isRegionScopedBoard(id: LeaderboardId): boolean {
+  return id === 'market_trends' || id === 'opportunities';
 }
 
 /**

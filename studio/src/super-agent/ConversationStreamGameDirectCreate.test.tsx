@@ -160,6 +160,11 @@ it('auto-sends a leaderboard Create-original pick exactly once while clearing pr
   await flush();
   await openLeaderboards();
 
+  const opportunitiesTab = container!.querySelector<HTMLButtonElement>('[role="tab"][data-board-tab="opportunities"]');
+  expect(opportunitiesTab).toBeTruthy();
+  await act(async () => { opportunitiesTab!.click(); });
+  await flush();
+
   const createOriginal = boardAction('opportunities');
   expect(createOriginal?.getAttribute('title')).toMatch(/^Create a game: /);
   await act(async () => { createOriginal!.click(); });

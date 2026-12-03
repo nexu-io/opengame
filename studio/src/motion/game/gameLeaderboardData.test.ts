@@ -19,6 +19,7 @@ import {
   boardOrderForRegion,
   buildGameLeaderboards,
   buildOpportunityBoard,
+  isRegionScopedBoard,
   LEADERBOARD_IP_EXCLUDED,
   LEADERBOARD_SIZE,
   leaderboardAuthor,
@@ -321,9 +322,15 @@ it('re-ranks blue-ocean opportunities and orders leaderboard columns for the act
   );
   expect(usOpp.entries.map(entry => entry.rank)).toEqual(usOpp.entries.map((_, index) => index + 1));
 
-  expect(boardOrderForRegion('cn')).toEqual(['h5_playable', 'market_trends', 'monetize', 'opportunities', 'social', 'new']);
-  expect(boardOrderForRegion('us')).toEqual(['h5_playable', 'market_trends', 'opportunities', 'social', 'new', 'monetize']);
-  expect(boardOrderForRegion('global')).toEqual(['h5_playable', 'market_trends', 'opportunities', 'social', 'new', 'monetize']);
+  expect(boardOrderForRegion('cn')).toEqual(['market_trends', 'monetize', 'opportunities', 'h5_playable', 'social', 'new']);
+  expect(boardOrderForRegion('us')).toEqual(['market_trends', 'opportunities', 'h5_playable', 'social', 'new', 'monetize']);
+  expect(boardOrderForRegion('global')).toEqual(['market_trends', 'opportunities', 'h5_playable', 'social', 'new', 'monetize']);
+  expect(isRegionScopedBoard('market_trends')).toBe(true);
+  expect(isRegionScopedBoard('opportunities')).toBe(true);
+  expect(isRegionScopedBoard('h5_playable')).toBe(false);
+  expect(isRegionScopedBoard('monetize')).toBe(false);
+  expect(isRegionScopedBoard('social')).toBe(false);
+  expect(isRegionScopedBoard('new')).toBe(false);
 });
 
 it('uses neutral global geographic labels instead of domestic/overseas phrasing in CJK locales', () => {
