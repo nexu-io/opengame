@@ -999,13 +999,22 @@ test('paid OpenDesign account and opendesign API key outrank local Codex for def
   const freeSubmit = await gateway.submit({ modality: 'image', prompt: 'Free member fallback', library: {} }, codexHost);
   assert.equal(freeSubmit.model.id, 'codex:image-generation');
 
-  // 7. Signed-out + no opendesign key + Codex on Codex host -> still auto-selects codex.
+  // 7. Signed-in with unknown entitlement (billingUnavailable: true, e.g. fresh sign-in with 403 billing read)
+  //    must NOT outrank a working local Codex default.
+  accountSummary = { state: 'signed-in', billingUnavailable: true };
+  liveAccountModels = accountImageModels;
+  const unknownEntitlementStatus = await gateway.status(false, { host: codexHost });
+  assert.equal(unknownEntitlementStatus.capabilities.find(c => c.modality === 'image')?.selectedModelId, 'codex:image-generation');
+  const unknownEntitlementSubmit = await gateway.submit({ modality: 'image', prompt: 'Unknown entitlement fallback', library: {} }, codexHost);
+  assert.equal(unknownEntitlementSubmit.model.id, 'codex:image-generation');
+
+  // 8. Signed-out + no opendesign key + Codex on Codex host -> still auto-selects codex.
   accountSummary = { state: 'signed-out' };
   liveAccountModels = [];
   const signedOutStatus = await gateway.status(false, { host: codexHost });
   assert.equal(signedOutStatus.capabilities.find(c => c.modality === 'image')?.selectedModelId, 'codex:image-generation');
 
-  // 8. Non-image modalities (e.g. audio with both AtlasCloud and OpenDesign keys) keep existing BYOK precedence.
+  // 9. Non-image modalities (e.g. audio with both AtlasCloud and OpenDesign keys) keep existing BYOK precedence.
   await gateway.configureProvider('atlascloud', { apiKey: 'atlas-key-audio-test', enabled: true });
   await gateway.configureProvider('opendesign', { apiKey: 'od-key-priority-test', baseUrl: 'https://cloud.example', enabled: true });
   gateway.options.fetcher = (async () => Response.json({

@@ -1026,6 +1026,15 @@ export class ModelGateway {
       ...(entitledAccountModelIds.length ? { entitledModelIds: entitledAccountModelIds } : {}),
     });
     const autoCodexAllowed = canAutoRouteCodex(config, options.host);
+    const entitledAccountModelSet = new Set(entitledAccountModelIds);
+    const defaultImageRank = (model: Model) => {
+      if (model.provider === 'account') {
+        const confirmed = effectiveAccountMedia.mediaEntitlement === 'included'
+          || entitledAccountModelSet.has(model.id);
+        return confirmed ? defaultGatewayProviderRank('account') : 3;
+      }
+      return defaultGatewayProviderRank(model.provider);
+    };
     const capabilities = modalities.map(kind => {
       const runnable = sortModelsWithinProviders(
         models.filter(model => model.modality === kind && isModelRunnableOnProvider(model, providers)),
@@ -1035,7 +1044,7 @@ export class ModelGateway {
         : runnable.filter(model => model.provider !== 'codex');
       const autoSelectable = kind === 'image'
         ? [...baseAutoSelectable].sort(
-          (a, b) => defaultGatewayProviderRank(a.provider) - defaultGatewayProviderRank(b.provider),
+          (a, b) => defaultImageRank(a) - defaultImageRank(b),
         )
         : baseAutoSelectable;
       const routed = config.routes[kind];
