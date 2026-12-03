@@ -21,6 +21,21 @@ import {
 import { withProcessLock } from '../shared/process-lock.ts';
 import { phase1Tools } from '../shared/phase1-tools.ts';
 import type { WorkspaceStore } from '../workspace.ts';
+import {
+  assertPaidExecutionAllowed,
+  collectBatchPaidScopes,
+  hashBatchTarget,
+  isPaidGrantValidForScope,
+  mintAuthorityGrant,
+  type AutomationCallerAuthority,
+  type PaidApprovalGrant,
+  type PaidExecutionGuard,
+  type StoredPaidApprovalPolicy,
+} from './paid-approval.ts';
+
+type StoredContentBatchJob = ContentBatchJob & {
+  paidApproval?: StoredPaidApprovalPolicy;
+};
 
 const TOOLS_WITH_TOP_LEVEL_REQUEST_ID = new Set<string>(
   phase1Tools
@@ -29,12 +44,13 @@ const TOOLS_WITH_TOP_LEVEL_REQUEST_ID = new Set<string>(
 );
 
 export type BatchExecutionHost = {
-  callMcpTool: (tool: string, args: Record<string, unknown>) => Promise<any>;
+  callMcpTool: (tool: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<any>;
   runAgentOptimization: (
     batch: ContentBatchJob,
     item: BatchItemRecord,
     signal: AbortSignal,
   ) => Promise<{ chatId: string; summary?: string; outputs?: BatchItemOutputRef[] }>;
+  withPaidGuard?: (guard: PaidExecutionGuard) => BatchExecutionHost;
 };
 
 const UUID_RE = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -168,6 +184,7 @@ export class ContentBatchService {
   readonly lockPath: string;
   private activeControllers = new Map<string, AbortController>();
   private activeExecutions = new Map<string, Promise<ContentBatchJob>>();
+  private startingBatchIds = new Set<string>();
 
   constructor(directory: string) {
     this.directory = directory;
@@ -247,6 +264,7 @@ export class ContentBatchService {
   async create(
     input: ContentBatchCreateInput,
     host?: BatchExecutionHost,
+    options: { paidGuard?: PaidExecutionGuard; callerAuthority?: AutomationCallerAuthority; signal?: AbortSignal } = {},
   ): Promise<{ batch: ContentBatchJob; replayed?: boolean }> {
     if (!input || typeof input !== 'object') {
       throw new Error('INVALID_ARGUMENT: Batch input object required');
@@ -263,7 +281,10 @@ export class ContentBatchService {
       throw new Error('INVALID_ARGUMENT: Invalid requestId');
     }
 
-    const recipe = input.recipeId ? BATCH_RECIPES.find(item => item.id === input.recipeId) : undefined;
+    const normalizedRecipeId = typeof input.recipeId === 'string' && input.recipeId.trim()
+      ? input.recipeId.trim()
+      : undefined;
+    const recipe = normalizedRecipeId ? BATCH_RECIPES.find(item => item.id === normalizedRecipeId) : undefined;
     const pipeline: BatchPipelineStep[] = Array.isArray(input.pipeline)
       ? input.pipeline
       : recipe?.pipeline
@@ -277,9 +298,43 @@ export class ContentBatchService {
         if (!step?.id || !step?.tool || typeof step.tool !== 'string' || !step.tool.startsWith('openmotion_')) {
           throw new Error(`INVALID_ARGUMENT: Invalid pipeline step tool "${String(step?.tool)}"`);
         }
-        if (step.tool === 'openmotion_assets_use' && step.arguments?.action === 'batch') {
-          throw new Error('INVALID_ARGUMENT: Recursive batch invocation inside pipeline is forbidden');
+        if (!step.arguments || typeof step.arguments !== 'object' || Array.isArray(step.arguments)) {
+          throw new Error(`INVALID_ARGUMENT: Pipeline step "${step.id}" arguments must be an object`);
         }
+        const stepAction = typeof step.arguments.action === 'string' ? step.arguments.action.trim() : '';
+        // Mirrors TriggerService.validateTarget: a batch grant is scoped to resourceKind "batch", so a
+        // pipeline step that re-enters the trigger or batch actions can never pass TriggerService approval
+        // checks. Reject it at creation time instead of failing a live approved run.
+        if (
+          (step.tool === 'openmotion_assets_use' || step.tool === 'openmotion_assets')
+          && (
+            stepAction === 'batch'
+            || stepAction === 'trigger'
+            || (stepAction.includes('{{') && stepAction.includes('}}'))
+          )
+        ) {
+          throw new Error('INVALID_ARGUMENT: Recursive or templated trigger/batch invocation inside pipeline is forbidden');
+        }
+      }
+    }
+
+    const autoStart = input.autoStart === true;
+    const paidGuard = options.paidGuard;
+    const paidScopes = collectBatchPaidScopes({ mode: input.mode, recipeId: normalizedRecipeId, pipeline });
+    const createTargetHash = hashBatchTarget({
+      mode: input.mode,
+      recipeId: recipe?.id ?? normalizedRecipeId,
+      pipeline,
+      promptTemplate: typeof input.promptTemplate === 'string' && input.promptTemplate ? input.promptTemplate : recipe?.promptTemplate,
+      criteria: Array.isArray(input.criteria) ? input.criteria : recipe?.criteria,
+      agentConfig: input.agentConfig,
+      scenarioConfig: input.scenarioConfig ?? recipe?.scenarioConfig,
+      sharedVariables: input.sharedVariables,
+      items: input.items,
+    });
+    if (autoStart && paidGuard?.enforce && paidScopes.length > 0) {
+      for (const scope of paidScopes) {
+        assertPaidExecutionAllowed(paidGuard, scope, title, { kind: 'batch', targetHash: createTargetHash });
       }
     }
 
@@ -288,7 +343,7 @@ export class ContentBatchService {
         const index = await this.readIndex();
         const existingId = index.requestMap[input.requestId];
         if (existingId) {
-          const existing = await jsonFile<ContentBatchJob | null>(this.jobFile(existingId), null);
+          const existing = await jsonFile<StoredContentBatchJob | null>(this.jobFile(existingId), null);
           if (existing) return { batch: existing, replayed: true };
         }
       }
@@ -301,7 +356,7 @@ export class ContentBatchService {
           id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 80) : `item-${idx + 1}`,
           index: idx,
           label,
-          ...(item.target ? { target: item.target } : {}),
+          ...(item.target && typeof item.target === 'object' ? { target: item.target } : {}),
           variables: item.variables && typeof item.variables === 'object' ? structuredClone(item.variables) : {},
           ...(typeof item.prompt === 'string' && item.prompt.trim()
             ? { prompt: item.prompt.trim().slice(0, BATCH_LIMITS.maxPromptChars) }
@@ -314,16 +369,29 @@ export class ContentBatchService {
         };
       });
 
-      const job: ContentBatchJob = {
+      const jobId = randomUUID();
+      const boundGrant: PaidApprovalGrant | undefined =
+        autoStart && paidGuard?.grant && paidScopes.every(scope =>
+          isPaidGrantValidForScope(paidGuard.grant, scope, { kind: 'batch', id: jobId, targetHash: createTargetHash }),
+        )
+          ? {
+              ...paidGuard.grant,
+              resourceKind: 'batch',
+              resourceId: jobId,
+              targetHash: createTargetHash,
+            }
+          : undefined;
+      const shouldScope = Boolean(paidGuard?.scopeNewAutomation || paidGuard?.enforce);
+      const job: StoredContentBatchJob = {
         schemaVersion: 1,
-        id: randomUUID(),
+        id: jobId,
         ...(input.requestId ? { requestId: input.requestId } : {}),
         title,
         ...(typeof input.description === 'string' && input.description.trim()
           ? { description: input.description.trim().slice(0, 1000) }
           : {}),
         mode: input.mode,
-        ...(recipe ? { recipeId: recipe.id } : input.recipeId ? { recipeId: input.recipeId } : {}),
+        ...(recipe ? { recipeId: recipe.id } : normalizedRecipeId ? { recipeId: normalizedRecipeId } : {}),
         state: 'draft',
         concurrency: clampConcurrency(input.concurrency ?? recipe?.defaultConcurrency, input.mode),
         sharedVariables:
@@ -331,7 +399,7 @@ export class ContentBatchService {
             ? structuredClone(input.sharedVariables)
             : {},
         pipeline,
-        ...(input.promptTemplate
+        ...(typeof input.promptTemplate === 'string' && input.promptTemplate
           ? { promptTemplate: input.promptTemplate.slice(0, BATCH_LIMITS.maxPromptChars) }
           : recipe?.promptTemplate
             ? { promptTemplate: recipe.promptTemplate }
@@ -349,6 +417,7 @@ export class ContentBatchService {
             : {}),
         items,
         counts: computeCounts(items),
+        ...(shouldScope ? { paidApproval: { mode: 'scoped', ...(boundGrant ? { grant: boundGrant } : {}) } } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -356,8 +425,17 @@ export class ContentBatchService {
       return { batch: job, replayed: false };
     });
 
-    if (input.autoStart && !created.replayed && host) {
-      const started = await this.start(created.batch.id, host, { wait: input.wait === true });
+    if (autoStart && !created.replayed && host) {
+      const storedGrant = (created.batch as StoredContentBatchJob).paidApproval?.grant;
+      const startGuard: PaidExecutionGuard | undefined = paidGuard
+        ? { ...paidGuard, ...(storedGrant ? { grant: storedGrant } : {}) }
+        : undefined;
+      const started = await this.start(created.batch.id, host, {
+        wait: input.wait === true,
+        paidGuard: startGuard,
+        callerAuthority: options.callerAuthority,
+        signal: options.signal,
+      });
       return { batch: started, replayed: false };
     }
     return created;
@@ -366,22 +444,100 @@ export class ContentBatchService {
   async start(
     id: string,
     host: BatchExecutionHost,
-    options: { wait?: boolean; onlyFailed?: boolean } = {},
+    options: {
+      wait?: boolean;
+      onlyFailed?: boolean;
+      paidGuard?: PaidExecutionGuard;
+      callerAuthority?: AutomationCallerAuthority;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<ContentBatchJob> {
     const validId = validateUuid(id, 'batchId');
+    const waitExisting = async (running: Promise<ContentBatchJob>): Promise<ContentBatchJob> => {
+      if (!options.wait) return this.loadJob(validId);
+      if (!options.signal) return running;
+      if (options.signal.aborted) throw new Error('Batch wait aborted');
+      let onAbort: (() => void) | undefined;
+      try {
+        return await Promise.race([
+          running,
+          new Promise<never>((_resolve, reject) => {
+            onAbort = () => reject(new Error('Batch wait aborted'));
+            options.signal!.addEventListener('abort', onAbort, { once: true });
+          }),
+        ]);
+      } finally {
+        if (onAbort) options.signal.removeEventListener('abort', onAbort);
+      }
+    };
+
     const existingRun = this.activeExecutions.get(validId);
     if (existingRun) {
-      return options.wait ? existingRun : this.loadJob(validId);
+      return waitExisting(existingRun);
     }
 
     const controller = new AbortController();
+    let effectiveGuard: PaidExecutionGuard | undefined;
+    let startedHere = false;
     const initial = await withProcessLock(this.lockPath, async () => {
-      const job = await this.loadJob(validId);
-      if (job.state === 'running') return job;
+      const job = (await this.loadJob(validId)) as StoredContentBatchJob;
+      if (job.state === 'running' && (this.activeExecutions.has(validId) || this.startingBatchIds.has(validId))) {
+        return job;
+      }
+
+      const paidScopes = collectBatchPaidScopes(job);
+      const targetHash = hashBatchTarget(job);
+      const enforce = Boolean(options.paidGuard?.enforce || job.paidApproval?.mode === 'scoped');
+      const authorityGrant = !options.paidGuard?.enforce && options.callerAuthority && paidScopes.length > 0
+        ? mintAuthorityGrant(options.callerAuthority, paidScopes, { kind: 'batch', id: job.id, targetHash })
+        : undefined;
+      const incomingGrant = options.paidGuard?.grant ?? authorityGrant;
+      const incomingGrantValid = Boolean(
+        incomingGrant
+        && paidScopes.every(scope =>
+          isPaidGrantValidForScope(incomingGrant, scope, { kind: 'batch', id: job.id, targetHash }),
+        ),
+      );
+      // Never reuse historical stored grants across start/retryFailed calls; each scoped run requires
+      // a fresh approved grant (including autoStart's bound grant) or explicit GUI/external-MCP authority.
+      const activeGrant: PaidApprovalGrant | undefined = incomingGrantValid
+        ? {
+            ...incomingGrant!,
+            resourceKind: 'batch',
+            resourceId: job.id,
+            targetHash,
+          }
+        : undefined;
+
+      if (enforce && paidScopes.length > 0) {
+        const checkGuard: PaidExecutionGuard = { enforce: true, grant: activeGrant };
+        for (const scope of paidScopes) {
+          assertPaidExecutionAllowed(checkGuard, scope, job.title, { kind: 'batch', id: job.id, targetHash });
+        }
+      }
+      if (enforce) {
+        effectiveGuard = {
+          enforce: true,
+          ...(activeGrant ? { grant: activeGrant } : {}),
+          parentChatId: activeGrant?.parentChatId ?? options.paidGuard?.parentChatId,
+          scopeNewAutomation: true,
+        };
+        if (activeGrant && job.paidApproval?.mode === 'scoped') {
+          job.paidApproval = { mode: 'scoped', grant: activeGrant };
+        }
+      }
+
       if (options.onlyFailed) {
         let resetAny = false;
         for (const item of job.items) {
           if (item.state === 'failed' || item.state === 'cancelled') {
+            item.state = 'pending';
+            item.error = undefined;
+            resetAny = true;
+          } else if (item.state === 'running') {
+            // A persisted "running" item during a retry means a previous process exited mid-flight; live
+            // runs are already guarded by activeExecutions/startingBatchIds above, so nothing is executing
+            // it anymore. Reset it to pending so retryFailed does not leave the batch stuck.
             item.state = 'pending';
             item.error = undefined;
             resetAny = true;
@@ -401,21 +557,39 @@ export class ContentBatchService {
       job.finishedAt = undefined;
       job.error = undefined;
       await this.saveJobLocked(job);
+      startedHere = true;
+      this.startingBatchIds.add(validId);
       return job;
     });
 
-    if (initial.state !== 'running') {
+    if (!startedHere) {
+      const running = this.activeExecutions.get(validId);
+      if (running) return waitExisting(running);
       return initial;
     }
 
-    this.activeControllers.set(validId, controller);
-    const execution = this.runPool(validId, host, controller.signal).finally(() => {
-      this.activeControllers.delete(validId);
-      if (this.activeExecutions.get(validId) === execution) {
-        this.activeExecutions.delete(validId);
+    let execution: Promise<ContentBatchJob>;
+    try {
+      const waitSignal = options.wait ? options.signal : undefined;
+      const onWaitAbort = () => controller.abort();
+      if (waitSignal) {
+        if (waitSignal.aborted) controller.abort();
+        else waitSignal.addEventListener('abort', onWaitAbort, { once: true });
       }
-    });
-    this.activeExecutions.set(validId, execution);
+
+      const runHost = effectiveGuard && host.withPaidGuard ? host.withPaidGuard(effectiveGuard) : host;
+      this.activeControllers.set(validId, controller);
+      execution = this.runPool(validId, runHost, controller.signal).finally(() => {
+        if (waitSignal) waitSignal.removeEventListener('abort', onWaitAbort);
+        this.activeControllers.delete(validId);
+        if (this.activeExecutions.get(validId) === execution) {
+          this.activeExecutions.delete(validId);
+        }
+      });
+      this.activeExecutions.set(validId, execution);
+    } finally {
+      this.startingBatchIds.delete(validId);
+    }
 
     if (options.wait) {
       return execution;
@@ -426,7 +600,12 @@ export class ContentBatchService {
   async retryFailed(
     id: string,
     host: BatchExecutionHost,
-    options: { wait?: boolean } = {},
+    options: {
+      wait?: boolean;
+      paidGuard?: PaidExecutionGuard;
+      callerAuthority?: AutomationCallerAuthority;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<ContentBatchJob> {
     return this.start(id, host, { ...options, onlyFailed: true });
   }
@@ -488,7 +667,7 @@ export class ContentBatchService {
               resolvedArgs.requestId = stepRequestId;
             }
             try {
-              const stepResult = await host.callMcpTool(step.tool, resolvedArgs);
+              const stepResult = await host.callMcpTool(step.tool, resolvedArgs, signal);
               stepOutputs[step.id] = stepResult;
               outputs = mergeOutputs(outputs, extractStepOutputs(step.tool, stepResult));
             } catch (err) {
@@ -747,6 +926,7 @@ export async function contentBatchOperation(
   service: ContentBatchService,
   input: Record<string, any>,
   host: BatchExecutionHost,
+  options: { paidGuard?: PaidExecutionGuard; callerAuthority?: AutomationCallerAuthority; signal?: AbortSignal } = {},
 ) {
   const command = String(input?.command || '');
   switch (command) {
@@ -757,13 +937,27 @@ export async function contentBatchOperation(
     case 'get':
       return { batch: await service.get(input.batchId) };
     case 'create':
-      return service.create(input as unknown as ContentBatchCreateInput, host);
+      return service.create(input as unknown as ContentBatchCreateInput, host, options);
     case 'start':
-      return { batch: await service.start(input.batchId, host, { wait: input.wait === true }) };
+      return {
+        batch: await service.start(input.batchId, host, {
+          wait: input.wait === true,
+          paidGuard: options.paidGuard,
+          callerAuthority: options.callerAuthority,
+          signal: options.signal,
+        }),
+      };
     case 'cancel':
       return { batch: await service.cancel(input.batchId) };
     case 'retry_failed':
-      return { batch: await service.retryFailed(input.batchId, host, { wait: input.wait === true }) };
+      return {
+        batch: await service.retryFailed(input.batchId, host, {
+          wait: input.wait === true,
+          paidGuard: options.paidGuard,
+          callerAuthority: options.callerAuthority,
+          signal: options.signal,
+        }),
+      };
     case 'export':
       return { bundle: await service.exportBundle(input.batchId) };
     default:

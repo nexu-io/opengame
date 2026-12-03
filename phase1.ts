@@ -18,6 +18,7 @@ import { contentBatchOperation, contentBatchesFor } from './gateway/content-batc
 import { triggerOperation, triggersFor } from './gateway/triggers.ts';
 import { webPublishOperation } from './gateway/web-publish-ops.ts';
 import { createAutomationHost } from './gateway/automation-host.ts';
+import { assertPaidExecutionAllowed, type AutomationCallerAuthority, type PaidExecutionGuard } from './gateway/paid-approval.ts';
 import { designProjectsFor, dispatchDesignTool } from './design-projects.ts';
 import { MotionProjectService, motionPreviewHandoff } from './motion-projects.ts';
 import { dispatchKernelTool, type KernelDispatchOptions } from './kernel-dispatcher.ts';
@@ -141,7 +142,7 @@ export class Phase1Service {
     }
   }
 
-  async call(name: string, args: any, host?: HostContext, options?: { attributeEntry?: boolean; channel?: 'gui' | 'mcp'; mcpChannel?: McpChannel; emitUpgradeLinkResult?: boolean }) {
+  async call(name: string, args: any, host?: HostContext, options?: { attributeEntry?: boolean; channel?: 'gui' | 'mcp'; mcpChannel?: McpChannel; emitUpgradeLinkResult?: boolean; paidGuard?: PaidExecutionGuard; callerAuthority?: AutomationCallerAuthority; signal?: AbortSignal }) {
     const requestedName = publicToolName(name);
     name = legacyToolName(name);
     try {
@@ -169,7 +170,7 @@ export class Phase1Service {
     }
   }
 
-  private async invoke(name: string, args: any, host?: HostContext, requestedName = publicToolName(name), options?: { attributeEntry?: boolean; channel?: 'gui' | 'mcp'; mcpChannel?: McpChannel; emitUpgradeLinkResult?: boolean }) {
+  private async invoke(name: string, args: any, host?: HostContext, requestedName = publicToolName(name), options?: { attributeEntry?: boolean; channel?: 'gui' | 'mcp'; mcpChannel?: McpChannel; emitUpgradeLinkResult?: boolean; paidGuard?: PaidExecutionGuard; callerAuthority?: AutomationCallerAuthority; signal?: AbortSignal }) {
     const definition = phase1Tools.find(tool => tool.name === requestedName);
     if (!definition) throw new Error('MCP_TOOL_NOT_EXPOSED: ' + name);
     args = normalizeToolInput(definition.inputSchema, args);
@@ -191,9 +192,14 @@ export class Phase1Service {
     if (name === 'motion_get_template') return templateCatalogFor(this.store.directory).detail(args.templateId);
     if (name === 'motion_list_skills') return templateCatalogFor(this.store.directory).skillIndex();
     if (name === 'motion_get_skill') return templateCatalogFor(this.store.directory).skillDetail(args.skillId);
-    if (name === 'motion_get_project' && !args.projectId) return this.dispatch(name, args, host);
+    if (name === 'motion_get_project' && !args.projectId) return this.dispatch(name, args, host, options?.channel ?? 'mcp', options?.mcpChannel ?? 'mcp_stdio', options?.emitUpgradeLinkResult ?? true, options?.paidGuard, options?.callerAuthority, options?.signal);
+    // Batch and trigger orchestrators use their own process locks and invoke inner MCP tools or child Super Agent turns;
+    // running them outside runSerialized prevents re-entrancy deadlocks (P1-17) while leaf calls still serialize.
+    if (name === 'motion_assets' && (args.action === 'batch' || args.action === 'trigger')) {
+      return this.dispatch(name, args, host, options?.channel ?? 'mcp', options?.mcpChannel ?? 'mcp_stdio', options?.emitUpgradeLinkResult ?? true, options?.paidGuard, options?.callerAuthority, options?.signal);
+    }
     return this.runSerialized(async () => {
-      const result = await this.dispatch(name, args, host, options?.channel ?? 'mcp', options?.mcpChannel ?? 'mcp_stdio', options?.emitUpgradeLinkResult ?? true);
+      const result = await this.dispatch(name, args, host, options?.channel ?? 'mcp', options?.mcpChannel ?? 'mcp_stdio', options?.emitUpgradeLinkResult ?? true, options?.paidGuard, options?.callerAuthority, options?.signal);
       if (name === 'motion_edit_project' || name === 'motion_restore_version') {
         const owner = this.store.projectCatalog().sessions!.find(session => session.artifacts.some(artifact => artifact.projectId === args.projectId))!;
         result.previewHandoff = motionPreviewHandoff(this.context.origin(), {
@@ -329,7 +335,7 @@ export class Phase1Service {
   review(args: any, objectId?: string, host?: HostContext) { return this.motion.review(args, objectId, host); }
   importAssets(args: any, options?: { receiptName: string; reusePinnedContent: boolean }) { return this.motion.importAssets(args, options); }
 
-  async dispatch(name: string, args: any, host?: HostContext, channel: 'gui' | 'mcp' = 'mcp', mcpChannel: McpChannel = 'mcp_stdio', emitUpgradeLinkResult = true): Promise<any> {
+  async dispatch(name: string, args: any, host?: HostContext, channel: 'gui' | 'mcp' = 'mcp', mcpChannel: McpChannel = 'mcp_stdio', emitUpgradeLinkResult = true, paidGuard?: PaidExecutionGuard, callerAuthority?: AutomationCallerAuthority, signal?: AbortSignal): Promise<any> {
     if (name.startsWith('motion_game_')) return dispatchGameTool(name, args, this.store.directory, this.runtimeRoot);
     if (name === 'motion_design_catalog' || name === 'motion_design_project' || name === 'motion_design_edit' || name === 'motion_design_comments') {
       return dispatchDesignTool(name, args, this.store.directory, this.context.origin(), ref => new AssetLibrary(this.store).resolve(ref));
@@ -339,9 +345,17 @@ export class Phase1Service {
     if (name === 'motion_assets') {
       if (args.action === 'brand_kit') return brandKitOperation(brandKitsFor(this.store.directory), args.brandKit, this.context.origin());
       if (args.action === 'scenario') {
+        if (args.scenario?.command === 'generate') {
+          assertPaidExecutionAllowed(paidGuard, 'scenario.generate', 'openmotion_assets_use(action=scenario, command=generate)');
+        }
         return scenarioOperation(scenarioRunsFor(this.store, this.context.tracking), args.scenario, {
           origin: () => this.context.origin(),
-          assets: input => assetOperation(this.store, input, (i, o) => this.importAssets(i, o), this.context.tracking, channel, host, mcpChannel, true, 'scenario'),
+          assets: input => {
+            if (input?.action === 'generate') {
+              assertPaidExecutionAllowed(paidGuard, 'asset.generate', 'scenario.generate asset submission');
+            }
+            return assetOperation(this.store, input, (i, o) => this.importAssets(i, o), this.context.tracking, channel, host, mcpChannel, true, 'scenario');
+          },
           design: designProjectsFor(this.store.directory),
           resolveAsset: ref => new AssetLibrary(this.store).resolve(ref),
           createMotionProject: input => this.motion.createProject(input),
@@ -354,8 +368,12 @@ export class Phase1Service {
           origin: this.context.origin,
           phase1: () => this,
           runtimeRoot: this.runtimeRoot,
+          paidGuard,
         });
-        return contentBatchOperation(contentBatchesFor(this.store), args.batch, automationHost);
+        const opOpts = paidGuard || callerAuthority || signal
+          ? { ...(paidGuard ? { paidGuard } : {}), ...(callerAuthority ? { callerAuthority } : {}), ...(signal ? { signal } : {}) }
+          : undefined;
+        return contentBatchOperation(contentBatchesFor(this.store), args.batch, automationHost, opOpts);
       }
       if (args.action === 'trigger') {
         const automationHost = createAutomationHost({
@@ -363,24 +381,44 @@ export class Phase1Service {
           origin: this.context.origin,
           phase1: () => this,
           runtimeRoot: this.runtimeRoot,
+          paidGuard,
         });
-        return triggerOperation(triggersFor(this.store), args.trigger, automationHost);
+        const opOpts = paidGuard || callerAuthority || signal
+          ? { ...(paidGuard ? { paidGuard } : {}), ...(callerAuthority ? { callerAuthority } : {}), ...(signal ? { signal } : {}) }
+          : undefined;
+        return triggerOperation(triggersFor(this.store), args.trigger, automationHost, opOpts);
       }
       if (args.action === 'web_publish') {
         return webPublishOperation(this.store, args.webPublish, this.context.origin());
       }
       if (args.action === 'transcript') {
+        if (args.transcript?.command === 'submit') {
+          assertPaidExecutionAllowed(paidGuard, 'transcript.submit', 'openmotion_assets_use(action=transcript, command=submit)');
+        }
         return this.motion.captionsOperation(args.transcript);
+      }
+      if (args.action === 'generate') {
+        assertPaidExecutionAllowed(paidGuard, 'asset.generate', 'openmotion_assets_use(action=generate)');
       }
       return assetOperation(this.store, args, (input, importOptions) => this.importAssets(input, importOptions), this.context.tracking, channel, host, mcpChannel, emitUpgradeLinkResult);
     }
     if (name === 'motion_capability_discover') return capabilityDiscover(this.store, args, this.context.tracking, channel, host, mcpChannel);
-    if (name === 'motion_capability_run') return capabilityRun(this.store, args, this.context.tracking, 'mcp', host);
+    if (name === 'motion_capability_run') {
+      if ((args.action === undefined || args.action === 'run') && args.dryRun !== true) {
+        assertPaidExecutionAllowed(paidGuard, 'capability.run', `openmotion_capability_run(${String(args.capabilityId ?? '')})`);
+      }
+      return capabilityRun(this.store, args, this.context.tracking, 'mcp', host);
+    }
     if (name === 'motion_job_manage') return jobManage(this.store, args, this.context.tracking, channel, host, mcpChannel, emitUpgradeLinkResult);
     if (name === 'motion_asset_manage') {
       return assetManage(this.store, args, (input, options) => this.importAssets(input, options), this.context.origin(), this.context.tracking);
     }
-    if (name === 'motion_media_use') return mediaUse(this.store, args, this.context.tracking, host, { channel, mcpChannel, emitUpgradeLinkResult });
+    if (name === 'motion_media_use') {
+      if (args.action === 'generate') {
+        assertPaidExecutionAllowed(paidGuard, 'asset.generate', 'openmotion_media_use(action=generate)');
+      }
+      return mediaUse(this.store, args, this.context.tracking, host, { channel, mcpChannel, emitUpgradeLinkResult });
+    }
     if (name === 'motion_get_project' && !args.projectId) {
       if (args.file || args.exportJobId || args.expectedRevision || args.workId || args.includeVideo) throw new ToolInputError('projectId is required for details', 'projectId', 'missing');
       return this.motion.listProjects(args);

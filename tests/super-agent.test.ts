@@ -7253,3 +7253,1276 @@ test('carries unfinished game draft across turns, reuses untouched draft on dupl
     await service.close();
   }
 }));
+
+test('OPEND-6098: gates normalized paid sub-actions (scenario/transcript/batch/trigger), enforces scoped grants, and avoids P1-17 runSerialized deadlock', () => fixture(async store => {
+  const { Phase1Service } = await import('../phase1.ts');
+  const { pluginRoot } = await import('../hyperframes.ts');
+  const { scenarioRunsFor } = await import('../gateway/scenario-runs.ts');
+  const { contentBatchesFor } = await import('../gateway/content-batch.ts');
+  const { triggersFor } = await import('../gateway/triggers.ts');
+
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: async fn => fn(),
+    cancel: async () => ({ cancelled: true }),
+  });
+
+  // Track any real dispatch into paid leaf actions on Phase1Service.
+  let paidLeafDispatches = 0;
+  const origDispatch = phase1.dispatch.bind(phase1);
+  phase1.dispatch = (async (name: string, args: any, ...rest: any[]) => {
+    const paidGuard = rest[4];
+    if (
+      (name === 'motion_assets' && args?.action === 'generate')
+      || (name === 'motion_media_use' && args?.action === 'generate')
+      || (name === 'motion_capability_run' && (args?.action === undefined || args?.action === 'run') && args?.dryRun !== true)
+    ) {
+      const { assertPaidExecutionAllowed } = await import('../gateway/paid-approval.ts');
+      assertPaidExecutionAllowed(paidGuard, name === 'motion_capability_run' ? 'capability.run' : 'asset.generate', name);
+      paidLeafDispatches += 1;
+      return { ok: true, mockedPaid: true, tool: name, action: args?.action ?? 'run' };
+    }
+    if (name === 'motion_assets' && args?.action === 'scenario' && args?.scenario?.command === 'generate') {
+      const { assertPaidExecutionAllowed } = await import('../gateway/paid-approval.ts');
+      assertPaidExecutionAllowed(paidGuard, 'scenario.generate', 'scenario.generate');
+      paidLeafDispatches += 1;
+      return { ok: true, mockedPaid: true, tool: 'scenario.generate' };
+    }
+    if (name === 'motion_assets' && args?.action === 'transcript' && args?.transcript?.command === 'submit') {
+      const { assertPaidExecutionAllowed } = await import('../gateway/paid-approval.ts');
+      assertPaidExecutionAllowed(paidGuard, 'transcript.submit', 'transcript.submit');
+      paidLeafDispatches += 1;
+      return { ok: true, mockedPaid: true, tool: 'transcript.submit' };
+    }
+    return (origDispatch as any)(name, args, ...rest);
+  }) as any;
+
+  let service: SuperAgentConversations | undefined;
+  const waitFor = async <T>(fn: () => Promise<T | null | undefined>, label: string, timeoutMs = 4000): Promise<T> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const value = await fn();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    throw new Error(`Timed out waiting for ${label}`);
+  };
+
+  try {
+    const results: Record<string, any> = {};
+    service = new SuperAgentConversations(store, {
+      resolveAgent: async () => '/usr/local/bin/claude',
+      runClaude: async ({ mcpConfigPath, onEvent }) => {
+        const cfg = JSON.parse(await readFile(mcpConfigPath, 'utf8'));
+        const server = cfg.mcpServers.openmotion;
+        const callTool = (id: number, name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+          fetch(server.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...server.headers },
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+            body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+          }).then(r => r.json() as Promise<any>);
+
+        const expectDeclined = async (key: string, id: number, name: string, args: Record<string, unknown>) => {
+          const pendingReq = callTool(id, name, args);
+          const approval = await waitFor(async () => (await service!.get(chat.id)).approvals[0], `approval for ${key}`);
+          assert.equal(approval.kind, 'generation', `${key} must request generation approval`);
+          await service!.answer(chat.id, approval.id, false, false);
+          const body = await pendingReq;
+          results[key] = body;
+          assert.equal(body.result.isError, true, `${key} must fail when declined`);
+        };
+
+        // 1) Whitespace-padded raw action/command must still be gated after normalization
+        await expectDeclined('padded-generate', 1, 'openmotion_assets_use', {
+          action: ' generate ',
+          model: 'account:gpt-image-2',
+          modality: 'image',
+          prompt: 'padded test',
+        });
+
+        // 2) scenario.generate (including padded command) must require approval
+        const createdRun = await scenarioRunsFor(store).create({
+          scenarioId: 'motion-full-chain',
+          title: 'Gate Scenario',
+          requestId: 'req-sc-create-1',
+        });
+        await expectDeclined('scenario-generate', 2, 'openmotion_assets_use', {
+          action: 'scenario',
+          scenario: {
+            command: ' generate ',
+            runId: createdRun.run.id,
+            expectedRevision: createdRun.run.revision,
+            requestId: 'req-sc-gen-1',
+            stepId: Object.keys(createdRun.run.steps)[0],
+            modality: 'image',
+            model: 'account:gpt-image-2',
+            prompt: 'hero key visual',
+          },
+        });
+
+        // 3) transcript.submit must require approval
+        await expectDeclined('transcript-submit', 3, 'openmotion_assets_use', {
+          action: 'transcript',
+          transcript: {
+            command: 'submit',
+            projectId: 'project',
+            sourcePath: 'assets/voice.mp3',
+            requestId: 'req-tr-sub-1',
+          },
+        });
+
+        // 4) batch.create(autoStart: true) with paid pipeline step must require approval
+        await expectDeclined('batch-autostart', 4, 'openmotion_assets_use', {
+          action: 'batch',
+          batch: {
+            command: 'create',
+            title: 'Paid AutoStart Batch',
+            mode: 'mcp-pipeline',
+            autoStart: true,
+            wait: true,
+            pipeline: [{
+              id: 'gen',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'batch img' },
+            }],
+            items: [{ label: 'Item 1' }],
+          },
+        });
+
+        // 5) batch.create(autoStart: false) stays unprompted, then batch.start requires approval
+        const draftBatchRes = await callTool(5, 'openmotion_assets_use', {
+          action: 'batch',
+          batch: {
+            command: 'create',
+            title: 'Draft Paid Batch',
+            mode: 'mcp-pipeline',
+            autoStart: false,
+            pipeline: [{
+              id: 'gen',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'batch img' },
+            }],
+            items: [{ label: 'Item 1' }],
+          },
+        });
+        assert.equal(draftBatchRes.result.isError, false, 'draft batch creation without autoStart must not prompt');
+        const draftBatchId = JSON.parse(draftBatchRes.result.content[0].text).batch.id;
+        await expectDeclined('batch-start', 6, 'openmotion_assets_use', {
+          action: 'batch',
+          batch: { command: 'start', batchId: draftBatchId, wait: true },
+        });
+
+        // 6) trigger.create(schedule, enabled by default) with paid target must require approval
+        await expectDeclined('trigger-create-schedule', 7, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'Scheduled Paid Gen',
+            kind: 'schedule',
+            intervalSeconds: 60,
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'cron img' },
+            },
+          },
+        });
+
+        // 7) Disabled schedule trigger creation succeeds unprompted; enabling via update OR firing requires approval
+        const disabledTrgRes = await callTool(8, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'Disabled Paid Schedule',
+            kind: 'schedule',
+            enabled: false,
+            intervalSeconds: 60,
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'cron img' },
+            },
+          },
+        });
+        assert.equal(disabledTrgRes.result.isError, false);
+        const disabledTrgId = JSON.parse(disabledTrgRes.result.content[0].text).trigger.id;
+        await expectDeclined('trigger-enable-update', 9, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: { command: 'update', triggerId: disabledTrgId, enabled: true },
+        });
+
+        // 8) Manual trigger with paid target: create unprompted, fire requires approval (decline, cancel, then approve without P1-17 deadlock!)
+        const manualTrgRes = await callTool(10, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'Manual Paid Trigger',
+            kind: 'manual',
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: {
+                action: 'generate',
+                requestId: 'req-trg-gen-1',
+                model: 'account:gpt-image-2',
+                modality: 'image',
+                prompt: 'manual trigger img',
+              },
+            },
+          },
+        });
+        assert.equal(manualTrgRes.result.isError, false);
+        const manualTrgId = JSON.parse(manualTrgRes.result.content[0].text).trigger.id;
+        await expectDeclined('trigger-fire-decline', 11, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: { command: 'fire', triggerId: manualTrgId, wait: true },
+        });
+        assert.equal(paidLeafDispatches, 0, 'declining all paid sub-actions must incur zero paid dispatches');
+
+        // 8b) Parent cancel/abort while waiting on trigger.fire approval cleans up without hanging or spending
+        const abortCtrl = new AbortController();
+        const cancelReq = callTool(12, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: { command: 'fire', triggerId: manualTrgId, wait: true },
+        }, abortCtrl.signal).catch(() => null);
+        await waitFor(async () => (await service!.get(chat.id)).approvals[0], 'cancel trigger.fire approval');
+        abortCtrl.abort();
+        await cancelReq;
+        await waitFor(async () => {
+          const cur = await service!.get(chat.id);
+          return cur.approvals.length === 0 && cur.state === 'running' ? cur : null;
+        }, 'cancel cleanup');
+        assert.equal(paidLeafDispatches, 0);
+
+        // 8c) Approving trigger.fire must execute inner openmotion_assets_use WITHOUT P1-17 runSerialized deadlock
+        const approveFireReq = callTool(13, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: { command: 'fire', triggerId: manualTrgId, wait: true },
+        });
+        const fireApproval = await waitFor(async () => (await service!.get(chat.id)).approvals[0], 'approve trigger.fire');
+        await service!.answer(chat.id, fireApproval.id, true, false);
+        const fireBody = await approveFireReq;
+        assert.equal(fireBody.result.isError, false, 'approved trigger.fire must complete without P1-17 deadlock');
+        const firePayload = JSON.parse(fireBody.result.content[0].text);
+        assert.equal(firePayload.run.state, 'completed');
+        assert.equal(paidLeafDispatches, 1);
+
+        // 9) Non-paid/read-only sub-commands must NEVER prompt for approval
+        const roScenario = await callTool(14, 'openmotion_assets_use', { action: 'scenario', scenario: { command: 'catalog' } });
+        assert.equal(roScenario.result.isError, false);
+        const roBatch = await callTool(15, 'openmotion_assets_use', { action: 'batch', batch: { command: 'catalog' } });
+        assert.equal(roBatch.result.isError, false);
+        const roTrigger = await callTool(16, 'openmotion_assets_use', { action: 'trigger', trigger: { command: 'list' } });
+        assert.equal(roTrigger.result.isError, false);
+        assert.equal((await service!.get(chat.id)).approvals.length, 0);
+
+        // 10) Approved schedule trigger keeps working for unchanged target, but updating its paid target invalidates the old grant and requires re-approval
+        const approvedSchedReq = callTool(17, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'Approved Paid Schedule',
+            kind: 'schedule',
+            intervalSeconds: 60,
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', requestId: 'req-sched-1', model: 'account:gpt-image-2', modality: 'image', prompt: 'v1' },
+            },
+          },
+        });
+        const schedApproval = await waitFor(async () => (await service!.get(chat.id)).approvals[0], 'approve schedule create');
+        await service!.answer(chat.id, schedApproval.id, true, false);
+        const approvedSchedBody = await approvedSchedReq;
+        assert.equal(approvedSchedBody.result.isError, false);
+        const approvedSchedId = JSON.parse(approvedSchedBody.result.content[0].text).trigger.id;
+
+        // Renaming without changing target must NOT re-prompt
+        const renameOnly = await callTool(18, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: { command: 'update', triggerId: approvedSchedId, name: 'Approved Paid Schedule Renamed' },
+        });
+        assert.equal(renameOnly.result.isError, false);
+
+        // Changing target to a new prompt MUST invalidate old grant and prompt again
+        await expectDeclined('trigger-update-retarget', 19, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'update',
+            triggerId: approvedSchedId,
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', requestId: 'req-sched-2', model: 'account:gpt-image-2', modality: 'image', prompt: 'v2-changed' },
+            },
+          },
+        });
+
+        // 11) Approving draft batch.start runs with scoped grant, and retry_failed also requires approval
+        const approveBatchReq = callTool(20, 'openmotion_assets_use', {
+          action: 'batch',
+          batch: { command: 'start', batchId: draftBatchId, wait: true },
+        });
+        const batchApproval = await waitFor(async () => (await service!.get(chat.id)).approvals[0], 'approve batch.start');
+        await service!.answer(chat.id, batchApproval.id, true, false);
+        const batchStartBody = await approveBatchReq;
+        assert.equal(batchStartBody.result.isError, false);
+        const startedBatch = JSON.parse(batchStartBody.result.content[0].text).batch;
+        assert.equal(startedBatch.state, 'completed');
+        assert.equal(paidLeafDispatches, 2);
+
+        await expectDeclined('batch-retry-failed', 21, 'openmotion_assets_use', {
+          action: 'batch',
+          batch: { command: 'retry_failed', batchId: draftBatchId, wait: true },
+        });
+
+        await onEvent({ type: 'result', subtype: 'success', result: 'OPEND-6098 checks done' });
+      },
+    });
+
+    await service.updatePreferences({ autoMultimodalGeneration: false });
+    const chat = await service.create({ engine: 'claude', permissionMode: 'auto' });
+    await service.start(chat.id, { requestId: 'req-6098-1', text: 'Run paid sub-actions' }, {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => phase1,
+    });
+    const done = await service.waitForChat(chat.id);
+    assert.equal(done.state, 'idle', done.error);
+    assert.equal(paidLeafDispatches, 2);
+    assert.equal((await contentBatchesFor(store).list()).batches.length, 1, 'declined autoStart batch must not be created');
+    assert.equal((await triggersFor(store).list()).triggers.length, 3, 'declined schedule trigger must not be created');
+
+    // 12) Direct Kernel v2 enforcement: opendesign_automation, opendesign_studio_action(motion.captions.submit),
+    // and opendesign_capability_run all reject unapproved paid calls under paidGuard.enforce=true, while external MCP (no paidGuard) works.
+    await assert.rejects(
+      () => phase1.callKernel('opendesign_studio_action', {
+        studio: 'motion',
+        action: 'captions',
+        projectId: 'project',
+        requestId: 'req-kv2-tr-1',
+        params: { command: 'submit', sourcePath: 'assets/voice.mp3' },
+      }, undefined, { paidGuard: { enforce: true } }),
+      /APPROVAL_REQUIRED/,
+    );
+    await assert.rejects(
+      () => phase1.callKernel('opendesign_capability_run', {
+        capabilityId: 'image-generate',
+        requestId: 'req-kv2-cap-1',
+        dryRun: false,
+        prompt: 'blocked',
+      }, undefined, { paidGuard: { enforce: true } }),
+      /APPROVAL_REQUIRED/,
+    );
+    await assert.rejects(
+      () => phase1.callKernel('opendesign_automation', {
+        kind: 'scenario',
+        command: 'generate',
+        requestId: 'req-kv2-sc-1',
+        params: { runId: '11111111-1111-4111-8111-111111111111', expectedRevision: 1, stepId: 's1', modality: 'image', model: 'account:gpt-image-2', prompt: 'blocked' },
+      }, undefined, { paidGuard: { enforce: true } }),
+      /APPROVAL_REQUIRED/,
+    );
+    // External MCP (no paidGuard) firing a non-paid Kernel v2 trigger targeting openmotion_create_project completes without P1-17 deadlock!
+    const extTrg = await triggersFor(store).create({
+      name: 'External Kernel Trigger',
+      kind: 'manual',
+      target: {
+        kind: 'mcp-tool',
+        tool: 'openmotion_create_project',
+        arguments: {
+          requestId: 'req-kv2-proj-1',
+          projectType: 'natural_language',
+          title: 'Trigger Project',
+          requirements: 'Created from trigger without deadlock',
+          namingLanguage: 'en',
+        },
+      },
+    });
+    const extFire = await phase1.callKernel('opendesign_automation', {
+      kind: 'trigger',
+      command: 'fire',
+      params: { triggerId: extTrg.trigger.id, wait: true },
+    });
+    assert.equal(extFire.run.state, 'completed');
+
+    // 13) Headless child Super Agent chat spawned with scoped automation grant must NEVER hang on invisible approvals:
+    // granted scope succeeds, ungranted scope fails closed immediately.
+    let childCalls: Array<{ tool: string; isError: boolean }> = [];
+    const childService = new SuperAgentConversations(store, {
+      resolveAgent: async () => '/usr/local/bin/claude',
+      runClaude: async ({ mcpConfigPath, onEvent }) => {
+        const cfg = JSON.parse(await readFile(mcpConfigPath, 'utf8'));
+        const server = cfg.mcpServers.openmotion;
+        const invoke = (id: number, args: Record<string, unknown>) =>
+          fetch(server.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...server.headers },
+            body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'openmotion_assets_use', arguments: args } }),
+          }).then(r => r.json() as Promise<any>);
+        const granted = await invoke(1, { action: 'generate', requestId: 'child-gen-1', model: 'account:gpt-image-2', modality: 'image', prompt: 'ok' });
+        childCalls.push({ tool: 'asset.generate', isError: Boolean(granted.result?.isError) });
+        const denied = await invoke(2, { action: 'transcript', transcript: { command: 'submit', projectId: 'project', sourcePath: 'a.mp3', requestId: 'child-tr-1' } });
+        childCalls.push({ tool: 'transcript.submit', isError: Boolean(denied.result?.isError) });
+        await onEvent({ type: 'result', subtype: 'success', result: 'child finished' });
+      },
+    });
+    try {
+      const childChat = await childService.create({ engine: 'claude', permissionMode: 'auto' });
+      await childService.start(
+        childChat.id,
+        { requestId: 'req-child-1', text: 'Run automation child' },
+        { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+        {
+          automationExecution: {
+            unrestrictedPaid: false,
+            paidGuard: {
+              enforce: true,
+              grant: {
+                source: 'super-agent',
+                allowedActions: ['asset.generate'],
+                parentChatId: chat.id,
+                approvedAt: Date.now(),
+              },
+            },
+          },
+        },
+      );
+      const childDone = await childService.waitForChat(childChat.id);
+      assert.equal(childDone.state, 'idle', childDone.error);
+      assert.equal(childDone.approvals.length, 0, 'headless automation child must never leave invisible pending approvals');
+      assert.deepEqual(childCalls, [
+        { tool: 'asset.generate', isError: false },
+        { tool: 'transcript.submit', isError: true },
+      ]);
+      assert.equal(paidLeafDispatches, 3);
+    } finally {
+      await childService.close();
+    }
+
+    // 14) Background scheduler triggers.tick() runs the approved schedule trigger cleanly with its stored scoped grant,
+    // while a scoped trigger whose stored grant was tampered/removed fails closed with 0 paid dispatches.
+    const { createAutomationHost } = await import('../gateway/automation-host.ts');
+    const bgHost = createAutomationHost({
+      store,
+      origin: () => 'http://127.0.0.1:4173',
+      phase1: () => phase1,
+      runtimeRoot: pluginRoot,
+    });
+    const firedCount = await triggersFor(store).tick(bgHost, Date.now() + 120_000);
+    assert.equal(firedCount, 1, 'approved schedule trigger should fire on tick');
+    assert.equal(paidLeafDispatches, 4, 'approved schedule trigger should execute with its bound scoped grant');
+    // Unapproved scoped trigger (manual trigger created in Super Agent without stored grant) fails closed if fired without grant
+    const allTriggers = (await triggersFor(store).list()).triggers;
+    const manualScoped = allTriggers.find(t => t.name === 'Manual Paid Trigger');
+    assert.ok(manualScoped);
+    const failedRun = await triggersFor(store).fire(manualScoped.id, {}, bgHost, 'manual');
+    assert.equal(failedRun.run.state, 'failed');
+    assert.match(failedRun.run.error ?? '', /APPROVAL_REQUIRED/);
+    assert.equal(paidLeafDispatches, 4, 'unapproved scoped trigger must never invoke paid upstream');
+  } finally {
+    await service?.close();
+    await contentBatchesFor(store).close();
+    await triggersFor(store).close();
+  }
+}));
+
+test('OPEND-6098 hardening: narrows child grants, blocks self-reentry/frequency escalation, preserves Studio GUI and external MCP authority, and propagates abort', () => fixture(async store => {
+  const { Phase1Service } = await import('../phase1.ts');
+  const { pluginRoot } = await import('../hyperframes.ts');
+  const { contentBatchesFor } = await import('../gateway/content-batch.ts');
+  const { triggersFor } = await import('../gateway/triggers.ts');
+  const { createAutomationHost } = await import('../gateway/automation-host.ts');
+  const {
+    ALL_LEAF_PAID_SCOPES,
+    assertPaidExecutionAllowed,
+    classifyToolPaidScopes,
+    collectBatchPaidScopes,
+    deriveBatchGrantFromTrigger,
+    hashBatchTarget,
+    hashTriggerTarget,
+    isPaidGrantValidForScope,
+    narrowGrantForChildAgent,
+  } = await import('../gateway/paid-approval.ts');
+  const { handler } = await import('../server.ts');
+  const { Readable, Writable } = await import('node:stream');
+  const { finished } = await import('node:stream/promises');
+
+  const phase1 = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://localhost:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: async fn => fn(),
+    cancel: async () => ({ cancelled: true }),
+  });
+
+  let paidDispatches = 0;
+  const origDispatch = phase1.dispatch.bind(phase1);
+  phase1.dispatch = (async (name: string, args: any, ...rest: any[]) => {
+    const paidGuard = rest[4];
+    if (name === 'motion_assets' && args?.action === 'generate') {
+      assertPaidExecutionAllowed(paidGuard, 'asset.generate', 'mocked generate');
+      paidDispatches += 1;
+      return { ok: true, mockedPaid: true, count: paidDispatches };
+    }
+    return (origDispatch as any)(name, args, ...rest);
+  }) as any;
+
+  const rawReq = async (
+    url: string,
+    options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  ) => {
+    const headers: Record<string, string> = {
+      host: 'localhost:4173',
+      ...options.headers,
+    };
+    const input = options.body ? Buffer.from(options.body) : Buffer.alloc(0);
+    const req = Object.assign(Readable.from([input]), { url, method: options.method || 'GET', headers });
+    const chunks: Buffer[] = [];
+    const resHeaders: Record<string, string> = {};
+    let statusCode = 200;
+    const res = new Writable({
+      write(chunk, _enc, cb) { chunks.push(Buffer.from(chunk)); cb(); },
+    }) as any;
+    res.setHeader = (k: string, v: unknown) => { resHeaders[k.toLowerCase()] = String(v); };
+    res.writeHead = (code: number, hdrs: Record<string, unknown> = {}) => {
+      statusCode = code;
+      for (const [k, v] of Object.entries(hdrs)) resHeaders[k.toLowerCase()] = String(v);
+      return res;
+    };
+    const done = finished(res);
+    await handler(req as any, res, store, { runtimeRoot: pluginRoot, phase1 });
+    await done;
+    return new Response(Buffer.concat(chunks), { status: statusCode, headers: resHeaders });
+  };
+
+  // 1) Unit invariants: no trigger->batch wildcard, bound resourceId rejects ID-less create,
+  // narrowGrantForChildAgent strips orchestration scopes, P1-3 & P1-4 fail-closed classifiers.
+  const trgGrant = {
+    source: 'super-agent' as const,
+    resourceKind: 'trigger' as const,
+    resourceId: '11111111-1111-4111-8111-111111111111',
+    targetHash: 'hash-trg',
+    allowedActions: ['trigger.execute', 'batch.execute', ...ALL_LEAF_PAID_SCOPES] as any,
+    approvedAt: Date.now(),
+  };
+  assert.equal(
+    isPaidGrantValidForScope(trgGrant, 'batch.execute', { kind: 'batch', id: '22222222-2222-4222-8222-222222222222', targetHash: 'other' }),
+    false,
+    'trigger grant must never wildcard-authorize arbitrary batches',
+  );
+  assert.equal(
+    isPaidGrantValidForScope(trgGrant, 'trigger.execute', { kind: 'trigger', targetHash: 'hash-trg' }),
+    false,
+    'resourceId-bound grant must not authorize ID-less trigger.create',
+  );
+  assert.equal(
+    isPaidGrantValidForScope(trgGrant, 'batch.execute'),
+    false,
+    'batch.execute must always require an explicit batch resource check',
+  );
+  const narrowed = narrowGrantForChildAgent(trgGrant)!;
+  assert.equal(narrowed.resourceKind, undefined);
+  assert.equal(narrowed.resourceId, undefined);
+  assert.equal(narrowed.targetHash, undefined);
+  assert.equal(narrowed.allowedActions.includes('batch.execute'), false);
+  assert.equal(narrowed.allowedActions.includes('trigger.execute'), false);
+  assert.equal(narrowed.allowedActions.includes('asset.generate'), true);
+
+  const sampleBatch = {
+    mode: 'mcp-pipeline' as const,
+    pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'x' } }],
+    items: [{ label: 'One' }],
+  };
+  const derivedBatchGrant = deriveBatchGrantFromTrigger(trgGrant, sampleBatch)!;
+  assert.equal(derivedBatchGrant.resourceKind, 'batch');
+  assert.equal(derivedBatchGrant.targetHash, hashBatchTarget(sampleBatch));
+  assert.equal(derivedBatchGrant.allowedActions.includes('trigger.execute'), false);
+  assert.equal(
+    isPaidGrantValidForScope(derivedBatchGrant, 'batch.execute', { kind: 'batch', targetHash: hashBatchTarget(sampleBatch) }),
+    true,
+  );
+  assert.equal(
+    isPaidGrantValidForScope(derivedBatchGrant, 'batch.execute', { kind: 'batch', targetHash: 'different-hash' }),
+    false,
+  );
+
+  // P1-3 & P1-4 classifiers + recursive guards
+  assert.deepEqual(
+    collectBatchPaidScopes({ mode: 'mcp-pipeline', recipeId: 'motion-promo-variants', pipeline: '{{payload.steps}}' as any }),
+    ['batch.execute', ...ALL_LEAF_PAID_SCOPES],
+  );
+  assert.deepEqual(
+    collectBatchPaidScopes({ mode: 'mcp-pipeline', recipeId: '{{payload.recipe}}' }),
+    ['batch.execute', ...ALL_LEAF_PAID_SCOPES],
+  );
+  assert.deepEqual(
+    classifyToolPaidScopes('opendesign_studio_action', { studio: '', action: 'captions' }, { treatTemplatedAsPaid: true }),
+    ['transcript.submit'],
+  );
+  await assert.rejects(
+    () => contentBatchesFor(store).create({
+      title: 'Recursive Padded Batch',
+      mode: 'mcp-pipeline',
+      pipeline: [{ id: 's1', tool: 'openmotion_assets', arguments: { action: ' batch ' } }],
+      items: [{ label: 'A' }],
+    }),
+    /INVALID_ARGUMENT/,
+  );
+  await assert.rejects(
+    () => contentBatchesFor(store).create({
+      title: 'Templated Action Batch',
+      mode: 'mcp-pipeline',
+      pipeline: [{ id: 's1', tool: 'openmotion_assets_use', arguments: { action: '{{item.variables.act}}' } }],
+      items: [{ label: 'A' }],
+    }),
+    /INVALID_ARGUMENT/,
+  );
+  await assert.rejects(
+    () => triggersFor(store).create({
+      name: 'Recursive Templated Trigger',
+      kind: 'manual',
+      target: { kind: 'mcp-tool', tool: 'openmotion_assets', arguments: { action: ' trigger ' } },
+    }),
+    /INVALID_ARGUMENT/,
+  );
+
+  const waitFor = async <T>(fn: () => Promise<T | null | undefined>, label: string, timeoutMs = 4000): Promise<T> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const value = await fn();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    throw new Error(`Timed out waiting for ${label}`);
+  };
+
+  let parentService: SuperAgentConversations | undefined;
+  let childService: SuperAgentConversations | undefined;
+  try {
+    let draftBatchId = '';
+    let disabledSchedId = '';
+    let disabledWebhookId = '';
+    let disabledWebhookSecret = '';
+    let manualTriggerId = '';
+    let approvedSchedId = '';
+    let autoStartBatchId = '';
+
+    parentService = new SuperAgentConversations(store, {
+      resolveAgent: async () => '/usr/local/bin/claude',
+      runClaude: async ({ mcpConfigPath, onEvent }) => {
+        const cfg = JSON.parse(await readFile(mcpConfigPath, 'utf8'));
+        const server = cfg.mcpServers.openmotion;
+        const callTool = (id: number, name: string, args: Record<string, unknown>) =>
+          fetch(server.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...server.headers },
+            signal: AbortSignal.timeout(10_000),
+            body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+          }).then(r => r.json() as Promise<any>);
+
+        // Create Super Agent-owned draft paid batch, disabled paid schedule/webhook triggers, and manual paid trigger
+        const draftRes = await callTool(1, 'openmotion_assets_use', {
+          action: 'batch',
+          batch: {
+            command: 'create',
+            title: 'SA Draft For GUI',
+            mode: 'mcp-pipeline',
+            autoStart: false,
+            pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'gui img' } }],
+            items: [{ label: 'Item 1' }],
+          },
+        });
+        assert.equal(draftRes.result.isError, false);
+        draftBatchId = JSON.parse(draftRes.result.content[0].text).batch.id;
+
+        const disSchedRes = await callTool(2, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'SA Disabled Schedule For GUI',
+            kind: 'schedule',
+            enabled: false,
+            intervalSeconds: 300,
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', requestId: 'req-gui-sched-1', model: 'account:gpt-image-2', modality: 'image', prompt: 'gui sched' },
+            },
+          },
+        });
+        assert.equal(disSchedRes.result.isError, false);
+        disabledSchedId = JSON.parse(disSchedRes.result.content[0].text).trigger.id;
+
+        const disWhRes = await callTool(3, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'SA Disabled Webhook',
+            kind: 'webhook',
+            enabled: false,
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', requestId: 'req-wh-fail-1', model: 'account:gpt-image-2', modality: 'image', prompt: 'wh blocked' },
+            },
+          },
+        });
+        assert.equal(disWhRes.result.isError, false);
+        const disWhParsed = JSON.parse(disWhRes.result.content[0].text);
+        disabledWebhookId = disWhParsed.trigger.id;
+        disabledWebhookSecret = disWhParsed.webhookSecret;
+
+        const manualRes = await callTool(4, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'SA Manual For GUI',
+            kind: 'manual',
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', requestId: 'req-gui-man-1', model: 'account:gpt-image-2', modality: 'image', prompt: 'gui manual' },
+            },
+          },
+        });
+        assert.equal(manualRes.result.isError, false);
+        manualTriggerId = JSON.parse(manualRes.result.content[0].text).trigger.id;
+
+        // P2-3: Approving batch.create(autoStart: true, wait: true) must succeed end-to-end (hash parity)
+        const autoStartReq = callTool(5, 'openmotion_assets_use', {
+          action: 'batch',
+          batch: {
+            command: 'create',
+            title: 'Approved AutoStart Batch',
+            mode: 'mcp-pipeline',
+            autoStart: true,
+            wait: true,
+            promptTemplate: '',
+            pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'autostart img' } }],
+            items: [{ label: 'Item 1' }],
+          },
+        });
+        const autoApp = await waitFor(async () => (await parentService!.get(parentChat.id)).approvals[0], 'approve autoStart batch');
+        await parentService!.answer(parentChat.id, autoApp.id, true, false);
+        const autoRes = await autoStartReq;
+        assert.equal(autoRes.result.isError, false, `approved autoStart batch must match hash and succeed: ${JSON.stringify(autoRes)}`);
+        const autoParsed = JSON.parse(autoRes.result.content[0].text).batch;
+        assert.equal(autoParsed.state, 'completed');
+        autoStartBatchId = autoParsed.id;
+
+        // P1-1: Approve schedule trigger with intervalSeconds=600; lengthening to 1200 must NOT prompt; shortening to 60 MUST prompt
+        const schedReq = callTool(6, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'Interval Guard Schedule',
+            kind: 'schedule',
+            intervalSeconds: 600,
+            target: {
+              kind: 'mcp-tool',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'generate', requestId: 'req-int-1', model: 'account:gpt-image-2', modality: 'image', prompt: 'sched img' },
+            },
+          },
+        });
+        const schedApp = await waitFor(async () => (await parentService!.get(parentChat.id)).approvals[0], 'approve interval schedule');
+        await parentService!.answer(parentChat.id, schedApp.id, true, false);
+        const schedRes = await schedReq;
+        assert.equal(schedRes.result.isError, false);
+        approvedSchedId = JSON.parse(schedRes.result.content[0].text).trigger.id;
+
+        const lengthenRes = await callTool(7, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: { command: 'update', triggerId: approvedSchedId, intervalSeconds: 1200 },
+        });
+        assert.equal(lengthenRes.result.isError, false, 'lengthening intervalSeconds must not re-prompt');
+
+        const shortenReq = callTool(8, 'openmotion_assets_use', {
+          action: 'trigger',
+          trigger: { command: 'update', triggerId: approvedSchedId, intervalSeconds: 60 },
+        });
+        const shortenApp = await waitFor(async () => (await parentService!.get(parentChat.id)).approvals[0], 're-approve shortened interval');
+        await parentService!.answer(parentChat.id, shortenApp.id, false, false);
+        const shortenRes = await shortenReq;
+        assert.equal(shortenRes.result.isError, true, 'shortening intervalSeconds must require re-approval');
+
+        // P2-2: Switching permissionMode back to on-request resets generationAutoApproved
+        const genReq1 = callTool(9, 'openmotion_assets_use', {
+          action: 'generate',
+          model: 'account:gpt-image-2',
+          modality: 'image',
+          prompt: 'unlock alwaysAllow',
+        });
+        const genApp1 = await waitFor(async () => (await parentService!.get(parentChat.id)).approvals[0], 'alwaysAllow gen1');
+        await parentService!.answer(parentChat.id, genApp1.id, true, true);
+        assert.equal((await genReq1).result.isError, false);
+        assert.equal((await parentService!.get(parentChat.id)).generationAutoApproved, true);
+
+        await parentService!.update(parentChat.id, { permissionMode: 'on-request' });
+        assert.equal((await parentService!.get(parentChat.id)).generationAutoApproved, undefined);
+
+        const genReq2 = callTool(10, 'openmotion_assets_use', {
+          action: 'generate',
+          model: 'account:gpt-image-2',
+          modality: 'image',
+          prompt: 'must prompt again after on-request',
+        });
+        const genApp2 = await waitFor(async () => (await parentService!.get(parentChat.id)).approvals[0], 're-prompt after on-request');
+        await parentService!.answer(parentChat.id, genApp2.id, false, false);
+        assert.equal((await genReq2).result.isError, true);
+
+        await onEvent({ type: 'result', subtype: 'success', result: 'parent done' });
+      },
+    });
+
+    await parentService.updatePreferences({ autoMultimodalGeneration: false });
+    const parentChat = await parentService.create({ engine: 'claude', permissionMode: 'auto' });
+    await parentService.start(parentChat.id, { requestId: 'req-hardening-1', text: 'Hardening suite' }, {
+      origin: 'http://localhost:4173',
+      phase1: () => phase1,
+    });
+    const parentDone = await parentService.waitForChat(parentChat.id);
+    assert.equal(parentDone.state, 'idle', parentDone.error);
+    assert.equal(paidDispatches, 2, 'only approved autoStart batch + gen1 should have dispatched');
+
+    // 2) P1-1 & P1-2 service-layer defense-in-depth checks:
+    // - Shortening intervalSeconds via TriggerService.update under enforce without fresh grant rejects
+    await assert.rejects(
+      () => triggersFor(store).update(approvedSchedId, { intervalSeconds: 60 }, { paidGuard: { enforce: true } }),
+      /APPROVAL_REQUIRED/,
+    );
+    // - Disabling approved schedule trigger clears stored grant so re-enabling requires fresh approval
+    await triggersFor(store).update(approvedSchedId, { enabled: false }, { paidGuard: { enforce: true } });
+    await assert.rejects(
+      () => triggersFor(store).update(approvedSchedId, { enabled: true }, { paidGuard: { enforce: true } }),
+      /APPROVAL_REQUIRED/,
+    );
+    // - ContentBatchService.retryFailed / start on previously-approved scoped batch rejects without fresh grant
+    const bgHost = createAutomationHost({
+      store,
+      origin: () => 'http://localhost:4173',
+      phase1: () => phase1,
+      runtimeRoot: pluginRoot,
+    });
+    await assert.rejects(
+      () => contentBatchesFor(store).start(autoStartBatchId, bgHost, { wait: true, paidGuard: { enforce: true } }),
+      /APPROVAL_REQUIRED/,
+    );
+    await assert.rejects(
+      () => contentBatchesFor(store).retryFailed(autoStartBatchId, bgHost, { wait: true }),
+      /APPROVAL_REQUIRED/,
+    );
+
+    // 3) P0-3: Studio GUI HTTP & External MCP CAN operate on Super Agent-created draft batch and disabled/manual triggers
+    const guiStartRes = await rawReq(`/motion-api/content-batches/${draftBatchId}/start`, {
+      method: 'POST',
+      headers: { origin: 'http://localhost:4173', 'content-type': 'application/json' },
+      body: JSON.stringify({ wait: true }),
+    });
+    assert.equal(guiStartRes.status, 200, `Studio GUI must be able to start SA draft batch: ${await guiStartRes.clone().text()}`);
+    assert.equal(((await guiStartRes.json()) as any).batch.state, 'completed');
+    assert.equal(paidDispatches, 3);
+
+    const guiEnableRes = await rawReq(`/motion-api/triggers/${disabledSchedId}`, {
+      method: 'PATCH',
+      headers: { origin: 'http://localhost:4173', 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(guiEnableRes.status, 200, 'Studio GUI must be able to enable SA disabled schedule trigger');
+    const tickCount = await triggersFor(store).tick(bgHost, Date.now() + 600_000);
+    assert.equal(tickCount, 1, 'GUI-enabled schedule trigger must persist a valid grant for triggers.tick()');
+    assert.equal(paidDispatches, 4);
+
+    const guiManualFireRes = await rawReq(`/motion-api/triggers/${manualTriggerId}/fire`, {
+      method: 'POST',
+      headers: { origin: 'http://localhost:4173', 'content-type': 'application/json' },
+      body: JSON.stringify({ wait: true }),
+    });
+    assert.equal(guiManualFireRes.status, 200);
+    assert.equal(((await guiManualFireRes.json()) as any).run.state, 'completed');
+    assert.equal(paidDispatches, 5);
+
+    // External MCP via /motion-api/phase1/call can fire SA-created manual paid trigger
+    const extMcpRes = await rawReq('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { origin: 'http://localhost:4173', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: { action: 'trigger', trigger: { command: 'fire', triggerId: manualTriggerId, wait: true } },
+      }),
+    });
+    assert.equal(extMcpRes.status, 200, `External MCP must be able to fire SA manual trigger: ${await extMcpRes.clone().text()}`);
+    assert.equal(((await extMcpRes.json()) as any).run.state, 'completed');
+    assert.equal(paidDispatches, 6);
+
+    // Unapproved scoped webhook trigger MUST still fail closed on Bearer webhook delivery (no callerAuthority!)
+    const regPath = path.join(store.directory, 'triggers/registry.json');
+    const regJson = JSON.parse(await readFile(regPath, 'utf8'));
+    const whEntry = regJson.triggers.find((t: any) => t.id === disabledWebhookId);
+    assert.ok(whEntry);
+    whEntry.enabled = true; // Simulate tampered enable without grant
+    await writeFile(regPath, JSON.stringify(regJson, null, 2));
+    const whFireRes = await rawReq(`/motion-api/triggers/${disabledWebhookId}/fire`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${disabledWebhookSecret}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ wait: true }),
+    });
+    assert.equal(whFireRes.status, 200);
+    const whRun = ((await whFireRes.json()) as any).run;
+    assert.equal(whRun.state, 'failed');
+    assert.match(whRun.error ?? '', /APPROVAL_REQUIRED/);
+    assert.equal(paidDispatches, 6, 'unapproved scoped webhook must never invoke paid upstream');
+
+    // 4) P0-1 & P0-2 live headless child escalation check:
+    // Child spawned by an approved trigger/batch (via narrowGrantForChildAgent) can run leaf asset.generate
+    // but CANNOT batch.start an unapproved draft batch, batch.create(autoStart:true), trigger.fire(self), or trigger.create(enabled).
+    const unapprovedDraftForChild = await contentBatchesFor(store).create(
+      {
+        title: 'Unapproved Target Draft',
+        mode: 'mcp-pipeline',
+        autoStart: false,
+        pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'stolen' } }],
+        items: [{ label: 'Stolen' }],
+      },
+      undefined,
+      { paidGuard: { enforce: false, scopeNewAutomation: true } },
+    );
+    const childEscalationResults: Record<string, boolean> = {};
+    childService = new SuperAgentConversations(store, {
+      resolveAgent: async () => '/usr/local/bin/claude',
+      runClaude: async ({ mcpConfigPath, onEvent }) => {
+        const cfg = JSON.parse(await readFile(mcpConfigPath, 'utf8'));
+        const server = cfg.mcpServers.openmotion;
+        const call = (id: number, args: Record<string, unknown>) =>
+          fetch(server.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...server.headers },
+            body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'openmotion_assets_use', arguments: args } }),
+          }).then(r => r.json() as Promise<any>);
+
+        childEscalationResults.leafGenerate = !Boolean((await call(1, {
+          action: 'generate', requestId: 'child-leaf-ok', model: 'account:gpt-image-2', modality: 'image', prompt: 'allowed leaf',
+        })).result?.isError);
+        childEscalationResults.startOtherDraftBatch = !Boolean((await call(2, {
+          action: 'batch', batch: { command: 'start', batchId: unapprovedDraftForChild.batch.id, wait: true },
+        })).result?.isError);
+        childEscalationResults.createAutoStartBatch = !Boolean((await call(3, {
+          action: 'batch',
+          batch: {
+            command: 'create',
+            title: 'Escalated Batch',
+            mode: 'mcp-pipeline',
+            autoStart: true,
+            wait: true,
+            pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'esc' } }],
+            items: [{ label: 'Esc' }],
+          },
+        })).result?.isError);
+        childEscalationResults.fireTrigger = !Boolean((await call(4, {
+          action: 'trigger', trigger: { command: 'fire', triggerId: manualTriggerId, wait: true },
+        })).result?.isError);
+        childEscalationResults.createEnabledSchedule = !Boolean((await call(5, {
+          action: 'trigger',
+          trigger: {
+            command: 'create',
+            name: 'Escalated Cron',
+            kind: 'schedule',
+            enabled: true,
+            intervalSeconds: 60,
+            target: { kind: 'mcp-tool', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'esc' } },
+          },
+        })).result?.isError);
+        await onEvent({ type: 'result', subtype: 'success', result: 'escalation check done' });
+      },
+    });
+    const childChat = await childService.create({ engine: 'claude', permissionMode: 'auto' });
+    await childService.start(
+      childChat.id,
+      { requestId: 'req-child-esc-1', text: 'Attempt escalation' },
+      { origin: 'http://localhost:4173', phase1: () => phase1 },
+      {
+        automationExecution: {
+          unrestrictedPaid: false,
+          paidGuard: {
+            enforce: true,
+            grant: narrowGrantForChildAgent(trgGrant),
+            scopeNewAutomation: true,
+          },
+        },
+      },
+    );
+    const childDone = await childService.waitForChat(childChat.id);
+    assert.equal(childDone.state, 'idle', childDone.error);
+    assert.equal(childDone.approvals.length, 0);
+    assert.deepEqual(childEscalationResults, {
+      leafGenerate: true,
+      startOtherDraftBatch: false,
+      createAutoStartBatch: false,
+      fireTrigger: false,
+      createEnabledSchedule: false,
+    });
+    assert.equal(paidDispatches, 7, 'only the single leaf generate inside child should have dispatched');
+
+    // 5) P0-2 direct TriggerService self-reentry guard + P2-1 AbortSignal propagation into wait: true batch/trigger
+    let reentryError = '';
+    const reentryTrigger = await triggersFor(store).create({
+      name: 'Self Reentry Guard Trigger',
+      kind: 'manual',
+      target: { kind: 'super-agent', prompt: 'check reentry' },
+    });
+    const reentryHost: any = {
+      ...bgHost,
+      runSuperAgentTurn: async (_target: any, _payload: any, sig?: AbortSignal) => {
+        try {
+          await triggersFor(store).fire(reentryTrigger.trigger.id, {}, reentryHost, 'manual', { callerAuthority: 'gui' });
+        } catch (err) {
+          reentryError = err instanceof Error ? err.message : String(err);
+        }
+        // Wait until signal aborts if provided
+        if (sig) {
+          await new Promise<void>((resolve, reject) => {
+            if (sig.aborted) return reject(new Error('Aborted'));
+            sig.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+          });
+        }
+        return { chatId: 'mock-sa', summary: 'ok' };
+      },
+    };
+    const abortCtrl = new AbortController();
+    const firePromise = triggersFor(store).fire(
+      reentryTrigger.trigger.id,
+      {},
+      reentryHost,
+      'manual',
+      { wait: true, callerAuthority: 'gui', signal: abortCtrl.signal },
+    );
+    await waitFor(async () => (reentryError ? reentryError : null), 'self-reentry rejection');
+    assert.match(reentryError, /TRIGGER_ALREADY_RUNNING/);
+    abortCtrl.abort();
+    const abortedRun = await firePromise;
+    assert.equal(abortedRun.run.state, 'failed');
+    assert.match(abortedRun.run.error ?? '', /Aborted/);
+
+    // Batch wait=true abort propagates into active batch controller
+    const slowBatch = await contentBatchesFor(store).create({
+      title: 'Abortable Batch',
+      mode: 'agent-optimize',
+      autoStart: false,
+      items: [{ label: 'Slow Item' }],
+    });
+    let batchSignalAborted = false;
+    const batchAbortCtrl = new AbortController();
+    const slowBatchHost: any = {
+      ...bgHost,
+      runAgentOptimization: async (_batch: any, _item: any, sig: AbortSignal) => {
+        await new Promise<void>((_resolve, reject) => {
+          sig.addEventListener('abort', () => {
+            batchSignalAborted = true;
+            reject(new Error('Cancelled'));
+          }, { once: true });
+        });
+        return { chatId: 'never' };
+      },
+    };
+    const slowRunPromise = contentBatchesFor(store).start(slowBatch.batch.id, slowBatchHost, {
+      wait: true,
+      callerAuthority: 'gui',
+      signal: batchAbortCtrl.signal,
+    });
+    setTimeout(() => batchAbortCtrl.abort(), 40);
+    const cancelledBatch = await slowRunPromise;
+    assert.equal(batchSignalAborted, true);
+    assert.equal(cancelledBatch.state, 'cancelled');
+
+    // 6) Follow-up hardening checks (post-crash 'running' batch, concurrent start/fire races, non-object args, normalized mcp-tool batch trigger):
+    // 6a) Non-object step.arguments & trigger.target.arguments are rejected
+    await assert.rejects(
+      () => contentBatchesFor(store).create({
+        title: 'String Step Args',
+        mode: 'mcp-pipeline',
+        pipeline: [{ id: 's1', tool: 'openmotion_assets_use', arguments: '{{item.variables.args}}' as any }],
+        items: [{ label: 'A' }],
+      }),
+      /INVALID_ARGUMENT/,
+    );
+    await assert.rejects(
+      () => triggersFor(store).create({
+        name: 'String Trigger Args',
+        kind: 'manual',
+        target: { kind: 'mcp-tool', tool: 'openmotion_assets_use', arguments: '{{payload.args}}' as any },
+      }),
+      /INVALID_ARGUMENT/,
+    );
+
+    // 6b) Persisted scoped paid batch left in state='running' after crash must NOT bypass approval or launch unwrapped runPool
+    const crashedBatch = await contentBatchesFor(store).create(
+      {
+        title: 'Crashed Running Scoped Batch',
+        mode: 'mcp-pipeline',
+        autoStart: false,
+        pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'crash bypass' } }],
+        items: [{ label: 'Item 1' }],
+      },
+      undefined,
+      { paidGuard: { enforce: false, scopeNewAutomation: true } },
+    );
+    const crashedFile = path.join(store.directory, 'content-batches', `${crashedBatch.batch.id}.json`);
+    const crashedJson = JSON.parse(await readFile(crashedFile, 'utf8'));
+    crashedJson.state = 'running';
+    await writeFile(crashedFile, JSON.stringify(crashedJson, null, 2));
+    const dispatchesBeforeCrashResume = paidDispatches;
+    await assert.rejects(
+      () => contentBatchesFor(store).start(crashedBatch.batch.id, bgHost, { wait: true }),
+      /APPROVAL_REQUIRED/,
+    );
+    assert.equal(paidDispatches, dispatchesBeforeCrashResume, 'crashed running scoped batch must not execute without approval');
+
+    // 6c) Concurrent ContentBatchService.start() calls on the same batch must launch only one runPool
+    const raceBatch = await contentBatchesFor(store).create({
+      title: 'Concurrent Start Race Batch',
+      mode: 'agent-optimize',
+      autoStart: false,
+      items: [{ label: 'Race Item' }],
+    });
+    let raceRuns = 0;
+    const raceHost: any = {
+      ...bgHost,
+      runAgentOptimization: async () => {
+        raceRuns += 1;
+        await new Promise(resolve => setTimeout(resolve, 40));
+        return { chatId: 'race-chat', summary: 'done' };
+      },
+    };
+    const [raceA, raceB] = await Promise.all([
+      contentBatchesFor(store).start(raceBatch.batch.id, raceHost, { wait: true, callerAuthority: 'gui' }),
+      contentBatchesFor(store).start(raceBatch.batch.id, raceHost, { wait: true, callerAuthority: 'gui' }),
+    ]);
+    assert.equal(raceA.state, 'completed');
+    assert.equal(raceB.state, 'completed');
+    assert.equal(raceRuns, 1, 'concurrent start() calls must never launch duplicate runPools');
+
+    // 6d) Concurrent TriggerService.fire() calls race-free: second overlapping call rejects immediately
+    const concurrentTrg = await triggersFor(store).create({
+      name: 'Concurrent Fire Guard Trigger',
+      kind: 'manual',
+      target: { kind: 'super-agent', prompt: 'slow trigger' },
+    });
+    let trgExecutions = 0;
+    const slowTrgHost: any = {
+      ...bgHost,
+      runSuperAgentTurn: async () => {
+        trgExecutions += 1;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return { chatId: 'trg-once', summary: 'ok' };
+      },
+    };
+    const firstFire = triggersFor(store).fire(concurrentTrg.trigger.id, {}, slowTrgHost, 'manual', { wait: true, callerAuthority: 'gui' });
+    await assert.rejects(
+      () => triggersFor(store).fire(concurrentTrg.trigger.id, {}, slowTrgHost, 'manual', { wait: true, callerAuthority: 'gui' }),
+      /TRIGGER_ALREADY_RUNNING/,
+    );
+    assert.equal((await firstFire).run.state, 'completed');
+    assert.equal(trgExecutions, 1);
+
+    // 6e) Approved mcp-tool trigger invoking batch.create(autoStart:true) with whitespace-padded fields succeeds cleanly after normalization
+    const mcpBatchTarget = {
+      kind: 'mcp-tool' as const,
+      tool: 'openmotion_assets_use',
+      arguments: {
+        action: ' batch ',
+        batch: {
+          command: ' create ',
+          title: 'Normalized Trigger Batch',
+          mode: 'mcp-pipeline',
+          autoStart: true,
+          wait: true,
+          promptTemplate: '   ',
+          pipeline: [{ id: ' g1 ', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'norm' } }],
+          items: [{ label: 'Norm Item' }],
+        },
+      },
+    };
+    const normGrant = {
+      source: 'super-agent' as const,
+      resourceKind: 'trigger' as const,
+      targetHash: hashTriggerTarget(mcpBatchTarget),
+      allowedActions: ['trigger.execute', 'batch.execute', 'asset.generate'] as any,
+      approvedAt: Date.now(),
+    };
+    const normTrg = await triggersFor(store).create(
+      { name: 'Normalized MCP Batch Trigger', kind: 'schedule', enabled: true, intervalSeconds: 300, target: mcpBatchTarget },
+      { paidGuard: { enforce: true, grant: normGrant, scopeNewAutomation: true } },
+    );
+    const normRun = await triggersFor(store).fire(normTrg.trigger.id, {}, bgHost, 'schedule', { wait: true });
+    assert.equal(normRun.run.state, 'completed', `normalized mcp-tool batch trigger must succeed: ${normRun.run.error}`);
+    assert.equal(paidDispatches, dispatchesBeforeCrashResume + 1);
+
+    // 7) Review follow-ups: batch pipelines must never carry a trigger sub-action, and retryFailed()
+    // must recover items orphaned in state='running' by a crashed process.
+    // 7a) openmotion_assets(_use) steps with action 'trigger' (or padded ' trigger ') are rejected up front,
+    // mirroring TriggerService.validateTarget, instead of failing later on the batch-scoped grant.
+    for (const tool of ['openmotion_assets_use', 'openmotion_assets']) {
+      for (const action of ['trigger', ' trigger ']) {
+        await assert.rejects(
+          () => contentBatchesFor(store).create({
+            title: `Trigger Step Rejected ${tool} ${action.trim()}`,
+            mode: 'mcp-pipeline',
+            pipeline: [{ id: 's1', tool, arguments: { action } }],
+            items: [{ label: 'A' }],
+          }),
+          /INVALID_ARGUMENT/,
+        );
+      }
+    }
+    const stillValidPipeline = await contentBatchesFor(store).create({
+      title: 'Non-Trigger Pipeline Still Accepted',
+      mode: 'mcp-pipeline',
+      pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'allowed step' } }],
+      items: [{ label: 'A' }],
+    });
+    assert.equal(stillValidPipeline.batch.state, 'draft', 'rejecting trigger sub-actions must not block valid pipelines');
+
+    // 7b) A crashed scoped paid batch with a persisted 'running' job and item must recover through
+    // retryFailed(), while still failing closed without a fresh grant or explicit authority.
+    const stalledBatch = await contentBatchesFor(store).create(
+      {
+        title: 'Crashed Running Item Retry',
+        mode: 'mcp-pipeline',
+        autoStart: false,
+        pipeline: [{ id: 'g', tool: 'openmotion_assets_use', arguments: { action: 'generate', model: 'account:gpt-image-2', modality: 'image', prompt: 'retry after crash' } }],
+        items: [{ label: 'Item 1' }],
+      },
+      undefined,
+      { paidGuard: { enforce: false, scopeNewAutomation: true } },
+    );
+    const stalledFile = path.join(store.directory, 'content-batches', `${stalledBatch.batch.id}.json`);
+    const stalledJson = JSON.parse(await readFile(stalledFile, 'utf8'));
+    stalledJson.state = 'running';
+    stalledJson.items[0].state = 'running';
+    stalledJson.items[0].attempts = 1;
+    stalledJson.items[0].startedAt = Date.now();
+    await writeFile(stalledFile, JSON.stringify(stalledJson, null, 2));
+    await assert.rejects(
+      () => contentBatchesFor(store).retryFailed(stalledBatch.batch.id, bgHost, { wait: true }),
+      /APPROVAL_REQUIRED/,
+    );
+    const stalledDispatches = paidDispatches;
+    const stalledRetried = await contentBatchesFor(store).retryFailed(stalledBatch.batch.id, bgHost, {
+      wait: true,
+      callerAuthority: 'gui',
+    });
+    assert.equal(stalledRetried.state, 'completed', `orphaned running item must recover on retryFailed: ${stalledRetried.error}`);
+    assert.equal(stalledRetried.items[0].state, 'completed');
+    assert.equal(stalledRetried.items[0].attempts, 2, 'recovered item must run again from the reset pending state');
+    assert.equal(stalledRetried.items[0].error, undefined);
+    assert.equal(paidDispatches, stalledDispatches + 1, 'recovered item must dispatch exactly once');
+  } finally {
+    await parentService?.close();
+    await childService?.close();
+    await contentBatchesFor(store).close();
+    await triggersFor(store).close();
+  }
+}));

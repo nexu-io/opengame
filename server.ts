@@ -418,6 +418,7 @@ async function invokePhase1WithTracking(
   const channel: 'gui' | 'mcp' = data.channel === 'gui' ? 'gui' : 'mcp';
   const mcpChannel: 'mcp_stdio' | 'mcp_http' = data.channel === 'mcp_http' ? 'mcp_http' : 'mcp_stdio';
   let result;
+  const callerAuthority = channel === 'gui' ? 'gui' : 'external-mcp';
   try {
     result = isKernelToolName(data.name)
       ? await phase1.callKernel(data.name, data.arguments ?? {}, host, {
@@ -425,12 +426,14 @@ async function invokePhase1WithTracking(
           channel,
           mcpChannel,
           emitUpgradeLinkResult,
+          callerAuthority,
         })
       : await phase1.call(data.name, data.arguments ?? {}, host, {
           attributeEntry: Object.hasOwn(data, 'trackingHost'),
           channel,
           mcpChannel,
           emitUpgradeLinkResult,
+          callerAuthority,
         });
   } finally {
     touchServerActivity(context);
@@ -862,9 +865,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         if (!action && req.method === 'GET') return json(res, 200, { batch: await batches.get(batchId) });
         if (action && req.method === 'POST') {
           const data = req.headers['content-type']?.includes('application/json') ? await input(req, 64 * 1024) : {};
-          if (action === 'start') return json(res, 200, { batch: await batches.start(batchId, automationHost, { wait: data.wait === true }) });
+          if (action === 'start') return json(res, 200, { batch: await batches.start(batchId, automationHost, { wait: data.wait === true, callerAuthority: 'gui' }) });
           if (action === 'cancel') return json(res, 200, { batch: await batches.cancel(batchId) });
-          if (action === 'retry') return json(res, 200, { batch: await batches.retryFailed(batchId, automationHost, { wait: data.wait === true }) });
+          if (action === 'retry') return json(res, 200, { batch: await batches.retryFailed(batchId, automationHost, { wait: data.wait === true, callerAuthority: 'gui' }) });
           if (action === 'export') return json(res, 200, { bundle: await batches.exportBundle(batchId) });
         }
       }
@@ -891,7 +894,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       if (triggerRoute) {
         const [, triggerId, action] = triggerRoute;
         if (!action && req.method === 'GET') return json(res, 200, { trigger: await triggers.get(triggerId) });
-        if (!action && req.method === 'PATCH') return json(res, 200, { trigger: await triggers.update(triggerId, await input(req, 128 * 1024)) });
+        if (!action && req.method === 'PATCH') return json(res, 200, { trigger: await triggers.update(triggerId, await input(req, 128 * 1024), { callerAuthority: 'gui' }) });
         if (!action && req.method === 'DELETE') return json(res, 200, await triggers.delete(triggerId));
         if (action === 'runs' && req.method === 'GET') return json(res, 200, await triggers.runs(triggerId));
         if (action === 'fire' && req.method === 'POST') {
@@ -916,7 +919,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             }
           }
           const wait = url.searchParams.get('wait') === '1' || (payload as any).wait === true;
-          return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
+          return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, {
+            wait,
+            ...(source === 'manual' ? { callerAuthority: 'gui' as const } : {}),
+          }));
         }
       }
       return json(res, 404, { error: 'Trigger endpoint not found' });

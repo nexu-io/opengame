@@ -7,6 +7,8 @@ import {
   type ContentBatchCreateInput,
   type ContentBatchJob,
 } from '../shared/content-batch.ts';
+import { normalizeToolInput, phase1Tools } from '../shared/phase1-tools.ts';
+import { publicToolName } from '../shared/public-names.mjs';
 import { withProcessLock } from '../shared/process-lock.ts';
 import {
   TRIGGER_TOKEN_PREFIX,
@@ -18,6 +20,19 @@ import {
 } from '../shared/triggers.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import type { BatchExecutionHost, ContentBatchService } from './content-batch.ts';
+import {
+  assertPaidExecutionAllowed,
+  collectTriggerTargetPaidScopes,
+  deriveBatchGrantFromTrigger,
+  hashTriggerTarget,
+  isPaidGrantValidForScope,
+  mintAuthorityGrant,
+  type AutomationCallerAuthority,
+  type PaidApprovalGrant,
+  type PaidExecutionGuard,
+  type StoredPaidApprovalPolicy,
+  type StoredTriggerApprovalSnapshot,
+} from './paid-approval.ts';
 
 const UUID_RE = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const MAX_TRIGGERS = 100;
@@ -36,6 +51,7 @@ type StoredTrigger = {
   runCount: number;
   secretHash?: string;
   tokenPrefix?: string;
+  paidApproval?: StoredPaidApprovalPolicy;
   createdAt: number;
   updatedAt: number;
 };
@@ -44,12 +60,14 @@ type StoredRegistry = {
   triggers: StoredTrigger[];
 };
 
-export type TriggerExecutionHost = BatchExecutionHost & {
+export type TriggerExecutionHost = Omit<BatchExecutionHost, 'withPaidGuard'> & {
   contentBatches: () => ContentBatchService;
   runSuperAgentTurn: (
     target: Extract<TriggerTarget, { kind: 'super-agent' }>,
     payload: Record<string, unknown>,
+    signal?: AbortSignal,
   ) => Promise<{ chatId: string; summary?: string }>;
+  withPaidGuard?: (guard: PaidExecutionGuard) => TriggerExecutionHost;
 };
 
 function sha256Hex(value: string): string {
@@ -91,8 +109,15 @@ function validateTarget(target: unknown): TriggerTarget {
     if (typeof raw.tool !== 'string' || !/^openmotion_[a-z0-9_]{1,80}$/.test(raw.tool)) {
       throw new Error('INVALID_ARGUMENT: Invalid MCP tool name in trigger target');
     }
-    if (raw.tool === 'openmotion_assets_use' && raw.arguments?.action === 'trigger') {
-      throw new Error('INVALID_ARGUMENT: Recursive trigger invocation is forbidden');
+    if (raw.arguments !== undefined && (!raw.arguments || typeof raw.arguments !== 'object' || Array.isArray(raw.arguments))) {
+      throw new Error('INVALID_ARGUMENT: Trigger MCP tool arguments must be an object');
+    }
+    const rawAction = typeof raw.arguments?.action === 'string' ? raw.arguments.action.trim() : '';
+    if (
+      (raw.tool === 'openmotion_assets_use' || raw.tool === 'openmotion_assets')
+      && (rawAction === 'trigger' || (rawAction.includes('{{') && rawAction.includes('}}')))
+    ) {
+      throw new Error('INVALID_ARGUMENT: Recursive or templated trigger invocation is forbidden');
     }
     return {
       kind: 'mcp-tool',
@@ -184,6 +209,17 @@ export class TriggerService {
     return summarizeTrigger(found);
   }
 
+  async getApprovalSnapshot(id: string): Promise<StoredTriggerApprovalSnapshot | null> {
+    if (typeof id !== 'string' || !UUID_RE.test(id)) return null;
+    const reg = await this.readRegistry();
+    const found = reg.triggers.find(item => item.id === id);
+    if (!found) return null;
+    return {
+      summary: summarizeTrigger(found),
+      ...(found.paidApproval ? { paidApproval: structuredClone(found.paidApproval) } : {}),
+    };
+  }
+
   async runs(triggerId?: string, limit = 30): Promise<{ runs: TriggerRunRecord[] }> {
     const validFilter = triggerId !== undefined ? validateUuid(triggerId, 'triggerId') : undefined;
     const all = await this.readRuns();
@@ -191,13 +227,16 @@ export class TriggerService {
     return { runs: filtered.slice(0, Math.max(1, Math.min(100, Math.floor(limit)))) };
   }
 
-  async create(input: {
-    name: string;
-    kind: TriggerKind;
-    target: TriggerTarget;
-    enabled?: boolean;
-    intervalSeconds?: number;
-  }): Promise<{ trigger: TriggerSummary; webhookSecret?: string }> {
+  async create(
+    input: {
+      name: string;
+      kind: TriggerKind;
+      target: TriggerTarget;
+      enabled?: boolean;
+      intervalSeconds?: number;
+    },
+    options: { paidGuard?: PaidExecutionGuard } = {},
+  ): Promise<{ trigger: TriggerSummary; webhookSecret?: string }> {
     const name = typeof input?.name === 'string' ? input.name.trim().slice(0, 120) : '';
     if (!name) throw new Error('INVALID_ARGUMENT: Trigger name is required');
     if (!['webhook', 'schedule', 'manual'].includes(input?.kind)) {
@@ -205,6 +244,14 @@ export class TriggerService {
     }
     const target = validateTarget(input.target);
     const enabled = input.enabled !== false;
+    const paidGuard = options.paidGuard;
+    const paidScopes = collectTriggerTargetPaidScopes(target);
+    const targetHash = hashTriggerTarget(target);
+    if (paidGuard?.enforce && enabled && input.kind !== 'manual' && paidScopes.length > 0) {
+      for (const scope of paidScopes) {
+        assertPaidExecutionAllowed(paidGuard, scope, name, { kind: 'trigger', targetHash });
+      }
+    }
     let intervalSeconds: number | undefined;
     if (input.kind === 'schedule') {
       const secs = Number(input.intervalSeconds ?? 300);
@@ -224,8 +271,20 @@ export class TriggerService {
     }
 
     const now = Date.now();
+    const triggerId = randomUUID();
+    const shouldScope = Boolean(paidGuard?.scopeNewAutomation || paidGuard?.enforce);
+    const boundGrant: PaidApprovalGrant | undefined =
+      paidGuard?.grant
+      && enabled
+      && input.kind !== 'manual'
+      && paidScopes.length > 0
+      && paidScopes.every(scope =>
+        isPaidGrantValidForScope(paidGuard.grant, scope, { kind: 'trigger', id: triggerId, targetHash }),
+      )
+        ? { ...paidGuard.grant, resourceKind: 'trigger', resourceId: triggerId, targetHash }
+        : undefined;
     const stored: StoredTrigger = {
-      id: randomUUID(),
+      id: triggerId,
       name,
       kind: input.kind,
       enabled,
@@ -233,6 +292,7 @@ export class TriggerService {
       ...(intervalSeconds !== undefined ? { intervalSeconds, nextRunAt: now + intervalSeconds * 1000 } : {}),
       runCount: 0,
       ...(secretHash ? { secretHash, tokenPrefix } : {}),
+      ...(shouldScope ? { paidApproval: { mode: 'scoped', ...(boundGrant ? { grant: boundGrant } : {}) } } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -255,25 +315,82 @@ export class TriggerService {
   async update(
     id: string,
     patch: { name?: string; enabled?: boolean; intervalSeconds?: number; target?: TriggerTarget },
+    options: { paidGuard?: PaidExecutionGuard; callerAuthority?: AutomationCallerAuthority } = {},
   ): Promise<TriggerSummary> {
     const validId = validateUuid(id, 'triggerId');
     return withProcessLock(this.lockPath, async () => {
       const reg = await this.readRegistry();
       const target = reg.triggers.find(item => item.id === validId);
       if (!target) throw new Error('TRIGGER_NOT_FOUND: Trigger not found');
-      if (patch.name !== undefined) {
-        const trimmed = String(patch.name).trim().slice(0, 120);
-        if (!trimmed) throw new Error('INVALID_ARGUMENT: Trigger name cannot be empty');
-        target.name = trimmed;
-      }
-      if (patch.enabled !== undefined) target.enabled = Boolean(patch.enabled);
-      if (patch.target !== undefined) target.target = validateTarget(patch.target);
+
+      const prevTargetHash = hashTriggerTarget(target.target);
+      const nextTarget = patch.target !== undefined ? validateTarget(patch.target) : target.target;
+      const nextTargetHash = hashTriggerTarget(nextTarget);
+      const targetChanged = nextTargetHash !== prevTargetHash;
+      const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : target.enabled;
+      let nextIntervalSeconds = target.intervalSeconds;
       if (patch.intervalSeconds !== undefined && target.kind === 'schedule') {
         const secs = Number(patch.intervalSeconds);
         if (!Number.isFinite(secs) || secs < 60 || secs > 604800) {
           throw new Error('INVALID_ARGUMENT: intervalSeconds must be between 60 and 604800');
         }
-        target.intervalSeconds = Math.floor(secs);
+        nextIntervalSeconds = Math.floor(secs);
+      }
+      const intervalShortened = target.kind === 'schedule'
+        && target.intervalSeconds !== undefined
+        && nextIntervalSeconds !== undefined
+        && nextIntervalSeconds < target.intervalSeconds;
+      const paidGuard = options.paidGuard;
+      const enforce = Boolean(paidGuard?.enforce || target.paidApproval?.mode === 'scoped');
+      const paidScopes = collectTriggerTargetPaidScopes(nextTarget);
+
+      if (enforce) {
+        const authorityGrant = !paidGuard?.enforce && options.callerAuthority && paidScopes.length > 0
+          ? mintAuthorityGrant(options.callerAuthority, paidScopes, { kind: 'trigger', id: target.id, targetHash: nextTargetHash })
+          : undefined;
+        const incomingGrant = paidGuard?.grant ?? authorityGrant;
+        const incomingGrantValid = Boolean(
+          incomingGrant
+          && paidScopes.every(scope =>
+            isPaidGrantValidForScope(incomingGrant, scope, { kind: 'trigger', id: target.id, targetHash: nextTargetHash }),
+          ),
+        );
+        const existingGrantValid = Boolean(
+          target.enabled
+          && !targetChanged
+          && !intervalShortened
+          && target.paidApproval?.grant
+          && paidScopes.every(scope =>
+            isPaidGrantValidForScope(target.paidApproval!.grant, scope, { kind: 'trigger', id: target.id, targetHash: nextTargetHash }),
+          ),
+        );
+        const nextGrant: PaidApprovalGrant | undefined = incomingGrantValid
+          ? { ...incomingGrant!, resourceKind: 'trigger', resourceId: target.id, targetHash: nextTargetHash }
+          : existingGrantValid
+            ? target.paidApproval!.grant
+            : undefined;
+
+        if (nextEnabled && target.kind !== 'manual' && paidScopes.length > 0) {
+          const checkGuard: PaidExecutionGuard = { enforce: true, grant: nextGrant };
+          for (const scope of paidScopes) {
+            assertPaidExecutionAllowed(checkGuard, scope, target.name, { kind: 'trigger', id: target.id, targetHash: nextTargetHash });
+          }
+          target.paidApproval = { mode: 'scoped', grant: nextGrant };
+        } else if (targetChanged || !nextEnabled || target.paidApproval?.mode === 'scoped') {
+          // Disabling, retargeting, or updating a manual/free scoped trigger clears stale grants so re-enabling requires fresh approval.
+          target.paidApproval = { mode: 'scoped' };
+        }
+      }
+
+      if (patch.name !== undefined) {
+        const trimmed = String(patch.name).trim().slice(0, 120);
+        if (!trimmed) throw new Error('INVALID_ARGUMENT: Trigger name cannot be empty');
+        target.name = trimmed;
+      }
+      if (patch.enabled !== undefined) target.enabled = nextEnabled;
+      if (patch.target !== undefined) target.target = nextTarget;
+      if (patch.intervalSeconds !== undefined && target.kind === 'schedule' && nextIntervalSeconds !== undefined) {
+        target.intervalSeconds = nextIntervalSeconds;
         target.nextRunAt = Date.now() + target.intervalSeconds * 1000;
       }
       target.updatedAt = Date.now();
@@ -340,97 +457,212 @@ export class TriggerService {
     payload: Record<string, unknown>,
     host: TriggerExecutionHost,
     source: TriggerRunRecord['source'] = 'manual',
-    options: { wait?: boolean } = {},
+    options: {
+      wait?: boolean;
+      paidGuard?: PaidExecutionGuard;
+      callerAuthority?: AutomationCallerAuthority;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<{ run: TriggerRunRecord }> {
     const validId = validateUuid(id, 'triggerId');
-    const reg = await this.readRegistry();
-    const trigger = reg.triggers.find(item => item.id === validId);
-    if (!trigger) throw new Error('TRIGGER_NOT_FOUND: Trigger not found');
-    if (!trigger.enabled) throw new Error('TRIGGER_DISABLED: Trigger is disabled');
-
-    const startedAt = Date.now();
-    const run: TriggerRunRecord = {
-      id: randomUUID(),
-      triggerId: trigger.id,
-      source,
-      state: 'running',
-      startedAt,
-    };
-    await this.appendRun(run);
-    this.runningTriggerIds.add(trigger.id);
+    // Claim the trigger synchronously before any await so concurrent deliveries and self-reentry cannot race.
+    if (this.runningTriggerIds.has(validId)) {
+      throw new Error('TRIGGER_ALREADY_RUNNING: Recursive trigger execution is forbidden');
+    }
+    this.runningTriggerIds.add(validId);
 
     try {
-      const context = { payload, trigger: { id: trigger.id, name: trigger.name } };
-      let output: unknown;
-      let outputSummary = 'Completed';
+      const reg = await this.readRegistry();
+      const trigger = reg.triggers.find(item => item.id === validId);
+      if (!trigger) throw new Error('TRIGGER_NOT_FOUND: Trigger not found');
+      if (!trigger.enabled) throw new Error('TRIGGER_DISABLED: Trigger is disabled');
 
-      if (trigger.target.kind === 'mcp-tool') {
-        const resolvedArgs = resolveBatchTemplate(trigger.target.arguments, context);
-        output = await host.callMcpTool(trigger.target.tool, resolvedArgs);
-        outputSummary = `${trigger.target.tool} succeeded`;
-      } else if (trigger.target.kind === 'content-batch') {
-        const resolvedBatch = resolveBatchTemplate(trigger.target.batchInput, context) as ContentBatchCreateInput;
-        const created = await host.contentBatches().create(
-          {
-            ...resolvedBatch,
-            autoStart: true,
-            wait: options.wait === true,
-          },
-          host,
-        );
-        const batch: ContentBatchJob = created.batch;
-        output = { batchId: batch.id, state: batch.state, counts: batch.counts };
-        outputSummary = `Batch ${batch.id} (${batch.state})`;
-      } else {
-        const resolvedPrompt = resolveBatchTemplate(trigger.target.prompt, context);
-        const sa = await host.runSuperAgentTurn({ ...trigger.target, prompt: resolvedPrompt }, payload);
-        output = sa;
-        outputSummary = sa.summary ? sa.summary.slice(0, 200) : `Super Agent chat ${sa.chatId}`;
+      const paidScopes = collectTriggerTargetPaidScopes(trigger.target);
+      const targetHash = hashTriggerTarget(trigger.target);
+      const enforce = Boolean(options.paidGuard?.enforce || trigger.paidApproval?.mode === 'scoped');
+      const authorityGrant = !options.paidGuard?.enforce && options.callerAuthority && paidScopes.length > 0
+        ? mintAuthorityGrant(options.callerAuthority, paidScopes, { kind: 'trigger', id: trigger.id, targetHash })
+        : undefined;
+      const incomingGrant = options.paidGuard?.grant ?? authorityGrant;
+      const incomingGrantValid = Boolean(
+        incomingGrant
+        && paidScopes.every(scope =>
+          isPaidGrantValidForScope(incomingGrant, scope, { kind: 'trigger', id: trigger.id, targetHash }),
+        ),
+      );
+      // Stored grants authorize background schedule ticks and authenticated webhooks; explicit Super Agent
+      // fire calls (paidGuard.enforce=true) must always supply a fresh approved incoming grant.
+      const storedGrantValid = Boolean(
+        !options.paidGuard?.enforce
+        && trigger.paidApproval?.grant
+        && paidScopes.every(scope =>
+          isPaidGrantValidForScope(trigger.paidApproval!.grant, scope, { kind: 'trigger', id: trigger.id, targetHash }),
+        ),
+      );
+      const activeGrant: PaidApprovalGrant | undefined = incomingGrantValid
+        ? { ...incomingGrant!, resourceKind: 'trigger', resourceId: trigger.id, targetHash }
+        : storedGrantValid
+          ? trigger.paidApproval!.grant
+          : undefined;
+
+      if (options.paidGuard?.enforce && paidScopes.length > 0) {
+        const checkGuard: PaidExecutionGuard = { enforce: true, grant: activeGrant };
+        for (const scope of paidScopes) {
+          assertPaidExecutionAllowed(checkGuard, scope, trigger.name, { kind: 'trigger', id: trigger.id, targetHash });
+        }
       }
 
-      run.state = 'completed';
-      run.finishedAt = Date.now();
-      run.output = output;
-      run.outputSummary = outputSummary;
+      const runGuard: PaidExecutionGuard | undefined = enforce
+        ? {
+            enforce: true,
+            ...(activeGrant ? { grant: activeGrant } : {}),
+            parentChatId: activeGrant?.parentChatId ?? options.paidGuard?.parentChatId,
+            scopeNewAutomation: true,
+          }
+        : undefined;
+      const runHost = runGuard && host.withPaidGuard ? host.withPaidGuard(runGuard) : host;
+
+      const startedAt = Date.now();
+      const run: TriggerRunRecord = {
+        id: randomUUID(),
+        triggerId: trigger.id,
+        source,
+        state: 'running',
+        startedAt,
+      };
       await this.appendRun(run);
 
-      await withProcessLock(this.lockPath, async () => {
-        const currentReg = await this.readRegistry();
-        const stored = currentReg.triggers.find(item => item.id === validId);
-        if (stored) {
-          stored.lastRunAt = run.finishedAt;
-          stored.lastRunState = 'completed';
-          stored.runCount += 1;
-          if (stored.kind === 'schedule' && stored.intervalSeconds) {
-            stored.nextRunAt = Date.now() + stored.intervalSeconds * 1000;
-          }
-          stored.updatedAt = Date.now();
-          await this.saveRegistry(currentReg);
+      try {
+        if (options.signal?.aborted) {
+          throw new Error('Trigger run aborted');
         }
-      });
-      return { run };
-    } catch (error) {
-      run.state = 'failed';
-      run.finishedAt = Date.now();
-      run.error = error instanceof Error ? error.message : String(error);
-      await this.appendRun(run);
-      await withProcessLock(this.lockPath, async () => {
-        const currentReg = await this.readRegistry();
-        const stored = currentReg.triggers.find(item => item.id === validId);
-        if (stored) {
-          stored.lastRunAt = run.finishedAt;
-          stored.lastRunState = 'failed';
-          stored.runCount += 1;
-          if (stored.kind === 'schedule' && stored.intervalSeconds) {
-            stored.nextRunAt = Date.now() + stored.intervalSeconds * 1000;
+        if (enforce && paidScopes.length > 0) {
+          for (const scope of paidScopes) {
+            assertPaidExecutionAllowed(runGuard, scope, trigger.name, { kind: 'trigger', id: trigger.id, targetHash });
           }
-          stored.updatedAt = Date.now();
-          await this.saveRegistry(currentReg);
         }
-      });
-      return { run };
+        const context = { payload, trigger: { id: trigger.id, name: trigger.name } };
+        let output: unknown;
+        let outputSummary = 'Completed';
+
+        if (trigger.target.kind === 'mcp-tool') {
+          const resolvedTool = trigger.target.tool;
+          const rawResolvedArgs = resolveBatchTemplate(trigger.target.arguments, context);
+          const publicResolvedTool = publicToolName(resolvedTool);
+          const toolDef = phase1Tools.find(item => item.name === publicResolvedTool);
+          const resolvedArgs = toolDef && rawResolvedArgs && typeof rawResolvedArgs === 'object'
+            ? (normalizeToolInput(toolDef.inputSchema, rawResolvedArgs) ?? rawResolvedArgs)
+            : rawResolvedArgs;
+          let toolHost = runHost;
+          if (runGuard?.grant && host.withPaidGuard) {
+            const batchArgs =
+              (resolvedTool === 'openmotion_assets_use' || resolvedTool === 'openmotion_assets')
+              && String(resolvedArgs?.action ?? '').trim() === 'batch'
+                ? (resolvedArgs?.batch && typeof resolvedArgs.batch === 'object' ? resolvedArgs.batch as Record<string, unknown> : null)
+                : null;
+            if (batchArgs) {
+              const batchCmd = String(batchArgs.command ?? '').trim();
+              let derivedBatchGrant: PaidApprovalGrant | undefined;
+              if (batchCmd === 'create' && batchArgs.autoStart === true) {
+                derivedBatchGrant = deriveBatchGrantFromTrigger(runGuard.grant, batchArgs as any);
+              } else if ((batchCmd === 'start' || batchCmd === 'retry_failed') && typeof batchArgs.batchId === 'string') {
+                const normalizedBatchId = batchArgs.batchId.trim().toLowerCase();
+                const existingBatch = await runHost.contentBatches().get(normalizedBatchId).catch(() => null);
+                if (existingBatch) {
+                  derivedBatchGrant = deriveBatchGrantFromTrigger(runGuard.grant, existingBatch, existingBatch.id);
+                }
+              }
+              if (derivedBatchGrant) {
+                toolHost = host.withPaidGuard({
+                  enforce: true,
+                  grant: derivedBatchGrant,
+                  parentChatId: runGuard.parentChatId,
+                  scopeNewAutomation: true,
+                });
+              }
+            }
+          }
+          output = await toolHost.callMcpTool(trigger.target.tool, resolvedArgs, options.signal);
+          outputSummary = `${trigger.target.tool} succeeded`;
+        } else if (trigger.target.kind === 'content-batch') {
+          const resolvedBatch = resolveBatchTemplate(trigger.target.batchInput, context) as ContentBatchCreateInput;
+          const derivedBatchGrant = runGuard
+            ? deriveBatchGrantFromTrigger(runGuard.grant, resolvedBatch)
+            : undefined;
+          const batchGuard: PaidExecutionGuard | undefined = runGuard
+            ? {
+                enforce: true,
+                ...(derivedBatchGrant ? { grant: derivedBatchGrant } : {}),
+                parentChatId: runGuard.parentChatId,
+                scopeNewAutomation: true,
+              }
+            : undefined;
+          const batchHost = batchGuard && host.withPaidGuard ? host.withPaidGuard(batchGuard) : runHost;
+          const created = await batchHost.contentBatches().create(
+            {
+              ...resolvedBatch,
+              autoStart: true,
+              wait: options.wait === true,
+            },
+            batchHost,
+            batchGuard || options.signal
+              ? { ...(batchGuard ? { paidGuard: batchGuard } : {}), ...(options.signal ? { signal: options.signal } : {}) }
+              : undefined,
+          );
+          const batch: ContentBatchJob = created.batch;
+          output = { batchId: batch.id, state: batch.state, counts: batch.counts };
+          outputSummary = `Batch ${batch.id} (${batch.state})`;
+        } else {
+          const resolvedPrompt = resolveBatchTemplate(trigger.target.prompt, context);
+          const sa = await runHost.runSuperAgentTurn({ ...trigger.target, prompt: resolvedPrompt }, payload, options.signal);
+          output = sa;
+          outputSummary = sa.summary ? sa.summary.slice(0, 200) : `Super Agent chat ${sa.chatId}`;
+        }
+
+        run.state = 'completed';
+        run.finishedAt = Date.now();
+        run.output = output;
+        run.outputSummary = outputSummary;
+        await this.appendRun(run);
+
+        await withProcessLock(this.lockPath, async () => {
+          const currentReg = await this.readRegistry();
+          const stored = currentReg.triggers.find(item => item.id === validId);
+          if (stored) {
+            stored.lastRunAt = run.finishedAt;
+            stored.lastRunState = 'completed';
+            stored.runCount += 1;
+            if (stored.kind === 'schedule' && stored.intervalSeconds) {
+              stored.nextRunAt = Date.now() + stored.intervalSeconds * 1000;
+            }
+            stored.updatedAt = Date.now();
+            await this.saveRegistry(currentReg);
+          }
+        });
+        return { run };
+      } catch (error) {
+        run.state = 'failed';
+        run.finishedAt = Date.now();
+        run.error = error instanceof Error ? error.message : String(error);
+        await this.appendRun(run);
+        await withProcessLock(this.lockPath, async () => {
+          const currentReg = await this.readRegistry();
+          const stored = currentReg.triggers.find(item => item.id === validId);
+          if (stored) {
+            stored.lastRunAt = run.finishedAt;
+            stored.lastRunState = 'failed';
+            stored.runCount += 1;
+            if (stored.kind === 'schedule' && stored.intervalSeconds) {
+              stored.nextRunAt = Date.now() + stored.intervalSeconds * 1000;
+            }
+            stored.updatedAt = Date.now();
+            await this.saveRegistry(currentReg);
+          }
+        });
+        return { run };
+      }
     } finally {
-      this.runningTriggerIds.delete(trigger.id);
+      this.runningTriggerIds.delete(validId);
     }
   }
 
@@ -483,6 +715,7 @@ export async function triggerOperation(
   service: TriggerService,
   input: Record<string, any>,
   host: TriggerExecutionHost,
+  options: { paidGuard?: PaidExecutionGuard; callerAuthority?: AutomationCallerAuthority; signal?: AbortSignal } = {},
 ) {
   const command = String(input?.command || '');
   switch (command) {
@@ -497,7 +730,7 @@ export async function triggerOperation(
         target: input.target,
         enabled: input.enabled,
         intervalSeconds: input.intervalSeconds,
-      });
+      }, options);
     case 'update':
       return {
         trigger: await service.update(input.triggerId, {
@@ -505,7 +738,7 @@ export async function triggerOperation(
           enabled: input.enabled,
           intervalSeconds: input.intervalSeconds,
           target: input.target,
-        }),
+        }, options),
       };
     case 'delete':
       return service.delete(input.triggerId);
@@ -515,7 +748,12 @@ export async function triggerOperation(
         input.payload && typeof input.payload === 'object' ? input.payload : {},
         host,
         'mcp',
-        { wait: input.wait === true },
+        {
+          wait: input.wait === true,
+          paidGuard: options.paidGuard,
+          callerAuthority: options.callerAuthority,
+          signal: options.signal,
+        },
       );
     case 'runs':
       return service.runs(input.triggerId, typeof input.limit === 'number' ? input.limit : 30);

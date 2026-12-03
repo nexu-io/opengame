@@ -20,6 +20,7 @@ import { scenarioOperation, scenarioRunsFor } from './gateway/scenario-runs.ts';
 import { contentBatchOperation, contentBatchesFor } from './gateway/content-batch.ts';
 import { triggerOperation, triggersFor } from './gateway/triggers.ts';
 import { createAutomationHost } from './gateway/automation-host.ts';
+import { assertPaidExecutionAllowed, type AutomationCallerAuthority, type PaidExecutionGuard } from './gateway/paid-approval.ts';
 import { assetOperation } from './gateway/asset-operations.ts';
 import { projectArchive } from './project-archive.ts';
 import { explorePreview, providerSettingsPreview, templateLibraryPreview } from './shared/workspace-url.ts';
@@ -39,6 +40,12 @@ export type KernelDispatchOptions = {
   capabilityRunExecutor?: typeof capabilityRun;
   /** Optional injectable WebPublishService override for isolated cloud_web publish tests. */
   webPublishService?: WebPublishService;
+  /** Optional server-side paid execution guard forwarded from Super Agent or automation hosts. */
+  paidGuard?: PaidExecutionGuard;
+  /** Optional server-verified caller authority (Studio GUI or external MCP) for scoped automation actions. */
+  callerAuthority?: AutomationCallerAuthority;
+  /** Optional abort signal forwarded to wait=true batch/trigger executions. */
+  signal?: AbortSignal;
 };
 
 type StudioId = 'game' | 'design' | 'motion';
@@ -989,6 +996,9 @@ export async function dispatchKernelTool(
             context: 'opendesign_studio_action(studio=motion, action=captions)',
             expectedSchema: opSpec.inputSchema,
           });
+          if (command === 'submit') {
+            assertPaidExecutionAllowed(options.paidGuard, 'transcript.submit', 'opendesign_studio_action(studio=motion, action=captions, command=submit)');
+          }
           return phase1.runSerialized(() => phase1.motion.captionsOperation({ ...rest, command, projectId: args.projectId, requestId: args.requestId }));
         }
         if (action === 'work_round') {
@@ -1032,6 +1042,9 @@ export async function dispatchKernelTool(
         );
         (err as unknown as Record<string, unknown>).retrySafe = true;
         throw err;
+      }
+      if (!isDryRun) {
+        assertPaidExecutionAllowed(options.paidGuard, 'capability.run', `opendesign_capability_run(${String(args.capabilityId ?? '')})`);
       }
       const executor = options.capabilityRunExecutor ?? capabilityRun;
       try {
@@ -1350,14 +1363,24 @@ export async function dispatchKernelTool(
       const params = (args.params && typeof args.params === 'object' ? args.params : {}) as Record<string, any>;
       const safeParams = rejectControlParams(params, `opendesign_automation(kind=${args.kind})`);
       const payload = { ...safeParams, command: args.command, ...(args.requestId ? { requestId: args.requestId } : {}) };
+      const paidGuard = options.paidGuard;
+      const opOpts = paidGuard || options.callerAuthority || options.signal
+        ? {
+            ...(paidGuard ? { paidGuard } : {}),
+            ...(options.callerAuthority ? { callerAuthority: options.callerAuthority } : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
+          }
+        : undefined;
       if (args.kind === 'batch') {
         const automationHost = createAutomationHost({
           store,
           origin: phase1.context.origin,
           phase1: () => phase1,
           runtimeRoot: phase1.runtimeRoot,
+          paidGuard,
         });
-        return phase1.runSerialized(() => contentBatchOperation(contentBatchesFor(store), payload, automationHost));
+        // Run outside phase1.runSerialized so inner callMcpTool/child Super Agent calls never deadlock (P1-17).
+        return contentBatchOperation(contentBatchesFor(store), payload, automationHost, opOpts);
       }
       if (args.kind === 'trigger') {
         const automationHost = createAutomationHost({
@@ -1365,12 +1388,22 @@ export async function dispatchKernelTool(
           origin: phase1.context.origin,
           phase1: () => phase1,
           runtimeRoot: phase1.runtimeRoot,
+          paidGuard,
         });
-        return phase1.runSerialized(() => triggerOperation(triggersFor(store), payload, automationHost));
+        // Run outside phase1.runSerialized so trigger.fire -> callMcpTool/child Super Agent never deadlocks (P1-17).
+        return triggerOperation(triggersFor(store), payload, automationHost, opOpts);
+      }
+      if (args.command === 'generate') {
+        assertPaidExecutionAllowed(paidGuard, 'scenario.generate', 'opendesign_automation(kind=scenario, command=generate)');
       }
       return phase1.runSerialized(() => scenarioOperation(scenarioRunsFor(store, tracking), payload, {
         origin: () => phase1.context.origin(),
-        assets: input => assetOperation(store, input, (i, o) => phase1.motion.importAssets(i, o), tracking, channel, host, mcpChannel, true, 'scenario'),
+        assets: input => {
+          if (input?.action === 'generate') {
+            assertPaidExecutionAllowed(paidGuard, 'asset.generate', 'opendesign_automation scenario.generate asset submission');
+          }
+          return assetOperation(store, input, (i, o) => phase1.motion.importAssets(i, o), tracking, channel, host, mcpChannel, true, 'scenario');
+        },
         design: designProjectsFor(store.directory),
         resolveAsset: ref => new AssetLibrary(store).resolve(ref),
         createMotionProject: input => phase1.motion.createProject(input),

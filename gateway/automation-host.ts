@@ -6,9 +6,11 @@ import {
   type BatchItemRecord,
   type ContentBatchJob,
 } from '../shared/content-batch.ts';
+import { isKernelToolName } from '../shared/opendesign-kernel-tools.ts';
 import type { TriggerTarget } from '../shared/triggers.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { contentBatchesFor } from './content-batch.ts';
+import { narrowGrantForChildAgent, type PaidExecutionGuard } from './paid-approval.ts';
 import { superAgentConversations } from './super-agent.ts';
 import type { TriggerExecutionHost } from './triggers.ts';
 
@@ -46,11 +48,31 @@ export function createAutomationHost(options: {
   origin: () => string;
   phase1: () => Phase1Service;
   runtimeRoot?: string;
+  paidGuard?: PaidExecutionGuard;
 }): TriggerExecutionHost {
-  const { store, origin, phase1, runtimeRoot } = options;
+  const { store, origin, phase1, runtimeRoot, paidGuard } = options;
+  const childPaidGuard: PaidExecutionGuard | undefined = paidGuard?.enforce
+    ? {
+        enforce: true,
+        ...(paidGuard.grant ? { grant: narrowGrantForChildAgent(paidGuard.grant) } : {}),
+        parentChatId: paidGuard.parentChatId,
+        scopeNewAutomation: true,
+      }
+    : undefined;
+  const automationExecution = childPaidGuard
+    ? { paidGuard: childPaidGuard, unrestrictedPaid: false as const }
+    : { unrestrictedPaid: true as const };
 
   return {
-    callMcpTool: (tool, args) => phase1().call(tool, args),
+    withPaidGuard: nextGuard => createAutomationHost({ ...options, paidGuard: nextGuard }),
+    callMcpTool: (tool, args, signal) => {
+      const callOpts = paidGuard || signal
+        ? { ...(paidGuard ? { paidGuard } : {}), ...(signal ? { signal } : {}) }
+        : undefined;
+      return isKernelToolName(tool)
+        ? phase1().callKernel(tool, args, undefined, callOpts)
+        : phase1().call(tool, args, undefined, callOpts);
+    },
     contentBatches: () => contentBatchesFor(store),
     runAgentOptimization: async (batch, item, signal) => {
       const manager = superAgentConversations(store);
@@ -59,7 +81,7 @@ export function createAutomationHost(options: {
         engine: batch.agentConfig?.engine as any,
         runtimeId: batch.agentConfig?.runtimeId,
         model: batch.agentConfig?.model,
-        permissionMode: batch.agentConfig?.permissionMode ?? 'auto',
+        permissionMode: paidGuard?.enforce ? 'auto' : (batch.agentConfig?.permissionMode ?? 'auto'),
       });
       const prompt = buildBatchItemPrompt(batch, item);
       await manager.start(
@@ -71,13 +93,14 @@ export function createAutomationHost(options: {
           runtimeId: batch.agentConfig?.runtimeId,
           model: batch.agentConfig?.model,
           reasoning: batch.agentConfig?.reasoning,
-          permissionMode: batch.agentConfig?.permissionMode ?? 'auto',
+          permissionMode: paidGuard?.enforce ? 'auto' : (batch.agentConfig?.permissionMode ?? 'auto'),
         },
         {
           origin: origin(),
           phase1,
           runtimeRoot,
         },
+        { automationExecution },
       );
       const finalChat = await manager.waitForChat(chat.id, signal);
       if (finalChat.state === 'failed') {
@@ -106,6 +129,7 @@ export function createAutomationHost(options: {
     runSuperAgentTurn: async (
       target: Extract<TriggerTarget, { kind: 'super-agent' }>,
       _payload,
+      signal,
     ) => {
       const manager = superAgentConversations(store);
       const chat = await manager.create({
@@ -131,8 +155,9 @@ export function createAutomationHost(options: {
           phase1,
           runtimeRoot,
         },
+        { automationExecution },
       );
-      const finalChat = await manager.waitForChat(chat.id);
+      const finalChat = await manager.waitForChat(chat.id, signal);
       if (finalChat.state === 'failed') {
         throw new Error(finalChat.error || 'Super Agent turn failed');
       }

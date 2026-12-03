@@ -136,10 +136,19 @@ import { withProcessLock } from '../shared/process-lock.ts';
 import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
 import { loadCapabilityCatalog, subscribeCapabilityProgress } from './capability-center.ts';
+import { contentBatchesFor } from './content-batch.ts';
 import { resolveLocalAgent } from './local-agents.ts';
 import { buildMediaSettingsHandoff, resolveMediaSetupEntry } from './media-use.ts';
+import {
+  inspectPaidSuperAgentToolCall,
+  isPaidGrantValidForScope,
+  type PaidActionScope,
+  type PaidApprovalGrant,
+  type PaidExecutionGuard,
+} from './paid-approval.ts';
 import { gatewayFor } from './service.ts';
 import { readSettings, writeSettings } from './settings-storage.ts';
+import { triggersFor } from './triggers.ts';
 import {
   AcpBootstrapError,
   agentExitError,
@@ -233,6 +242,8 @@ interface ActiveSuperAgentChat {
   turnUserMessageId?: string;
   attachedDesignComments: ReadonlyArray<{ projectId?: string; commentId?: string }>;
   beforeSnapshot?: WorkspaceSnapshot;
+  /** Server-internal policy for headless child chats spawned by batches or triggers. */
+  automationExecution?: { paidGuard?: PaidExecutionGuard; unrestrictedPaid?: boolean };
 }
 
 const requiresNewerCodex = (model: unknown) => model === 'gpt-6.2-astra' || model === 'gpt-6.2-sol';
@@ -2291,6 +2302,9 @@ export class SuperAgentConversations {
     if (patch.pinned !== undefined) chat.pinned = Boolean(patch.pinned);
     if (patch.permissionMode === 'on-request' || patch.permissionMode === 'auto') {
       chat.permissionMode = patch.permissionMode;
+      if (patch.permissionMode === 'on-request') {
+        chat.generationAutoApproved = undefined;
+      }
     }
     if (patch.addArtifact && patch.addArtifact.kind) {
       const validated = buildValidatedArtifact(patch.addArtifact);
@@ -2803,7 +2817,10 @@ export class SuperAgentConversations {
     id: string,
     input: SuperAgentTurnInput,
     runtime: SuperAgentRuntimeContext,
-    internalOptions?: { consumeQueuedId?: string },
+    internalOptions?: {
+      consumeQueuedId?: string;
+      automationExecution?: { paidGuard?: PaidExecutionGuard; unrestrictedPaid?: boolean };
+    },
   ): Promise<SuperAgentChat> {
     const sanitizedContextTags = validateTurnInput(input);
     const requestHash = assetHash(input);
@@ -2941,6 +2958,9 @@ export class SuperAgentConversations {
       }
       if (input.permissionMode === 'on-request' || input.permissionMode === 'auto') {
         chat.permissionMode = input.permissionMode;
+        if (input.permissionMode === 'on-request') {
+          chat.generationAutoApproved = undefined;
+        }
       }
       if (input.workingDir !== undefined) {
         const trimmedDir = typeof input.workingDir === 'string' ? input.workingDir.trim() : '';
@@ -3001,6 +3021,7 @@ export class SuperAgentConversations {
         runtime,
         runtimeId: resolvedRuntimeId,
         bin: resolvedBin,
+        ...(internalOptions?.automationExecution ? { automationExecution: internalOptions.automationExecution } : {}),
         abortController: new AbortController(),
         timer: setTimeout(() => void this.stop(id, Object.assign(new Error('Agent session timed out. Existing projects and assets remain saved.'), { turnLimitReached: true })), SUPER_AGENT_TURN_TIMEOUT_MS),
       };
@@ -3098,21 +3119,26 @@ export class SuperAgentConversations {
     const active = this.active.get(id);
     if (active) {
       if (signal) {
-        await Promise.race([
-          active.done,
-          new Promise<void>((_resolve, reject) => {
-            if (signal.aborted) {
-              void this.stop(id, 'Aborted').catch(() => {});
-              reject(new Error('Aborted'));
-              return;
-            }
-            const onAbort = () => {
-              void this.stop(id, 'Aborted').catch(() => {});
-              reject(new Error('Aborted'));
-            };
-            signal.addEventListener('abort', onAbort, { once: true });
-          }),
-        ]);
+        let onAbort: (() => void) | undefined;
+        try {
+          await Promise.race([
+            active.done,
+            new Promise<void>((_resolve, reject) => {
+              if (signal.aborted) {
+                void this.stop(id, 'Aborted').catch(() => {});
+                reject(new Error('Aborted'));
+                return;
+              }
+              onAbort = () => {
+                void this.stop(id, 'Aborted').catch(() => {});
+                reject(new Error('Aborted'));
+              };
+              signal.addEventListener('abort', onAbort, { once: true });
+            }),
+          ]);
+        } finally {
+          if (onAbort) signal.removeEventListener('abort', onAbort);
+        }
       } else {
         await active.done;
       }
@@ -3287,10 +3313,27 @@ export class SuperAgentConversations {
     kind: SuperAgentApproval['kind'],
     title: string,
     detail: string,
-    meta?: { summary?: string; target?: string; signal?: AbortSignal },
+    meta?: {
+      summary?: string;
+      target?: string;
+      signal?: AbortSignal;
+      paidScopes?: PaidActionScope[];
+      paidResource?: { kind: 'batch' | 'trigger'; id?: string; targetHash?: string };
+    },
   ): Promise<boolean> {
     const signal = meta?.signal;
     if (active.stopped || signal?.aborted) return false;
+    // Headless child chats spawned by batches/triggers have no visible approval UI; enforce the inherited grant fail-closed instead of hanging.
+    if (active.automationExecution) {
+      if (kind === 'generation') {
+        if (active.automationExecution.unrestrictedPaid) return true;
+        const scopes = meta?.paidScopes?.length ? meta.paidScopes : (['asset.generate'] as PaidActionScope[]);
+        return scopes.every(scope =>
+          isPaidGrantValidForScope(active.automationExecution!.paidGuard?.grant, scope, meta?.paidResource),
+        );
+      }
+      return active.chat.permissionMode === 'auto';
+    }
     // Multimodal generation runs automatically by default when workspace preference is enabled and the chat is in auto mode;
     // disabling it in Settings (or switching the chat to on-request) restores per-call confirmation until Always allow is clicked for this chat.
     if (kind === 'generation') {
@@ -5570,7 +5613,7 @@ export class SuperAgentConversations {
     const normalizedTool = normalizeOpenMotionToolName(toolName);
     const phase1Def = exposedPhase1Tools.find(tool => tool.name === normalizedTool);
     if (!phase1Def) throw new Error(`Unknown tool: ${toolName}`);
-    const args = { ...rawArgs };
+    const args: Record<string, unknown> = normalizeToolInput(phase1Def.inputSchema, { ...rawArgs }) ?? { ...rawArgs };
     if (normalizedTool === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action))) {
       if (args.conversationId !== undefined && args.conversationId !== active.chat.id) throw new Error('Presentation must target the current conversation');
       args.conversationId = active.chat.id;
@@ -5580,7 +5623,7 @@ export class SuperAgentConversations {
       return this.presentAsset(active.chat.id, args as unknown as AssetPresentationSource);
     }
     if (normalizedTool === 'openmotion_design_comments' && active.attachedDesignComments.length) {
-      const { action, projectId, commentId } = normalizeToolInput(phase1Def.inputSchema, args);
+      const { action, projectId, commentId } = args;
       if ((action === 'update' || action === 'delete')
         && !(typeof projectId === 'string' && typeof commentId === 'string'
           && active.attachedDesignComments.some(comment => comment.projectId === projectId && comment.commentId === commentId))) {
@@ -5592,27 +5635,61 @@ export class SuperAgentConversations {
     const isCapabilityRun = normalizedTool === 'openmotion_capability_run'
       && (args.action === undefined || args.action === 'run')
       && !isCapabilityDryRun;
-    if (isLegacyGenerate || isCapabilityRun) {
-      const approvalTitle = isCapabilityRun && typeof args.capabilityId === 'string' && args.capabilityId.trim()
-        ? `Run capability (${args.capabilityId.trim()})`
-        : 'Generate media asset';
+    const paidDescriptor = await inspectPaidSuperAgentToolCall(normalizedTool, args, {
+      loadBatch: batchId => contentBatchesFor(this.store).get(batchId).catch(() => null),
+      loadTrigger: triggerId => triggersFor(this.store).getApprovalSnapshot(triggerId).catch(() => null),
+    });
+    if (paidDescriptor) {
+      const paidResource = paidDescriptor.resourceKind
+        ? {
+            kind: paidDescriptor.resourceKind,
+            ...(paidDescriptor.resourceId ? { id: paidDescriptor.resourceId } : {}),
+            ...(paidDescriptor.targetHash ? { targetHash: paidDescriptor.targetHash } : {}),
+          }
+        : undefined;
       const approved = await this.approval(
         active,
         'generation',
-        approvalTitle,
-        JSON.stringify(args, null, 2),
-        signal ? { signal } : undefined,
+        paidDescriptor.title,
+        paidDescriptor.detail,
+        {
+          summary: paidDescriptor.summary,
+          ...(paidDescriptor.target ? { target: paidDescriptor.target } : {}),
+          ...(signal ? { signal } : {}),
+          paidScopes: paidDescriptor.allowedActions,
+          ...(paidResource ? { paidResource } : {}),
+        },
       );
       if (!approved) {
         if (signal?.aborted) throw new Error('Generation approval cancelled: client disconnected');
         throw new Error('Generation declined by the user');
       }
       if (active.stopped) throw new Error('Conversation stopped');
-      if (normalizedTool === 'openmotion_assets_use' || normalizedTool === 'openmotion_capability_run') {
+      if ((isLegacyGenerate || isCapabilityRun) && (normalizedTool === 'openmotion_assets_use' || normalizedTool === 'openmotion_capability_run')) {
         args.conversationId = active.chat.id;
         args.requestId ??= `sa-${assetHash({ conversation: active.chat.id, callId }).slice(0, 48)}`;
       }
     }
+    const paidGuard: PaidExecutionGuard | undefined = active.automationExecution
+      ? (active.automationExecution.unrestrictedPaid ? undefined : active.automationExecution.paidGuard)
+      : {
+          enforce: true,
+          ...(paidDescriptor
+            ? {
+                grant: {
+                  source: 'super-agent',
+                  ...(paidDescriptor.resourceKind ? { resourceKind: paidDescriptor.resourceKind } : {}),
+                  ...(paidDescriptor.resourceId ? { resourceId: paidDescriptor.resourceId } : {}),
+                  ...(paidDescriptor.targetHash ? { targetHash: paidDescriptor.targetHash } : {}),
+                  allowedActions: paidDescriptor.allowedActions,
+                  parentChatId: active.chat.id,
+                  approvedAt: Date.now(),
+                } satisfies PaidApprovalGrant,
+              }
+            : {}),
+          parentChatId: active.chat.id,
+          scopeNewAutomation: true,
+        };
     const liveMediaCatalog = isCapabilityRun && typeof args.capabilityId === 'string' && args.capabilityId.trim()
       ? await loadCapabilityCatalog(this.store).catch(() => undefined)
       : undefined;
@@ -5799,7 +5876,13 @@ export class SuperAgentConversations {
           }
         }
         if (result === undefined) {
-          result = await runtime.phase1().call(normalizedTool, args, host);
+          const callSignal = signal && active.abortController
+            ? AbortSignal.any([active.abortController.signal, signal])
+            : signal ?? active.abortController?.signal;
+          const callOpts = paidGuard || callSignal
+            ? { ...(paidGuard ? { paidGuard } : {}), ...(callSignal ? { signal: callSignal } : {}) }
+            : undefined;
+          result = await runtime.phase1().call(normalizedTool, args, host, callOpts);
         }
       } catch (error) {
         if (liveMediaKey) {
