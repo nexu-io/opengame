@@ -11,14 +11,17 @@ export interface AmrPilotSession {
 }
 
 const resolvedIdentity = amrPilotIdentitySchema.extend({ status: z.string() });
-const issuedGrant = amrPilotIdentitySchema.extend({
+const renewedGrant = amrPilotIdentitySchema.extend({
   id,
-  token: z.string().regex(/^amr-grant-[A-Za-z0-9_-]{43}$/),
   expires: z.iso.datetime({ offset: true }),
+});
+export type AmrPilotRenewedGrant = z.infer<typeof renewedGrant>;
+const issuedGrant = renewedGrant.extend({
+  token: z.string().regex(/^amr-grant-[A-Za-z0-9_-]{43}$/),
 });
 export type AmrPilotGrant = z.infer<typeof issuedGrant>;
 
-type Operation = 'resolve-identity' | 'issue-grant' | 'revoke-grant';
+type Operation = 'resolve-identity' | 'issue-grant' | 'renew-grant' | 'revoke-grant';
 type Failure = 'request_failed' | 'unexpected_status' | 'invalid_response';
 
 export class AmrPilotAuthError extends Error {
@@ -33,13 +36,24 @@ export class AmrPilotAuthError extends Error {
     this.code = code;
     this.status = status;
   }
+
+  /** True when AMR explicitly rejected the request with a 4xx status. */
+  get rejected(): boolean {
+    return this.code === 'unexpected_status' && this.status !== undefined && this.status >= 400 && this.status < 500;
+  }
+
+  /** True when the failure is transient (network/timeout, 5xx, or invalid response) and may succeed on retry. */
+  get retryable(): boolean {
+    return !this.rejected;
+  }
 }
 
-interface AmrPilotAuthOptions {
+export interface AmrPilotAuthOptions {
   baseUrl: string;
   serviceToken: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  now?: () => number;
 }
 
 export class AmrPilotAuthClient {
@@ -49,10 +63,20 @@ export class AmrPilotAuthClient {
     this.#options = options;
   }
 
+  private now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
   private async request(
-    operation: Operation, path: string, method: 'POST' | 'DELETE', input: object, expected: number,
+    operation: Operation,
+    path: string,
+    method: 'POST' | 'DELETE',
+    input: object,
+    expected: number,
+    signal?: AbortSignal,
   ): Promise<Response> {
     let response: Response;
+    const timeout = AbortSignal.timeout(this.#options.timeoutMs ?? 5_000);
     try {
       response = await (this.#options.fetch ?? fetch)(new URL(path, this.#options.baseUrl), {
         method,
@@ -62,7 +86,7 @@ export class AmrPilotAuthClient {
         },
         body: JSON.stringify(input),
         redirect: 'error',
-        signal: AbortSignal.timeout(this.#options.timeoutMs ?? 5_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch {
       throw new AmrPilotAuthError(operation, 'request_failed');
@@ -100,12 +124,36 @@ export class AmrPilotAuthClient {
     const response = await this.request('issue-grant', '/api/internal/pilot/authorizations',
       'POST', { actor, workspace }, 201);
     const grant = await this.decode(response, issuedGrant, 'issue-grant');
-    if (grant.actor !== actor || grant.workspace !== workspace || Date.parse(grant.expires) <= Date.now()) {
+    if (grant.actor !== actor || grant.workspace !== workspace || !(Date.parse(grant.expires) > this.now())) {
       // The response identifies a grant even when it cannot be used for the requested scope.
       await this.revokePilotGrant(grant);
       throw new AmrPilotAuthError('issue-grant', 'invalid_response', response.status);
     }
     return grant;
+  }
+
+  async renewPilotGrant(
+    { id, actor, workspace }: Pick<AmrPilotGrant, 'id' | 'actor' | 'workspace'>,
+    options?: { signal?: AbortSignal },
+  ): Promise<AmrPilotRenewedGrant> {
+    const response = await this.request(
+      'renew-grant',
+      `/api/internal/pilot/authorizations/${encodeURIComponent(id)}/renew`,
+      'POST',
+      { actor },
+      200,
+      options?.signal,
+    );
+    const renewed = await this.decode(response, renewedGrant, 'renew-grant');
+    if (
+      renewed.id !== id
+      || renewed.actor !== actor
+      || renewed.workspace !== workspace
+      || !(Date.parse(renewed.expires) > this.now())
+    ) {
+      throw new AmrPilotAuthError('renew-grant', 'invalid_response', response.status);
+    }
+    return renewed;
   }
 
   async revokePilotGrant({ id, actor }: Pick<AmrPilotGrant, 'id' | 'actor'>): Promise<void> {
