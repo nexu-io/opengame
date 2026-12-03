@@ -610,14 +610,28 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
                     files,
                   });
                 } else if (method === 'item/completed' && p.item?.type === 'contextCompaction') {
-                  await sendRunEvent(dispatch.runId, { type: 'context.compacted', count: 1 });
+                  const itemId = p.item.id ? String(p.item.id) : undefined;
+                  await sendRunEvent(dispatch.runId, {
+                    type: 'context.compacted',
+                    count: 1,
+                    ...(itemId ? { itemId } : {}),
+                  });
                 } else if (
                   method === 'thread/compacted'
                   || method === 'context_compacted'
                   || method === 'codex/event/context_compacted'
                   || method === 'turn/context_compacted'
                 ) {
-                  await sendRunEvent(dispatch.runId, { type: 'context.compacted', count: 1 });
+                  const itemId = typeof p.itemId === 'string' && p.itemId
+                    ? p.itemId
+                    : typeof p.id === 'string' && p.id
+                      ? p.id
+                      : undefined;
+                  await sendRunEvent(dispatch.runId, {
+                    type: 'context.compacted',
+                    count: 1,
+                    ...(itemId ? { itemId } : {}),
+                  });
                 } else if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
                   const entries: SuperAgentPlanEntry[] = p.plan
                     .filter((e: any) => e && typeof (e.step ?? e.content) === 'string')

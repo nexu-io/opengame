@@ -4397,7 +4397,8 @@ export class SuperAgentConversations {
           }
         }
       } else if (ev.type === 'context.compacted') {
-        this.recordContextCompaction(active, undefined, ev.count ?? 1);
+        const compactionId = typeof ev.itemId === 'string' && ev.itemId ? ev.itemId : undefined;
+        this.recordContextCompaction(active, compactionId, ev.count ?? 1);
       } else if (ev.type === 'message.delta') {
         active.stage = 'turn';
         const msgId = ev.messageId || fallbackMsgId;

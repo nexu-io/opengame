@@ -884,14 +884,28 @@ async function runMain() {
                   files,
                 });
               } else if (method === 'item/completed' && p.item?.type === 'contextCompaction') {
-                await sendEvent(dispatch.runId, { type: 'context.compacted', count: 1 });
+                const itemId = p.item.id ? String(p.item.id) : undefined;
+                await sendEvent(dispatch.runId, {
+                  type: 'context.compacted',
+                  count: 1,
+                  ...(itemId ? { itemId } : {}),
+                });
               } else if (
                 method === 'thread/compacted'
                 || method === 'context_compacted'
                 || method === 'codex/event/context_compacted'
                 || method === 'turn/context_compacted'
               ) {
-                await sendEvent(dispatch.runId, { type: 'context.compacted', count: 1 });
+                const itemId = typeof p.itemId === 'string' && p.itemId
+                  ? p.itemId
+                  : typeof p.id === 'string' && p.id
+                    ? p.id
+                    : undefined;
+                await sendEvent(dispatch.runId, {
+                  type: 'context.compacted',
+                  count: 1,
+                  ...(itemId ? { itemId } : {}),
+                });
               } else if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
                 const entries = p.plan
                   .filter(e => e && typeof (e.step ?? e.content) === 'string')

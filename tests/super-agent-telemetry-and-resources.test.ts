@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { startAgentBridge } from '../gateway/agent-bridge.ts';
+import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
 import {
   MAX_SUPER_AGENT_TOKEN_COUNT,
   SuperAgentConversations,
@@ -13,6 +15,8 @@ import {
 import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { Phase1Service } from '../phase1.ts';
+import { startServer } from '../server.ts';
+import { AGENT_RUNTIMES_API } from '../shared/agent-runtimes.ts';
 import {
   SUPER_AGENT_TOOL_CALL_HEAD_LIMIT,
   SUPER_AGENT_TOOL_CALL_MAX_RETAINED,
@@ -265,10 +269,180 @@ test('SuperAgentConversations tracks multi-turn Codex usage deltas, >86.4M token
     assert.equal(turnEvents[1]!.properties.context_compacted_count, 1);
   }));
 
+test('bridged Codex runs preserve compaction itemIds to deduplicate item/completed and thread/compacted while counting distinct compactions', () =>
+  fixture(async store => {
+    const running = await startServer(store, 0, { editor: false });
+    const port = (running.server.address() as { port: number }).port;
+    const origin = `http://127.0.0.1:${port}`;
+    const phase1 = new Phase1Service(store, pluginRoot, {
+      origin: () => origin,
+      nativeUrl: () => undefined,
+      openProject: async () => {},
+      mutation: async fn => fn(),
+      cancel: async () => ({ id: 'x', state: 'cancelled' } as any),
+    });
+    const tracked: PendingEvent[] = [];
+    const tracking = createTracker({
+      registry: omEvents,
+      entrypoint: 'worker',
+      enabled: true,
+      flushIntervalMs: 0,
+      send: async batch => {
+        tracked.push(...batch);
+        return 'accepted';
+      },
+    });
+    const conversations = new SuperAgentConversations(store, { tracking });
+    let bridgeHandle: Awaited<ReturnType<typeof startAgentBridge>> | null = null;
+
+    try {
+      const tokenRes = await fetch(`${origin}${AGENT_RUNTIMES_API}/bridge/tokens`, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: 'Compaction Telemetry Bridge' }),
+      });
+      assert.equal(tokenRes.status, 200);
+      const bundle = await tokenRes.json() as { token: string };
+
+      let turnCounter = 0;
+      class BridgedCompactionCodexRpc {
+        private onMessage: (m: any) => Promise<void> | void;
+        constructor(_bin: string, _cwd: string, onMessage: (m: any) => Promise<void> | void) {
+          this.onMessage = onMessage;
+        }
+        send() {}
+        async request(method: string) {
+          if (method === 'initialize') return { userAgent: 'codex-cli 0.166.0' };
+          if (method === 'thread/start' || method === 'thread/resume') {
+            return { thread: { id: 'bridge-compaction-thread-1' } };
+          }
+          if (method === 'turn/start') {
+            turnCounter += 1;
+            const currentTurn = turnCounter;
+            setImmediate(() => {
+              void (async () => {
+                if (currentTurn === 1) {
+                  // Same compaction delivered as item/completed + thread/compacted must count as 1, not 2.
+                  await this.onMessage({
+                    method: 'item/completed',
+                    params: { item: { id: 'cmp-bridge-1', type: 'contextCompaction' } },
+                  });
+                  await this.onMessage({
+                    method: 'thread/compacted',
+                    params: { itemId: 'cmp-bridge-1' },
+                  });
+                  await this.onMessage({
+                    method: 'item/completed',
+                    params: { item: { id: 'b-a1', type: 'agentMessage', text: 'Bridge turn 1 done.' } },
+                  });
+                  await this.onMessage({
+                    method: 'turn/completed',
+                    params: { turn: { id: 'bt1', status: 'completed' } },
+                  });
+                } else {
+                  // Duplicate id stays at 1; distinct id (via p.id fallback) increments to 2 and dedupes its matching item.
+                  await this.onMessage({
+                    method: 'item/completed',
+                    params: { item: { id: 'cmp-bridge-2', type: 'contextCompaction' } },
+                  });
+                  await this.onMessage({
+                    method: 'thread/compacted',
+                    params: { itemId: 'cmp-bridge-2' },
+                  });
+                  await this.onMessage({
+                    method: 'thread/compacted',
+                    params: { id: 'cmp-bridge-3' },
+                  });
+                  await this.onMessage({
+                    method: 'item/completed',
+                    params: { item: { id: 'cmp-bridge-3', type: 'contextCompaction' } },
+                  });
+                  await this.onMessage({
+                    method: 'item/completed',
+                    params: { item: { id: 'b-a2', type: 'agentMessage', text: 'Bridge turn 2 done.' } },
+                  });
+                  await this.onMessage({
+                    method: 'turn/completed',
+                    params: { turn: { id: 'bt2', status: 'completed' } },
+                  });
+                }
+              })();
+            });
+            return { turn: { id: `bt${currentTurn}` } };
+          }
+          return {};
+        }
+        close() {}
+      }
+
+      bridgeHandle = await startAgentBridge({
+        serverUrl: origin,
+        token: bundle.token,
+        name: 'Compaction Telemetry Bridge',
+        heartbeatMs: 10_000,
+        resolveBin: async bin => (bin === 'codex' ? '/usr/local/bin/codex' : null),
+        inspectAgent: async id => ({
+          id,
+          label: id === 'codex' ? 'Codex' : id,
+          bin: id,
+          icon: id,
+          website: '',
+          installed: id === 'codex',
+          auth: id === 'codex' ? 'signed-in' : 'unknown',
+          checkedAt: new Date().toISOString(),
+          models: id === 'codex' ? [{ id: 'gpt-5-bridge', label: 'GPT-5 Bridge', source: 'cli' }] : [],
+        }),
+        rpcFactory: BridgedCompactionCodexRpc as unknown as typeof AssetAgentRpc,
+      });
+
+      const chat = await conversations.create({
+        engine: 'codex',
+        runtimeId: bridgeHandle.runtimeId,
+        title: 'Bridge compaction telemetry',
+      });
+      const runtime = { origin, phase1: () => phase1 };
+
+      await conversations.start(
+        chat.id,
+        { requestId: 'req-bridge-cmp-1', runtimeId: bridgeHandle.runtimeId, engine: 'codex', text: 'First bridged turn' },
+        runtime,
+      );
+      const afterTurn1 = await conversations.waitForChat(chat.id);
+      assert.equal(afterTurn1.state, 'idle');
+
+      await conversations.start(
+        chat.id,
+        { requestId: 'req-bridge-cmp-2', runtimeId: bridgeHandle.runtimeId, engine: 'codex', text: 'Second bridged turn' },
+        runtime,
+      );
+      const afterTurn2 = await conversations.waitForChat(chat.id);
+      assert.equal(afterTurn2.state, 'idle');
+
+      await tracking.flush();
+      const turnEvents = tracked.filter(e => e.event === 'super_agent_turn_result');
+      assert.equal(turnEvents.length, 2);
+      for (const ev of turnEvents) {
+        assert.equal(validProperties(omEvents, 'super_agent_turn_result', ev.properties), true);
+        assert.equal(ev.properties.runtime_kind, 'local-bridge');
+      }
+      assert.equal(turnEvents[0]!.properties.context_compacted_count, 1);
+      assert.equal(turnEvents[1]!.properties.context_compacted_count, 2);
+    } finally {
+      await bridgeHandle?.stop();
+      await conversations.close();
+      await running.close();
+    }
+  }));
+
 test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/reasoning tokens, and head+tail 300 tool retention', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'om-sa-trace-p214-'));
-  const prevKey = process.env.OPENMOTION_POSTHOG_API_KEY;
-  process.env.OPENMOTION_POSTHOG_API_KEY = 'phc_test_p214_key';
+  const traceEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59996',
+    OPENMOTION_POSTHOG_KEY: 'phc_test_p214_key',
+  };
+  delete traceEnv.OPENMOTION_TRACERT_ENDPOINT;
+  delete traceEnv.OPENMOTION_TRACERT_SPM_A;
   try {
     await saveTrackingPreference(dataDir, true);
     const sent: any[] = [];
@@ -334,7 +508,7 @@ test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/
         },
         contextCompactedCount: 3,
       },
-      { allowInTest: true, fetch: fakeFetch },
+      { allowInTest: true, fetch: fakeFetch, environment: traceEnv },
     );
     assert.equal(r150.sent, true);
     assert.equal(sent.length, 1);
@@ -376,7 +550,7 @@ test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/
         durationMs: 4000,
         contextCompactedCount: 1,
       },
-      { allowInTest: true, fetch: fakeFetch, sampleRate: 0 },
+      { allowInTest: true, fetch: fakeFetch, sampleRate: 0, environment: traceEnv },
     );
     assert.equal(r350.sent, true);
     assert.equal(sent.length, 2);
@@ -391,8 +565,6 @@ test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/
     assert.equal(calls2[100].id, 'call-150');
     assert.equal(calls2[299].id, 'call-349');
   } finally {
-    if (prevKey === undefined) delete process.env.OPENMOTION_POSTHOG_API_KEY;
-    else process.env.OPENMOTION_POSTHOG_API_KEY = prevKey;
     await rm(dataDir, { recursive: true, force: true });
   }
 });
