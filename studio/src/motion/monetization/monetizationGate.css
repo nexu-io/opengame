@@ -217,6 +217,7 @@
 
 .om-mg-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--motion-space-8);
@@ -230,14 +231,18 @@
   align-items: center;
   justify-content: center;
   gap: var(--motion-space-6);
-  height: var(--motion-control);
-  padding: 0 var(--motion-space-14);
+  height: auto;
+  min-height: var(--motion-control);
+  padding: var(--motion-space-6) var(--motion-space-14);
+  max-width: 100%;
   border: 0;
   border-radius: var(--motion-radius-md);
   font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-medium);
+  line-height: 1.3;
   text-decoration: none;
-  white-space: nowrap;
+  text-align: center;
+  white-space: normal;
 }
 
 .om-mg-secondary {
