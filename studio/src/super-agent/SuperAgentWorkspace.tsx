@@ -517,6 +517,7 @@ export function SuperAgentWorkspace({
   requestedDesignModule = null,
   requestedGameId = null,
   browseGameTemplates = false,
+  isGameStudioRoute,
   onBack,
   onChangeRequestedMode,
   onChatIdChange,
@@ -524,7 +525,6 @@ export function SuperAgentWorkspace({
   onOpenMotionProject,
   onOpenGameStudio,
   onPlayCommunityGame,
-  onOpenModelHub,
   onOpenAsset,
   onOpenBrandKit,
   onOpenAgentSettings,
@@ -542,6 +542,7 @@ export function SuperAgentWorkspace({
   requestedDesignModule?: SuperAgentDesignModuleId | null;
   requestedGameId?: string | null;
   browseGameTemplates?: boolean;
+  isGameStudioRoute?: boolean;
   onBack?: () => void;
   onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null) => void;
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
@@ -550,7 +551,6 @@ export function SuperAgentWorkspace({
   onOpenGameStudio?: (gameId?: string) => void;
   /** Opens a community game on the game templates page (used by "play while you wait"). */
   onPlayCommunityGame?: (gameId: string) => void;
-  onOpenModelHub?: (id: string) => void;
   onOpenAsset: (assetId: string, versionId?: string) => void;
   onOpenBrandKit: (kitId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -3068,6 +3068,7 @@ export function SuperAgentWorkspace({
             requestedMode={requestedMode}
             requestedDesignModule={requestedDesignModule}
             browseGameTemplates={browseGameTemplates}
+            isGameStudioRoute={isGameStudioRoute}
             playingGameId={playingGameId}
             loading={loadingChat}
             loadFailed={loadFailed}
@@ -3147,7 +3148,6 @@ export function SuperAgentWorkspace({
             onOpenRuntimeSettings={openRuntimes}
             onOpenModelSettings={onOpenModelSettings}
             onOpenGameStudio={onOpenGameStudio ? () => onOpenGameStudio() : undefined}
-            onOpenModelHub={onOpenModelHub}
             onOpenMcp={onOpenMcp}
             onError={message => showToast(message)}
           />

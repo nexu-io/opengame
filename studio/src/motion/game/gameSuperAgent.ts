@@ -2,7 +2,7 @@ import { gameAssetInstructions, gameGenreLabels, gameGenres, gameSettings, gameS
 import type { CapabilityResourceRef } from '../../../../shared/capability-hub';
 import type { GameCard, GameGenre, GameSetting, GameStyle } from '../../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../../shared/super-agent';
-import { coverUrl, genreLabels, settingLabels, styleLabels } from './gameCatalog';
+import { coverUrl, genreLabels, styleLabels, worldSettingLabels } from './gameCatalog';
 
 export function gamePlayPath(id: string): string {
   return `/motion-api/games/${encodeURIComponent(id)}/play/index.html`;
@@ -89,7 +89,7 @@ export function buildGameContextTags(
     { kind: 'param', label: t(genreLabels[game.genre]) },
   ];
   if (game.style) tags.push({ kind: 'param', label: t(styleLabels[game.style]) });
-  if (game.setting) tags.push({ kind: 'param', label: t(settingLabels[game.setting]) });
+  if (game.setting) tags.push({ kind: 'param', label: t(worldSettingLabels[game.setting]) });
   tags.push({ kind: 'param', label: game.orientation === 'portrait' ? '9:16' : '16:9' });
   tags.push({
     kind: 'param',
@@ -110,6 +110,8 @@ export function buildGameUserPrompt(game: GameCard, locale: string, userNotes?: 
 }
 
 export type GameHiddenInstructionOptions = {
+  /** The composer selected the money-making mode for a full mini-game. */
+  monetizableMiniGame?: boolean;
   /** True when the project was copied from a ready/published built-in local template. */
   builtInTemplateRemix?: boolean;
   /** True when the user supplied their own custom prompt text beyond the default template description. */
@@ -141,6 +143,7 @@ export function buildGameHiddenInstructions(
     `orientation=${layout}`,
     // Carry UI format as neutral metadata so explicit user intent overrides default composer flags.
     game.playableAd ? 'format=playable ad (UI composer hint, non-binding — apply references/game-playable-ad.md only when the user actually wants a 30-60s buy-side interactive ad creative; for 9:16 portrait casual or commercial mini-games clear playableAd=false via openmotion_game_update_meta and load references/game-portrait-minigame.md; for long-session standalone games or non-build questions clear playableAd=false and follow the user\'s request)' : '',
+    options?.monetizableMiniGame ? 'goal=publishable mini-game with monetization potential' : '',
   ].filter(Boolean);
   if (options?.builtInTemplateRemix) {
     const locale = options.locale || 'en';
