@@ -347,6 +347,9 @@ test('deck export preserves Chinese Unicode filenames, hides OS paths, serves sa
     const verified: any = await phase1.call('openmotion_design_verify', { projectId: deck.id });
     assert.equal(verified.ok, true, `Expected deck + PPTX auto-verify pass, got issues: ${JSON.stringify(verified.issues)}`);
     assert.equal(verified.pptxAudit?.ok, true);
+    assert.equal(verified.pptxAudit?.matchesCurrentRevision, true);
+    assert.equal(verified.pptxAudit?.staleExport, false);
+    assert.equal(verified.staleExport, undefined);
     assert.equal(verified.pptxAudit?.slideCount, 3);
     assert.equal(verified.pptxAudit?.dimensions?.is16x9, true);
     assert.equal(verified.pptxAudit?.notesSlideCount, 3);
@@ -455,6 +458,132 @@ test('SuperAgent registers a downloadable workspace-file artifact card when open
     assert.ok(!JSON.stringify(exportArtifact).includes('/Users/'));
   } finally {
     await conversations?.close();
+    await cleanup();
+  }
+});
+
+test('design.verify skips automatic failure on a stale exported .pptx after HTML edits while still supporting explicit stale audits', { timeout: 90_000 }, async t => {
+  if (!await browserExecutable().catch(() => null)) {
+    t.skip('Chrome or Chromium is unavailable');
+    return;
+  }
+  const { service, phase1, cleanup } = await tempDesignContext();
+  const buildDeckHtml = (notes: string[]) => `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body { width: 100vw; height: 100vh; overflow: hidden; font-family: system-ui, sans-serif; background: #0f1115; color: #f8fafc; }
+    .slide { display: none; width: 100%; height: 100%; padding: 48px; }
+    .slide.active { display: flex; flex-direction: column; justify-content: center; gap: 16px; }
+  </style>
+</head>
+<body>
+  <section class="slide active"><h1>Slide 1: Overview</h1><p>Opening thesis</p></section>
+  <section class="slide"><h1>Slide 2: Roadmap</h1><p>Quarterly milestones</p></section>
+  <script id="speaker-notes" type="application/json">${JSON.stringify(notes)}</script>
+  <script>
+    window.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'od:slide') {
+        const slides = document.querySelectorAll('.slide');
+        slides.forEach((s, i) => s.classList.toggle('active', i === e.data.index));
+      }
+    });
+  </script>
+</body>
+</html>`;
+
+  try {
+    const deck = await service.create({
+      requestId: 'stale-pptx-create',
+      scenario: 'deck',
+      title: 'Stale PPTX Deck',
+    });
+
+    // 1. Write a deck missing speaker notes on slide 2, then export .pptx at that revision.
+    const missingNotesWrite = await service.write(deck.id, {
+      requestId: 'stale-pptx-missing-notes',
+      expectedRevision: deck.revision,
+      files: [{ path: 'index.html', content: buildDeckHtml(['Slide 1 talking points', '']) }],
+      summary: 'Deck missing speaker notes on slide 2',
+    });
+
+    const staleExport: any = await phase1.call('openmotion_design_project', {
+      action: 'export',
+      projectId: deck.id,
+      format: 'pptx',
+    });
+    const savedRecord = await service.readExportRecord(staleExport.exportId, deck.id);
+    assert.equal(savedRecord.record.projectRevision, missingNotesWrite.project.revision);
+
+    // Verification against the exported revision auto-audits the matching .pptx and fails on missing notes.
+    const beforeEditVerify: any = await phase1.call('openmotion_design_verify', { projectId: deck.id });
+    assert.equal(beforeEditVerify.ok, false);
+    assert.equal(beforeEditVerify.staleExport, undefined);
+    assert.equal(beforeEditVerify.pptxAudit?.matchesCurrentRevision, true);
+    assert.equal(beforeEditVerify.pptxAudit?.staleExport, false);
+    assert.deepEqual(beforeEditVerify.pptxAudit?.missingNotesSlides, [2]);
+
+    // 2. Edit HTML to add speaker notes on slide 2 WITHOUT re-exporting .pptx.
+    await service.write(deck.id, {
+      requestId: 'stale-pptx-fixed-notes',
+      expectedRevision: missingNotesWrite.project.revision,
+      files: [{ path: 'index.html', content: buildDeckHtml(['Slide 1 talking points', 'Slide 2 roadmap details']) }],
+      summary: 'Fix missing speaker notes on slide 2',
+    });
+
+    // Automatic verification must pass cleanly on the current revision and warn about the stale .pptx instead of failing.
+    const afterEditVerify: any = await phase1.call('openmotion_design_verify', { projectId: deck.id });
+    assert.equal(afterEditVerify.ok, true, `Expected verify() to pass without failing on stale PPTX, got issues: ${JSON.stringify(afterEditVerify.issues)}`);
+    assert.equal(afterEditVerify.passed, true);
+    assert.deepEqual(afterEditVerify.issues, []);
+    assert.equal(afterEditVerify.pptxAudit, undefined);
+    assert.equal(afterEditVerify.staleExport, true);
+    assert.deepEqual(afterEditVerify.deckHtmlAudit?.missingNotesSlides, []);
+    assert.ok(
+      afterEditVerify.warnings?.some((w: string) => w.includes('Skipped automatic PPTX audit') && w.includes(staleExport.exportId)),
+      `Expected non-blocking stale export warning, got: ${JSON.stringify(afterEditVerify.warnings)}`,
+    );
+
+    // 3. Explicit checkExportedPptx=true and explicit exportId still audit the older export and flag it as stale.
+    const explicitLatest: any = await phase1.call('openmotion_design_verify', {
+      projectId: deck.id,
+      checkExportedPptx: true,
+    });
+    assert.equal(explicitLatest.ok, false);
+    assert.equal(explicitLatest.staleExport, true);
+    assert.equal(explicitLatest.pptxAudit?.matchesCurrentRevision, false);
+    assert.equal(explicitLatest.pptxAudit?.staleExport, true);
+    assert.deepEqual(explicitLatest.pptxAudit?.missingNotesSlides, [2]);
+    assert.ok(explicitLatest.warnings?.some((w: string) => w.includes('does not match the current project revision')));
+
+    const explicitById: any = await phase1.call('openmotion_design_verify', {
+      projectId: deck.id,
+      exportId: staleExport.exportId,
+    });
+    assert.equal(explicitById.ok, false);
+    assert.equal(explicitById.staleExport, true);
+    assert.equal(explicitById.pptxAudit?.exportId, staleExport.exportId);
+    assert.equal(explicitById.pptxAudit?.matchesCurrentRevision, false);
+    assert.equal(explicitById.pptxAudit?.staleExport, true);
+    assert.deepEqual(explicitById.pptxAudit?.missingNotesSlides, [2]);
+
+    // 4. Re-exporting .pptx at the fixed revision restores automatic matching PPTX verification with a clean pass.
+    const freshExport: any = await phase1.call('openmotion_design_project', {
+      action: 'export',
+      projectId: deck.id,
+      format: 'pptx',
+    });
+    const finalVerify: any = await phase1.call('openmotion_design_verify', { projectId: deck.id });
+    assert.equal(finalVerify.ok, true, `Expected clean pass after re-export, got issues: ${JSON.stringify(finalVerify.issues)}`);
+    assert.equal(finalVerify.staleExport, undefined);
+    assert.equal(finalVerify.pptxAudit?.exportId, freshExport.exportId);
+    assert.equal(finalVerify.pptxAudit?.ok, true);
+    assert.equal(finalVerify.pptxAudit?.matchesCurrentRevision, true);
+    assert.equal(finalVerify.pptxAudit?.staleExport, false);
+    assert.deepEqual(finalVerify.pptxAudit?.missingNotesSlides, []);
+  } finally {
     await cleanup();
   }
 });

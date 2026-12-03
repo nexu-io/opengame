@@ -113,6 +113,7 @@ export type DesignExportRecord = {
   sizeBytes: number;
   createdAt: number;
   versionId: string | null;
+  projectRevision?: string | null;
   filePath: string | null;
   blobFile: string;
 };
@@ -178,6 +179,9 @@ export type DesignPptxAudit = {
   found: boolean;
   exportId?: string;
   filename?: string;
+  projectRevision?: string | null;
+  matchesCurrentRevision?: boolean;
+  staleExport?: boolean;
   validZip: boolean;
   slideCount: number;
   dimensions: {
@@ -224,6 +228,7 @@ export type DesignVerifyResult = {
   contactSheetLegend: string;
   deckHtmlAudit?: DesignDeckHtmlAudit;
   pptxAudit?: DesignPptxAudit;
+  staleExport?: boolean;
   blockedExternalResources?: string[];
   blockedExternalResourceCount?: number;
   blockedExternalCountIsLowerBound?: boolean;
@@ -336,8 +341,19 @@ function slideHasVisualOrTextContent(
  */
 export function inspectPptxBuffer(
   data: Buffer,
-  meta: { exportId?: string; filename?: string } = {},
+  meta: {
+    exportId?: string;
+    filename?: string;
+    projectRevision?: string | null;
+    matchesCurrentRevision?: boolean;
+    staleExport?: boolean;
+  } = {},
 ): DesignPptxAudit {
+  const revisionMeta = {
+    ...(meta.projectRevision !== undefined ? { projectRevision: meta.projectRevision } : {}),
+    ...(meta.matchesCurrentRevision !== undefined ? { matchesCurrentRevision: meta.matchesCurrentRevision } : {}),
+    ...(meta.staleExport !== undefined ? { staleExport: meta.staleExport } : {}),
+  };
   let entries: Map<string, Buffer>;
   try {
     entries = readProjectZip(data);
@@ -347,6 +363,7 @@ export function inspectPptxBuffer(
       found: true,
       ...(meta.exportId ? { exportId: meta.exportId } : {}),
       ...(meta.filename ? { filename: meta.filename } : {}),
+      ...revisionMeta,
       validZip: false,
       slideCount: 0,
       dimensions: null,
@@ -462,6 +479,7 @@ export function inspectPptxBuffer(
     found: true,
     ...(meta.exportId ? { exportId: meta.exportId } : {}),
     ...(meta.filename ? { filename: meta.filename } : {}),
+    ...revisionMeta,
     validZip: true,
     slideCount,
     dimensions,
@@ -2275,6 +2293,7 @@ export class DesignProjects {
     filename: string;
     mime: string;
     data: Buffer;
+    projectRevision: string;
     blockedExternalResources?: string[];
     blockedExternalResourceCount?: number;
     blockedExternalCountIsLowerBound?: boolean;
@@ -2282,6 +2301,9 @@ export class DesignProjects {
   }> {
     if (!designExportFormats.includes(input.format)) throw new DesignError('INVALID_ARGUMENT', `Unsupported export format: ${input.format}`);
     const { stored, files, entry: snapshotEntry } = await this.snapshotMap(id, input.versionId);
+    const projectRevision = computeRevision(
+      [...files.entries()].map(([p, b]) => ({ path: p, size: b.length, sha256: sha256(b) })),
+    );
     const slug = safeDesignExportBasename(stored.title);
     const entry = input.filePath ? cleanDesignPath(input.filePath) : snapshotEntry;
 
@@ -2297,11 +2319,11 @@ export class DesignProjects {
         }
         entries.push({ name: '.open-design/project.json', data: Buffer.from(JSON.stringify(buildOpenDesignProjectJson(stored), null, 2), 'utf8') });
       }
-      return { filename: `${slug}${input.format === 'open-design' ? '-opendesign' : ''}.zip`, mime: 'application/zip', data: zip(entries) };
+      return { filename: `${slug}${input.format === 'open-design' ? '-opendesign' : ''}.zip`, mime: 'application/zip', data: zip(entries), projectRevision };
     }
 
     if (input.format === 'html') {
-      return { filename: `${slug}.html`, mime: 'text/html; charset=utf-8', data: Buffer.from(this.inlineHtml(entry, files), 'utf8') };
+      return { filename: `${slug}.html`, mime: 'text/html; charset=utf-8', data: Buffer.from(this.inlineHtml(entry, files), 'utf8'), projectRevision };
     }
 
     if (!files.has(entry)) throw new DesignError('NOT_FOUND', `Entry file ${entry} not found`);
@@ -2397,14 +2419,14 @@ export class DesignProjects {
 
             if (input.format === 'png') {
               const buf = Buffer.from(await page.screenshot({ type: 'png', fullPage: !isDeck }));
-              return { filename: `${slug}.png`, mime: 'image/png', data: buf, ...diagnostics() };
+              return { filename: `${slug}.png`, mime: 'image/png', data: buf, projectRevision, ...diagnostics() };
             }
 
             if (input.format === 'pdf') {
               const pdf = Buffer.from(await page.pdf(isDeck
                 ? { width: '1920px', height: '1080px', printBackground: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } }
                 : { format: 'A4', printBackground: true, preferCSSPageSize: true }));
-              return { filename: `${slug}.pdf`, mime: 'application/pdf', data: pdf, ...diagnostics() };
+              return { filename: `${slug}.pdf`, mime: 'application/pdf', data: pdf, projectRevision, ...diagnostics() };
             }
 
             // PPTX: capture every slide (via OD deck protocol or slide elements) + speaker notes.
@@ -2443,6 +2465,7 @@ export class DesignProjects {
               filename: `${slug}.pptx`,
               mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
               data: Buffer.from(out),
+              projectRevision,
               ...diagnostics(),
             };
           } finally {
@@ -2478,8 +2501,8 @@ export class DesignProjects {
 
   async saveExportRecord(
     projectId: string,
-    exported: { filename: string; mime: string; data: Buffer },
-    meta: { format: DesignExportFormat; versionId?: string | null; filePath?: string | null; outputPath?: string },
+    exported: { filename: string; mime: string; data: Buffer; projectRevision?: string | null },
+    meta: { format: DesignExportFormat; versionId?: string | null; projectRevision?: string | null; filePath?: string | null; outputPath?: string },
   ): Promise<{ exportId: string; record: DesignExportRecord; downloadUrl: string }> {
     const pid = validateId(projectId);
     await this.ensureDirs();
@@ -2496,6 +2519,20 @@ export class DesignProjects {
       await writeFile(explicitOut, exported.data);
     }
 
+    let projectRevision = meta.projectRevision !== undefined
+      ? meta.projectRevision
+      : exported.projectRevision;
+    if (projectRevision === undefined) {
+      try {
+        const { files } = await this.snapshotMap(pid, meta.versionId);
+        projectRevision = computeRevision(
+          [...files.entries()].map(([p, b]) => ({ path: p, size: b.length, sha256: sha256(b) })),
+        );
+      } catch {
+        projectRevision = null;
+      }
+    }
+
     const record: DesignExportRecord = {
       exportId,
       projectId: pid,
@@ -2505,6 +2542,7 @@ export class DesignProjects {
       sizeBytes: exported.data.length,
       createdAt: Date.now(),
       versionId: meta.versionId ?? null,
+      projectRevision,
       filePath: meta.filePath ?? null,
       blobFile,
     };
@@ -3160,21 +3198,60 @@ export class DesignProjects {
 
     await this.pruneProjectDiagnostics(pid).catch(() => {});
 
+    const issues: string[] = [];
+    const warnings: string[] = [];
+
     // Optional / automatic PPTX structural & speaker-notes verification.
     let pptxAudit: DesignPptxAudit | undefined;
+    let staleExport = false;
     if (input.exportId) {
       const { record, data } = await this.readExportRecord(input.exportId, pid);
       if (record.format !== 'pptx') {
         throw new DesignError('INVALID_ARGUMENT', `Export ${input.exportId} is format "${record.format}", expected "pptx"`);
       }
-      pptxAudit = inspectPptxBuffer(data, { exportId: record.exportId, filename: record.filename });
+      const matchesCurrentRevision = Boolean(record.projectRevision && record.projectRevision === revision);
+      const isStale = !matchesCurrentRevision;
+      pptxAudit = inspectPptxBuffer(data, {
+        exportId: record.exportId,
+        filename: record.filename,
+        projectRevision: record.projectRevision ?? null,
+        matchesCurrentRevision,
+        staleExport: isStale,
+      });
+      if (isStale) {
+        staleExport = true;
+        warnings.push(
+          `Audited PPTX "${record.filename}" (${record.exportId}) does not match the current project revision (${record.projectRevision ? record.projectRevision.slice(0, 12) : 'unknown'} vs ${revision.slice(0, 12)}). Re-export with format="pptx" to verify the latest slides.`,
+        );
+      }
     } else if (input.checkExportedPptx === true || (stored.scenario === 'deck' && input.checkExportedPptx !== false)) {
       const latestPptx = await this.findLatestExport(pid, 'pptx');
       if (latestPptx) {
-        pptxAudit = inspectPptxBuffer(latestPptx.data, {
-          exportId: latestPptx.record.exportId,
-          filename: latestPptx.record.filename,
-        });
+        const matchesCurrentRevision = Boolean(
+          latestPptx.record.projectRevision && latestPptx.record.projectRevision === revision,
+        );
+        if (matchesCurrentRevision || input.checkExportedPptx === true) {
+          const isStale = !matchesCurrentRevision;
+          pptxAudit = inspectPptxBuffer(latestPptx.data, {
+            exportId: latestPptx.record.exportId,
+            filename: latestPptx.record.filename,
+            projectRevision: latestPptx.record.projectRevision ?? null,
+            matchesCurrentRevision,
+            staleExport: isStale,
+          });
+          if (isStale) {
+            staleExport = true;
+            warnings.push(
+              `Audited PPTX "${latestPptx.record.filename}" (${latestPptx.record.exportId}) does not match the current project revision (${latestPptx.record.projectRevision ? latestPptx.record.projectRevision.slice(0, 12) : 'unknown'} vs ${revision.slice(0, 12)}). Re-export with format="pptx" to verify the latest slides.`,
+            );
+          }
+        } else {
+          // Automatic deck verification skips exports that predate the current revision so HTML edits never fail on stale PPTX issues.
+          staleExport = true;
+          warnings.push(
+            `Skipped automatic PPTX audit because latest export "${latestPptx.record.filename}" (${latestPptx.record.exportId}) predates the current project revision (${latestPptx.record.projectRevision ? latestPptx.record.projectRevision.slice(0, 12) : 'unknown'} vs ${revision.slice(0, 12)}). Re-export with format="pptx" to verify the latest slides, or pass checkExportedPptx=true / exportId to audit the older export explicitly.`,
+          );
+        }
       } else if (input.checkExportedPptx === true) {
         pptxAudit = {
           ok: false,
@@ -3198,9 +3275,6 @@ export class DesignProjects {
     const allBrokenImages = viewportReports.flatMap(vp => vp.brokenImages.map(img => ({ viewport: vp.label, ...img })));
     const overflowX = viewportReports.some(vp => vp.overflowX);
     const maxOverflowDeltaPx = viewportReports.reduce((max, vp) => Math.max(max, vp.overflowDeltaPx), 0);
-
-    const issues: string[] = [];
-    const warnings: string[] = [];
 
     for (const vp of viewportReports) {
       if (vp.overflowX) {
@@ -3272,6 +3346,7 @@ export class DesignProjects {
       contactSheetLegend,
       ...(deckHtmlAudit ? { deckHtmlAudit } : {}),
       ...(pptxAudit ? { pptxAudit } : {}),
+      ...(staleExport ? { staleExport: true } : {}),
       ...(blockedExternalSeen.size > 0 ? {
         blockedExternalResources: blockedExternalSamples,
         blockedExternalResourceCount: blockedExternalSeen.size,
@@ -4003,6 +4078,7 @@ export async function dispatchDesignTool(
         const saved = await service.saveExportRecord(args.projectId, exported, {
           format: args.format,
           versionId: args.versionId,
+          projectRevision: exported.projectRevision,
           filePath: args.filePath,
           outputPath: typeof args.outputPath === 'string' && args.outputPath.trim() ? args.outputPath : undefined,
         });

@@ -181,8 +181,14 @@ export const designTools = [
           label: { type: 'string', minLength: 1, maxLength: 60 },
         }, ['type']),
       },
-      checkExportedPptx: { type: 'boolean' },
-      exportId: uuid,
+      checkExportedPptx: {
+        type: 'boolean',
+        description: 'Explicitly audit the latest exported .pptx even when it predates the current revision (set false to skip automatic deck PPTX checks).',
+      },
+      exportId: {
+        ...uuid,
+        description: 'Explicit exported .pptx exportId to audit.',
+      },
     }, ['projectId']),
     annotations: read,
   },
