@@ -490,6 +490,8 @@
   min-height: 0;
   overflow: hidden;
   contain: layout style;
+  container-type: inline-size;
+  container-name: app-stage;
   background: var(--motion-bg);
 }
 

@@ -2273,6 +2273,22 @@ it('shows neutral game cover placeholders until the catalog loads', async () => 
   expect(panel.querySelector('.om-explore-grid-preview > .om-feed-group > .om-cover-placeholder')).toBeNull();
 });
 
+it.each([
+  ['/studios/game', false],
+  ['/studios/game?game=community-omw-castle-valley', true],
+])('keeps one pricing entry on the narrow Game Studio route %s', async (url, viewerOpen) => {
+  vi.stubGlobal('innerWidth', 700);
+  history.replaceState(null, '', url);
+  await mount();
+
+  const gameHeader = container.querySelector('.om-sa-stream[data-mode="game"] .om-sa-stream-head-actions');
+  const pricingEntry = 'a[data-layout="sidebar"]';
+
+  expect(Boolean(gameHeader)).toBe(viewerOpen);
+  expect(container.querySelectorAll(`.om-app-collapsed-bar ${pricingEntry}`)).toHaveLength(1);
+  expect(container.querySelectorAll(pricingEntry)).toHaveLength(1);
+});
+
 it('opens workspace search separately from Game Studio attachment actions', async () => {
   history.replaceState(null, '', '/studios/game');
   await mount();

@@ -2,7 +2,7 @@
    (three per row on desktop, one on narrow screens or split-pane streams). Surfaces stay borderless
    and tonal without nested boxes; rank numerals carry the hierarchy, and row hover is owned strictly
    by the outer row container. */
-.om-game-boards { display: grid; gap: var(--motion-space-16); min-width: 0; }
+.om-game-boards { display: grid; gap: var(--motion-space-16); min-width: 0; container: game-boards / inline-size; }
 
 .om-game-boards-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--motion-space-10); min-width: 0; padding-block: var(--motion-space-4); }
 .om-game-boards-chips { display: flex; flex-wrap: wrap; gap: var(--motion-space-4); min-width: 0; }
@@ -136,6 +136,9 @@
   .om-game-boards-scroll { grid-auto-columns: calc((100% - 2 * var(--motion-space-16)) / 3); }
 }
 @container sa-stream (max-width: 800px) {
+  .om-game-boards-scroll { grid-auto-columns: 100%; }
+}
+@container game-boards (max-width: 640px) {
   .om-game-boards-scroll { grid-auto-columns: 100%; }
 }
 @media (max-width: 720px) {

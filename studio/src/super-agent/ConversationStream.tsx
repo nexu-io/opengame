@@ -323,6 +323,7 @@ export function ConversationStream({
   requestedDesignModule = null,
   browseGameTemplates = false,
   isGameStudioRoute = false,
+  pricingInWorkspaceHeader = false,
   playingGameId = null,
   loading,
   loadFailed,
@@ -399,6 +400,7 @@ export function ConversationStream({
   requestedDesignModule?: SuperAgentDesignModuleId | null;
   browseGameTemplates?: boolean;
   isGameStudioRoute?: boolean;
+  pricingInWorkspaceHeader?: boolean;
   playingGameId?: string | null;
   loading: boolean;
   loadFailed: boolean;
@@ -2073,7 +2075,7 @@ export function ConversationStream({
         </div>
 
         <div className="om-sa-stream-head-actions">
-          <PricingEntry trackingPage="creative_studio" layout="sidebar" />
+          {!pricingInWorkspaceHeader && <PricingEntry trackingPage="creative_studio" layout="sidebar" />}
           <Tooltip label={artifactCount > 0 ? `${t('Artifact Viewer')} (${artifactCount})` : t('Artifact Viewer')}>
             <IconButton
               variant="plain"

@@ -471,10 +471,12 @@ export function AppSidebar({
   onNotify,
   onCollapse,
   onAfterNavigate,
+  showPricing = false,
   inDrawer = false,
 }: AppNavigationProps & {
   onCollapse: () => void;
   onAfterNavigate?: () => void;
+  showPricing?: boolean;
   inDrawer?: boolean;
 }) {
   const { t } = useI18n();
@@ -1291,7 +1293,7 @@ export function AppSidebar({
         />
       </div>
 
-      {currentPage !== 'agent' && (
+      {showPricing && (
         <div className="om-app-sidebar-upgrade" onPointerEnter={() => scheduleCloseFlyout(70)}>
           <PricingEntry trackingPage={trackingPage} layout="sidebar" />
         </div>
@@ -1322,6 +1324,7 @@ export function AppCollapsedTopBar({
   sidebarCollapsed = true,
   variant = 'bar',
   overDarkHero = false,
+  hidePricing = false,
   currentPage,
   onExpand,
   onNewTask,
@@ -1372,6 +1375,7 @@ export function AppCollapsedTopBar({
   sidebarCollapsed?: boolean;
   variant?: 'bar' | 'overlay';
   overDarkHero?: boolean;
+  hidePricing?: boolean;
   onExpand: () => void;
   pageTitle?: string;
 }) {
@@ -1458,7 +1462,7 @@ export function AppCollapsedTopBar({
               <GitHubLink />
             </div>
           )}
-          {currentPage !== 'agent' && <PricingEntry trackingPage={trackingPage} layout="sidebar" />}
+          {!hidePricing && currentPage !== 'agent' && <PricingEntry trackingPage={trackingPage} layout="sidebar" />}
           {sidebarCollapsed && (
             <ApplicationAccountMenu
               variant="header"
