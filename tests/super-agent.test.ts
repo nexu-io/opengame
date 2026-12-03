@@ -2442,13 +2442,20 @@ test('SuperAgentConversations gates openmotion_capability_run approvals, skips a
     assert.equal(done.artifacts[0].assetId, producedAssetId);
     assert.equal(done.artifacts[0].versionId, producedVersionId);
 
-    // asset_manage(action="read") must wrap image preview into Codex inputImage content item
+    // asset_manage(action="read") must return compact previewPath/filePath metadata without base64 blobs on Codex
     const readResp = responses.get(205);
     assert.equal(readResp?.result?.success, true);
-    assert.ok(
-      readResp?.result?.contentItems?.some((item: any) => item.type === 'inputImage' && typeof item.imageUrl === 'string'),
-      'expected wrapped imageUrl content item from openmotion_asset_manage(action="read")',
+    assert.equal(
+      readResp?.result?.contentItems?.some((item: any) => item.type === 'inputImage' || String(item.imageUrl ?? '').includes('base64,')),
+      false,
+      'Codex dynamic tool response must omit raw base64 image blobs when previewPath is materialized',
     );
+    const compactReadText = readResp?.result?.contentItems?.find((item: any) => item.type === 'inputText')?.text;
+    assert.ok(typeof compactReadText === 'string' && compactReadText.length > 0);
+    const compactReadMeta = JSON.parse(compactReadText);
+    assert.ok(typeof compactReadMeta.previewPath === 'string' && compactReadMeta.previewPath.endsWith('.png'));
+    assert.ok(typeof compactReadMeta.filePath === 'string' && compactReadMeta.filePath.length > 0);
+    assert.match(String(compactReadMeta.viewImageHint ?? ''), /view_image/);
   } finally {
     unregisterCapabilityScriptExecutor(scriptId);
     await service.close();

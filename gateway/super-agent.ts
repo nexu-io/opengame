@@ -153,6 +153,12 @@ import {
 } from './super-agent-adapters.ts';
 import { buildResourceContextManifest, collectWorkspaceResources } from './super-agent-resources.ts';
 import {
+  evaluateCodexAutoApproval,
+  isTransientCodexRoutingError,
+  prepareManagedCodexHome,
+  sanitizeAssistantHostPaths,
+} from './super-agent-codex.ts';
+import {
   captureWorkspaceSnapshot,
   collectTaskProjectRoots,
   collectToolChangedFiles,
@@ -209,8 +215,25 @@ interface ActiveSuperAgentChat {
   stage: SuperAgentFailedStage;
   reasoningStartedAt?: Map<string, number>;
   codexMessagePhases?: Map<string, SuperAgentMessagePhase>;
-  codexToolMeta?: Map<string, { startedAt: number; event: SuperAgentToolEvent }>;
+  codexToolMeta?: Map<string, { startedAt: number; event: SuperAgentToolEvent; rawFiles?: string[] }>;
   codexToolOutputs?: Map<string, string>;
+  codexHasEmittedOutput?: boolean;
+  codexRoutingRetryCount?: number;
+  codexRoutingRetryInProgress?: boolean;
+  codexRoutingRetryReason?: string;
+  codexBlockedEscalations?: string[];
+  codexTurnStartContext?: {
+    bin: string;
+    cwd: string;
+    fullPrompt: string;
+    runtime: SuperAgentRuntimeContext;
+    isCoding: boolean;
+    disableMcp: boolean;
+    localImagePaths: string[];
+    previousThreadId?: string;
+    previousThreadTools?: string;
+  };
+  chatWorkDir?: string;
   turnId?: string;
   effectiveModel?: string;
   runtime: SuperAgentRuntimeContext;
@@ -1377,6 +1400,66 @@ function hasRunningTurnTool(chat: SuperAgentChat): boolean {
   return false;
 }
 
+const MAX_CODEX_TURN_IMAGES = 8;
+const CODEX_NATIVE_IMAGE_MIME_RE = /^image\/(?:png|jpe?g|webp|gif)$/i;
+const CODEX_NATIVE_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
+const AUTO_IMPORT_MEDIA_MIME_RE = /^(?:image\/(?:png|jpe?g|webp|gif|avif)|audio\/|video\/)/i;
+const AUTO_IMPORT_MEDIA_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|mp4|mov|m4v|webm|mkv|mp3|wav|m4a|aac|ogg|opus|flac)$/i;
+
+function isAutoImportableMediaUpload(mimeType?: string, filename?: string): boolean {
+  if (mimeType && /^image\/svg\+xml$/i.test(mimeType)) return false;
+  if (filename && /\.svg$/i.test(filename)) return false;
+  return Boolean((mimeType && AUTO_IMPORT_MEDIA_MIME_RE.test(mimeType)) || (filename && AUTO_IMPORT_MEDIA_EXT_RE.test(filename)));
+}
+
+function isCodexNativeImageUpload(mimeType?: string, filename?: string): boolean {
+  if (mimeType && /^image\/svg\+xml$/i.test(mimeType)) return false;
+  if (filename && /\.svg$/i.test(filename)) return false;
+  return Boolean((mimeType && CODEX_NATIVE_IMAGE_MIME_RE.test(mimeType)) || (filename && CODEX_NATIVE_IMAGE_EXT_RE.test(filename)));
+}
+
+function buildCodexCompactAssetReadContentItems(
+  metadata: Omit<AssetReadResult, 'content'>,
+): { type: 'inputText'; text: string }[] {
+  const versionSummary = metadata.version
+    ? {
+        id: metadata.version.id,
+        name: metadata.version.name,
+        source: metadata.version.source,
+        mimeType: metadata.version.mimeType,
+        bytes: metadata.version.bytes,
+        ...(metadata.version.width !== undefined ? { width: metadata.version.width } : {}),
+        ...(metadata.version.height !== undefined ? { height: metadata.version.height } : {}),
+        ...(metadata.version.duration !== undefined ? { duration: metadata.version.duration } : {}),
+        ...(metadata.version.model ? { model: metadata.version.model } : {}),
+      }
+    : undefined;
+  const primaryPreviewPath = metadata.previewPath ?? metadata.previews.find(p => p.previewPath)?.previewPath;
+  const isImagePreview = Boolean(
+    primaryPreviewPath
+    && (metadata.modality === 'image' || metadata.modality === 'video')
+    && (metadata.previews.some(p => p.mimeType?.startsWith('image/')) || /\.(?:png|jpe?g|webp|gif)$/i.test(primaryPreviewPath)),
+  );
+  const compactPayload: Record<string, unknown> = {
+    ...(metadata.assetId ? { assetId: metadata.assetId } : {}),
+    ...(metadata.versionId ? { versionId: metadata.versionId } : {}),
+    modality: metadata.modality,
+    ...(metadata.filePath ? { filePath: metadata.filePath } : {}),
+    ...(primaryPreviewPath ? { previewPath: primaryPreviewPath } : {}),
+    ...(metadata.items ? { items: metadata.items } : {}),
+    ...(metadata.grid ? { grid: metadata.grid } : {}),
+    previews: metadata.previews,
+    ...(versionSummary ? { version: versionSummary } : {}),
+    ...(metadata.warnings?.length ? { warnings: metadata.warnings } : {}),
+    ...(isImagePreview && primaryPreviewPath
+      ? { viewImageHint: `Preview image materialized at ${primaryPreviewPath}. Call view_image({ path: ${JSON.stringify(primaryPreviewPath)} }) to inspect it visually.` }
+      : primaryPreviewPath && metadata.modality === 'audio'
+        ? { audioPreviewHint: `Audio preview clip materialized at ${primaryPreviewPath}.` }
+        : {}),
+  };
+  return [{ type: 'inputText', text: JSON.stringify(compactPayload) }];
+}
+
 function isAssetReadTool(toolName: string, args: Record<string, unknown>): boolean {
   const name = normalizeOpenMotionToolName(toolName);
   return (name === 'openmotion_assets_use' || name === 'openmotion_asset_manage') && args.action === 'read';
@@ -1894,6 +1977,8 @@ export class SuperAgentConversations {
     runClaude?: ClaudeTurnRunner;
     runAcp?: (opts: AcpAdapterOptions) => Promise<void>;
     statusPollWaitMs?: number;
+    codexRoutingRetryDelayMs?: number;
+    hostCodexHome?: string;
     tracking?: OmTracking;
   };
 
@@ -2407,6 +2492,138 @@ export class SuperAgentConversations {
     return readFile(filePath);
   }
 
+  private async autoImportUploadedMedia(
+    uploadId: string,
+    filePath: string,
+    safeName: string,
+    mimeType?: string,
+  ): Promise<{ assetId: string; versionId: string; modality: LibraryAsset['modality'] } | undefined> {
+    if (!isAutoImportableMediaUpload(mimeType, safeName)) return undefined;
+    try {
+      const library = new AssetLibrary(this.store);
+      const asset = await library.importFile(filePath, {
+        requestId: `sa-upload-${uploadId}`,
+        name: safeName,
+      });
+      return {
+        assetId: asset.id,
+        versionId: asset.currentVersionId,
+        modality: asset.modality,
+      };
+    } catch {
+      // Never block file upload or chat submission if a file is malformed or media tooling is unavailable.
+      return undefined;
+    }
+  }
+
+  private async enrichUploadAttachments(
+    attachments: readonly SuperAgentResourceAttachment[],
+  ): Promise<SuperAgentResourceAttachment[]> {
+    return Promise.all(attachments.map(async att => {
+      if (att.kind !== 'file' || att.rootKey !== 'upload' || !isSuperAgentId(att.id)) {
+        return att;
+      }
+      if (att.assetId && att.versionId) return att;
+      const metaPath = await this.store.safePath(`uploads/${att.id}/meta.json`, this.root).catch(() => null);
+      if (!metaPath) return att;
+      const metaRaw = await readFile(metaPath, 'utf8').catch(() => null);
+      if (!metaRaw) return att;
+      try {
+        const meta = JSON.parse(metaRaw) as {
+          id?: string;
+          name?: string;
+          mimeType?: string;
+          sizeBytes?: number;
+          filePath?: string;
+          assetId?: string;
+          versionId?: string;
+          modality?: LibraryAsset['modality'];
+        };
+        if (meta.assetId && meta.versionId) {
+          return {
+            ...att,
+            assetId: meta.assetId,
+            versionId: meta.versionId,
+            ...(meta.modality && !att.modality ? { modality: meta.modality } : {}),
+          };
+        }
+        const safeName = meta.name ? path.basename(meta.name) : path.basename(att.title);
+        const safeFilePath = await this.store.safePath(`uploads/${att.id}/${safeName}`, this.root);
+        const effectiveMime = att.mimeType || meta.mimeType;
+        const imported = await this.autoImportUploadedMedia(att.id, safeFilePath, safeName, effectiveMime);
+        if (!imported) return att;
+        await atomicAssetJson(metaPath, { ...meta, ...imported }).catch(() => {});
+        return {
+          ...att,
+          assetId: imported.assetId,
+          versionId: imported.versionId,
+          modality: imported.modality,
+        };
+      } catch {
+        return att;
+      }
+    }));
+  }
+
+  private async collectCodexLocalImagePaths(
+    attachments: readonly SuperAgentResourceAttachment[],
+  ): Promise<string[]> {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const pushPath = async (candidate: string) => {
+      if (out.length >= MAX_CODEX_TURN_IMAGES) return;
+      const resolved = path.resolve(candidate);
+      if (seen.has(resolved)) return;
+      const info = await stat(resolved).catch(() => null);
+      if (!info?.isFile() || !info.size) return;
+      seen.add(resolved);
+      out.push(resolved);
+    };
+
+    for (const att of attachments) {
+      if (out.length >= MAX_CODEX_TURN_IMAGES) break;
+      if (att.kind === 'file' && att.rootKey === 'upload' && isSuperAgentId(att.id)) {
+        const metaPath = await this.store.safePath(`uploads/${att.id}/meta.json`, this.root).catch(() => null);
+        if (!metaPath) continue;
+        const metaRaw = await readFile(metaPath, 'utf8').catch(() => null);
+        if (!metaRaw) continue;
+        try {
+          const meta = JSON.parse(metaRaw) as { name?: string; mimeType?: string };
+          const safeName = meta.name ? path.basename(meta.name) : path.basename(att.title);
+          const effectiveMime = att.mimeType || meta.mimeType;
+          if (!isCodexNativeImageUpload(effectiveMime, safeName)) continue;
+          const safeFilePath = await this.store.safePath(`uploads/${att.id}/${safeName}`, this.root);
+          await pushPath(safeFilePath);
+        } catch {
+          /* ignore unreadable upload */
+        }
+      }
+    }
+
+    if (out.length < MAX_CODEX_TURN_IMAGES) {
+      const library = new AssetLibrary(this.store);
+      for (const att of attachments) {
+        if (out.length >= MAX_CODEX_TURN_IMAGES) break;
+        if (att.kind !== 'asset') continue;
+        if (att.modality && att.modality !== 'image') continue;
+        const assetId = att.assetId || att.id;
+        if (!isSuperAgentId(assetId)) continue;
+        try {
+          const asset = await library.get(assetId);
+          if (asset.modality !== 'image') continue;
+          const versionId = att.versionId && isSuperAgentId(att.versionId) ? att.versionId : asset.currentVersionId;
+          const resolved = await library.resolve({ assetId: asset.id, versionId }, true);
+          if (!isCodexNativeImageUpload(resolved.version.mimeType, resolved.version.filename)) continue;
+          await pushPath(resolved.filename);
+        } catch {
+          /* ignore unavailable asset */
+        }
+      }
+    }
+
+    return out;
+  }
+
   async saveUploadedFile(
     rawName: string,
     buffer: Buffer,
@@ -2426,7 +2643,15 @@ export class SuperAgentConversations {
     const mimeType = providedMime && /^[a-z0-9.+/-]{3,120}$/i.test(providedMime.split(';')[0].trim())
       ? providedMime.split(';')[0].trim().toLowerCase()
       : inferAttachmentMimeType(safeName);
-    const meta = { id, name: safeName, mimeType, sizeBytes: buffer.length, filePath };
+    const imported = await this.autoImportUploadedMedia(id, filePath, safeName, mimeType);
+    const meta = {
+      id,
+      name: safeName,
+      mimeType,
+      sizeBytes: buffer.length,
+      filePath,
+      ...(imported ?? {}),
+    };
     await atomicAssetJson(await this.store.safePath(`uploads/${id}/meta.json`, this.root), meta);
     return {
       id,
@@ -2437,6 +2662,7 @@ export class SuperAgentConversations {
       rootKey: 'upload',
       sizeBytes: buffer.length,
       mimeType,
+      ...(imported ?? {}),
       previewUrl: `/motion-api/super-agent/uploads/${id}`,
     };
   }
@@ -2705,10 +2931,30 @@ export class SuperAgentConversations {
     res.once('error', detach);
   }
 
+  private sanitizeAssistantTextForChat(chat: Pick<SuperAgentChat, 'id' | 'workingDir'>, text: string): string {
+    return sanitizeAssistantHostPaths(text, {
+      storeDir: this.store.directory,
+      workingDir: chat.workingDir,
+      chatWorkDir: path.join(this.root, 'work', chat.id),
+    });
+  }
+
   private broadcast(id: string, snapshot: SuperAgentChat) {
     const set = this.listeners.get(id);
     if (!set || !set.size) return;
-    const payload = `event: chat\ndata: ${JSON.stringify(snapshot)}\n\n`;
+    let outgoing = snapshot;
+    if (snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
+      let mutated = false;
+      const messages = snapshot.messages.map(msg => {
+        if (msg.role !== 'assistant' || !msg.text) return msg;
+        const sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
+        if (sanitized === msg.text) return msg;
+        mutated = true;
+        return { ...msg, text: sanitized };
+      });
+      if (mutated) outgoing = { ...snapshot, messages };
+    }
+    const payload = `event: chat\ndata: ${JSON.stringify(outgoing)}\n\n`;
     for (const res of set) {
       if (res.destroyed) set.delete(res);
       else if (res.writableLength < 2 * 1024 * 1024) res.write(payload);
@@ -2780,16 +3026,19 @@ export class SuperAgentConversations {
 
   private pushMessage(active: ActiveSuperAgentChat, msg: SuperAgentMessage, immediate = false) {
     if (active.stopped || active.deleted) return;
+    const nextText = (msg.role === 'assistant' && msg.status === 'completed'
+      ? this.sanitizeAssistantTextForChat(active.chat, msg.text)
+      : msg.text).slice(0, 100_000);
     const existing = active.chat.messages.find(item => item.id === msg.id);
     if (existing) {
-      existing.text = msg.text.slice(0, 100_000);
+      existing.text = nextText;
       if (msg.status !== undefined) existing.status = msg.status;
       if (msg.phase !== undefined) existing.phase = msg.phase;
       if (msg.durationMs !== undefined) existing.durationMs = msg.durationMs;
       if (msg.toolEvent) existing.toolEvent = msg.toolEvent;
       if (msg.artifactIds) existing.artifactIds = msg.artifactIds;
     } else {
-      active.chat.messages.push({ ...msg, text: msg.text.slice(0, 100_000) });
+      active.chat.messages.push({ ...msg, text: nextText });
     }
     if (active.chat.messages.length > 600) {
       const excess = active.chat.messages.length - 600;
@@ -3032,6 +3281,7 @@ export class SuperAgentConversations {
       chat.error = undefined;
       chat.errorCode = undefined;
       chat.turnLimitReached = undefined;
+      chat.lastTurnDiagnostics = undefined;
       chat.approvals = [];
       chat.lastTurnDurationMs = undefined;
       chat.lastTurnUsage = undefined;
@@ -3779,6 +4029,7 @@ export class SuperAgentConversations {
   ) {
     const scratchCwd = await this.store.safePath(`work/${active.chat.id}`, this.root);
     await mkdir(scratchCwd, { recursive: true, mode: 0o700 });
+    active.chatWorkDir = scratchCwd;
     if (active.stopped) return;
 
     const isCoding = active.chat.intent === 'coding' || input.mode === 'coding';
@@ -3922,6 +4173,8 @@ export class SuperAgentConversations {
         `<openmotion-compacted-history>\nEarlier messages in this session were compacted into this summary:\n${active.chat.compactedSummary.trim()}\n</openmotion-compacted-history>`,
       );
     }
+    manifestAttachments = await this.enrichUploadAttachments(manifestAttachments);
+    if (active.stopped) return;
     if (!isCoding || hasNonBrowserAttachments) {
       blocks.push(await buildResourceContextManifest(this.store, manifestAttachments));
     }
@@ -3965,9 +4218,26 @@ export class SuperAgentConversations {
     }
 
     const disableMcp = isCoding && !hasNonBrowserAttachments;
+    const localImagePaths = await this.collectCodexLocalImagePaths(manifestAttachments);
+    if (active.stopped) return;
+    active.codexTurnStartContext = {
+      bin,
+      cwd,
+      fullPrompt,
+      runtime,
+      isCoding,
+      disableMcp,
+      localImagePaths,
+      previousThreadId: active.chat.threadId,
+      previousThreadTools: active.chat.threadTools,
+    };
     try {
-      await this.runCodex(active, bin, cwd, fullPrompt, runtime, isCoding, disableMcp);
+      await this.runCodex(active, bin, cwd, fullPrompt, runtime, isCoding, disableMcp, localImagePaths);
     } catch (error) {
+      if (this.canRetryCodexRoutingError(active, error)) {
+        await this.retryCodexAfterRoutingError(active, error);
+        return;
+      }
       if (!(error instanceof AgentConnectionClosedError)
         || (active.stage !== 'initialize' && active.stage !== 'session')
         || active.stopped || active.abortController?.signal.aborted) throw error;
@@ -3975,7 +4245,69 @@ export class SuperAgentConversations {
       const closedRpc = active.rpc;
       active.rpc = undefined;
       await closeRpcAndWait(closedRpc);
-      if (!active.stopped) await this.runCodex(active, bin, cwd, fullPrompt, runtime, isCoding, disableMcp);
+      if (!active.stopped) await this.runCodex(active, bin, cwd, fullPrompt, runtime, isCoding, disableMcp, localImagePaths);
+    }
+  }
+
+  private canRetryCodexRoutingError(active: ActiveSuperAgentChat, error: unknown): boolean {
+    if (!isTransientCodexRoutingError(error)) return false;
+    if (active.stopped || active.deleted || active.abortController?.signal.aborted) return false;
+    if (active.codexHasEmittedOutput || active.inFlightTools.size > 0) return false;
+    if ((active.codexRoutingRetryCount ?? 0) >= 1 || active.codexRoutingRetryInProgress) return false;
+    if (!active.codexTurnStartContext) return false;
+    if (active.turnUserMessageId) {
+      const turnStartIdx = active.chat.messages.findIndex(m => m.id === active.turnUserMessageId);
+      const turnMessages = turnStartIdx >= 0 ? active.chat.messages.slice(turnStartIdx + 1) : [];
+      if (turnMessages.some(m => m.role === 'tool' || (m.role === 'assistant' && m.text.trim().length > 0))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private async retryCodexAfterRoutingError(active: ActiveSuperAgentChat, error: unknown): Promise<void> {
+    const ctx = active.codexTurnStartContext;
+    if (!ctx) return;
+    active.codexRoutingRetryInProgress = true;
+    active.codexRoutingRetryCount = (active.codexRoutingRetryCount ?? 0) + 1;
+    const rawReason = error instanceof Error ? error.message : String(error ?? 'workspace routing discovery failed');
+    active.codexRoutingRetryReason = rawReason.slice(0, 240);
+    active.chat.lastTurnDiagnostics = {
+      ...(active.chat.lastTurnDiagnostics ?? {}),
+      routingDiscoveryRetried: true,
+      routingDiscoveryRetryReason: active.codexRoutingRetryReason,
+    };
+    // Detach failed RPC immediately so trailing error/turn notifications from it cannot terminate the retried turn.
+    const failedRpc = active.rpc;
+    active.rpc = undefined;
+    active.turnId = undefined;
+    active.chat.threadId = ctx.previousThreadId;
+    active.chat.threadTools = ctx.previousThreadTools;
+    this.updateActivity(active, { phase: 'connecting', label: 'Retrying connection' }, true);
+    await closeRpcAndWait(failedRpc);
+    const delayMs = this.options.codexRoutingRetryDelayMs ?? 1500;
+    if (delayMs > 0) {
+      await waitWithAbort(delayMs, active.abortController?.signal);
+    }
+    active.codexRoutingRetryInProgress = false;
+    if (active.stopped || active.deleted || active.abortController?.signal.aborted || this.active.get(active.chat.id) !== active) {
+      return;
+    }
+    try {
+      await this.runCodex(
+        active,
+        ctx.bin,
+        ctx.cwd,
+        ctx.fullPrompt,
+        ctx.runtime,
+        ctx.isCoding,
+        ctx.disableMcp,
+        ctx.localImagePaths,
+      );
+    } catch (retryError) {
+      if (!active.stopped && this.active.get(active.chat.id) === active) {
+        await this.stop(active.chat.id, retryError instanceof Error ? retryError : String(retryError));
+      }
     }
   }
 
@@ -3987,11 +4319,21 @@ export class SuperAgentConversations {
     runtime: SuperAgentRuntimeContext,
     isCoding: boolean,
     disableMcp: boolean,
+    localImagePaths: readonly string[] = [],
   ) {
     // Windows npm installs expose codex.cmd, which Node refuses to spawn directly (spawn EINVAL).
     active.stage = 'spawn';
     const command = await agentInvocation(bin, codexAppServerArgs, { allowShell: true });
     if (active.stopped) return;
+    const managedCodexHome = await prepareManagedCodexHome({
+      superAgentRoot: this.root,
+      hostCodexHome: this.options.hostCodexHome,
+    });
+    if (active.stopped) return;
+    const baseSpawnOptions = withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent');
+    const codexSpawnOptions = managedCodexHome
+      ? { ...baseSpawnOptions, env: { ...baseSpawnOptions.env, CODEX_HOME: managedCodexHome } }
+      : baseSpawnOptions;
     let startupCloseError: AgentConnectionClosedError | undefined;
     const rpc = new (this.options.rpc ?? AssetAgentRpc)(
       command.bin,
@@ -4014,7 +4356,7 @@ export class SuperAgentConversations {
         void this.stop(active.chat.id, error);
       },
       command.args,
-      withCallerSurfaceEnv(command.spawnOptions, 'studio_super_agent'),
+      codexSpawnOptions,
     );
     active.rpc = rpc;
     active.stage = 'initialize';
@@ -4036,7 +4378,7 @@ export class SuperAgentConversations {
     const threadModel = requestedModel ?? catalogDefault?.model;
     const options = {
       cwd,
-      approvalPolicy: isCoding && active.chat.permissionMode === 'auto' ? 'never' : 'on-request',
+      approvalPolicy: 'on-request',
       sandbox: isCoding ? 'workspace-write' : 'read-only',
       developerInstructions: isCoding ? CODING_AGENT_INSTRUCTIONS : SUPER_AGENT_INSTRUCTIONS,
       ...(threadModel ? { model: threadModel } : {}),
@@ -4126,13 +4468,18 @@ export class SuperAgentConversations {
     }
     const turnModel = fallback?.model ?? threadModel;
     active.stage = 'turn';
+    const turnPromptText = carriedHistory
+      ? `<openmotion-compacted-history>\nThis conversation continues in a new Agent session (${carriedHistoryReason}). Earlier messages:\n${carriedHistory}\n</openmotion-compacted-history>\n\n${fullPrompt}`
+      : fullPrompt;
+    const turnInput: Array<{ type: 'text'; text: string } | { type: 'localImage'; path: string }> = [
+      { type: 'text', text: turnPromptText },
+      ...localImagePaths.map(imagePath => ({ type: 'localImage' as const, path: imagePath })),
+    ];
     const submitted = rpc.request('turn/start', {
       threadId: result.thread.id,
       ...(turnModel ? { model: turnModel } : {}),
       effort: fallback ? fallback.effort : requestedEffort ?? null,
-      input: [{ type: 'text', text: carriedHistory
-        ? `<openmotion-compacted-history>\nThis conversation continues in a new Agent session (${carriedHistoryReason}). Earlier messages:\n${carriedHistory}\n</openmotion-compacted-history>\n\n${fullPrompt}`
-        : fullPrompt }],
+      input: turnInput,
     });
     // Keep the previous thread until the replacement has been sent its first prompt and history.
     active.chat.threadId = result.thread.id;
@@ -4510,15 +4857,23 @@ export class SuperAgentConversations {
         toolEvent,
       }, true);
 
-      const contentItems = media
-        ? media.content.map(item =>
-            item.type === 'text'
-              ? { type: 'inputText', text: item.text }
-              : item.type === 'image'
-                ? { type: 'inputImage', imageUrl: `data:${item.mimeType};base64,${item.data}` }
-                : { type: 'inputAudio', audioUrl: `data:${item.mimeType};base64,${item.data}` },
-          )
-        : [{ type: 'inputText', text: JSON.stringify(value) }];
+      const readMetadata = media?.structuredContent as Omit<AssetReadResult, 'content'> | undefined;
+      const useCompactCodexAssetRead = Boolean(
+        media
+        && active.chat.engine === 'codex'
+        && (readMetadata?.previewPath || readMetadata?.previews?.some(preview => preview.previewPath)),
+      );
+      const contentItems = useCompactCodexAssetRead
+        ? buildCodexCompactAssetReadContentItems(readMetadata!)
+        : media
+          ? media.content.map(item =>
+              item.type === 'text'
+                ? { type: 'inputText', text: item.text }
+                : item.type === 'image'
+                  ? { type: 'inputImage', imageUrl: `data:${item.mimeType};base64,${item.data}` }
+                  : { type: 'inputAudio', audioUrl: `data:${item.mimeType};base64,${item.data}` },
+            )
+          : [{ type: 'inputText', text: JSON.stringify(value) }];
 
       return { success, storedValue, contentItems };
     })();
@@ -5135,6 +5490,7 @@ export class SuperAgentConversations {
     const { method, params: p = {}, id } = message;
     const rpc = active.rpc!;
     if (method === 'item/tool/call' && id !== undefined) {
+      active.codexHasEmittedOutput = true;
       const toolName = String(p.tool || '');
       const toolArgs = p.arguments && typeof p.arguments === 'object' ? p.arguments : {};
       const callId = String(p.callId || randomUUID());
@@ -5148,7 +5504,53 @@ export class SuperAgentConversations {
         },
       });
     } else if (id !== undefined && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
+      active.codexHasEmittedOutput = true;
       const kind = method.includes('commandExecution') ? 'command' : 'file';
+      if (active.chat.permissionMode === 'auto') {
+        const itemId = typeof p.itemId === 'string' && p.itemId.trim() ? p.itemId.trim() : undefined;
+        const itemFiles = itemId ? active.codexToolMeta?.get(itemId)?.rawFiles : undefined;
+        const guard = evaluateCodexAutoApproval(kind, p, {
+          workspaceRoot: this.store.directory,
+          chatWorkDir: active.chatWorkDir ?? path.join(this.root, 'work', active.chat.id),
+          explicitWorkingDir: active.chat.workingDir,
+          repoRoot: pluginRoot,
+          itemFiles,
+        });
+        if (!guard.allowed) {
+          (active.codexBlockedEscalations ??= []).push(guard.reason);
+          active.chat.lastTurnDiagnostics = {
+            ...(active.chat.lastTurnDiagnostics ?? {}),
+            blockedEscalations: [...active.codexBlockedEscalations].slice(-20),
+          };
+          const blockedCallId = itemId ?? `blocked-${randomUUID()}`;
+          const existingToolMsg = active.chat.messages.find(m => m.id === `tool:${blockedCallId}`);
+          const prevEv = existingToolMsg?.toolEvent;
+          const now = Date.now();
+          this.pushMessage(active, {
+            id: `tool:${blockedCallId}`,
+            role: 'tool',
+            text: `${kind === 'command' ? 'commandExecution' : 'fileChange'}: ${guard.reason}`,
+            createdAt: prevEv?.startedAt ?? now,
+            toolEvent: {
+              callId: blockedCallId,
+              tool: prevEv?.tool ?? (kind === 'command' ? 'commandExecution' : 'fileChange'),
+              label: prevEv?.label ?? (kind === 'command' ? 'Blocked command' : 'Blocked file edit'),
+              status: 'failed',
+              category: prevEv?.category ?? (kind === 'command' ? 'command' : 'file_edit'),
+              ...(prevEv?.command ? { command: prevEv.command } : typeof p.command === 'string' ? { command: p.command } : {}),
+              summary: guard.reason,
+              outputPreview: guard.reason,
+              startedAt: prevEv?.startedAt ?? now,
+              finishedAt: now,
+              durationMs: prevEv ? Math.max(0, now - prevEv.startedAt) : 0,
+            },
+          }, true);
+          rpc.send({ id, result: { decision: 'decline' } });
+          return;
+        }
+        rpc.send({ id, result: { decision: 'accept' } });
+        return;
+      }
       const accepted = await this.approval(active, kind, kind === 'command' ? 'Command approval' : 'File edit approval', JSON.stringify(p, null, 2));
       rpc.send({ id, result: { decision: accepted ? 'accept' : 'decline' } });
     } else if (id !== undefined) {
@@ -5183,6 +5585,7 @@ export class SuperAgentConversations {
         if (!active.reasoningStartedAt?.has(msgId)) active.reasoningStartedAt?.set(msgId, Date.now());
         this.updateActivity(active, { phase: 'thinking' }, true);
       } else if (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall' || item.type === 'webSearch') {
+        active.codexHasEmittedOutput = true;
         const rawMcpTool = item.type === 'mcpToolCall' && item.tool ? String(item.tool) : '';
         const isOpenMotionMcp = Boolean(rawMcpTool && normalizeOpenMotionToolName(rawMcpTool).startsWith('openmotion_'));
         const classifyName = item.type === 'mcpToolCall' && rawMcpTool
@@ -5217,7 +5620,12 @@ export class SuperAgentConversations {
           inputPreview: previewJson(args, 1800),
           startedAt,
         };
-        active.codexToolMeta?.set(itemId, { startedAt, event: ev });
+        const rawFiles = item.type === 'fileChange' && Array.isArray(item.changes)
+          ? item.changes
+              .map((change: any) => (change && typeof change.path === 'string' ? change.path.trim() : ''))
+              .filter(Boolean)
+          : undefined;
+        active.codexToolMeta?.set(itemId, { startedAt, event: ev, ...(rawFiles?.length ? { rawFiles } : {}) });
         this.noteToolIntent(active, ev);
         this.updateActivity(active, { phase: 'tool', label: ev.label, activeToolName: ev.tool }, true);
         this.pushMessage(active, {
@@ -5242,6 +5650,8 @@ export class SuperAgentConversations {
         }).catch(() => {});
       }
     } else if (method === 'item/agentMessage/delta') {
+      const delta = typeof p.delta === 'string' ? p.delta : '';
+      if (delta.trim()) active.codexHasEmittedOutput = true;
       const msgId = String(p.itemId);
       const existing = active.chat.messages.find(m => m.id === msgId);
       const current = existing?.text ?? '';
@@ -5250,7 +5660,7 @@ export class SuperAgentConversations {
       this.pushMessage(active, {
         id: msgId,
         role: 'assistant',
-        text: current + (p.delta ?? ''),
+        text: current + delta,
         createdAt: existing?.createdAt ?? Date.now(),
         status: 'streaming',
         ...(phase ? { phase } : {}),
@@ -5259,6 +5669,7 @@ export class SuperAgentConversations {
       const item = p.item;
       const itemId = String(item.id || randomUUID());
       if (item.type === 'agentMessage') {
+        if (typeof item.text === 'string' && item.text.trim()) active.codexHasEmittedOutput = true;
         const existing = active.chat.messages.find(m => m.id === itemId);
         const phase = normalizeSuperAgentMessagePhase(item.phase) ?? existing?.phase ?? active.codexMessagePhases?.get(itemId);
         active.codexMessagePhases?.delete(itemId);
@@ -5478,11 +5889,20 @@ export class SuperAgentConversations {
         const failure = p.turn?.error?.message
           || (status === 'interrupted' ? 'Agent interrupted the turn before finishing. Click Continue to resume.' : undefined)
           || (status === 'failed' ? 'Agent failed without returning an error.' : undefined);
+        if (failure && this.canRetryCodexRoutingError(active, failure)) {
+          await this.retryCodexAfterRoutingError(active, failure);
+          return;
+        }
         await this.stop(active.chat.id, failure, failure ? 'failed' : 'idle');
       }
     } else if (method === 'error' && !p.willRetry) {
       if (!active.stopped && this.active.get(active.chat.id) === active) {
-        await this.stop(active.chat.id, p.error?.message ?? 'Agent failed');
+        const errMessage = p.error?.message ?? 'Agent failed';
+        if (this.canRetryCodexRoutingError(active, errMessage)) {
+          await this.retryCodexAfterRoutingError(active, errMessage);
+          return;
+        }
+        await this.stop(active.chat.id, errMessage);
       }
     }
   }
@@ -6780,6 +7200,9 @@ export class SuperAgentConversations {
         if (msg.role === 'reasoning' && msg.durationMs === undefined) {
           msg.durationMs = Math.max(0, finishedAt - msg.createdAt);
         }
+      }
+      if (msg.role === 'assistant' && msg.text) {
+        msg.text = this.sanitizeAssistantTextForChat(active.chat, msg.text).slice(0, 100_000);
       }
       if (msg.role === 'tool' && msg.toolEvent?.status === 'running') {
         msg.toolEvent = {

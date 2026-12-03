@@ -34,7 +34,7 @@ export const assetUseTool = {
     action: { enum: [...assetLibraryTool.inputSchema.properties.action.enum, 'read'] },
     items: { type: 'array', minItems: 1, maxItems: 12, items: reference, description: 'read batch contact sheet (images only): 1–12 pinned assetId+versionId references composited into one grid PNG.' },
     maxEdge: { type: 'integer', minimum: 128, maximum: 1024, description: 'read image/video/contact-sheet only: maximum preview edge in pixels (128–1024, default 1024; use 512 for lightweight single checks).' },
-    timestamps: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'number', minimum: 0 }, description: 'read video only: at most four frame times in seconds. Defaults to the first frame.' },
+    timestamps: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'number', minimum: 0 }, description: 'read video only: frame times in seconds (if more than 4 are provided, 4 timestamps are uniformly sampled). Defaults to the first frame.' },
     start: { type: 'number', minimum: 0, description: 'read audio only: clip start in seconds, default 0.' },
     duration: { type: 'number', minimum: 0.1, maximum: 15, description: 'read audio only: clip length in seconds, default 10 (clipped to available audio), maximum 15.' },
   }, oneOf: [

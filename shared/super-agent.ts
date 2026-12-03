@@ -145,6 +145,7 @@ export type SuperAgentResourceAttachment = {
   subtitle?: string;
   playableAd?: boolean;
   modality?: 'image' | 'video' | 'audio' | '3d';
+  assetId?: string;
   versionId?: string;
   scenario?: string;
   previewUrl?: string;
@@ -642,6 +643,12 @@ export type SuperAgentChat = {
   errorCode?: SuperAgentErrorCode;
   /** True when the last turn was stopped by the hard per-turn limit (`SUPER_AGENT_TURN_TIMEOUT_MS`). */
   turnLimitReached?: boolean;
+  /** Lightweight per-turn runtime recovery and guard diagnostics. */
+  lastTurnDiagnostics?: {
+    routingDiscoveryRetried?: boolean;
+    routingDiscoveryRetryReason?: string;
+    blockedEscalations?: string[];
+  };
   requestReceipts?: { requestId: string; inputHash: string }[];
 };
 

@@ -163,7 +163,7 @@ export const assetManageTool = {
         sort: { enum: ['newest', 'oldest', 'name'] },
         offset: { type: 'integer', minimum: 0 },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
-        timestamps: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'number', minimum: 0 } },
+        timestamps: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'number', minimum: 0 } },
         start: { type: 'number', minimum: 0 },
         duration: { type: 'number', minimum: 0.1, maximum: 15 },
         changes: object({ name: { type: 'string', minLength: 1, maxLength: 200 }, trashed: { type: 'boolean' }, currentVersionId: uuid }),

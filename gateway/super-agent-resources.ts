@@ -26,6 +26,24 @@ import { gatewayFor } from './service.ts';
 
 const STATIC_CACHE_TTL_MS = 30_000;
 const DYNAMIC_SUMMARY_TTL_MS = 3_000;
+export const UPLOAD_TEXT_EXCERPT_MAX_BYTES = 24 * 1024;
+
+function isExcerptTextMime(mimeType?: string, filename?: string): boolean {
+  if (mimeType && (mimeType.startsWith('text/') || /^application\/(?:json|javascript|typescript|xml|x-ndjson|yaml|x-yaml)/i.test(mimeType))) {
+    return true;
+  }
+  return Boolean(filename && /\.(?:md|markdown|txt|csv|json|jsonl|ndjson|ts|tsx|js|jsx|mjs|cjs|html?|css|scss|ya?ml|xml|py|sh|toml)$/i.test(filename));
+}
+
+function sliceUtf8Bytes(buf: Buffer, maxBytes: number): Buffer {
+  if (buf.length <= maxBytes) return buf;
+  let end = maxBytes;
+  // Step back across trailing UTF-8 continuation bytes so we never split a multi-byte character.
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end > 0 ? end : maxBytes);
+}
 
 type TimedEntry<T> = { value: T; expiresAt: number };
 
@@ -458,22 +476,46 @@ export async function buildResourceContextManifest(
   const userAttachedResources = await Promise.all(
     attachments.map(async att => {
       let textExcerpt: string | undefined;
-      if (
-        att.kind === 'file'
-        && att.rootKey === 'upload'
-        && /^[a-f0-9-]{36}$/i.test(att.id)
-        && att.mimeType
-        && (att.mimeType.startsWith('text/') || /^application\/(?:json|javascript|typescript|xml|x-ndjson|yaml|x-yaml)/i.test(att.mimeType))
-      ) {
+      let textTruncated: true | undefined;
+      let excerptBytes: number | undefined;
+      let totalBytes: number | undefined;
+      let textTruncationNote: string | undefined;
+      let hydratedAssetId = att.assetId;
+      let hydratedVersionId = att.versionId;
+      let hydratedModality = att.modality;
+
+      if (att.kind === 'file' && att.rootKey === 'upload' && /^[a-f0-9-]{36}$/i.test(att.id)) {
         const metaRaw = await readFile(path.join(rootDir, 'super-agent', 'uploads', att.id, 'meta.json'), 'utf8')
           .catch(() => null);
         if (metaRaw) {
           try {
-            const meta = JSON.parse(metaRaw) as { name?: string };
+            const meta = JSON.parse(metaRaw) as {
+              name?: string;
+              mimeType?: string;
+              filePath?: string;
+              assetId?: string;
+              versionId?: string;
+              modality?: SuperAgentResourceAttachment['modality'];
+            };
+            if (!hydratedAssetId && typeof meta.assetId === 'string' && meta.assetId) hydratedAssetId = meta.assetId;
+            if (!hydratedVersionId && typeof meta.versionId === 'string' && meta.versionId) hydratedVersionId = meta.versionId;
+            if (!hydratedModality && meta.modality) hydratedModality = meta.modality;
+
             const safeName = meta.name ? path.basename(meta.name) : path.basename(att.title);
-            const buf = await readFile(path.join(rootDir, 'super-agent', 'uploads', att.id, safeName)).catch(() => null);
-            if (buf && !buf.subarray(0, 1024).includes(0)) {
-              textExcerpt = buf.subarray(0, 4096).toString('utf8');
+            const effectiveMime = att.mimeType || meta.mimeType;
+            if (isExcerptTextMime(effectiveMime, safeName)) {
+              const uploadFilePath = path.join(rootDir, 'super-agent', 'uploads', att.id, safeName);
+              const buf = await readFile(uploadFilePath).catch(() => null);
+              if (buf && !buf.subarray(0, 1024).includes(0)) {
+                const sliced = sliceUtf8Bytes(buf, UPLOAD_TEXT_EXCERPT_MAX_BYTES);
+                textExcerpt = sliced.toString('utf8');
+                if (buf.length > sliced.length) {
+                  textTruncated = true;
+                  excerptBytes = sliced.length;
+                  totalBytes = buf.length;
+                  textTruncationNote = `Excerpt truncated to ${excerptBytes} of ${totalBytes} bytes. Read the full file directly from ${uploadFilePath} before relying on omitted sections.`;
+                }
+              }
             }
           } catch {
             /* ignore unreadable excerpt */
@@ -482,8 +524,12 @@ export async function buildResourceContextManifest(
       }
       return {
         ...att,
+        ...(hydratedAssetId ? { assetId: hydratedAssetId } : {}),
+        ...(hydratedVersionId ? { versionId: hydratedVersionId } : {}),
+        ...(hydratedModality ? { modality: hydratedModality } : {}),
         ...(att.previewUrl?.startsWith('data:') ? { previewUrl: undefined } : {}),
         ...(textExcerpt ? { textExcerpt } : {}),
+        ...(textTruncated ? { textTruncated, excerptBytes, totalBytes, textTruncationNote } : {}),
       };
     }),
   );
