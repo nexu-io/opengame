@@ -48,14 +48,43 @@ export type SuperAgentEngine = string;
 export type SuperAgentPermissionMode = 'on-request' | 'auto';
 export type SuperAgentFollowUpMode = 'steer' | 'queue';
 
+export type PaidGenerationPolicy = 'auto' | 'ask' | 'forbid';
+
+export const DEFAULT_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 5 * 60_000;
+export const MIN_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 100;
+export const MAX_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 30 * 60_000;
+
+export function isPaidGenerationPolicy(value: unknown): value is PaidGenerationPolicy {
+  return value === 'auto' || value === 'ask' || value === 'forbid';
+}
+
 export type SuperAgentPreferences = {
   /** Allow Super Agent to automatically run multimodal asset generation without per-call confirmation prompts. Defaults to true. */
   autoMultimodalGeneration: boolean;
+  /** Explicit paid generation policy ('auto' | 'ask' | 'forbid'). When unset, derives from autoMultimodalGeneration (true -> 'auto', false -> 'ask'). */
+  paidGenerationPolicy?: PaidGenerationPolicy;
+  /** Maximum time (ms) an unanswered approval waits before auto-declining with APPROVAL_TIMED_OUT. Defaults to 5 minutes. */
+  approvalTimeoutMs?: number;
+  /** When true, immediately reject approval-gated calls without entering 'waiting' state (ideal for headless/eval runs). */
+  failFastOnApproval?: boolean;
 };
 
 export const DEFAULT_SUPER_AGENT_PREFERENCES: SuperAgentPreferences = {
   autoMultimodalGeneration: true,
 };
+
+export function resolvePaidGenerationPolicy(
+  prefs?: Partial<SuperAgentPreferences> | null,
+  env?: Record<string, string | undefined>,
+): PaidGenerationPolicy {
+  if (isPaidGenerationPolicy(prefs?.paidGenerationPolicy)) return prefs.paidGenerationPolicy;
+  const envPolicy = env?.OPENMOTION_PAID_GENERATION_POLICY?.trim().toLowerCase();
+  if (isPaidGenerationPolicy(envPolicy)) return envPolicy;
+  if (typeof prefs?.autoMultimodalGeneration === 'boolean') {
+    return prefs.autoMultimodalGeneration ? 'auto' : 'ask';
+  }
+  return 'auto';
+}
 
 export type SuperAgentResourceKind =
   | 'asset'
@@ -748,6 +777,12 @@ export type SuperAgentTurnInput = {
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
   followUpBehavior?: SuperAgentFollowUpMode;
+  /** Optional per-turn override for approval wait timeout (ms). */
+  approvalTimeoutMs?: number;
+  /** Optional per-turn override for paid media generation policy ('auto' | 'ask' | 'forbid'). */
+  paidGenerationPolicy?: PaidGenerationPolicy;
+  /** Optional per-turn override to fail fast instead of entering 'waiting' state on approvals. */
+  failFastOnApproval?: boolean;
 };
 
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -909,7 +944,10 @@ export function resolveStructuredToolEventMeta(
     return { domain: 'workspace', operation: action || canonical.slice(11), readOnly: true, progressKey: canonical.slice(11), healKey: canonical };
   }
   if (canonical === 'openmotion_job_manage') {
-    return { domain: 'media', operation: action || 'status', readOnly: action === 'list' || action === 'status', progressKey: `job:${action || 'status'}`, healKey: `job:${action || 'status'}` };
+    return { domain: 'media', operation: action || 'status', readOnly: action === 'list' || action === 'status' || action === 'wait_all', progressKey: `job:${action || 'status'}`, healKey: `job:${action || 'status'}` };
+  }
+  if ((canonical === 'openmotion_assets_use' || canonical === 'openmotion_assets') && (action === 'status' || action === 'wait_all')) {
+    return { domain: 'media', operation: action, readOnly: true, progressKey: `job:${action}`, healKey: `job:${action}` };
   }
   return { domain: 'workspace', operation: action || canonical, readOnly: false, progressKey: canonical, healKey: canonical };
 }
@@ -967,7 +1005,7 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       case 'opendesign_capability_run':
         return args?.dryRun ? 'Quoted capability execution' : 'Ran multimodal capability';
       case 'opendesign_job_read':
-        return action === 'list' ? 'Listed background jobs' : 'Checked background job';
+        return action === 'list' ? 'Listed background jobs' : action === 'wait_all' ? 'Waited for background jobs' : 'Checked background job';
       case 'opendesign_job_write':
         return action === 'cancel' ? 'Cancelled background job' : action === 'resume' ? 'Resumed background job' : 'Saved background job output';
       case 'opendesign_publish':
@@ -1090,6 +1128,7 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       return args?.dryRun === true ? 'Previewed capability execution' : 'Ran media capability';
     case 'openmotion_job_manage':
       if (action === 'status') return 'Checked generation job status';
+      if (action === 'wait_all') return 'Waited for generation jobs';
       if (action === 'cancel') return 'Cancelled generation job';
       if (action === 'retry_save') return 'Retried saving generation output';
       if (action === 'resume') return 'Resumed generation job';
@@ -1112,6 +1151,7 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       if (action === 'read') return 'Inspected media asset';
       if (action === 'brand_kit') return 'Worked with Brand Kit';
       if (action === 'status') return 'Checked media generation job';
+      if (action === 'wait_all') return 'Waited for media generation jobs';
       if (action === 'import_to_project') return 'Adopted asset into Motion project';
       if (action === 'scenario') return 'Updated multi-step workflow run';
       if (action === 'transcript') return 'Processed speech transcript or captions';

@@ -50,7 +50,6 @@ afterEach(() => {
 it('reports Super Agent game market open, filter, search, and remix events matching the studio telemetry schema', async () => {
   const onPlayGame = vi.fn();
   const onRemixGame = vi.fn(async () => null);
-  const onOpenModelHub = vi.fn();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -65,7 +64,6 @@ it('reports Super Agent game market open, filter, search, and remix events match
           onToggleAttachment={() => {}}
           onPlayGame={onPlayGame}
           onRemixGame={onRemixGame}
-          onOpenModelHub={onOpenModelHub}
           composer={<div />}
           onApplyTemplate={() => {}}
           onPickPrompt={() => {}}
@@ -78,11 +76,6 @@ it('reports Super Agent game market open, filter, search, and remix events match
 
   // Flush initial catalog fetch microtasks.
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-
-  const fableCta = container.querySelector<HTMLButtonElement>('.om-fable-spotlight-cta');
-  expect(fableCta).toBeTruthy();
-  await act(async () => { fableCta!.click(); });
-  expect(onOpenModelHub).toHaveBeenCalledWith('fable-5-2');
 
   const tileCover = container.querySelector<HTMLButtonElement>('.om-sa-game-tile-cover');
   expect(tileCover).toBeTruthy();
@@ -110,7 +103,6 @@ it('reports Super Agent game market open, filter, search, and remix events match
   await act(async () => { vi.advanceTimersByTime(450); });
 
   const clicks = sent.filter(row => row.event === 'ui_click').map(row => row.properties);
-  expect(clicks.some(row => row.area === 'game_market' && row.element === 'open_collection' && row.collection_id === 'fable-5-2' && row.hub_id === 'fable-5-2')).toBe(true);
   expect(clicks.some(row => row.area === 'game_market' && row.element === 'open_game' && typeof row.game_id === 'string')).toBe(true);
   expect(clicks.some(row => row.area === 'game_market' && row.element === 'remix_game' && typeof row.game_id === 'string')).toBe(true);
   expect(clicks.some(row => row.area === 'game_market' && row.element === 'search_focus')).toBe(true);
@@ -130,15 +122,20 @@ it('reports Super Agent game market open, filter, search, and remix events match
     }),
   ]);
 
-  // Switching to Leaderboards while a query remains in the search box must NOT emit a spurious search result.
-  const leaderboardTab = tabs.find(tab => /leaderboard/i.test(tab.textContent ?? ''));
-  if (leaderboardTab) {
-    const countBeforeLeaderboard = sent.filter(row => row.event === 'game_search_result').length;
-    await act(async () => { leaderboardTab.click(); });
-    await act(async () => { vi.advanceTimersByTime(450); });
-    const afterLeaderboard = sent.filter(row => row.event === 'game_search_result');
-    expect(afterLeaderboard.length).toBe(countBeforeLeaderboard);
-  }
+  const [leaderboardTab, templatesTab] = container!.querySelectorAll<HTMLButtonElement>('.om-sa-game-showcase-tabs [role="tab"]');
+  expect(leaderboardTab?.textContent).toBe('Leaderboards');
+  expect(templatesTab?.textContent).toBe('Templates');
+  expect(templatesTab?.getAttribute('aria-selected')).toBe('true');
+
+  // Visiting Leaderboards must not reset the template query or emit another search result.
+  await act(async () => { leaderboardTab!.click(); });
+  const activePanel = '[role="tabpanel"]:not([inert]):not([hidden])';
+  expect(container!.querySelector(`${activePanel} .om-game-boards`)).not.toBeNull();
+  expect(container!.querySelector(`${activePanel} input[aria-label="Search games"]`)).toBeNull();
+  await act(async () => { templatesTab!.click(); });
+  expect(container!.querySelector<HTMLInputElement>(`${activePanel} input[aria-label="Search games"]`)?.value).toBe('zzznomatch');
+  await act(async () => { vi.advanceTimersByTime(450); });
+  expect(sent.filter(row => row.event === 'game_search_result')).toHaveLength(searches.length);
 
   for (const row of sent) {
     expect(validProperties(studioEvents, row.event, row.properties), `${row.event} ${JSON.stringify(row.properties)}`).toBe(true);

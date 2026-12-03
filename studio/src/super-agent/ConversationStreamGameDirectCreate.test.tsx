@@ -51,7 +51,7 @@ type Harness = {
   releaseSend: () => void;
 };
 
-function renderStream(attachments: SuperAgentResourceAttachment[] = []): Harness {
+function renderStream(attachments: SuperAgentResourceAttachment[] = [], sidebarOpen = false): Harness {
   const sends: SendPayload[] = [];
   const attachmentChanges: SuperAgentResourceAttachment[][] = [];
   let resolveSend: ((value: boolean) => void) | null = null;
@@ -67,10 +67,11 @@ function renderStream(attachments: SuperAgentResourceAttachment[] = []): Harness
           active
           chat={null}
           requestedMode="game"
+          isGameStudioRoute
           loading={false}
           loadFailed={false}
           sending={false}
-          sidebarOpen={false}
+          sidebarOpen={sidebarOpen}
           viewerOpen={false}
           counts={null}
           attachments={attachments}
@@ -106,8 +107,7 @@ function renderStream(attachments: SuperAgentResourceAttachment[] = []): Harness
 }
 
 async function openLeaderboards() {
-  const tab = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab')]
-    .find(node => node.textContent?.includes('Leaderboards'));
+  const tab = container!.querySelector<HTMLButtonElement>('[role="tab"][data-tab-id="leaderboards"]');
   expect(tab).toBeTruthy();
   await act(async () => { tab!.click(); });
   await flush();
@@ -115,6 +115,17 @@ async function openLeaderboards() {
 
 const boardAction = (board: 'market_trends' | 'opportunities') =>
   container!.querySelector<HTMLButtonElement>(`[data-board="${board}"] .om-game-board-action`);
+
+it('uses the composer model picker on the Game Studio landing and keeps a way to reopen the sidebar', async () => {
+  renderStream([], true);
+  await flush();
+  expect(container!.querySelector('.om-sa-stream-head')).toBeNull();
+  expect(container!.querySelector('.om-sa-composer .om-sa-model-trigger')).toBeTruthy();
+
+  renderStream();
+  await flush();
+  expect(container!.querySelector('.om-sa-stream-head [aria-label="Open sidebar"]')).toBeTruthy();
+});
 
 it('auto-sends a leaderboard Remix pick exactly once with the picked template attached and a rapid second pick ignored', async () => {
   const harness = renderStream();
@@ -150,7 +161,7 @@ it('auto-sends a leaderboard Create-original pick exactly once while clearing pr
   await openLeaderboards();
 
   const createOriginal = boardAction('opportunities');
-  expect(createOriginal?.getAttribute('title')).toMatch(/^Create original: /);
+  expect(createOriginal?.getAttribute('title')).toMatch(/^Create a game: /);
   await act(async () => { createOriginal!.click(); });
   await flush();
 

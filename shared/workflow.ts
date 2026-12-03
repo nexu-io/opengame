@@ -250,6 +250,7 @@ function resolveContextualKernelV2Label(tool: string, before: string, after: str
     if (/\bweb_publish\b/.test(after.slice(0, 80))) return 'opendesign_publish(target="cloud_web", action="publish")';
     if (/\btranscript\b/.test(after.slice(0, 80))) return 'opendesign_studio_action(studio="motion", action="captions")';
     if (/\bimport_to_project\b/.test(after.slice(0, 80))) return 'opendesign_file_write(action="import_asset", studio="motion"|"game"|"design")';
+    if (/action\s*[=:]\s*"(?:status|wait_all)"/.test(after.slice(0, 80))) return 'opendesign_job_read';
     if (/action\s*[=:]\s*"(?:get|read|list)"/.test(after.slice(0, 80))) return 'opendesign_asset_read';
     if (/\bgenerate\b/i.test(before.slice(-80)) || /\bgenerate\b/i.test(after.slice(0, 80)) || /codex:image-generation|submit through/i.test(before.slice(-80))) {
       return 'opendesign_capability_run';
@@ -408,12 +409,20 @@ export function adaptWorkflowForOpendesignKernel(content: string): string {
     'opendesign_job_write(action="$1"',
   );
   adapted = adapted.replace(
+    /\bopenmotion_assets_use\(\s*action\s*[:=]\s*"wait_all"\s*(,\s*)?/g,
+    (_m, comma) => `opendesign_job_read(action="wait_all"${comma ? ', ' : ''}`,
+  );
+  adapted = adapted.replace(
+    /\bopenmotion_job_manage\(\s*action\s*[:=]\s*"wait_all"\s*(,\s*)?/g,
+    (_m, comma) => `opendesign_job_read(action="wait_all"${comma ? ', ' : ''}`,
+  );
+  adapted = adapted.replace(
     /\bopenmotion_capability_discover\(\s*/g,
     'opendesign_discover(target="capabilities", ',
   );
   adapted = adapted.replace(
-    /\bopenmotion_media_use\(\s*action:\s*"inspect"\s*,\s*/g,
-    'opendesign_discover(target="providers", ',
+    /\bopenmotion_media_use\(\s*action\s*[:=]\s*"inspect"\s*(,\s*)?/g,
+    (_m, comma) => `opendesign_discover(target="providers"${comma ? ', ' : ''}`,
   );
   // Media jobs guide: strip legacy action discriminators on opendesign_capability_run and obsolete openmotion_assets fallback prose.
   adapted = adapted.replace(

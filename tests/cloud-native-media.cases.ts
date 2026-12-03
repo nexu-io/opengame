@@ -7,7 +7,7 @@ import { providerAdapters } from '../gateway/providers.ts';
 import { resumableJob, type GenerationJob, type Model } from '../shared/gateway.ts';
 import { mediaBytes } from './media-fixtures.ts';
 import { fixture } from './fixtures.ts';
-import { gatewayFor } from '../gateway/service.ts';
+import { gatewayFor, resolveModalityTimeoutMs } from '../gateway/service.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { Phase1Service } from '../phase1.ts';
 import { pluginRoot, execute } from '../hyperframes.ts';
@@ -170,8 +170,10 @@ test('Cloud image-to-video uploads the first frame and keeps the video timeout a
   const job = await finish(store, (await gateway.submit({ library: { references: [a] }, model: 'opendesign:i2v', modality: 'video', prompt: 'slow push in', parameters: { duration: 5 } })).id);
   assert.equal(job.state, 'completed', job.error);
   assert.deepEqual(submits, [['/api/v1/media/videos/tasks', { duration: 5, model: 'i2v', prompt: 'slow push in', images: [{ asset_id: 'ma_0', role: 'first_frame' }] }]]);
-  const source = await (await import('node:fs/promises')).readFile(new URL('../gateway/service.ts', import.meta.url), 'utf8');
-  assert.match(source, /job\.modality === 'video' \? 30 : 15\) \* 60_000/);
+  assert.ok(
+    resolveModalityTimeoutMs('video', {}, {}) > 15 * 60_000,
+    'video generation timeout must remain above fifteen minutes',
+  );
   await gateway.close();
 }));
 

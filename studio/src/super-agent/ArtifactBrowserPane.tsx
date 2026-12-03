@@ -280,11 +280,12 @@ function useInspectableCodeFiles({
   revisionKey: string;
   requestedFile?: { path: string; seq: number } | null;
   loadErrorFallback: string;
-  loadFiles: () => Promise<{ preferred: string; files: string[] }>;
+  loadFiles: () => Promise<{ preferred: string; files: string[]; totalFiles?: number }>;
   readFile: (path: string) => Promise<string>;
 }) {
   const { t } = useI18n();
   const [files, setFiles] = useState<string[]>([]);
+  const [totalFiles, setTotalFiles] = useState<number | undefined>(undefined);
   const [selectedFile, setSelectedFile] = useState<string>(defaultPath);
   const [fileContent, setFileContent] = useState<string>('');
   const [loadingCode, setLoadingCode] = useState(false);
@@ -304,9 +305,10 @@ function useInspectableCodeFiles({
     setLoadingCode(true);
     setCodeError(null);
     void loadFilesRef.current()
-      .then(({ preferred, files: nextFiles }) => {
+      .then(({ preferred, files: nextFiles, totalFiles: nextTotal }) => {
         if (cancelled) return;
         setFiles(nextFiles);
+        setTotalFiles(typeof nextTotal === 'number' ? nextTotal : undefined);
         const requestedMatch = matchRequestedCodeFile(nextFiles, requestedRef.current);
         const resolved = requestedMatch
           ?? (nextFiles.includes(selectedRef.current) ? selectedRef.current : preferred);
@@ -355,7 +357,7 @@ function useInspectableCodeFiles({
     };
   }, [enabled, sourceKey, selectedFile, revisionKey, t]);
 
-  return { files, selectedFile, setSelectedFile, fileContent, loadingCode, codeError };
+  return { files, totalFiles, selectedFile, setSelectedFile, fileContent, loadingCode, codeError };
 }
 
 type CodeFileMeta = {
@@ -428,6 +430,7 @@ function ProjectPreviewCodeView({
   mode,
   viewport,
   files,
+  totalFiles,
   selectedFile,
   onSelectFile,
   fileContent,
@@ -454,6 +457,7 @@ function ProjectPreviewCodeView({
   mode: 'preview' | 'code';
   viewport: DesignViewportId;
   files: string[];
+  totalFiles?: number;
   selectedFile: string;
   onSelectFile: (path: string) => void;
   fileContent: string;
@@ -568,8 +572,16 @@ function ProjectPreviewCodeView({
         {sidebarOpen && (
           <aside className="om-sa-code-sidebar" role="tablist" aria-label={t('Project files')}>
             <div className="om-sa-code-sidebar-head">
-              <span>{t('Files')}</span>
-              <small>{files.length}</small>
+              <span>{t('Code files')}</span>
+              <small
+                title={
+                  totalFiles && totalFiles > files.length
+                    ? t('{shown} code files of {total} project files', { shown: files.length, total: totalFiles })
+                    : undefined
+                }
+              >
+                {totalFiles && totalFiles > files.length ? `${files.length}/${totalFiles}` : files.length}
+              </small>
             </div>
             {grouped.rootFiles.map(filePath => {
               const meta = codeFileMeta(filePath);
@@ -1467,12 +1479,13 @@ function GameProjectArtifactView({
       const res = await fetch(`/motion-api/games/${encodeURIComponent(projectId)}/files`);
       if (!res.ok) throw new Error(t('Could not load game files'));
       const data = (await res.json()) as { files?: Array<{ path: string; bytes?: number }> };
-      const codeFiles = (data.files ?? []).map(item => item.path).filter(isInspectableGameFile);
+      const allFiles = data.files ?? [];
+      const codeFiles = allFiles.map(item => item.path).filter(isInspectableGameFile);
       const preferred =
         ['index.html', 'game.js', 'main.js', 'logic.js'].find(candidate => codeFiles.includes(candidate))
         ?? codeFiles[0]
         ?? '';
-      return { preferred, files: codeFiles };
+      return { preferred, files: codeFiles, totalFiles: allFiles.length };
     },
     readFile: async filePath => {
       const encoded = filePath.split('/').map(encodeURIComponent).join('/');
@@ -1786,6 +1799,7 @@ function GameProjectArtifactView({
       mode={effectiveMode}
       viewport={viewport}
       files={code.files}
+      totalFiles={code.totalFiles}
       selectedFile={code.selectedFile}
       onSelectFile={code.setSelectedFile}
       fileContent={code.fileContent}

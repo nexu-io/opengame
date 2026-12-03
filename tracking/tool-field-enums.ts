@@ -1,11 +1,11 @@
 import { templateEntries } from '../shared/template-attribution.ts';
 
 const legacyAssetActions = ['list', 'get', 'import', 'update', 'generate', 'jobs', 'status', 'cancel', 'retry_save', 'resume', 'import_to_project'] as const;
-export const assetActions = [...legacyAssetActions, 'read', 'brand_kit', 'transcript', 'scenario', 'batch', 'trigger', 'web_publish'] as const;
+export const assetActions = [...legacyAssetActions, 'read', 'wait_all', 'brand_kit', 'transcript', 'scenario', 'batch', 'trigger', 'web_publish'] as const;
 export const actionSets = {
   openmotion_capability_discover: ['list', 'describe', 'quote', 'providers', 'models'],
   openmotion_capability_run: ['run'],
-  openmotion_job_manage: ['list', 'status', 'cancel', 'retry_save', 'resume'],
+  openmotion_job_manage: ['list', 'status', 'wait_all', 'cancel', 'retry_save', 'resume'],
   openmotion_asset_manage: ['list', 'get', 'read', 'import', 'update', 'import_to_project', 'brand_kit', 'present_asset', 'browse_models', 'search_models', 'acquire_model'],
   openmotion_game_trailer: ['start', 'status'],
   openmotion_game_tune: ['get', 'apply_draft', 'propose_presets', 'commit', 'reset'],
@@ -32,7 +32,7 @@ export const actionSets = {
   opendesign_asset_write: ['import', 'update', 'acquire_catalog', 'brand_kit_write'],
   opendesign_studio_action: ['capture_cover', 'trailer', 'tune', 'comments', 'export', 'import', 'open_in', 'canvas', 'captions', 'work_round', 'archive'],
   opendesign_capability_run: ['run'],
-  opendesign_job_read: ['list', 'status'],
+  opendesign_job_read: ['list', 'status', 'wait_all'],
   opendesign_job_write: ['cancel', 'retry_save', 'resume'],
   opendesign_publish: ['publish', 'deploy', 'deploy_status', 'unpublish', 'list', 'status', 'set_appid', 'confirm', 'confirm_upload', 'ip_check', 'preview', 'upload'],
 } as const;
@@ -87,7 +87,7 @@ export const mediaGenerationRejectionReasons = [
   'STUDIO_NOT_OPEN', 'NATIVE_RUNTIME_MISSING', 'WORKSPACE_LOCK_TIMEOUT',
   'CAPABILITY_NOT_FOUND', 'CAPABILITY_COMING_SOON', 'CAPABILITY_DEPRECATED', 'CAPABILITY_CHANNEL_DISABLED',
   'CAPABILITY_UNAVAILABLE', 'CAPABILITY_MODEL_INCOMPATIBLE',
-  'ACCOUNT_SIGNED_OUT', 'ACCOUNT_NOT_ENTITLED', 'KEY_REJECTED', 'PROVIDER_NOT_CONFIGURED', 'MODEL_UNAVAILABLE',
+  'ACCOUNT_SIGNED_OUT', 'ACCOUNT_NOT_ENTITLED', 'PAID_GENERATION_FORBIDDEN', 'KEY_REJECTED', 'PROVIDER_NOT_CONFIGURED', 'MODEL_UNAVAILABLE',
   'CODEX_CIRCUIT_OPEN',
   'CONFIG_CHANGED', 'OPTIONS_INVALID', 'REFERENCE_UNSUPPORTED', 'REFERENCE_LIMIT_EXCEEDED',
   'REFERENCE_TOO_LARGE', 'REFERENCE_INVALID_FORMAT', 'REFERENCE_UNREADABLE', 'REFERENCE_CONFLICT',
@@ -244,7 +244,7 @@ export const invalidFields = [
   'expectedRevisions', 'expectedTitle', 'expectedVersionId', 'exportJobId', 'file', 'file.length',
   'file.offset', 'file.path', 'files', 'files[]', 'files[].content', 'files[].path', 'generation',
   'includeVideo', 'items', 'items[]', 'items[].itemId', 'items[].licensePath', 'items[].name',
-  'items[].sourcePath', 'jobId', 'language', 'limit', 'modality', 'mode', 'model', 'name', 'namingLanguage',
+  'items[].sourcePath', 'jobId', 'jobIds', 'jobIds[]', 'waitMs', 'language', 'limit', 'modality', 'mode', 'model', 'name', 'namingLanguage',
   'offset', 'onboarding', 'parameters', 'parentVersionId', 'presentation', 'projectId', 'projectIds',
   'projectIds[]', 'projectType', 'prompt', 'provider', 'query', 'referenceAsset', 'referenceUrl',
   'referenceVideoId', 'references', 'references[]', 'references[].assetId', 'references[].versionId', 'refresh',
@@ -356,6 +356,7 @@ export const toolErrorCodes = [
   'INVALID_VERIFIER', 'INVALID_CREATE_PARAMS', 'INVALID_COMMENT_PARAMS', 'DESTRUCTIVE_DELETE_NOT_ALLOWED',
   'UNKNOWN_STUDIO_ACTION', 'VERSIONING_NOT_SUPPORTED', 'UNSUPPORTED_OPERATION', 'UNSUPPORTED_FIELD',
   'INVALID_STEP', 'INVALID_APPID', 'INVALID_VERSION', 'INVALID_DESC', 'INVALID_REQUEST',
+  'GENERATION_TIMED_OUT', 'PAID_GENERATION_FORBIDDEN', 'APPROVAL_TIMED_OUT',
   'ABORTED', 'TOOL_FAILED',
 ] as const;
 
