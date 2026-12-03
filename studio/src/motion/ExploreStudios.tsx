@@ -16,7 +16,7 @@ import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { ExploreCoverImage } from './ExploreCoverImage';
 import { ExploreGridPreview } from './ExploreGridPreview';
 import { RemixIcon } from '../icons/RemixIcons';
-import { discord, feishu } from './CommunityLink';
+import { discord } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { clickOption, trackStudioClick } from './editorTracking';
 import { creativeStudios, mediaEditorDestination, mediaLabels, motionStudio, scenesForStudio, studioScenes, type StudioDestination, type StudioScene } from './creativeStudios';
@@ -426,9 +426,6 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
       {footerSocialLinks.map(link => (
         <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" lang="en">{link.label}</a>
       ))}
-      {locale === 'zh-CN' && (
-        <a href={feishu.href} target="_blank" rel="noopener noreferrer">{t('Feishu group')}</a>
-      )}
     </nav>
   </div>
   <div className="om-capability-legal">

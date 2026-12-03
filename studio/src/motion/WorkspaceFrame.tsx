@@ -28,7 +28,7 @@ import { isConnectionFailure } from '../components/ui/errorNoticeMessage';
 import { preservePresentation, workspacePresentation, type ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { DesktopMenuAction } from '../../../shared/platform-host';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, openExternalUrl } from '../utils/platformHost';
-import { discord, feishu } from './CommunityLink';
+import { discord } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { trackMotion } from './tracking';
 import { WorkspaceUtilityActions } from './ApplicationChrome';
@@ -601,8 +601,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       });
     } else if (action === 'report-issue') {
       void openExternalUrl(`${GITHUB_REPOSITORY}/issues/new/choose`);
-    } else if (action === 'join-community-feishu') {
-      void openExternalUrl(feishu.href);
     } else if (action === 'join-community-discord') {
       void openExternalUrl(discord.href);
     } else if (action === 'reload-app') {
