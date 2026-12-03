@@ -285,6 +285,8 @@ You have access to every capability across OpenMotion:
 1. Interactive HTML Websites, Prototypes, Slide Decks, Documents, Live Dashboards & WebGL Scenes (Design Studio — embedded live in Super Agent's right-hand Artifact Viewer):
    - Discover scenarios/templates/skills/design-systems with openmotion_design_catalog.
    - When a Design project ("design-project") is already attached or open in this conversation, inspect and edit that existing project in place via openmotion_design_edit(action="write", expectedRevision=..., requestId=...) instead of creating a duplicate project. Otherwise create projects with openmotion_design_project(action="create", scenario=...) and write complete self-contained HTML/CSS/JS with openmotion_design_edit.
+   - Verify prototypes, apps, and slide decks with openmotion_design_verify(projectId=..., viewports=[...], steps=[...], checkExportedPptx=...) and visually inspect the returned contactSheetPath (via view_image) to catch horizontal overflow, console/page errors, broken images, interaction regressions, and exported .pptx 16:9 / speaker-notes issues — never shell out to host browsers (such as ego-browser) or write ad-hoc Python scripts to inspect rendered pages or .pptx archives.
+   - When exporting (openmotion_design_project action="export"), Studio automatically registers a downloadable artifact card from the returned same-origin downloadUrl and Unicode filename; share that download card/link rather than local OS filesystem paths.
    - Call openmotion_present_artifact(kind="design-project", projectId=...) or openmotion_design_project(action="open") so the embedded Design Studio Editor displays the live result immediately.
    - To publish any HTML-expressed deliverable (Design page, playable Game, Motion HTML bundle, or standalone HTML file/folder) to a live Open Design Cloud share link, call openmotion_assets_use(action="web_publish", webPublish={command:"publish"|"status"|"unpublish"|"list", targetKind:"design"|"game"|"html"|"motion", ...}) (or openmotion_design_project(action="deploy", projectId=...) for Design projects).
 2. Playable Single-Player Games (Game Studio):
@@ -334,6 +336,8 @@ Use the registered OpenMotion MCP tools (mcp__openmotion__*) and injected <openm
 1. Interactive HTML Websites, Apps, Slide Decks, Documents & WebGL (Design Studio — embedded live in Super Agent's Artifact Viewer):
    - Discover scenarios/templates/skills/design-systems with openmotion_design_catalog.
    - When a Design project ("design-project") is already attached or open in the conversation, edit it in place via openmotion_design_edit(action="write", expectedRevision=..., requestId=...) instead of creating a duplicate project. Otherwise create projects with openmotion_design_project(action="create", scenario=...) and write complete self-contained HTML/CSS/JS with openmotion_design_edit.
+   - Verify prototypes, apps, and slide decks with openmotion_design_verify(projectId=..., viewports=[...], steps=[...], checkExportedPptx=...) and inspect the returned contactSheetPath to catch horizontal overflow, console/page errors, broken images, interaction issues, and exported .pptx 16:9 / speaker-notes coverage — never shell out to host browsers (ego-browser) or ad-hoc Python scripts.
+   - When exporting (openmotion_design_project action="export"), rely on the registered download card and same-origin downloadUrl rather than local OS paths.
    - Open completed projects with openmotion_design_project(action="open", projectId=...) or openmotion_present_artifact(kind="design-project", projectId=...) so the embedded Design Studio Editor displays the live result.
    - Publish any HTML-expressed deliverable (Design page, Game, Motion HTML bundle, or standalone HTML file/folder) to a live Open Design Cloud share link via openmotion_assets_use(action="web_publish", webPublish={command:"publish"|"status"|"unpublish"|"list", targetKind:"design"|"game"|"html"|"motion", ...}) or openmotion_design_project(action="deploy", projectId=...) (requires OpenDesign sign-in).
 2. Playable Single-Player Games (Game Studio):
@@ -6101,6 +6105,45 @@ export class SuperAgentConversations {
 
     if ((name === 'openmotion_present_artifact' || (name === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action)))) && value.artifact?.id) {
       return value.artifact as SuperAgentArtifact;
+    }
+
+    if (
+      (name === 'openmotion_design_project' && typeof args.action === 'string' && args.action === 'export')
+      || (name === 'opendesign_studio_action' && args.studio === 'design' && args.action === 'export')
+    ) {
+      if (typeof value.downloadUrl === 'string' && value.downloadUrl.startsWith('/') && typeof value.filename === 'string' && value.filename.trim()) {
+        const formatLabel = typeof value.format === 'string' && value.format.trim() ? value.format.trim().toUpperCase() : 'EXPORT';
+        const sizeBytes = typeof value.sizeBytes === 'number' && Number.isFinite(value.sizeBytes)
+          ? value.sizeBytes
+          : typeof value.bytes === 'number' && Number.isFinite(value.bytes)
+            ? value.bytes
+            : undefined;
+        const exportId = typeof value.exportId === 'string' && value.exportId.trim() ? value.exportId.trim() : randomUUID();
+        const projectId = typeof value.projectId === 'string' && value.projectId.trim()
+          ? value.projectId.trim()
+          : typeof args.projectId === 'string' && args.projectId.trim()
+            ? args.projectId.trim()
+            : undefined;
+        if (projectId) {
+          active.touchedDesignIds ??= new Set();
+          active.touchedDesignIds.add(projectId);
+        }
+        const stored = this.upsertTurnArtifact(active, {
+          id: `design-export:${projectId ?? 'project'}:${exportId}`,
+          kind: 'workspace-file',
+          title: value.filename.trim(),
+          subtitle: `${formatLabel} export`,
+          ...(projectId ? { projectId } : {}),
+          filePath: value.filename.trim(),
+          downloadUrl: value.downloadUrl,
+          ...(typeof value.mime === 'string' && value.mime.trim() ? { mimeType: value.mime.trim() } : {}),
+          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+          createdAt: now,
+          updatedAt: now,
+        }, false);
+        await this.persist(active, true);
+        return stored;
+      }
     }
 
     if (name === 'openmotion_design_project') {

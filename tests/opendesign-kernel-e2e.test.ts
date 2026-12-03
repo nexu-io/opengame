@@ -142,7 +142,7 @@ test('E2E stdio MCP: Kernel v2 handshake, 15-tool budget, 3-scheme resources/rea
   const legacyInit = await legacy.request('initialize', { protocolVersion: '2025-11-25', capabilities: {} });
   assert.equal(legacyInit.result.serverInfo.name, 'openmotion');
   const legacyList = await legacy.request('tools/list');
-  assert.equal(legacyList.result.tools.length, 40);
+  assert.equal(legacyList.result.tools.length, 41);
 });
 
 test('E2E Streamable HTTP MCP: Full Game + Design + Motion lifecycles, workflow catalog fallback, and parallel Legacy coexistence', async t => {

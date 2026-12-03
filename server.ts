@@ -586,6 +586,7 @@ function ensurePhase1(store: WorkspaceStore, context: Service, origin: string) {
 const sideEffectingGet = [/^\/api\/settings\/account$/, /^\/api\/models$/, /^\/api\/models\/capabilities$/, /^\/api\/project\/status$/,
   /^\/api\/publish\/wechat\/(?:state|preview-image)\//,
   /^\/api\/brand-kits\/(?:catalog\/)?[^/]+\/(?:cover|favicon)$/,
+  /^\/api\/design\/(?:projects\/[^/]+\/)?exports\/[^/]+$/,
   /^\/api\/super-agent\/files$/,
   /^\/api\/super-agent\/file-content$/];
 

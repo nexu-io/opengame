@@ -320,6 +320,7 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
         if (verifier === 'simulate') return 'motion_game_simulate';
       }
       if (studio === 'motion' && (verifier === 'lint' || verifier === 'info')) return 'motion_get_project';
+      if (studio === 'design' && verifier === 'verify') return 'motion_design_verify';
       if (studio === 'design' && verifier === 'check') return 'motion_design_project';
       return rawTool;
     }

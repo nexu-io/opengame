@@ -185,6 +185,7 @@ const LEGACY_TO_KERNEL_V2_TOOLS: Readonly<Record<string, KernelV2ToolReplacement
   openmotion_design_project: { bare: 'opendesign_project_read', label: 'opendesign_project_read / opendesign_project_write / opendesign_studio_action (studio="design")' },
   openmotion_design_edit: { bare: 'opendesign_file_write', label: 'opendesign_file_read / opendesign_file_write (studio="design")' },
   openmotion_design_comments: { bare: 'opendesign_studio_action', label: 'opendesign_studio_action(studio="design", action="comments")' },
+  openmotion_design_verify: { bare: 'opendesign_verify', label: 'opendesign_verify(studio="design", verifier="verify")' },
   // Motion Studio
   openmotion_create_project: { bare: 'opendesign_project_write', label: 'opendesign_project_write(action="create", studio="motion")' },
   openmotion_get_project: { bare: 'opendesign_project_read', label: 'opendesign_project_read(studio="motion")' },
