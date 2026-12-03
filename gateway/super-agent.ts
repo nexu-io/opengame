@@ -4505,6 +4505,7 @@ export class SuperAgentConversations {
       ...(active.chat.reasoning && active.chat.reasoning !== 'default' ? { reasoning: active.chat.reasoning } : {}),
       ...(active.chat.threadId ? { threadId: active.chat.threadId } : {}),
       ...(active.chat.workingDir ? { workingDir: active.chat.workingDir } : {}),
+      ...(kind === 'local-bridge' ? { repoRoot: pluginRoot } : {}),
       prompt: fullPrompt,
       instructions: isCoding ? CODING_AGENT_INSTRUCTIONS : SUPER_AGENT_INSTRUCTIONS,
       claudeInstructions: isCoding ? CODING_AGENT_INSTRUCTIONS : CLAUDE_SUPER_AGENT_INSTRUCTIONS,
@@ -4645,6 +4646,14 @@ export class SuperAgentConversations {
         const startedAt = prevEvent?.startedAt ?? Date.now();
         const finishedAt = Date.now();
         const validated = gameValidationPassed(ev.tool, ev.output, toolArgs);
+        if (ev.blockedEscalation && !ev.ok) {
+          const reason = (ev.summary || (typeof ev.output === 'string' ? ev.output : '') || 'Blocked Codex escalation').slice(0, 400);
+          (active.codexBlockedEscalations ??= []).push(reason);
+          active.chat.lastTurnDiagnostics = {
+            ...(active.chat.lastTurnDiagnostics ?? {}),
+            blockedEscalations: [...active.codexBlockedEscalations].slice(-20),
+          };
+        }
         this.pushMessage(active, {
           id: msgId,
           role: 'tool',

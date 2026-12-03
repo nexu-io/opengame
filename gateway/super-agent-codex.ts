@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { assetMediaUrl, parseLibraryAssetRef } from '../shared/asset-library.ts';
 
-const PRESERVED_TOP_LEVEL_KEYS = new Set([
+export const PRESERVED_CODEX_CONFIG_KEYS = [
   'openai_base_url',
   'chatgpt_base_url',
   'model_catalog_json',
@@ -22,9 +22,11 @@ const PRESERVED_TOP_LEVEL_KEYS = new Set([
   'cli_auth_credentials_store',
   'oss_provider',
   'wire_api',
-]);
+] as const;
 
-const ISOLATED_CODEX_FEATURES_BLOCK = [
+const PRESERVED_TOP_LEVEL_KEYS = new Set<string>(PRESERVED_CODEX_CONFIG_KEYS);
+
+export const ISOLATED_CODEX_FEATURES_BLOCK = [
   '[features]',
   'computer_use = false',
   'memories = false',
@@ -99,12 +101,114 @@ function parseTomlSectionHeader(trimmed: string): string | null {
   return null;
 }
 
+function parseTomlKeySegments(raw: string): string[] | null {
+  const input = raw.trim();
+  if (!input) return null;
+  const segments: string[] = [];
+  let i = 0;
+  while (i < input.length) {
+    while (i < input.length && /\s/.test(input[i])) i += 1;
+    if (i >= input.length) break;
+    const ch = input[i];
+    if (ch === '"') {
+      let j = i + 1;
+      let escaped = false;
+      while (j < input.length) {
+        if (escaped) escaped = false;
+        else if (input[j] === '\\') escaped = true;
+        else if (input[j] === '"') break;
+        j += 1;
+      }
+      if (j >= input.length) return null;
+      const rawQuoted = input.slice(i, j + 1);
+      try {
+        segments.push(JSON.parse(rawQuoted));
+      } catch {
+        segments.push(rawQuoted.slice(1, -1));
+      }
+      i = j + 1;
+    } else if (ch === "'") {
+      const end = input.indexOf("'", i + 1);
+      if (end < 0) return null;
+      segments.push(input.slice(i + 1, end));
+      i = end + 1;
+    } else {
+      const start = i;
+      while (i < input.length && /[A-Za-z0-9_-]/.test(input[i])) i += 1;
+      if (i === start) return null;
+      segments.push(input.slice(start, i));
+    }
+    while (i < input.length && /\s/.test(input[i])) i += 1;
+    if (i < input.length) {
+      if (input[i] !== '.') return null;
+      i += 1;
+      while (i < input.length && /\s/.test(input[i])) i += 1;
+      if (i >= input.length) return null;
+    }
+  }
+  return segments.length > 0 ? segments : null;
+}
+
+function splitTomlKeyValue(trimmedLine: string): { keyRaw: string; rhs: string } | null {
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < trimmedLine.length; i += 1) {
+    const ch = trimmedLine[i];
+    if (inDouble) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (ch === '"') inDouble = true;
+    else if (ch === "'") inSingle = true;
+    else if (ch === '#') return null;
+    else if (ch === '=') {
+      const keyRaw = trimmedLine.slice(0, i).trim();
+      if (!keyRaw) return null;
+      return { keyRaw, rhs: trimmedLine.slice(i + 1) };
+    }
+  }
+  return null;
+}
+
+function parseTomlStringValue(rawRhs: string): string | null {
+  const value = stripTomlInlineComment(rawRhs).trim();
+  if (!value) return null;
+  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+    try {
+      const parsed = JSON.parse(value);
+      return typeof parsed === 'string' && parsed.trim() ? parsed : null;
+    } catch {
+      const inner = value.slice(1, -1);
+      return inner.trim() ? inner : null;
+    }
+  }
+  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
+    const inner = value.slice(1, -1);
+    return inner.trim() ? inner : null;
+  }
+  return null;
+}
+
+function formatTomlKeySegment(segment: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(segment) ? segment : JSON.stringify(segment);
+}
+
 function isPreservedCodexTable(header: string): boolean {
-  const normalized = header.trim().replace(/^['"]|['"]$/g, '');
-  return normalized === 'model_providers'
-    || normalized.startsWith('model_providers.')
-    || normalized.startsWith('"model_providers".')
-    || normalized.startsWith("'model_providers'.");
+  const segments = parseTomlKeySegments(header);
+  return Boolean(segments && segments[0] === 'model_providers');
+}
+
+function extractProfileTableName(header: string): string | null {
+  const segments = parseTomlKeySegments(header);
+  if (!segments || segments.length !== 2 || segments[0] !== 'profiles') return null;
+  return segments[1] || null;
 }
 
 function updateTomlValueState(
@@ -167,7 +271,16 @@ function resolveRelativeCatalogLine(line: string, hostCodexHome?: string): strin
   if (!hostCodexHome) return line;
   const match = /^(\s*model_catalog_json\s*=\s*)(["'])(.+?)\2(\s*(?:#.*)?)$/.exec(line);
   if (!match) return line;
-  const [, prefix, quote, rawValue, suffix] = match;
+  const [, prefix, quote, capturedValue, suffix] = match;
+  let rawValue = capturedValue;
+  if (quote === '"') {
+    try {
+      const parsed = JSON.parse(`"${capturedValue}"`);
+      if (typeof parsed === 'string') rawValue = parsed;
+    } catch {
+      /* keep raw */
+    }
+  }
   if (!rawValue || rawValue.startsWith('~') || path.isAbsolute(rawValue) || /^[A-Za-z]:[\\/]/.test(rawValue)) {
     return line;
   }
@@ -180,17 +293,32 @@ function resolveRelativeCatalogLine(line: string, hostCodexHome?: string): strin
 
 /**
  * Build a minimal isolated Codex config.toml preserving only gateway/provider/model routing
- * settings from the host config while stripping memories, desktop notify hooks, third-party
- * plugins/MCP servers, and explicitly disabling computer_use/browser/memory features.
+ * settings (including top-level `profile` and its referenced `[profiles.<name>]` routing keys)
+ * from the host config while stripping memories, desktop notify hooks, third-party plugins/MCP
+ * servers, and explicitly disabling computer_use/browser/memory features.
  */
 export function buildIsolatedCodexConfigToml(hostConfigRaw: string | null | undefined, hostCodexHome?: string): string {
   const topLevelLines: string[] = [];
   const providerSectionLines: string[] = [];
+  const profileLinesByName = new Map<string, string[]>();
+  let selectedProfileName: string | null = null;
+  let selectedProfileLine: string | null = null;
+
+  const appendProfileLine = (profileName: string, line: string) => {
+    let bucket = profileLinesByName.get(profileName);
+    if (!bucket) {
+      bucket = [];
+      profileLinesByName.set(profileName, bucket);
+    }
+    bucket.push(line);
+  };
 
   if (typeof hostConfigRaw === 'string' && hostConfigRaw.trim()) {
     const lines = hostConfigRaw.split(/\r?\n/);
     let currentSection: string | null = null;
+    let currentProfileName: string | null = null;
     let keepingCurrentKey = false;
+    let keepingInlineProfileTarget: string | null = null;
     const valueState: { bracketDepth: number; braceDepth: number; tripleQuote: '"""' | "'''" | null } = {
       bracketDepth: 0,
       braceDepth: 0,
@@ -206,7 +334,10 @@ export function buildIsolatedCodexConfigToml(hostConfigRaw: string | null | unde
       if (inMultilineValue()) {
         updateTomlValueState(rawLine, valueState);
         if (currentSection === null) {
-          if (keepingCurrentKey) topLevelLines.push(rawLine);
+          if (keepingInlineProfileTarget) appendProfileLine(keepingInlineProfileTarget, rawLine);
+          else if (keepingCurrentKey) topLevelLines.push(rawLine);
+        } else if (currentProfileName !== null) {
+          if (keepingCurrentKey) appendProfileLine(currentProfileName, rawLine);
         } else if (isPreservedCodexTable(currentSection)) {
           providerSectionLines.push(rawLine);
         }
@@ -220,7 +351,9 @@ export function buildIsolatedCodexConfigToml(hostConfigRaw: string | null | unde
       const header = parseTomlSectionHeader(trimmed);
       if (header !== null) {
         currentSection = header;
+        currentProfileName = extractProfileTableName(currentSection);
         keepingCurrentKey = false;
+        keepingInlineProfileTarget = null;
         if (isPreservedCodexTable(currentSection)) {
           if (providerSectionLines.length > 0 && providerSectionLines[providerSectionLines.length - 1] !== '') {
             providerSectionLines.push('');
@@ -231,17 +364,63 @@ export function buildIsolatedCodexConfigToml(hostConfigRaw: string | null | unde
       }
 
       if (currentSection === null) {
-        const keyMatch = /^([A-Za-z0-9_.-]+)\s*=(.*)$/.exec(trimmed);
-        if (!keyMatch) {
+        const kv = splitTomlKeyValue(trimmed);
+        if (!kv) {
+          keepingCurrentKey = false;
+          keepingInlineProfileTarget = null;
+          continue;
+        }
+        const segments = parseTomlKeySegments(kv.keyRaw);
+        updateTomlValueState(kv.rhs, valueState);
+        if (!segments) {
+          keepingCurrentKey = false;
+          keepingInlineProfileTarget = null;
+          continue;
+        }
+        if (segments.length === 1 && segments[0] === 'profile') {
+          const parsedProfile = parseTomlStringValue(kv.rhs);
+          if (parsedProfile) {
+            selectedProfileName = parsedProfile;
+            selectedProfileLine = rawLine;
+          }
+          keepingCurrentKey = false;
+          keepingInlineProfileTarget = null;
+          continue;
+        }
+        if (segments.length === 3 && segments[0] === 'profiles' && PRESERVED_TOP_LEVEL_KEYS.has(segments[2])) {
+          const normalizedLine = `${segments[2]} =${kv.rhs}`;
+          appendProfileLine(
+            segments[1],
+            segments[2] === 'model_catalog_json' ? resolveRelativeCatalogLine(normalizedLine, hostCodexHome) : normalizedLine,
+          );
+          keepingCurrentKey = false;
+          keepingInlineProfileTarget = segments[1];
+          continue;
+        }
+        keepingInlineProfileTarget = null;
+        keepingCurrentKey = (segments.length === 1 && PRESERVED_TOP_LEVEL_KEYS.has(segments[0]))
+          || segments[0] === 'model_providers';
+        if (keepingCurrentKey) {
+          topLevelLines.push(
+            segments.length === 1 && segments[0] === 'model_catalog_json'
+              ? resolveRelativeCatalogLine(rawLine, hostCodexHome)
+              : rawLine,
+          );
+        }
+      } else if (currentProfileName !== null) {
+        const kv = splitTomlKeyValue(trimmed);
+        if (!kv) {
           keepingCurrentKey = false;
           continue;
         }
-        const key = keyMatch[1];
-        const rhs = keyMatch[2];
-        keepingCurrentKey = PRESERVED_TOP_LEVEL_KEYS.has(key) || key.startsWith('model_providers.');
-        updateTomlValueState(rhs, valueState);
-        if (keepingCurrentKey) {
-          topLevelLines.push(key === 'model_catalog_json' ? resolveRelativeCatalogLine(rawLine, hostCodexHome) : rawLine);
+        const segments = parseTomlKeySegments(kv.keyRaw);
+        updateTomlValueState(kv.rhs, valueState);
+        keepingCurrentKey = Boolean(segments && segments.length === 1 && PRESERVED_TOP_LEVEL_KEYS.has(segments[0]));
+        if (keepingCurrentKey && segments) {
+          appendProfileLine(
+            currentProfileName,
+            segments[0] === 'model_catalog_json' ? resolveRelativeCatalogLine(rawLine, hostCodexHome) : rawLine,
+          );
         }
       } else if (isPreservedCodexTable(currentSection)) {
         const eqIdx = rawLine.indexOf('=');
@@ -258,11 +437,26 @@ export function buildIsolatedCodexConfigToml(hostConfigRaw: string | null | unde
     }
   }
 
+  let selectedProfileSection: string | null = null;
+  if (selectedProfileName && selectedProfileLine) {
+    const selectedLines = profileLinesByName.get(selectedProfileName);
+    if (selectedLines && selectedLines.length > 0) {
+      topLevelLines.push(selectedProfileLine);
+      selectedProfileSection = [
+        `[profiles.${formatTomlKeySegment(selectedProfileName)}]`,
+        ...selectedLines,
+      ].join('\n');
+    }
+  }
+
   const sections: string[] = [
     '# Managed isolated Codex configuration generated by OpenMotion Super Agent.',
   ];
   if (topLevelLines.length > 0) {
     sections.push(topLevelLines.join('\n'));
+  }
+  if (selectedProfileSection) {
+    sections.push(selectedProfileSection);
   }
   if (providerSectionLines.length > 0) {
     sections.push(providerSectionLines.join('\n').trim());
@@ -348,7 +542,8 @@ export interface CodexAutoApprovalContext {
   workspaceRoot: string;
   chatWorkDir: string;
   explicitWorkingDir?: string;
-  repoRoot: string;
+  repoRoot?: string;
+  protectedRoots?: readonly string[];
   itemFiles?: readonly string[];
   homeDir?: string;
 }
@@ -357,7 +552,7 @@ export type CodexAutoApprovalDecision =
   | { allowed: true; reason?: undefined }
   | { allowed: false; reason: string };
 
-const BLOCKED_EXTERNAL_CLI_PATTERNS: ReadonlyArray<{ re: RegExp; label: string }> = [
+export const BLOCKED_EXTERNAL_CLI_PATTERNS: ReadonlyArray<{ re: RegExp; label: string }> = [
   { re: /(?:^|[\s;|&(`'"=/\\])ego-browser(?=$|[\s;|&)`'"])/i, label: 'ego-browser CLI' },
   { re: /(?:^|[\s;|&(`'"=/\\])ego-lite(?=$|[\s;|&)`'"])/i, label: 'ego-lite browser CLI' },
   { re: /(?:^|[\s;|&(`'"=/\\])osascript(?=$|[\s;|&)`'"])/i, label: 'osascript desktop automation' },
@@ -370,16 +565,17 @@ const BLOCKED_EXTERNAL_CLI_PATTERNS: ReadonlyArray<{ re: RegExp; label: string }
   { re: /(?:^|[\s;|&(`'"=/\\])(?:xdg-open|screencapture|cliclick|xdotool|ydotool|wmctrl)(?=$|[\s;|&)`'"])/i, label: 'external GUI/desktop CLI' },
 ];
 
-const BLOCKED_SENSITIVE_PATH_PATTERNS: ReadonlyArray<{ re: RegExp; label: string }> = [
+export const BLOCKED_SENSITIVE_PATH_PATTERNS: ReadonlyArray<{ re: RegExp; label: string }> = [
   { re: /(?:^|[\s'"=:,;(<>\\\/])(?:\.agents[\\/]skills)(?=$|[\s'"=:,;()<>\\\/])/i, label: 'host ~/.agents/skills directory' },
   { re: /(?:^|[\s'"=:,;(<>\\\/])(?:\.codex(?:[\\/](?:memories|auth\.json|config\.toml|plugins|skills|AGENTS\.md|sessions))?)(?=$|[\s'"=:,;()<>\\\/])/i, label: 'host ~/.codex directory' },
+  { re: /(?:^|[\s'"=:,;(<>\\\/])(?:\.openmotion-bridge(?:[\\/](?:config\.json|machine-id|super-agent))?)(?=$|[\s'"=:,;()<>\\\/])/i, label: 'OpenMotion bridge config directory' },
   { re: /(?:^|[\s'"=:,;(<>\\\/])(?:\.(?:claude|ssh|aws|gnupg|netrc))(?=$|[\s'"=:,;()<>\\\/])/i, label: 'host credentials/agent config directory' },
   { re: /super-agent[\\/]codex-home(?=$|[\s'"=:,;()<>\\\/])/i, label: 'managed codex-home directory' },
   { re: /(?:^|[\s'"=:,;(<>])\/etc\/(?:passwd|shadow|sudoers)(?=$|[\s'"=:,;()<>])/i, label: 'system credential file' },
 ];
 
-const SYSTEM_READONLY_PATH_RE = /^\/(?:dev\/(?:null|stdout|stderr|stdin|zero|urandom)|(?:usr\/(?:local\/)?)?s?bin\/|opt\/homebrew\/bin\/)/;
-const WRITE_TARGET_CONTEXT_RE = /(?:>>?|\b(?:tee|rm|mv|cp|chmod|chown|ln|touch|mkdir|rmdir|truncate)\b|\bsed\s+-i\b)/i;
+export const SYSTEM_READONLY_PATH_RE = /^\/(?:dev\/(?:null|stdout|stderr|stdin|zero|urandom)|(?:usr\/(?:local\/)?)?s?bin\/|opt\/homebrew\/bin\/)/;
+export const WRITE_TARGET_CONTEXT_RE = /(?:>>?|\b(?:tee|rm|mv|cp|chmod|chown|ln|touch|mkdir|rmdir|truncate)\b|\bsed\s+-i\b)/i;
 
 function resolveCanonicalPath(target: string): string {
   const normalized = path.resolve(target);
@@ -598,7 +794,9 @@ export function evaluateCodexAutoApproval(
   const explicitWorkingDirVariants = context.explicitWorkingDir
     ? normalizePathVariants(context.explicitWorkingDir)
     : null;
-  const repoRootVariants = normalizePathVariants(context.repoRoot);
+  const repoRootVariants = context.repoRoot?.trim()
+    ? normalizePathVariants(context.repoRoot)
+    : null;
 
   const allowedRoots: string[][] = [
     chatWorkDirVariants,
@@ -610,10 +808,13 @@ export function evaluateCodexAutoApproval(
     normalizePathVariants(path.join(context.workspaceRoot, 'super-agent', 'codex-home')),
     normalizePathVariants(path.join(context.workspaceRoot, 'account')),
     normalizePathVariants(path.join(context.workspaceRoot, 'model-gateway')),
+    ...(context.protectedRoots ?? [])
+      .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      .map(entry => normalizePathVariants(entry)),
   ];
 
   const workingInsideRepo = Boolean(
-    explicitWorkingDirVariants?.some(w => repoRootVariants.some(r => isSameOrSubpath(w, r))),
+    repoRootVariants && explicitWorkingDirVariants?.some(w => repoRootVariants.some(r => isSameOrSubpath(w, r))),
   );
   const blockedRepoRoots = workingInsideRepo ? null : repoRootVariants;
   const state = { allowedRoots, protectedRoots, blockedRepoRoots, homeDir };
@@ -743,8 +944,12 @@ const DESIGN_DISK_PATH_RE = new RegExp(`(?:^|/)design/projects/(${UUID_PATTERN})
 const EXPORT_DISK_PATH_RE = new RegExp(`(?:^|/)exports/(${UUID_PATTERN})(?:\\.mp4|/[^/]+)$`, 'i');
 
 const HOST_ABS_PATH_PREFIX_RE = /^(?:file:\/\/\/?|\/(?:Users|home|private\/var|var\/folders|Volumes|mnt|root)\/|[A-Za-z]:[\\/])/i;
-const BARE_HOST_PATH_RE = /(?:^|(?<=[\s(\["'=:;,<>]))((?:file:\/\/\/(?:[A-Za-z]:\/|[^\s)\]"'<>]+)|\/(?:Users|home|private\/var|var\/folders|Volumes|mnt|root)\/[^\s)\]"'<>]+|[A-Za-z]:[\\/](?:Users|Documents and Settings|home)[\\/][^\s)\]"'<>]+))/gi;
-const TRAILING_PUNCT_RE = /[.,;:!?)\]}。，；！？）】]+$/;
+const BARE_HOST_PATH_RE = /(?:^|(?<=[\s(\["'=:;,<>*_]))((?:file:\/\/\/(?:[A-Za-z]:\/|[^\s)\]"'<>]+)|\/(?:Users|home|private\/var|var\/folders|Volumes|mnt|root)\/[^\s)\]"'<>]+|[A-Za-z]:[\\/](?:Users|Documents and Settings|home)[\\/][^\s)\]"'<>]+))/gi;
+const TRAILING_PUNCT_RE = /[.,;:!?)\]}*_。，；！？）】]+$/;
+const MARKDOWN_IMAGE_RE = /!\[([^[\]\n]*)\]\(([^)\n]+)\)/g;
+const MARKDOWN_LINK_RE = /(?<!!)\[((?:!\[[^[\]\n]*\]\([^)\n]+\)|\[[^[\]\n]*\]|[^![\]\n]|!(?!\[))*)\]\(([^)\n]+)\)/g;
+const PROTECTED_MARKDOWN_SPLIT_RE = /(`[^`\n]+`|!\[[^[\]\n]*\]\([^)\n]+\)|\[(?:!\[[^[\]\n]*\]\([^)\n]+\)|\[[^[\]\n]*\]|[^![\]\n]|!(?!\[))*\]\([^)\n]+\))/g;
+const NESTED_IMAGE_SPLIT_RE = /(!\[[^[\]\n]*\]\([^)\n]+\))/g;
 
 function encodeUrlPathSegments(relPath: string): string {
   return relPath
@@ -889,46 +1094,90 @@ function rewriteSingleHostPath(
   return { replacement: `${base}${suffix}`, isApiUrl: false };
 }
 
+function parseMarkdownHref(rawHref: string): { target: string; titlePart: string } {
+  const trimmedHref = rawHref.trim();
+  let target = trimmedHref;
+  let titlePart = '';
+  if (trimmedHref.startsWith('<')) {
+    const closeIdx = trimmedHref.indexOf('>');
+    if (closeIdx > 1) {
+      target = trimmedHref.slice(1, closeIdx);
+      titlePart = trimmedHref.slice(closeIdx + 1);
+    }
+  } else {
+    const titleMatch = /^(\S+)(\s+["'][^"']*["'])$/.exec(trimmedHref);
+    if (titleMatch) {
+      target = titleMatch[1];
+      titlePart = titleMatch[2];
+    }
+  }
+  return { target, titlePart };
+}
+
+function sanitizeMarkdownLabelText(
+  rawLabel: string,
+  options: SanitizeHostPathsOptions,
+  roots: { storeRoots: string[]; relativeRoots: string[] },
+): string {
+  const trimmed = rawLabel.trim();
+  if (trimmed) {
+    const whole = rewriteSingleHostPath(trimmed, options, roots);
+    if (whole) return whole.replacement;
+  }
+  return replaceBareHostPaths(rawLabel, options, roots);
+}
+
+function sanitizeMarkdownLinkLabel(
+  rawLabel: string,
+  options: SanitizeHostPathsOptions,
+  roots: { storeRoots: string[]; relativeRoots: string[] },
+): string {
+  if (!rawLabel.includes('![')) {
+    return sanitizeMarkdownLabelText(rawLabel, options, roots);
+  }
+  // Preserve already-sanitized nested markdown images while sanitizing any surrounding label text.
+  const parts = rawLabel.split(NESTED_IMAGE_SPLIT_RE);
+  return parts
+    .map((part, idx) => (idx % 2 === 1 ? part : replaceBareHostPaths(part, options, roots)))
+    .join('');
+}
+
 function sanitizeProseSegment(
   segment: string,
   options: SanitizeHostPathsOptions,
   roots: { storeRoots: string[]; relativeRoots: string[] },
 ): string {
-  // 1. Rewrite markdown links and images: [label](target) / ![alt](target)
-  let output = segment.replace(
-    /(!?)\[([^\]]*)\]\(([^)\n]+)\)/g,
-    (full, bang: string, rawLabel: string, rawHref: string) => {
-      const trimmedHref = rawHref.trim();
-      let target = trimmedHref;
-      let titlePart = '';
-      if (trimmedHref.startsWith('<')) {
-        const closeIdx = trimmedHref.indexOf('>');
-        if (closeIdx > 1) {
-          target = trimmedHref.slice(1, closeIdx);
-          titlePart = trimmedHref.slice(closeIdx + 1);
-        }
-      } else {
-        const titleMatch = /^(\S+)(\s+["'][^"']*["'])$/.exec(trimmedHref);
-        if (titleMatch) {
-          target = titleMatch[1];
-          titlePart = titleMatch[2];
-        }
-      }
+  // 1a. Rewrite markdown images first so nested image-in-link syntax (`[![alt](img)](href)`)
+  // sanitizes its inner image cleanly before evaluating the outer link.
+  let output = segment.replace(MARKDOWN_IMAGE_RE, (_full, rawLabel: string, rawHref: string) => {
+    const { target, titlePart } = parseMarkdownHref(rawHref);
+    const safeLabel = sanitizeMarkdownLabelText(rawLabel, options, roots);
+    const rewritten = rewriteSingleHostPath(target, options, roots);
+    if (!rewritten) {
+      return `![${safeLabel}](${rawHref})`;
+    }
+    if (rewritten.isApiUrl) {
+      return `![${safeLabel}](${rewritten.replacement}${titlePart})`;
+    }
+    // Do not preserve broken/leaked absolute host hrefs in markdown images.
+    return safeLabel.trim() || rewritten.replacement;
+  });
 
-      const rewritten = rewriteSingleHostPath(target, options, roots);
-      if (!rewritten) return full;
-
-      const labelRewritten = rewriteSingleHostPath(rawLabel.trim(), options, roots);
-      const safeLabel = labelRewritten ? labelRewritten.replacement : rawLabel;
-
-      if (rewritten.isApiUrl) {
-        return `${bang}[${safeLabel}](${rewritten.replacement}${titlePart})`;
-      }
-      // Do not preserve broken/leaked absolute host hrefs in markdown links.
-      const display = safeLabel.trim() || rewritten.replacement;
-      return bang ? display : display;
-    },
-  );
+  // 1b. Rewrite markdown links (including links wrapping sanitized images), always sanitizing
+  // labels independently of whether the target href was rewritten.
+  output = output.replace(MARKDOWN_LINK_RE, (_full, rawLabel: string, rawHref: string) => {
+    const { target, titlePart } = parseMarkdownHref(rawHref);
+    const safeLabel = sanitizeMarkdownLinkLabel(rawLabel, options, roots);
+    const rewritten = rewriteSingleHostPath(target, options, roots);
+    if (!rewritten) {
+      return `[${safeLabel}](${rawHref})`;
+    }
+    if (rewritten.isApiUrl) {
+      return `[${safeLabel}](${rewritten.replacement}${titlePart})`;
+    }
+    // Do not preserve broken/leaked absolute host hrefs in markdown links.
+    return safeLabel.trim() || rewritten.replacement;
+  });
 
   // 2. Rewrite inline code spans (`...`) while leaving other code untouched.
   output = output.replace(/`([^`\n]+)`/g, (_full, inner: string) => {
@@ -941,8 +1190,8 @@ function sanitizeProseSegment(
     return `\`${replaced}\``;
   });
 
-  // 3. Rewrite bare host paths outside inline code spans and markdown hrefs.
-  const parts = output.split(/(`[^`\n]+`|!?\[[^\]]*\]\([^)\n]+\))/g);
+  // 3. Rewrite bare host paths outside inline code spans and markdown links/images.
+  const parts = output.split(PROTECTED_MARKDOWN_SPLIT_RE);
   return parts
     .map((part, idx) => (idx % 2 === 1 ? part : replaceBareHostPaths(part, options, roots)))
     .join('');
@@ -967,7 +1216,7 @@ function replaceBareHostPaths(
   for (const root of customRoots) {
     if (!result.includes(root)) continue;
     const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const customRe = new RegExp(`(?:^|(?<=[\\s(\\[\\"'=:;,<>]))((?:file:\\/\\/)?${escaped}(?:\\/[^\\s)\\]\\"'<>]*)?)`, 'g');
+    const customRe = new RegExp(`(?:^|(?<=[\\s(\\[\\"'=:;,<>*_]))((?:file:\\/\\/)?${escaped}(?:\\/[^\\s)\\]\\"'<>]*)?)`, 'g');
     result = result.replace(customRe, match => {
       const punctMatch = TRAILING_PUNCT_RE.exec(match);
       const trailing = punctMatch ? punctMatch[0] : '';

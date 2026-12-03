@@ -109,6 +109,7 @@ export type AgentRunDispatch = {
   reasoning?: string;
   threadId?: string;
   workingDir?: string;
+  repoRoot?: string;
   prompt: string;
   instructions: string;
   claudeInstructions?: string;
@@ -144,6 +145,7 @@ export type AgentRunEvent =
       ok: boolean;
       output?: unknown;
       summary?: string;
+      blockedEscalation?: boolean;
       category?: SuperAgentToolCategory;
       title?: string;
       command?: string;

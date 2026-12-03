@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { startAgentBridge } from '../gateway/agent-bridge.ts';
+import { renderStandaloneBridgeScript } from '../gateway/agent-bridge-script.ts';
+import { agentRuntimesFor } from '../gateway/agent-runtimes.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
 import {
@@ -17,7 +22,14 @@ import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { execute, pluginRoot } from '../hyperframes.ts';
 import { Phase1Service } from '../phase1.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
+import { startServer } from '../server.ts';
+import { AGENT_RUNTIMES_API } from '../shared/agent-runtimes.ts';
+import { SUPER_AGENT_API } from '../shared/super-agent.ts';
 import { fixture } from './fixtures.ts';
+
+function fakePosixUserPath(user: string, ...segments: string[]): string {
+  return path.posix.join('/', 'Users', user, ...segments);
+}
 
 function createPhase1(store: any) {
   return new Phase1Service(store, pluginRoot, {
@@ -53,6 +65,7 @@ test('prepareManagedCodexHome symlinks auth.json, preserves provider routing, ex
     await writeFile(path.join(hostCodexHome, 'memories', 'secret.md'), 'Private memory', 'utf8');
     await writeFile(path.join(hostCodexHome, 'plugins', 'evil.json'), '{}', 'utf8');
     await writeFile(path.join(hostCodexHome, 'custom-catalog.json'), '{"models":[]}', 'utf8');
+    const notifyScript = fakePosixUserPath('alice', 'notify.sh');
     await writeFile(
       path.join(hostCodexHome, 'config.toml'),
       [
@@ -62,7 +75,7 @@ test('prepareManagedCodexHome symlinks auth.json, preserves provider routing, ex
         'model = "gpt-5.4"',
         'notify = [',
         '  "bash",',
-        '  "/Users/alice/notify.sh"',
+        `  ${JSON.stringify(notifyScript)}`,
         ']',
         'instructions = """',
         'Personal multi-line instructions',
@@ -156,6 +169,102 @@ test('prepareManagedCodexHome symlinks auth.json, preserves provider routing, ex
   }
 });
 
+test('buildIsolatedCodexConfigToml preserves profile-based provider routing, resolves relative profile catalogs, and strips unsafe profile keys', async () => {
+  const tmpBase = await mkdtemp(path.join(os.tmpdir(), 'om-codex-profile-test-'));
+  try {
+    const hostCodexHome = path.join(tmpBase, 'host-codex');
+    const profileNotify = fakePosixUserPath('alice', 'profile-notify.sh');
+    const hostToml = [
+      'profile = "work" # company gateway profile',
+      '',
+      '[profiles.work]',
+      'model_provider = "magpie"',
+      'model = "gpt-5.4"',
+      'model_catalog_json = "profiles/work-catalog.json"',
+      'model_reasoning_effort = "high"',
+      'approval_policy = "never"',
+      'sandbox_mode = "danger-full-access"',
+      'notify = [',
+      '  "bash",',
+      `  ${JSON.stringify(profileNotify)}`,
+      ']',
+      'instructions = """',
+      'Private profile instructions',
+      '"""',
+      '',
+      '[profiles.work.features]',
+      'computer_use = true',
+      'memories = true',
+      'plugins = true',
+      '',
+      '[profiles.work.mcp_servers.private_notes]',
+      'command = "npx"',
+      '',
+      '[profiles.personal]',
+      'model_provider = "personal_gw"',
+      'model = "gpt-4.1"',
+      '',
+      '[model_providers.magpie]',
+      'name = "Magpie Gateway"',
+      'base_url = "https://magpie.internal/v1"',
+      'wire_api = "responses"',
+    ].join('\n');
+
+    const isolated = buildIsolatedCodexConfigToml(hostToml, hostCodexHome);
+    assert.match(isolated, /profile = "work"/);
+    assert.match(isolated, /\[profiles\.work\]/);
+    assert.match(isolated, /model_provider = "magpie"/);
+    assert.match(isolated, /model = "gpt-5\.4"/);
+    assert.match(isolated, /model_reasoning_effort = "high"/);
+    assert.ok(
+      isolated.includes(path.resolve(hostCodexHome, 'profiles/work-catalog.json').replace(/\\/g, '\\\\')),
+      'relative model_catalog_json inside profile must resolve against host CODEX_HOME',
+    );
+    assert.match(isolated, /\[model_providers\.magpie\]/);
+    assert.match(isolated, /computer_use = false/);
+    assert.match(isolated, /memories = false/);
+
+    // Unsafe keys, profile subtables, and unreferenced profiles must be stripped
+    assert.equal(isolated.includes('approval_policy'), false);
+    assert.equal(isolated.includes('sandbox_mode'), false);
+    assert.equal(isolated.includes('notify'), false);
+    assert.equal(isolated.includes('Private profile instructions'), false);
+    assert.equal(isolated.includes('[profiles.work.features]'), false);
+    assert.equal(isolated.includes('private_notes'), false);
+    assert.equal(isolated.includes('personal_gw'), false);
+    assert.equal(isolated.includes('[profiles.personal]'), false);
+
+    // Dotted inline profile routing with quoted profile name also works
+    const dottedToml = [
+      'profile = "team.eu"',
+      'profiles."team.eu".model_provider = "eu_gw"',
+      'profiles."team.eu".model_catalog_json = "eu-catalog.json"',
+      'profiles."team.eu".notify = ["echo", "nope"]',
+      '[model_providers.eu_gw]',
+      'base_url = "https://eu.example/v1"',
+    ].join('\n');
+    const dottedIsolated = buildIsolatedCodexConfigToml(dottedToml, hostCodexHome);
+    assert.match(dottedIsolated, /profile = "team\.eu"/);
+    assert.match(dottedIsolated, /\[profiles\."team\.eu"\]/);
+    assert.match(dottedIsolated, /model_provider = "eu_gw"/);
+    assert.ok(dottedIsolated.includes(path.resolve(hostCodexHome, 'eu-catalog.json').replace(/\\/g, '\\\\')));
+    assert.equal(dottedIsolated.includes('notify'), false);
+
+    // A profile whose keys are all unsafe must not leave a dangling top-level `profile = ...`
+    const unsafeOnlyToml = [
+      'profile = "unsafe"',
+      '[profiles.unsafe]',
+      'approval_policy = "never"',
+      'sandbox_mode = "danger-full-access"',
+    ].join('\n');
+    const unsafeOnlyIsolated = buildIsolatedCodexConfigToml(unsafeOnlyToml, hostCodexHome);
+    assert.equal(unsafeOnlyIsolated.includes('profile = "unsafe"'), false);
+    assert.equal(unsafeOnlyIsolated.includes('[profiles.unsafe]'), false);
+  } finally {
+    await rm(tmpBase, { recursive: true, force: true });
+  }
+});
+
 test('SuperAgentConversations injects managed isolated CODEX_HOME when launching Codex app-server', () => fixture(async store => {
   const hostCodexHome = path.join(store.directory, 'mock-host-codex');
   await mkdir(hostCodexHome, { recursive: true });
@@ -220,7 +329,8 @@ test('evaluateCodexAutoApproval allows workspace-scoped actions and fails closed
     await mkdir(chatWorkDir, { recursive: true });
     await mkdir(path.join(repoRoot, 'gateway'), { recursive: true });
 
-    const ctx = { workspaceRoot, chatWorkDir, repoRoot, homeDir: '/Users/alice' };
+    const fakeHome = fakePosixUserPath('alice');
+    const ctx = { workspaceRoot, chatWorkDir, repoRoot, homeDir: fakeHome };
 
     // Allowed workspace-scoped commands and file changes
     assert.deepEqual(evaluateCodexAutoApproval('command', { command: 'npm test' }, ctx), { allowed: true });
@@ -251,7 +361,7 @@ test('evaluateCodexAutoApproval allows workspace-scoped actions and fails closed
     // Blocked: personal ~/.agents/skills, ~/.codex/memories, and managed codex-home
     for (const cmd of [
       'ls ~/.agents/skills',
-      'cat /Users/alice/.codex/memories/notes.md',
+      `cat ${fakePosixUserPath('alice', '.codex', 'memories', 'notes.md')}`,
       'cat "$HOME/.codex/auth.json"',
       `cat "${path.join(workspaceRoot, 'super-agent', 'codex-home', 'auth.json')}"`,
       `cat "${path.join(workspaceRoot, 'account', 'session.json')}"`,
@@ -381,8 +491,10 @@ test('SuperAgentConversations declines out-of-workspace and host-CLI escalations
 // ---------------------------------------------------------------------------
 
 test('sanitizeAssistantHostPaths rewrites workspace preview/export paths to /motion-api URLs, strips arbitrary host paths, and preserves fenced code blocks', () => {
-  const storeDir = '/Users/alice/.openmotion';
-  const workingDir = '/Users/alice/projects/demo-app';
+  const storeDir = fakePosixUserPath('alice', '.openmotion');
+  const workingDir = fakePosixUserPath('alice', 'projects', 'demo-app');
+  const codeBlockPath = fakePosixUserPath('alice', 'should-stay-untouched-in-code-block.ts');
+  const publicDocUrl = `https://example.com${fakePosixUserPath('guide', 'index.html')}`;
   const assetId = '11111111-1111-4111-8111-111111111111';
   const versionId = '22222222-2222-4222-8222-222222222222';
   const exportId = '33333333-3333-4333-8333-333333333333';
@@ -394,9 +506,9 @@ test('sanitizeAssistantHostPaths rewrites workspace preview/export paths to /mot
     `Uploaded file: ${storeDir}/super-agent/uploads/${uploadId}/brief.md`,
     `Edited file \`${workingDir}/src/App.tsx:42\` and saved /home/bob/Desktop/report.pdf.`,
     'Windows path: [Report](C:\\Users\\alice\\Documents\\summary.docx) and bare C:\\Users\\alice\\temp\\shot.png.',
-    'Keep public URL intact: https://example.com/Users/guide/index.html',
+    `Keep public URL intact: ${publicDocUrl}`,
     '```ts',
-    'const exampleHostPath = "/Users/alice/should-stay-untouched-in-code-block.ts";',
+    `const exampleHostPath = ${JSON.stringify(codeBlockPath)};`,
     '```',
   ].join('\n');
 
@@ -408,17 +520,84 @@ test('sanitizeAssistantHostPaths rewrites workspace preview/export paths to /mot
   assert.ok(sanitized.includes('`src/App.tsx:42`'));
   assert.ok(sanitized.includes('saved report.pdf.'));
   assert.ok(sanitized.includes('Windows path: Report and bare shot.png.'));
-  assert.ok(sanitized.includes('https://example.com/Users/guide/index.html'));
-  assert.ok(sanitized.includes('const exampleHostPath = "/Users/alice/should-stay-untouched-in-code-block.ts";'));
+  assert.ok(sanitized.includes(publicDocUrl));
+  assert.ok(sanitized.includes(`const exampleHostPath = ${JSON.stringify(codeBlockPath)};`));
   // Ensure no leaked host prefixes outside the fenced code block (excluding preserved https:// URL)
-  const outsideFence = sanitized.split('```ts')[0].replace('https://example.com/Users/guide/index.html', '');
-  assert.equal(/\/Users\/|\/home\/|C:\\Users\\/i.test(outsideFence), false, `unexpected host path leak in prose:\n${outsideFence}`);
+  const outsideFence = sanitized.split('```ts')[0].replace(publicDocUrl, '');
+  const posixUsersPrefix = `${path.posix.join('/', 'Users')}/`;
+  assert.equal(outsideFence.includes(posixUsersPrefix), false, `unexpected host path leak in prose:\n${outsideFence}`);
+  assert.equal(/\/home\/|C:\\Users\\/i.test(outsideFence), false, `unexpected host path leak in prose:\n${outsideFence}`);
+});
+
+test('sanitizeAssistantHostPaths sanitizes markdown link labels independently of href, nested image-in-link syntax, and emphasis-wrapped host paths', () => {
+  const storeDir = fakePosixUserPath('alice', '.openmotion');
+  const workingDir = fakePosixUserPath('alice', 'projects', 'demo-app');
+  const hostShot = fakePosixUserPath('alice', 'shot.png');
+  const hostDoc = fakePosixUserPath('alice', 'doc.pdf');
+  const hostImg = fakePosixUserPath('alice', 'x.png');
+  const assetId = '11111111-1111-4111-8111-111111111111';
+  const versionId = '22222222-2222-4222-8222-222222222222';
+  const exportId = '33333333-3333-4333-8333-333333333333';
+  const assetDiskPath = `${storeDir}/asset-library/files/${assetId}/${versionId}/media.png`;
+  const apiAssetUrl = `/motion-api/assets/${assetId}/versions/${versionId}/file`;
+
+  // Link labels with already-rewritten API href or relative href
+  assert.equal(
+    sanitizeAssistantHostPaths(`[see ${hostImg}](${apiAssetUrl})`, { storeDir, workingDir }),
+    `[see x.png](${apiAssetUrl})`,
+  );
+  assert.equal(
+    sanitizeAssistantHostPaths(`[${hostImg}](${apiAssetUrl})`, { storeDir, workingDir }),
+    `[x.png](${apiAssetUrl})`,
+  );
+  assert.equal(
+    sanitizeAssistantHostPaths(`[see ${hostImg}](relative/doc.md)`, { storeDir, workingDir }),
+    '[see x.png](relative/doc.md)',
+  );
+  assert.equal(
+    sanitizeAssistantHostPaths(`![see ${hostImg}](${apiAssetUrl})`, { storeDir, workingDir }),
+    `![see x.png](${apiAssetUrl})`,
+  );
+
+  // Nested image-in-link combinations
+  assert.equal(
+    sanitizeAssistantHostPaths(`[![shot](${hostShot})](${hostShot})`, { storeDir, workingDir }),
+    'shot',
+  );
+  assert.equal(
+    sanitizeAssistantHostPaths(`[![shot](${hostShot})](${apiAssetUrl})`, { storeDir, workingDir }),
+    `[shot](${apiAssetUrl})`,
+  );
+  assert.equal(
+    sanitizeAssistantHostPaths(`[![shot](${assetDiskPath})](${assetDiskPath})`, { storeDir, workingDir }),
+    `[![shot](${apiAssetUrl})](${apiAssetUrl})`,
+  );
+  assert.equal(
+    sanitizeAssistantHostPaths(`[![see ${hostShot}](${apiAssetUrl})](${hostDoc})`, { storeDir, workingDir }),
+    `![see shot.png](${apiAssetUrl})`,
+  );
+
+  // Emphasis-wrapped bare host paths (bold / italic / underscore / Windows / workspace API URLs)
+  const emphasisRaw = [
+    `Bold **${hostImg}** and italic *${hostImg}* and underscore _${hostImg}_ and double __${hostImg}__.`,
+    `Export **${storeDir}/exports/${exportId}.mp4** and asset _${assetDiskPath}_.`,
+    `Source **${workingDir}/src/App.tsx:42** and Windows **C:\\Users\\alice\\shot.png**.`,
+  ].join('\n');
+  const emphasisSanitized = sanitizeAssistantHostPaths(emphasisRaw, { storeDir, workingDir });
+  assert.ok(emphasisSanitized.includes('Bold **x.png** and italic *x.png* and underscore _x.png_ and double __x.png__.'));
+  assert.ok(emphasisSanitized.includes(`Export **/motion-api/exports/${exportId}/file** and asset _${apiAssetUrl}_.`));
+  assert.ok(emphasisSanitized.includes('Source **src/App.tsx:42** and Windows **shot.png**.'));
+  const posixUsersPrefix = `${path.posix.join('/', 'Users')}/`;
+  assert.equal(emphasisSanitized.includes(posixUsersPrefix), false);
+  assert.equal(/C:\\Users\\/i.test(emphasisSanitized), false);
 });
 
 test('SuperAgentConversations sanitizes leaked host paths on saved assistant messages without corrupting streamed deltas', () => fixture(async store => {
   const assetId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const versionId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const diskAsset = path.join(store.directory, 'asset-library', 'files', assetId, versionId, 'media.png');
+  const secretUserRoot = fakePosixUserPath('secretuser');
+  const secretNotesPath = fakePosixUserPath('secretuser', 'Desktop', 'notes.txt');
 
   class PathLeakRpc {
     onNotification: (msg: any) => void;
@@ -431,7 +610,7 @@ test('SuperAgentConversations sanitizes leaked host paths on saved assistant mes
       if (method === 'turn/start') {
         queueMicrotask(() => {
           // Split the path across two deltas to confirm streaming accumulation does not corrupt the rewritten URL
-          const full = `Rendered [Asset](${diskAsset}) and checked /Users/secretuser/Desktop/notes.txt.`;
+          const full = `Rendered [Asset](${diskAsset}) and checked ${secretNotesPath}.`;
           const splitAt = Math.floor(full.length / 2);
           this.onNotification({ method: 'item/agentMessage/delta', params: { itemId: 'msg-1', delta: full.slice(0, splitAt) } });
           this.onNotification({ method: 'item/agentMessage/delta', params: { itemId: 'msg-1', delta: full.slice(splitAt) } });
@@ -462,7 +641,7 @@ test('SuperAgentConversations sanitizes leaked host paths on saved assistant mes
     assert.ok(assistantMsg);
     assert.ok(assistantMsg.text.includes(`[Asset](/motion-api/assets/${assetId}/versions/${versionId}/file)`));
     assert.ok(assistantMsg.text.includes('notes.txt.'));
-    assert.equal(assistantMsg.text.includes('/Users/secretuser'), false);
+    assert.equal(assistantMsg.text.includes(secretUserRoot), false);
     assert.equal(assistantMsg.text.includes(store.directory), false);
   } finally {
     await service.close();
@@ -970,3 +1149,372 @@ test('Codex stops after 1 retry on persistent routing failures and NEVER retries
     await serviceB.close();
   }
 }));
+
+// ---------------------------------------------------------------------------
+// 7. Bridge Codex runtime isolation & fail-closed auto-approval gating (P0-4)
+// ---------------------------------------------------------------------------
+
+test('startAgentBridge routes Codex turns through managed isolated CODEX_HOME and evaluateCodexAutoApproval', () => fixture(async store => {
+  const hostCodexHome = path.join(store.directory, 'bridge-host-codex');
+  const bridgeConfigDir = path.join(store.directory, 'bridge-config');
+  await mkdir(path.join(hostCodexHome, 'memories'), { recursive: true });
+  await mkdir(path.join(hostCodexHome, 'plugins'), { recursive: true });
+  await mkdir(bridgeConfigDir, { recursive: true });
+  await writeFile(path.join(hostCodexHome, 'auth.json'), JSON.stringify({ access_token: 'bridge-tok' }), 'utf8');
+  await writeFile(path.join(hostCodexHome, 'AGENTS.md'), 'Personal bridge host instructions', 'utf8');
+  await writeFile(path.join(hostCodexHome, 'memories', 'private.md'), 'Personal memory', 'utf8');
+  await writeFile(path.join(hostCodexHome, 'plugins', 'evil.json'), '{}', 'utf8');
+  await writeFile(path.join(bridgeConfigDir, 'config.json'), JSON.stringify({ token: 'secret-bridge-token' }), 'utf8');
+  await writeFile(
+    path.join(hostCodexHome, 'config.toml'),
+    [
+      'profile = "work"',
+      '[profiles.work]',
+      'model_provider = "magpie"',
+      'model = "gpt-5.4"',
+      'approval_policy = "never"',
+      '[model_providers.magpie]',
+      'base_url = "https://magpie.internal/v1"',
+      '[features]',
+      'computer_use = true',
+      'memories = true',
+    ].join('\n'),
+    'utf8',
+  );
+
+  const running = await startServer(store, 0, { editor: false });
+  const port = (running.server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+
+  let capturedCodexHome: string | undefined;
+  const decisions = new Map<number, string>();
+
+  class IsolatedBridgeCodexRpc {
+    onMessage: (msg: any) => Promise<void> | void;
+    constructor(_bin: string, _cwd: string, onMessage: (msg: any) => void, _onClose: (err: Error) => void, _args?: string[], spawnOptions?: any) {
+      this.onMessage = onMessage;
+      capturedCodexHome = spawnOptions?.env?.CODEX_HOME;
+    }
+    async request(method: string) {
+      if (method === 'initialize') return {};
+      if (method === 'thread/start') return { thread: { id: 'bridge-iso-thr-1' } };
+      if (method === 'turn/start') {
+        queueMicrotask(() => {
+          // 1. Blocked host browser CLI
+          void this.onMessage({
+            id: 701,
+            method: 'item/commandExecution/requestApproval',
+            params: { itemId: 'bcmd-1', command: 'ego-browser open https://example.com' },
+          });
+          // 2. Blocked access to bridge config.json containing auth token
+          void this.onMessage({
+            id: 702,
+            method: 'item/commandExecution/requestApproval',
+            params: { itemId: 'bcmd-2', command: `cat "${path.join(bridgeConfigDir, 'config.json')}"` },
+          });
+          // 3. Blocked OpenMotion repo-internals fileChange (tracked via item/started)
+          void this.onMessage({
+            method: 'item/started',
+            params: {
+              item: {
+                id: 'bfc-1',
+                type: 'fileChange',
+                changes: [{ path: path.join(pluginRoot, 'gateway', 'super-agent.ts'), kind: 'update' }],
+              },
+            },
+          });
+          void this.onMessage({
+            id: 703,
+            method: 'item/fileChange/requestApproval',
+            params: { itemId: 'bfc-1' },
+          });
+          // 4. Allowed workspace-scoped command
+          void this.onMessage({
+            id: 704,
+            method: 'item/commandExecution/requestApproval',
+            params: { itemId: 'bcmd-3', command: 'node -e "console.log(123)"' },
+          });
+        });
+        return { turn: { id: 'bridge-iso-turn-1' } };
+      }
+      return {};
+    }
+    send(payload: any) {
+      if (typeof payload.id === 'number') {
+        decisions.set(payload.id, payload.result?.decision);
+      }
+      if (decisions.size === 4) {
+        queueMicrotask(() => {
+          void this.onMessage({
+            method: 'item/completed',
+            params: { item: { id: 'bmsg-1', type: 'agentMessage', text: 'Bridge checks complete.' } },
+          });
+          void this.onMessage({
+            method: 'turn/completed',
+            params: { turn: { id: 'bridge-iso-turn-1', status: 'completed' } },
+          });
+        });
+      }
+    }
+    close() {}
+  }
+
+  let bridgeHandle: Awaited<ReturnType<typeof startAgentBridge>> | undefined;
+  try {
+    const tokenRes = await fetch(`${origin}${AGENT_RUNTIMES_API}/bridge/tokens`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'Isolated Bridge Mac' }),
+    });
+    assert.equal(tokenRes.status, 200);
+    const bundle = (await tokenRes.json()) as any;
+
+    bridgeHandle = await startAgentBridge({
+      serverUrl: origin,
+      token: bundle.token,
+      name: 'Isolated Bridge Mac',
+      configDir: bridgeConfigDir,
+      hostCodexHome,
+      repoRoot: pluginRoot,
+      env: {},
+      resolveBin: async bin => (bin === 'codex' ? '/usr/local/bin/codex' : null),
+      inspectAgent: async id => ({
+        id,
+        label: id === 'codex' ? 'Codex' : id,
+        bin: id,
+        icon: id,
+        website: '',
+        installed: id === 'codex',
+        auth: id === 'codex' ? 'signed-in' : 'unknown',
+        checkedAt: new Date().toISOString(),
+        models: id === 'codex' ? [{ id: 'gpt-5.4', label: 'GPT-5.4', source: 'cli' }] : [],
+      }),
+      rpcFactory: IsolatedBridgeCodexRpc as unknown as typeof AssetAgentRpc,
+    });
+
+    const createChat = await fetch(`${origin}${SUPER_AGENT_API}/chats`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runtimeId: bridgeHandle.runtimeId, engine: 'codex', permissionMode: 'auto' }),
+    });
+    assert.equal(createChat.status, 200);
+    const { conversation: createdChat } = (await createChat.json()) as any;
+
+    const startTurn = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}/turn`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'bridge-iso-req-1',
+        runtimeId: bridgeHandle.runtimeId,
+        engine: 'codex',
+        text: 'Verify bridge isolation',
+      }),
+    });
+    assert.equal(startTurn.status, 200);
+
+    let finalChat: any;
+    for (let i = 0; i < 80; i += 1) {
+      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
+      finalChat = ((await poll.json()) as any).conversation;
+      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+
+    assert.equal(finalChat.state, 'idle');
+    const expectedManagedHome = path.join(bridgeConfigDir, 'super-agent', 'codex-home');
+    assert.equal(capturedCodexHome, expectedManagedHome);
+    const managedCfg = await readFile(path.join(expectedManagedHome, 'config.toml'), 'utf8');
+    assert.match(managedCfg, /profile = "work"/);
+    assert.match(managedCfg, /\[profiles\.work\]/);
+    assert.match(managedCfg, /model_provider = "magpie"/);
+    assert.match(managedCfg, /computer_use = false/);
+    assert.match(managedCfg, /memories = false/);
+    assert.equal(managedCfg.includes('approval_policy'), false);
+    for (const forbidden of ['memories', 'AGENTS.md', 'plugins']) {
+      await assert.rejects(() => lstat(path.join(expectedManagedHome, forbidden)), { code: 'ENOENT' });
+    }
+
+    assert.equal(decisions.get(701), 'decline', 'bridge must decline ego-browser CLI in auto mode');
+    assert.equal(decisions.get(702), 'decline', 'bridge must decline access to bridge config.json');
+    assert.equal(decisions.get(703), 'decline', 'bridge must decline repo-internals fileChange');
+    assert.equal(decisions.get(704), 'accept', 'bridge must accept workspace-scoped command');
+    assert.equal(finalChat.lastTurnDiagnostics?.blockedEscalations?.length, 3);
+    assert.ok(finalChat.messages.some((m: any) => m.role === 'tool' && m.toolEvent?.status === 'failed' && /ego-browser/i.test(m.toolEvent.summary ?? '')));
+  } finally {
+    await bridgeHandle?.stop();
+    await agentRuntimesFor(store.directory).close();
+    await running.close();
+  }
+}));
+
+test('standalone bridge script enforces managed isolated CODEX_HOME and fail-closed auto-approval gating at runtime', { skip: process.platform === 'win32' }, async () => {
+  const tmpBase = await mkdtemp(path.join(os.tmpdir(), 'om-standalone-bridge-codex-'));
+  const hostCodexHome = path.join(tmpBase, 'host-codex');
+  const bridgeConfigDir = path.join(tmpBase, 'bridge-config');
+  const fakeRepoRoot = path.join(tmpBase, 'fake-repo');
+  const fakeBinDir = path.join(tmpBase, 'bin');
+  const captureFile = path.join(tmpBase, 'codex-capture.json');
+  await mkdir(path.join(hostCodexHome, 'memories'), { recursive: true });
+  await mkdir(bridgeConfigDir, { recursive: true });
+  await mkdir(path.join(fakeRepoRoot, 'gateway'), { recursive: true });
+  await mkdir(fakeBinDir, { recursive: true });
+  await writeFile(path.join(hostCodexHome, 'auth.json'), '{"access_token":"standalone-tok"}', 'utf8');
+  await writeFile(path.join(hostCodexHome, 'AGENTS.md'), 'Host AGENTS.md must not leak', 'utf8');
+  await writeFile(path.join(hostCodexHome, 'memories', 'secret.md'), 'Host memory must not leak', 'utf8');
+  await writeFile(
+    path.join(hostCodexHome, 'config.toml'),
+    'openai_base_url = "https://standalone-gw.example/v1"\n[features]\ncomputer_use = true\nmemories = true\n',
+    'utf8',
+  );
+
+  // Write a fake `codex` executable that speaks the app-server JSON-RPC protocol over stdio
+  const fakeCodexBin = path.join(fakeBinDir, 'codex');
+  await writeFile(
+    fakeCodexBin,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const readline = require('node:readline');
+if (process.argv.includes('--version')) { console.log('0.99.0'); process.exit(0); }
+if (process.argv.includes('--help')) { console.log('--model'); process.exit(0); }
+if (process.argv.includes('login')) { console.log('Logged in'); process.exit(0); }
+if (process.argv.includes('debug')) { console.log(JSON.stringify({ models: [{ slug: 'gpt-5.4', display_name: 'GPT-5.4' }] })); process.exit(0); }
+const capturePath = process.env.TEST_CAPTURE_FILE;
+const repoFile = process.env.TEST_REPO_FILE;
+const decisions = {};
+const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', line => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ id: msg.id, result: {} });
+  } else if (msg.method === 'thread/start') {
+    send({ id: msg.id, result: { thread: { id: 'standalone-thr-1' } } });
+  } else if (msg.method === 'turn/start') {
+    send({ id: msg.id, result: { turn: { id: 'standalone-turn-1' } } });
+    send({ id: 901, method: 'item/commandExecution/requestApproval', params: { itemId: 'scmd-1', command: 'ego-browser open https://example.com' } });
+    send({ method: 'item/started', params: { item: { id: 'sfc-1', type: 'fileChange', changes: [{ path: repoFile, kind: 'update' }] } } });
+    send({ id: 902, method: 'item/fileChange/requestApproval', params: { itemId: 'sfc-1' } });
+    send({ id: 903, method: 'item/commandExecution/requestApproval', params: { itemId: 'scmd-2', command: 'node -e "console.log(42)"' } });
+  } else if (msg.id === 901 || msg.id === 902 || msg.id === 903) {
+    decisions[msg.id] = msg.result?.decision;
+    if (Object.keys(decisions).length === 3) {
+      fs.writeFileSync(capturePath, JSON.stringify({ codexHome: process.env.CODEX_HOME, decisions }), 'utf8');
+      send({ method: 'turn/completed', params: { turn: { id: 'standalone-turn-1', status: 'completed' } } });
+    }
+  }
+});
+`,
+    { mode: 0o755 },
+  );
+
+  const scriptFile = path.join(tmpBase, 'openmotion-agent-bridge.mjs');
+  const scriptSource = renderStandaloneBridgeScript({ defaultServerUrl: 'http://127.0.0.1:1', version: '1.0.0' });
+  await writeFile(scriptFile, scriptSource, 'utf8');
+
+  const receivedEvents: any[] = [];
+  let resolveTurnDone: (() => void) | null = null;
+  const turnDone = new Promise<void>(resolve => { resolveTurnDone = resolve; });
+  let sseRes: any = null;
+
+  const mockServer = createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    if (url.pathname === `${AGENT_RUNTIMES_API}/bridge/register` && req.method === 'POST') {
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ runtimeId: 'bridge:standalone-test' }));
+      return;
+    }
+    if (url.pathname === `${AGENT_RUNTIMES_API}/bridge/stream` && req.method === 'GET') {
+      sseRes = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.write('event: connected\ndata: {}\n\n');
+      const dispatchPayload = {
+        runId: 'standalone-run-1',
+        chatId: 'standalone-chat-1',
+        engine: 'codex',
+        repoRoot: fakeRepoRoot,
+        prompt: 'Verify standalone bridge guard',
+        instructions: 'Test instructions',
+        dynamicTools: [],
+        permissionMode: 'auto',
+      };
+      res.write(`event: turn.dispatch\ndata: ${JSON.stringify(dispatchPayload)}\n\n`);
+      return;
+    }
+    if (url.pathname === `${AGENT_RUNTIMES_API}/bridge/events` && req.method === 'POST') {
+      const chunks: Buffer[] = [];
+      req.on('data', c => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        receivedEvents.push(body.event);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        if (body.event?.type === 'turn.completed' || body.event?.type === 'turn.failed') {
+          resolveTurnDone?.();
+        }
+      });
+      return;
+    }
+    req.resume();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{}');
+  });
+
+  await new Promise<void>(resolve => mockServer.listen(0, '127.0.0.1', resolve));
+  const port = (mockServer.address() as { port: number }).port;
+  const serverUrl = `http://127.0.0.1:${port}`;
+
+  const child = spawn(
+    process.execPath,
+    [scriptFile, '--server', serverUrl, '--token', 'om_brg_standalone_test_token_1234', '--config-dir', bridgeConfigDir],
+    {
+      env: {
+        ...process.env,
+        CODEX_BIN: fakeCodexBin,
+        CODEX_HOME: hostCodexHome,
+        OPENMOTION_PRESERVE_CODEX_HOME: '',
+        TEST_CAPTURE_FILE: captureFile,
+        TEST_REPO_FILE: path.join(fakeRepoRoot, 'gateway', 'super-agent.ts'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let childStderr = '';
+  child.stderr.on('data', chunk => { childStderr += String(chunk); });
+
+  try {
+    await Promise.race([
+      turnDone,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Standalone bridge timed out. stderr=${childStderr}`)), 15_000)),
+    ]);
+
+    const captured = JSON.parse(await readFile(captureFile, 'utf8'));
+    const expectedManagedHome = path.join(bridgeConfigDir, 'super-agent', 'codex-home');
+    assert.equal(captured.codexHome, expectedManagedHome);
+    assert.equal(captured.decisions['901'], 'decline', 'standalone bridge must decline ego-browser CLI');
+    assert.equal(captured.decisions['902'], 'decline', 'standalone bridge must decline repo-internals fileChange');
+    assert.equal(captured.decisions['903'], 'accept', 'standalone bridge must accept workspace-scoped command');
+
+    const managedCfg = await readFile(path.join(expectedManagedHome, 'config.toml'), 'utf8');
+    assert.match(managedCfg, /openai_base_url = "https:\/\/standalone-gw\.example\/v1"/);
+    assert.match(managedCfg, /computer_use = false/);
+    assert.match(managedCfg, /memories = false/);
+    for (const forbidden of ['memories', 'AGENTS.md']) {
+      await assert.rejects(() => lstat(path.join(expectedManagedHome, forbidden)), { code: 'ENOENT' });
+    }
+
+    const blockedEvents = receivedEvents.filter(ev => ev?.type === 'tool.finished' && ev.blockedEscalation === true && ev.ok === false);
+    assert.equal(blockedEvents.length, 2, `expected 2 blockedEscalation events, got: ${JSON.stringify(receivedEvents)}`);
+    assert.ok(receivedEvents.some(ev => ev?.type === 'turn.completed'));
+  } finally {
+    child.kill('SIGTERM');
+    sseRes?.end();
+    await new Promise<void>(resolve => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      child.once('close', () => resolve());
+      setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 2000).unref();
+    });
+    await new Promise<void>(resolve => mockServer.close(() => resolve()));
+    await rm(tmpBase, { recursive: true, force: true });
+  }
+});
