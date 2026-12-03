@@ -3115,19 +3115,15 @@ it('keeps multiplayer games playable in the catalog and only scaffolds single-pl
     await act(async () => sendBtn.click());
     await flush();
 
-    expect(createGameBody).toEqual({
-      prompt: 'Pixel shooter in space',
-      genre: 'shooter',
-      style: 'pixel',
-      setting: null,
-      multiplayer: false,
-      orientation: 'portrait',
-      playableAd: true,
-    });
+    // Blank Turn-1 prompts without a selected template delegate project creation to the Agent so Q&A creates zero orphan drafts.
+    expect(createGameBody).toBeNull();
     expect(createChatBody?.intent).toBe('game');
     expect(turnBody?.mode).toBe('game');
-    expect(turnBody?.attachments?.some((att: any) => att.kind === 'game-project' && att.id === CREATED_GAME_ID)).toBe(true);
+    expect(turnBody?.attachments?.some((att: any) => att.kind === 'game-project')).toBeFalsy();
     expect(turnBody?.text).toBe('Pixel shooter in space');
+    expect(turnBody?.hiddenInstructions).toContain('Mode: Game Studio');
+    expect(turnBody?.hiddenInstructions).toContain('Genre: Shooter');
+    expect(turnBody?.hiddenInstructions).toContain('Style: Pixel art');
     expect(turnBody?.hiddenInstructions).toContain('openmotion_present_artifact');
     expect(turnBody?.contextTags?.map((tag: any) => tag.label)).toEqual([
       'Game',
@@ -8621,23 +8617,24 @@ it('opens Research a topic with deliverable quick-switch, floating pills, skill 
     expect(firstSkill.indexOf('Research Decision Room')).toBeGreaterThan(-1);
     expect(firstSkill.indexOf('Research Decision Room')).toBeLessThan(firstSkill.indexOf('Frontend Dev Skill'));
 
-    // Submit prompt -> auto-scaffolds prototype Decision Room and sends research intent
+    // Submit blank prompt -> delegates Design project creation to the Agent instead of eagerly pre-scaffolding
     await typeInComposer(getComposerEditor(container), 'Compare SQLite sync vs Postgres');
     await flushMore();
     const sendBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Send message"], .om-sa-send-btn')!;
     await act(async () => sendBtn.click());
     await flushMore();
 
-    expect(createProjectSpy).toHaveBeenCalledWith(expect.objectContaining({ scenario: 'prototype' }));
+    expect(createProjectSpy).not.toHaveBeenCalled();
     expect(createdChats[0]?.body?.intent).toBe('research');
     expect(turnBodies[0]?.mode).toBe('research');
     expect(turnBodies[0]?.hiddenInstructions).toContain('Decision Room');
+    expect(turnBodies[0]?.hiddenInstructions).toContain('scenario="prototype"');
   } finally {
     createProjectSpy.mockRestore();
   }
 });
 
-it('opens Visualization with type quick-switch, Engine & Data pills, skill pinning, and WebGL auto-scaffolding', async () => {
+it('opens Visualization with type quick-switch, Engine & Data pills, skill pinning, and delegates blank WebGL creation to the Agent', async () => {
   clearSuperAgentCache();
   const { createdChats, turnBodies } = setupDesignStudioMocks();
   const baseFetch = globalThis.fetch as any;
@@ -8729,17 +8726,18 @@ it('opens Visualization with type quick-switch, Engine & Data pills, skill pinni
     expect(container.querySelector('.om-sa-composer-top-bar')?.textContent).toContain('Canvas / WebGL');
     expect(container.textContent).toContain('3D Shader Stage');
 
-    // Submit prompt -> auto-scaffolds webgl project and sends visualization intent
+    // Submit blank prompt -> delegates WebGL project creation to the Agent instead of eagerly pre-scaffolding
     await typeInComposer(getComposerEditor(container), 'Build a 3D particle point-cloud explorer');
     await flushMore();
     const sendBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Send message"], .om-sa-send-btn')!;
     await act(async () => sendBtn.click());
     await flushMore();
 
-    expect(createProjectSpy).toHaveBeenCalledWith(expect.objectContaining({ scenario: 'webgl' }));
+    expect(createProjectSpy).not.toHaveBeenCalled();
     expect(createdChats[0]?.body?.intent).toBe('visualization');
     expect(turnBodies[0]?.mode).toBe('visualization');
     expect(turnBodies[0]?.hiddenInstructions).toContain('3D & WebGL');
+    expect(turnBodies[0]?.hiddenInstructions).toContain('scenario="webgl"');
   } finally {
     createProjectSpy.mockRestore();
   }

@@ -191,9 +191,22 @@ export type SuperAgentResourceCounts = {
   games?: number;
 };
 
+export type SuperAgentResourceGroup = {
+  key: string;
+  count: number;
+  samples: Array<{
+    id: string;
+    kind: SuperAgentResourceKind;
+    title: string;
+    subtitle?: string;
+    tags?: string[];
+  }>;
+};
+
 export type SuperAgentResourceCatalog = {
   counts: SuperAgentResourceCounts;
   items: SuperAgentResourceAttachment[];
+  groups?: SuperAgentResourceGroup[];
   generatedAt: number;
   assetPage?: { total: number; nextOffset: number | null };
 };
@@ -329,7 +342,9 @@ export type SuperAgentPlanEntry = {
 
 export type SuperAgentUsage = {
   inputTokens?: number;
+  cachedInputTokens?: number;
   outputTokens?: number;
+  reasoningOutputTokens?: number;
   thoughtTokens?: number;
   totalTokens?: number;
 };
@@ -637,6 +652,10 @@ export type SuperAgentChat = {
   turnActivity?: SuperAgentTurnActivity;
   lastTurnDurationMs?: number;
   lastTurnUsage?: SuperAgentUsage;
+  /** Cumulative token usage across the active Agent thread, used to compute per-turn deltas. */
+  threadUsage?: SuperAgentUsage;
+  /** Per-turn token usage deltas keyed by 1-based turn index (e.g. "1", "2"). */
+  turnUsageDeltas?: Record<string, SuperAgentUsage>;
   error?: string;
   /** Closed failure category of the last failed turn (same values as `super_agent_turn_result.error_code`). */
   errorCode?: SuperAgentErrorCode;

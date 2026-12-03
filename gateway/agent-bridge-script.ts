@@ -883,6 +883,15 @@ async function runMain() {
                   fileOp: files[0],
                   files,
                 });
+              } else if (method === 'item/completed' && p.item?.type === 'contextCompaction') {
+                await sendEvent(dispatch.runId, { type: 'context.compacted', count: 1 });
+              } else if (
+                method === 'thread/compacted'
+                || method === 'context_compacted'
+                || method === 'codex/event/context_compacted'
+                || method === 'turn/context_compacted'
+              ) {
+                await sendEvent(dispatch.runId, { type: 'context.compacted', count: 1 });
               } else if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
                 const entries = p.plan
                   .filter(e => e && typeof (e.step ?? e.content) === 'string')
@@ -895,14 +904,19 @@ async function runMain() {
                         : 'pending',
                   }));
                 await sendEvent(dispatch.runId, { type: 'plan.update', entries });
-              } else if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.total) {
-                const t = p.tokenUsage.total;
+              } else if (method === 'thread/tokenUsage/updated' && (p.tokenUsage?.total || p.tokenUsage?.last)) {
+                const isCumulative = Boolean(p.tokenUsage?.total);
+                const t = p.tokenUsage.total ?? p.tokenUsage.last;
                 const usage = {
                   ...(typeof t.inputTokens === 'number' ? { inputTokens: t.inputTokens } : {}),
+                  ...(typeof t.cachedInputTokens === 'number' ? { cachedInputTokens: t.cachedInputTokens } : {}),
                   ...(typeof t.outputTokens === 'number' ? { outputTokens: t.outputTokens } : {}),
+                  ...(typeof t.reasoningOutputTokens === 'number'
+                    ? { reasoningOutputTokens: t.reasoningOutputTokens, thoughtTokens: t.reasoningOutputTokens }
+                    : {}),
                   ...(typeof t.totalTokens === 'number' ? { totalTokens: t.totalTokens } : {}),
                 };
-                await sendEvent(dispatch.runId, { type: 'usage.update', usage });
+                await sendEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
               } else if (method === 'turn/completed') {
                 await sendEvent(dispatch.runId, p.turn?.error?.message ? { type: 'turn.failed', error: String(p.turn.error.message) } : { type: 'turn.completed' });
                 rpc.close();

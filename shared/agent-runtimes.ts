@@ -122,7 +122,8 @@ export type AgentRunEvent =
   | { type: 'reasoning.delta'; messageId?: string; delta: string }
   | { type: 'reasoning.complete'; messageId?: string; text: string; durationMs?: number }
   | { type: 'plan.update'; entries: SuperAgentPlanEntry[] }
-  | { type: 'usage.update'; usage: SuperAgentUsage }
+  | { type: 'usage.update'; usage: SuperAgentUsage; cumulative?: boolean }
+  | { type: 'context.compacted'; count?: number }
   | { type: 'message.delta'; messageId?: string; delta: string; phase?: SuperAgentMessagePhase }
   | { type: 'message.complete'; messageId?: string; text: string; phase?: SuperAgentMessagePhase }
   | {
