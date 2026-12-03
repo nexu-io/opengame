@@ -2907,9 +2907,14 @@ export class GameProjects {
     state[game.id] = viewer; await saveJson(path.join(this.root, '.state.json'), state); return this.get(game.id);
   }); }
   async delete(id: string) { return this.mutate(async () => {
-    const { dir } = await this.locate(id, true); await rm(dir, { recursive: true });
+    const { dir } = await this.locate(id, true);
+    // Read and prepare auxiliary state before irreversibly removing the game's source.
+    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
+    delete state[id];
+    await rm(dir, { recursive: true });
     await rm(this.playtestDiagnosticsDir(id), { recursive: true, force: true }).catch(() => {});
-    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state); return { deleted: true, id };
+    await saveJson(path.join(this.root, '.state.json'), state);
+    return { deleted: true, id };
   }); }
   private async inspectLogicModule(
     id: string,
