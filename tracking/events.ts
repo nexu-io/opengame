@@ -46,7 +46,7 @@ export const toolNames = ['motion_capability_discover', 'motion_capability_run',
   'motion_assets', 'motion_media_use', 'motion_list_templates', 'motion_get_template', 'motion_list_skills', 'motion_get_skill', 'motion_create_project', 'motion_open_preview',
   'motion_import_assets', 'motion_get_project', 'motion_edit_project', 'motion_export_request', 'motion_list_versions',
   'motion_restore_version', 'motion_export_cancel', 'motion_project_archive', 'motion_manage_project',
-  'motion_design_catalog', 'motion_design_project', 'motion_design_edit', 'motion_design_comments',
+  'motion_design_catalog', 'motion_design_project', 'motion_design_edit', 'motion_design_comments', 'motion_design_verify',
   'motion_game_create', 'motion_game_get', 'motion_game_read_file', 'motion_game_write_files', 'motion_game_update_meta', 'motion_game_capture_cover', 'motion_game_playtest', 'motion_game_simulate', 'motion_game_trailer', 'motion_game_tune', 'motion_game_validate', 'motion_game_set_status', 'motion_game_publish', 'motion_game_wechat'] as const;
 const outcome = ['success', 'failure', 'partial', 'cancelled', 'unknown'] as const;
 export const kernelV2ToolNames = OPENDESIGN_KERNEL_ALL_TOOL_NAMES;
@@ -80,7 +80,7 @@ export const webMcpToolNames = ['openmotion_capability_discover', 'openmotion_ca
   'openmotion_create_project', 'openmotion_open_preview', 'openmotion_import_assets', 'openmotion_get_project',
   'openmotion_edit_project', 'openmotion_export_request', 'openmotion_list_versions', 'openmotion_restore_version',
   'openmotion_export_cancel', 'openmotion_project_archive', 'openmotion_manage_project',
-  'openmotion_design_catalog', 'openmotion_design_project', 'openmotion_design_edit', 'openmotion_design_comments',
+  'openmotion_design_catalog', 'openmotion_design_project', 'openmotion_design_edit', 'openmotion_design_comments', 'openmotion_design_verify',
   'openmotion_studio_look', 'openmotion_studio_select', 'openmotion_studio_seek',
   'openmotion_studio_frame', 'openmotion_studio_inspect'] as const;
 const webMcp = { tool_name: webMcpToolNames, transport: ['webmcp'] } as const;
@@ -386,7 +386,11 @@ export const omEvents = {
     tool_call_count: 'integer', approval_count: 'integer', artifact_count: 'integer', changed_file_count: 'integer',
     turn_artifact_count: 'integer', game_ready_after_turn: 'boolean',
     turn_index: 'integer', is_resume: 'boolean', resumed_from_stale: 'boolean',
-    input_tokens: 'integer', output_tokens: 'integer',
+    input_tokens: { min: 0, max: 10_000_000_000, integer: true },
+    cached_input_tokens: { min: 0, max: 10_000_000_000, integer: true },
+    output_tokens: { min: 0, max: 10_000_000_000, integer: true },
+    reasoning_output_tokens: { min: 0, max: 10_000_000_000, integer: true },
+    context_compacted_count: 'integer',
     error_code: superAgentErrorCodes,
     error_domain: superAgentErrorDomains,
     error_detail: superAgentErrorDetails,

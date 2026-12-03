@@ -26,7 +26,7 @@ export const actionSets = {
   opendesign_catalog: ['list', 'search', 'get'],
   opendesign_project_read: ['list', 'get', 'versions'],
   opendesign_asset_read: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'],
-  opendesign_verify: ['validate', 'playtest', 'simulate', 'lint', 'info', 'check'],
+  opendesign_verify: ['validate', 'playtest', 'simulate', 'lint', 'info', 'check', 'verify'],
   opendesign_project_write: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'],
   opendesign_file_write: ['write', 'import_asset'],
   opendesign_asset_write: ['import', 'update', 'acquire_catalog', 'brand_kit_write'],
@@ -324,6 +324,11 @@ export const invalidFields = [
   'params.actions[].x', 'params.actions[].y', 'params.actions[].selector', 'params.actions[].button',
   'params.actions[].ms', 'params.actions[].label', 'params.actions[].count', 'params.actions[].intervalMs',
   'params.actions[].repeat', 'params.actions[].action',
+  // Design verify input fields (kept in sync with shared/design-tools.ts and shared/opendesign-kernel-tools.ts)
+  'viewports', 'viewports[]', 'viewports[].width', 'viewports[].height', 'viewports[].label',
+  'steps', 'steps[]', 'steps[].type', 'steps[].selector', 'steps[].value', 'steps[].ms',
+  'steps[].textContains', 'steps[].visible', 'steps[].minCount', 'steps[].viewport', 'steps[].label',
+  'checkExportedPptx', 'exportId',
 ] as const;
 
 export const toolErrorCodes = [

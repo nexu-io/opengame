@@ -1408,11 +1408,14 @@ export function ConversationStream({
       const selectedGameTemplate = pickedGameTemplate && !pickedGameTemplate.multiplayer && !isExternalEmbedRemixBlocked(pickedGameTemplate.id)
         ? pickedGameTemplate
         : null;
-      // Built-in template remixes materialize a playable copy (not an empty starter draft) that must survive
-      // sign-in recovery; gate only blank-brief / external-community draft scaffolds on engine readiness.
+      // Only explicit template remixes pre-materialize a workspace game on Turn 1; blank prompts are delegated
+      // to the Agent so Q&A and architecture discussions create zero orphan drafts. Built-in local template
+      // remixes materialize a playable copy (not an empty starter draft) that must survive sign-in recovery,
+      // while external community template remixes remain gated on engine readiness.
       const isLocalTemplateRemix = Boolean(selectedGameTemplate && !selectedGameTemplate.external);
       if (
         canScaffoldGame
+        && selectedGameTemplate
         && (engineReadyForScaffold || isLocalTemplateRemix)
         && (freshRemixOfCopy || !cappedAttachments.some(att => att.kind === 'game-project'))
       ) {
@@ -1422,25 +1425,25 @@ export function ConversationStream({
         let createdGameId: string | null = null;
         let deleteDraftOnSendFailure = false;
         const trackedCreate = {
-          ...(selectedTemplate ? { source: selectedTemplate } : {}),
+          source: selectedTemplate,
           brief: {
-            genre: activeModeOptions.gameGenre ?? selectedTemplate?.genre ?? null,
-            style: activeModeOptions.gameStyle ?? selectedTemplate?.style ?? null,
-            setting: activeModeOptions.gameSetting ?? selectedTemplate?.setting ?? null,
+            genre: activeModeOptions.gameGenre ?? selectedTemplate.genre ?? null,
+            style: activeModeOptions.gameStyle ?? selectedTemplate.style ?? null,
+            setting: activeModeOptions.gameSetting ?? selectedTemplate.setting ?? null,
             orientation: (
               activeModeOptions.gameOrientation
-              ?? (selectedTemplate?.external
+              ?? (selectedTemplate.external
                 ? (isPlayableAd(activeModeOptions) ? 'portrait' : selectedTemplate.orientation ?? 'landscape')
-                : effectiveGameOrientation(activeModeOptions) ?? selectedTemplate?.orientation ?? 'landscape')
+                : effectiveGameOrientation(activeModeOptions) ?? selectedTemplate.orientation ?? 'landscape')
             ) as 'landscape' | 'portrait',
             multiplayer: false,
             playableAd: isPlayableAd(activeModeOptions),
             hasPrompt: Boolean(snapText.trim()),
           },
         };
-        const createRoute = selectedTemplate ? 'remix' as const : 'brief' as const;
+        const createRoute = 'remix' as const;
         try {
-          const localRemixOverrides = selectedTemplate && !selectedTemplate.external
+          const localRemixOverrides = !selectedTemplate.external
             ? {
                 ...(activeModeOptions.gameGenre ? { genre: activeModeOptions.gameGenre } : {}),
                 ...(activeModeOptions.gameStyle ? { style: activeModeOptions.gameStyle } : {}),
@@ -1448,29 +1451,17 @@ export function ConversationStream({
                 ...(activeModeOptions.gameOrientation ? { orientation: activeModeOptions.gameOrientation } : {}),
               }
             : undefined;
-          const created = selectedTemplate && !selectedTemplate.external
+          const created = !selectedTemplate.external
             ? await gameApi.remix(selectedTemplate.id, localRemixOverrides)
-            : await gameApi.create(
-                selectedTemplate?.external
-                  ? {
-                      prompt: [communityRemixPrompt(selectedTemplate), snapText.trim()].filter(Boolean).join('\n\n'),
-                      genre: activeModeOptions.gameGenre ?? selectedTemplate.genre,
-                      style: activeModeOptions.gameStyle ?? selectedTemplate.style,
-                      setting: activeModeOptions.gameSetting ?? selectedTemplate.setting,
-                      multiplayer: false,
-                      orientation: effectiveGameOrientation(activeModeOptions) ?? selectedTemplate.orientation ?? 'landscape',
-                      playableAd: isPlayableAd(activeModeOptions),
-                    }
-                  : {
-                      prompt: snapText.trim() || gameBrief,
-                      genre: activeModeOptions.gameGenre,
-                      style: activeModeOptions.gameStyle,
-                      setting: activeModeOptions.gameSetting,
-                      multiplayer: false,
-                      ...(effectiveGameOrientation(activeModeOptions) ? { orientation: effectiveGameOrientation(activeModeOptions)! } : {}),
-                      playableAd: isPlayableAd(activeModeOptions),
-                    },
-              );
+            : await gameApi.create({
+                prompt: [communityRemixPrompt(selectedTemplate), snapText.trim()].filter(Boolean).join('\n\n'),
+                genre: activeModeOptions.gameGenre ?? selectedTemplate.genre,
+                style: activeModeOptions.gameStyle ?? selectedTemplate.style,
+                setting: activeModeOptions.gameSetting ?? selectedTemplate.setting,
+                multiplayer: false,
+                orientation: effectiveGameOrientation(activeModeOptions) ?? selectedTemplate.orientation ?? 'landscape',
+                playableAd: isPlayableAd(activeModeOptions),
+              });
           createdGameId = created.game.id;
           rememberInstruction(created.game.id, created.agentInstruction);
           const displayTitle = localizedGameTitle(created.game, locale);
@@ -1602,7 +1593,7 @@ export function ConversationStream({
         .filter(Boolean)
         .join('\n')
         || (hasBrowserAnnotation ? t('Update the page based on the attached browser preview annotations.') : '');
-      const rawBody = snapText.trim() || annotationSummary || prefix;
+      const rawBody = snapText.trim() || annotationSummary || (activeMode?.id === 'game' ? gameBrief : '') || prefix;
       let outgoingAttachments = cappedAttachments;
       let scaffoldNote = '';
       let initialArtifact: Partial<SuperAgentArtifact> | undefined;
@@ -1622,20 +1613,25 @@ export function ConversationStream({
               ? visualizationDesignScenario(activeModeOptions.vizType)
               : null;
 
+      // Only pre-scaffold Design/Motion projects on Turn 1 when the user explicitly picked a template;
+      // blank prompts are delegated to the Agent so Q&A/discussion turns create zero orphan projects.
+      const selectedDesignTemplate = cappedAttachments.find(att => att.kind === 'design-template');
+      const selectedMotionTemplate = cappedAttachments.find(att => att.kind === 'motion-template');
+
       if (
         !editingQueuedId
         && !chat?.messages.length
         && engineReadyForScaffold
         && scaffoldDesignScenario
+        && selectedDesignTemplate
         && !cappedAttachments.some(att => att.kind === 'design-project')
       ) {
         try {
-          const tpl = cappedAttachments.find(att => att.kind === 'design-template');
           const scenarioLabel = findDesignScenario(scaffoldDesignScenario)?.label || 'Design project';
           const { project } = await designClient.createProject({
             scenario: scaffoldDesignScenario,
             title: deriveDraftTitle(t(scenarioLabel)),
-            ...(tpl ? { templateId: tpl.id } : {}),
+            templateId: selectedDesignTemplate.id,
           });
           if (project?.id) {
             initialArtifact = {
@@ -1667,8 +1663,10 @@ export function ConversationStream({
       } else if (
         !editingQueuedId
         && !chat?.messages.length
+        && engineReadyForScaffold
         && ((activeMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model')
           || (activeMode?.id === 'media' && activeModeOptions.mediaSubMode === 'motion'))
+        && selectedMotionTemplate
         && !cappedAttachments.some(att => att.kind === 'motion-project')
       ) {
         try {
@@ -1676,7 +1674,6 @@ export function ConversationStream({
           if (statusRes.ok) {
             const status = (await statusRes.json()) as { revision?: string; projectId?: string };
             if (typeof status?.revision === 'string' && /^[a-f0-9]{64}$/.test(status.revision)) {
-              const tpl = cappedAttachments.find(att => att.kind === 'motion-template');
               const createRes = await fetch('/motion-api/projects', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1685,7 +1682,7 @@ export function ConversationStream({
                   ...(status.projectId ? { expectedProjectId: status.projectId } : {}),
                   title: deriveDraftTitle(t('Motion Video')),
                   instruction: snapText.trim() || prefix,
-                  ...(tpl ? { templateId: tpl.id } : {}),
+                  templateId: selectedMotionTemplate.id,
                 }),
               });
               if (createRes.ok) {

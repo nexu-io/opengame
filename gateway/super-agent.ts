@@ -247,6 +247,106 @@ interface ActiveSuperAgentChat {
   turnUserMessageId?: string;
   attachedDesignComments: ReadonlyArray<{ projectId?: string; commentId?: string }>;
   beforeSnapshot?: WorkspaceSnapshot;
+  /** Snapshot of cumulative thread usage at the start of the current turn (for delta computation). */
+  turnStartThreadUsage?: SuperAgentUsage;
+  /** Per-turn token usage computed for the current turn (delta from turnStartThreadUsage or per-turn report). */
+  turnUsage?: SuperAgentUsage;
+  /** True when the current turn received authoritative cumulative thread token usage updates. */
+  hasCumulativeThreadUsage?: boolean;
+  /** Real count of context compaction events observed during the current turn. */
+  contextCompactedCount?: number;
+  /** Deduplication set for compaction events carrying an explicit item/event ID. */
+  seenCompactionIds?: Set<string>;
+}
+
+/** Upper bound for token counts in telemetry (10B tokens), replacing the mistaken 24h duration cap. */
+export const MAX_SUPER_AGENT_TOKEN_COUNT = 10_000_000_000;
+
+export function sanitizeSuperAgentTokenCount(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return undefined;
+  return Math.min(MAX_SUPER_AGENT_TOKEN_COUNT, Math.round(value));
+}
+
+export function normalizeSuperAgentUsage(raw: unknown): SuperAgentUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const u = raw as Record<string, unknown>;
+  const inputTokens = sanitizeSuperAgentTokenCount(u.inputTokens ?? u.input_tokens);
+  const cachedInputTokens = sanitizeSuperAgentTokenCount(
+    u.cachedInputTokens ?? u.cached_input_tokens ?? u.cacheReadInputTokens ?? u.cache_read_input_tokens,
+  );
+  const outputTokens = sanitizeSuperAgentTokenCount(u.outputTokens ?? u.output_tokens);
+  const reasoningOutputTokens = sanitizeSuperAgentTokenCount(u.reasoningOutputTokens ?? u.reasoning_output_tokens);
+  const thoughtTokens = sanitizeSuperAgentTokenCount(u.thoughtTokens ?? u.thought_tokens ?? reasoningOutputTokens);
+  const totalTokens = sanitizeSuperAgentTokenCount(u.totalTokens ?? u.total_tokens ?? u.used)
+    ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+  if (
+    inputTokens === undefined
+    && cachedInputTokens === undefined
+    && outputTokens === undefined
+    && reasoningOutputTokens === undefined
+    && thoughtTokens === undefined
+    && totalTokens === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
+    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+  };
+}
+
+export function computeTurnUsageDelta(cumulative: SuperAgentUsage, baseline?: SuperAgentUsage): SuperAgentUsage {
+  if (!baseline) return { ...cumulative };
+  if (
+    (cumulative.totalTokens !== undefined && baseline.totalTokens !== undefined && cumulative.totalTokens < baseline.totalTokens)
+    || (cumulative.inputTokens !== undefined && baseline.inputTokens !== undefined && cumulative.inputTokens < baseline.inputTokens)
+    || (cumulative.outputTokens !== undefined && baseline.outputTokens !== undefined && cumulative.outputTokens < baseline.outputTokens)
+  ) {
+    // Thread counters reset (e.g. backend rotated threads); treat cumulative as this turn's usage.
+    return { ...cumulative };
+  }
+  const sub = (curr?: number, prev?: number): number | undefined =>
+    curr === undefined ? undefined : Math.max(0, curr - (prev ?? 0));
+  const inputTokens = sub(cumulative.inputTokens, baseline.inputTokens);
+  const cachedInputTokens = sub(cumulative.cachedInputTokens, baseline.cachedInputTokens);
+  const outputTokens = sub(cumulative.outputTokens, baseline.outputTokens);
+  const reasoningOutputTokens = sub(cumulative.reasoningOutputTokens, baseline.reasoningOutputTokens);
+  const thoughtTokens = sub(cumulative.thoughtTokens, baseline.thoughtTokens);
+  const totalTokens = sub(cumulative.totalTokens, baseline.totalTokens)
+    ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
+    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+  };
+}
+
+export function addSuperAgentUsage(base: SuperAgentUsage | undefined, delta: SuperAgentUsage): SuperAgentUsage {
+  if (!base) return { ...delta };
+  const add = (a?: number, b?: number): number | undefined =>
+    a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
+  const inputTokens = add(base.inputTokens, delta.inputTokens);
+  const cachedInputTokens = add(base.cachedInputTokens, delta.cachedInputTokens);
+  const outputTokens = add(base.outputTokens, delta.outputTokens);
+  const reasoningOutputTokens = add(base.reasoningOutputTokens, delta.reasoningOutputTokens);
+  const thoughtTokens = add(base.thoughtTokens, delta.thoughtTokens);
+  const totalTokens = add(base.totalTokens, delta.totalTokens)
+    ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
+    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+  };
 }
 
 const requiresNewerCodex = (model: unknown) => model === 'gpt-6.2-astra' || model === 'gpt-6.2-sol';
@@ -299,6 +399,8 @@ You have access to every capability across OpenMotion:
 1. Interactive HTML Websites, Prototypes, Slide Decks, Documents, Live Dashboards & WebGL Scenes (Design Studio — embedded live in Super Agent's right-hand Artifact Viewer):
    - Discover scenarios/templates/skills/design-systems with openmotion_design_catalog.
    - Edit attached/open Design projects in place via openmotion_design_edit(action="write", expectedRevision=..., requestId=...); otherwise create with openmotion_design_project(action="create", scenario=...) and write complete self-contained HTML/CSS/JS.
+   - Verify prototypes, apps, and slide decks with openmotion_design_verify(projectId=..., viewports=[...], steps=[...], checkExportedPptx=...) and visually inspect contactSheetPath via view_image (never shell out to host browsers like ego-browser or ad-hoc Python scripts).
+   - On openmotion_design_project(action="export"), share the registered download card and same-origin downloadUrl rather than local OS paths.
    - Present results with openmotion_present_artifact(kind="design-project", projectId=...) or openmotion_design_project(action="open").
    - Publish HTML deliverables online only when asked via openmotion_assets_use(action="web_publish", webPublish={command:"publish"|"status"|"unpublish"|"list", targetKind:"design"|"game"|"html"|"motion", ...}) or openmotion_design_project(action="deploy", projectId=...).
 2. Playable Single-Player Games (Game Studio):
@@ -343,6 +445,7 @@ Use the registered OpenMotion MCP tools (mcp__openmotion__*) and injected <openm
 1. Interactive HTML Websites, Apps, Slide Decks, Documents & WebGL (Design Studio — embedded live in Super Agent's Artifact Viewer):
    - Discover scenarios/templates/skills/design-systems with openmotion_design_catalog.
    - Edit attached/open Design projects in place via openmotion_design_edit(action="write", expectedRevision=..., requestId=...); otherwise create with openmotion_design_project(action="create", scenario=...) and write complete self-contained HTML/CSS/JS.
+   - Verify prototypes, apps, and slide decks with openmotion_design_verify(projectId=..., viewports=[...], steps=[...], checkExportedPptx=...) and inspect contactSheetPath (never shell out to host browsers or ad-hoc Python scripts); on export, share the download card / same-origin downloadUrl rather than local OS paths.
    - Present completed projects via openmotion_present_artifact(kind="design-project", projectId=...) or openmotion_design_project(action="open").
    - Publish HTML deliverables online only when asked via openmotion_assets_use(action="web_publish", ...) or openmotion_design_project(action="deploy", projectId=...).
 2. Playable Single-Player Games (Game Studio):
@@ -1290,12 +1393,15 @@ const assetModelsTool: AgentDynamicToolDef = {
 const workspaceResourcesTool: AgentDynamicToolDef = {
   type: 'function',
   name: 'openmotion_workspace_resources',
-  description: 'Search and list the unified OpenMotion workspace resource hub (Assets, Brand Kits, Motion Templates, Design Templates, Creative Skills, Design Skills, Design Projects, Motion Projects, Game Projects, Workflows, Models) so you can pick the best inputs and starting points.',
+  description: 'Search, filter, or summarize the unified OpenMotion workspace resource hub (Assets, Brand Kits, Motion Templates, Design Templates, Creative Skills, Design Skills, Design Projects, Motion Projects, Game Projects, Workflows, Models). Supports space/comma-separated bilingual OR keywords in query (e.g. "点击放置 生存" or "idle, survival"), optional genre/tags filters, and groupBy ("genre" | "kind") compact summaries.',
   inputSchema: {
     type: 'object',
     properties: {
       kind: { enum: ['all', 'asset', 'brand-kit', 'motion-template', 'design-template', 'skill', 'design-skill', 'design-project', 'motion-project', 'game-project', 'workflow', 'model', 'templates', 'skills', 'projects'] },
       query: { type: 'string', maxLength: 200 },
+      genre: { type: 'string', maxLength: 80 },
+      tags: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 20 },
+      groupBy: { enum: ['genre', 'kind'] },
       limit: { type: 'integer', minimum: 1, maximum: 150 },
     },
     additionalProperties: false,
@@ -1412,7 +1518,12 @@ function isAssetReadTool(toolName: string, args: Record<string, unknown>): boole
 function summarizeToolResult(tool: string, value: any, ok: boolean): string | undefined {
   if (!ok) return typeof value?.error === 'string' ? value.error : value?.error?.message || 'Tool failed';
   const name = normalizeOpenMotionToolName(tool);
-  if (name === 'openmotion_workspace_resources' && Array.isArray(value?.items)) return `${value.items.length} resource(s)`;
+  if (name === 'openmotion_workspace_resources') {
+    if (Array.isArray(value?.groups) && value.groups.length > 0 && (!Array.isArray(value?.items) || value.items.length === 0)) {
+      return `${value.groups.length} group(s)`;
+    }
+    if (Array.isArray(value?.items)) return `${value.items.length} resource(s)`;
+  }
   if (name === 'openmotion_capability_discover' && Array.isArray(value?.capabilities)) return `${value.capabilities.length} capability(s)`;
   if (value?.dryRun === true) return value?.selectedModel ? `Dry run · ${value.selectedModel}` : 'Dry run complete';
   if (value?.project?.title) return value.project.title;
@@ -3035,6 +3146,7 @@ export class SuperAgentConversations {
       const prevRuntimeId = chat.runtimeId || LOCAL_DIRECT_RUNTIME_ID;
       if (resolvedRuntimeId !== prevRuntimeId) {
         chat.threadId = undefined;
+        chat.threadUsage = undefined;
       }
       if (resolvedRuntimeId !== LOCAL_DIRECT_RUNTIME_ID || input.runtimeId) {
         chat.runtimeId = resolvedRuntimeId;
@@ -3054,6 +3166,7 @@ export class SuperAgentConversations {
           if (chat.messages.some(m => m.role === 'user')) chat.engineSwitchHistory = conversationDigest(chat);
           chat.engine = nextEngine;
           chat.threadId = undefined;
+          chat.threadUsage = undefined;
         }
       } else {
         const nextEngine: SuperAgentEngine = input.engine && localAgents.some(a => a.id === input.engine)
@@ -3066,6 +3179,7 @@ export class SuperAgentConversations {
           if (chat.messages.some(m => m.role === 'user')) chat.engineSwitchHistory = conversationDigest(chat);
           chat.engine = nextEngine;
           chat.threadId = undefined;
+          chat.threadUsage = undefined;
         }
         const agentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
 
@@ -3151,6 +3265,8 @@ export class SuperAgentConversations {
         turnStartedAt: startedAt,
         turnIndex: 1,
         isResume: Boolean(chat.threadId),
+        turnStartThreadUsage: chat.threadId && chat.threadUsage ? { ...chat.threadUsage } : undefined,
+        contextCompactedCount: 0,
         stage: 'resolve',
         reasoningStartedAt: new Map(),
         codexMessagePhases: new Map(),
@@ -3830,6 +3946,8 @@ export class SuperAgentConversations {
       },
       onStaleResume: () => {
         active.resumedFromStale = true;
+        active.turnStartThreadUsage = undefined;
+        active.chat.threadUsage = undefined;
       },
       onStatus: (phase, label, activeToolName) => {
         this.updateActivity(active, {
@@ -3974,8 +4092,7 @@ export class SuperAgentConversations {
         this.updateActivity(active, { plan: entries }, true);
       },
       onUsageUpdate: usage => {
-        active.chat.lastTurnUsage = usage;
-        this.updateActivity(active, { usage }, false);
+        this.recordTurnUsage(active, usage);
       },
       onApprovalRequest: async (kind, title, detail) => {
         const accepted = await this.approval(active, kind, title, detail);
@@ -3985,6 +4102,58 @@ export class SuperAgentConversations {
         return accepted;
       },
     };
+  }
+
+  private storeTurnUsageDelta(active: ActiveSuperAgentChat, delta: SuperAgentUsage): void {
+    const key = String(Math.max(1, active.turnIndex));
+    const nextMap: Record<string, SuperAgentUsage> = {
+      ...(active.chat.turnUsageDeltas ?? {}),
+      [key]: delta,
+    };
+    const keys = Object.keys(nextMap);
+    if (keys.length > 100) {
+      for (const oldKey of keys.slice(0, keys.length - 100)) {
+        delete nextMap[oldKey];
+      }
+    }
+    active.chat.turnUsageDeltas = nextMap;
+  }
+
+  private recordCumulativeThreadUsage(active: ActiveSuperAgentChat, cumulative: SuperAgentUsage): void {
+    active.hasCumulativeThreadUsage = true;
+    active.chat.threadUsage = cumulative;
+    const delta = computeTurnUsageDelta(cumulative, active.turnStartThreadUsage);
+    active.turnUsage = delta;
+    active.chat.lastTurnUsage = delta;
+    this.storeTurnUsageDelta(active, delta);
+    this.updateActivity(active, { usage: delta }, false);
+  }
+
+  private recordTurnUsage(active: ActiveSuperAgentChat, rawUsage: SuperAgentUsage): void {
+    const merged: SuperAgentUsage = {
+      ...(active.turnUsage ?? {}),
+      ...rawUsage,
+      ...(rawUsage.reasoningOutputTokens !== undefined && rawUsage.thoughtTokens === undefined
+        ? { thoughtTokens: rawUsage.reasoningOutputTokens }
+        : {}),
+    };
+    active.turnUsage = merged;
+    active.chat.lastTurnUsage = merged;
+    this.storeTurnUsageDelta(active, merged);
+    if (!active.hasCumulativeThreadUsage) {
+      active.chat.threadUsage = addSuperAgentUsage(active.turnStartThreadUsage, merged);
+    }
+    this.updateActivity(active, { usage: merged }, false);
+  }
+
+  private recordContextCompaction(active: ActiveSuperAgentChat, compactionId?: string, count = 1): void {
+    const increment = Math.max(1, Math.round(count));
+    if (compactionId) {
+      active.seenCompactionIds ??= new Set();
+      if (active.seenCompactionIds.has(compactionId)) return;
+      active.seenCompactionIds.add(compactionId);
+    }
+    active.contextCompactedCount = (active.contextCompactedCount ?? 0) + increment;
   }
 
   private buildDynamicTools(): AgentDynamicToolDef[] {
@@ -4320,12 +4489,16 @@ export class SuperAgentConversations {
           && category !== 'SPAWN_FAILED';
         if (!canRestartFresh) throw error;
         active.resumedFromStale = true;
+        active.turnStartThreadUsage = undefined;
+        active.chat.threadUsage = undefined;
         carriedHistory = conversationDigest(active.chat);
         result = await rpc.request('thread/start', { ...options, dynamicTools });
       }
       if (result === 'active_writer_conflict') {
         // Previous Codex thread still holds a stale writer lock after retries; start a fresh thread carrying history so the turn does not fail.
         active.threadLockRecovered = true;
+        active.turnStartThreadUsage = undefined;
+        active.chat.threadUsage = undefined;
         carriedHistory = carriedHistory || conversationDigest(active.chat);
         carriedHistoryReason = 'the previous session lock did not release in time';
         result = await rpc.request('thread/start', { ...options, dynamicTools });
@@ -4403,7 +4576,12 @@ export class SuperAgentConversations {
       if (active.stopped) return;
       if (ev.type === 'thread.started' && ev.threadId) {
         active.stage = 'session';
-        active.chat.threadId = String(ev.threadId).slice(0, 200);
+        const nextThreadId = String(ev.threadId).slice(0, 200);
+        if (active.chat.threadId && active.chat.threadId !== nextThreadId) {
+          active.turnStartThreadUsage = undefined;
+          active.chat.threadUsage = undefined;
+        }
+        active.chat.threadId = nextThreadId;
         void this.persist(active, true);
       } else if (ev.type === 'status.update') {
         if (ev.phase === 'thinking' || ev.phase === 'tool' || ev.phase === 'streaming') {
@@ -4443,8 +4621,17 @@ export class SuperAgentConversations {
       } else if (ev.type === 'plan.update') {
         this.updateActivity(active, { plan: ev.entries }, true);
       } else if (ev.type === 'usage.update') {
-        active.chat.lastTurnUsage = ev.usage;
-        this.updateActivity(active, { usage: ev.usage }, false);
+        const normalized = normalizeSuperAgentUsage(ev.usage);
+        if (normalized) {
+          if (ev.cumulative) {
+            this.recordCumulativeThreadUsage(active, normalized);
+          } else {
+            this.recordTurnUsage(active, normalized);
+          }
+        }
+      } else if (ev.type === 'context.compacted') {
+        const compactionId = typeof ev.itemId === 'string' && ev.itemId ? ev.itemId : undefined;
+        this.recordContextCompaction(active, compactionId, ev.count ?? 1);
       } else if (ev.type === 'message.delta') {
         active.stage = 'turn';
         const msgId = ev.messageId || fallbackMsgId;
@@ -5108,10 +5295,17 @@ export class SuperAgentConversations {
               sawProgress = true;
               active.stage = 'turn';
             }
+            if (event.type === 'system' && event.subtype === 'compact_boundary') {
+              this.recordContextCompaction(active, typeof event.uuid === 'string' ? event.uuid : undefined);
+            }
             if (event.type === 'system' && typeof event.session_id === 'string') {
             const evModel = typeof event.model === 'string' ? event.model.trim() : '';
             if (evModel && evModel !== 'default') active.effectiveModel = evModel;
             active.stage = 'turn';
+            if (active.chat.threadId && active.chat.threadId !== event.session_id) {
+              active.turnStartThreadUsage = undefined;
+              active.chat.threadUsage = undefined;
+            }
             active.chat.threadId = event.session_id;
             this.updateActivity(active, { phase: 'thinking' }, false);
             void this.persist(active, true);
@@ -5305,19 +5499,9 @@ export class SuperAgentConversations {
             }
           } else if (event.type === 'result') {
             finalizeReasoning();
-            if (event.usage && typeof event.usage === 'object') {
-              const u = event.usage;
-              const inputTokens = typeof u.input_tokens === 'number' ? u.input_tokens : undefined;
-              const outputTokens = typeof u.output_tokens === 'number' ? u.output_tokens : undefined;
-              if (inputTokens !== undefined || outputTokens !== undefined) {
-                const usage: SuperAgentUsage = {
-                  ...(inputTokens !== undefined ? { inputTokens } : {}),
-                  ...(outputTokens !== undefined ? { outputTokens } : {}),
-                  ...(inputTokens !== undefined && outputTokens !== undefined ? { totalTokens: inputTokens + outputTokens } : {}),
-                };
-                active.chat.lastTurnUsage = usage;
-                this.updateActivity(active, { usage }, false);
-              }
+            const usage = normalizeSuperAgentUsage(event.usage);
+            if (usage) {
+              this.recordTurnUsage(active, usage);
             }
             if (event.is_error || event.is_api_error_message) {
               throw new Error(typeof event.result === 'string' ? event.result : 'Claude turn failed');
@@ -5333,6 +5517,8 @@ export class SuperAgentConversations {
             active.resumedFromStale = true;
             const digest = conversationDigest(active.chat);
             active.chat.threadId = undefined;
+            active.chat.threadUsage = undefined;
+            active.turnStartThreadUsage = undefined;
             await this.persist(active, true);
             const fallbackPrompt = digest
               ? `<openmotion-compacted-history>\nThis conversation continues in a new Agent session because the previous session could not be resumed. Earlier messages:\n${digest}\n</openmotion-compacted-history>\n\n${turnPrompt}`
@@ -5659,6 +5845,8 @@ export class SuperAgentConversations {
             void this.persist(active, true);
           }).catch(() => {});
         }
+      } else if (item.type === 'contextCompaction') {
+        this.recordContextCompaction(active, item.id ? String(item.id) : undefined);
       }
       if (
         (item.type === 'commandExecution' || item.type === 'fileChange' || item.type === 'mcpToolCall' || item.type === 'webSearch')
@@ -5670,6 +5858,18 @@ export class SuperAgentConversations {
       ) {
         this.updateActivity(active, { phase: 'thinking' });
       }
+    } else if (
+      method === 'thread/compacted'
+      || method === 'context_compacted'
+      || method === 'codex/event/context_compacted'
+      || method === 'turn/context_compacted'
+    ) {
+      const compactionId = typeof p.itemId === 'string'
+        ? p.itemId
+        : typeof p.id === 'string'
+          ? p.id
+          : undefined;
+      this.recordContextCompaction(active, compactionId);
     } else if (method === 'turn/plan/updated' && Array.isArray(p.plan)) {
       const plan: SuperAgentPlanEntry[] = p.plan
         .filter((e: any) => e && typeof (e.step ?? e.content) === 'string')
@@ -5681,27 +5881,18 @@ export class SuperAgentConversations {
           };
         });
       this.updateActivity(active, { plan }, true);
-    } else if (method === 'thread/tokenUsage/updated' && p.tokenUsage?.total) {
-      const t = p.tokenUsage.total;
-      const usage: SuperAgentUsage = {
-        ...(typeof t.inputTokens === 'number' ? { inputTokens: t.inputTokens } : {}),
-        ...(typeof t.outputTokens === 'number' ? { outputTokens: t.outputTokens } : {}),
-        ...(typeof t.reasoningOutputTokens === 'number' ? { thoughtTokens: t.reasoningOutputTokens } : {}),
-        ...(typeof t.totalTokens === 'number' ? { totalTokens: t.totalTokens } : {}),
-      };
-      active.chat.lastTurnUsage = usage;
-      this.updateActivity(active, { usage }, false);
+    } else if (method === 'thread/tokenUsage/updated' && (p.tokenUsage?.total || p.tokenUsage?.last)) {
+      if (p.tokenUsage?.total) {
+        const cumulative = normalizeSuperAgentUsage(p.tokenUsage.total);
+        if (cumulative) this.recordCumulativeThreadUsage(active, cumulative);
+      } else if (p.tokenUsage?.last) {
+        const last = normalizeSuperAgentUsage(p.tokenUsage.last);
+        if (last) this.recordTurnUsage(active, last);
+      }
     } else if (method === 'turn/completed') {
-      if (p.turn?.usage && typeof p.turn.usage === 'object') {
-        const u = p.turn.usage;
-        const usage: SuperAgentUsage = {
-          ...(typeof u.input_tokens === 'number' ? { inputTokens: u.input_tokens } : typeof u.inputTokens === 'number' ? { inputTokens: u.inputTokens } : {}),
-          ...(typeof u.output_tokens === 'number' ? { outputTokens: u.output_tokens } : typeof u.outputTokens === 'number' ? { outputTokens: u.outputTokens } : {}),
-          ...(typeof u.total_tokens === 'number' ? { totalTokens: u.total_tokens } : typeof u.totalTokens === 'number' ? { totalTokens: u.totalTokens } : {}),
-        };
-        if (Object.keys(usage).length) {
-          active.chat.lastTurnUsage = usage;
-        }
+      const usage = normalizeSuperAgentUsage(p.turn?.usage);
+      if (usage) {
+        this.recordTurnUsage(active, usage);
       }
       if (!active.stopped && this.active.get(active.chat.id) === active) {
         const status = p.turn?.status;
@@ -5775,6 +5966,9 @@ export class SuperAgentConversations {
       return collectWorkspaceResources(this.store, {
         kind: typeof rawArgs.kind === 'string' ? rawArgs.kind : undefined,
         query: typeof rawArgs.query === 'string' ? rawArgs.query : undefined,
+        genre: typeof rawArgs.genre === 'string' ? rawArgs.genre : undefined,
+        tags: Array.isArray(rawArgs.tags) ? rawArgs.tags.filter((t): t is string => typeof t === 'string') : undefined,
+        groupBy: rawArgs.groupBy === 'genre' || rawArgs.groupBy === 'kind' ? rawArgs.groupBy : undefined,
         limit: typeof rawArgs.limit === 'number' ? rawArgs.limit : undefined,
       });
     }
@@ -6423,6 +6617,45 @@ export class SuperAgentConversations {
 
     if ((name === 'openmotion_present_artifact' || (name === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action)))) && value.artifact?.id) {
       return value.artifact as SuperAgentArtifact;
+    }
+
+    if (
+      (name === 'openmotion_design_project' && typeof args.action === 'string' && args.action === 'export')
+      || (name === 'opendesign_studio_action' && args.studio === 'design' && args.action === 'export')
+    ) {
+      if (typeof value.downloadUrl === 'string' && value.downloadUrl.startsWith('/') && typeof value.filename === 'string' && value.filename.trim()) {
+        const formatLabel = typeof value.format === 'string' && value.format.trim() ? value.format.trim().toUpperCase() : 'EXPORT';
+        const sizeBytes = typeof value.sizeBytes === 'number' && Number.isFinite(value.sizeBytes)
+          ? value.sizeBytes
+          : typeof value.bytes === 'number' && Number.isFinite(value.bytes)
+            ? value.bytes
+            : undefined;
+        const exportId = typeof value.exportId === 'string' && value.exportId.trim() ? value.exportId.trim() : randomUUID();
+        const projectId = typeof value.projectId === 'string' && value.projectId.trim()
+          ? value.projectId.trim()
+          : typeof args.projectId === 'string' && args.projectId.trim()
+            ? args.projectId.trim()
+            : undefined;
+        if (projectId) {
+          active.touchedDesignIds ??= new Set();
+          active.touchedDesignIds.add(projectId);
+        }
+        const stored = this.upsertTurnArtifact(active, {
+          id: `design-export:${projectId ?? 'project'}:${exportId}`,
+          kind: 'workspace-file',
+          title: value.filename.trim(),
+          subtitle: `${formatLabel} export`,
+          ...(projectId ? { projectId } : {}),
+          filePath: value.filename.trim(),
+          downloadUrl: value.downloadUrl,
+          ...(typeof value.mime === 'string' && value.mime.trim() ? { mimeType: value.mime.trim() } : {}),
+          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+          createdAt: now,
+          updatedAt: now,
+        }, false);
+        await this.persist(active, true);
+        return stored;
+      }
     }
 
     if (name === 'openmotion_design_project') {
@@ -7098,8 +7331,10 @@ export class SuperAgentConversations {
     }
     const finishedAt = Date.now();
     active.chat.lastTurnDurationMs = Math.max(0, finishedAt - active.turnStartedAt);
-    if (active.chat.turnActivity?.usage) {
-      active.chat.lastTurnUsage = active.chat.turnActivity.usage;
+    const resolvedTurnUsage = active.turnUsage ?? active.chat.turnActivity?.usage ?? active.chat.lastTurnUsage;
+    if (resolvedTurnUsage) {
+      active.chat.lastTurnUsage = resolvedTurnUsage;
+      this.storeTurnUsageDelta(active, resolvedTurnUsage);
     }
     active.chat.turnActivity = undefined;
     for (const msg of active.chat.messages) {
@@ -7180,10 +7415,12 @@ export class SuperAgentConversations {
         : 'completed';
     const rawIntent = active.chat.intent;
     const safeIntent = rawIntent && knownSuperAgentIntents.has(rawIntent) ? rawIntent : 'other';
-    const turnUsage = active.chat.lastTurnUsage;
-    const safeInt = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.min(86_400_000, Math.round(n)) : undefined;
-    const inputTokens = safeInt(turnUsage?.inputTokens);
-    const outputTokens = safeInt(turnUsage?.outputTokens);
+    const turnUsage = active.turnUsage ?? active.chat.lastTurnUsage;
+    const inputTokens = sanitizeSuperAgentTokenCount(turnUsage?.inputTokens);
+    const cachedInputTokens = sanitizeSuperAgentTokenCount(turnUsage?.cachedInputTokens);
+    const outputTokens = sanitizeSuperAgentTokenCount(turnUsage?.outputTokens);
+    const reasoningOutputTokens = sanitizeSuperAgentTokenCount(turnUsage?.reasoningOutputTokens ?? turnUsage?.thoughtTokens);
+    const contextCompactedCount = Math.min(86_400_000, Math.max(0, Math.round(active.contextCompactedCount ?? 0)));
     const runtimeKind = superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId);
     const failedStage: SuperAgentFailedStage | undefined = turnOutcome === 'failed'
       ? (errorAttribution?.error_code === 'RUNTIME_UNAVAILABLE'
@@ -7213,7 +7450,10 @@ export class SuperAgentConversations {
       resumed_from_stale: Boolean(active.resumedFromStale),
       changed_file_count: turnChangedFileCount,
       ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
+      ...(cachedInputTokens !== undefined ? { cached_input_tokens: cachedInputTokens } : {}),
       ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
+      ...(reasoningOutputTokens !== undefined ? { reasoning_output_tokens: reasoningOutputTokens } : {}),
+      ...(contextCompactedCount > 0 ? { context_compacted_count: contextCompactedCount } : {}),
       ...(active.threadLockRecovered ? { thread_lock_recovered: true } : {}),
       ...(errorAttribution ?? {}),
       ...(errorSignature ? { error_signature: errorSignature } : {}),
@@ -7238,6 +7478,7 @@ export class SuperAgentConversations {
         finishedAt,
         durationMs: active.chat.lastTurnDurationMs ?? 0,
         usage: turnUsage,
+        contextCompactedCount,
         error,
         touchedProjectIds,
         touchedGameIds: [...(active.touchedGameIds ?? [])],
@@ -7310,6 +7551,7 @@ export class SuperAgentConversations {
     chat.compactedSummary = summary;
     chat.compactedAt = Date.now();
     chat.threadId = undefined;
+    chat.threadUsage = undefined;
     chat.messages.push({
       id: randomUUID(),
       role: 'assistant',

@@ -2371,7 +2371,7 @@ export function ExecutionTimeline({
                 : turn.artifacts;
               const presentations = otherArtifacts.filter(artifact => explicitIds.has(artifact.id));
               const deliverableArtifacts = isActiveTurn ? [] : [...otherArtifacts.filter(artifact =>
-                artifact.kind !== 'workspace-file' && !explicitIds.has(artifact.id),
+                (artifact.kind !== 'workspace-file' || Boolean(artifact.downloadUrl)) && !explicitIds.has(artifact.id),
               ), ...(storeImages ?? [])];
               const isConsumerCreativeTurn = Boolean(chat.intent && chat.intent !== 'coding');
               const primaryKinds = new Set<SuperAgentArtifact['kind']>([
