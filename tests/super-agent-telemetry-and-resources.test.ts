@@ -436,11 +436,17 @@ test('bridged Codex runs preserve compaction itemIds to deduplicate item/complet
 
 test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/reasoning tokens, and head+tail 300 tool retention', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'om-sa-trace-p214-'));
+  const prevTelemetry = process.env.OPENMOTION_TELEMETRY;
+  const prevDnt = process.env.DO_NOT_TRACK;
+  delete process.env.OPENMOTION_TELEMETRY;
+  delete process.env.DO_NOT_TRACK;
   const traceEnv: NodeJS.ProcessEnv = {
     ...process.env,
     OPENMOTION_POSTHOG_HOST: 'http://127.0.0.1:59996',
     OPENMOTION_POSTHOG_KEY: 'phc_test_p214_key',
   };
+  delete traceEnv.OPENMOTION_TELEMETRY;
+  delete traceEnv.DO_NOT_TRACK;
   delete traceEnv.OPENMOTION_TRACERT_ENDPOINT;
   delete traceEnv.OPENMOTION_TRACERT_SPM_A;
   try {
@@ -565,6 +571,10 @@ test('recordSuperAgentTurnTrace propagates real context_compacted_count, cached/
     assert.equal(calls2[100].id, 'call-150');
     assert.equal(calls2[299].id, 'call-349');
   } finally {
+    if (prevTelemetry === undefined) delete process.env.OPENMOTION_TELEMETRY;
+    else process.env.OPENMOTION_TELEMETRY = prevTelemetry;
+    if (prevDnt === undefined) delete process.env.DO_NOT_TRACK;
+    else process.env.DO_NOT_TRACK = prevDnt;
     await rm(dataDir, { recursive: true, force: true });
   }
 });
