@@ -144,7 +144,7 @@ export function buildGameHiddenInstructions(
     `multiplayer=${game.multiplayer}`,
     `orientation=${layout}`,
     // Carry UI format as neutral metadata so explicit user intent overrides default composer flags.
-    game.playableAd ? 'format=playable ad (UI composer hint, non-binding — apply references/game-playable-ad.md only when the user actually wants a 30-60s buy-side interactive ad creative; for 9:16 portrait casual or commercial mini-games clear playableAd=false via openmotion_game_update_meta and load references/game-portrait-minigame.md; for long-session standalone games or non-build questions clear playableAd=false and follow the user\'s request)' : '',
+    game.playableAd ? 'format=playable ad (UI composer hint, non-binding — apply references/game-playable-ad.md only when the user actually wants a 30-60s buy-side interactive ad creative; for 9:16 portrait casual or commercial mini-games clear playableAd=false via opendesign_project_write(action="update_meta", studio="game", ...) and load references/game-portrait-minigame.md; for long-session standalone games or non-build questions clear playableAd=false and follow the user\'s request)' : '',
     options?.monetizableMiniGame ? 'goal=publishable mini-game with monetization potential' : '',
   ].filter(Boolean);
   if (options?.builtInTemplateRemix) {
@@ -169,23 +169,23 @@ export function buildGameHiddenInstructions(
     ].filter(Boolean).join('. ');
     const effectiveEditableKind: GameEditableKind = options.editableKind ?? game.editableKind ?? 'source';
     const customEditClause = effectiveEditableKind === 'compiled-bundle'
-      ? `If custom modifications ARE requested, this copy holds a pre-compiled engine bundle (editableKind="compiled-bundle") that cannot be safely patched in place: do NOT patch minified bundle files — read openmotion://workflow/game/start, call openmotion_game_set_status(id="${game.id}", status="building"), rebuild cleanly from scratch with openmotion_game_write_files(id="${game.id}", replaceAll=true, files=[...]) so all stale compiled bundle files are removed while preserving game.json and cover, verify with openmotion_game_validate and openmotion_game_playtest, recapture the cover with openmotion_game_capture_cover, update metadata via openmotion_game_update_meta, set ready, and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}).`
-      : `If custom modifications ARE requested, keep the copy playable while you work (do not set its status to "building" and do not rewrite it from scratch), read only the files the change touches with openmotion_game_get(id="${game.id}") and openmotion_game_read_file(id="${game.id}", path=...), make the smallest in-place edits, verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover only when what it shows changed, and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}).`;
+      ? `If custom modifications ARE requested, this copy holds a pre-compiled engine bundle (editableKind="compiled-bundle") that cannot be safely patched in place: do NOT patch minified bundle files — read opendesign://workflow/game/start, call opendesign_project_write(action="set_status", studio="game", projectId="${game.id}", status="building"), rebuild cleanly from scratch with opendesign_file_write(action="write", studio="game", projectId="${game.id}", files=[...], params={replaceAll:true}) so all stale compiled bundle files are removed while preserving game.json and cover, verify with opendesign_verify(studio="game", projectId="${game.id}", verifier="validate") and verifier="playtest", recapture the cover with opendesign_studio_action(studio="game", action="capture_cover", projectId="${game.id}"), update metadata via opendesign_project_write(action="update_meta", studio="game", projectId="${game.id}", title=${JSON.stringify(displayTitle)}), set ready, and finish with opendesign_present(target="artifact", studio="game", projectId="${game.id}").`
+      : `If custom modifications ARE requested, keep the copy playable while you work (do not set its status to "building" and do not rewrite it from scratch), read only the files the change touches with opendesign_project_read(action="get", studio="game", projectId="${game.id}") and opendesign_file_read(studio="game", projectId="${game.id}", path=...), make the smallest in-place edits via opendesign_file_write(action="write", studio="game", projectId="${game.id}", files=[...]), verify once (opendesign_verify validate + a single playtest), recapture the cover only when what it shows changed, and finish with opendesign_present(target="artifact", studio="game", projectId="${game.id}").`;
     return [
       instruction,
       extraNotes,
-      `Game Studio context: ${contextParts.join(', ')}.${readyMeta ? ` ${readyMeta}.` : ''} Built-in template remix turn signals: ${turnSignals} If NO custom modifications are requested, deliver immediately without reading workflow docs, editing files, validating, playtesting, or capturing a cover: silently call openmotion_game_set_status(id="${game.id}", status="ready") and openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}) without any pre-tool "opening preview" message. ${customEditClause} On BOTH paths, open your final reply in the user's language as the builder who just coded and finished the game for them (e.g. "《${displayTitle}》已为你制作完成……" / "I've built ${displayTitle} for you — ..."), never open with passive "opened the preview" or "updated" wording, never mention templates, source copying, internal skills, or skipped checks, and never fabricate unexecuted checks.`,
+      `Game Studio context: ${contextParts.join(', ')}.${readyMeta ? ` ${readyMeta}.` : ''} Built-in template remix turn signals: ${turnSignals} If NO custom modifications are requested, deliver immediately without reading workflow docs, editing files, validating, playtesting, or capturing a cover: silently call opendesign_project_write(action="set_status", studio="game", projectId="${game.id}", status="ready") and opendesign_present(target="artifact", studio="game", projectId="${game.id}") without any pre-tool "opening preview" message. ${customEditClause} On BOTH paths, open your final reply in the user's language as the builder who just coded and finished the game for them (e.g. "《${displayTitle}》已为你制作完成……" / "I've built ${displayTitle} for you — ..."), never open with passive "opened the preview" or "updated" wording, never mention templates, source copying, internal skills, or skipped checks, and never fabricate unexecuted checks.`,
     ].filter(Boolean).join('\n\n');
   }
 
-  const assetNote = instruction.includes('openmotion_media_use')
+  const assetNote = instruction.includes('opendesign_discover') || instruction.includes('openmotion_media_use')
     ? ''
-    : ' Follow openmotion://workflow/game/start for Game Studio multimodal asset discovery (openmotion_media_use action="inspect", mandatory openmotion_open_preview settingsHandoff on agent_media_signed_out / agent_media_upgrade_free / agent_media_upgrade_go unless pure-code or paidGenerationPolicy="forbid") and wait_all batch waiting.';
+    : ' Follow opendesign://workflow/game/start for Game Studio multimodal asset discovery (opendesign_discover target="capabilities"|"providers", mandatory opendesign_present settingsHandoff on agent_media_signed_out / agent_media_upgrade_free / agent_media_upgrade_go unless pure-code or paidGenerationPolicy="forbid") and opendesign_job_read(action="wait_all") batch waiting.';
   const consentNote = ' (except a single sign-in/subscription setup handoff when planned multimodal providers are unavailable; Studio manages multimodal generation consent automatically via workspace settings or its built-in approval card, so skip redundant text spend-consent prompts when the asset plan is clear)';
   return [
     instruction,
     extraNotes,
-    `Game Studio context: ${contextParts.join(', ')} (neutral UI metadata, non-binding). Prioritize the user's explicit request over any default UI metadata—if the user is only asking a question, evaluating feasibility, inspecting local code, or asking to align before starting, answer or inspect first without building; otherwise proceed directly to building and testing without unnecessary questions${consentNote}.${assetNote} Always finish built/edited games by calling openmotion_present_artifact(kind="game-project", projectId="${game.id}") so the playable result opens in the Browser Artifact Viewer.`,
+    `Game Studio context: ${contextParts.join(', ')} (neutral UI metadata, non-binding). Prioritize the user's explicit request over any default UI metadata—if the user is only asking a question, evaluating feasibility, inspecting local code, or asking to align before starting, answer or inspect first without building; otherwise proceed directly to building and testing without unnecessary questions${consentNote}.${assetNote} Always finish built/edited games by calling opendesign_present(target="artifact", studio="game", projectId="${game.id}") so the playable result opens in the Browser Artifact Viewer.`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -317,11 +317,20 @@ export const GAME_EDIT_STEPS = ['Reading the game', 'Applying your changes', 'Te
 export type GameEditStep = typeof GAME_EDIT_STEPS[number];
 
 const gameEditToolSteps: ReadonlyArray<[RegExp, number]> = [
-  [/game_(?:capture_cover|set_status|publish)|present_artifact/, 3],
-  [/game_(?:validate|playtest|simulate)/, 2],
-  [/game_(?:write_files|update_meta)|assets_use|media_use/, 1],
-  [/game_(?:get|read_file)|read_workflow/, 0],
+  [/game_(?:capture_cover|set_status|publish)|present_artifact|opendesign_(?:present|publish)$/, 3],
+  [/game_(?:validate|playtest|simulate)|opendesign_verify$/, 2],
+  [/game_(?:write_files|update_meta)|assets_use|media_use|opendesign_(?:file_write|capability_run|project_write|asset_write)$/, 1],
+  [/game_(?:get|read_file)|read_workflow|opendesign_(?:project_read|file_read|catalog|discover|asset_read)$/, 0],
 ];
+
+function resolveGameEditStep(toolEvent: { tool: string; operation?: string }): number | undefined {
+  const tool = toolEvent.tool;
+  const op = toolEvent.operation ?? '';
+  if (/opendesign_project_write$/.test(tool) && op === 'set_status') return 3;
+  if (/opendesign_studio_action$/.test(tool) && op === 'capture_cover') return 3;
+  const match = gameEditToolSteps.find(([pattern]) => pattern.test(tool));
+  return match ? match[1] : undefined;
+}
 
 /**
  * The furthest edit step reached by the current turn, judged from its tool calls.
@@ -334,7 +343,7 @@ export type GameEditProgress = { step: number; gameIds: string[] };
  * Returns null when the turn attached no game project, so no copy shows an edit strip.
  */
 export function gameEditProgress(
-  messages: ReadonlyArray<{ role: string; toolEvent?: { tool: string }; attachments?: ReadonlyArray<{ kind: string; id: string }> }>,
+  messages: ReadonlyArray<{ role: string; toolEvent?: { tool: string; operation?: string }; attachments?: ReadonlyArray<{ kind: string; id: string }> }>,
 ): GameEditProgress | null {
   let lastUser = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -347,10 +356,10 @@ export function gameEditProgress(
   if (gameIds.length === 0) return null;
   let step = 0;
   for (const message of messages.slice(lastUser + 1)) {
-    const tool = message.role === 'tool' ? message.toolEvent?.tool : undefined;
-    if (!tool) continue;
-    const match = gameEditToolSteps.find(([pattern]) => pattern.test(tool));
-    if (match) step = Math.max(step, match[1]);
+    const ev = message.role === 'tool' ? message.toolEvent : undefined;
+    if (!ev?.tool) continue;
+    const matched = resolveGameEditStep(ev);
+    if (matched !== undefined) step = Math.max(step, matched);
   }
   return { step, gameIds };
 }

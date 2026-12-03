@@ -477,6 +477,155 @@ rl.on('line', line => {
   }
 }));
 
+test('ACP mcp-http-relay advertises 15 lean Kernel v2 opendesign_* tools (< 28 KB) and executes them end-to-end', () => fixture(async store => {
+  const { Phase1Service } = await import('../phase1.ts');
+  const { gatewayFor } = await import('../gateway/service.ts');
+  gatewayFor(store).options.detect = async () => [
+    { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
+  ];
+  const phase1 = new Phase1Service(store, process.cwd(), {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: task => task(),
+    cancel: async () => ({ cancelled: true }),
+  });
+  const scriptDir = await mkdtemp(path.join(os.tmpdir(), 'openmotion-acp-kv2-'));
+  const acpBin = path.join(scriptDir, 'mock-acp-kv2.mjs');
+  const script = `#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import readline from 'node:readline';
+
+let mcpCfg = null;
+const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
+const notif = update => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'acp-kv2-1', update } });
+
+async function runRelaySequence() {
+  if (!mcpCfg) throw new Error('missing mcpCfg');
+  const env = { ...process.env };
+  for (const item of mcpCfg.env || []) env[item.name] = item.value;
+  return await new Promise((resolve, reject) => {
+    const child = spawn(mcpCfg.command, mcpCfg.args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const out = {};
+    let stderr = '';
+    const rl = readline.createInterface({ input: child.stdout });
+    rl.on('line', line => {
+      try {
+        const msg = JSON.parse(line);
+        if (msg.id === 1) {
+          out.init = msg.result;
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\\n');
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\\n');
+        } else if (msg.id === 2) {
+          out.tools = msg.result.tools;
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'opendesign://workflow/game/start' } }) + '\\n');
+        } else if (msg.id === 3) {
+          out.workflow = msg.result;
+          child.stdin.write(JSON.stringify({
+            jsonrpc: '2.0',
+            id: 4,
+            method: 'tools/call',
+            params: { name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-image', model: 'codex:image-generation', prompt: 'pixel fox', dryRun: true } },
+          }) + '\\n');
+        } else if (msg.id === 4) {
+          out.dryRun = msg.result;
+          child.stdin.write(JSON.stringify({
+            jsonrpc: '2.0',
+            id: 5,
+            method: 'tools/call',
+            params: { name: 'opendesign_project_write', arguments: { action: 'create', studio: 'design', scenario: 'prototype', title: 'Kernel V2 ACP Demo', requestId: 'req-kv2-acp-1' } },
+          }) + '\\n');
+        } else if (msg.id === 5) {
+          out.created = msg.result;
+          child.stdin.end();
+          resolve(out);
+        }
+      } catch {}
+    });
+    child.on('error', reject);
+    child.on('exit', code => {
+      if (!out.created) reject(new Error('relay exited ' + code + ' ' + stderr));
+    });
+    child.stderr.on('data', d => { stderr += d.toString(); });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'antigravity-mock', version: '1.5.13' } } }) + '\\n');
+  });
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', async line => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false } } });
+  } else if (msg.method === 'session/new') {
+    mcpCfg = msg.params?.mcpServers?.[0] || null;
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'acp-kv2-1' } });
+  } else if (msg.method === 'session/prompt') {
+    const seq = await runRelaySequence();
+    notif({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-kv2-dry',
+      name: 'mcp_openmotion_opendesign_capability_run',
+      title: 'opendesign_capability_run',
+      rawInput: { capabilityId: 'text-to-image', prompt: 'pixel fox', dryRun: true },
+      status: 'completed',
+      rawOutput: seq.dryRun?.content?.[0]?.text || '{}',
+    });
+    notif({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-kv2-create',
+      name: 'mcp_openmotion_opendesign_project_write',
+      title: 'opendesign_project_write',
+      rawInput: { action: 'create', studio: 'design', scenario: 'prototype', title: 'Kernel V2 ACP Demo' },
+      status: 'completed',
+      rawOutput: seq.created?.content?.[0]?.text || '{}',
+    });
+    notif({
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'text',
+        text: JSON.stringify({
+          toolCount: seq.tools.length,
+          toolBytes: Buffer.byteLength(JSON.stringify(seq.tools), 'utf8'),
+          allOpendesign: seq.tools.every(t => t.name.startsWith('opendesign_')),
+          hasWorkflowText: Boolean(seq.workflow?.contents?.[0]?.text?.includes('opendesign_project_write')),
+          dryRunOk: !seq.dryRun?.isError && JSON.parse(seq.dryRun.content[0].text).dryRun === true,
+          dryRunRaw: seq.dryRun,
+        }),
+      },
+    });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`;
+  await writeFile(acpBin, script, { mode: 0o755 });
+
+  const service = new SuperAgentConversations(store, {
+    resolve: async bin => (bin === 'agy' ? acpBin : null),
+  });
+  try {
+    const chat = await service.create({ engine: 'antigravity', model: 'gemini-4-neon', permissionMode: 'auto' });
+    await service.start(chat.id, { requestId: 'req-acp-kv2-1', text: 'Verify Kernel v2 over ACP relay' }, {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => phase1,
+    });
+    const done = await service.waitForChat(chat.id);
+    assert.equal(done.state, 'idle', `Expected idle, got ${done.state} (${done.error || ''})`);
+    const assistant = done.messages.find(m => m.role === 'assistant');
+    assert.ok(assistant);
+    const summary = JSON.parse(assistant.text);
+    assert.equal(summary.toolCount, 15);
+    assert.equal(summary.allOpendesign, true);
+    assert.ok(summary.toolBytes < 28_000, `Expected < 28 KB total tools/list over ACP relay, got ${summary.toolBytes}`);
+    assert.equal(summary.hasWorkflowText, true);
+    assert.equal(summary.dryRunOk, true, JSON.stringify(summary.dryRunRaw));
+    assert.ok(done.messages.some(m => m.role === 'tool' && m.toolEvent?.tool === 'opendesign_capability_run' && m.toolEvent?.status === 'completed'));
+    assert.ok(done.artifacts.some(a => a.kind === 'design-project' && a.title === 'Kernel V2 ACP Demo'));
+  } finally {
+    await service.close();
+    await rm(scriptDir, { recursive: true, force: true });
+  }
+}));
+
 test('SuperAgentConversations normalizes Codex reasoning, commandExecution, fileChange, plan, and token usage', () => fixture(async store => {
   class RichCodexRpc {
     onNotification: (msg: any) => void;

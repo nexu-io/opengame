@@ -39,6 +39,8 @@ export type KernelDispatchOptions = {
   capabilityRunExecutor?: typeof capabilityRun;
   /** Optional injectable WebPublishService override for isolated cloud_web publish tests. */
   webPublishService?: WebPublishService;
+  /** Optional abort signal forwarded to long-polling wait_all operations. */
+  signal?: AbortSignal;
 };
 
 type StudioId = 'game' | 'design' | 'motion';
@@ -1148,6 +1150,7 @@ export async function dispatchKernelTool(
         host,
         mcpChannel,
         emitUpgradeLinkResult,
+        options.signal,
       );
     }
 

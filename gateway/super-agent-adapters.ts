@@ -245,7 +245,7 @@ function unwrapToolNameAndArgs(
     if (typeof metaToolName === 'string' && metaToolName.trim()) {
       cleanName = metaToolName.trim();
     } else if (typeof metaTitle === 'string') {
-      const match = metaTitle.match(/(?:mcp_+openmotion_+)?(openmotion_[a-z0-9_]+)/);
+      const match = metaTitle.match(/(?:mcp_+(?:openmotion|opendesign|opengame)_+)?((?:openmotion|opendesign)_[a-z0-9_]+)/);
       if (match) cleanName = match[1];
     }
   }

@@ -2730,7 +2730,7 @@ test('Codex and Claude Super Agent prompts stay single-owner slimmed without sta
     assert.doesNotMatch(prompt, /openmotion_generate_asset/);
     assert.doesNotMatch(prompt, /keep game assets inline in index\.html/i);
     assert.doesNotMatch(prompt, /Game Studio no-nag boundary/);
-    assert.match(prompt, /including Game Studio multimodal-first builds[\s\S]*MUST call openmotion_open_preview/);
+    assert.match(prompt, /including Game Studio multimodal-first builds[\s\S]*MUST call opendesign_present/);
     assert.match(prompt, /requires subscribing to OpenDesign Plus/);
     assert.doesNotMatch(prompt, /also offer building a code-placeholder prototype first/i);
     assert.doesNotMatch(prompt, /build a playable code-placeholder prototype first/i);
@@ -2740,8 +2740,8 @@ test('Codex and Claude Super Agent prompts stay single-owner slimmed without sta
     assert.match(prompt, /deliver immediately with zero rebuild/);
     assert.match(prompt, /never say you copied a template/i);
     assert.match(prompt, /edit the existing files in place/);
-    assert.match(prompt, /openmotion_game_simulate only when hasLogicModule is true/i);
-    assert.match(prompt, /openmotion_read_workflow\(workflow="game", section="wechat"\)/);
+    assert.match(prompt, /opendesign_verify\(studio="game", verifier="simulate"\) only when hasLogicModule is true/i);
+    assert.match(prompt, /opendesign_catalog\(kind="workflows", action="get", id="game\/wechat"\)/);
     assert.match(prompt, /Publish → WeChat Mini Game panel/);
     assert.doesNotMatch(prompt, /panel shows only progress/i);
     assert.doesNotMatch(prompt, /key-file chooser and the preview QR under your message/i);
@@ -4131,7 +4131,9 @@ test('Super Agent carries Codex history when reconnecting after a replacement th
   };
   await turn('req-1', 'Make a stacking game');
   const first = requests.find(r => r.method === 'thread/start')!;
-  assert.ok(first.params.dynamicTools.some((tool: any) => tool.name === 'openmotion_game_wechat'));
+  assert.ok(first.params.dynamicTools.some((tool: any) => tool.name === 'opendesign_publish'));
+  assert.equal(first.params.dynamicTools.some((tool: any) => tool.name === 'openmotion_assets_use'), false);
+  assert.equal(first.params.dynamicTools.length, 15);
   // A thread started before an upgrade: it does not have the tools this version offers.
   const saved = await service.get(chat.id);
   assert.equal(saved.threadId, 'thr-1');
@@ -7261,6 +7263,264 @@ test('carries unfinished game draft across turns, reuses untouched draft on dupl
       () => games.reuseDraft(editedDraft.game.id, { prompt: 'Bad', multiplayer: true }),
       /single-player/i,
     );
+  } finally {
+    await service.close();
+  }
+}));
+
+test('Super Agent exposes the lean 15-tool OpenDesign Kernel v2 and preserves all Studio interactive hooks', () => fixture(async store => {
+  // 1. normalizeOpenMotionToolName strips host/server prefixes for both openmotion_* and opendesign_*
+  const { normalizeOpenMotionToolName } = await import('../shared/super-agent.ts');
+  const { extractActionCardFromTool } = await import('../gateway/super-agent.ts');
+  assert.equal(normalizeOpenMotionToolName('mcp_openmotion_opendesign_capability_run'), 'opendesign_capability_run');
+  assert.equal(normalizeOpenMotionToolName('mcp__openmotion__opendesign_verify'), 'opendesign_verify');
+  assert.equal(normalizeOpenMotionToolName('openmotion_opendesign_present'), 'opendesign_present');
+  assert.equal(normalizeOpenMotionToolName('opendesign_opendesign_discover'), 'opendesign_discover');
+  assert.equal(normalizeOpenMotionToolName('opendesign_job_read'), 'opendesign_job_read');
+
+  // 2. extractActionCardFromTool handles Kernel v2 provider handoff, cloud_web sign-in, and media errors
+  const providerCard = extractActionCardFromTool(
+    'mcp_openmotion_opendesign_present',
+    { target: 'workspace_surface', surface: 'providers', entry: 'agent_media_upgrade_free' },
+    { previewUrl: 'http://127.0.0.1:4173/settings/providers' },
+    true,
+  );
+  assert.equal(providerCard?.kind, 'upgrade_free');
+  const cloudWebSignInCard = extractActionCardFromTool(
+    'opendesign_publish',
+    { target: 'cloud_web', action: 'publish', studio: 'game', projectId: 'g-42' },
+    { error: 'OPENDESIGN_SIGN_IN_REQUIRED: Sign in with OpenDesign to publish.' },
+    false,
+  );
+  assert.equal(cloudWebSignInCard?.kind, 'web_publish_sign_in');
+  assert.equal(cloudWebSignInCard?.targetKind, 'game');
+  assert.equal(cloudWebSignInCard?.targetId, 'g-42');
+  const lowBalanceCard = extractActionCardFromTool(
+    'opendesign_capability_run',
+    { capabilityId: 'text-to-image', model: 'account:gpt-image-2.6-flare' },
+    { error: 'OpenDesign balance is too low (402 insufficient_balance)' },
+    false,
+  );
+  assert.equal(lowBalanceCard?.kind, 'top_up');
+
+  // 3. End-to-end Super Agent turn over the 15-tool Kernel v2 (Codex dynamicTools + Claude/ACP HTTP MCP bridge)
+  const tracked: Array<{ event: string; properties: Record<string, unknown> }> = [];
+  const tracking = {
+    track(event: string, properties: Record<string, unknown>) {
+      tracked.push({ event, properties });
+    },
+    async flush() {},
+  };
+  const { gatewayFor } = await import('../gateway/service.ts');
+  gatewayFor(store).options.detect = async () => [
+    { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
+  ];
+  const phase1 = new Phase1Service(store, process.cwd(), {
+    origin: () => 'http://127.0.0.1:4173',
+    nativeUrl: () => undefined,
+    openProject: async () => {},
+    mutation: task => task(),
+    cancel: async () => ({ cancelled: true }),
+    tracking: tracking as any,
+  });
+
+  let advertisedTools: any[] = [];
+  let discoverResult: any;
+  let dryRunResult: any;
+  let presentResult: any;
+  let commentGuardError = '';
+  let createdGameId = '';
+
+  class KernelV2MockRpc {
+    private onMessage: (m: any) => void;
+    private nextId = 100;
+    private pending = new Map<number, (payload: any) => void>();
+    constructor(_bin: string, _cwd: string, onMessage: (m: any) => void) {
+      this.onMessage = onMessage;
+    }
+    private callTool(callId: string, tool: string, args: Record<string, unknown>): Promise<any> {
+      const id = this.nextId++;
+      return new Promise(resolve => {
+        this.pending.set(id, resolve);
+        this.onMessage({ id, method: 'item/tool/call', params: { callId, tool, arguments: args } });
+      });
+    }
+    send(payload: any) {
+      const resolver = typeof payload?.id === 'number' ? this.pending.get(payload.id) : undefined;
+      if (resolver) {
+        this.pending.delete(payload.id);
+        resolver(payload.result ?? payload);
+      }
+    }
+    async start() {}
+    async request(method: string, params: any) {
+      if (method === 'initialize') return { userAgent: 'codex-cli/0.2.0' };
+      if (method === 'thread/start') {
+        advertisedTools = params.dynamicTools ?? [];
+        return { thread: { id: 'thr-kernel-v2' } };
+      }
+      if (method === 'turn/start') {
+        queueMicrotask(async () => {
+          const disc = await this.callTool('c-discover', 'opendesign_discover', {
+            target: 'capabilities',
+            action: 'list',
+            modality: 'image',
+          });
+          discoverResult = JSON.parse(disc.contentItems[0].text);
+
+          const dry = await this.callTool('c-dryrun', 'opendesign_capability_run', {
+            capabilityId: 'text-to-image',
+            model: 'codex:image-generation',
+            prompt: 'neon fox sprite',
+            dryRun: true,
+          });
+          dryRunResult = JSON.parse(dry.contentItems[0].text);
+
+          const created = await this.callTool('c-create', 'opendesign_project_write', {
+            action: 'create',
+            studio: 'game',
+            prompt: 'Neon drift micro game',
+            genre: 'racing',
+          });
+          const createdPayload = JSON.parse(created.contentItems[0].text);
+          createdGameId = createdPayload.game.id;
+
+          await this.callTool('c-status', 'opendesign_project_write', {
+            action: 'set_status',
+            studio: 'game',
+            projectId: createdGameId,
+            status: 'building',
+          });
+          await this.callTool('c-write', 'opendesign_file_write', {
+            action: 'write',
+            studio: 'game',
+            projectId: createdGameId,
+            files: [{
+              path: 'index.html',
+              content: '<!doctype html><meta charset="utf-8"><title>Neon Drift</title><canvas id="c" width="640" height="360"></canvas><script>const c=document.getElementById("c").getContext("2d");c.fillRect(0,0,640,360);</script>',
+            }],
+          });
+          await this.callTool('c-validate', 'opendesign_verify', {
+            studio: 'game',
+            projectId: createdGameId,
+            verifier: 'validate',
+          });
+          const presented = await this.callTool('c-present', 'opendesign_present', {
+            target: 'artifact',
+            studio: 'game',
+            projectId: createdGameId,
+          });
+          presentResult = JSON.parse(presented.contentItems[0].text);
+
+          const badComment = await this.callTool('c-comment', 'opendesign_studio_action', {
+            studio: 'design',
+            projectId: 'proj-a',
+            action: 'comments',
+            params: { subAction: 'delete', commentId: '00000000-0000-4000-8000-000000000001' },
+          });
+          commentGuardError = badComment.contentItems[0].text;
+
+          this.onMessage({ method: 'item/agentMessage/delta', params: { itemId: 'msg-1', delta: 'Built Neon Drift via Kernel v2.' } });
+          this.onMessage({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+        });
+        return { turn: { id: 'turn-1' } };
+      }
+      return {};
+    }
+    close() {}
+    async closeAndWait() {}
+  }
+
+  const service = new SuperAgentConversations(store, {
+    resolve: async () => '/usr/local/bin/codex',
+    rpc: KernelV2MockRpc as unknown as typeof AssetAgentRpc,
+    tracking: tracking as any,
+  });
+
+  try {
+    await service.updatePreferences({ autoMultimodalGeneration: false });
+    const chat = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+    await service.start(
+      chat.id,
+      {
+        requestId: 'kv2-turn-1',
+        text: 'Build a neon drift game',
+        attachments: [{
+          id: 'comment-att-1',
+          kind: 'browser-annotation',
+          title: 'Design comment',
+          annotation: {
+            mode: 'design-comment',
+            pageUrl: 'http://127.0.0.1:4173/design/proj-a',
+            projectId: 'proj-a',
+            commentId: '00000000-0000-4000-8000-000000000099',
+          },
+        }],
+      },
+      { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
+    );
+    const done = await service.waitForChat(chat.id);
+    assert.equal(done.state, 'idle');
+
+    // Strictly 15 lean Kernel v2 tools (< 28 KB total, zero legacy openmotion_* bloat)
+    assert.equal(advertisedTools.length, 15);
+    assert.ok(advertisedTools.every((t: any) => t.name.startsWith('opendesign_')));
+    assert.equal(advertisedTools.some((t: any) => t.name === 'openmotion_assets_use'), false);
+    const totalBytes = Buffer.byteLength(JSON.stringify(advertisedTools), 'utf8');
+    assert.ok(totalBytes < 28_000, `Expected < 28 KB total dynamicTools payload, got ${totalBytes} B`);
+
+    // Discover returns paidGenerationPolicy and rewrites settingsHandoff to opendesign_present
+    assert.equal(discoverResult.paidGenerationPolicy, 'ask');
+    if (discoverResult.settingsHandoff) {
+      assert.equal(discoverResult.settingsHandoff.tool, 'opendesign_present');
+      assert.equal(discoverResult.settingsHandoff.arguments?.target, 'workspace_surface');
+      assert.equal(discoverResult.settingsHandoff.arguments?.surface, 'providers');
+    }
+
+    // Dry-run succeeded without triggering spend approval
+    assert.equal(dryRunResult.dryRun, true);
+    assert.equal(done.approvals.length, 0);
+
+    // Game auto-promoted from building -> ready on opendesign_present and presented in chat artifacts
+    assert.equal(presentResult.presented, true);
+    assert.equal(presentResult.artifact.kind, 'game-project');
+    assert.equal(presentResult.artifact.buildPhase, 'ready');
+    assert.ok(done.artifacts.some(a => a.kind === 'game-project' && a.buildPhase === 'ready'));
+
+    // Design comment scope guard enforced for opendesign_studio_action
+    assert.match(commentGuardError, /attached to the current message/i);
+
+    // Telemetry records kernel_version='v2' with canonical tool_name mapping
+    const finishedV2 = tracked.filter(e => e.event === 'mcp_tool_finished' && e.properties.kernel_version === 'v2');
+    assert.ok(finishedV2.length >= 4);
+    assert.ok(finishedV2.some(e => e.properties.raw_tool_name === 'opendesign_project_write' && e.properties.tool_name === 'motion_game_create'));
+
+    // Verify startClaudeMcpServer serves the 15 Kernel v2 tools with annotations + resources/read
+    const activeStub: any = { chat: done, stopped: false, deleted: false, inFlightTools: new Set(), attachedDesignComments: [] };
+    const bridge = await (service as any).startClaudeMcpServer(activeStub, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
+    try {
+      const rpcCall = async (method: string, params: Record<string, unknown> = {}) => {
+        const res = await fetch(bridge.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bridge.token}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        });
+        return res.json();
+      };
+      const init = await rpcCall('initialize');
+      assert.equal(init.result.serverInfo.name, 'opendesign-super-agent');
+      assert.ok(init.result.capabilities.resources);
+      assert.match(init.result.instructions, /15 base opendesign_\* tools/);
+      const list = await rpcCall('tools/list');
+      assert.equal(list.result.tools.length, 15);
+      assert.ok(list.result.tools.every((t: any) => t.name.startsWith('opendesign_') && t.annotations));
+      const resList = await rpcCall('resources/list');
+      assert.ok(resList.result.resources.some((r: any) => r.uri === 'opendesign://workflow/game/start'));
+      const resRead = await rpcCall('resources/read', { uri: 'opendesign://workflow/game/start' });
+      assert.match(resRead.result.contents[0].text, /opendesign_project_write/);
+    } finally {
+      await bridge.close();
+    }
   } finally {
     await service.close();
   }

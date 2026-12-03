@@ -192,7 +192,7 @@ it('does NOT pre-scaffold a blank Game project on Turn 1 when no template is sel
   expect(sends).toHaveLength(1);
   expect(sends[0].text).toContain('What idle and survival game templates do you have?');
   expect(sends[0].meta?.mode).toBe('game');
-  expect(sends[0].meta?.hiddenInstructions).toContain('openmotion_game_create');
+  expect(sends[0].meta?.hiddenInstructions).toContain('opendesign_project_write(action="create", studio="game")');
   expect(fetchCalls.some(call => call.method === 'POST' && /\/motion-api\/games\/?$/.test(call.url))).toBe(false);
   expect(trackedEvents.filter(e => e.event === 'game_create_result')).toHaveLength(0);
 });

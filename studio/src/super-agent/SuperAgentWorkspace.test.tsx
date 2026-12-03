@@ -3160,7 +3160,7 @@ it('keeps multiplayer games playable in the catalog and only scaffolds single-pl
     expect(turnBody?.hiddenInstructions).toContain('Mode: Game Studio');
     expect(turnBody?.hiddenInstructions).toContain('Genre: Shooter');
     expect(turnBody?.hiddenInstructions).toContain('Style: Pixel art');
-    expect(turnBody?.hiddenInstructions).toContain('openmotion_present_artifact');
+    expect(turnBody?.hiddenInstructions).toContain('opendesign_present');
     expect(turnBody?.hiddenInstructions).toContain('goal=publishable mini-game with monetization potential');
     expect(turnBody?.contextTags?.map((tag: any) => tag.label)).toEqual([
       'Game',
@@ -4876,8 +4876,8 @@ it('sends built-in template instant-delivery vs in-place-edit inference signals 
     expect(turnPayload?.hiddenInstructions).toContain('No template parameters were overridden.');
     expect(turnPayload?.hiddenInstructions).toContain('The user did not write custom modification text in this turn.');
     expect(turnPayload?.hiddenInstructions).toContain('Controls: Tap or press Space to jump between lanterns.');
-    expect(turnPayload?.hiddenInstructions).toContain(`openmotion_game_set_status(id="${REMIXED_GAME_ID}", status="ready")`);
-    expect(turnPayload?.hiddenInstructions).toContain(`openmotion_present_artifact(kind="game-project", projectId="${REMIXED_GAME_ID}", title="Sky Lantern Dash")`);
+    expect(turnPayload?.hiddenInstructions).toContain(`opendesign_project_write(action="set_status", studio="game", projectId="${REMIXED_GAME_ID}", status="ready")`);
+    expect(turnPayload?.hiddenInstructions).toContain(`opendesign_present(target="artifact", studio="game", projectId="${REMIXED_GAME_ID}")`);
     expect(turnPayload?.hiddenInstructions).not.toContain('Proceed directly to building and testing');
     expect(turnPayload?.hiddenInstructions).not.toContain('Additional user notes:');
   } finally {
@@ -5999,7 +5999,7 @@ it('configures rich Image design scene/style/lighting/background options and sen
   expect(turnBodies[0]?.hiddenInstructions).toContain('Style: Editorial');
   expect(turnBodies[0]?.hiddenInstructions).toContain('Lighting: Neon');
   expect(turnBodies[0]?.hiddenInstructions).toContain('Background: Transparent');
-  expect(turnBodies[0]?.hiddenInstructions).toContain('openmotion_assets_use');
+  expect(turnBodies[0]?.hiddenInstructions).toContain('opendesign_capability_run');
   expect(container.querySelector('.om-sa-user-bubble')?.textContent).toBe('Neon product hero artwork');
 });
 
@@ -6083,7 +6083,7 @@ it('submits HTML Design Website clone with Reference URL, attached template, and
   expect(turnBodies[0]?.hiddenInstructions).toContain('Style: Bento');
   expect(turnBodies[0]?.hiddenInstructions).toContain('Theme: Dark');
   expect(turnBodies[0]?.hiddenInstructions).toContain('https://example.org/pricing');
-  expect(turnBodies[0]?.hiddenInstructions).toContain('openmotion_design_project');
+  expect(turnBodies[0]?.hiddenInstructions).toContain('opendesign_project_write');
   expect(container.querySelector('.om-sa-user-bubble')?.textContent).toBe('Rebuild pricing comparison section');
 });
 
@@ -8077,7 +8077,7 @@ it('auto-attaches sample reference images for edit cards, syncs scene/audioType,
   expect(sentTurns[0].attachments.some((a: any) => a.id === '11111111-1111-4111-8111-111111111111')).toBe(true);
   expect(sentTurns[0].hiddenInstructions).toContain('scene="image-edit"');
   expect(sentTurns[0].hiddenInstructions).toContain('"assetId":"11111111-1111-4111-8111-111111111111"');
-  expect(sentTurns[0].hiddenInstructions).toContain('openmotion_present_artifact(kind="asset", assetId=..., versionId=...)');
+  expect(sentTurns[0].hiddenInstructions).toContain('opendesign_present(target="artifact", assetId=..., versionId=...)');
   expect(editor.textContent).toBe('');
   expect(container.querySelector('.om-sa-followup-pill')).toBeNull();
 });

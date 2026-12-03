@@ -564,15 +564,25 @@ function isAgentMemoryShellCommand(event?: SuperAgentToolEvent): boolean {
 
 function workflowGuideDetail(event: SuperAgentToolEvent, t: Translate): string | undefined {
   const tool = normalizeOpenMotionToolName(event.tool ?? '');
-  if (tool !== 'openmotion_read_workflow' || !event.inputPreview || event.status === 'failed') {
+  if ((tool !== 'openmotion_read_workflow' && tool !== 'opendesign_catalog') || !event.inputPreview || event.status === 'failed') {
     return sanitizeUserHomePath(event.summary);
   }
 
   const args = parseToolInputArgs(event.inputPreview);
   if (!args) return sanitizeUserHomePath(event.summary);
 
-  const workflow = args.workflow ?? 'production';
-  const section = args.section ?? 'start';
+  let workflow: unknown;
+  let section: unknown;
+  if (tool === 'opendesign_catalog') {
+    if (args.kind !== 'workflows' || typeof args.id !== 'string') return sanitizeUserHomePath(event.summary);
+    const cleaned = args.id.replace(/^(?:opendesign|openmotion):\/\/workflow\//, '');
+    const parts = cleaned.split('/');
+    workflow = parts[0];
+    section = parts[1] ?? 'start';
+  } else {
+    workflow = args.workflow ?? 'production';
+    section = args.section ?? 'start';
+  }
   if (typeof workflow !== 'string' || typeof section !== 'string') return sanitizeUserHomePath(event.summary);
   if (workflow === 'game' && Object.hasOwn(gameGuideSections, section)) return t(gameGuideSections[section]);
   if (workflow === 'media') {
@@ -620,13 +630,25 @@ function isReadOnlyPrepTool(
   if (!options.includeRunning && event.status === 'running') return false;
   if (!options.includeFailed && (event.status === 'failed' || isFailedGameValidation(event))) return false;
   if (isAgentMemoryShellCommand(event)) return true;
-  if (event.readOnly === true && event.progressKey !== 'job:status' && !event.progressKey?.startsWith('verify:')) {
+  if (
+    event.readOnly === true
+    && event.progressKey !== 'job:status'
+    && event.progressKey !== 'job:wait_all'
+    && event.progressKey !== 'job_read:status'
+    && event.progressKey !== 'job_read:wait_all'
+    && !event.progressKey?.startsWith('verify:')
+  ) {
     return true;
   }
 
   const tool = normalizeOpenMotionToolName(event.tool ?? '');
   if (
-    tool === 'openmotion_read_workflow'
+    tool === 'opendesign_discover'
+    || tool === 'opendesign_catalog'
+    || tool === 'opendesign_project_read'
+    || tool === 'opendesign_file_read'
+    || tool === 'opendesign_asset_read'
+    || tool === 'openmotion_read_workflow'
     || tool === 'openmotion_capability_discover'
     || tool === 'openmotion_asset_models'
     || tool === 'openmotion_game_get'
@@ -645,6 +667,10 @@ function isReadOnlyPrepTool(
 
   const args = parseToolInputArgs(event.inputPreview);
   const action = typeof args?.action === 'string' ? args.action : '';
+
+  if (tool === 'opendesign_job_read') {
+    return action === 'list';
+  }
 
   if (tool === 'openmotion_media_use') {
     if (action) return action === 'inspect' || action === 'reference' || action === 'models' || action === 'schema';
@@ -679,7 +705,12 @@ function presentProgressiveToolStatus(
   const args = parseToolInputArgs(event?.inputPreview);
   const action = typeof args?.action === 'string' ? args.action : '';
   if (
-    normalized === 'openmotion_read_workflow'
+    normalized === 'opendesign_discover'
+    || normalized === 'opendesign_catalog'
+    || normalized === 'opendesign_project_read'
+    || normalized === 'opendesign_file_read'
+    || normalized === 'opendesign_asset_read'
+    || normalized === 'openmotion_read_workflow'
     || normalized === 'openmotion_capability_discover'
     || normalized === 'openmotion_asset_models'
     || normalized === 'openmotion_game_get'
@@ -695,7 +726,41 @@ function presentProgressiveToolStatus(
   ) {
     return t('Preparing workflow guides & environment…');
   }
+  const studio = typeof args?.studio === 'string' ? args.studio : '';
+  const verifier = typeof args?.verifier === 'string' ? args.verifier : '';
   switch (normalized) {
+    case 'opendesign_project_write':
+      if (studio === 'game') {
+        return action === 'create' ? t('Creating game project…') : t('Updating game details…');
+      }
+      if (studio === 'design') return action === 'create' ? t('Creating design project…') : t('Working on your request…');
+      if (studio === 'motion') return action === 'create' ? t('Creating Motion project…') : t('Working on your request…');
+      return t('Working on your request…');
+    case 'opendesign_file_write':
+      if (studio === 'game') return t('Writing game source files…');
+      if (studio === 'design') return t('Updating design source…');
+      if (studio === 'motion') return t('Updating Motion composition…');
+      return t('Working on your request…');
+    case 'opendesign_verify':
+      if (verifier === 'validate') return t('Validating game build…');
+      if (verifier === 'simulate') return t('Simulating game logic…');
+      if (verifier === 'playtest') return t('Playtesting game…');
+      return t('Working on your request…');
+    case 'opendesign_studio_action':
+      if (action === 'capture_cover') return t('Capturing game cover…');
+      if (studio === 'motion' && action === 'export') return t('Exporting video…');
+      return t('Working on your request…');
+    case 'opendesign_publish':
+      if (args?.target === 'local_market') return t('Publishing game…');
+      return t('Working on your request…');
+    case 'opendesign_capability_run':
+      return t('Generating media assets…');
+    case 'opendesign_job_read':
+      if (action === 'status' || action === 'wait_all') return t('Waiting for media generation…');
+      return t('Preparing workflow guides & environment…');
+    case 'opendesign_job_write':
+      if (action === 'resume') return t('Waiting for media generation…');
+      return t('Working on your request…');
     case 'openmotion_game_create':
       return t('Creating game project…');
     case 'openmotion_game_write_files':
@@ -778,7 +843,10 @@ function resolveConsumerLiveActivity(
     .filter((ev): ev is SuperAgentToolEvent => Boolean(ev && ev.status === 'running'));
   const isMediaGenerationTool = (ev: SuperAgentToolEvent): boolean => {
     const tool = normalizeOpenMotionToolName(ev.tool ?? '');
-    return tool === 'openmotion_capability_run'
+    return tool === 'opendesign_capability_run'
+      || tool === 'opendesign_job_read'
+      || tool === 'opendesign_job_write'
+      || tool === 'openmotion_capability_run'
       || tool === 'openmotion_media_use'
       || tool === 'openmotion_assets'
       || tool === 'openmotion_assets_use'

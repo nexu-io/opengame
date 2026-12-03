@@ -41,7 +41,7 @@ export function isSuperAgentDesignModule(value: unknown): value is SuperAgentDes
 export function normalizeOpenMotionToolName(toolName: string): string {
   return toolName
     .replace(/^mcp_+(?:openmotion|opendesign|opengame)_+/, '')
-    .replace(/^(?:mcp[_.:/-]+)?(?:openmotion|opendesign|opengame)(?:_+|[.:/-]+)(?=openmotion_)/, '');
+    .replace(/^(?:mcp[_.:/-]+)?(?:openmotion|opendesign|opengame)(?:_+|[.:/-]+)(?=openmotion_|opendesign_)/, '');
 }
 
 export type SuperAgentEngine = string;
@@ -1893,15 +1893,15 @@ export function detectIntentFromPrompt(
   if (/^\[Mode:\s*Website & App/i.test(source)) return 'website';
   if (/^\[Mode:\s*Slides & Docs/i.test(source)) return 'slides';
 
-  // Explicit OpenMotion tool names or attached game projects always map to their creative domain first
+  // Explicit OpenMotion / OpenDesign tool names or attached game projects always map to their creative domain first
   if (
-    /\bopenmotion_game_|openmotion-game|openmotion:\/\/workflow\/game\//i.test(source)
+    /\bopenmotion_game_|openmotion-game|(?:openmotion|opendesign):\/\/workflow\/game\//i.test(source)
     || attachments?.some(att => att.kind === 'game-project')
   ) {
     return 'game';
   }
-  if (/\bopenmotion_design_/i.test(source)) return 'website';
-  if (/\bopenmotion_(?:create_project|edit_project|export_request)\b/i.test(source)) return 'video';
+  if (/\bopenmotion_design_|(?:openmotion|opendesign):\/\/workflow\/design\//i.test(source)) return 'website';
+  if (/\bopenmotion_(?:create_project|edit_project|export_request)\b|(?:openmotion|opendesign):\/\/workflow\/(?:motion|production)\//i.test(source)) return 'video';
 
   // Strong software-engineering cues (non-HTML source files, CLIs, bugfix/refactor/test tasks)
   if (
@@ -2019,12 +2019,17 @@ export function inferSuperAgentIntent(
   for (const msg of chat.messages ?? []) {
     if (msg.role !== 'tool' || !msg.toolEvent) continue;
     const rawTool = normalizeOpenMotionToolName(msg.toolEvent.tool);
-    if (rawTool.startsWith('openmotion_game_')) return 'game';
-    if (rawTool.startsWith('openmotion_design_')) return 'website';
-    if (rawTool === 'openmotion_create_project' || rawTool === 'openmotion_edit_project' || rawTool === 'openmotion_export_request') {
+    if (rawTool.startsWith('openmotion_game_') || (rawTool.startsWith('opendesign_') && msg.toolEvent.domain === 'game')) return 'game';
+    if (rawTool.startsWith('openmotion_design_') || (rawTool.startsWith('opendesign_') && msg.toolEvent.domain === 'design')) return 'website';
+    if (
+      rawTool === 'openmotion_create_project'
+      || rawTool === 'openmotion_edit_project'
+      || rawTool === 'openmotion_export_request'
+      || (rawTool.startsWith('opendesign_') && msg.toolEvent.domain === 'motion')
+    ) {
       return 'video';
     }
-    if (!rawTool.startsWith('openmotion_') && msg.toolEvent.category && CODING_TOOL_CATEGORIES.has(msg.toolEvent.category)) {
+    if (!rawTool.startsWith('openmotion_') && !rawTool.startsWith('opendesign_') && msg.toolEvent.category && CODING_TOOL_CATEGORIES.has(msg.toolEvent.category)) {
       sawCodingTool = true;
     }
   }
@@ -2088,7 +2093,7 @@ function stripPromptNoise(raw: string): string {
   }
 
   cleaned = cleaned
-    .replace(/^(?:(?:can you |could you )?please(?: help(?: me)?)?|help me|use\s+openmotion_[a-z0-9_]+(?:\s+and\s+openmotion_[a-z0-9_]+)*\s+to|call\s+openmotion_[a-z0-9_]+(?:\s+with\s+[^\s,]+)?\s+(?:and|to)?)\s+/i, '')
+    .replace(/^(?:(?:can you |could you )?please(?: help(?: me)?)?|help me|use\s+(?:openmotion|opendesign)_[a-z0-9_]+(?:\s+and\s+(?:openmotion|opendesign)_[a-z0-9_]+)*\s+to|call\s+(?:openmotion|opendesign)_[a-z0-9_]+(?:\s+with\s+[^\s,]+)?\s+(?:and|to)?)\s+/i, '')
     .replace(/^(?:请帮我|麻烦帮我|麻烦你|能否帮我|请你|帮我|我想)\s*/, '')
     .trim();
 
@@ -2117,10 +2122,10 @@ export function generateSuperAgentTitle(input: {
   const current = (input.currentTitle ?? '').trim();
   const currentLower = current.toLowerCase();
   const currentIsGeneric = !current || GENERIC_TITLES.has(currentLower);
-  const currentIsNoisy = /^\[(?:Mode|Coding):/i.test(current) || current.length > 48 || /\bopenmotion_[a-z_]+/i.test(current);
+  const currentIsNoisy = /^\[(?:Mode|Coding):/i.test(current) || current.length > 48 || /\b(?:openmotion|opendesign)_[a-z_]+/i.test(current);
 
   const promptClean = input.prompt ? stripPromptNoise(input.prompt) : '';
-  const promptWasLongOrComplex = Boolean(input.prompt && (promptClean.length > 42 || input.prompt.length > 60 || /\bopenmotion_[a-z_]+/i.test(input.prompt)));
+  const promptWasLongOrComplex = Boolean(input.prompt && (promptClean.length > 42 || input.prompt.length > 60 || /\b(?:openmotion|opendesign)_[a-z_]+/i.test(input.prompt)));
 
   const artifact = (input.artifactTitle ?? '').trim();
   if (artifact && !GENERIC_TITLES.has(artifact.toLowerCase()) && artifact.toLowerCase() !== 'new project') {
