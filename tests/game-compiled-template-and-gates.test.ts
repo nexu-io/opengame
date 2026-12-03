@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { browserExecutable } from '../browser.ts';
@@ -195,6 +195,93 @@ test('P0-1: openmotion_game_write_files supports replaceAll and deletePaths safe
       service.write(id, [], { replaceAll: true }),
       /replaceAll requires at least 1 file/,
     );
+
+    // Failure-after-staging rollback: inject failures during the final metadata commit (save())
+    // after overwrites, new files/directories, and removals have been staged and moved on disk.
+    const originalIndexHtml = await readFile(path.join(gameDir, 'index.html'), 'utf8');
+    const originalApplicationJs = await readFile(path.join(gameDir, 'application.js'), 'utf8');
+    const originalInternalConfig = await readFile(path.join(gameDir, 'assets', 'internal', 'config.json'), 'utf8');
+    const originalCocosCc = await readFile(path.join(gameDir, 'cocos-js', 'cc.js'), 'utf8');
+    const originalSrcBundle = await readFile(path.join(gameDir, 'src', 'chunks', 'bundle.js'), 'utf8');
+    const originalMainPart0 = await readFile(path.join(gameDir, 'assets', 'main', 'index.part0.js'), 'utf8');
+    const originalChunk0 = await readFile(path.join(gameDir, 'assets', 'main', 'native', 'chunk-000.bin'), 'utf8');
+    const originalGameJson = await readFile(path.join(gameDir, 'game.json'), 'utf8');
+
+    const rawService = service as unknown as { save: (gameId: string, game: unknown) => Promise<void> };
+    const originalSave = rawService.save;
+    try {
+      // 1) deletePaths + in-place overwrite (previous=true) + new nested file/dir rollback
+      let deletePathSaveCalls = 0;
+      rawService.save = async () => {
+        deletePathSaveCalls++;
+        assert.equal(await readFile(path.join(gameDir, 'index.html'), 'utf8'), '<!doctype html><p>overwritten-before-rollback</p>');
+        await assert.rejects(access(path.join(gameDir, 'assets', 'internal')));
+        await assert.rejects(access(path.join(gameDir, 'application.js')));
+        assert.ok((await readdir(gameDir)).some(name => name.startsWith('.write-')), 'expected active .write-* staging dir before metadata commit');
+        // Mutate game.json before throwing to verify rollback actively restores it from staging/metadata.
+        await writeFile(path.join(gameDir, 'game.json'), '{"corrupted":true}');
+        throw new Error('Simulated deletePaths metadata commit failure');
+      };
+      await assert.rejects(
+        service.write(
+          id,
+          [
+            { path: 'index.html', content: '<!doctype html><p>overwritten-before-rollback</p>' },
+            { path: 'rollback-temp/new.js', content: 'export const transient = true;' },
+          ],
+          { deletePaths: ['assets/internal', 'application.js'] },
+        ),
+        /Simulated deletePaths metadata commit failure/,
+      );
+      assert.equal(deletePathSaveCalls, 1);
+      assert.equal(await readFile(path.join(gameDir, 'index.html'), 'utf8'), originalIndexHtml);
+      assert.equal(await readFile(path.join(gameDir, 'application.js'), 'utf8'), originalApplicationJs);
+      assert.equal(await readFile(path.join(gameDir, 'assets', 'internal', 'config.json'), 'utf8'), originalInternalConfig);
+      await assert.rejects(access(path.join(gameDir, 'rollback-temp')));
+      assert.equal(await readFile(path.join(gameDir, 'game.json'), 'utf8'), originalGameJson);
+      assert.deepEqual((await readdir(gameDir)).filter(name => name.startsWith('.write-')), []);
+
+      // 2) replaceAll rollback: restores all removed compiled bundle files/dirs, removes recreated dirs/files, restores game.json, cleans .write-*
+      let replaceAllSaveCalls = 0;
+      rawService.save = async () => {
+        replaceAllSaveCalls++;
+        assert.equal(await readFile(path.join(gameDir, 'index.html'), 'utf8'), '<!doctype html><canvas id="replaced"></canvas>');
+        assert.equal(await readFile(path.join(gameDir, 'src', 'main.js'), 'utf8'), 'console.log("replaced-before-rollback");');
+        await assert.rejects(access(path.join(gameDir, 'cocos-js')));
+        await assert.rejects(access(path.join(gameDir, 'application.js')));
+        await assert.rejects(access(path.join(gameDir, 'assets', 'main')));
+        assert.ok((await readdir(gameDir)).some(name => name.startsWith('.write-')), 'expected active .write-* staging dir before replaceAll metadata commit');
+        await writeFile(path.join(gameDir, 'game.json'), '{"corrupted":"replaceAll"}');
+        throw new Error('Simulated replaceAll metadata commit failure');
+      };
+      await assert.rejects(
+        service.write(
+          id,
+          [
+            { path: 'index.html', content: '<!doctype html><canvas id="replaced"></canvas>' },
+            { path: 'src/main.js', content: 'console.log("replaced-before-rollback");' },
+          ],
+          { replaceAll: true },
+        ),
+        /Simulated replaceAll metadata commit failure/,
+      );
+      assert.equal(replaceAllSaveCalls, 1);
+      assert.equal(await readFile(path.join(gameDir, 'index.html'), 'utf8'), originalIndexHtml);
+      assert.equal(await readFile(path.join(gameDir, 'application.js'), 'utf8'), originalApplicationJs);
+      assert.equal(await readFile(path.join(gameDir, 'cocos-js', 'cc.js'), 'utf8'), originalCocosCc);
+      assert.equal(await readFile(path.join(gameDir, 'src', 'chunks', 'bundle.js'), 'utf8'), originalSrcBundle);
+      assert.equal(await readFile(path.join(gameDir, 'assets', 'main', 'index.part0.js'), 'utf8'), originalMainPart0);
+      assert.equal(await readFile(path.join(gameDir, 'assets', 'main', 'native', 'chunk-000.bin'), 'utf8'), originalChunk0);
+      assert.equal(await readFile(path.join(gameDir, 'assets', 'internal', 'config.json'), 'utf8'), originalInternalConfig);
+      await assert.rejects(access(path.join(gameDir, 'src', 'main.js')));
+      assert.equal(await readFile(path.join(gameDir, 'game.json'), 'utf8'), originalGameJson);
+      await access(path.join(gameDir, 'assets', 'cover.webp'));
+      await access(path.join(gameDir, 'trailer', 'job.json'));
+      await access(path.join(gameDir, 'publish', 'wechat.json'));
+      assert.deepEqual((await readdir(gameDir)).filter(name => name.startsWith('.write-')), []);
+    } finally {
+      rawService.save = originalSave;
+    }
 
     // deletePaths removes targeted files/dirs cleanly and ignores nonexistent paths idempotently
     await service.write(id, [{ path: 'extra.js', content: 'export const ok = 1;' }], {
