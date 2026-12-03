@@ -154,7 +154,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings 
       : state.status === 'authorizing'
         ? t('Authorizing')
         : state.status === 'awaiting_upgrade'
-          ? t('Waiting')
+          ? t('Waiting for upgrade')
           : publish
             ? t('Free')
             : signIn && !isPaidCard
