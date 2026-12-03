@@ -31,6 +31,14 @@ function fakePosixUserPath(user: string, ...segments: string[]): string {
   return path.posix.join('/', 'Users', user, ...segments);
 }
 
+function fakeLinuxHomePath(user: string, ...segments: string[]): string {
+  return path.posix.join('/', 'home', user, ...segments);
+}
+
+function fakeWindowsUserPath(drive: string, user: string, ...segments: string[]): string {
+  return [ `${drive}:`, 'Users', user, ...segments ].join('\\');
+}
+
 function createPhase1(store: any) {
   return new Phase1Service(store, pluginRoot, {
     origin: () => 'http://127.0.0.1:4173',
@@ -500,12 +508,16 @@ test('sanitizeAssistantHostPaths rewrites workspace preview/export paths to /mot
   const exportId = '33333333-3333-4333-8333-333333333333';
   const uploadId = '44444444-4444-4444-8444-444444444444';
 
+  const linuxReportPath = fakeLinuxHomePath('bob', 'Desktop', 'report.pdf');
+  const winSummaryPath = fakeWindowsUserPath('C', 'alice', 'Documents', 'summary.docx');
+  const winShotPath = fakeWindowsUserPath('C', 'alice', 'temp', 'shot.png');
+
   const raw = [
     `Generated image: [Hero Preview](${storeDir}/asset-library/files/${assetId}/${versionId}/media.png)`,
     `Exported MP4: [Download MP4](file://${storeDir}/exports/${exportId}.mp4)`,
     `Uploaded file: ${storeDir}/super-agent/uploads/${uploadId}/brief.md`,
-    `Edited file \`${workingDir}/src/App.tsx:42\` and saved /home/bob/Desktop/report.pdf.`,
-    'Windows path: [Report](C:\\Users\\alice\\Documents\\summary.docx) and bare C:\\Users\\alice\\temp\\shot.png.',
+    `Edited file \`${workingDir}/src/App.tsx:42\` and saved ${linuxReportPath}.`,
+    `Windows path: [Report](${winSummaryPath}) and bare ${winShotPath}.`,
     `Keep public URL intact: ${publicDocUrl}`,
     '```ts',
     `const exampleHostPath = ${JSON.stringify(codeBlockPath)};`,
@@ -578,10 +590,11 @@ test('sanitizeAssistantHostPaths sanitizes markdown link labels independently of
   );
 
   // Emphasis-wrapped bare host paths (bold / italic / underscore / Windows / workspace API URLs)
+  const winEmphasisShot = fakeWindowsUserPath('C', 'alice', 'shot.png');
   const emphasisRaw = [
     `Bold **${hostImg}** and italic *${hostImg}* and underscore _${hostImg}_ and double __${hostImg}__.`,
     `Export **${storeDir}/exports/${exportId}.mp4** and asset _${assetDiskPath}_.`,
-    `Source **${workingDir}/src/App.tsx:42** and Windows **C:\\Users\\alice\\shot.png**.`,
+    `Source **${workingDir}/src/App.tsx:42** and Windows **${winEmphasisShot}**.`,
   ].join('\n');
   const emphasisSanitized = sanitizeAssistantHostPaths(emphasisRaw, { storeDir, workingDir });
   assert.ok(emphasisSanitized.includes('Bold **x.png** and italic *x.png* and underscore _x.png_ and double __x.png__.'));
