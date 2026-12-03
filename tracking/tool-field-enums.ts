@@ -300,15 +300,16 @@ export const invalidFields = [
   'scenario.activeOnly', 'scenario.includeStandaloneHtml', 'scenario.includeMotionSource',
   // Game tool input fields (kept in sync with shared/game-tools.ts via unit test)
   'multiplayer', 'genre', 'style', 'setting', 'orientation', 'playableAd',
+  'deletePaths', 'deletePaths[]', 'replaceAll',
   'description', 'controls', 'cover', 'i18n', 'room', 'delayMs', 'waitForReadyMs',
   'actions', 'actions[]', 'actions[].type', 'actions[].key', 'actions[].event', 'actions[].x', 'actions[].y',
   'actions[].selector', 'actions[].button', 'actions[].ms', 'actions[].label', 'actions[].count',
-  'actions[].intervalMs', 'actions[].action',
+  'actions[].intervalMs', 'actions[].repeat', 'actions[].action',
   'clients', 'durationMs', 'movementThreshold', 'expectedPhase',
   'scripts', 'scripts[]', 'scripts[][]',
   'scripts[][].type', 'scripts[][].key', 'scripts[][].event', 'scripts[][].x', 'scripts[][].y',
   'scripts[][].selector', 'scripts[][].button', 'scripts[][].ms', 'scripts[][].label', 'scripts[][].count',
-  'scripts[][].intervalMs', 'scripts[][].action',
+  'scripts[][].intervalMs', 'scripts[][].repeat', 'scripts[][].action',
   'scripts[][].fromTick', 'scripts[][].toTick',
   'players', 'maxTicks', 'appid', 'step', 'version', 'desc', 'confirmMissing', 'present',
   'patch', 'focusIds', 'focusIds[]', 'presets', 'presetId', 'note',
@@ -322,7 +323,7 @@ export const invalidFields = [
   'params.actions[]', 'params.actions[].type', 'params.actions[].key', 'params.actions[].event',
   'params.actions[].x', 'params.actions[].y', 'params.actions[].selector', 'params.actions[].button',
   'params.actions[].ms', 'params.actions[].label', 'params.actions[].count', 'params.actions[].intervalMs',
-  'params.actions[].action',
+  'params.actions[].repeat', 'params.actions[].action',
 ] as const;
 
 export const toolErrorCodes = [

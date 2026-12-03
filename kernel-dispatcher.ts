@@ -448,7 +448,14 @@ export async function dispatchKernelTool(
       if (!args.path) {
         if (studio === 'game') {
           const card: any = await dispatchGameTool('motion_game_get', { id: args.projectId }, store.directory, phase1.runtimeRoot);
-          return { studio, projectId: args.projectId, files: card.files ?? [] };
+          return {
+            studio,
+            projectId: args.projectId,
+            files: card.files ?? [],
+            ...(typeof card.totalFiles === 'number' ? { totalFiles: card.totalFiles } : {}),
+            ...(card.filesTruncated ? { filesTruncated: true } : {}),
+            ...(card.editableKind ? { editableKind: card.editableKind } : {}),
+          };
         }
         if (studio === 'design') {
           const detail: any = await dispatchDesignTool('motion_design_project', { action: 'get', projectId: args.projectId }, store.directory, origin);
@@ -717,7 +724,17 @@ export async function dispatchKernelTool(
         }
         if (studio === 'game') {
           return phase1.runSerialized(async () => {
-            const res = await dispatchGameTool('motion_game_write_files', { id: args.projectId, files: args.files }, store.directory, phase1.runtimeRoot);
+            const res = await dispatchGameTool(
+              'motion_game_write_files',
+              {
+                id: args.projectId,
+                files: args.files,
+                ...(params.deletePaths !== undefined ? { deletePaths: params.deletePaths } : {}),
+                ...(params.replaceAll !== undefined ? { replaceAll: params.replaceAll } : {}),
+              },
+              store.directory,
+              phase1.runtimeRoot,
+            );
             return { ...(res as Record<string, unknown>), studio: 'game', filePolicy: spec.filePolicy };
           });
         }

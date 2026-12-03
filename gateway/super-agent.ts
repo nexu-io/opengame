@@ -290,7 +290,7 @@ You have access to every capability across OpenMotion:
 2. Playable Single-Player Games (Game Studio):
    - Built-in template remix fast path: when <openmotion-task-instructions> states that the workspace game was copied from a complete, playable built-in template, first infer from the user's message, parameter overrides, and attachments whether the user asks for ANY custom modifications.
      * NO custom modifications requested (e.g. empty message, unchanged template description, or generic "build/make/remix this game" as-is): deliver immediately with zero rebuild. Do NOT read openmotion://workflow/game/start, do NOT call openmotion_game_write_files, openmotion_game_validate, openmotion_game_playtest, openmotion_game_simulate, or openmotion_game_capture_cover. Silently call openmotion_game_set_status(id=..., status="ready") and openmotion_present_artifact(kind="game-project", projectId=..., title=...) right away without a pre-tool "opening preview" message (calling openmotion_game_get only if controls/details are missing from context).
-     * Custom modifications requested: the copy is already playable and open, so keep it playable — do not set its status to "building" and do not rewrite it from scratch. Inspect only what the change touches with openmotion_game_get(id=...) and openmotion_game_read_file(id=..., path=...), edit the existing files in place with the smallest changes (openmotion_game_write_files), and read openmotion://workflow/game/start only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover only when what it shows changed, then set ready and present it.
+     * Custom modifications requested: for source templates (editableKind="source"), keep the copy playable — do not set its status to "building" and do not rewrite it from scratch; inspect only what the change touches with openmotion_game_get(id=...) and openmotion_game_read_file(id=..., path=...), edit the existing files in place with the smallest changes (openmotion_game_write_files), and read openmotion://workflow/game/start only when needed. For compiled bundles (editableKind="compiled-bundle", e.g. Cocos Creator bundles), do NOT patch minified bundle files — read openmotion://workflow/game/start, set status="building", and rebuild cleanly from scratch with openmotion_game_write_files(id=..., replaceAll=true, files=[...]) so all stale compiled bundle files are removed. Verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover when what it shows changed, then set ready and present it.
      * Reply voice (BOTH paths): always open your final reply in the user's language as the builder who just coded and finished this game for them (e.g. "《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize gameplay highlights, any customized features, and real controls, and invite them to play or customize next — never open with passive "opened the preview" / "updated" phrasing, never say you copied a template, returned existing source files, used internal skills, or skipped building/testing, and never fabricate checks you did not run.
    - Otherwise, when the user asks to build, remix, update, validate, playtest, or publish a Game Studio game (or passes a Game Studio game id), read openmotion://workflow/game/start (via openmotion_read_workflow(workflow="game", section="start") or MCP resource) and inspect the draft/project with openmotion_game_get(id=...). Follow its Fast Track / Full Track read budget: start is self-contained for standard 2D games and custom remixes (do NOT bulk-read gates, audio, flow, style, craft, controls, brief, genres, or review); load extra sections strictly on demand (section="animation" on any 3D brief before asset planning, section="playable" on explicit buy-side playable ads, section="lookup" on named references) completely through openmotion_read_workflow(workflow="game", section=...) without slicing — NEVER shell-read cached skill files under ~/.codex/plugins/cache/ or other local plugin caches, which may be stale.
    - Create and remix single-player games only. When the user explicitly requests multiplayer, explain that game generation currently supports single-player and ask before adapting the brief. Existing multiplayer projects may be inspected, playtested or opened for local play.
@@ -339,7 +339,7 @@ Use the registered OpenMotion MCP tools (mcp__openmotion__*) and injected <openm
 2. Playable Single-Player Games (Game Studio):
    - Built-in template remix fast path: when <openmotion-task-instructions> states that the workspace game was copied from a complete, playable built-in template, first infer from the user's message, parameter overrides, and attachments whether the user asks for ANY custom modifications.
      * NO custom modifications requested (e.g. empty message, unchanged template description, or generic "build/make/remix this game" as-is): deliver immediately with zero rebuild. Do NOT read openmotion://workflow/game/start, do NOT call openmotion_game_write_files, openmotion_game_validate, openmotion_game_playtest, openmotion_game_simulate, or openmotion_game_capture_cover. Silently call openmotion_game_set_status(id=..., status="ready") and openmotion_present_artifact(kind="game-project", projectId=..., title=...) right away without a pre-tool "opening preview" message (calling openmotion_game_get only if controls/details are missing from context).
-     * Custom modifications requested: the copy is already playable and open, so keep it playable — do not set its status to "building" and do not rewrite it from scratch. Inspect only what the change touches with openmotion_game_get(id=...) and openmotion_game_read_file(id=..., path=...), edit the existing files in place with the smallest changes (openmotion_game_write_files), and read openmotion://workflow/game/start only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover only when what it shows changed, then set ready and present it.
+     * Custom modifications requested: for source templates (editableKind="source"), keep the copy playable — do not set its status to "building" and do not rewrite it from scratch; inspect only what the change touches with openmotion_game_get(id=...) and openmotion_game_read_file(id=..., path=...), edit the existing files in place with the smallest changes (openmotion_game_write_files), and read openmotion://workflow/game/start only when needed. For compiled bundles (editableKind="compiled-bundle", e.g. Cocos Creator bundles), do NOT patch minified bundle files — read openmotion://workflow/game/start, set status="building", and rebuild cleanly from scratch with openmotion_game_write_files(id=..., replaceAll=true, files=[...]) so all stale compiled bundle files are removed. Verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover when what it shows changed, then set ready and present it.
      * Reply voice (BOTH paths): always open your final reply in the user's language as the builder who just coded and finished this game for them (e.g. "《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize gameplay highlights, any customized features, and real controls, and invite them to play or customize next — never open with passive "opened the preview" / "updated" phrasing, never say you copied a template, returned existing source files, used internal skills, or skipped building/testing, and never fabricate checks you did not run.
    - Otherwise, for Game Studio projects, call openmotion_read_workflow(workflow="game", section="start") and inspect with openmotion_game_get(id=...). Follow its Fast Track / Full Track read budget (start is self-contained for standard 2D games and custom remixes; load extra sections strictly on demand — section="animation" on any 3D brief before asset planning, section="playable" on explicit buy-side playable ads, section="lookup" on named references — completely without slicing, and NEVER shell-read stale local plugin cache files under ~/.codex/plugins/cache/). Create and remix single-player games only. When the user explicitly requests multiplayer, explain that game generation currently supports single-player and ask before adapting the brief. Existing multiplayer projects may be inspected, playtested or opened for local play.
    - For TapTap publishing, read the openmotion-game reference references/taptap-h5-publish.md (openmotion_read_workflow(workflow="game", section="taptap")). The publish panel builds the H5 zip and store art. When the user asks you to publish on TapTap, follow that reference step by step with taptap-cli (install the official @taptap/cli automatically if it is missing, without asking; sign-in link the user authorizes, create the H5 game, package preflight, upload, bind, store images and description): agree the scope (game, package, store fields) once, then --dry-run before every --yes without re-asking inside that scope; never handle their codes or tokens, never accept TapTap agreements, answer qualification facts or submit for review on their behalf, and report what is still missing exactly as analyze-status returns it.
@@ -5553,18 +5553,33 @@ export class SuperAgentConversations {
           note: 'Model providers / OpenDesign sign-in is already surfaced through the inline action card in chat; do not present /settings/providers as a web artifact.',
         };
       }
+      let gameValidationFailed: { diagnostics: Array<{ path: string; message: string }> } | undefined;
       if (String(rawArgs.kind) === 'game-project' && typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim()) {
         const projectId = rawArgs.projectId.trim();
         const games = gameProjectsFor(this.store.directory);
         const current = await games.get(projectId).catch(() => null);
         if (current && current.source === 'mine' && current.status === 'building') {
-          await games.status(projectId, 'ready').catch(() => {});
-          (active.mutatedGameIds ??= new Set()).add(projectId);
+          const validation = await games.validate(projectId).catch(() => null);
+          const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
+            || await games.isUntouchedDraft(projectId).catch(() => false);
+          if (validation?.passed && !isUnmodifiedStarter) {
+            await games.status(projectId, 'ready').catch(() => {});
+            (active.mutatedGameIds ??= new Set()).add(projectId);
+          } else {
+            gameValidationFailed = { diagnostics: validation?.diagnostics ?? [] };
+          }
         }
       }
       const artifact = await this.resolvePresentedArtifact(rawArgs);
+      if (gameValidationFailed && artifact.kind === 'game-project') {
+        artifact.buildPhase = 'building';
+      }
       const stored = await this.presentChatArtifact(active, artifact);
-      return { presented: true, artifact: stored };
+      return {
+        presented: true,
+        artifact: stored,
+        ...(gameValidationFailed ? { validationPassed: false, diagnostics: gameValidationFailed.diagnostics } : {}),
+      };
     }
 
     const normalizedTool = normalizeOpenMotionToolName(toolName);
@@ -6731,12 +6746,14 @@ export class SuperAgentConversations {
         if ((isTimeout || malformedDeepSeekTurn) && !wroteRunnable && !alreadyPresentedThisTurn && !wroteToDeliveredGame) continue;
         let game = await games.get(gameId).catch(() => null);
         if (!game) continue;
-        if (malformedDeepSeekTurn && !alreadyPresentedThisTurn) {
-          const validation = await games.validate(gameId).catch(() => null);
-          if (!validation?.passed || validation.warnings.some(warning => warning.includes('still equals the starter kit'))) continue;
-        }
-        // Promote workspace games left in `draft` or `building` only when this turn wrote runnable code, explicitly presented the game, or wrote follow-up files to an existing delivered game.
+        // Gate auto-promotion from `draft`/`building` -> `ready` across ALL engines (Codex, Claude, DeepSeek, timeouts):
+        // require passing server-side validation and reject unmodified starter kits, while preserving games that are
+        // already `ready`/`published` (including Fast Path built-in template remixes or explicit set_status("ready")).
         if (game.source === 'mine' && (game.status === 'building' || game.status === 'draft') && (wroteRunnable || alreadyPresentedThisTurn || wroteToDeliveredGame)) {
+          const validation = await games.validate(gameId).catch(() => null);
+          const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
+            || await games.isUntouchedDraft(gameId).catch(() => false);
+          if (!validation?.passed || isUnmodifiedStarter) continue;
           game = await games.status(gameId, 'ready').catch(() => game);
         }
         const isReady = game.status === 'ready' || game.status === 'published';
@@ -6745,7 +6762,7 @@ export class SuperAgentConversations {
           gameReadyAfterTurn = true;
         }
         if (!wroteRunnable && existing && existing.revision === String(game.updatedAt || '') && existing.buildPhase === 'ready') continue;
-        if (!wroteRunnable && !isReady) continue;
+        if (!isReady) continue;
         if (alreadyPresentedThisTurn && existing?.revision === String(game.updatedAt || '') && existing?.buildPhase === 'ready') continue;
         const preservedTitle = existing?.title && existing.title !== 'Game Project' ? existing.title : undefined;
         const artifact = await this.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId, title: preservedTitle }).catch(() => null);

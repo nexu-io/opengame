@@ -31,6 +31,8 @@ export const gameGenreLabels: Record<GameGenre, string> = {
 
 /** Lifecycle of a game project. Only `published` games appear in Explore. */
 export type GameStatus = 'draft' | 'building' | 'ready' | 'published' | 'failed';
+/** Whether a game workspace contains directly editable source files or a pre-compiled engine bundle (e.g. Cocos Creator). */
+export type GameEditableKind = 'source' | 'compiled-bundle';
 
 export type GameBrief = {
   prompt: string;
@@ -73,6 +75,8 @@ export type GameCard = {
   favorite: boolean;
   /** `template` games ship with OpenMotion; `mine` games were made in this workspace; `community` games are external links. */
   source: 'template' | 'mine' | 'community';
+  /** Indicates whether files are directly editable source code or a pre-compiled bundle (e.g. Cocos Creator). */
+  editableKind?: GameEditableKind;
   /** Community games open on the creator's own site and cannot be remixed here. */
   external?: { url: string; author: string; postUrl: string; model: string; embeddable: boolean };
   remixOf: string | null;
@@ -125,6 +129,8 @@ export type GameRemixOptions = {
   orientation?: 'landscape' | 'portrait' | null;
   /** Promote a pristine built-in template copy straight to ready when no agent build turn follows. */
   ready?: boolean;
+  /** Start from a clean editable starter scaffold instead of copying a compiled bundle's 900+ engine files. */
+  cleanScaffold?: boolean;
 };
 
 /** True when a game is a complete, playable built-in local template eligible for zero-rebuild remix delivery. */

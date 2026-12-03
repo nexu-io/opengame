@@ -60,13 +60,14 @@ const compactGameInput = obj({
   key: { type: 'string', maxLength: 32 },
   event: { enum: ['down', 'up', 'press', 'move', 'click'] },
   x: { type: 'number', minimum: 0, maximum: 1280 },
-  y: { type: 'number', minimum: 0, maximum: 720 },
+  y: { type: 'number', minimum: 0, maximum: 1280 },
   selector: { type: 'string', maxLength: 80 },
   button: { enum: ['left', 'middle', 'right'] },
   ms: { type: 'integer', minimum: 0, maximum: 10000 },
   label: { type: 'string', maxLength: 40 },
   count: { type: 'integer', minimum: 2, maximum: 6 },
   intervalMs: { type: 'integer', minimum: 50, maximum: 500 },
+  repeat: { type: 'integer', minimum: 1, maximum: 20 },
   action: { type: 'object', additionalProperties: true },
 }, ['type']);
 

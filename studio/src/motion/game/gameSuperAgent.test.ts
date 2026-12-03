@@ -300,6 +300,20 @@ describe('editing a playable remix copy', () => {
     expect(text).toContain('verify once (openmotion_game_validate and a single openmotion_game_playtest)');
   });
 
+  it('keeps Fast Path zero-rebuild on compiled-bundle templates while directing custom edits to replaceAll=true', () => {
+    const compiled = game({ id: 'cocos-copy', remixOf: '3d-mahjong', status: 'draft', editableKind: 'compiled-bundle' });
+    const text = buildGameHiddenInstructions(
+      compiled,
+      'This workspace game cocos-copy is a remix game copied from a complete, playable built-in template.',
+      'Change mechanics to a neon cyber pinball game',
+      { builtInTemplateRemix: true, hasUserPromptText: true, locale: 'en' },
+    );
+    expect(text).toContain('If NO custom modifications are requested, deliver immediately without reading workflow docs');
+    expect(text).toContain('editableKind="compiled-bundle"');
+    expect(text).toContain('openmotion_game_write_files(id="cocos-copy", replaceAll=true, files=[...])');
+    expect(text).not.toContain('do not rewrite it from scratch');
+  });
+
   it('frames Game Studio UI composer selections as neutral non-binding metadata while preserving single-player signal', () => {
     const adPrompt = buildDirectGamePrompt(game({ playableAd: true }), 'Build it');
     expect(adPrompt).toContain('neutral UI metadata, non-binding');

@@ -29,8 +29,8 @@ import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hos
 import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { zip } from './scripts/zip.mjs';
 import { escapeHtml } from './shared/scenario-content.ts';
-import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameCreated, type GameGenre, type GameHandoff, type GameRemixOptions, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
-import { isGameCatalogListId } from './shared/game-tools.ts';
+import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameCreated, type GameEditableKind, type GameGenre, type GameHandoff, type GameRemixOptions, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
+import { isGameCatalogListId, normalizePlaytestActions, normalizePlaytestScripts, PLAYTEST_VALID_ACTION_EXAMPLE } from './shared/game-tools.ts';
 import { isGameTuningFilePath } from './shared/game-tuning.ts';
 import { GameTuningError, gameTuningStoreFor } from './gateway/game-tuning.ts';
 import { lookupCommunityShowcaseDetail } from './shared/community-games.ts';
@@ -446,15 +446,84 @@ function extractStaticModuleSpecifiers(source: string): { specifiers: string[]; 
   return { specifiers };
 }
 
-function findDisallowedHostDiagnostics(relative: string, source: string, allowedHosts: string[]): { path: string; message: string }[] {
-  const diagnostics: { path: string; message: string }[] = [];
-  for (const match of source.matchAll(/(?:[a-z][a-z0-9+.-]*:\/\/|(?<=["'`(=])\/\/)[^\s"'<>`\\)]+/gi)) {
+const KNOWN_AD_TRACKER_DOMAINS = [
+  'youlesp.com',
+  'youletd.com',
+  'doubleclick.net',
+  'googlesyndication.com',
+  'google-analytics.com',
+  'googletagmanager.com',
+  'googleadservices.com',
+  'umeng.com',
+  'cnzz.com',
+  'hm.baidu.com',
+  'talkingdata.com',
+  'sensorsdata.cn',
+  'appsflyer.com',
+  'adjust.com',
+  'pangle-global.com',
+  'pangolin-sdk-toutiao.com',
+] as const;
+
+const INTERNAL_NON_NETWORK_SCHEMES = new Set([
+  'chunks:',
+  'cc:',
+  'data:',
+  'blob:',
+  'about:',
+  'javascript:',
+  'mailto:',
+]);
+
+export function isKnownAdTrackerHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return KNOWN_AD_TRACKER_DOMAINS.some(domain => lower === domain || lower.endsWith(`.${domain}`));
+}
+
+function stripHtmlComments(source: string): string {
+  return source.replace(/<!--[\s\S]*?-->/g, '');
+}
+
+function findDisallowedHostDiagnostics(
+  relative: string,
+  source: string,
+  allowedHosts: string[],
+  options: { stripComments?: boolean; onlyNetworkSchemes?: boolean } = {},
+): { path: string; message: string; isTracker?: boolean; host?: string }[] {
+  const diagnostics: { path: string; message: string; isTracker?: boolean; host?: string }[] = [];
+  const seenHosts = new Set<string>();
+  const text = options.stripComments
+    ? (/\.html?$/i.test(relative) ? stripHtmlComments(source) : stripJsComments(source))
+    : source;
+  const pattern = options.onlyNetworkSchemes
+    ? /(?:(?:https?|wss?):\/\/|(?<=["'`(=])\/\/)[^\s"'<>`\\)]+/gi
+    : /(?:[a-z][a-z0-9+.-]*:\/\/|(?<=["'`(=])\/\/)[^\s"'<>`\\)]+/gi;
+  for (const match of text.matchAll(pattern)) {
     // XML namespace URIs are identifiers, never requested: allow them only where markup declares one or code passes one
     // to a namespace-aware DOM call (bundled libraries such as Three.js create XHTML elements this way).
     if (xmlNamespaces.has(match[0])
-      && /(?:\sxmlns(?::[a-z]+)?\s*=\s*["']|\b(?:create(?:Element|Attribute)NS|(?:get|set|has|remove)AttributeNS)\s*\(\s*["'])$/i.test(source.slice(0, match.index))) continue;
-    const host = new URL(match[0].startsWith('//') ? 'https:' + match[0] : match[0]).hostname;
-    if (!allowedHosts.includes(host)) diagnostics.push({ path: relative, message: `External network host is not allowed: ${host}` });
+      && (options.stripComments || /(?:\sxmlns(?::[a-z]+)?\s*=\s*["']|\b(?:create(?:Element|Attribute)NS|(?:get|set|has|remove)AttributeNS)\s*\(\s*["'])$/i.test(text.slice(0, match.index)))) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(match[0].startsWith('//') ? 'https:' + match[0] : match[0]);
+    } catch {
+      continue;
+    }
+    if (INTERNAL_NON_NETWORK_SCHEMES.has(parsed.protocol.toLowerCase())) continue;
+    const host = parsed.hostname.toLowerCase();
+    if (!host) continue;
+    if (options.onlyNetworkSchemes && match[0].startsWith('//') && !host.includes('.')) continue;
+    if (allowedHosts.includes(host) || seenHosts.has(host)) continue;
+    seenHosts.add(host);
+    const isTracker = isKnownAdTrackerHost(host);
+    diagnostics.push({
+      path: relative,
+      message: isTracker
+        ? `External network host is not allowed (ad/tracker domain): ${host}`
+        : `External network host is not allowed: ${host}`,
+      ...(isTracker ? { isTracker: true } : {}),
+      host,
+    });
   }
   return diagnostics;
 }
@@ -525,7 +594,7 @@ async function inspectLocalModuleGraph(
     }
     moduleSources.set(relative, source);
     if (relative !== 'client.js') {
-      diagnostics.push(...findDisallowedHostDiagnostics(relative, source, allowedHosts));
+      diagnostics.push(...findDisallowedHostDiagnostics(relative, source, allowedHosts, { stripComments: true }).map(({ path: p, message }) => ({ path: p, message })));
     }
     const { specifiers, syntaxError } = extractStaticModuleSpecifiers(source);
     if (syntaxError) {
@@ -742,6 +811,210 @@ async function inventory(root: string, prefix = ''): Promise<{ path: string; byt
   }
   return result.sort((a, b) => a.path.localeCompare(b.path));
 }
+
+/** Detect whether a game file tree is directly editable source or a pre-compiled engine bundle (e.g. Cocos Creator). */
+export function detectGameEditableKind(
+  files: ReadonlyArray<{ path: string }>,
+  options: { indexHtml?: string | null } = {},
+): GameEditableKind {
+  let hasCocosJsDir = false;
+  let hasCocos2dBundle = false;
+  let hasCocosMainSplit = false;
+  let hasApplicationJs = false;
+  let hasSystemBundle = false;
+  let hasCocosSettings = false;
+  let hasAssetsMainIndex = false;
+  let hasChunksBundle = false;
+
+  for (const file of files) {
+    const p = file.path.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+    if (!p) continue;
+    if (/(?:^|\/)cocos-js\//.test(p) || p === 'cocos-js') hasCocosJsDir = true;
+    if (/(?:^|\/)cocos2d-js(?:-min)?(?:[.-][^/]*)?\.js$/.test(p)) hasCocos2dBundle = true;
+    if (/^assets\/(?:main|internal|resources)\/index\.part\d+(?:\.[^/]*)?\.js$/.test(p)) hasCocosMainSplit = true;
+    if (p === 'application.js') hasApplicationJs = true;
+    if (/(?:^|\/)system\.bundle(?:\.[^/]*)?\.js$/.test(p)) hasSystemBundle = true;
+    if (/^src\/settings(?:\.[^/]*)?\.(?:json|js)$/.test(p)) hasCocosSettings = true;
+    if (/^assets\/main\/index(?:\.[a-f0-9]+)?\.js$/.test(p)) hasAssetsMainIndex = true;
+    if (/^src\/chunks\/bundle(?:\.[^/]*)?\.js$/.test(p)) hasChunksBundle = true;
+  }
+
+  if (
+    hasCocosJsDir
+    || hasCocos2dBundle
+    || hasCocosMainSplit
+    || (hasApplicationJs && (hasSystemBundle || hasCocosSettings || hasAssetsMainIndex || hasChunksBundle))
+    || (hasSystemBundle && (hasCocosSettings || hasAssetsMainIndex || hasChunksBundle))
+    || (hasAssetsMainIndex && hasCocosSettings)
+  ) {
+    return 'compiled-bundle';
+  }
+
+  const html = options.indexHtml;
+  if (
+    typeof html === 'string'
+    && /id\s*=\s*["']GameCanvas["']/i.test(html)
+    && /(?:cocos-js|system\.bundle\.js|cocos2d-js|application\.js)/i.test(html)
+  ) {
+    return 'compiled-bundle';
+  }
+
+  return 'source';
+}
+
+/** Fast shallow directory probe for `editableKind` without walking 900+ bundle files during catalog listing. */
+async function detectGameEditableKindFromDir(dir: string): Promise<GameEditableKind | null> {
+  let topEntries: import('node:fs').Dirent[];
+  try {
+    topEntries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const shallowPaths: { path: string }[] = [];
+  let hasPlayableEntry = false;
+  let hasSrcDir = false;
+  let hasAssetsDir = false;
+  let hasIndexHtml = false;
+  for (const entry of topEntries) {
+    if (entry.name.startsWith('.')) continue;
+    const lower = entry.name.toLowerCase();
+    if (lower === 'game.json' || lower === 'trailer' || /^cover\.(?:webp|png|jpe?g|avif|gif|svg)$/i.test(lower)) continue;
+    hasPlayableEntry = true;
+    if (entry.isDirectory()) {
+      if (lower === 'cocos-js') return 'compiled-bundle';
+      if (lower === 'src') hasSrcDir = true;
+      if (lower === 'assets') hasAssetsDir = true;
+    } else if (entry.isFile()) {
+      shallowPaths.push({ path: entry.name });
+      if (lower === 'index.html') hasIndexHtml = true;
+    }
+  }
+  if (!hasPlayableEntry) return null;
+  if (detectGameEditableKind(shallowPaths) === 'compiled-bundle') return 'compiled-bundle';
+  if (hasSrcDir) {
+    const srcEntries = await readdir(path.join(dir, 'src'), { withFileTypes: true }).catch(() => []);
+    for (const entry of srcEntries) {
+      if (entry.name.startsWith('.')) continue;
+      const lower = entry.name.toLowerCase();
+      if (entry.isDirectory() && lower === 'chunks') {
+        const chunkEntries = await readdir(path.join(dir, 'src', 'chunks'), { withFileTypes: true }).catch(() => []);
+        for (const chunk of chunkEntries) {
+          if (chunk.isFile()) shallowPaths.push({ path: `src/chunks/${chunk.name}` });
+        }
+      } else if (entry.isFile()) {
+        shallowPaths.push({ path: `src/${entry.name}` });
+      }
+    }
+  }
+  if (hasAssetsDir) {
+    for (const sub of ['main', 'internal', 'resources']) {
+      const subEntries = await readdir(path.join(dir, 'assets', sub), { withFileTypes: true }).catch(() => []);
+      for (const entry of subEntries) {
+        if (entry.isFile()) shallowPaths.push({ path: `assets/${sub}/${entry.name}` });
+      }
+    }
+  }
+  if (detectGameEditableKind(shallowPaths) === 'compiled-bundle') return 'compiled-bundle';
+  if (hasIndexHtml) {
+    const htmlHead = await readFile(path.join(dir, 'index.html'), 'utf8').then(s => s.slice(0, 16384), () => null);
+    if (htmlHead && detectGameEditableKind(shallowPaths, { indexHtml: htmlHead }) === 'compiled-bundle') {
+      return 'compiled-bundle';
+    }
+  }
+  return 'source';
+}
+
+export type GameFileInventoryEntry = {
+  path: string;
+  bytes: number;
+  fileCount?: number;
+  summary?: true;
+};
+
+export const GAME_FILES_FOLD_THRESHOLD = 50;
+
+function formatCompactBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+/**
+ * Fold large game file inventories (>50 files, such as 900+ file Cocos bundles) into top-level files plus
+ * compact directory rollups (e.g. `assets/main/* (612 files, 14.2 MB)`) so tool responses stay concise.
+ */
+export function foldGameFileInventory(
+  files: ReadonlyArray<{ path: string; bytes: number }>,
+  maxUnfolded = GAME_FILES_FOLD_THRESHOLD,
+): { files: GameFileInventoryEntry[]; totalFiles: number; truncated: boolean } {
+  if (files.length <= maxUnfolded) {
+    return {
+      files: files.map(file => ({ path: file.path, bytes: file.bytes })),
+      totalFiles: files.length,
+      truncated: false,
+    };
+  }
+  const topLevel: GameFileInventoryEntry[] = [];
+  const nested: Array<{ path: string; bytes: number }> = [];
+  for (const file of files) {
+    if (!file.path.includes('/')) topLevel.push({ path: file.path, bytes: file.bytes });
+    else nested.push(file);
+  }
+  const rollupByDepth = (depth: 1 | 2): GameFileInventoryEntry[] => {
+    const groups = new Map<string, { count: number; bytes: number }>();
+    for (const file of nested) {
+      const segments = file.path.split('/');
+      const dirDepth = Math.min(depth, segments.length - 1);
+      const prefix = segments.slice(0, dirDepth).join('/');
+      const bucket = groups.get(prefix) ?? { count: 0, bytes: 0 };
+      bucket.count += 1;
+      bucket.bytes += file.bytes;
+      groups.set(prefix, bucket);
+    }
+    return [...groups.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([prefix, info]) => ({
+        path: `${prefix}/* (${info.count} ${info.count === 1 ? 'file' : 'files'}, ${formatCompactBytes(info.bytes)})`,
+        bytes: info.bytes,
+        fileCount: info.count,
+        summary: true as const,
+      }));
+  };
+  let rollups = rollupByDepth(2);
+  if (rollups.length > 30) rollups = rollupByDepth(1);
+  if (rollups.length > 30) {
+    const sortedByCount = [...rollups].sort((a, b) => (b.fileCount ?? 0) - (a.fileCount ?? 0));
+    const kept = sortedByCount.slice(0, 29).sort((a, b) => a.path.localeCompare(b.path));
+    const rest = sortedByCount.slice(29);
+    const restCount = rest.reduce((sum, item) => sum + (item.fileCount ?? 0), 0);
+    const restBytes = rest.reduce((sum, item) => sum + item.bytes, 0);
+    rollups = [
+      ...kept,
+      {
+        path: `(other directories)/* (${restCount} files, ${formatCompactBytes(restBytes)})`,
+        bytes: restBytes,
+        fileCount: restCount,
+        summary: true as const,
+      },
+    ];
+  }
+  const keptTop = topLevel.length <= 25
+    ? topLevel
+    : [
+        ...topLevel.slice(0, 24),
+        {
+          path: `(other top-level files) (${topLevel.length - 24} files, ${formatCompactBytes(topLevel.slice(24).reduce((s, f) => s + f.bytes, 0))})`,
+          bytes: topLevel.slice(24).reduce((s, f) => s + f.bytes, 0),
+          fileCount: topLevel.length - 24,
+          summary: true as const,
+        },
+      ];
+  return {
+    files: [...keptTop, ...rollups],
+    totalFiles: files.length,
+    truncated: true,
+  };
+}
 const NEGATED_3D_PROMPT_RE = /(?:(?:非|不要|不用|别用|别做|不做|无需)\s*(?:用|使用|做|采用)?\s*(?:(?:3d|three\.?js|webgl)(?![A-Za-z0-9])|三维)|(?<![A-Za-z0-9])(?:(?:not|no|without|avoid|skip|don['’]t\s+use|do\s+not\s+use)\s+|non-?\s*)(?:3d|three\.?js|webgl)(?![A-Za-z0-9]))/i;
 const POSITIVE_3D_PROMPT_RE = /(?<![A-Za-z0-9])(?:3d|three\.?js|webgl)(?![A-Za-z0-9])|三维/i;
 
@@ -771,12 +1044,14 @@ function remixOverridesInput(raw: any): GameRemixOptions {
   }
   if (raw.orientation != null && raw.orientation !== 'landscape' && raw.orientation !== 'portrait') throw new GameError('Invalid orientation');
   if (raw.ready != null && typeof raw.ready !== 'boolean') throw new GameError('Invalid ready');
+  if (raw.cleanScaffold != null && typeof raw.cleanScaffold !== 'boolean') throw new GameError('Invalid cleanScaffold');
   return {
     ...(raw.genre != null ? { genre: raw.genre } : {}),
     ...(raw.style != null ? { style: raw.style } : {}),
     ...(raw.setting != null ? { setting: raw.setting } : {}),
     ...(raw.orientation != null ? { orientation: raw.orientation } : {}),
     ...(raw.ready === true ? { ready: true } : {}),
+    ...(raw.cleanScaffold === true ? { cleanScaffold: true } : {}),
   };
 }
 function assertSinglePlayerAuthoring(multiplayer: boolean) {
@@ -789,6 +1064,7 @@ function createSinglePlayerGame(service: GameProjects, raw: any) {
 type TemplateInstructionContext = {
   readyBuiltInTemplate?: boolean;
   templateOverrides?: string[];
+  editableKind?: GameEditableKind;
 };
 function templateOverrideSummary(
   original: Pick<StoredGame, 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'>,
@@ -806,8 +1082,11 @@ function templateOverrideSummary(
   }
   return changes;
 }
-/** In-place edit steps for a playable template copy: keep it playable, change only what the request needs and verify once. */
-export function remixCopyEditSteps(gameId: string): string {
+/** Edit steps for a playable template copy: minimal in-place edits for source templates, clean replaceAll rebuild for compiled bundles. */
+export function remixCopyEditSteps(gameId: string, editableKind: GameEditableKind = 'source'): string {
+  if (editableKind === 'compiled-bundle') {
+    return `This copy currently holds a pre-compiled engine bundle (editableKind="compiled-bundle") that cannot be safely patched in place for custom mechanics, theme, art, or aspect-ratio overhauls. Do NOT patch minified bundle files: read openmotion://workflow/game/start, call openmotion_game_set_status(id="${gameId}", status="building"), and replace the compiled bundle cleanly from scratch with openmotion_game_write_files(id="${gameId}", replaceAll=true, files=[...]) so all stale compiled bundle files are removed cleanly while preserving game.json and existing cover. Verify with openmotion_game_validate and openmotion_game_playtest (plus openmotion_game_simulate only when hasLogicModule=true), recapture the cover with openmotion_game_capture_cover, and update metadata with openmotion_game_update_meta.`;
+  }
   return `The copy is already playable and open for the user, so keep it playable while you work: do NOT set its status to "building" and do NOT rewrite the game from scratch. Inspect only what the request touches with openmotion_game_get(id="${gameId}") and openmotion_game_read_file(id="${gameId}", path=...), then make the smallest in-place edits with openmotion_game_write_files. Read openmotion://workflow/game/start (or a specific section) only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once: openmotion_game_validate, then a single openmotion_game_playtest (plus openmotion_game_simulate only when logic.js changed and the game has a deterministic logic.js module, i.e. hasLogicModule=true). Recapture the cover with openmotion_game_capture_cover only when the change alters what the cover shows, and call openmotion_game_update_meta only when the title or controls changed.`;
 }
 function instruction(game: GameCard, brief: GameBrief, remix = false, templateContext?: TemplateInstructionContext) {
@@ -823,7 +1102,7 @@ function instruction(game: GameCard, brief: GameBrief, remix = false, templateCo
       `This workspace game ${game.id} is a remix game copied from a complete, playable built-in template (code, assets, cover, controls, and metadata are already in place). Brief: ${summary ? summary + '. ' : ''}${prompt}${overrideLine}`,
       `First, infer from the user's message in this turn, any parameter overrides, and any attached resources whether the user asks for ANY custom modifications to this game (gameplay, mechanics, rules, theme, visuals/art, audio, language/UI copy, difficulty, layout/orientation, genre/style/setting, or new features).`,
       `- If NO custom modifications are requested (e.g. empty message, unchanged game description, or generic requests like "build/make/remix this game" as-is, with no parameter overrides and no custom assets to integrate): deliver immediately with zero rebuild. Do NOT read openmotion://workflow/game/start or skill docs, do NOT edit files (openmotion_game_write_files), and do NOT run openmotion_game_validate, openmotion_game_playtest, openmotion_game_simulate, or openmotion_game_capture_cover. Call openmotion_game_set_status(id="${game.id}", status="ready") and openmotion_present_artifact(kind="game-project", projectId="${game.id}") silently right away without a pre-tool "opening preview" filler message (only call openmotion_game_get(id="${game.id}") first if you still need the game's controls or details to describe it).`,
-      `- If custom modifications ARE requested: ${remixCopyEditSteps(game.id)} Build a single-player game. ${assetInstructions} Then set ready (and call openmotion_game_publish only when the user explicitly asks to publish), and present via openmotion_present_artifact(kind="game-project", projectId="${game.id}"). Never operate the user's visible browser or desktop.`,
+      `- If custom modifications ARE requested: ${remixCopyEditSteps(game.id, templateContext.editableKind ?? game.editableKind ?? 'source')} Build a single-player game. ${assetInstructions} Then set ready (and call openmotion_game_publish only when the user explicitly asks to publish), and present via openmotion_present_artifact(kind="game-project", projectId="${game.id}"). Never operate the user's visible browser or desktop.`,
       `- User-facing voice (applies to BOTH paths above): whether delivered as-is or customized in place, always open your final reply in the user's language as the builder who just coded and finished this game for them (e.g. "《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize the gameplay highlights, any customized features, and real controls, invite them to play, and offer follow-up tweaks. Never open with passive "opened the preview" / "updated the existing game" wording, never mention templates, copying source files, reusing existing project files, internal skills/tools, or skipping build/test steps, and never fabricate checks you did not run.`,
     ].join('\n');
   }
@@ -879,39 +1158,40 @@ export function validateGameScript(
   value: unknown,
   viewport: Pick<GameViewport, 'width' | 'height'> = LANDSCAPE_GAME_VIEWPORT,
 ): GameBrowserAction[] {
-  if (!Array.isArray(value) || value.length > 100) throw new GameError('Use at most 100 input actions per client', 400, 'GAME_SCRIPT_INVALID', false);
+  const invalid = (msg: string) => new GameError(`${msg}. ${PLAYTEST_VALID_ACTION_EXAMPLE}`, 400, 'GAME_SCRIPT_INVALID', false);
+  if (!Array.isArray(value) || value.length > 100) throw invalid('Use at most 100 input actions per client');
   let waits = 0;
   let screenshots = 0;
   for (const a of value) {
-    if (!a || typeof a !== 'object') throw new GameError('Invalid playtest action', 400, 'GAME_SCRIPT_INVALID', false);
+    if (!a || typeof a !== 'object') throw invalid('Invalid playtest action');
     if (a.type === 'key') {
-      if (typeof a.key !== 'string' || !/^(?:[a-zA-Z0-9]|Arrow(?:Up|Down|Left|Right)|Enter|Escape|Tab|Space|Shift|Control)$/.test(a.key) || !['down','up','press'].includes(a.event ?? 'press')) throw new GameError('Invalid scripted key', 400, 'GAME_SCRIPT_INVALID', false);
+      if (typeof a.key !== 'string' || !/^(?:[a-zA-Z0-9]|Arrow(?:Up|Down|Left|Right)|Enter|Escape|Tab|Space|Shift|Control)$/.test(a.key) || !['down','up','press'].includes(a.event ?? 'press')) throw invalid('Invalid scripted key');
     } else if (a.type === 'mouse') {
-      if (!['move','down','up','click'].includes(a.event) || !['left','middle','right'].includes(a.button ?? 'left')) throw new GameError('Invalid scripted mouse action', 400, 'GAME_SCRIPT_INVALID', false);
-      if (a.selector !== undefined) { if (a.event !== 'click' || typeof a.selector !== 'string' || !/^#[a-zA-Z][\w-]{0,79}$/.test(a.selector)) throw new GameError('Click selectors must be simple element ids', 400, 'GAME_SCRIPT_INVALID', false); }
-      else if (![a.x,a.y].every(Number.isFinite) || a.x < 0 || a.x > viewport.width || a.y < 0 || a.y > viewport.height) throw new GameError(`Mouse coordinates must be inside ${viewport.width}x${viewport.height}`, 400, 'GAME_SCRIPT_INVALID', false);
+      if (!['move','down','up','click'].includes(a.event) || !['left','middle','right'].includes(a.button ?? 'left')) throw invalid('Invalid scripted mouse action');
+      if (a.selector !== undefined) { if (a.event !== 'click' || typeof a.selector !== 'string' || !/^#[a-zA-Z][\w-]{0,79}$/.test(a.selector)) throw invalid('Click selectors must be simple element ids'); }
+      else if (![a.x,a.y].every(Number.isFinite) || a.x < 0 || a.x > viewport.width || a.y < 0 || a.y > viewport.height) throw invalid(`Mouse coordinates must be inside ${viewport.width}x${viewport.height}`);
     } else if (a.type === 'wait') {
-      if (!Number.isInteger(a.ms) || a.ms < 0 || a.ms > 10000) throw new GameError('Each wait must be 0–10000 ms', 400, 'GAME_SCRIPT_INVALID', false);
+      if (!Number.isInteger(a.ms) || a.ms < 0 || a.ms > 10000) throw invalid('Each wait must be 0–10000 ms');
       waits += a.ms;
     } else if (a.type === 'screenshot') {
-      if (a.label !== undefined && (typeof a.label !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(a.label))) throw new GameError('Screenshot labels must be 1–40 ASCII alphanumeric/dash/underscore characters', 400, 'GAME_SCRIPT_INVALID', false);
-      if (++screenshots > 8) throw new GameError('Use at most 8 screenshot actions per client', 400, 'GAME_SCRIPT_INVALID', false);
+      if (a.label !== undefined && (typeof a.label !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(a.label))) throw invalid('Screenshot labels must be 1–40 ASCII alphanumeric/dash/underscore characters');
+      if (++screenshots > 8) throw invalid('Use at most 8 screenshot actions per client');
     } else if (a.type === 'burst') {
-      if (!Number.isInteger(a.count) || a.count < 2 || a.count > 6) throw new GameError('Burst count must be an integer 2–6', 400, 'GAME_SCRIPT_INVALID', false);
+      if (!Number.isInteger(a.count) || a.count < 2 || a.count > 6) throw invalid('Burst count must be an integer 2–6');
       const intervalMs = a.intervalMs ?? 100;
-      if (!Number.isInteger(intervalMs) || intervalMs < 50 || intervalMs > 500) throw new GameError('Burst intervalMs must be an integer 50–500', 400, 'GAME_SCRIPT_INVALID', false);
-      if (a.label !== undefined && (typeof a.label !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(a.label))) throw new GameError('Burst labels must be 1–32 ASCII alphanumeric/dash/underscore characters', 400, 'GAME_SCRIPT_INVALID', false);
+      if (!Number.isInteger(intervalMs) || intervalMs < 50 || intervalMs > 500) throw invalid('Burst intervalMs must be an integer 50–500');
+      if (a.label !== undefined && (typeof a.label !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(a.label))) throw invalid('Burst labels must be 1–32 ASCII alphanumeric/dash/underscore characters');
       screenshots += a.count;
-      if (screenshots > 8) throw new GameError('Use at most 8 screenshot actions per client', 400, 'GAME_SCRIPT_INVALID', false);
+      if (screenshots > 8) throw invalid('Use at most 8 screenshot actions per client');
       waits += (a.count - 1) * intervalMs;
     } else if (a.type === 'action') {
-      if (!a.action || typeof a.action !== 'object' || Array.isArray(a.action)) throw new GameError('Action payload must be a JSON object', 400, 'GAME_SCRIPT_INVALID', false);
+      if (!a.action || typeof a.action !== 'object' || Array.isArray(a.action)) throw invalid('Action payload must be a JSON object');
       let serialized = '';
-      try { serialized = JSON.stringify(a.action); } catch { throw new GameError('Action payload must be JSON-serializable', 400, 'GAME_SCRIPT_INVALID', false); }
-      if (!serialized || serialized.length > 16384) throw new GameError('Action payload must be at most 16 KiB', 400, 'GAME_SCRIPT_INVALID', false);
-    } else throw new GameError('Only key, mouse, wait, screenshot, burst and action actions are supported', 400, 'GAME_SCRIPT_INVALID', false);
+      try { serialized = JSON.stringify(a.action); } catch { throw invalid('Action payload must be JSON-serializable'); }
+      if (!serialized || serialized.length > 16384) throw invalid('Action payload must be at most 16 KiB');
+    } else throw invalid('Only key, mouse, wait, screenshot, burst and action actions are supported');
   }
-  if (waits > 60000) throw new GameError('Script waits must total at most 60000 ms', 400, 'GAME_SCRIPT_INVALID', false);
+  if (waits > 60000) throw invalid('Script waits must total at most 60000 ms');
   return value;
 }
 
@@ -1816,12 +2096,39 @@ async function selectVisibleCaptureTarget(page: Page): Promise<{ target: Element
   }
 }
 
+export const GAME_DEFAULT_READY_TIMEOUT_MS = 10_000;
+export const GAME_3D_READY_TIMEOUT_MS = 15_000;
+export const GAME_RECORDING_READY_TIMEOUT_MS = 12_000;
+
+/** Resolve headless browser readiness timeouts, giving 3D/WebGL and trailer recording extra headroom under SwiftShader. */
+export function gameReadinessTimeouts(
+  game: Pick<GameCard, 'style'> | null | undefined,
+  requestedWaitForReadyMs?: number,
+): {
+  waitForReadyMs: number;
+  rootTimeoutMs: number;
+  startTimeoutMs: number;
+  hookStateTimeoutMs: number;
+  recordingSelectorTimeoutMs: number;
+} {
+  const is3d = game?.style === '3d';
+  const defaultReady = is3d ? GAME_3D_READY_TIMEOUT_MS : GAME_DEFAULT_READY_TIMEOUT_MS;
+  const waitForReadyMs = requestedWaitForReadyMs ?? defaultReady;
+  const rootTimeoutMs = Math.max(is3d ? GAME_RECORDING_READY_TIMEOUT_MS : 8_000, Math.min(waitForReadyMs || defaultReady, GAME_3D_READY_TIMEOUT_MS));
+  const startTimeoutMs = is3d ? GAME_RECORDING_READY_TIMEOUT_MS : 5_000;
+  const hookStateTimeoutMs = is3d ? GAME_RECORDING_READY_TIMEOUT_MS : 5_000;
+  const recordingSelectorTimeoutMs = is3d ? GAME_3D_READY_TIMEOUT_MS : GAME_RECORDING_READY_TIMEOUT_MS;
+  return { waitForReadyMs, rootTimeoutMs, startTimeoutMs, hookStateTimeoutMs, recordingSelectorTimeoutMs };
+}
+
 /** Shared start convention for isolated playtests, covers and trailer recording. */
 export async function startGameBrowserPage(
   page: Pick<Page, '$' | 'evaluate' | 'waitForFunction' | 'keyboard' | 'mouse'>,
   recording = false,
   viewport: Pick<GameViewport, 'width' | 'height'> = LANDSCAPE_GAME_VIEWPORT,
+  timeoutMs?: number,
 ): Promise<{ autoStarted: boolean; autoStartTimedOut: boolean }> {
+  const effectiveTimeoutMs = timeoutMs ?? (recording ? GAME_RECORDING_READY_TIMEOUT_MS : 5000);
   const initialTick = await page.evaluate(() => {
     const hook = (window as any).__omGame;
     const state = typeof hook?.getState === 'function' ? hook.getState() : typeof hook?.state === 'function' ? hook.state() : undefined;
@@ -1889,11 +2196,11 @@ export async function startGameBrowserPage(
       const current = state?.tick ?? hook.getStats?.()?.tick;
       if (tick !== null && typeof current === 'number') return current > tick;
       return state?.running === true || ['playing', 'running', 'explore', 'sandbox', 'win', 'loss', 'won', 'lost'].includes(state?.phase);
-    }, { timeout: 5000 }, initialTick);
+    }, { timeout: effectiveTimeoutMs }, initialTick);
     return { autoStarted: true, autoStartTimedOut: false };
   } catch {
     if (recording) {
-      throw new GameError('Game did not enter an active playing state within 5000ms for trailer recording', 504, 'GAME_START_TIMEOUT', false);
+      throw new GameError(`Game did not enter an active playing state within ${effectiveTimeoutMs}ms for trailer recording`, 504, 'GAME_START_TIMEOUT', false);
     }
     return { autoStarted: false, autoStartTimedOut: true };
   }
@@ -2191,11 +2498,14 @@ export class GameProjects {
     const { rawPrompt: _rawPrompt, kit: _kit, trailer:_storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, metadataEdited: _metadataEdited, shareStats: _storedShareStats, ...stored } = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
     // Prism uses a lowercase region tag; Studio uses the canonical spelling.
     if (stored.i18n?.['pt-br']) stored.i18n['pt-BR'] ??= stored.i18n['pt-br'];
+    const inspectDir = source === 'template' ? (this.activeHosted().cachedDirectory?.(dir) ?? dir) : dir;
+    const detectedEditableKind = await detectGameEditableKindFromDir(inspectDir).catch(() => null);
+    const editableKind: GameEditableKind = detectedEditableKind ?? stored.editableKind ?? 'source';
     const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
     const viewer = (Object.hasOwn(state, resolvedId) ? state[resolvedId] : undefined) ?? { plays: 0, reaction: 0, favorite: false };
     const trailer=await this.readTrailer(resolvedId);
     const shareStats = source === 'mine' ? await readCachedWebPublishShareStats(path.dirname(this.root), 'game', resolvedId) : undefined;
-    return { ...stored, ...(trailer?{trailer}:{}), ...(shareStats ? { shareStats } : {}), remixOf: stored.remixOf ?? null, cover: stored.cover && !/^(?:[a-z]+:|\/)/i.test(stored.cover) ? `/api/games/${resolvedId}/play/${cleanGamePath(stored.cover)}` : stored.cover ?? null, id: resolvedId, source, playUrl: `/api/games/${resolvedId}/play/index.html`, plays: (stored.plays ?? 0) + viewer.plays, likes: (stored.likes ?? 0) + Number(viewer.reaction === 1), dislikes: (stored.dislikes ?? 0) + Number(viewer.reaction === -1), reaction: viewer.reaction, favorite: viewer.favorite };
+    return { ...stored, editableKind, ...(trailer?{trailer}:{}), ...(shareStats ? { shareStats } : {}), remixOf: stored.remixOf ?? null, cover: stored.cover && !/^(?:[a-z]+:|\/)/i.test(stored.cover) ? `/api/games/${resolvedId}/play/${cleanGamePath(stored.cover)}` : stored.cover ?? null, id: resolvedId, source, playUrl: `/api/games/${resolvedId}/play/index.html`, plays: (stored.plays ?? 0) + viewer.plays, likes: (stored.likes ?? 0) + Number(viewer.reaction === 1), dislikes: (stored.dislikes ?? 0) + Number(viewer.reaction === -1), reaction: viewer.reaction, favorite: viewer.favorite };
   }
   async catalog(): Promise<GameCatalog> {
     const games: GameCard[] = [], issues: GameCatalogIssue[] = [];
@@ -2397,9 +2707,7 @@ export class GameProjects {
     assertSinglePlayerAuthoring(original.multiplayer);
     const { dir, source } = await this.locate(id), newId = randomUUID(), target = path.join(this.root, newId);
     return this.populate(target, async () => {
-    for (const file of await inventory(dir)) { if (isPublishRecord(file.path)) continue; const dest = path.join(target, file.path); await mkdir(path.dirname(dest), { recursive: true }); await writeFile(dest, await readFile(await safeFile(dir, file.path))); }
     const originalMeta = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
-    const readyBuiltInTemplate = isReadyBuiltInTemplate({ ...originalMeta, source, external: original.external });
     const genre = overrides.genre ?? original.genre;
     const style = overrides.style ?? original.style;
     const setting = overrides.setting ?? original.setting;
@@ -2409,6 +2717,49 @@ export class GameProjects {
     const rawPrompt = hasLayoutChange || originalMeta.rawPrompt
       ? formatGameBriefPrompt(originalMeta.rawPrompt ?? original.description, { orientation, playableAd })
       : originalMeta.rawPrompt;
+    let editableKind: GameEditableKind = 'source';
+    let scaffoldKit: StoredGame['kit'] = originalMeta.kit;
+    if (overrides.cleanScaffold) {
+      // Clean editable scaffold: skip copying 900+ compiled bundle files; optionally preserve cover if orientation matches.
+      if (originalMeta.cover && !/^(?:[a-z]+:|\/)/i.test(originalMeta.cover)) {
+        const cleanCover = cleanGamePath(originalMeta.cover);
+        const srcCover = await safeFile(dir, cleanCover).catch(() => null);
+        if (srcCover && (await lstat(srcCover).catch(() => null))?.isFile()) {
+          const destCover = path.join(target, cleanCover);
+          await mkdir(path.dirname(destCover), { recursive: true });
+          await writeFile(destCover, await readFile(srcCover));
+        }
+      }
+      const arcade = await Promise.all(['index.html', 'logic.js'].map(async file => {
+        try { return (await lstat(await safeFile(path.join(this.kits, 'arcade-2d'), file))).isFile(); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+      })).then(files => files.every(Boolean));
+      scaffoldKit = arcade ? 'arcade-2d' : 'starter';
+      if (scaffoldKit === 'arcade-2d') {
+        const folders = ['arcade-2d', ...(style === '3d' ? ['vendor'] : [])];
+        for (const folder of folders) {
+          for (const file of await inventory(path.join(this.kits, folder))) {
+            const relative = folder === scaffoldKit ? file.path : folder + '/' + file.path;
+            const dest = path.join(target, relative);
+            await mkdir(path.dirname(dest), { recursive: true });
+            await writeFile(dest, await readFile(await safeFile(path.join(this.kits, folder), file.path)));
+          }
+        }
+      } else {
+        for (const file of starter(false)) await writeFile(path.join(target, file.path), file.content);
+      }
+      editableKind = 'source';
+    } else {
+      const copiedFiles = (await inventory(dir)).filter(file => !isPublishRecord(file.path));
+      for (const file of copiedFiles) {
+        const dest = path.join(target, file.path);
+        await mkdir(path.dirname(dest), { recursive: true });
+        await writeFile(dest, await readFile(await safeFile(dir, file.path)));
+      }
+      editableKind = detectGameEditableKind(copiedFiles);
+    }
+    const readyBuiltInTemplate = !overrides.cleanScaffold
+      && isReadyBuiltInTemplate({ ...originalMeta, source, external: original.external });
     // A remix preserves the original brief unless explicit overrides update genre, style, setting, or screen layout.
     // Built-in templates keep their clean title so zero-edit deliveries read like a finished game without a "remix" suffix.
     const now = new Date().toISOString();
@@ -2420,10 +2771,10 @@ export class GameProjects {
       originalMeta.cover
       && (orientation === original.orientation || await storedCoverMatchesOrientation(target, originalMeta.cover, orientation)),
     );
-    const game: StoredGame = { ...original, genre, style, setting, orientation, playableAd, titleCustomized: undefined, tags: undefined, kit: originalMeta.kit, cover: keepOriginalCover ? (originalMeta.cover ?? null) : null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: id, createdAt: now, updatedAt: now };
+    const game: StoredGame = { ...original, editableKind, genre, style, setting, orientation, playableAd, titleCustomized: undefined, tags: undefined, kit: scaffoldKit, cover: keepOriginalCover ? (originalMeta.cover ?? null) : null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: id, createdAt: now, updatedAt: now };
     await this.save(newId, game);
     const templateContext: TemplateInstructionContext | undefined = readyBuiltInTemplate
-      ? { readyBuiltInTemplate: true, templateOverrides }
+      ? { readyBuiltInTemplate: true, templateOverrides, editableKind }
       : undefined;
     return { game: await this.get(newId), agentInstruction: instruction(game, { prompt: rawPrompt ?? original.description, genre, style, setting, multiplayer: original.multiplayer, orientation, playableAd }, true, templateContext) };
     });
@@ -2443,7 +2794,7 @@ export class GameProjects {
         || stored.status === 'ready'
         || stored.status === 'published');
     const templateContext: TemplateInstructionContext | undefined = copyEligibleForFastPath && templateOrigin
-      ? { readyBuiltInTemplate: true, templateOverrides: templateOverrideSummary(templateOrigin, stored) }
+      ? { readyBuiltInTemplate: true, templateOverrides: templateOverrideSummary(templateOrigin, stored), editableKind: game.editableKind ?? 'source' }
       : undefined;
     return { gameId: id, status: game.status, agentInstruction: instruction(game, brief, Boolean(stored.remixOf), templateContext) };
   }
@@ -2458,6 +2809,7 @@ export class GameProjects {
   }); }
   async delete(id: string) { return this.mutate(async () => {
     const { dir } = await this.locate(id, true); await rm(dir, { recursive: true });
+    await rm(this.playtestDiagnosticsDir(id), { recursive: true, force: true }).catch(() => {});
     const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}); delete state[id]; await saveJson(path.join(this.root, '.state.json'), state); return { deleted: true, id };
   }); }
   private async inspectLogicModule(
@@ -2488,14 +2840,31 @@ export class GameProjects {
 
     let hasCustomEntry = false;
     if (precomputed) {
-      hasCustomEntry = !game.multiplayer && precomputed.entryScripts.length > 0 && !precomputed.moduleGraph.importsLogic;
+      let indexChangedFromKit = false;
+      if (!game.multiplayer && baseline && precomputed.entryScripts.length === 0 && !precomputed.moduleGraph.importsLogic) {
+        try {
+          const [curHtml, kitHtml] = await Promise.all([
+            this.read(id, 'index.html').then(r => r.content),
+            readFile(path.join(this.kits, baseline, 'index.html'), 'utf8'),
+          ]);
+          indexChangedFromKit = curHtml.trim() !== kitHtml.trim();
+        } catch {
+          indexChangedFromKit = false;
+        }
+      }
+      hasCustomEntry = !game.multiplayer && !precomputed.moduleGraph.importsLogic && (precomputed.entryScripts.length > 0 || indexChangedFromKit);
     } else if (!game.multiplayer && baseline && logic !== null && changedLines === 0) {
       try {
         const html = (await this.read(id, 'index.html')).content;
         const deps = await gameEntryDependencies(html, dir, game, this.runtimeRoot);
         const allowedHosts = game.playableAd ? [] : gameCdnHosts;
         const graph = await inspectLocalModuleGraph(dir, deps.entryScripts, deps.inlineScripts, allowedHosts);
-        hasCustomEntry = deps.entryScripts.length > 0 && !graph.importsLogic;
+        let indexChangedFromKit = false;
+        if (deps.entryScripts.length === 0 && !graph.importsLogic) {
+          const kitHtml = await readFile(path.join(this.kits, baseline, 'index.html'), 'utf8').catch(() => '');
+          indexChangedFromKit = Boolean(kitHtml && html.trim() !== kitHtml.trim());
+        }
+        hasCustomEntry = !graph.importsLogic && (deps.entryScripts.length > 0 || indexChangedFromKit);
       } catch {
         hasCustomEntry = false;
       }
@@ -2513,7 +2882,7 @@ export class GameProjects {
       hasLogicModule: logic !== null && !isUnusedStarterLogic,
     };
   }
-  async detail(id: string) {
+  async detail(id: string, options: { foldFiles?: boolean } = {}) {
     let card: { dir: string; source: 'mine' | 'template'; resolvedId: string };
     try {
       card = await this.locateCard(id);
@@ -2537,13 +2906,26 @@ export class GameProjects {
         bundleError = error instanceof Error ? error.message : String(error);
       }
     }
-    const files = await inventory(dir);
-    const hasLogicFile = files.some(file => file.path === 'logic.js');
+    const allFiles = await inventory(dir);
+    const indexHtmlHead = bundleReady && allFiles.some(file => file.path.toLowerCase() === 'index.html')
+      ? await readFile(path.join(dir, 'index.html'), 'utf8').then(s => s.slice(0, 16384), () => null)
+      : null;
+    const editableKind: GameEditableKind = bundleReady
+      ? detectGameEditableKind(allFiles, { indexHtml: indexHtmlHead })
+      : (game.editableKind ?? 'source');
+    const hasLogicFile = allFiles.some(file => file.path === 'logic.js');
     const hasLogicModule = hasLogicFile ? (await this.inspectLogicModule(card.resolvedId, dir, game)).hasLogicModule : false;
+    const shouldFold = options.foldFiles !== false;
+    const folded = shouldFold
+      ? foldGameFileInventory(allFiles)
+      : { files: allFiles, totalFiles: allFiles.length, truncated: false };
     return {
       ...game,
+      editableKind,
       hasLogicModule,
-      files,
+      files: folded.files,
+      totalFiles: folded.totalFiles,
+      ...(folded.truncated ? { filesTruncated: true } : {}),
       ...(!bundleReady ? { bundleReady: false, bundleError } : {}),
     };
   }
@@ -2743,14 +3125,34 @@ server.listen(port, '127.0.0.1', () => {
       return this.writeSourceFiles(id, dir, entry ? [entry] : [], title);
     });
   }
-  async write(id: string, files: { path: string; content: string }[]) {
+  async write(
+    id: string,
+    files: { path: string; content: string }[],
+    options: { deletePaths?: string[]; replaceAll?: boolean } = {},
+  ) {
     return this.mutate(async () => {
       const { dir } = await this.locate(id, true);
-      return this.writeSourceFiles(id, dir, files);
+      return this.writeSourceFiles(id, dir, files, undefined, options);
     });
   }
-  private async writeSourceFiles(id: string, dir: string, files: { path: string; content: string }[], title?: string) {
-    if (!Array.isArray(files) || (!files.length && title === undefined) || files.length > 100) throw new GameError('Write 1–100 files');
+  private async writeSourceFiles(
+    id: string,
+    dir: string,
+    files: { path: string; content: string }[],
+    title?: string,
+    options: { deletePaths?: string[]; replaceAll?: boolean } = {},
+  ) {
+    const replaceAll = options.replaceAll === true;
+    if (options.replaceAll !== undefined && typeof options.replaceAll !== 'boolean') {
+      throw new GameError('replaceAll must be a boolean');
+    }
+    const rawDeletes = options.deletePaths ?? [];
+    if (!Array.isArray(rawDeletes) || rawDeletes.length > 500) {
+      throw new GameError('deletePaths must be an array of at most 500 paths');
+    }
+    if (!Array.isArray(files) || files.length > 100) throw new GameError('Write 1–100 files');
+    if (replaceAll && files.length === 0) throw new GameError('replaceAll requires at least 1 file in files');
+    if (!files.length && !rawDeletes.length && title === undefined) throw new GameError('Write 1–100 files');
     const stored = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
     if (title !== undefined) {
       stored.title = title;
@@ -2763,6 +3165,71 @@ server.listen(port, '127.0.0.1', () => {
     for (let i = 0; i < names.length; i++) for (let j = 0; j < i; j++) {
       if (names[i] === names[j] || names[i].startsWith(names[j] + '/') || names[j].startsWith(names[i] + '/')) throw new GameError('Conflicting or duplicate source paths');
     }
+    const writtenLowerSet = new Set(names);
+    const protectedCoverLower = stored.cover && !/^(?:[a-z]+:|\/)/i.test(stored.cover)
+      ? cleanGamePath(stored.cover).toLowerCase()
+      : null;
+    const isProtectedCoverPath = (lower: string): boolean =>
+      (protectedCoverLower === null && lower === 'cover.webp' && !writtenLowerSet.has('cover.webp'))
+      || (protectedCoverLower !== null && lower === protectedCoverLower && !writtenLowerSet.has(protectedCoverLower));
+    const isProtectedMetadataPath = (lower: string): boolean =>
+      lower === 'game.json' || lower === 'trailer' || lower.startsWith('trailer/') || isPublishRecord(lower);
+    const isProtectedCoverAncestor = (lower: string): boolean =>
+      protectedCoverLower !== null
+      && !writtenLowerSet.has(protectedCoverLower)
+      && protectedCoverLower.startsWith(lower + '/');
+
+    const removals: { rel: string; full: string }[] = [];
+    if (replaceAll) {
+      const collectRemovals = async (prefix: string): Promise<void> => {
+        const entries = await readdir(prefix ? path.join(dir, prefix) : dir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.name.startsWith('.')) continue;
+          const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+          const lower = rel.toLowerCase();
+          if (isProtectedMetadataPath(lower) || isProtectedCoverPath(lower)) continue;
+          const full = await safeFile(dir, rel);
+          if (entry.isDirectory() && isProtectedCoverAncestor(lower)) {
+            await collectRemovals(rel);
+            continue;
+          }
+          removals.push({ rel, full });
+        }
+      };
+      await collectRemovals('');
+    } else if (rawDeletes.length > 0) {
+      const cleanedDeletes: string[] = [];
+      for (const rawPath of rawDeletes) {
+        const rel = cleanGamePath(rawPath);
+        const lower = rel.toLowerCase();
+        if (isProtectedMetadataPath(lower)) {
+          throw new GameError(`Cannot delete protected game path: ${rel}`);
+        }
+        if (isProtectedCoverPath(lower)) {
+          throw new GameError(`Cannot delete protected cover image unless replaced: ${rel}`);
+        }
+        if (isProtectedCoverAncestor(lower)) {
+          throw new GameError(`Cannot delete directory containing protected cover image: ${rel}`);
+        }
+        cleanedDeletes.push(rel);
+      }
+      // Sort shallowest first so deleting a directory supersedes deleting children inside it.
+      cleanedDeletes.sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+      const keptLower: string[] = [];
+      for (const rel of cleanedDeletes) {
+        const lower = rel.toLowerCase();
+        if (keptLower.some(parent => lower === parent || lower.startsWith(parent + '/'))) continue;
+        keptLower.push(lower);
+        const full = await safeFile(dir, rel, true);
+        const info = await lstat(full).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; });
+        if (info) removals.push({ rel, full });
+      }
+    }
+
+    const removalLowers = removals.map(r => r.rel.toLowerCase());
+    const removedByBatch = (lower: string) =>
+      removalLowers.some(rl => lower === rl || lower.startsWith(rl + '/'));
+
     for (const [i, file] of files.entries()) {
       if (!file || typeof file.content !== 'string' || !textExtensions.test(file.path) || names[i] === 'game.json' || names[i] === 'trailer' || names[i].startsWith('trailer/') || isPublishRecord(names[i])) throw new GameError('Only game text source may be written');
       let content = file.content;
@@ -2772,20 +3239,27 @@ server.listen(port, '127.0.0.1', () => {
       }
       bytes += Buffer.byteLength(content); if (bytes > LIMIT) throw new GameError('Write exceeds 8 MiB');
       const target = await safeFile(dir, file.path, true);
-      const info = await lstat(target).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+      const willRemoveFirst = removedByBatch(names[i]);
+      const info = willRemoveFirst
+        ? null
+        : await lstat(target).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; });
       if (info && !info.isFile()) throw new GameError('Source path conflicts with an existing directory');
       targets.push({ file: target, content, previous: !!info });
     }
     stored.updatedAt = new Date().toISOString();
-    const modifiesPlayableSource = files.some(file => {
-      const clean = cleanGamePath(file.path);
-      return !nonPlayableAuxiliaryPath.test(clean) && !isGameTuningFilePath(clean);
-    });
+    const modifiesPlayableSource = replaceAll
+      || files.some(file => {
+        const clean = cleanGamePath(file.path);
+        return !nonPlayableAuxiliaryPath.test(clean) && !isGameTuningFilePath(clean);
+      })
+      || removals.some(removal => !nonPlayableAuxiliaryPath.test(removal.rel) && !isGameTuningFilePath(removal.rel));
     if (title === undefined && modifiesPlayableSource) {
       delete stored.pristineTemplateCopy;
+      delete stored.editableKind;
+      if (replaceAll) delete stored.kit;
       if (stored.status === 'published' || stored.status === 'ready') stored.status = 'building';
     }
-    const staging = await mkdtemp(path.join(dir, '.write-')), committed: number[] = [], directories: string[] = [];
+    const staging = await mkdtemp(path.join(dir, '.write-')), committed: number[] = [], movedRemovals: number[] = [], directories: string[] = [];
     let keepRecovery = false, metadataAttempted = false;
     try {
       await copyFile(await safeFile(dir, 'game.json'), path.join(staging, 'metadata'));
@@ -2794,10 +3268,14 @@ server.listen(port, '127.0.0.1', () => {
         await writeFile(path.join(staging, 'new-' + i), target.content);
         if (target.previous) await copyFile(target.file, path.join(staging, 'old-' + i));
       }
+      for (const [k, removal] of removals.entries()) {
+        await rename(removal.full, path.join(staging, 'rm-' + k));
+        movedRemovals.push(k);
+      }
       for (const [i, target] of targets.entries()) {
         const missing: string[] = [];
         for (let parent = path.dirname(target.file); parent !== dir; parent = path.dirname(parent)) {
-          const info = await lstat(parent).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+          const info = await lstat(parent).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; });
           if (info) { if (!info.isDirectory() || info.isSymbolicLink()) throw new GameError('Source directory conflict'); break; }
           missing.push(parent);
         }
@@ -2816,6 +3294,9 @@ server.listen(port, '127.0.0.1', () => {
         else await rm(targets[i].file, { force: true });
       } catch (failure) { failures.push(failure); }
       for (const parent of directories.reverse()) try { await rmdir(parent); } catch (failure) { failures.push(failure); }
+      for (const k of movedRemovals.reverse()) try {
+        await rename(path.join(staging, 'rm-' + k), removals[k].full);
+      } catch (failure) { failures.push(failure); }
       if (failures.length) { keepRecovery = true; throw new AggregateError([error, ...failures], 'Source rollback failed; recovery backups retained in ' + staging); }
       throw error;
     } finally { if (!keepRecovery) await rm(staging, { recursive: true, force: true }); }
@@ -2927,12 +3408,50 @@ server.listen(port, '127.0.0.1', () => {
         }
       }
       if(game.multiplayer)for(const message of gameRoomEntryErrors(source))diagnostics.push({path:relative,message});
-      diagnostics.push(...findDisallowedHostDiagnostics(relative, source, allowedHosts));
+      diagnostics.push(...findDisallowedHostDiagnostics(relative, source, allowedHosts).map(({ path: p, message }) => ({ path: p, message })));
     } catch (e) {
       if (relative !== 'client.js' || (e as NodeJS.ErrnoException).code !== 'ENOENT') diagnostics.push({ path: relative, message: (e as Error).message });
     }
     const moduleGraph = await inspectLocalModuleGraph(dir, entryScripts, inlineScripts, allowedHosts);
     diagnostics.push(...moduleGraph.diagnostics);
+    // Full-directory external URL & ad-tracker audit across ALL bundled script/HTML files in the game workspace
+    // (catches dynamically loaded scripts, secondary HTML pages, and stale bundle trackers like youlesp.com / youletd.com).
+    const allFiles = await inventory(dir);
+    const alreadyScanned = new Set<string>(['index.html', 'client.js', ...moduleGraph.visitedModules].map(p => p.toLowerCase()));
+    let extraHostDiagnostics = 0;
+    const extraWarningKeys = new Set<string>();
+    for (const file of allFiles) {
+      const lower = file.path.toLowerCase();
+      if (alreadyScanned.has(lower)) continue;
+      if (lower === 'logic.js' || isPublishRecord(lower) || nonPlayableAuxiliaryPath.test(lower)) continue;
+      if (!/\.(?:html?|m?js|cjs)$/i.test(lower)) continue;
+      if (file.bytes > LIMIT) continue;
+      let source: string;
+      try {
+        source = await readFile(await safeFile(dir, file.path), 'utf8');
+      } catch {
+        continue;
+      }
+      const findings = findDisallowedHostDiagnostics(file.path, source, allowedHosts, {
+        stripComments: true,
+        onlyNetworkSchemes: true,
+      });
+      const isCocosEngineRuntime = /(?:^|\/)cocos-js\//.test(lower);
+      for (const finding of findings) {
+        if (isCocosEngineRuntime && !finding.isTracker) {
+          const warnKey = `${file.path}:${finding.host ?? finding.message}`;
+          if (!extraWarningKeys.has(warnKey) && extraWarningKeys.size < 20) {
+            extraWarningKeys.add(warnKey);
+            warnings.push(`Bundled engine script ${file.path} references external host: ${finding.host ?? finding.message}`);
+          }
+          continue;
+        }
+        if (extraHostDiagnostics < 25) {
+          diagnostics.push({ path: finding.path, message: finding.message });
+          extraHostDiagnostics += 1;
+        }
+      }
+    }
     if(game.multiplayer){
       let client='';try{client=(await this.read(id,'client.js')).content;}catch{}
       if(!client)try{client=(await this.read(id,'index.html')).content;}catch{}
@@ -2974,7 +3493,7 @@ server.listen(port, '127.0.0.1', () => {
       const compliance = inspectPlayableAdCompliance(moduleGraph.moduleSources, indexHtmlSource);
       diagnostics.push(...compliance.diagnostics);
       warnings.push(...compliance.warnings);
-      const files = await inventory(dir);
+      const files = allFiles;
       const estimatedBytes = files
         .filter(f => f.path.toLowerCase() !== 'game.json' && !isPublishRecord(f.path) && !nonPlayableAuxiliaryPath.test(f.path.toLowerCase()))
         .reduce((sum, f) => sum + f.bytes, 0);
@@ -3230,15 +3749,41 @@ server.listen(port, '127.0.0.1', () => {
     }
   }
 
+  playtestDiagnosticsDir(id: string): string {
+    return path.join(path.dirname(this.root), '.diagnostics', 'playtests', idPart(id));
+  }
+
+  private async ensurePlaytestDiagnosticsDir(id: string): Promise<string> {
+    const workspace = path.dirname(this.root);
+    const diagRoot = path.join(workspace, '.diagnostics');
+    const playtestsRoot = path.join(diagRoot, 'playtests');
+    const targetDir = path.join(playtestsRoot, idPart(id));
+    for (const dirPath of [diagRoot, playtestsRoot, targetDir]) {
+      await mkdir(dirPath, { recursive: true });
+      if ((await lstat(dirPath)).isSymbolicLink()) throw new GameError('Symlink playtest diagnostics directory');
+    }
+    return targetDir;
+  }
+
+  async playtestDiagnosticFile(id: string, filename: string): Promise<{ data: Buffer; mime: string }> {
+    const clean = cleanGamePath(filename);
+    if (clean.includes('/') || !/\.(?:png|jpe?g|webp)$/i.test(clean)) {
+      throw new GameError('Playtest diagnostic file not found', 404);
+    }
+    const diagDir = this.playtestDiagnosticsDir(id);
+    const file = await safeFile(diagDir, clean);
+    return { data: await readFile(file), mime: mime[path.extname(file).toLowerCase()] ?? 'application/octet-stream' };
+  }
+
   async captureCover(id: string, options: {room?: string;actions?:GameBrowserAction[];delayMs?:number;waitForReadyMs?:number;viewport?:Partial<GameViewport>} = {}) {
     const delay=options.delayMs??1000;
-    const waitForReadyMs = options.waitForReadyMs ?? 10000;
     if(!Number.isInteger(delay)||delay<0||delay>10000)throw new GameError('delayMs must be 0–10000', 400, 'GAME_SCRIPT_INVALID', false);
-    if(!Number.isInteger(waitForReadyMs)||waitForReadyMs<0||waitForReadyMs>30000)throw new GameError('waitForReadyMs must be 0–30000', 400, 'GAME_SCRIPT_INVALID', false);
+    if(options.waitForReadyMs!==undefined&&(!Number.isInteger(options.waitForReadyMs)||options.waitForReadyMs<0||options.waitForReadyMs>30000))throw new GameError('waitForReadyMs must be 0–30000', 400, 'GAME_SCRIPT_INVALID', false);
     const current = await this.get(id);
+    const timeouts = gameReadinessTimeouts(current, options.waitForReadyMs);
     const viewport = gameViewportFor(current, options.viewport);
-    const actions=validateGameScript(options.actions??[], viewport);
-    const result=await this.runBrowser(id,1,[actions],delay,options.room,true,{waitForReadyMs,viewport});
+    const actions=validateGameScript(normalizePlaytestActions(options.actions??[]), viewport);
+    const result=await this.runBrowser(id,1,[actions],delay,options.room,true,{waitForReadyMs:timeouts.waitForReadyMs,viewport});
     const game=await this.updateMeta(id,{cover:'assets/cover.png'});
     return {game,cover:'assets/cover.png',screenshotPath:result.clients[0].screenshotPath,width:viewport.width,height:viewport.height,diagnostics:result.clients[0]};
   }
@@ -3246,13 +3791,10 @@ server.listen(port, '127.0.0.1', () => {
     const clients=options.clients??1,duration=options.durationMs??3000;
     if(!Number.isInteger(clients)||clients<1||clients>4)throw new GameError('clients must be 1–4', 400, 'GAME_SCRIPT_INVALID', false);
     if(!Number.isInteger(duration)||duration<0||duration>60000)throw new GameError('durationMs must be 0–60000', 400, 'GAME_SCRIPT_INVALID', false);
-    const normalizedScripts = clients === 1
-      && Array.isArray(options.scripts)
-      && options.scripts.length > 0
-      && options.scripts.every(item => item !== null && typeof item === 'object' && !Array.isArray(item))
-      ? [options.scripts as GameBrowserAction[]]
-      : options.scripts as GameBrowserAction[][] | undefined;
-    if(normalizedScripts!==undefined&&(!Array.isArray(normalizedScripts)||normalizedScripts.length>clients))throw new GameError('Supply at most one script per client', 400, 'GAME_SCRIPT_INVALID', false);
+    const normalizedScripts = options.scripts !== undefined
+      ? normalizePlaytestScripts(options.scripts, clients === 1) as GameBrowserAction[][]
+      : undefined;
+    if(normalizedScripts!==undefined&&(!Array.isArray(normalizedScripts)||normalizedScripts.length>clients))throw new GameError(`Supply at most one script per client. ${PLAYTEST_VALID_ACTION_EXAMPLE}`, 400, 'GAME_SCRIPT_INVALID', false);
     if(options.movementThreshold!==undefined&&(!Number.isFinite(options.movementThreshold)||options.movementThreshold<0||options.movementThreshold>100))throw new GameError('movementThreshold must be 0–100', 400, 'GAME_SCRIPT_INVALID', false);
     if(options.expectedPhase!==undefined&&(typeof options.expectedPhase!=='string'||!options.expectedPhase||options.expectedPhase.length>64))throw new GameError('Invalid expectedPhase', 400, 'GAME_SCRIPT_INVALID', false);
     if(options.waitForReadyMs!==undefined&&(!Number.isInteger(options.waitForReadyMs)||options.waitForReadyMs<0||options.waitForReadyMs>30000))throw new GameError('waitForReadyMs must be 0–30000', 400, 'GAME_SCRIPT_INVALID', false);
@@ -3266,9 +3808,9 @@ server.listen(port, '127.0.0.1', () => {
     );
     return this.runBrowser(id,clients,scripts,duration,options.room,false,{...options,queryParams,viewport,explicitScriptInputs});
   }
-  private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close'},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT):Promise<boolean> {
+  private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close'},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
     if(report.consoleErrors.length||report.failedRequests.length)throw new GameError('Game failed to load for recording: '+[...report.consoleErrors,...report.failedRequests.map(r=>r.error+' '+r.url)].join('; ').slice(0,1200));
-    await page.waitForSelector('canvas, #game',{timeout:5000});
+    await page.waitForSelector('canvas, #game',{timeout:selectorTimeoutMs});
     await new Promise(resolve=>setTimeout(resolve,recording.mode==='playable_fail_close'?800:2000));
     const keys=['w','d','s','a'];
     const cx = Math.round(viewport.width / 2);
@@ -3406,8 +3948,10 @@ server.listen(port, '127.0.0.1', () => {
       const address=server.address();if(!address||typeof address==='string')throw new GameError('Local game server failed to listen');
       const origin=`http://127.0.0.1:${address.port}`;
       browser = await launchGameBrowser(puppeteer, { executablePath, userDataDir: profile, timeout: 20000, defaultViewport: viewport });
-      const waitForReadyMs = expectations.waitForReadyMs ?? 10000;
-      const rootTimeoutMs = Math.max(8000, Math.min(waitForReadyMs || 10000, 15000));
+      const timeouts = gameReadinessTimeouts(game, expectations.waitForReadyMs);
+      const waitForReadyMs = timeouts.waitForReadyMs;
+      const rootTimeoutMs = timeouts.rootTimeoutMs;
+      const playtestDir = !cover && !recording ? await this.ensurePlaytestDiagnosticsDir(id) : null;
       const pages:Page[]=[];
       const reports=await Promise.all(Array.from({length:clients},async(_,i)=>{
         const context=await browser!.createBrowserContext(),page=await context.newPage();pages[i]=page;
@@ -3550,7 +4094,8 @@ server.listen(port, '127.0.0.1', () => {
       await Promise.all(startTargets.map(async idx => {
         const page = pages[idx];
         await waitForGameReady(page, waitForReadyMs);
-        const startResult = await startGameBrowserPage(page, !!recording, viewport);
+        const startTimeout = recording ? Math.max(timeouts.startTimeoutMs, GAME_RECORDING_READY_TIMEOUT_MS) : timeouts.startTimeoutMs;
+        const startResult = await startGameBrowserPage(page, !!recording, viewport, startTimeout);
         if (startResult.autoStartTimedOut) reports[idx].autoStartTimedOut = true;
         await page.waitForFunction(
           detectVisibleGameSurface,
@@ -3583,7 +4128,7 @@ server.listen(port, '127.0.0.1', () => {
           return { __error: String(error) };
         }
       };
-      await Promise.all(pages.map(page=>page.waitForFunction(()=>{const hook=(window as any).__omGame;if(!hook)return true;const state=typeof hook.getState==='function'?hook.getState():typeof hook.state==='function'?hook.state():undefined;return state!==null;},{timeout:5000}).catch(()=>{})));
+      await Promise.all(pages.map(page=>page.waitForFunction(()=>{const hook=(window as any).__omGame;if(!hook)return true;const state=typeof hook.getState==='function'?hook.getState():typeof hook.state==='function'?hook.state():undefined;return state!==null;},{timeout:timeouts.hookStateTimeoutMs}).catch(()=>{})));
       const before=await Promise.all(pages.map(readHook));
       const initialFrames: Array<Buffer | null> = !cover && !recording
         ? await Promise.all(pages.map(async page => {
@@ -3610,8 +4155,9 @@ server.listen(port, '127.0.0.1', () => {
           }
           else if(a.type==='screenshot'){
             const label = a.label ?? `shot-${clientScreenshots[clientIndex].length + 1}`;
-            const relative = `assets/playtests/${room}-${clientIndex+1}-${label}-${randomUUID().slice(0,8)}.png`;
-            const shotPath = await safeFile(dir, relative, true);
+            const diagRoot = playtestDir ?? await this.ensurePlaytestDiagnosticsDir(id);
+            const filename = `${room}-${clientIndex+1}-${label}-${randomUUID().slice(0,8)}.png`;
+            const shotPath = await safeFile(diagRoot, filename, true);
             await mkdir(path.dirname(shotPath), { recursive: true });
             await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
             await page.screenshot({ path: shotPath as `${string}.png`, type: 'png' });
@@ -3620,11 +4166,12 @@ server.listen(port, '127.0.0.1', () => {
           else if(a.type==='burst'){
             const baseLabel = a.label ?? 'burst';
             const intervalMs = a.intervalMs ?? 100;
+            const diagRoot = playtestDir ?? await this.ensurePlaytestDiagnosticsDir(id);
             for (let frameIdx = 0; frameIdx < a.count; frameIdx++) {
               if (frameIdx > 0) await new Promise(resolve => setTimeout(resolve, intervalMs));
               const label = `${baseLabel}_${frameIdx + 1}`;
-              const relative = `assets/playtests/${room}-${clientIndex+1}-${label}-${randomUUID().slice(0,8)}.png`;
-              const shotPath = await safeFile(dir, relative, true);
+              const filename = `${room}-${clientIndex+1}-${label}-${randomUUID().slice(0,8)}.png`;
+              const shotPath = await safeFile(diagRoot, filename, true);
               await mkdir(path.dirname(shotPath), { recursive: true });
               await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
               await page.screenshot({ path: shotPath as `${string}.png`, type: 'png' });
@@ -3638,7 +4185,7 @@ server.listen(port, '127.0.0.1', () => {
       };
       await Promise.all([new Promise(resolve=>setTimeout(resolve,durationMs)),...pages.map((page,i)=>execute(page,scripts[i],i).catch(error=>{reports[i].consoleErrors.push('Input script: '+String(error));}))]);
       let recordedWithAudio = false;
-      if(recording)recordedWithAudio = await this.recordGameClips(pages[0],recording,execute,recordedClips,reports[0],viewport);
+      if(recording)recordedWithAudio = await this.recordGameClips(pages[0],recording,execute,recordedClips,reports[0],viewport,timeouts.recordingSelectorTimeoutMs);
       const elapsed=performance.now()-started;
       const postInputFrames: Array<Buffer | null> = !cover && !recording
         ? await Promise.all(pages.map(async page => {
@@ -3706,8 +4253,8 @@ server.listen(port, '127.0.0.1', () => {
                 : `stayedPausedBeforeReady=${stayedPausedBeforeReady}, unpausedAfterReady=${unpausedAfterReady}`,
             };
           } else {
-            await waitForGameReady(p, Math.min(waitForReadyMs, 5000));
-            await startGameBrowserPage(p, false, viewport);
+            await waitForGameReady(p, Math.min(waitForReadyMs, game.style === '3d' ? GAME_RECORDING_READY_TIMEOUT_MS : 5000));
+            await startGameBrowserPage(p, false, viewport, timeouts.startTimeoutMs);
           }
           await p.mouse.click(Math.round(viewport.width / 2), Math.round(viewport.height / 2)).catch(() => {});
           await new Promise(resolve => setTimeout(resolve, 180));
@@ -3791,8 +4338,8 @@ server.listen(port, '127.0.0.1', () => {
           p.on('request', r => { const u = r.url(); void (u.startsWith(origin + '/') || u.startsWith('data:') || u.startsWith('blob:') ? r.continue() : r.abort('blockedbyclient')).catch(() => {}); });
           try {
             await p.goto(auditUrl, { waitUntil: 'load', timeout: 20000 });
-            await waitForGameReady(p, Math.min(waitForReadyMs, 5000));
-            if (name !== 'idle') await startGameBrowserPage(p, false, pv);
+            await waitForGameReady(p, Math.min(waitForReadyMs, game.style === '3d' ? GAME_RECORDING_READY_TIMEOUT_MS : 5000));
+            if (name !== 'idle') await startGameBrowserPage(p, false, pv, timeouts.startTimeoutMs);
             const preState = await p.evaluate(() => (window as any).__omGame?.getState?.() ?? null).catch(() => null);
             const w = pv.width, h = pv.height;
             if (name === 'idle') {
@@ -3879,8 +4426,12 @@ server.listen(port, '127.0.0.1', () => {
         if (!selected) throw new GameError('Game has no visible canvas or root container to capture', 422, 'GAME_ROOT_NOT_FOUND', false);
         const { target, fallback } = selected;
         if (fallback) reports[i].captureRootFallback = true;
-        const relative=recording?'trailer/recording-preview.png':cover?'assets/cover.png':`assets/playtests/${room}-${i+1}-${randomUUID()}.png`;
-        const screenshotPath=await safeFile(dir,relative,true);await mkdir(path.dirname(screenshotPath),{recursive:true});
+        const screenshotPath = recording
+          ? await safeFile(dir, 'trailer/recording-preview.png', true)
+          : cover
+            ? await safeFile(dir, 'assets/cover.png', true)
+            : await safeFile(playtestDir!, `${room}-${i+1}-${randomUUID()}.png`, true);
+        await mkdir(path.dirname(screenshotPath),{recursive:true});
         const stagedCoverPath = cover && !recording
           ? path.join(path.dirname(screenshotPath), `.cover-capture-${randomUUID()}.png`)
           : null;
@@ -3972,8 +4523,8 @@ server.listen(port, '127.0.0.1', () => {
         }
         let contactSheet: { path: string; legend: string; grid: { cols: number; rows: number } } | null = null;
         if (!cover && clientScreenshots[i].length >= 2) {
-          const sheetRel = `assets/playtests/${room}-${i+1}-sheet-${randomUUID().slice(0,8)}.png`;
-          const sheetPath = await safeFile(dir, sheetRel, true);
+          const sheetFilename = `${room}-${i+1}-sheet-${randomUUID().slice(0,8)}.png`;
+          const sheetPath = await safeFile(playtestDir!, sheetFilename, true);
           contactSheet = await buildPlaytestContactSheet(clientScreenshots[i], sheetPath, { viewport });
         }
         const { autoStartTimedOut, captureRootFallback, criticalAssetFailures: _criticalAssetFailures, ...baseReport } = reports[i];
@@ -4007,6 +4558,12 @@ server.listen(port, '127.0.0.1', () => {
     let file: string;
     try { file = await safeFile(root, relative); }
     catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && relative.toLowerCase().startsWith('assets/playtests/')) {
+        const nameOnly = relative.slice('assets/playtests/'.length);
+        if (nameOnly && !nameOnly.includes('/')) {
+          return this.playtestDiagnosticFile(card.resolvedId, nameOnly);
+        }
+      }
       if (
         (error as NodeJS.ErrnoException).code !== 'ENOENT'
         || card.source !== 'template'
@@ -4121,7 +4678,10 @@ export async function dispatchGameTool(name: string, args: any, workspace: strin
     case 'read_file': return service.read(args.id,args.path);
     case 'write_files':
       assertSinglePlayerAuthoring((await service.get(args.id)).multiplayer);
-      return service.write(args.id,args.files);
+      return service.write(args.id, args.files, {
+        ...(args.deletePaths !== undefined ? { deletePaths: args.deletePaths } : {}),
+        ...(args.replaceAll !== undefined ? { replaceAll: args.replaceAll } : {}),
+      });
     case 'capture_cover': return service.captureCover(args.id,args);
     case 'trailer': if(args.action==='start')return service.startTrailer(args.id,{mode:args.mode});if(args.action==='status')return service.trailer(args.id);throw new GameError('Trailer action must be start or status');
     case 'simulate': return service.simulate(args.id,args);
@@ -4242,7 +4802,18 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       }
     }
     if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
-    if (action === 'files' && !rest.length && req.method==='GET')return json(200,{ files: (await service.detail(id)).files });
+    if (action === 'files' && !rest.length && req.method==='GET')return json(200,{ files: (await service.detail(id, { foldFiles: false })).files });
+    if (action === 'playtests' && rest.length === 1 && req.method === 'GET') {
+      const file = await service.playtestDiagnosticFile(id, rest[0]);
+      res.writeHead(200, {
+        'Content-Type': file.mime,
+        'Content-Length': file.data.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(file.data);
+      return true;
+    }
     if (action === 'export' && !rest.length && req.method === 'GET') {
       const format = url.searchParams.get('format') as GameChannelExportFormat | null;
       if (format && format !== 'zip') {

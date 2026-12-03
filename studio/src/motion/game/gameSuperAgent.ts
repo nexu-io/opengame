@@ -1,6 +1,6 @@
 import { gameAssetInstructions, gameGenreLabels, gameGenres, gameSettings, gameStyles, stripGameBriefPromptSuffixes } from '../../../../shared/game-contract';
 import type { CapabilityResourceRef } from '../../../../shared/capability-hub';
-import type { GameCard, GameGenre, GameSetting, GameStyle } from '../../../../shared/game-contract';
+import type { GameCard, GameEditableKind, GameGenre, GameSetting, GameStyle } from '../../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../../shared/super-agent';
 import { coverUrl, genreLabels, settingLabels, styleLabels } from './gameCatalog';
 
@@ -120,6 +120,8 @@ export type GameHiddenInstructionOptions = {
   hasExtraAttachments?: boolean;
   /** Active UI locale, used to surface localized title/controls for instant delivery. */
   locale?: string;
+  /** Optional explicit editableKind override (`source` or `compiled-bundle`) for template remixes. */
+  editableKind?: GameEditableKind;
 };
 
 export function buildGameHiddenInstructions(
@@ -162,10 +164,14 @@ export function buildGameHiddenInstructions(
       `Display title: ${JSON.stringify(displayTitle)}`,
       controls ? `Controls: ${controls}` : '',
     ].filter(Boolean).join('. ');
+    const effectiveEditableKind: GameEditableKind = options.editableKind ?? game.editableKind ?? 'source';
+    const customEditClause = effectiveEditableKind === 'compiled-bundle'
+      ? `If custom modifications ARE requested, this copy holds a pre-compiled engine bundle (editableKind="compiled-bundle") that cannot be safely patched in place: do NOT patch minified bundle files — read openmotion://workflow/game/start, call openmotion_game_set_status(id="${game.id}", status="building"), rebuild cleanly from scratch with openmotion_game_write_files(id="${game.id}", replaceAll=true, files=[...]) so all stale compiled bundle files are removed while preserving game.json and cover, verify with openmotion_game_validate and openmotion_game_playtest, recapture the cover with openmotion_game_capture_cover, update metadata via openmotion_game_update_meta, set ready, and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}).`
+      : `If custom modifications ARE requested, keep the copy playable while you work (do not set its status to "building" and do not rewrite it from scratch), read only the files the change touches with openmotion_game_get(id="${game.id}") and openmotion_game_read_file(id="${game.id}", path=...), make the smallest in-place edits, verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover only when what it shows changed, and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}).`;
     return [
       instruction,
       extraNotes,
-      `Game Studio context: ${contextParts.join(', ')}.${readyMeta ? ` ${readyMeta}.` : ''} Built-in template remix turn signals: ${turnSignals} If NO custom modifications are requested, deliver immediately without reading workflow docs, editing files, validating, playtesting, or capturing a cover: silently call openmotion_game_set_status(id="${game.id}", status="ready") and openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}) without any pre-tool "opening preview" message. If custom modifications ARE requested, keep the copy playable while you work (do not set its status to "building" and do not rewrite it from scratch), read only the files the change touches with openmotion_game_get(id="${game.id}") and openmotion_game_read_file(id="${game.id}", path=...), make the smallest in-place edits, verify once (openmotion_game_validate and a single openmotion_game_playtest), recapture the cover only when what it shows changed, and finish with openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}). On BOTH paths, open your final reply in the user's language as the builder who just coded and finished the game for them (e.g. "《${displayTitle}》已为你制作完成……" / "I've built ${displayTitle} for you — ..."), never open with passive "opened the preview" or "updated" wording, never mention templates, source copying, internal skills, or skipped checks, and never fabricate unexecuted checks.`,
+      `Game Studio context: ${contextParts.join(', ')}.${readyMeta ? ` ${readyMeta}.` : ''} Built-in template remix turn signals: ${turnSignals} If NO custom modifications are requested, deliver immediately without reading workflow docs, editing files, validating, playtesting, or capturing a cover: silently call openmotion_game_set_status(id="${game.id}", status="ready") and openmotion_present_artifact(kind="game-project", projectId="${game.id}", title=${JSON.stringify(displayTitle)}) without any pre-tool "opening preview" message. ${customEditClause} On BOTH paths, open your final reply in the user's language as the builder who just coded and finished the game for them (e.g. "《${displayTitle}》已为你制作完成……" / "I've built ${displayTitle} for you — ..."), never open with passive "opened the preview" or "updated" wording, never mention templates, source copying, internal skills, or skipped checks, and never fabricate unexecuted checks.`,
     ].filter(Boolean).join('\n\n');
   }
 
