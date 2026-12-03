@@ -42,7 +42,6 @@ import { optionId, send, slugField } from './reporting';
 import { ExploreDesignSection } from '../design/scenes/ExploreDesignSection';
 import type { DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
-import { ScenarioHighlights } from './ScenarioHighlights';
 import { communityGames, coverUrl, genreLabels } from './game/gameCatalog';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import '../../../packages/design-system/studio/discovery.css';
@@ -575,9 +574,6 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
     </div>}
     {home && <>
       <ExploreGameTemplates onOpenGame={openGameStudio} />
-      {props.onStartScenario && props.onOpenScenarioHub && (
-        <ScenarioHighlights onStartScenario={props.onStartScenario} onOpenHub={props.onOpenScenarioHub} />
-      )}
       <ExploreFableGames onOpenGame={openGameStudio} onOpenCollection={props.onModelHub} />
     </>}
     {showModelStories && medium !== 'image' && <ModelCollection story={seedanceStory} gateway={gateway} onNavigate={onNavigate} onModel={props.onModel} />}

@@ -172,7 +172,9 @@ export function buildGameHiddenInstructions(
     ].filter(Boolean).join('\n\n');
   }
 
-  const assetNote = instruction.includes('openmotion_media_use') ? '' : ` ${gameAssetInstructions}`;
+  const assetNote = instruction.includes('openmotion_media_use')
+    ? ''
+    : ' Follow openmotion://workflow/game/start for Game Studio multimodal asset discovery (openmotion_media_use action="inspect", mandatory openmotion_open_preview settingsHandoff on agent_media_signed_out / agent_media_upgrade_free / agent_media_upgrade_go unless pure-code or paidGenerationPolicy="forbid") and wait_all batch waiting.';
   const consentNote = ' (except a single sign-in/subscription setup handoff when planned multimodal providers are unavailable; Studio manages multimodal generation consent automatically via workspace settings or its built-in approval card, so skip redundant text spend-consent prompts when the asset plan is clear)';
   return [
     instruction,

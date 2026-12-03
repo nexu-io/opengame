@@ -867,16 +867,15 @@ it('shows community templates and media examples in Explore and opens Skills fro
   expect(sections[0].querySelector('.om-feature-slide:not([inert]) h2')?.textContent).toBe('Game Studio');
   expect(sections[1].getAttribute('aria-labelledby')).toBe('explore-game-templates');
   expect(sections[1].querySelectorAll('.om-explore-grid-preview .om-story-card').length).toBeGreaterThan(4);
-  expect(sections[2].getAttribute('aria-labelledby')).toBe('explore-workflows');
-  expect(sections[2].querySelector('#explore-workflows')?.textContent).toBe('Workflows');
-  expect(sections[2].querySelector('header button')).toBeNull();
-  expect(sections[2].querySelector('.om-explore-grid-action')?.textContent).toBe('View all');
+  expect(explore.querySelector('#explore-workflows')).toBeNull();
   expect([...explore.querySelectorAll('.om-explore-grid-action')].map(button => button.getAttribute('aria-label')))
     .toEqual(expect.arrayContaining([
-      'View all · Game templates', 'View all · Workflows', 'View all · Image creation', 'View all · Game Studio',
+      'View all · Game templates', 'View all · Image creation', 'View all · Game Studio',
       'View all · Communities', 'View all · Templates', 'View all · Skills',
     ]));
-  expect(sections[3].getAttribute('aria-labelledby')).toBe('explore-claude');
+  expect([...explore.querySelectorAll('.om-explore-grid-action')].map(button => button.getAttribute('aria-label')))
+    .not.toContain('View all · Workflows');
+  expect(sections[2].getAttribute('aria-labelledby')).toBe('explore-claude');
   expect(explore.querySelector('#fable-spotlight-heading-explore')).toBeNull();
   expect(explore.querySelector('[aria-labelledby="explore-seedance"] header p')?.textContent).toBe('Create cinematic video.');
   expect(explore.querySelector('[aria-labelledby="explore-gpt-image"] header p')?.textContent).toBe('Create and edit images.');
@@ -1474,9 +1473,9 @@ it('recovers community templates and opens the library from the bottom of the Co
   expect(feed.textContent).toContain('Templates could not be loaded.');
   expect(feed.querySelector('.om-feed-group [data-scene="image-edit"]')).not.toBeNull();
   await click('Retry');
-  const sections = [...container.querySelector('.om-explore-sections')!.children].slice(0, 9);
+  const sections = [...container.querySelector('.om-explore-sections')!.children].slice(0, 8);
   expect(sections.map(section => section.getAttribute('aria-labelledby') ?? section.getAttribute('data-studio') ?? section.className))
-    .toEqual(['om-explore-features', 'explore-game-templates', 'explore-workflows', 'explore-claude', 'explore-seedance', 'image', 'explore-gpt-image', 'explore-featured-studios', 'om-feed-heading']);
+    .toEqual(['om-explore-features', 'explore-game-templates', 'explore-claude', 'explore-seedance', 'image', 'explore-gpt-image', 'explore-featured-studios', 'om-feed-heading']);
   const modelHeaders = container.querySelectorAll('.om-model-feature-copy');
   expect(Array.from(modelHeaders, header => Array.from(header.children, item => item.tagName)))
     .toEqual([['H2', 'P', 'BUTTON'], ['H2', 'P', 'BUTTON']]);
@@ -1486,7 +1485,7 @@ it('recovers community templates and opens the library from the bottom of the Co
     expect(card.parentElement?.querySelector('.om-story-cover-caption > strong')?.textContent).toBeTruthy();
     expect(card.querySelector(':scope > strong')).toBeNull();
   }
-  expect(sections[3].querySelector('h2')?.textContent).toBe('Fable 5.2 Game Showcase');
+  expect(sections[2].querySelector('h2')?.textContent).toBe('Fable 5.2 Game Showcase');
   for (const id of ['explore-seedance', 'explore-gpt-image']) {
     const heading = container.querySelector(`#${id}`)!;
     expect(heading.previousElementSibling).toBeNull();

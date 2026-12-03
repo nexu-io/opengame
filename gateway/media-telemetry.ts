@@ -461,6 +461,9 @@ export function classifyRejectionError(error: unknown): {
   if (code === 'ACCOUNT_NOT_ENTITLED') {
     return { reason: 'ACCOUNT_NOT_ENTITLED', category: 'commercial_gate' };
   }
+  if (code === 'PAID_GENERATION_FORBIDDEN') {
+    return { reason: 'PAID_GENERATION_FORBIDDEN', category: 'commercial_gate' };
+  }
   if (code === 'ACCOUNT_SIGNED_OUT') {
     return { reason: 'ACCOUNT_SIGNED_OUT', category: 'commercial_gate' };
   }
