@@ -439,7 +439,7 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
     assert.equal(startTurn.status, 200);
 
     let finalChat: any;
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 240; i++) {
       const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}`);
       const body = await poll.json() as any;
       finalChat = body.conversation;

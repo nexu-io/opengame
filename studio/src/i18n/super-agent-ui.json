@@ -888,6 +888,8 @@
     "Working for {time}": "已执行 {time}",
     "Markdown, code, JSON, PDF, images, or media": "Markdown、代码、JSON、PDF、图片或音视频",
     "Attach folder…": "附加文件夹…",
+    "Select from workspace": "从工作区选择",
+    "Back to attachment options": "返回附件选项",
     "Import all readable files from a local folder": "从本地文件夹导入所有可读文件",
     "Open tabs": "已打开的标签",
     "Files & folders": "文件与文件夹",
@@ -1289,7 +1291,9 @@
     "Live game tuning": "游戏实时调参",
     "Loading tuning parameters…": "正在加载手感参数…",
     "No tuning.json parameters found for this game.": "当前游戏尚未配置 tuning.json 参数。",
-    "Live feel tuning applied": "已应用实时手感调参"
+    "Live feel tuning applied": "已应用实时手感调参",
+    "Code files": "代码文件",
+    "{shown} code files of {total} project files": "当前显示 {shown} 个代码文件（项目共 {total} 个文件，含素材与配置）"
   },
   "ja": {
     "Game asset catalog": "ゲーム素材カタログ",
@@ -2180,6 +2184,8 @@
     "Working for {time}": "{time} 実行中",
     "Markdown, code, JSON, PDF, images, or media": "Markdown、コード、JSON、PDF、画像、メディア",
     "Attach folder…": "フォルダーを添付…",
+    "Select from workspace": "ワークスペースから選択",
+    "Back to attachment options": "添付オプションに戻る",
     "Import all readable files from a local folder": "ローカルフォルダーから読み取り可能なファイルをすべてインポート",
     "Open tabs": "開いているタブ",
     "Files & folders": "ファイルとフォルダー",
@@ -2581,7 +2587,9 @@
     "Live game tuning": "ゲームのライブ調整",
     "Loading tuning parameters…": "調整パラメータを読み込み中…",
     "No tuning.json parameters found for this game.": "このゲームには tuning.json パラメータがありません。",
-    "Live feel tuning applied": "ライブ調整を適用しました"
+    "Live feel tuning applied": "ライブ調整を適用しました",
+    "Code files": "コードファイル",
+    "{shown} code files of {total} project files": "プロジェクト全 {total} 件中 {shown} 件のコードファイルを表示"
   },
   "ko": {
     "Game asset catalog": "게임 에셋 카탈로그",
@@ -3472,6 +3480,8 @@
     "Working for {time}": "{time} 동안 작업 중",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, 코드, JSON, PDF, 이미지 또는 미디어",
     "Attach folder…": "폴더 첨부…",
+    "Select from workspace": "작업 공간에서 선택",
+    "Back to attachment options": "첨부 옵션으로 돌아가기",
     "Import all readable files from a local folder": "로컬 폴더에서 읽을 수 있는 모든 파일 가져오기",
     "Open tabs": "열린 탭",
     "Files & folders": "파일 및 폴더",
@@ -3873,7 +3883,9 @@
     "Live game tuning": "게임 실시간 튜닝",
     "Loading tuning parameters…": "튜닝 파라미터 불러오는 중…",
     "No tuning.json parameters found for this game.": "이 게임에는 tuning.json 파라미터가 없습니다.",
-    "Live feel tuning applied": "실시간 손맛 튜닝이 적용되었습니다"
+    "Live feel tuning applied": "실시간 손맛 튜닝이 적용되었습니다",
+    "Code files": "코드 파일",
+    "{shown} code files of {total} project files": "전체 프로젝트 파일 {total}개 중 코드 파일 {shown}개 표시"
   },
   "de": {
     "Game asset catalog": "Spielasset-Katalog",
@@ -4767,6 +4779,8 @@
     "Working for {time}": "Arbeitet seit {time}",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, Code, JSON, PDF, Bilder oder Medien",
     "Attach folder…": "Ordner anhängen…",
+    "Select from workspace": "Aus Arbeitsbereich auswählen",
+    "Back to attachment options": "Zurück zu den Anhangsoptionen",
     "Import all readable files from a local folder": "Alle lesbaren Dateien aus einem lokalen Ordner importieren",
     "Open tabs": "Geöffnete Tabs",
     "Files & folders": "Dateien & Ordner",
@@ -5171,7 +5185,9 @@
     "Live game tuning": "Live-Spiel-Tuning",
     "Loading tuning parameters…": "Tuning-Parameter werden geladen…",
     "No tuning.json parameters found for this game.": "Für dieses Spiel sind keine tuning.json-Parameter definiert.",
-    "Live feel tuning applied": "Live-Tuning angewendet"
+    "Live feel tuning applied": "Live-Tuning angewendet",
+    "Code files": "Codedateien",
+    "{shown} code files of {total} project files": "{shown} Codedateien von insgesamt {total} Projektdateien"
   },
   "fr": {
     "Game asset catalog": "Catalogue de ressources de jeu",
@@ -6065,6 +6081,8 @@
     "Working for {time}": "En cours depuis {time}",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, code, JSON, PDF, images ou médias",
     "Attach folder…": "Joindre un dossier…",
+    "Select from workspace": "Choisir dans l’espace de travail",
+    "Back to attachment options": "Revenir aux options de pièce jointe",
     "Import all readable files from a local folder": "Importer tous les fichiers lisibles depuis un dossier local",
     "Open tabs": "Onglets ouverts",
     "Files & folders": "Fichiers et dossiers",
@@ -6469,7 +6487,9 @@
     "Live game tuning": "Réglage en direct du jeu",
     "Loading tuning parameters…": "Chargement des paramètres…",
     "No tuning.json parameters found for this game.": "Aucun paramètre tuning.json trouvé pour ce jeu.",
-    "Live feel tuning applied": "Réglage en direct appliqué"
+    "Live feel tuning applied": "Réglage en direct appliqué",
+    "Code files": "Fichiers de code",
+    "{shown} code files of {total} project files": "{shown} fichiers de code sur {total} fichiers du projet"
   },
   "ru": {
     "Game asset catalog": "Каталог игровых ресурсов",
@@ -7365,6 +7385,8 @@
     "Working for {time}": "Выполняется {time}",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, код, JSON, PDF, изображения или медиа",
     "Attach folder…": "Прикрепить папку…",
+    "Select from workspace": "Выбрать из рабочей области",
+    "Back to attachment options": "Вернуться к параметрам вложения",
     "Import all readable files from a local folder": "Импортировать все читаемые файлы из локальной папки",
     "Open tabs": "Открытые вкладки",
     "Files & folders": "Файлы и папки",
@@ -7766,7 +7788,9 @@
     "Live game tuning": "Живая настройка игры",
     "Loading tuning parameters…": "Загрузка параметров…",
     "No tuning.json parameters found for this game.": "Для этой игры не найдены параметры tuning.json.",
-    "Live feel tuning applied": "Живая настройка применена"
+    "Live feel tuning applied": "Живая настройка применена",
+    "Code files": "Файлы кода",
+    "{shown} code files of {total} project files": "{shown} файлов кода из {total} файлов проекта"
   },
   "es": {
     "Game asset catalog": "Catálogo de recursos de juego",
@@ -8660,6 +8684,8 @@
     "Working for {time}": "Trabajando durante {time}",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, código, JSON, PDF, imágenes o multimedia",
     "Attach folder…": "Adjuntar carpeta…",
+    "Select from workspace": "Elegir en el espacio de trabajo",
+    "Back to attachment options": "Volver a las opciones de adjuntos",
     "Import all readable files from a local folder": "Importar todos los archivos legibles de una carpeta local",
     "Open tabs": "Pestañas abiertas",
     "Files & folders": "Archivos y carpetas",
@@ -9064,7 +9090,9 @@
     "Live game tuning": "Ajuste en vivo del juego",
     "Loading tuning parameters…": "Cargando parámetros…",
     "No tuning.json parameters found for this game.": "No se encontraron parámetros tuning.json para este juego.",
-    "Live feel tuning applied": "Ajuste en vivo aplicado"
+    "Live feel tuning applied": "Ajuste en vivo aplicado",
+    "Code files": "Archivos de código",
+    "{shown} code files of {total} project files": "{shown} archivos de código de {total} archivos del proyecto"
   },
   "pt-BR": {
     "Game asset catalog": "Catálogo de recursos de jogos",
@@ -9958,6 +9986,8 @@
     "Working for {time}": "Trabalhando há {time}",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, código, JSON, PDF, imagens ou mídia",
     "Attach folder…": "Anexar pasta…",
+    "Select from workspace": "Escolher no espaço de trabalho",
+    "Back to attachment options": "Voltar às opções de anexo",
     "Import all readable files from a local folder": "Importar todos os arquivos legíveis de uma pasta local",
     "Open tabs": "Guias abertas",
     "Files & folders": "Arquivos e pastas",
@@ -10362,7 +10392,9 @@
     "Live game tuning": "Ajuste ao vivo do jogo",
     "Loading tuning parameters…": "Carregando parâmetros…",
     "No tuning.json parameters found for this game.": "Nenhum parâmetro tuning.json encontrado para este jogo.",
-    "Live feel tuning applied": "Ajuste ao vivo aplicado"
+    "Live feel tuning applied": "Ajuste ao vivo aplicado",
+    "Code files": "Arquivos de código",
+    "{shown} code files of {total} project files": "{shown} arquivos de código de {total} arquivos do projeto"
   },
   "it": {
     "Game asset catalog": "Catalogo delle risorse di gioco",
@@ -11256,6 +11288,8 @@
     "Working for {time}": "In esecuzione da {time}",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, codice, JSON, PDF, immagini o media",
     "Attach folder…": "Allega cartella…",
+    "Select from workspace": "Scegli dall’area di lavoro",
+    "Back to attachment options": "Torna alle opzioni di allegato",
     "Import all readable files from a local folder": "Importa tutti i file leggibili da una cartella locale",
     "Open tabs": "Schede aperte",
     "Files & folders": "File e cartelle",
@@ -11660,7 +11694,9 @@
     "Live game tuning": "Regolazione live del gioco",
     "Loading tuning parameters…": "Caricamento parametri…",
     "No tuning.json parameters found for this game.": "Nessun parametro tuning.json trovato per questo gioco.",
-    "Live feel tuning applied": "Regolazione live applicata"
+    "Live feel tuning applied": "Regolazione live applicata",
+    "Code files": "File di codice",
+    "{shown} code files of {total} project files": "{shown} file di codice su {total} file del progetto"
   },
   "tr": {
     "Game asset catalog": "Oyun varlığı kataloğu",
@@ -12551,6 +12587,8 @@
     "Working for {time}": "{time} süredir çalışıyor",
     "Markdown, code, JSON, PDF, images, or media": "Markdown, kod, JSON, PDF, görsel veya medya",
     "Attach folder…": "Klasör ekle…",
+    "Select from workspace": "Çalışma alanından seç",
+    "Back to attachment options": "Ek seçeneklerine dön",
     "Import all readable files from a local folder": "Yerel bir klasördeki okunabilir tüm dosyaları içe aktar",
     "Open tabs": "Açık sekmeler",
     "Files & folders": "Dosyalar ve klasörler",
@@ -12952,6 +12990,8 @@
     "Live game tuning": "Canlı oyun ayarı",
     "Loading tuning parameters…": "Ayar parametreleri yükleniyor…",
     "No tuning.json parameters found for this game.": "Bu oyun için tuning.json parametresi bulunamadı.",
-    "Live feel tuning applied": "Canlı ayar uygulandı"
+    "Live feel tuning applied": "Canlı ayar uygulandı",
+    "Code files": "Kod dosyaları",
+    "{shown} code files of {total} project files": "Toplam {total} proje dosyasından {shown} kod dosyası"
   }
 }

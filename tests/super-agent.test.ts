@@ -2722,9 +2722,10 @@ test('cloud mode never turns a persisted host workingDir into a turn-snapshot ro
   }
 }));
 
-test('Codex and Claude Super Agent prompts share unified gameAssetInstructions without stale optional-generate guidance', () => {
+test('Codex and Claude Super Agent prompts stay single-owner slimmed without stale optional-generate guidance or duplicated gameAssetInstructions', () => {
   for (const prompt of [SUPER_AGENT_INSTRUCTIONS, CLAUDE_SUPER_AGENT_INSTRUCTIONS]) {
-    assert.ok(prompt.includes(gameAssetInstructions), 'Super Agent prompt must embed gameAssetInstructions');
+    assert.ok(!prompt.includes(gameAssetInstructions), 'Super Agent prompt must not duplicate the full gameAssetInstructions blob');
+    assert.ok(prompt.length < 13_500, `Super Agent prompt should stay slimmed (< 13500 chars), got ${prompt.length}`);
     assert.doesNotMatch(prompt, /optionally generate visual/i);
     assert.doesNotMatch(prompt, /openmotion_generate_asset/);
     assert.doesNotMatch(prompt, /keep game assets inline in index\.html/i);
@@ -2744,7 +2745,11 @@ test('Codex and Claude Super Agent prompts share unified gameAssetInstructions w
     assert.match(prompt, /Publish → WeChat Mini Game panel/);
     assert.doesNotMatch(prompt, /panel shows only progress/i);
     assert.doesNotMatch(prompt, /key-file chooser and the preview QR under your message/i);
+    assert.match(prompt, /wait_all/);
+    assert.match(prompt, /GENERATION_TIMED_OUT/);
+    assert.match(prompt, /paidGenerationPolicy/);
   }
+  assert.match(SUPER_AGENT_INSTRUCTIONS, /yield_time_ms/);
 });
 
 test('SuperAgentConversations steers active turns while preserving threadId and drains queued items afterwards', context => fixture(async store => {

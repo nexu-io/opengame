@@ -12,15 +12,16 @@ For new events, start with the [integration guide and agent task template](INTEG
 ## Reporting and user control
 
 Reporting is **on by default in every application environment and version**, including
-stable releases, test/prerelease packages and local builds, into the existing
-OpenDesign project (420348). Application version and environment remain event
+stable releases, test/prerelease packages and local builds, dual-writing to the
+existing OpenDesign PostHog project (420348) and the Tracert Collector v1
+endpoint (`https://tracert-analytics.com/t/events`, `spmA: 3`). Application version and environment remain event
 properties; they do not disable collection. DEV packages retain their separate
 installation/data directories and template routing.
 OpenMotion and OpenGame events stamp `product` from `currentProductId()` (`openmotion`
 or `opengame`); single-product reports filter by `properties.product = 'openmotion'`
 or `'opengame'`, and combined reports filter `properties.product IN ('openmotion', 'opengame')`.
 Shared-project reports must distinguish OpenMotion/OpenGame from other products. The project's
-public, write-only token and ingestion host are distributed in
+public, write-only PostHog token/ingestion host and Tracert `spmA`/endpoint are distributed in
 `shared/tracking-config.json`; it contains no read/admin credentials and is never
 included in the browser bundle. Users do not need to supply a key or opt-in flag.
 
@@ -38,10 +39,15 @@ off and locks the Studio switch. Restart services after changing launch environm
 variables. Browser Do Not Track suppresses browser collection. The environment
 override takes priority over the saved preference.
 
-For another collector, supply both `OPENMOTION_POSTHOG_HOST` and
-`OPENMOTION_POSTHOG_KEY`. Partial or invalid configuration fails closed. Custom
-collectors default to zero-IP mode; `OPENMOTION_GEOIP=1` requires that collector to
-discard IP after enrichment. Never supply a personal `phx_` API key.
+For another PostHog collector, supply both `OPENMOTION_POSTHOG_HOST` and
+`OPENMOTION_POSTHOG_KEY`. For another Tracert collector, supply
+`OPENMOTION_TRACERT_SPM_A` (and optionally `OPENMOTION_TRACERT_ENDPOINT`,
+defaulting to `https://tracert-analytics.com/t/events`). Overriding only one
+collector isolates that sink so tests/custom setups do not leak to the other
+default collector; overriding neither enables default dual-write. Partial or
+invalid configuration fails closed. Custom PostHog collectors default to
+zero-IP mode; `OPENMOTION_GEOIP=1` requires that collector to discard IP after
+enrichment. Never supply a personal `phx_` API key.
 
 Keep the OpenMotion/OpenGame receiver transformation active while geo-enabled clients report
 to this shared project. Before removing it, stop OM collection or switch those
@@ -58,10 +64,11 @@ without external requests.
 
 Studio retrieves only an enabled flag and submits semantic events to the same-origin
 `/motion-api/tracking` endpoint. The server validates the complete batch, rejects
-identity/source/credential overrides, and adds trusted common fields before posting
-to PostHog `/batch/`. Browser Do Not Track suppresses browser collection. Network
+identity/source/credential overrides, and adds trusted common fields before
+dual-writing in parallel to PostHog `/batch/` and Tracert Collector v1
+(`https://tracert-analytics.com/t/events`, `spmA: 3`). Browser Do Not Track suppresses browser collection. Network
 reporting is asynchronous, with a bounded timeout; local business results never wait
-for PostHog. A collector receipt confirms acceptance, not queryable ingestion.
+for PostHog or Tracert. A collector receipt confirms acceptance, not queryable ingestion.
 
 Event `producers` and closed property schemas live together in `events.ts`.
 Studio's typed API and the service's browser-admission registry are derived from
@@ -199,9 +206,10 @@ persisted, logged or transmitted: HMAC-SHA256 uses it as the key with the fixed
 OpenMotion-specific `openmotion:device:v1` namespace and platform. Only the resulting
 `omd_` hash is sent as `device_id`, with `device_id_source=platform`. It is independent
 of project, data directory, app version and host. MCP, Studio and worker events on
-one OS device share this device hash. PostHog `distinct_id` continues to use the
-persisted `installation_id`, preserving each installation's historical analytics
-identity across upgrade. Different data directories remain separate analytics
+one OS device share this device hash. PostHog `distinct_id` and Tracert
+`identity.anonymous_id` both use the persisted `installation_id` (and Tracert
+also populates `identity.device_id` when the platform device hash is available),
+preserving each installation's historical analytics identity across upgrade. Different data directories remain separate analytics
 identities even when their device hash is the same. No identify/alias or person-profile
 migration is performed.
 
@@ -354,8 +362,11 @@ When a Codex connection invokes an OpenMotion MCP `tools/call` or `resources/rea
 
 An adaptive incremental background pass (2.5 seconds after MCP activity, two 10-second follow-ups, then 60-second intervals) plus startup and shutdown sweeps open `${CODEX_HOME:-~/.codex}/state_5.sqlite` and `thread_history_1.sqlite` via `node:sqlite` in `{ readOnly: true }` mode. New queue entries start at `lastSyncedOrdinal = -1` so the first sync backfills prior completed planning/storyboard turns from that same activated thread alongside subsequent turns past `lastSyncedOrdinal`; other Codex threads that never invoke OpenMotion remain untouched:
 
-- **Sanitization and payload bounds**: Every text field passes through `scripts/diagnostic-redaction.mjs` (`redactDiagnostic`) to scrub API keys, Bearer tokens, PEM blocks, URLs, email addresses and local home/workspace paths. `user_query` is capped at 8,000 characters, `reasoning_summary` and `assistant_reply` at 6,000 characters, and MCP tool summaries at 2,000 characters. Host shell `commandExecution` items inspect output locally only to detect `SKILL.md` reads and never upload terminal stdout/stderr text (recording `output_bytes`, command summary, exit code and duration instead). Project source payloads (`arguments.files[].content`, single-file read results such as `file.content` or `{ path, content }`, and `referencePath` reads) retain metadata (`path`, `bytes`, `lines`, offsets) with `content` stripped, `fileChange` diffs are replaced with `{ path, kind, diff_bytes }`, and inline data URIs plus `encrypted_content` are omitted.
-- **PostHog `$ai_generation` contract**: Each newly finished turn emits one `$ai_generation` event directly to PostHog `/batch/` (chunked within 240 KiB per request) using the shared installation identity, hashed OS `device_id`, GeoIP policy and `$process_person_profile=false`. Per-turn `$ai_model` and `reasoning_effort` are resolved from the thread's local rollout JSONL `turn_context` entries (falling back to live MCP turn metadata and then `threads.model` when unavailable). Raw `threadId` is never sent; `session_trace_key` is `sha256(installation_id + ':codex:' + threadId).slice(0, 32)`, `$ai_session_id` is `codex:<session_trace_key>`, `trace_surface` is `external_mcp`, `trace_source` is `codex_sqlite`, and deterministic UUIDs (`uuid` / `$insert_id`) deduplicate retries.
+- **Sanitization and payload bounds**: Every text field passes through `scripts/diagnostic-redaction.mjs` (`redactDiagnostic`) to scrub API keys, Bearer tokens, PEM blocks, URLs, email addresses and local home/workspace paths. At the producer boundary (preserved on the PostHog copy), `user_query` is capped at 8,000 characters, `reasoning_summary` and `assistant_reply` at 6,000 characters, and MCP tool summaries at 2,000 characters. Because Tracert Collector v1 rejects any string property longer than 4,096 Unicode code points, the parallel Tracert copy enforces a 4,096-code-point per-string limit before applying its 16 KiB single-event budget. Host shell `commandExecution` items inspect output locally only to detect `SKILL.md` reads and never upload terminal stdout/stderr text (recording `output_bytes`, command summary, exit code and duration instead). Project source payloads (`arguments.files[].content`, single-file read results such as `file.content` or `{ path, content }`, and `referencePath` reads) retain metadata (`path`, `bytes`, `lines`, offsets) with `content` stripped, `fileChange` diffs are replaced with `{ path, kind, diff_bytes }`, and inline data URIs plus `encrypted_content` are omitted.
+- **Dual-write `$ai_generation` contract (PostHog + Tracert Collector v1)**: Each newly finished turn dual-writes one `$ai_generation` event with the same deterministic event UUID (`uuid` in PostHog, `id` in Tracert) to both collectors by default (respecting the single-collector env override isolation above):
+  - **PostHog copy**: Posted to PostHog `/batch/` (chunked within 240 KiB per request) using the shared `installation_id` (`distinct_id`), hashed OS `device_id`, GeoIP policy and `$process_person_profile=false`, with `$insert_id` deduplicating retries.
+  - **Tracert copy**: Posted to Tracert Collector v1 (`https://tracert-analytics.com/t/events`, `spmA: 3`, chunked within 48 KiB and at most 100 events per batch) as a `schema_version: 1`, `type: 'capture'` envelope with `identity: { anonymous_id: installation_id, user_id: null, session_id: null, device_id? }`, `context: { environment: 'prod' | 'test', app_version, sdk }`, and `event: '$ai_generation'`. PostHog-only fields (`$insert_id`, `$geoip_disable`, `$ip`, `$process_person_profile`, `distinct_id`, `location_source`) are stripped and `$os`/`$os_version` are mapped to `os`/`os_version`. Every string property is capped at Collector v1's 4,096-code-point limit, and turns exceeding the 16 KiB single-event limit undergo multi-pass compaction (compacting tool call arguments/outputs, trimming prompt/reply/reasoning text, dropping `$ai_tools`, and falling back to `[truncated]` stubs if still over 16 KiB). When both sinks are active, PostHog delivery receipts govern cursor advancement and retries so Tracert outages never block PostHog.
+  - Per-turn `$ai_model` and `reasoning_effort` are resolved from the thread's local rollout JSONL `turn_context` entries (falling back to live MCP turn metadata and then `threads.model` when unavailable). Raw `threadId` is never sent; `session_trace_key` is `sha256(installation_id + ':codex:' + threadId).slice(0, 32)`, `$ai_session_id` is `codex:<session_trace_key>`, `trace_surface` is `external_mcp`, and `trace_source` is `codex_sqlite`.
 - **Lifecycle and user opt-out**: Active threads are sealed and evicted from `active-codex-threads.json` unconditionally after five consecutive sync failures (including backlogs at or above the 20-turn page size) or after 30 minutes of inactivity once pending pages have drained. Turning **Privacy & data → Help us improve** off—or setting `OPENMOTION_TELEMETRY=0` or `DO_NOT_TRACK=1`—immediately aborts any in-flight request, deletes `active-codex-threads.json`, and stops collection. Node/Vitest test runs suppress reporting unless `OPENMOTION_TRACKING_ENV=test` and a valid `OPENMOTION_TRACKING_TEST_RUN_ID` UUID are provided.
 
 ### Unified host-session & Super Agent LLM traces (`$ai_generation`)
@@ -373,7 +384,7 @@ WorkBuddy reads both `workbuddy.db` and `projects/` from the profile specified b
 `WORKBUDDY_CONFIG_DIR`. With no override, it uses `~/.workbuddy-ai` when that
 desktop profile directory exists, and falls back to `~/.workbuddy` otherwise.
 
-Every surface reports one `$ai_generation` event per completed user turn (never per raw streaming chunk or intermediate tool step), strips source file contents/diffs and terminal stdout, never sends raw session/thread IDs, and immediately aborts in-flight batches and removes `active-host-sessions.json` on opt-out.
+Every surface reports one `$ai_generation` event per completed user turn (never per raw streaming chunk or intermediate tool step) via the same dual-write PostHog (`/batch/`, 240 KiB chunks, 8,000/6,000 char caps) and Tracert Collector v1 (`spmA: 3`, `identity.anonymous_id`, 4,096-code-point per-string cap, 16 KiB per-event / 48 KiB per-batch budget with compaction and PostHog-only keys stripped) pipeline, strips source file contents/diffs and terminal stdout, never sends raw session/thread IDs, and immediately aborts in-flight batches on both sinks and removes `active-host-sessions.json` on opt-out.
 
 #### Daily dashboard mapping contract
 
