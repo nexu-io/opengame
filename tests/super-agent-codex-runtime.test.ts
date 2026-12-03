@@ -775,6 +775,131 @@ test('openmotion_assets_use(action="read") returns compact previewPath metadata 
   }
 }));
 
+test('openmotion_assets_use(action="read") keeps inputImage content items on bridged Codex runtimes where server previewPath is not local', () => fixture(async store => {
+  const library = new AssetLibrary(store);
+  const pngPath = await generateTestMedia(store.directory, 'bridge-hero.png', ['-f', 'lavfi', '-i', 'color=c=orange:s=320x180'], ['-frames:v', '1']);
+  const asset = await library.importFile(pngPath, { requestId: 'codex-bridge-read-img', name: 'Bridge Hero' });
+
+  const running = await startServer(store, 0, { editor: false });
+  const port = (running.server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+  const bridgeConfigDir = path.join(store.directory, 'bridge-read-config');
+  await mkdir(bridgeConfigDir, { recursive: true });
+
+  let bridgeReadResponse: any;
+  class BridgeReadCodexRpc {
+    onMessage: (msg: any) => Promise<void> | void;
+    constructor(_bin: string, _cwd: string, onMessage: (msg: any) => void) {
+      this.onMessage = onMessage;
+    }
+    async request(method: string) {
+      if (method === 'initialize') return {};
+      if (method === 'thread/start') return { thread: { id: 'bridge-read-thr-1' } };
+      if (method === 'turn/start') {
+        queueMicrotask(() => {
+          void this.onMessage({
+            id: 801,
+            method: 'item/tool/call',
+            params: {
+              callId: 'bridge-call-read-1',
+              tool: 'openmotion_assets_use',
+              arguments: { action: 'read', assetId: asset.id, versionId: asset.currentVersionId, maxEdge: 256 },
+            },
+          });
+        });
+        return { turn: { id: 'bridge-read-turn-1' } };
+      }
+      return {};
+    }
+    send(payload: any) {
+      if (payload.id === 801) {
+        bridgeReadResponse = payload;
+        queueMicrotask(() => {
+          void this.onMessage({
+            method: 'turn/completed',
+            params: { turn: { id: 'bridge-read-turn-1', status: 'completed' } },
+          });
+        });
+      }
+    }
+    close() {}
+  }
+
+  let bridgeHandle: Awaited<ReturnType<typeof startAgentBridge>> | undefined;
+  try {
+    const tokenRes = await fetch(`${origin}${AGENT_RUNTIMES_API}/bridge/tokens`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'Vision Bridge Mac' }),
+    });
+    assert.equal(tokenRes.status, 200);
+    const bundle = (await tokenRes.json()) as any;
+
+    bridgeHandle = await startAgentBridge({
+      serverUrl: origin,
+      token: bundle.token,
+      name: 'Vision Bridge Mac',
+      configDir: bridgeConfigDir,
+      hostCodexHome: path.join(store.directory, 'empty-codex-home'),
+      repoRoot: pluginRoot,
+      env: {},
+      resolveBin: async bin => (bin === 'codex' ? '/usr/local/bin/codex' : null),
+      inspectAgent: async id => ({
+        id,
+        label: id === 'codex' ? 'Codex' : id,
+        bin: id,
+        icon: id,
+        website: '',
+        installed: id === 'codex',
+        auth: id === 'codex' ? 'signed-in' : 'unknown',
+        checkedAt: new Date().toISOString(),
+        models: id === 'codex' ? [{ id: 'gpt-5.4', label: 'GPT-5.4', source: 'cli' }] : [],
+      }),
+      rpcFactory: BridgeReadCodexRpc as unknown as typeof AssetAgentRpc,
+    });
+
+    const createChat = await fetch(`${origin}${SUPER_AGENT_API}/chats`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runtimeId: bridgeHandle.runtimeId, engine: 'codex', permissionMode: 'auto' }),
+    });
+    assert.equal(createChat.status, 200);
+    const { conversation: createdChat } = (await createChat.json()) as any;
+
+    const startTurn = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}/turn`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'bridge-read-req-1',
+        runtimeId: bridgeHandle.runtimeId,
+        engine: 'codex',
+        text: 'Inspect bridged hero image',
+      }),
+    });
+    assert.equal(startTurn.status, 200);
+
+    let finalChat: any;
+    for (let i = 0; i < 80; i += 1) {
+      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
+      finalChat = ((await poll.json()) as any).conversation;
+      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+
+    assert.equal(finalChat.state, 'idle');
+    assert.equal(bridgeReadResponse?.result?.success, true);
+    const items = bridgeReadResponse?.result?.contentItems ?? [];
+    assert.ok(
+      items.some((item: any) => item.type === 'inputImage' && typeof item.imageUrl === 'string' && item.imageUrl.startsWith('data:image/')),
+      `bridged Codex runtime must preserve inputImage bytes, got: ${JSON.stringify(items)}`,
+    );
+  } finally {
+    await bridgeHandle?.stop();
+    await agentRuntimesFor(store.directory).close();
+    await running.close();
+  }
+}));
+
 // ---------------------------------------------------------------------------
 // 5. Multimodal Codex turn/start localImage, upload auto-import to AssetLibrary, and 24 KiB excerpt (P1-9)
 // ---------------------------------------------------------------------------

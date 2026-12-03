@@ -5284,9 +5284,11 @@ export class SuperAgentConversations {
       }, true);
 
       const readMetadata = media?.structuredContent as Omit<AssetReadResult, 'content'> | undefined;
+      const isLocalDirectRuntime = !active.runtimeId || active.runtimeId === LOCAL_DIRECT_RUNTIME_ID;
       const useCompactCodexAssetRead = Boolean(
         media
         && active.chat.engine === 'codex'
+        && isLocalDirectRuntime
         && (readMetadata?.previewPath || readMetadata?.previews?.some(preview => preview.previewPath)),
       );
       const contentItems = useCompactCodexAssetRead
