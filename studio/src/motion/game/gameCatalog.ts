@@ -109,21 +109,94 @@ export const bundledGames: GameCard[] = Object.entries(bundledMeta)
 /** A bundled page that loads sibling files (./assets/..., ./src/..., ./app.part0.js) cannot run from a blob URL. */
 export const needsGameService = (html: string) => /["'(]\.?\/?(?:assets|src)\/|["']\.\/[^"']+\.(?:js|css|json|wasm)\b|<(?:script|link)\b[^>]+(?:src|href)=["'](?!https?:|data:|blob:|#)/i.test(html);
 
-export function isIsolatedGameFrame(url: string | null): boolean {
-  return Boolean(url && isLocalGamePreviewUrl(url) && new URL(url).origin !== window.location.origin);
+const gamePreviewFramePathPattern =
+  /^\/(?:motion-|cloud-)?api\/games\/[A-Za-z0-9._%-]+\/play\/(?:~t\/[A-Za-z0-9._~%-]+\/)?index\.html$/;
+
+function isGamePreviewFrameUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  if (isLocalGamePreviewUrl(value)) return true;
+  try {
+    const url = new URL(value, window.location.href);
+    return (
+      (url.protocol === 'https:' || url.protocol === 'http:')
+      && !url.username
+      && !url.password
+      && gamePreviewFramePathPattern.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
 }
 
-const previewOriginCache = new Map<string, string | null>();
+function hasPathPreviewToken(value: string | null | undefined): boolean {
+  if (!value || !isGamePreviewFrameUrl(value)) return false;
+  try {
+    const url = new URL(value, window.location.href);
+    return /\/play\/~t\/[A-Za-z0-9._~%-]+\/index\.html$/.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function isIsolatedGameFrame(url: string | null): boolean {
+  if (!url || !isGamePreviewFrameUrl(url)) return false;
+  try {
+    return new URL(url, window.location.href).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+type PreviewOriginCacheEntry = { url: string | null; expiresAtMs?: number };
+const PREVIEW_TOKEN_REFRESH_MARGIN_MS = 30_000;
+const previewOriginCache = new Map<string, PreviewOriginCacheEntry>();
 const previewOriginPending = new Map<string, Promise<string | null>>();
 const previewWarmSent = new Set<string>();
 
+function normalizeExpiresAtMs(expiresAt?: number | string | null): number | undefined {
+  if (typeof expiresAt === 'number' && Number.isFinite(expiresAt)) return expiresAt;
+  if (typeof expiresAt === 'string' && expiresAt.trim()) {
+    const parsed = Date.parse(expiresAt);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function parsePreviewParams(path?: string): { rev?: string; templatePublicationId?: string } {
+  if (!path) return {};
+  try {
+    const parsed = new URL(path, 'https://studio.invalid');
+    return {
+      rev: parsed.searchParams.get('rev') || undefined,
+      templatePublicationId: parsed.searchParams.get('templatePublicationId') || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function previewCacheKey(id: string, path?: string): string {
+  const { rev, templatePublicationId } = parsePreviewParams(path);
+  return `${id}\0${getCachedCloudDisklessMode() ? (rev ?? '') : ''}\0${templatePublicationId ?? ''}`;
+}
+
+function getFreshCachedPreviewOrigin(key: string): { hit: boolean; url: string | null } {
+  const entry = previewOriginCache.get(key);
+  if (!entry) return { hit: false, url: null };
+  if (typeof entry.expiresAtMs === 'number' && entry.expiresAtMs - PREVIEW_TOKEN_REFRESH_MARGIN_MS <= Date.now()) {
+    previewOriginCache.delete(key);
+    return { hit: false, url: null };
+  }
+  return { hit: true, url: entry.url };
+}
+
 function applyPreviewOrigin(originHref: string | null, path: string): string {
-  if (originHref && isIsolatedGameFrame(originHref)) {
-    const preview = new URL(originHref);
+  if (originHref && (isIsolatedGameFrame(originHref) || hasPathPreviewToken(originHref))) {
+    const preview = new URL(originHref, window.location.href);
     const original = new URL(path, window.location.href);
     preview.search = original.search;
     preview.hash = original.hash;
-    return preview.href;
+    return originHref.startsWith('/') ? `${preview.pathname}${preview.search}${preview.hash}` : preview.href;
   }
   return path;
 }
@@ -137,54 +210,72 @@ function sendPreviewWarmPing(id: string): void {
     });
 }
 
-function fetchPreviewOrigin(id: string, warm = false): Promise<string | null> {
-  if (previewOriginCache.has(id)) {
+function fetchPreviewOrigin(id: string, warm = false, path?: string): Promise<string | null> {
+  const key = previewCacheKey(id, path);
+  const cached = getFreshCachedPreviewOrigin(key);
+  if (cached.hit) {
     if (warm && !previewWarmSent.has(id)) sendPreviewWarmPing(id);
-    return Promise.resolve(previewOriginCache.get(id) ?? null);
+    return Promise.resolve(cached.url);
   }
-  const existing = previewOriginPending.get(id);
+  const existing = previewOriginPending.get(key);
   if (existing) {
     if (warm && !previewWarmSent.has(id)) sendPreviewWarmPing(id);
     return existing;
   }
   if (warm) previewWarmSent.add(id);
-  const query = warm ? '?warm=1' : '';
-  const pending = motionApi<{ url: string | null }>(`/games/${encodeURIComponent(id)}/preview-url${query}`)
-    .then(({ url }) => {
-      const resolved = url && isIsolatedGameFrame(url) ? url : null;
-      previewOriginCache.set(id, resolved);
-      previewOriginPending.delete(id);
+  const params = new URLSearchParams();
+  if (warm) params.set('warm', '1');
+  const { rev, templatePublicationId } = parsePreviewParams(path);
+  if (templatePublicationId) params.set('templatePublicationId', templatePublicationId);
+  if (rev && getCachedCloudDisklessMode()) params.set('rev', rev);
+  const query = params.size > 0 ? `?${params.toString()}` : '';
+  const pending = motionApi<{ url: string | null; expiresAt?: number | string }>(`/games/${encodeURIComponent(id)}/preview-url${query}`)
+    .then(({ url, expiresAt }) => {
+      const resolved = url && (isIsolatedGameFrame(url) || hasPathPreviewToken(url)) ? url : null;
+      const expiresAtMs = normalizeExpiresAtMs(expiresAt);
+      previewOriginCache.set(key, {
+        url: resolved,
+        ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
+      });
+      previewOriginPending.delete(key);
       return resolved;
     })
     .catch(() => {
       if (warm) previewWarmSent.delete(id);
-      previewOriginPending.delete(id);
+      previewOriginPending.delete(key);
       return null;
     });
-  previewOriginPending.set(id, pending);
+  previewOriginPending.set(key, pending);
   return pending;
 }
 
 export function getCachedGameFrameUrl(id: string, path: string): string | null {
-  if (!previewOriginCache.has(id)) return null;
-  return applyPreviewOrigin(previewOriginCache.get(id) ?? null, path);
+  const exact = getFreshCachedPreviewOrigin(previewCacheKey(id, path));
+  if (exact.hit) return applyPreviewOrigin(exact.url, path);
+  const { rev, templatePublicationId } = parsePreviewParams(path);
+  if (!templatePublicationId && (!getCachedCloudDisklessMode() || !rev)) {
+    const prefetched = getFreshCachedPreviewOrigin(previewCacheKey(id));
+    if (prefetched.hit) return applyPreviewOrigin(prefetched.url, path);
+  }
+  return null;
 }
 
 export function prefetchGameFrameUrl(id: string, options?: { warm?: boolean }): void {
   if (!id) return;
   const warm = Boolean(options?.warm);
+  const key = previewCacheKey(id);
   if (warm) {
-    if (previewOriginCache.has(id) && previewWarmSent.has(id)) return;
+    if (getFreshCachedPreviewOrigin(key).hit && previewWarmSent.has(id)) return;
     void fetchPreviewOrigin(id, true);
     return;
   }
-  if (previewOriginCache.has(id) || previewOriginPending.has(id)) return;
+  if (getFreshCachedPreviewOrigin(key).hit || previewOriginPending.has(key)) return;
   void fetchPreviewOrigin(id, false);
 }
 
 export async function resolveGameFrameUrl(id: string, path: string) {
   try {
-    const originHref = await fetchPreviewOrigin(id);
+    const originHref = await fetchPreviewOrigin(id, false, path);
     return applyPreviewOrigin(originHref, path);
   } catch { /* Older or offline Studio servers still have the default sandbox. */ }
   return path;
@@ -269,7 +360,7 @@ export async function playableUrl(game: GameCard) {
     return URL.createObjectURL(new Blob([injectGameAudioBridgeText(html)], { type: 'text/html' }));
   }
   const path = game.templatePublicationId ? gameTrialPath(game.id, game.templatePublicationId) : game.playUrl.replace(/^\/api\//, '/motion-api/');
-  return game.source === 'template' && !game.multiplayer ? resolveGameFrameUrl(game.id, path) : path;
+  return (game.source === 'template' || getCachedCloudDisklessMode()) && !game.multiplayer ? resolveGameFrameUrl(game.id, path) : path;
 }
 
 /** The game's entry HTML, shown in the project view's code tab. */

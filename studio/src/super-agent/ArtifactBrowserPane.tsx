@@ -1410,6 +1410,14 @@ function GameProjectArtifactView({
     : null;
 
   const isExternalGame = !projectId && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
+  const isCrossOriginExternalGame = useMemo(() => {
+    if (!isExternalGame || !artifact.url) return false;
+    try {
+      return new URL(artifact.url, window.location.href).origin !== window.location.origin;
+    } catch {
+      return false;
+    }
+  }, [isExternalGame, artifact.url]);
   const nonEmbeddableExternal = Boolean(communityMatch?.external && !communityMatch.external.embeddable);
 
   const previewPublication = trialPublication ?? (gameMeta?.id === projectId ? gameMeta.templatePublicationId : undefined);
@@ -1421,6 +1429,7 @@ function GameProjectArtifactView({
     }
     return artifact.url || '';
   }, [bundledBlobUrl, projectId, previewPublication, artifact.url, effectiveRevision, artifact.presentedAt, reloadKey]);
+  const cloudDiskless = useCloudDisklessMode();
   const [isolatedPreview, setIsolatedPreview] = useState<{ original: string; url: string }>();
   const resolveTrialPreview = Boolean(
     projectId
@@ -1428,7 +1437,7 @@ function GameProjectArtifactView({
     && !isDraftOrFailed
     && !isBuilding
     && !isMultiplayer
-    && isTrial
+    && (isTrial || cloudDiskless)
     && !trialActionRail,
   );
   useEffect(() => {
@@ -1736,7 +1745,7 @@ function GameProjectArtifactView({
       previewUrl={awaitingTrialPreview ? '' : canUsePreviewBridge ? (bridge.bridgedPreviewUrl || previewUrl) : previewUrl}
       sandbox={
         isExternalGame
-          ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups'
+          ? `allow-scripts${isCrossOriginExternalGame ? ' allow-same-origin' : ''} allow-pointer-lock allow-popups`
           : `allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${isIsolatedGameFrame(previewUrl) ? ' allow-same-origin' : ''}`
       }
       allow="fullscreen; gamepad; autoplay; clipboard-write"

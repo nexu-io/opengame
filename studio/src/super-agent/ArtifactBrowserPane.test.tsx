@@ -504,6 +504,67 @@ it('waits for the isolated trial origin before navigating the game iframe', asyn
   expect(iframe.getAttribute('sandbox')?.split(' ')).toContain('allow-same-origin');
 });
 
+it('resolves cloud isolated ~t/om_gpt_ preview URLs for user-owned (!isTrial) games and refreshes on revision bumps', async () => {
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  setCachedCloudDisklessMode(true);
+  try {
+    const ownedGame: SuperAgentArtifact = {
+      id: 'game:owned-cloud-1',
+      kind: 'game-project',
+      projectId: 'owned-cloud-1',
+      title: 'Owned Cloud Game',
+      revision: 'rev-1',
+      url: '/motion-api/games/owned-cloud-1/play/index.html',
+      createdAt: 2000,
+      updatedAt: 2000,
+      presentedAt: 2000,
+    };
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = String(input);
+      if (url.includes('/games/owned-cloud-1/preview-url')) {
+        const parsed = new URL(url, 'https://opengame.example.test');
+        const rev = parsed.searchParams.get('rev') ?? 'rev-1';
+        return Response.json({
+          url: `https://preview.opengame.example.test/motion-api/games/owned-cloud-1/play/~t/om_gpt_${rev}/index.html?rev=${rev}`,
+          isolated: true,
+          kind: 'project',
+          revision: rev,
+          expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        });
+      }
+      if (url.includes('/games/owned-cloud-1')) {
+        return Response.json({
+          id: 'owned-cloud-1',
+          title: 'Owned Cloud Game',
+          source: 'mine',
+          status: 'published',
+          genre: 'casual',
+          playUrl: '/motion-api/games/owned-cloud-1/play/index.html',
+        });
+      }
+      return Response.json({ games: [] });
+    });
+
+    await renderViewer([ownedGame]);
+    await act(async () => { await Promise.resolve(); });
+    const iframe = container.querySelector('iframe')!;
+    expect(iframe.getAttribute('src')).toContain(
+      'https://preview.opengame.example.test/motion-api/games/owned-cloud-1/play/~t/om_gpt_rev-1/index.html?',
+    );
+    expect(iframe.getAttribute('src')).toContain('omBridge=');
+    expect(iframe.getAttribute('sandbox')?.split(' ')).toContain('allow-same-origin');
+
+    await renderViewer([{ ...ownedGame, revision: 'rev-2', updatedAt: 2001 }]);
+    await act(async () => { await Promise.resolve(); });
+    const updatedIframe = container.querySelector('iframe')!;
+    expect(updatedIframe.getAttribute('src')).toContain(
+      'https://preview.opengame.example.test/motion-api/games/owned-cloud-1/play/~t/om_gpt_rev-2/index.html?',
+    );
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
 describe('ArtifactBrowserPane external game iframe reveal', () => {
   it('reveals slow external game iframes after timeout, shows background progress, logs diagnostic, and clears on load', async () => {
     vi.spyOn(diagnostics, 'diagnosticsActive').mockReturnValue(true);
