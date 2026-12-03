@@ -587,6 +587,7 @@ function ensurePhase1(store: WorkspaceStore, context: Service, origin: string) {
 const sideEffectingGet = [/^\/api\/settings\/account$/, /^\/api\/models$/, /^\/api\/models\/capabilities$/, /^\/api\/project\/status$/,
   /^\/api\/publish\/wechat\/(?:state|preview-image)\//,
   /^\/api\/brand-kits\/(?:catalog\/)?[^/]+\/(?:cover|favicon)$/,
+  /^\/api\/design\/(?:projects\/[^/]+\/)?exports\/[^/]+$/,
   /^\/api\/super-agent\/files$/,
   /^\/api\/super-agent\/file-content$/];
 
@@ -1018,9 +1019,17 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const superAgent = superAgentConversations(store, context.tracking);
       if (url.pathname === '/api/super-agent/resources' && req.method === 'GET') {
         const modality = url.searchParams.get('modality');
+        const groupBy = url.searchParams.get('groupBy');
+        const rawTags = url.searchParams.get('tags');
+        const tags = rawTags
+          ? rawTags.split(',').map(tag => tag.trim()).filter(Boolean)
+          : undefined;
         return json(res, 200, await collectWorkspaceResources(store.workspaceStore ?? store, {
           kind: url.searchParams.get('kind') ?? undefined,
           query: url.searchParams.get('query') ?? undefined,
+          genre: url.searchParams.get('genre') ?? undefined,
+          ...(tags?.length ? { tags } : {}),
+          ...(groupBy === 'genre' || groupBy === 'kind' ? { groupBy } : {}),
           limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined,
           locale: url.searchParams.get('locale') ?? undefined,
           modality: modality === 'image' || modality === 'video' || modality === 'audio' ? modality : undefined,

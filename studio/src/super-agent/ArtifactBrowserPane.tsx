@@ -2127,8 +2127,16 @@ function WorkspaceFileArtifactView({
     setMdViewMode('preview');
   }, [relPath, artifact.rootKey]);
 
+  const isDirectDownloadArtifact = Boolean(artifact.downloadUrl && !artifact.rootKey);
+
   useEffect(() => {
     let cancelled = false;
+    if (isDirectDownloadArtifact) {
+      setData(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     setCopied(false);
@@ -2158,7 +2166,7 @@ function WorkspaceFileArtifactView({
     return () => {
       cancelled = true;
     };
-  }, [chatId, workingDir, artifact.rootKey, relPath, uploadId, reloadKey, retryCount, t]);
+  }, [chatId, workingDir, artifact.rootKey, relPath, uploadId, reloadKey, retryCount, t, isDirectDownloadArtifact]);
 
   const meta = useMemo(() => codeFileMeta(data?.path || relPath), [data?.path, relPath]);
   const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(data?.path || relPath) || data?.mimeType === 'text/markdown';

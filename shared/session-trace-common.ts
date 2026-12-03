@@ -75,13 +75,16 @@ export type UnifiedSessionTurn = {
   provider?: string;
   reasoning_effort?: string;
   input_tokens?: number;
+  cached_input_tokens?: number;
   output_tokens?: number;
+  reasoning_output_tokens?: number;
   tokens_used_total?: number;
   user_query: string;
   reasoning_summary?: string;
   assistant_reply?: string;
   error_message?: string;
   tool_calls: SanitizedToolCall[];
+  omitted_tool_calls?: number;
   project_ids: string[];
   game_ids?: string[];
   skills_activated: string[];
@@ -479,7 +482,9 @@ export function buildUnifiedAiGenerationEvent(params: {
       $ai_is_error: isError,
       ...(turn.error_message ? { $ai_error: turn.error_message } : {}),
       ...(turn.input_tokens !== undefined ? { $ai_input_tokens: turn.input_tokens } : {}),
+      ...(turn.cached_input_tokens !== undefined ? { $ai_cache_read_input_tokens: turn.cached_input_tokens, cached_input_tokens: turn.cached_input_tokens } : {}),
       ...(turn.output_tokens !== undefined ? { $ai_output_tokens: turn.output_tokens } : {}),
+      ...(turn.reasoning_output_tokens !== undefined ? { reasoning_output_tokens: turn.reasoning_output_tokens } : {}),
       $ai_input: [{ role: 'user', content: turn.user_query }],
       $ai_output_choices: [outputChoice],
       ...(distinctTools.length ? { $ai_tools: distinctTools } : {}),
@@ -494,6 +499,7 @@ export function buildUnifiedAiGenerationEvent(params: {
       mcp_call_count: mcpCalls.length,
       mcp_failure_count: mcpFailures.length,
       skill_read_count: skillReads.length,
+      ...(turn.omitted_tool_calls && turn.omitted_tool_calls > 0 ? { omitted_tool_calls: turn.omitted_tool_calls } : {}),
       project_ids: projectIds,
       ...(gameIds && gameIds.length ? { game_ids: gameIds } : {}),
       skills_activated: skillsActivated,
@@ -728,13 +734,24 @@ async function deliverPosthogSessionEventsInChunks<T extends { ordinal: number; 
           const compactPayload = structuredClone(candidate.payload);
           const choices = compactPayload.properties.$ai_output_choices as Array<Record<string, unknown>>;
           if (choices[0]?.tool_calls && Array.isArray(choices[0].tool_calls)) {
-            choices[0].tool_calls = (choices[0].tool_calls as Array<Record<string, unknown>>).slice(0, 20).map(call => ({
+            const stripped = (choices[0].tool_calls as Array<Record<string, unknown>>).map(call => ({
               id: call.id,
               type: call.type,
               function: { name: (call.function as Record<string, unknown>)?.name, arguments: '' },
               status: call.status,
               ...(call.error_code ? { error_code: call.error_code } : {}),
             }));
+            choices[0].tool_calls = stripped;
+            const compactBytes = Buffer.byteLength(JSON.stringify({ api_key: endpoint.token, batch: [compactPayload] }));
+            if (compactBytes > MAX_BATCH_BYTES && stripped.length > 50) {
+              // Preserve both initial setup calls (head 10) and late verification/error calls (tail 40).
+              const dropped = stripped.length - 50;
+              choices[0].tool_calls = [...stripped.slice(0, 10), ...stripped.slice(-40)];
+              const prevOmitted = typeof compactPayload.properties.omitted_tool_calls === 'number'
+                ? compactPayload.properties.omitted_tool_calls
+                : 0;
+              compactPayload.properties.omitted_tool_calls = prevOmitted + dropped;
+            }
           }
           chunk.push(compactPayload);
           chunkLastOrdinal = candidate.ordinal;
