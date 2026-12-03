@@ -123,6 +123,17 @@ export const mediaGenerationUpstreamErrorCodes = [
   'cancelled', 'internal_error', 'service_unavailable', 'other',
 ] as const;
 export type MediaGenerationUpstreamErrorCode = typeof mediaGenerationUpstreamErrorCodes[number];
+export const mediaGenerationInvalidParams = [
+  'model', 'prompt', 'images', 'ratio', 'aspect_ratio', 'duration',
+  'resolution', 'generate_audio', 'size', 'output', 'quality',
+  'background', 'voice', 'music_length_ms', 'duration_seconds',
+  'loop', 'prompt_influence', 'text',
+] as const;
+export type MediaGenerationInvalidParam = typeof mediaGenerationInvalidParams[number];
+export const mediaGenerationInvalidReasons = [
+  'model_unavailable', 'model_edits_unsupported',
+] as const;
+export type MediaGenerationInvalidReason = typeof mediaGenerationInvalidReasons[number];
 export const mediaGenerationErrorCodes = [
   'AUTH_REJECTED', 'PLAN_NOT_ENTITLED', 'BALANCE_LOW', 'RATE_LIMITED', 'INVALID_REQUEST',
   'CONTENT_BLOCKED', 'UPSTREAM_5XX', 'NETWORK_ERROR', 'UPLOAD_FAILED', 'EMPTY_OUTPUT',

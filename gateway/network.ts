@@ -3,15 +3,21 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import type { Modality } from '../shared/gateway.ts';
+import {
+  mediaGenerationInvalidParams,
+  mediaGenerationInvalidReasons,
+  type MediaGenerationInvalidParam,
+  type MediaGenerationInvalidReason,
+} from '../tracking/tool-field-enums.ts';
 
 export type ErrorSource = 'api' | 'storage' | 'download' | 'local';
-export type InvalidRequestReason = 'model_unavailable' | 'model_edits_unsupported';
+export type InvalidRequestReason = MediaGenerationInvalidReason;
 export class ProviderError extends Error {
   status?: number;
   upstreamCode?: string;
   errorSource?: ErrorSource;
   retryAfterMs?: number;
-  invalidParam?: string;
+  invalidParam?: MediaGenerationInvalidParam;
   invalidReason?: InvalidRequestReason;
   constructor(
     message: string,
@@ -29,7 +35,7 @@ export class ProviderError extends Error {
     if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
     const boundedParam = boundedInvalidParam(invalidParam);
     if (boundedParam) this.invalidParam = boundedParam;
-    if (invalidReason === 'model_unavailable' || invalidReason === 'model_edits_unsupported') {
+    if (invalidReason && VALID_INVALID_REASONS.has(invalidReason)) {
       this.invalidReason = invalidReason;
     }
   }
@@ -45,24 +51,22 @@ export type ErrorTelemetryMeta = {
 };
 const upstreamCodePattern = /^[A-Za-z0-9_-]{1,64}$/;
 /** Fixed allowlist of media request parameter names that may be surfaced from upstream 400 validation issues. */
-const SAFE_INVALID_PARAMS = new Set([
-  'model', 'prompt', 'images', 'ratio', 'aspect_ratio', 'duration',
-  'resolution', 'generate_audio', 'size', 'output', 'quality',
-  'background', 'voice', 'music_length_ms', 'duration_seconds',
-  'loop', 'prompt_influence', 'text',
-]);
+const SAFE_INVALID_PARAMS: ReadonlySet<string> = new Set(mediaGenerationInvalidParams);
+const VALID_INVALID_REASONS: ReadonlySet<string> = new Set(mediaGenerationInvalidReasons);
 /** Validate a bounded structured upstream error code for telemetry attribution. */
 export function boundedUpstreamCode(raw: unknown): string | undefined {
   return typeof raw === 'string' && upstreamCodePattern.test(raw) ? raw : undefined;
 }
 /** Map an upstream validation issue path/param to an allowlisted parameter name without echoing raw provider text. */
-export function boundedInvalidParam(raw: unknown): string | undefined {
+export function boundedInvalidParam(raw: unknown): MediaGenerationInvalidParam | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return undefined;
-  if (SAFE_INVALID_PARAMS.has(trimmed)) return trimmed;
+  if (SAFE_INVALID_PARAMS.has(trimmed)) return trimmed as MediaGenerationInvalidParam;
   const firstSegment = trimmed.split('.')[0];
-  return firstSegment && SAFE_INVALID_PARAMS.has(firstSegment) ? firstSegment : undefined;
+  return firstSegment && SAFE_INVALID_PARAMS.has(firstSegment)
+    ? firstSegment as MediaGenerationInvalidParam
+    : undefined;
 }
 /** Classify known AMR `path=model` rejection causes internally without retaining or echoing raw upstream text. */
 export function classifyInvalidIssueReason(invalidParam: string | undefined, rawMessage: unknown): InvalidRequestReason | undefined {

@@ -11,6 +11,8 @@ import {
   mediaGenerationAccountPlans,
   mediaGenerationAspectRatios,
   mediaGenerationCancelPhases,
+  mediaGenerationInvalidParams,
+  mediaGenerationInvalidReasons,
   mediaGenerationResolutions,
   mediaGenerationUpstreamErrorCodes,
   mediaModalities,
@@ -26,6 +28,8 @@ import {
   type MediaGenerationErrorCategory,
   type MediaGenerationErrorCode,
   type MediaGenerationFailurePhase,
+  type MediaGenerationInvalidParam,
+  type MediaGenerationInvalidReason,
   type MediaGenerationResolution,
   type MediaGenerationRouteChannel,
   type MediaGenerationUpstreamErrorCode,
@@ -151,15 +155,44 @@ export function extractUpstreamErrorCode(error: unknown): MediaGenerationUpstrea
   return normalizeUpstreamErrorCode(record.upstreamCode);
 }
 
-function extractInvalidReason(error: unknown): string | undefined {
+const invalidParamSet: ReadonlySet<string> = new Set(mediaGenerationInvalidParams);
+const invalidReasonSet: ReadonlySet<string> = new Set(mediaGenerationInvalidReasons);
+
+export function normalizeInvalidParam(raw: unknown): MediaGenerationInvalidParam | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (invalidParamSet.has(normalized)) return normalized as MediaGenerationInvalidParam;
+  const firstSegment = normalized.split('.')[0];
+  return firstSegment && invalidParamSet.has(firstSegment)
+    ? firstSegment as MediaGenerationInvalidParam
+    : undefined;
+}
+
+export function extractInvalidParam(error: unknown): MediaGenerationInvalidParam | undefined {
   if (!error || typeof error !== 'object') return undefined;
-  const direct = (error as { invalidReason?: unknown }).invalidReason;
-  if (typeof direct === 'string') return direct;
+  const direct = normalizeInvalidParam((error as { invalidParam?: unknown }).invalidParam);
+  if (direct) return direct;
   const wrapped = (error as { cause?: unknown }).cause;
-  if (wrapped && typeof wrapped === 'object' && typeof (wrapped as { invalidReason?: unknown }).invalidReason === 'string') {
-    return (wrapped as { invalidReason: string }).invalidReason;
-  }
-  return undefined;
+  return wrapped && typeof wrapped === 'object'
+    ? normalizeInvalidParam((wrapped as { invalidParam?: unknown }).invalidParam)
+    : undefined;
+}
+
+function normalizeInvalidReason(raw: unknown): MediaGenerationInvalidReason | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  return invalidReasonSet.has(normalized) ? normalized as MediaGenerationInvalidReason : undefined;
+}
+
+export function extractInvalidReason(error: unknown): MediaGenerationInvalidReason | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const direct = normalizeInvalidReason((error as { invalidReason?: unknown }).invalidReason);
+  if (direct) return direct;
+  const wrapped = (error as { cause?: unknown }).cause;
+  return wrapped && typeof wrapped === 'object'
+    ? normalizeInvalidReason((wrapped as { invalidReason?: unknown }).invalidReason)
+    : undefined;
 }
 
 
