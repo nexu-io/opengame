@@ -2463,9 +2463,13 @@ export class ModelGateway {
         current.phase = unavailable ? 'save_unavailable' : retained ? 'save_failed' : interruptedByShutdown ? 'interrupted' : 'failed';
         current.savePending = retained && !unavailable;
         if (timedOut) {
-          // Only retained local outputs (retry_save) are safe/idempotent to retry after a generation timeout;
-          // dead remote/image/audio/video/3d jobs mark retryable=false so agents do not waste turns on resume.
-          current.retryable = Boolean(current.savePending);
+          // Keep live remote Cloud/account tasks resumable so callers can re-attach without paying again;
+          // only non-resumable timed-out jobs without retained local outputs mark retryable=false.
+          if (resumableJob({ ...current, retryable: undefined })) {
+            delete current.retryable;
+          } else {
+            current.retryable = Boolean(current.savePending);
+          }
         } else if (typeof (cause as { retryable?: unknown })?.retryable === 'boolean') {
           current.retryable = (cause as { retryable: boolean }).retryable;
         } else {

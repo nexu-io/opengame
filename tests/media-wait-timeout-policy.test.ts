@@ -178,7 +178,7 @@ test('resolveModalityTimeoutMs enforces modality-specific defaults and honors en
   );
 });
 
-test('ModelGateway fails timed-out image jobs with structured GENERATION_TIMED_OUT and retryable=false', t => fixture(async store => {
+test('ModelGateway marks timed-out jobs without a live remote handle non-resumable (retryable=false)', t => fixture(async store => {
   let providerAttempts = 0;
   const gateway = new ModelGateway(store, {
     modalityTimeoutsMs: { image: 90 },
@@ -218,20 +218,152 @@ test('ModelGateway fails timed-out image jobs with structured GENERATION_TIMED_O
   assert.equal(resumableJob(failed), false);
   assert.match(failed.error ?? '', /timed out/i);
 
-  // Even if a timed-out job had a remoteId on a cloud/account provider, retryable=false marks it non-resumable.
-  assert.equal(
-    resumableJob({
-      ...failed,
-      model: { ...failed.model, provider: 'opendesign' },
-      remoteId: 'remote-task-123',
-    }),
-    false,
-  );
   await assert.rejects(
     () => gateway.resume(submitted.id, 'resume-after-timeout-1'),
     /cannot be resumed|Only an existing Cloud or account media task can be resumed/i,
   );
   assert.equal(providerAttempts, 1);
+}));
+
+test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId resumable without resubmitting', t => fixture(async store => {
+  let submitPosts = 0;
+  let pollGets = 0;
+  let remoteReady = false;
+
+  const gateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 140 },
+    pollMs: 25,
+    detect: async () => [],
+    download: async () => TINY_PNG,
+    fetcher: async (url, init = {}) => {
+      const target = new URL(String(url));
+      const method = init.method ?? 'GET';
+      if (target.pathname.endsWith('/models')) {
+        return Response.json({
+          models: [{ model: 'gen-only', kind: 'image', capabilities: {} }],
+        });
+      }
+      if (method === 'POST') {
+        submitPosts += 1;
+        return Response.json({ task_id: 'cloud-live-timeout-1' }, { status: 202 });
+      }
+      if (target.pathname.endsWith('/tasks/cloud-live-timeout-1')) {
+        pollGets += 1;
+        if (!remoteReady) {
+          return Response.json({ status: 'running' });
+        }
+        return Response.json({
+          status: 'succeeded',
+          assets: [{ url: 'https://cdn.example/recovered.png' }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  t.after(() => gateway.close());
+
+  await gateway.configureProvider('opendesign', { apiKey: 'cloud-key', baseUrl: 'https://cloud.example' });
+  await gateway.listModels({ provider: 'opendesign', refresh: true });
+
+  const submitted = await gateway.submit({
+    library: {},
+    model: 'opendesign:gen-only',
+    modality: 'image',
+    prompt: 'Slow Cloud render that finishes after local timeout',
+    idempotencyKey: 'cloud-timeout-live-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+
+  const failed = await gateway.getJob(submitted.id);
+  assert.equal(submitPosts, 1);
+  assert.ok(pollGets >= 1, 'Expected at least one remote poll before local timeout');
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(failed.lastErrorCode, 'TIMEOUT');
+  assert.equal(failed.remoteId, 'cloud-live-timeout-1');
+  assert.notEqual(failed.remoteTerminal, true);
+  assert.equal(failed.retryable, undefined, 'Live remote Cloud task must keep retryable unset after timeout');
+  assert.equal(resumableJob(failed), true);
+  assert.match(failed.error ?? '', /Check the original Cloud task with action=resume without paying again/);
+
+  // Re-attach via resume once the remote Cloud task finishes; must NOT submit a second paid POST.
+  remoteReady = true;
+  gateway.options.modalityTimeoutsMs = { image: 5_000 };
+  const pollsBeforeResume = pollGets;
+  await gateway.resume(submitted.id, 'resume-cloud-timeout-1');
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+
+  const completed = await gateway.getJob(submitted.id);
+  assert.equal(completed.state, 'completed', completed.error);
+  assert.equal(completed.remoteId, 'cloud-live-timeout-1');
+  assert.equal(submitPosts, 1, 'Resuming a timed-out live remote task must not submit a second paid request');
+  assert.ok(pollGets > pollsBeforeResume, 'Resume must poll the existing remote task');
+  assert.ok(Array.isArray(completed.libraryAssets) && completed.libraryAssets.length === 1);
+
+  // Account media job with a live remoteId (without remoteTerminal) also stays resumable after local timeout.
+  let accountSubmitCalls = 0;
+  let accountResumeCalls = 0;
+  const accountModel: Model = {
+    id: 'account:test-image',
+    provider: 'account',
+    modelId: 'test-image',
+    label: 'Test Account Image',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  t.mock.method(gateway.account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-sess-1' }));
+  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(gateway.account, 'mediaModels', async () => [accountModel]);
+  t.mock.method(gateway.account, 'generate', async (job: any, _dir: string, signal: AbortSignal, progress: (phase: string, remoteId?: string) => Promise<void>) => {
+    if (!job.remoteId) {
+      accountSubmitCalls += 1;
+      await progress('submitted', 'acct-live-timeout-1');
+      await new Promise<void>((_, reject) => {
+        const onAbort = () => reject(signal.reason ?? new Error('aborted'));
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+    accountResumeCalls += 1;
+    assert.equal(job.remoteId, 'acct-live-timeout-1');
+    return [TINY_PNG];
+  });
+
+  gateway.options.modalityTimeoutsMs = { image: 120 };
+  const acctSubmitted = await gateway.submit({
+    library: {},
+    model: 'account:test-image',
+    modality: 'image',
+    prompt: 'Slow account render that finishes after local timeout',
+    idempotencyKey: 'acct-timeout-live-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+
+  const acctFailed = await gateway.getJob(acctSubmitted.id);
+  assert.equal(accountSubmitCalls, 1);
+  assert.equal(acctFailed.state, 'failed');
+  assert.equal(acctFailed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(acctFailed.remoteId, 'acct-live-timeout-1');
+  assert.notEqual(acctFailed.remoteTerminal, true);
+  assert.equal(acctFailed.retryable, undefined);
+  assert.equal(resumableJob(acctFailed), true);
+
+  gateway.options.modalityTimeoutsMs = { image: 5_000 };
+  await gateway.resume(acctSubmitted.id, 'resume-acct-timeout-1');
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+
+  const acctCompleted = await gateway.getJob(acctSubmitted.id);
+  assert.equal(acctCompleted.state, 'completed', acctCompleted.error);
+  assert.equal(accountSubmitCalls, 1, 'Account resume must re-attach to the existing remoteId without resubmitting');
+  assert.equal(accountResumeCalls, 1);
 }));
 
 test('wait_all handles validation, mode=all mixed outcomes, mode=any early return, timeout bounds, concurrency, and Kernel v2', t => fixture(async store => {
@@ -383,9 +515,17 @@ test('wait_all handles validation, mode=all mixed outcomes, mode=any early retur
   assert.deepEqual(finalWait.completed, [slowJob.id]);
   assert.deepEqual(finalWait.pending, []);
 
-  // 6) Kernel v2 budget gates remain green after adding wait_all fields
+  // 6) Kernel v2 budget gates remain green and opendesign_job_read scopes wait_all to multimodal generation jobs
   const gateReport = evaluateKernelGates(OPENDESIGN_KERNEL_TOOLS, kernelInstructions());
   assert.equal(gateReport.ok, true, JSON.stringify(gateReport.violations));
+  const jobReadTool = OPENDESIGN_KERNEL_TOOLS.find(tool => tool.name === 'opendesign_job_read');
+  assert.ok(jobReadTool);
+  assert.match(jobReadTool.description, /wait_all for multimodal generation jobs only/i);
+  assert.match(jobReadTool.description, /use status for Motion exports/i);
+  assert.match(
+    String((jobReadTool.inputSchema as any).properties?.jobIds?.description ?? ''),
+    /Multimodal generation job IDs.*wait_all/i,
+  );
 }));
 
 test('SuperAgent approvalTimeoutMs auto-declines unanswered approval with APPROVAL_TIMED_OUT and 0 paid calls', () => fixture(async store => {
