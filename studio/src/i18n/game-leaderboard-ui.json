@@ -41,10 +41,7 @@
     "{value} remixes": "{value} 款二创",
     "Rank {rank}": "第 {rank} 名",
     "WeChat Mini Game earners": "微信小游戏变现",
-    "Portrait · {genre}": "竖屏 · {genre}",
-    "Click a game to play, or Remix to build your own": "点击游戏即可试玩，点做同款直接二创",
-    "Click any H5 game to play instantly": "点击任意 H5 游戏即刻开玩",
-    "Pick a high-demand mechanic to start an original game": "选一个高需求低竞争玩法，一键开做原创游戏"
+    "Portrait · {genre}": "竖屏 · {genre}"
   },
   "ja": {
     "Leaderboards": "ランキング",
@@ -88,10 +85,7 @@
     "{value} remixes": "リミックス {value} 件",
     "Rank {rank}": "{rank} 位",
     "WeChat Mini Game earners": "WeChat ミニゲームで稼ぐ",
-    "Portrait · {genre}": "縦画面 · {genre}",
-    "Click a game to play, or Remix to build your own": "ゲームをクリックしてプレイ、リミックスで自分だけの作品を制作",
-    "Click any H5 game to play instantly": "H5ゲームをクリックしてすぐにプレイ",
-    "Pick a high-demand mechanic to start an original game": "需要が高く競合が少ないジャンルからオリジナルゲームを作成"
+    "Portrait · {genre}": "縦画面 · {genre}"
   },
   "ko": {
     "Leaderboards": "랭킹",
@@ -135,10 +129,7 @@
     "{value} remixes": "리믹스 {value}개",
     "Rank {rank}": "{rank}위",
     "WeChat Mini Game earners": "WeChat 미니게임 수익화",
-    "Portrait · {genre}": "세로형 · {genre}",
-    "Click a game to play, or Remix to build your own": "게임을 클릭해 플레이하거나 리믹스로 나만의 게임을 만들어 보세요",
-    "Click any H5 game to play instantly": "H5 게임을 클릭해 바로 플레이하세요",
-    "Pick a high-demand mechanic to start an original game": "수요는 높고 경쟁은 적은 메커니즘으로 오리지널 게임을 시작하세요"
+    "Portrait · {genre}": "세로형 · {genre}"
   },
   "de": {
     "Leaderboards": "Charts",
@@ -182,10 +173,7 @@
     "{value} remixes": "{value} Remixe",
     "Rank {rank}": "Platz {rank}",
     "WeChat Mini Game earners": "Verdienen mit WeChat Mini Games",
-    "Portrait · {genre}": "Hochformat · {genre}",
-    "Click a game to play, or Remix to build your own": "Spiel anklicken zum Spielen oder per Remix ein eigenes bauen",
-    "Click any H5 game to play instantly": "Beliebiges H5-Spiel anklicken und sofort spielen",
-    "Pick a high-demand mechanic to start an original game": "Gefragte Spielmechanik wählen und ein eigenes Original starten"
+    "Portrait · {genre}": "Hochformat · {genre}"
   },
   "fr": {
     "Leaderboards": "Classements",
@@ -229,10 +217,7 @@
     "{value} remixes": "{value} remixes",
     "Rank {rank}": "Rang {rank}",
     "WeChat Mini Game earners": "Gagner avec les mini-jeux WeChat",
-    "Portrait · {genre}": "Vertical · {genre}",
-    "Click a game to play, or Remix to build your own": "Cliquez sur un jeu pour jouer, ou sur Remixer pour créer le vôtre",
-    "Click any H5 game to play instantly": "Cliquez sur un jeu H5 pour jouer immédiatement",
-    "Pick a high-demand mechanic to start an original game": "Choisissez une mécanique recherchée pour créer un jeu original"
+    "Portrait · {genre}": "Vertical · {genre}"
   },
   "ru": {
     "Leaderboards": "Рейтинги",
@@ -276,10 +261,7 @@
     "{value} remixes": "{value} ремиксов",
     "Rank {rank}": "Место {rank}",
     "WeChat Mini Game earners": "Заработок на мини-играх WeChat",
-    "Portrait · {genre}": "Вертикальная · {genre}",
-    "Click a game to play, or Remix to build your own": "Нажмите на игру, чтобы сыграть, или «Ремикс», чтобы сделать свою",
-    "Click any H5 game to play instantly": "Нажмите на любую H5-игру, чтобы сразу начать играть",
-    "Pick a high-demand mechanic to start an original game": "Выберите востребованную механику и создайте оригинальную игру"
+    "Portrait · {genre}": "Вертикальная · {genre}"
   },
   "es": {
     "Leaderboards": "Rankings",
@@ -323,10 +305,7 @@
     "{value} remixes": "{value} remezclas",
     "Rank {rank}": "Puesto {rank}",
     "WeChat Mini Game earners": "Gana con minijuegos de WeChat",
-    "Portrait · {genre}": "Vertical · {genre}",
-    "Click a game to play, or Remix to build your own": "Haz clic en un juego para jugar o en Remezclar para crear el tuyo",
-    "Click any H5 game to play instantly": "Haz clic en cualquier juego H5 para jugar al instante",
-    "Pick a high-demand mechanic to start an original game": "Elige una mecánica muy demandada para crear un juego original"
+    "Portrait · {genre}": "Vertical · {genre}"
   },
   "pt-BR": {
     "Leaderboards": "Rankings",
@@ -370,10 +349,7 @@
     "{value} remixes": "{value} remixes",
     "Rank {rank}": "Posição {rank}",
     "WeChat Mini Game earners": "Ganhe com minijogos do WeChat",
-    "Portrait · {genre}": "Vertical · {genre}",
-    "Click a game to play, or Remix to build your own": "Clique em um jogo para jogar ou em Remixar para criar o seu",
-    "Click any H5 game to play instantly": "Clique em qualquer jogo H5 para jogar na hora",
-    "Pick a high-demand mechanic to start an original game": "Escolha uma mecânica em alta para começar um jogo original"
+    "Portrait · {genre}": "Vertical · {genre}"
   },
   "it": {
     "Leaderboards": "Classifiche",
@@ -417,10 +393,7 @@
     "{value} remixes": "{value} remix",
     "Rank {rank}": "Posizione {rank}",
     "WeChat Mini Game earners": "Guadagna con i minigiochi WeChat",
-    "Portrait · {genre}": "Verticale · {genre}",
-    "Click a game to play, or Remix to build your own": "Clicca un gioco per giocare oppure Remixa per creare il tuo",
-    "Click any H5 game to play instantly": "Clicca qualsiasi gioco H5 per giocare subito",
-    "Pick a high-demand mechanic to start an original game": "Scegli una meccanica richiesta per avviare un gioco originale"
+    "Portrait · {genre}": "Verticale · {genre}"
   },
   "tr": {
     "Leaderboards": "Listeler",
@@ -464,9 +437,6 @@
     "{value} remixes": "{value} remix",
     "Rank {rank}": "{rank}. sıra",
     "WeChat Mini Game earners": "WeChat Mini Oyunlarla kazan",
-    "Portrait · {genre}": "Dikey · {genre}",
-    "Click a game to play, or Remix to build your own": "Oynamak için bir oyuna tıklayın veya kendi oyununuz için Remix seçin",
-    "Click any H5 game to play instantly": "Anında oynamak için herhangi bir H5 oyuna tıklayın",
-    "Pick a high-demand mechanic to start an original game": "Özgün bir oyun başlatmak için yüksek talepli bir mekanik seçin"
+    "Portrait · {genre}": "Dikey · {genre}"
   }
 }
