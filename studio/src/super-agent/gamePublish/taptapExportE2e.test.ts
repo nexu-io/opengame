@@ -132,7 +132,7 @@ describe('TapTap /export end-to-end packaging', () => {
       expect(customExtracted.has('neon-castle/Start-Windows.bat')).toBe(false);
       expect(customExtracted.has('neon-castle/PLAY-README.txt')).toBe(false);
 
-      // If a referenced AI asset does not exist in AssetLibrary, preflight catches the leftover Studio URL.
+      // Missing fixed-version references stop export before a package can be built.
       const missingMediaUrl = '/motion-api/assets/missing_asset/versions/v999/media';
       await games.write(game.id, [
         {
@@ -141,15 +141,13 @@ describe('TapTap /export end-to-end packaging', () => {
         },
       ]);
       clearPublishBundleCache();
-      const brokenPkg = await buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' });
-      expect(brokenPkg.checks.find(check => check.label === 'Local files')).toMatchObject({
-        tone: 'fail',
-        vars: { count: 1, files: missingMediaUrl },
-      });
+      await expect(
+        buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' }),
+      ).rejects.toThrow('ASSET_VERSION_UNAVAILABLE: Cannot bundle pinned asset missing_asset/v999');
 
-      // Crossing the 40-file VFS threshold triggers real optimizeGamePublishBundle packing into
-      // `_om_packs/vfs.js` + `p*.ompack`; verify the real VFS scanner catches unresolved Studio
-      // URLs inside packed JSON files and passes once every asset resolves.
+      // Validate fixed-version references inside VFS-candidate JSON before packing.
+      // Once every asset resolves, the real bundle must still cross the 40-file
+      // threshold and contain `_om_packs/vfs.js` plus its `p*.ompack` payload.
       const vfsMissingUrl = '/motion-api/assets/vfs_missing/versions/v7/media';
       const vfsFiles = Array.from({ length: 42 }, (_, idx) => ({
         path: `levels/level-${String(idx + 1).padStart(2, '0')}.json`,
@@ -162,15 +160,9 @@ describe('TapTap /export end-to-end packaging', () => {
         ...vfsFiles,
       ]);
       clearPublishBundleCache();
-      const vfsBrokenPkg = await buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' });
-      const vfsExtracted = await unzipArchive(new Uint8Array(await vfsBrokenPkg.blob.arrayBuffer()));
-      expect(vfsExtracted.has('neon-castle/_om_packs/vfs.js')).toBe(true);
-      expect([...vfsExtracted.keys()].some(key => key.startsWith('neon-castle/_om_packs/') && key.endsWith('.ompack'))).toBe(true);
-      expect(vfsExtracted.has('neon-castle/levels/level-42.json')).toBe(false);
-      expect(vfsBrokenPkg.checks.find(check => check.label === 'Local files')).toMatchObject({
-        tone: 'fail',
-        vars: { count: 1, files: vfsMissingUrl },
-      });
+      await expect(
+        buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' }),
+      ).rejects.toThrow('ASSET_VERSION_UNAVAILABLE: Cannot bundle pinned asset vfs_missing/v7');
 
       await games.write(game.id, [
         { path: 'levels/level-42.json', content: JSON.stringify({ id: 42, sprite: mediaUrl }) },
@@ -178,6 +170,10 @@ describe('TapTap /export end-to-end packaging', () => {
       clearPublishBundleCache();
       const vfsCleanPkg = await buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' });
       expect(vfsCleanPkg.checks.some(check => check.tone === 'fail')).toBe(false);
+      const vfsExtracted = await unzipArchive(new Uint8Array(await vfsCleanPkg.blob.arrayBuffer()));
+      expect(vfsExtracted.has('neon-castle/_om_packs/vfs.js')).toBe(true);
+      expect([...vfsExtracted.keys()].some(key => key.startsWith('neon-castle/_om_packs/') && key.endsWith('.ompack'))).toBe(true);
+      expect(vfsExtracted.has('neon-castle/levels/level-42.json')).toBe(false);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
