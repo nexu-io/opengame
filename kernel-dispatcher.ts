@@ -95,6 +95,11 @@ const FLAT_VERIFY_FIELDS = [
   'expectedPhase',
   'waitForReadyMs',
   'scripts',
+  'entry',
+  'viewports',
+  'steps',
+  'checkExportedPptx',
+  'exportId',
 ] as const;
 
 const FLAT_WECHAT_FIELDS = ['appid', 'step', 'version', 'desc', 'confirmMissing', 'present'] as const;
@@ -528,7 +533,27 @@ export async function dispatchKernelTool(
       if (studio === 'motion') {
         return phase1.motion.verifyProject(args.projectId, verifier as 'lint' | 'info');
       }
-      // studio === 'design' check
+      // studio === 'design': verifier="verify" (or verifier="check" with headless/PPTX options) runs full headless verification.
+      const hasDesignVerifyOptions =
+        params.entry !== undefined
+        || params.viewports !== undefined
+        || params.steps !== undefined
+        || params.checkExportedPptx !== undefined
+        || params.exportId !== undefined;
+      if (verifier === 'verify' || hasDesignVerifyOptions) {
+        const result = await dispatchDesignTool(
+          'motion_design_verify',
+          { projectId: args.projectId, ...params },
+          store.directory,
+          origin,
+        );
+        return {
+          ...(result as Record<string, unknown>),
+          studio: 'design',
+          verifier,
+        };
+      }
+      // Fast static design check
       const detail: any = await dispatchDesignTool('motion_design_project', { action: 'get', projectId: args.projectId }, store.directory, origin);
       const files: Array<{ path: string }> = detail.files ?? detail.project?.files ?? [];
       const entry = detail.project?.entry ?? 'index.html';

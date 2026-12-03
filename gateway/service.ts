@@ -10,7 +10,7 @@ import { detectAgents, generateCodexImage } from './agents.ts';
 import { downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { providerAdapters, waveSpeedModels } from './providers.ts';
 import { cloudModels, productionApi } from './opendesign.ts';
-import { sortModelsWithinProviders } from '../shared/opendesign-models.ts';
+import { defaultGatewayProviderRank, sortModelsWithinProviders } from '../shared/opendesign-models.ts';
 import { ProviderConnections, canAutoRouteCodex, type GatewayConfig } from './connections.ts';
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
@@ -1082,11 +1082,27 @@ export class ModelGateway {
       ...(entitledAccountModelIds.length ? { entitledModelIds: entitledAccountModelIds } : {}),
     });
     const autoCodexAllowed = canAutoRouteCodex(config, options.host);
+    const entitledAccountModelSet = new Set(entitledAccountModelIds);
+    const defaultImageRank = (model: Model) => {
+      if (model.provider === 'account') {
+        const confirmed = effectiveAccountMedia.mediaEntitlement === 'included'
+          || entitledAccountModelSet.has(model.id);
+        return confirmed ? defaultGatewayProviderRank('account') : 3;
+      }
+      return defaultGatewayProviderRank(model.provider);
+    };
     const capabilities = modalities.map(kind => {
       const runnable = sortModelsWithinProviders(
         models.filter(model => model.modality === kind && isModelRunnableOnProvider(model, providers)),
       );
-      const autoSelectable = autoCodexAllowed ? runnable : runnable.filter(model => model.provider !== 'codex');
+      const baseAutoSelectable = autoCodexAllowed
+        ? runnable
+        : runnable.filter(model => model.provider !== 'codex');
+      const autoSelectable = kind === 'image'
+        ? [...baseAutoSelectable].sort(
+          (a, b) => defaultImageRank(a) - defaultImageRank(b),
+        )
+        : baseAutoSelectable;
       const routed = config.routes[kind];
       const staleOpenDesignProvider = routed?.startsWith('account:')
         ? 'account'

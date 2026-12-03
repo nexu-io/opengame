@@ -2768,7 +2768,7 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
       'opendesign:seedream-5.5',
     );
 
-    // 5. Local free Codex stays ahead of paid OpenDesign in status().capabilities when no user route is set
+    // 5. Configured OpenDesign outranks local Codex in status().capabilities when no user route is set; explicit Codex route still works
     await gateway.setRoute('image', null);
     gateway.options.detect = async () => [
       { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
@@ -2776,8 +2776,14 @@ test('gateway default model ranking (Plan A) prioritizes speed/stability/cost ov
     await gateway.agents(true);
     assert.equal(
       (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
+      'opendesign:seedream-5.0-flash',
+    );
+    await gateway.setRoute('image', 'codex:image-generation');
+    assert.equal(
+      (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
       'codex:image-generation',
     );
+    await gateway.setRoute('image', null);
 
     // 6. sortModelsWithinProviders preserves exact cross-provider slot interleaving (prevents Super Agent 80-row pagination eviction)
     const interleaved = [
