@@ -2592,6 +2592,9 @@ export class GameProjects {
     return card.source === 'template' ? { ...card, dir: await this.activeHosted().directory(card.resolvedId, card.dir) } : card;
   }
   async get(id: string): Promise<GameCard> {
+    return this.readCard(id, () => jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {}));
+  }
+  private async readCard(id: string, readViewerState: () => Promise<Record<string, Viewer>>): Promise<GameCard> {
     await this.ensureStorage();
     const { dir, source, resolvedId } = await this.locateCard(id);
     const { rawPrompt: _rawPrompt, kit: _kit, trailer:_storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, metadataEdited: _metadataEdited, shareStats: _storedShareStats, ...stored } = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
@@ -2600,7 +2603,7 @@ export class GameProjects {
     const inspectDir = source === 'template' ? (this.activeHosted().cachedDirectory?.(dir) ?? dir) : dir;
     const detectedEditableKind = await detectGameEditableKindFromDir(inspectDir).catch(() => null);
     const editableKind: GameEditableKind = detectedEditableKind ?? stored.editableKind ?? 'source';
-    const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
+    const state = await readViewerState();
     const viewer = (Object.hasOwn(state, resolvedId) ? state[resolvedId] : undefined) ?? { plays: 0, reaction: 0, favorite: false };
     const trailer=await this.readTrailer(resolvedId);
     const shareStats = source === 'mine' ? await readCachedWebPublishShareStats(path.dirname(this.root), 'game', resolvedId) : undefined;
@@ -2608,6 +2611,9 @@ export class GameProjects {
   }
   async catalog(): Promise<GameCatalog> {
     const games: GameCard[] = [], issues: GameCatalogIssue[] = [];
+    // One list request shares one viewer snapshot; later requests always load fresh state.
+    let viewerState: Promise<Record<string, Viewer>> | undefined;
+    const readViewerState = () => viewerState ??= jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
     let templates: string | undefined;
     try {
       templates = await this.templateDirectory();
@@ -2621,7 +2627,7 @@ export class GameProjects {
       // One unreadable folder (an interrupted create, a malformed game.json) is reported, not allowed to hide every other game.
       for (const entry of entries) if (entry.isDirectory() && !entry.name.startsWith('.')) {
         if (root === templates && !isListedGameTemplate(entry.name)) continue;
-        try { games.push(await this.get(entry.name)); }
+        try { games.push(await this.readCard(entry.name, readViewerState)); }
         catch (error) { issues.push({ id: entry.name, message: (error as Error).message }); }
       }
     }
