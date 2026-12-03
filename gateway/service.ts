@@ -10,7 +10,7 @@ import { detectAgents, generateCodexImage } from './agents.ts';
 import { downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { providerAdapters, waveSpeedModels } from './providers.ts';
 import { cloudModels, productionApi } from './opendesign.ts';
-import { sortModelsWithinProviders } from '../shared/opendesign-models.ts';
+import { defaultGatewayProviderRank, sortModelsWithinProviders } from '../shared/opendesign-models.ts';
 import { ProviderConnections, canAutoRouteCodex, type GatewayConfig } from './connections.ts';
 import { isGatewayProvider, isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
 import { compatibleProvider } from './compatible.ts';
@@ -1030,7 +1030,14 @@ export class ModelGateway {
       const runnable = sortModelsWithinProviders(
         models.filter(model => model.modality === kind && isModelRunnableOnProvider(model, providers)),
       );
-      const autoSelectable = autoCodexAllowed ? runnable : runnable.filter(model => model.provider !== 'codex');
+      const baseAutoSelectable = autoCodexAllowed
+        ? runnable
+        : runnable.filter(model => model.provider !== 'codex');
+      const autoSelectable = kind === 'image'
+        ? [...baseAutoSelectable].sort(
+          (a, b) => defaultGatewayProviderRank(a.provider) - defaultGatewayProviderRank(b.provider),
+        )
+        : baseAutoSelectable;
       const routed = config.routes[kind];
       const staleOpenDesignProvider = routed?.startsWith('account:')
         ? 'account'
