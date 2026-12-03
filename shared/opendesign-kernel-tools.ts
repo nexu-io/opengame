@@ -325,7 +325,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_studio_action',
     title: 'OpenDesign · Studio Action',
     description:
-      'Execute in-workspace studio actions requiring explicit studio: Game (capture_cover, trailer, tune), Design (comments, export, import, open_in), Motion (export, canvas, captions, work_round, archive). External releases including WeChat Mini Game belong to opendesign_publish. Hot parameters are flat optional fields; errors return expectedSchema.',
+      'Execute in-workspace studio actions requiring explicit studio: Game (capture_cover, trailer, tune, export), Design (comments, export, import, open_in), Motion (export, canvas, captions, work_round, archive). External releases including WeChat Mini Game belong to opendesign_publish. Hot parameters are flat optional fields; errors return expectedSchema.',
     inputSchema: obj(
       {
         studio: studioEnum,

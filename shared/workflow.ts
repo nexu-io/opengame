@@ -116,6 +116,7 @@ export const workflowRegistry = {
       lookup: 'skills/openmotion-game/references/game-lookup.md',
       sourcing: 'skills/openmotion-game/references/game-model-sourcing.md',
       genres: 'skills/openmotion-game/references/game-genres.md',
+      minigame: 'skills/openmotion-game/references/game-portrait-minigame.md',
       playable: 'skills/openmotion-game/references/game-playable-ad.md',
       flow: 'skills/openmotion-game/references/game-flow.md',
       design: 'skills/openmotion-game/references/game-design-system.md',
@@ -314,6 +315,10 @@ export function adaptWorkflowForOpendesignKernel(content: string): string {
   adapted = adapted.replace(
     /\bopenmotion_game_set_status\(\s*"(building|ready|failed)"\s*\)/g,
     'opendesign_project_write(action="set_status", studio="game", status="$1")',
+  );
+  adapted = adapted.replace(
+    /\bopenmotion_game_update_meta\(\s*/g,
+    'opendesign_project_write(action="update_meta", studio="game", ',
   );
   adapted = adapted.replace(
     /`openmotion_game_trailer`\s*\(`action:\s*"start"\s*\|\s*"status"`\)/g,

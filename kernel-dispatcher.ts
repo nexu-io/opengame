@@ -883,13 +883,22 @@ export async function dispatchKernelTool(
           return phase1.runSerialized(() => dispatchGameTool('motion_game_capture_cover', { ...safeParams, id: args.projectId }, store.directory, phase1.runtimeRoot));
         }
         if (action === 'trailer') {
-          const { value: sub } = resolveValidatedSubAction(params, {
+          const { value: sub, rest } = resolveValidatedSubAction(params, {
             allowedKeys: ['subAction', 'action'],
             allowedValues: new Set(['start', 'status']),
             context: 'opendesign_studio_action(studio=game, action=trailer)',
             expectedSchema: opSpec.inputSchema,
           });
-          return phase1.runSerialized(() => dispatchGameTool('motion_game_trailer', { id: args.projectId, action: sub }, store.directory, phase1.runtimeRoot));
+          return phase1.runSerialized(() => dispatchGameTool('motion_game_trailer', { id: args.projectId, action: sub, ...(rest.mode ? { mode: rest.mode } : {}) }, store.directory, phase1.runtimeRoot));
+        }
+        if (action === 'export') {
+          if (!args.projectId) throw new ToolInputError('projectId is required for game export', 'projectId', 'missing');
+          const safeParams = rejectControlParams(params, 'opendesign_studio_action(studio=game, action=export)');
+          return phase1.runSerialized(async () => {
+            const exported = await gameProjectsFor(store.directory, phase1.runtimeRoot).exportChannel(args.projectId, safeParams as any);
+            const { data: _rawBytes, ...summary } = exported;
+            return { ...summary, studio: 'game' };
+          });
         }
         if (action === 'tune') {
           const { value: sub, rest } = resolveValidatedSubAction(params, {
