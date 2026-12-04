@@ -697,6 +697,11 @@ export function mediaGenerationError(error: unknown, phase?: string): MediaGener
   if (lower.startsWith('save_not_available:')) return 'SAVE_UNAVAILABLE';
   if (lower.includes('asset_media_runtime_not_ready') || lower.includes('native_runtime_not_ready')) return 'NATIVE_RUNTIME_MISSING';
   if (upstreamCode === 'codex_network_error') return 'NETWORK_ERROR';
+  // Circuit-open messages embed the triggering failure code (e.g. "(timeout)"),
+  // so check the explicit circuit-open signal before loose timeout text matching.
+  if (upstreamCode === 'codex_circuit_open' || lower.startsWith('codex_image_circuit_open:')) {
+    return 'PROVIDER_UNAVAILABLE';
+  }
   // Timeouts (local deadline, subprocess kill timeout, or remote timeout/expiry) take precedence over generic phase buckets.
   if (
     upstreamCode === 'timeout'
@@ -769,8 +774,6 @@ export function mediaGenerationError(error: unknown, phase?: string): MediaGener
     || upstreamCode === 'codex_forbidden'
     || upstreamCode === 'codex_tool_unsupported'
     || upstreamCode === 'codex_sandbox_error'
-    || upstreamCode === 'codex_circuit_open'
-    || lower.startsWith('codex_image_circuit_open:')
     || extractInvalidReason(error) === 'model_unavailable'
   ) return 'PROVIDER_UNAVAILABLE';
   if (upstreamCode === 'unauthorized' || upstreamCode === 'codex_proxy_auth_required' || upstreamCode === 'codex_auth_required' || status === 401) return 'AUTH_REJECTED';
