@@ -1617,8 +1617,13 @@ export function SuperAgentWorkspace({
       keepDraftAttachments?: boolean;
       /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
       engine?: SuperAgentEngine;
+      /** `performance.now()` when the user pressed send; defaults to now. */
+      clickedAt?: number;
     },
   ): Promise<boolean> => {
+    const clickedAt = meta?.clickedAt ?? performance.now();
+    // Milliseconds from the click until the turn request goes out (OPEND-6244); the server adds its own segments.
+    const clientPrepMs = () => Math.round(performance.now() - clickedAt);
     setSending(true);
     try {
       const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -1657,6 +1662,7 @@ export function SuperAgentWorkspace({
         const result = await startSuperAgentTurn(activeChat.id, {
           ...turnPayload,
           followUpBehavior: 'steer',
+          clientPrepMs: clientPrepMs(),
         });
         applyChatSnapshot(result.conversation, false);
         if (!meta?.keepDraftAttachments) setAttachments([]);
@@ -1673,7 +1679,7 @@ export function SuperAgentWorkspace({
           : undefined,
       );
       meta?.onTargetChat?.(target.id);
-      const result = await startSuperAgentTurn(target.id, turnPayload);
+      const result = await startSuperAgentTurn(target.id, { ...turnPayload, clientPrepMs: clientPrepMs() });
       applyChatSnapshot(result.conversation, false);
       if (!meta?.keepDraftAttachments) setAttachments([]);
       return true;

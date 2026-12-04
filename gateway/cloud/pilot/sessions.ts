@@ -276,7 +276,10 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         const { sessionId } = await client
           .createSession(sessionConfig(model, instructions, game, deps.skills, deps.mcpUrl), requestId)
           .execute(deadline);
-        if (game?.shelfProjectId) await verifyProject(client, sessionId, game.shelfProjectId, deadline);
+        if (game?.shelfProjectId) {
+          await verifyProject(client, sessionId, game.shelfProjectId, deadline);
+          record.projectVerified = true;
+        }
         delete record.pendingRequestId;
         chat.threadId = sessionId;
         await deps.persist(turn);
@@ -347,7 +350,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       const game = await turnGame(turn);
       const current = chat.remote?.session;
       if (chat.threadId && current && !current.pendingRequestId && sameGame(current, game) && currentSetup(current, deps.skills)) {
-        if (game?.shelfProjectId) {
+        // A session is checked once: sessions created before the check was recorded are checked on their next use.
+        if (game?.shelfProjectId && !current.projectVerified) {
           const timeout = AbortSignal.timeout(deadlineMs);
           const signal = turn.abortController?.signal;
           try {
@@ -362,6 +366,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
             }
             throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.', { cause: error });
           }
+          current.projectVerified = true;
+          await deps.persist(turn);
         }
         return { sessionId: chat.threadId, fresh: false, ...(game ? { game } : {}) };
       }

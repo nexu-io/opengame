@@ -776,6 +776,11 @@ export type SuperAgentPilotSession = {
   skillsVersion?: string;
   /** Set before asking Pilot to create the session and cleared once it exists, so a retry reuses the same request. */
   pendingRequestId?: string;
+  /**
+   * Pilot confirmed the session mounts `shelfProjectId` (OPEND-6244). A session's project does not change, so it is
+   * checked once; a session Pilot no longer has is found when the next input is sent, and rebuilt.
+   */
+  projectVerified?: boolean;
 };
 
 /** A turn input sent to the Pilot session, recorded before sending so it can be found after a restart. */
@@ -977,6 +982,11 @@ export type SuperAgentTurnInput = {
   paidGenerationPolicy?: PaidGenerationPolicy;
   /** Optional per-turn override to fail fast instead of entering 'waiting' state on approvals. */
   failFastOnApproval?: boolean;
+  /**
+   * Milliseconds from the user's click to this request (OPEND-6244). Only measures the turn: it is not part of the
+   * request's identity, so a resend with another value is still the same request.
+   */
+  clientPrepMs?: number;
 };
 
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;

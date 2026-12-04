@@ -123,7 +123,15 @@ export type PilotTurnDeps = {
   streamResubscribeMs?: number;
   stopConfirmMs?: number;
   log?: (message: string, detail?: Record<string, unknown>) => void;
+  /** Told the first time a new turn reaches each point (OPEND-6244); not called for a turn picked up after a restart. */
+  onMilestone?: (milestone: PilotTurnMilestone) => void;
 };
+
+/**
+ * Points of a new turn, in order: the session is ready, Pilot accepted the input, the first event of the turn
+ * arrived, and the first reply text or tool arrived. Each is the moment this server learned of it.
+ */
+export type PilotTurnMilestone = 'session_ready' | 'input_sent' | 'first_event' | 'first_content';
 
 export type PilotTurnInput = { requestId: string; text: string };
 
@@ -392,11 +400,23 @@ export async function followPilotTurn(input: {
   settleMs: number;
   /** Pause before subscribing again when the stream ends early; defaults to PILOT_STREAM_RESUBSCRIBE_MS. */
   resubscribeMs?: number;
+  /** Told when the turn's first event and its first reply text or tool arrive. */
+  onMilestone?: (milestone: 'first_event' | 'first_content') => void;
   log: (message: string, detail?: Record<string, unknown>) => void;
 }): Promise<{ final: FinalInput; cursor: string | null }> {
   const { client, sessionId, requestId, signal } = input;
-  const translator = input.onEvent && input.after !== undefined
-    ? createPilotEventTranslator(input.onEvent, requestId, input.resume)
+  const onEvent = input.onEvent;
+  const onMilestone = input.onMilestone;
+  const sink: PilotEventSink | undefined = onEvent && onMilestone
+    ? event => {
+      if (event.type === 'tool.started' || (event.type === 'message.delta' && event.delta) || (event.type === 'message.complete' && event.text)) {
+        onMilestone('first_content');
+      }
+      return onEvent(event);
+    }
+    : onEvent;
+  const translator = sink && input.after !== undefined
+    ? createPilotEventTranslator(sink, requestId, input.resume)
     : null;
   let cursor = input.after ?? null;
   const shown = (eventCursor: string) => {
@@ -415,6 +435,7 @@ export async function followPilotTurn(input: {
       try {
         for await (const update of client.events(sessionId, { after: cursor, signal: streamSignal })) {
           if (streamSignal.aborted) return;
+          input.onMilestone?.('first_event');
           await translator.apply(update);
           if (update.kind === 'settled') {
             shown(update.event.cursor);
@@ -503,6 +524,8 @@ async function followToEnd(input: {
   after: string | null | undefined;
   game?: PilotSessionGame;
   resume?: PilotTranslatorResume;
+  /** A new turn reports when its first event and content arrive; a picked-up turn does not. */
+  onMilestone?: PilotTurnDeps['onMilestone'];
 }): Promise<PilotResumeOutcome> {
   const { chat, deps, client, record } = input;
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
@@ -517,6 +540,7 @@ async function followToEnd(input: {
       after: input.after,
       onEvent: deps.onEvent,
       resume: input.resume,
+      ...(input.onMilestone ? { onMilestone: input.onMilestone } : {}),
       onProgress: (cursor, replies) => {
         if (chat.remote?.activeInput !== record) return;
         chat.remote.cursor = { sessionId: record.sessionId, value: cursor };
@@ -675,6 +699,9 @@ export async function runPilotTurn(
       return { state: 'failed', error: sessionErrorMessage(error) };
     }
     checkStopped();
+    deps.onMilestone?.('session_ready');
+    // The OpenGame MCP tokens are issued while the input is prepared instead of when it is sent.
+    void mcpTokens(session.game?.gameId);
 
     let game: PilotGame | null = null;
     if (session.game?.gameId) {
@@ -701,16 +728,19 @@ export async function runPilotTurn(
       });
       return { text, attachments: handed?.attachments ?? [] };
     };
+    // Where the turn's events start is read while the input is built.
+    const cursorRead = startCursor(client, session, chat.remote?.cursor, signal);
     let built: Awaited<ReturnType<typeof buildInput>>;
     try {
       built = await buildInput(session);
     } catch (error) {
+      await cursorRead.catch(() => undefined);
       checkStopped();
       return { state: 'failed', error: handOverErrorMessage(error) };
     }
     checkStopped();
 
-    let after = await startCursor(client, session, chat.remote?.cursor, signal);
+    let after = await cursorRead;
     checkStopped();
 
     // Step 3: record the send ID and where the turn's events start, then send.
@@ -758,6 +788,7 @@ export async function runPilotTurn(
         break;
     }
 
+    deps.onMilestone?.('input_sent');
     // Stop may have asked Pilot to cancel before the input arrived; ask again now that Pilot holds it.
     if (record.stopRequested) await cancelPilotInput(client, record, signal);
 
@@ -768,6 +799,7 @@ export async function runPilotTurn(
       record,
       after,
       ...(session.game ? { game: session.game } : {}),
+      ...(deps.onMilestone ? { onMilestone: deps.onMilestone } : {}),
     });
     // The input stays recorded; the next message settles it first.
     return outcome.state === 'unreachable' ? { state: 'failed', error: PILOT_MESSAGES.sendUncertain } : outcome;

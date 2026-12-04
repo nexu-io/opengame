@@ -105,6 +105,25 @@ test('pilot progress: a completed turn shows the stream up to the final cursor',
   assert.equal(shown.filter(event => event.type === 'message.complete').length, 2);
 });
 
+test('pilot progress: reports events before the first reply text or tool (OPEND-6244)', async () => {
+  const milestones: string[] = [];
+  const stream: StreamUpdate[] = [
+    { kind: 'draft', text: '', tools: [], reset: true },
+    { kind: 'draft', text: 'Buil', tools: [], reset: false },
+    ...history.map(event => ({ kind: 'settled', event }) as StreamUpdate),
+  ];
+  const { client } = fakeClient({ stream, history, finalCursor: '3' });
+  await followPilotTurn({
+    client, sessionId: 's-1', requestId: 'og-turn:c:r', after: null, onEvent: () => {},
+    onMilestone: milestone => { milestones.push(milestone); },
+    signal: new AbortController().signal, settleMs: 1000, log: () => {},
+  });
+  const firstContent = milestones.indexOf('first_content');
+  assert.equal(milestones[0], 'first_event', 'the empty draft is the first event');
+  assert.ok(firstContent > 1, 'the empty draft is not content; the first text is');
+  assert.ok(milestones.slice(1, firstContent).every(milestone => milestone === 'first_event'));
+});
+
 test('pilot progress: when the stream breaks, the rest is read from history without repeating events', async () => {
   const shown: AgentRunEvent[] = [];
   const { client, calls } = fakeClient({ stream: history.map(event => ({ kind: 'settled', event })), breakAfter: 1, history, finalCursor: '3' });

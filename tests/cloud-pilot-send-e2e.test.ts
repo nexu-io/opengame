@@ -195,7 +195,7 @@ test('a Pilot turn on a migrated conversation ignores changes in its former loca
   }
 }));
 
-test('a Shelf-backed turn sends input only after Pilot confirms the owned project on create, reuse and rebuild', t => fixture(async store => {
+test('a Shelf-backed turn sends input only after Pilot confirms the owned project once per session, on create and rebuild', t => fixture(async store => {
   const saved = { ...process.env };
   let readback: 'stored' | 'missing' | 'wrong' = 'missing';
   const pilot = startPilot(async () => null, () => true, session => {
@@ -246,22 +246,28 @@ test('a Shelf-backed turn sends input only after Pilot confirms the owned projec
     assert.equal(first.state, 'idle', first.error);
     assert.equal(first.remote?.session?.shelfProjectId, 'owned-project');
     assert.equal(first.threadId, 's-3');
-    assert.equal((await turn('edit')).threadId, first.threadId);
+    assert.equal(first.remote?.session?.projectVerified, true);
+    // A session's Shelf project is confirmed once, when it is created (OPEND-6244); reuse does not read it back.
     readback = 'wrong';
-    assert.equal((await turn('wrong-on-reuse')).state, 'failed');
+    const reused = await turn('edit');
+    assert.equal(reused.state, 'idle', reused.error);
+    assert.equal(reused.threadId, first.threadId);
     assert.equal(pilot.received.length, 2);
     readback = 'stored';
-    assert.equal((await turn('restore')).threadId, 's-4');
-    pilot.sessions.delete('s-4');
+    pilot.sessions.delete('s-3');
     const rebuilt = await turn('rebuild');
     assert.equal(rebuilt.state, 'idle', rebuilt.error);
-    assert.equal(pilot.created.size, 5);
+    assert.equal(rebuilt.threadId, 's-4');
+    assert.equal(pilot.created.size, 4);
     for (const session of pilot.created.values()) assert.deepEqual(session.project, { shelfProjectId: 'owned-project' });
-    assert.deepEqual(pilot.received.map(sent => sent.sessionId), ['s-3', 's-3', 's-4', 's-5']);
+    assert.deepEqual(pilot.received.map(sent => sent.sessionId), ['s-3', 's-3', 's-4']);
     const writes = pilot.requests.filter(call => call.method === 'POST' && call.path.endsWith('/inputs'));
-    for (const write of writes) {
-      const previous = pilot.requests[pilot.requests.indexOf(write) - 1];
-      assert.deepEqual([previous.method, previous.path], ['GET', write.path.replace(/\/inputs$/, '')]);
+    for (const sessionPath of new Set(writes.map(write => write.path.replace(/\/inputs$/, '')))) {
+      const firstWrite = writes.find(write => write.path === `${sessionPath}/inputs`)!;
+      const previous = pilot.requests[pilot.requests.indexOf(firstWrite) - 1];
+      assert.deepEqual([previous.method, previous.path], ['GET', sessionPath], 'a new session is confirmed before its first input');
+      assert.equal(pilot.requests.filter(call => call.method === 'GET' && call.path === sessionPath).length, 1,
+        'a confirmed session is not read back again');
     }
 
     const gameFile = path.join(games.root, game.id, 'game.json');

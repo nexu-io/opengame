@@ -225,6 +225,26 @@ describe('Pilot session management', () => {
     ]);
   });
 
+  it('checks the Shelf project of a session once, including a session recorded before the check was kept (OPEND-6244)', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+    const checked: string[] = [];
+    const getSession = pilot.client.getSession;
+    pilot.client.getSession = async (sessionId: string) => {
+      checked.push(sessionId);
+      return getSession(sessionId);
+    };
+    await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+    assert.equal(chat.remote?.session?.projectVerified, true);
+    await sessions.ensureSession(userTurn(chat, 'm2', 'Again'));
+    await sessions.ensureSession(userTurn(chat, 'm3', 'Again'));
+    assert.deepEqual(checked, ['session-1'], 'the created session is checked once');
+
+    delete chat.remote!.session!.projectVerified;
+    await sessions.ensureSession(userTurn(chat, 'm4', 'Again'));
+    await sessions.ensureSession(userTurn(chat, 'm5', 'Again'));
+    assert.deepEqual(checked, ['session-1', 'session-1'], 'an older session is checked on its next use only');
+  });
+
   it('takes the next session number once when Pilot reports a request conflict', async () => {
     const { pilot, chat, sessions } = setup();
     pilot.failures.push('request_conflict');

@@ -69,6 +69,10 @@ import {
   playableUrl,
   rememberInstruction,
   resolveGameFrameUrl,
+  gamePreviewToken,
+  gamePreviewTokenExpiry,
+  PREVIEW_TOKEN_REFRESH_BUFFER_MS,
+  renewGamePreviewToken,
   sanitizeGamePickedElement,
   sanitizeGamePreviewPageUrl,
   sanitizeGamePreviewText,
@@ -1595,6 +1599,47 @@ function GameProjectArtifactView({
   ]);
   const awaitingTrialPreview = resolveIsolatedPreview && isolatedPreview?.original !== defaultPreviewUrl;
   const previewUrl = isolatedPreview?.original === defaultPreviewUrl ? isolatedPreview.url : defaultPreviewUrl;
+
+  // Keep the open game's preview token valid (OPEND-6244): its files load on demand, so the panel renews the token a
+  // minute before it expires and when the tab comes back, without changing the address or reloading the game.
+  useEffect(() => {
+    if (!projectId || !gamePreviewToken(previewUrl)) return;
+    let live = true;
+    let renewing = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (delayMs?: number) => {
+      if (timer) clearTimeout(timer);
+      const expiresAt = gamePreviewTokenExpiry(previewUrl);
+      if (expiresAt === null) return;
+      timer = setTimeout(renew, delayMs ?? Math.max(0, expiresAt - PREVIEW_TOKEN_REFRESH_BUFFER_MS - Date.now()));
+    };
+    const renew = () => {
+      if (renewing) return;
+      renewing = true;
+      renewGamePreviewToken(projectId, previewUrl).then(() => {
+        if (live) schedule();
+      }, (error: { status?: number }) => {
+        if (!live) return;
+        if (typeof error?.status === 'number' && error.status >= 400 && error.status < 500) {
+          onNotify?.(t('This preview has expired. Reopen it to keep playing.'), 'error');
+        } else {
+          // A network or server failure is retried while the token may still be valid.
+          schedule(30_000);
+        }
+      }).finally(() => { renewing = false; });
+    };
+    const onVisibility = () => {
+      const expiresAt = gamePreviewTokenExpiry(previewUrl);
+      if (document.visibilityState === 'visible' && expiresAt !== null && expiresAt - PREVIEW_TOKEN_REFRESH_BUFFER_MS <= Date.now()) renew();
+    };
+    schedule();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [projectId, previewUrl, onNotify, t]);
 
   const effectiveMode: 'preview' | 'code' = !isTrial && projectId && mode === 'code' ? 'code' : 'preview';
   const canUsePreviewBridge = !isTrial && Boolean(projectId) && !bundledBlobUrl;

@@ -43,6 +43,8 @@ export interface GamePlayResolvedFile {
   readonly mime: string;
   readonly etag?: string;
   readonly revision: string;
+  /** Set when `data` holds only the requested byte range; the value is the `Content-Range` to answer with. */
+  readonly contentRange?: string;
 }
 
 /**
@@ -58,6 +60,11 @@ export interface GameSourceReadOptions {
   previewOwner?: CloudDataOwner;
   templatePublicationId?: string;
   pinLatest?: boolean;
+  /**
+   * A single byte range (`bytes=0-1023`) the source may read instead of the whole file (OPEND-6244). A source that
+   * ignores it returns the whole file and play cuts the range out.
+   */
+  range?: string;
 }
 
 export interface GamePlayContentSource {

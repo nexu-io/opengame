@@ -3,12 +3,12 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AuthEnv } from '../../auth/index.ts';
 import {
   extractGamePreviewToken,
-  type GamePreviewTokenPayload,
+  GAME_PREVIEW_TOKEN_HEADER,
 } from '../../auth/game-preview-token.ts';
 import type { AuthContext } from '../../contracts/auth.ts';
 import { CloudError, isCloudError } from '../../contracts/errors.ts';
 import type { GamePlayKind } from '../../services/game-ports.ts';
-import type { GamePlayService } from '../../services/game-play-service.ts';
+import type { GamePlayService, VerifiedGamePreviewToken } from '../../services/game-play-service.ts';
 import { isGamePublicationId } from '../../../shared/prism-game-templates.ts';
 
 export interface GamePlayRoutesLogger {
@@ -96,6 +96,7 @@ function extractPlayPath(requestUrl: string): { base: string; relativePath: stri
 /**
  * Cloud game play and preview-token routes mounted under `/motion-api/games` and `/cloud-api/games`.
  * - `GET  /:id/preview-url`
+ * - `POST /:id/preview-url/renew`
  * - `GET  /:id/play` and `GET /:id/play/*` (including `/~t/:token/*`)
  * - `GET  /:id/load-status`
  * - `POST /:id/load-reset`
@@ -163,6 +164,26 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
     }
   });
 
+  // The preview panel renews its token before it expires (OPEND-6244); the token comes in the preview token header.
+  router.post('/:id/preview-url/renew', maybeAuth, async (c, next) => {
+    const id = c.req.param('id') ?? '';
+    try {
+      const result = await deps.play.renewPreviewToken({
+        auth: getOptionalAuth(c),
+        gameId: id,
+        token: c.req.header(GAME_PREVIEW_TOKEN_HEADER)?.trim(),
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result, 200);
+    } catch (error) {
+      if (shouldFallthrough(error, false)) {
+        await next();
+        return;
+      }
+      throw error;
+    }
+  });
+
   router.get('/:id/load-status', maybeAuth, async (c, next) => {
     const auth = getOptionalAuth(c);
     const id = c.req.param('id') ?? '';
@@ -205,10 +226,10 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
     const id = c.req.param('id') ?? '';
     const isolatedPreview = Boolean(deps.isIsolatedPreviewRequest?.(c.req.raw));
     const rawToken = extractGamePreviewToken(c.req.raw);
-    let verifiedToken: GamePreviewTokenPayload | null = null;
+    let verifiedToken: VerifiedGamePreviewToken | null = null;
 
     if (rawToken) {
-      verifiedToken = deps.play.verifyPreviewToken(rawToken, id);
+      verifiedToken = await deps.play.verifyPreviewToken(rawToken, id);
       if (!verifiedToken) {
         throw new CloudError('UNAUTHORIZED', 'Invalid or expired game preview token', {
           status: 401,

@@ -30,6 +30,12 @@ function ticketSource(env: NodeJS.ProcessEnv): ClientOptions['getTicket'] {
   };
 }
 
+/**
+ * Longest wait between two checks of an input's final state. The SDK backs off up to 2 s, so a finished turn could
+ * be noticed up to 2 s late; 500 ms keeps that delay short at four checks a second per waiting turn (OPEND-6244).
+ */
+export const PILOT_MAX_POLL_MS = 500;
+
 /** Creates a client from the environment, or returns null when no Pilot address is configured. */
 export function createPilotClient(
   env: NodeJS.ProcessEnv = process.env,
@@ -38,7 +44,7 @@ export function createPilotClient(
 ): PilotClient | null {
   if (!addresses.length) return null;
   const { PilotClient } = require(fileURLToPath(import.meta.resolve('@powerformer-internal/pilot-sdk'))) as typeof import('@powerformer-internal/pilot-sdk');
-  return new PilotClient({ getTicket: ticketSource(env), ...options, addresses });
+  return new PilotClient({ getTicket: ticketSource(env), maxPollMs: PILOT_MAX_POLL_MS, ...options, addresses });
 }
 
 let shared: PilotClient | null | undefined;

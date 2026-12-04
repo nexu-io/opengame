@@ -286,6 +286,14 @@ test('Super Agent attribution, 1-based turn_index, provider_setup_opened, intern
     const turnEvents = events.filter(e => e.event === 'super_agent_turn_result');
     assert.equal(turnEvents.length, 3);
 
+    // OPEND-6244: each accepted turn reports a start event paired with its result by run_id.
+    const startEvents = events.filter(e => e.event === 'super_agent_turn_start');
+    assert.deepEqual(startEvents.map(e => e.properties.run_id), ['prec-1', 'prec-2', 'prec-3']);
+    assert.deepEqual(turnEvents.map(e => e.properties.run_id), ['prec-1', 'prec-2', 'prec-3']);
+    assert.ok(startEvents.every(e => e.properties.trigger_source === 'user' && e.properties.runtime_kind === 'local-direct'));
+    assert.ok(turnEvents.every(e => e.properties.trigger_source === 'user' && e.properties.session_ready_ms === undefined),
+      'local turns have no cloud stage times');
+
     // Verify Turn 1: read-only openmotion_game_get did NOT set game_ready_after_turn or turn_artifact_count.
     assert.equal(turnEvents[0].properties.turn_index, 1);
     assert.equal(turnEvents[0].properties.turn_artifact_count, 0);

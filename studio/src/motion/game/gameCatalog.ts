@@ -181,7 +181,8 @@ interface PreviewOriginCacheEntry {
   expiresAtMs: number | null;
 }
 
-const PREVIEW_TOKEN_REFRESH_BUFFER_MS = 60_000;
+/** How long before a preview token expires the panel renews it, and a cached address stops being reused. */
+export const PREVIEW_TOKEN_REFRESH_BUFFER_MS = 60_000;
 const MAX_PREVIEW_ORIGIN_CACHE_ENTRIES = 200;
 const previewOriginCache = new Map<string, PreviewOriginCacheEntry>();
 const previewOriginPending = new Map<string, Promise<string | null>>();
@@ -245,6 +246,7 @@ function extractPublicationFromPath(path: string): string | undefined {
 export function clearGamePreviewOriginCache(): void {
   previewOriginCacheEpoch += 1;
   previewOriginCache.clear();
+  previewTokenExpiry.clear();
   previewOriginPending.clear();
   previewWarmSent.clear();
 }
@@ -384,6 +386,8 @@ function fetchPreviewOrigin(
             url: resolved,
             expiresAtMs: Number.isFinite(parsedExp) ? parsedExp : null,
           });
+          const token = gamePreviewToken(resolved);
+          if (token && Number.isFinite(parsedExp)) previewTokenExpiry.set(token, parsedExp);
         }
         previewOriginPending.delete(key);
       }
@@ -398,6 +402,52 @@ function fetchPreviewOrigin(
     });
   previewOriginPending.set(key, pending);
   return pending;
+}
+
+/** When each issued preview token expires, so the open preview can renew it in time (OPEND-6244). */
+const previewTokenExpiry = new Map<string, number>();
+
+/** The preview token a game frame address carries in its `/play/~t/<token>/` path, if any. */
+export function gamePreviewToken(url: string): string | null {
+  const match = /\/play\/~t\/([^/?#]+)/.exec(url);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+/** When the token in a game frame address expires, in epoch milliseconds; null when unknown. */
+export function gamePreviewTokenExpiry(url: string): number | null {
+  const token = gamePreviewToken(url);
+  return token ? previewTokenExpiry.get(token) ?? null : null;
+}
+
+/**
+ * Extends the token of an open game preview by another token lifetime and returns its new expiry (OPEND-6244).
+ * The address stays the same, so the preview keeps playing. Rejects when the server refuses the renewal.
+ */
+export async function renewGamePreviewToken(id: string, url: string): Promise<number> {
+  const token = gamePreviewToken(url);
+  if (!token) throw new Error('The game preview has no token to renew');
+  const { expiresAt } = await motionApi<{ expiresAt: string }>(`/games/${encodeURIComponent(id)}/preview-url/renew`, {
+    method: 'POST',
+    headers: { 'x-opengame-preview-token': token },
+    suppressAuthRecovery: true,
+  });
+  const expiresAtMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresAtMs)) throw new Error('The renewed game preview has no expiry');
+  if (previewTokenExpiry.size >= MAX_PREVIEW_ORIGIN_CACHE_ENTRIES) {
+    const oldest = previewTokenExpiry.keys().next().value;
+    if (oldest !== undefined) previewTokenExpiry.delete(oldest);
+  }
+  previewTokenExpiry.set(token, expiresAtMs);
+  // A cached address with this token can be reused again until the new expiry.
+  for (const entry of previewOriginCache.values()) {
+    if (gamePreviewToken(entry.url) === token) entry.expiresAtMs = expiresAtMs;
+  }
+  return expiresAtMs;
 }
 
 export function getCachedGameFrameUrl(

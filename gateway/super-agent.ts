@@ -56,6 +56,7 @@ import {
 
 export { superAgentHostContext };
 
+type SuperAgentTrackedIntent = 'chat' | 'coding' | 'design' | 'research' | 'visualization' | 'image' | 'video' | 'audio' | 'game' | 'website' | 'slides' | 'brand' | 'other';
 const knownSuperAgentIntents = new Set(['chat', 'coding', 'design', 'research', 'visualization', 'image', 'video', 'audio', 'game', 'website', 'slides', 'brand']);
 const knownSuperAgentApprovalKinds = new Set(['generation', 'command', 'file', 'tool']);
 const knownFeedbackArtifactKinds = new Set([
@@ -159,7 +160,7 @@ import { clientDirectory } from './client-directory.ts';
 import { dataDirKey } from '../shared/cloud-data-dir.ts';
 import type { PilotAccess, PilotGrantLease } from './cloud/pilot/authorization.ts';
 import { pilotClient } from './cloud/pilot/client.ts';
-import { CloudTurnError, cloudModelAcceptsImages, listGrantedCloudModels, resolveCloudTurnModel, splitModelValue } from './cloud/pilot/models.ts';
+import { CloudTurnError, cloudModelAcceptsImages, listGrantedCloudModels, resolveCloudTurnModel, sharedModelList, splitModelValue } from './cloud/pilot/models.ts';
 import { conversationDigest } from './conversation-digest.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
 import { chatStreamSnapshot, chatStreamUpdate, type ChatStreamState } from '../shared/super-agent-stream.ts';
@@ -208,6 +209,7 @@ import {
 } from './super-agent-adapters.ts';
 import { buildResourceContextManifest, collectWorkspaceResources } from './super-agent-resources.ts';
 import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
+import { acceptTurn, markTurn, sinceClickMs, turnTimingFields, type SuperAgentTriggerSource, type TurnTiming } from './super-agent-turn-timing.ts';
 import {
   evaluateCodexAutoApproval,
   isTransientCodexRoutingError,
@@ -259,6 +261,8 @@ type ApprovalDecision =
   | { accepted: false; reason: 'declined' | 'timed_out' | 'forbidden' | 'aborted' | 'stopped'; timeoutMs?: number };
 
 interface ActiveSuperAgentChat {
+  /** When the turn was accepted and the points it reached, for its turn events (OPEND-6244). */
+  timing?: TurnTiming;
   pilotGrant?: PilotGrantLease;
   /** A cloud turn's attachments for Pilot, checked when the turn started (OPEND-6095). */
   pilotAttachments?: PilotTurnDeps['attachments'];
@@ -2327,7 +2331,8 @@ export class SuperAgentConversations {
     approvalTimeoutMs?: number;
     paidGenerationPolicy?: PaidGenerationPolicy;
     failFastOnApproval?: boolean;
-    tracking?: OmTracking;
+    /** Where turn and tool events go; the cloud sends them to PostHog through its server-side tracking. */
+    tracking?: Pick<OmTracking, 'track'>;
     /** Pilot session management for cloud turns; defaults to OPEND-5965's, bound to this workspace. */
     pilotSessions?: PilotSessions;
     /** How long Stop waits for Pilot's answer; defaults to `PILOT_STOP_CONFIRM_MS`. */
@@ -3521,6 +3526,8 @@ export class SuperAgentConversations {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store',
       Connection: 'keep-alive',
+      // Proxies that buffer responses (nginx and the cloud ingress) pass each update through at once (OPEND-6244).
+      'X-Accel-Buffering': 'no',
     });
     let set = this.listeners.get(id);
     if (!set) {
@@ -3708,6 +3715,7 @@ export class SuperAgentConversations {
     turnOptions?: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval'>;
     pilotGrant?: PilotGrantLease;
     pilotAttachments?: PilotTurnDeps['attachments'];
+    timing?: TurnTiming;
     startedAt: number;
     attachedDesignComments: ActiveSuperAgentChat['attachedDesignComments'];
     runtime: SuperAgentRuntimeContext;
@@ -3720,6 +3728,7 @@ export class SuperAgentConversations {
     return {
       pilotGrant: init.pilotGrant,
       ...(init.pilotAttachments ? { pilotAttachments: init.pilotAttachments } : {}),
+      ...(init.timing ? { timing: init.timing } : {}),
       chat,
       stopped: false,
       writes: Promise.resolve(),
@@ -3759,8 +3768,14 @@ export class SuperAgentConversations {
     internalOptions?: { consumeQueuedId?: string },
   ): Promise<SuperAgentChat> {
     const sanitizedContextTags = validateTurnInput(input);
-    const requestHash = assetHash(input);
+    const receivedAt = performance.now();
+    // The click-to-request time only measures the turn; a resend that reports another value is the same request.
+    const { clientPrepMs: rawClientPrepMs, ...requestIdentity } = input;
+    const requestHash = assetHash(requestIdentity);
     const existing = this.active.get(id);
+    const triggerSource: SuperAgentTriggerSource = existing && input.followUpBehavior === 'steer'
+      ? 'steer'
+      : internalOptions?.consumeQueuedId ? 'queued' : 'user';
     if (existing) {
       if (isReplay(existing.chat, input.requestId, requestHash)) {
         await existing.writes;
@@ -3793,29 +3808,44 @@ export class SuperAgentConversations {
     const startingPilot = pilotAccess ? { access: pilotAccess, abort: new AbortController() } : undefined;
     if (startingPilot) this.startingPilot.set(id, startingPilot);
     let pilotGrant: PilotGrantLease | undefined;
+    let timing: TurnTiming | undefined;
+    let activeCreated = false;
+    let acceptedChat: SuperAgentChat | undefined;
     try {
       await this.assertNotOwnedExternally(id);
       const chat = await this.get(id);
+      acceptedChat = chat;
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
+      // Accepted: a resent request returned above, so each turn reports one start event.
+      timing = acceptTurn(input.requestId, triggerSource, rawClientPrepMs, receivedAt);
+      this.trackTurnStart(chat, input, timing);
 
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;
       let pilotAttachmentList: PilotTurnDeps['attachments'];
       if (deploymentMode() === 'cloud') {
-        // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
-        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources());
+        // The attachments are checked while the Pilot grant is opened (OPEND-6244). An attachment the cloud Agent
+        // cannot get still fails the send (OPEND-6095); a grant opened meanwhile is revoked below.
+        const [attachmentsResult, grantResult] = await Promise.allSettled([
+          preparePilotAttachments(input.attachments, this.pilotAttachmentSources()),
+          pilotAccess?.open(),
+        ]);
+        if (grantResult.status === 'fulfilled') pilotGrant = grantResult.value;
+        if (attachmentsResult.status === 'rejected') throw attachmentsResult.reason;
+        if (grantResult.status === 'rejected') throw grantResult.reason;
+        const preparedAttachments = attachmentsResult.value;
         // The cloud runs every turn on Pilot with a model from the cloud model list (OPEND-5964).
         startingPilot?.abort.signal.throwIfAborted();
-        pilotGrant = await pilotAccess?.open();
         if (pilotGrant && startingPilot) {
           const { revoke } = pilotGrant;
           startingPilot.abort.signal.addEventListener('abort', () => void revoke(), { once: true });
           startingPilot.abort.signal.throwIfAborted();
         }
-        const client = pilotGrant?.client;
-        chat.model = await resolveCloudTurnModel(chat, input, PILOT_RUNTIME_ID, client
-          ? () => listGrantedCloudModels(client, startingPilot?.abort.signal)
+        // One model list per send: choosing the model and checking whether it takes images read the same list.
+        const models = pilotGrant ? sharedModelList(pilotGrant.client) : undefined;
+        chat.model = await resolveCloudTurnModel(chat, input, PILOT_RUNTIME_ID, models
+          ? () => listGrantedCloudModels(models, startingPilot?.abort.signal)
           : undefined);
         resolvedRuntimeId = PILOT_RUNTIME_ID;
         chat.runtimeId = PILOT_RUNTIME_ID;
@@ -3828,7 +3858,7 @@ export class SuperAgentConversations {
         if (preparedAttachments) {
           // Images are shown to the model only when it takes them; otherwise they stay files the Agent can use.
           const showImages = preparedAttachments.hasImages
-            && await this.cloudModelTakesImages(client ?? pilotClient(), chat.model, startingPilot?.abort.signal);
+            && await this.cloudModelTakesImages(models ?? pilotClient(), chat.model, startingPilot?.abort.signal);
           pilotAttachmentList = { handOver: projectId => preparedAttachments.handOver({ projectId, showImages }) };
         }
       } else {
@@ -3969,6 +3999,7 @@ export class SuperAgentConversations {
       const active = this.newActiveTurn(chat, {
         pilotGrant,
         pilotAttachments: pilotAttachmentList,
+        timing,
         turnOptions: input,
         startedAt,
         attachedDesignComments: (input.attachments ?? []).flatMap(attachment => {
@@ -3982,6 +4013,7 @@ export class SuperAgentConversations {
         timeoutMs: SUPER_AGENT_TURN_TIMEOUT_MS,
       });
       this.active.set(id, active);
+      activeCreated = true;
       if (resolvedRuntimeId !== PILOT_RUNTIME_ID) {
         active.unsubscribeMediaProgress = subscribeCapabilityProgress(id, event => {
           if (active.stopped || active.deleted) return;
@@ -4070,12 +4102,53 @@ export class SuperAgentConversations {
       return this.get(id);
     } catch (error) {
       if (this.active.has(id)) await this.stop(id, 'Could not start Agent');
+      // A turn that failed before it began running still ends its start event with a failed result.
+      else if (timing && acceptedChat && !activeCreated) this.trackTurnNotStarted(acceptedChat, input, timing, error);
       await pilotGrant?.revoke();
       throw error;
     } finally {
       this.startingPilot.delete(id);
       this.starting.delete(id);
     }
+  }
+
+  /** The labels a turn's start event and its early failure share. */
+  private turnLabels(chat: SuperAgentChat, input: SuperAgentTurnInput) {
+    const rawEngine = (chat.engine || 'unknown').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+    const rawIntent = modeToSuperAgentIntent(input.mode) ?? chat.intent;
+    return {
+      runtime_kind: superAgentRuntimeKind(deploymentMode() === 'cloud' ? PILOT_RUNTIME_ID : (input.runtimeId || chat.runtimeId)),
+      engine: slug.test(rawEngine) ? rawEngine : 'other',
+      intent: (rawIntent && knownSuperAgentIntents.has(rawIntent) ? rawIntent : 'other') as SuperAgentTrackedIntent,
+    };
+  }
+
+  /** The start event of an accepted turn (OPEND-6244); paired with its result event by `run_id`. */
+  private trackTurnStart(chat: SuperAgentChat, input: SuperAgentTurnInput, timing: TurnTiming) {
+    this.options.tracking?.track('super_agent_turn_start', {
+      run_id: timing.runId,
+      trigger_source: timing.triggerSource ?? 'user',
+      ...this.turnLabels(chat, input),
+      ...(timing.clientPrepMs !== undefined ? { client_prep_ms: timing.clientPrepMs } : {}),
+    }, undefined, 'worker', superAgentHostContext(chat.engine));
+  }
+
+  /** The failed result of a turn that was accepted but failed while it was being set up (for example Pilot authorization). */
+  private trackTurnNotStarted(chat: SuperAgentChat, input: SuperAgentTurnInput, timing: TurnTiming, failure: unknown) {
+    const errorSignature = superAgentErrorSignature(failure);
+    this.options.tracking?.track('super_agent_turn_result', {
+      ...this.turnLabels(chat, input),
+      permission_mode: (input.permissionMode ?? chat.permissionMode) === 'auto' ? 'auto' : 'on-request',
+      outcome: 'failed',
+      duration_ms: Math.max(0, Math.round(performance.now() - (timing.acceptedAt ?? performance.now()))),
+      tool_call_count: 0,
+      approval_count: 0,
+      artifact_count: chat.artifacts.length,
+      failed_stage: 'resolve',
+      ...superAgentErrorAttribution(failure),
+      ...(errorSignature ? { error_signature: errorSignature } : {}),
+      ...turnTimingFields(timing),
+    }, undefined, 'worker', superAgentHostContext(chat.engine));
   }
 
   async waitForChat(id: string, signal?: AbortSignal): Promise<SuperAgentChat> {
@@ -5491,6 +5564,7 @@ export class SuperAgentConversations {
       ...(turnToken ? { turnToken } : {}),
       stopConfirmMs: this.options.pilotStopConfirmMs,
       log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
+      onMilestone: milestone => markTurn(active.timing, milestone),
     };
   }
 
@@ -5618,6 +5692,8 @@ export class SuperAgentConversations {
       const active = this.newActiveTurn(chat, {
         pilotGrant,
         startedAt: record.startedAt,
+        // A turn picked up after a restart keeps its run_id; its timing from before the restart is gone.
+        timing: { runId: record.requestId, marks: {} },
         attachedDesignComments: [],
         runtime,
         runtimeId: PILOT_RUNTIME_ID,
@@ -8999,7 +9075,7 @@ export class SuperAgentConversations {
       engine: safeEngine,
       ...(safeModelId ? { model_id: safeModelId } : {}),
       permission_mode: active.chat.permissionMode === 'auto' ? 'auto' : 'on-request',
-      intent: safeIntent as 'chat' | 'coding' | 'design' | 'research' | 'visualization' | 'image' | 'video' | 'audio' | 'game' | 'website' | 'slides' | 'brand' | 'other',
+      intent: safeIntent as SuperAgentTrackedIntent,
       outcome: turnOutcome,
       duration_ms: Math.min(86_400_000, active.chat.lastTurnDurationMs ?? 0),
       tool_call_count: turnToolCallCount,
@@ -9020,6 +9096,7 @@ export class SuperAgentConversations {
       ...(errorAttribution ?? {}),
       ...(errorSignature ? { error_signature: errorSignature } : {}),
       ...(failedStage ? { failed_stage: failedStage } : {}),
+      ...turnTimingFields(active.timing),
     }, undefined, 'worker', turnHost);
     if (!active.deleted && active.turnUserMessageId) {
       const touchedProjectIds = [
@@ -9443,7 +9520,7 @@ export class SuperAgentConversations {
 }
 
 const services = new WeakMap<WorkspaceStore, SuperAgentConversations>();
-export function superAgentConversations(store: WorkspaceStore, tracking?: OmTracking): SuperAgentConversations {
+export function superAgentConversations(store: WorkspaceStore, tracking?: Pick<OmTracking, 'track'>): SuperAgentConversations {
   const root = store.workspaceStore ?? store;
   let service = services.get(root);
   if (!service) {

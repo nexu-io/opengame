@@ -7,10 +7,12 @@ import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import {
   DEFAULT_GAME_PREVIEW_TOKEN_TTL_SEC,
+  gamePreviewLeaseKey,
   signGamePreviewToken,
   verifyGamePreviewToken,
   type GamePreviewTokenPayload,
 } from '../auth/game-preview-token.ts';
+import type { AuthKeyValueCache } from '../auth/store.ts';
 import {
   injectCocosChunkGuardHtml,
   injectCocosStartupHtml,
@@ -21,7 +23,7 @@ import { GAME_CDN_ORIGINS } from '../../shared/game-preview-policy.ts';
 import { HostedGameTemplates } from '../../shared/hosted-game-templates.ts';
 import { activePrismGameIds, getPrismGameRelease, withPinnedPrismGame } from '../../shared/prism-game-templates.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
-import { singleByteRange } from '../infra/byte-range.ts';
+import { isSingleByteRange, singleByteRange } from '../infra/byte-range.ts';
 import {
   injectAudioGuardHtml,
   injectGameAudioBridgeHtml,
@@ -536,7 +538,7 @@ export interface ServeGamePlayFileInput {
   readonly relativePath: string;
   readonly isolatedPreview: boolean;
   readonly auth: AuthContext | null;
-  readonly previewToken?: GamePreviewTokenPayload | null;
+  readonly previewToken?: VerifiedGamePreviewToken | GamePreviewTokenPayload | null;
   readonly ifNoneMatch?: string | null;
   readonly rangeHeader?: string | null;
   readonly query: {
@@ -565,7 +567,18 @@ export interface GamePlayServiceOptions {
   readonly draftPolicy?: GameDraftVisibilityPolicy;
   readonly tokenTtlSec?: number;
   readonly nowMs?: () => number;
+  /**
+   * Where renewed preview tokens keep their leases (OPEND-6244); the api's Redis in the cloud. Without it tokens are
+   * not renewed and stop working at their `exp`.
+   */
+  readonly leases?: Pick<AuthKeyValueCache, 'get' | 'set'>;
 }
+
+/** A preview token that is valid now, either before its `exp` or under a lease it was renewed to. */
+export type VerifiedGamePreviewToken = GamePreviewTokenPayload & {
+  /** When the token stops being valid, in Unix seconds: its lease's end when renewed, else its `exp`. */
+  readonly validUntil: number;
+};
 
 /**
  * Cloud game play engine supporting pluggable content sources (`template`, `project`, `share`),
@@ -582,6 +595,7 @@ export class GamePlayService {
   private readonly draftPolicy: GameDraftVisibilityPolicy;
   private readonly tokenTtlSec: number;
   private readonly nowMs: () => number;
+  private readonly leases?: Pick<AuthKeyValueCache, 'get' | 'set'>;
 
   constructor(options: GamePlayServiceOptions) {
     for (const source of options.sources) {
@@ -595,17 +609,53 @@ export class GamePlayService {
     this.draftPolicy = options.draftPolicy ?? 'workspace-member';
     this.tokenTtlSec = options.tokenTtlSec ?? DEFAULT_GAME_PREVIEW_TOKEN_TTL_SEC;
     this.nowMs = options.nowMs ?? (() => Date.now());
+    this.leases = options.leases;
   }
 
   get hasIsolatedPreviewOrigin(): boolean {
     return Boolean(this.previewOrigin && this.previewOrigin !== this.appOrigin);
   }
 
-  verifyPreviewToken(token: string | null | undefined, expectedGameId?: string): GamePreviewTokenPayload | null {
-    return verifyGamePreviewToken(token, this.tokenSecret, {
+  /**
+   * Verifies a preview token. A token past its `exp` stays valid while its lease lasts (OPEND-6244), so an open
+   * preview keeps loading files after the panel renewed it; the lease is read only once the token has expired.
+   */
+  async verifyPreviewToken(token: string | null | undefined, expectedGameId?: string): Promise<VerifiedGamePreviewToken | null> {
+    const payload = verifyGamePreviewToken(token, this.tokenSecret, {
       expectedGameId,
       nowMs: this.nowMs(),
+      ignoreExpiry: true,
     });
+    if (!payload || typeof token !== 'string') return null;
+    const nowSec = Math.floor(this.nowMs() / 1000);
+    if (payload.exp > nowSec) return { ...payload, validUntil: payload.exp };
+    const lease = Number(await this.leases?.get(gamePreviewLeaseKey(token)) ?? NaN);
+    return Number.isFinite(lease) && lease > nowSec ? { ...payload, validUntil: lease } : null;
+  }
+
+  /**
+   * Extends a preview token that is still valid by another token lifetime (OPEND-6244). The caller must still be
+   * allowed to open the game, as when the address was issued: a private draft needs its signed-in viewer and a shared
+   * game an active share. The token itself does not change, so the open preview keeps its address.
+   */
+  async renewPreviewToken(input: { auth: AuthContext | null; gameId: string; token: string | null | undefined }): Promise<{ expiresAt: string }> {
+    const gameId = normalizeGameId(input.gameId);
+    const verified = await this.verifyPreviewToken(input.token, gameId);
+    if (!verified || typeof input.token !== 'string') {
+      throw new CloudError('FORBIDDEN', 'The preview token is invalid or has expired', { status: 403, applied: false });
+    }
+    if (!this.leases) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Preview tokens cannot be renewed here', { status: 503, applied: false });
+    }
+    if (verified.kind !== 'template') {
+      const { entry } = await this.resolveAuthorizedEntry(gameId, { auth: input.auth, preferredKind: verified.kind, revision: verified.rev });
+      if (verified.kind === 'project' && entry.workspaceId !== verified.wid) {
+        throw new CloudError('FORBIDDEN', 'You do not have access to preview this game draft', { status: 403, applied: false });
+      }
+    }
+    const until = Math.floor(this.nowMs() / 1000) + this.tokenTtlSec;
+    await this.leases.set(gamePreviewLeaseKey(input.token), String(until), this.tokenTtlSec);
+    return { expiresAt: new Date(until * 1000).toISOString() };
   }
 
   private async resolveAuthorizedEntry(
@@ -864,6 +914,8 @@ export class GamePlayService {
         auth: input.isolatedPreview ? null : input.auth,
         tokenOwner: input.previewToken && resolved.entry.workspaceId && resolved.entry.ownerUserId
           ? { workspaceId: resolved.entry.workspaceId, userId: resolved.entry.ownerUserId } : undefined,
+        // Audio and video seek with ranges; a source that can read only the range saves reading the whole file.
+        ...(!isEntry && input.rangeHeader && isSingleByteRange(input.rangeHeader) ? { range: input.rangeHeader.trim() } : {}),
       });
     } catch (error) {
       if (studioEntry) {
@@ -933,9 +985,19 @@ export class GamePlayService {
       `frame-ancestors 'self' ${this.appOrigin}`,
     ].join('; ');
 
+    // A file under a token never changes: the token pins the game revision and is part of the address. The browser
+    // keeps it while the token is valid (OPEND-6244); the entry page stays uncached so a reload starts afresh.
+    const tokenValidUntil = input.previewToken
+      ? ('validUntil' in input.previewToken ? input.previewToken.validUntil : input.previewToken.exp)
+      : undefined;
+    const cacheControl = isEntry
+      ? 'no-store'
+      : tokenValidUntil !== undefined
+        ? `private, max-age=${Math.max(0, tokenValidUntil - Math.floor(this.nowMs() / 1000))}, immutable`
+        : resolved.entry.kind === 'project' ? 'no-store' : 'private, max-age=300';
     const baseHeaders: Record<string, string> = {
       'Content-Type': file.mime,
-      'Cache-Control': isEntry || resolved.entry.kind === 'project' ? 'no-store' : 'private, max-age=300',
+      'Cache-Control': cacheControl,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',
@@ -947,6 +1009,19 @@ export class GamePlayService {
 
     if (!isEntry && file.etag && matchesIfNoneMatch(input.ifNoneMatch, file.etag)) {
       return { status: 304, body: Buffer.alloc(0), headers: baseHeaders };
+    }
+
+    if (!isEntry && file.contentRange) {
+      return {
+        status: 206,
+        body: payload,
+        headers: {
+          ...baseHeaders,
+          'Accept-Ranges': 'bytes',
+          'Content-Range': file.contentRange,
+          'Content-Length': String(payload.byteLength),
+        },
+      };
     }
 
     if (!isEntry && input.rangeHeader) {

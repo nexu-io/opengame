@@ -280,6 +280,58 @@ test('play reads a Shelf game for its creator only and finds it without sign-in 
   assert.equal(await source.readFile(disk.game.id, 'index.html'), null);
 }));
 
+test('play remembers a game owner for token requests and reads byte ranges from Shelf (OPEND-6244)', t => fixture(async store => {
+  const { GAME_OWNER_CACHE_MS, ShelfGameSource } = await import('../src/services/shelf-game-source.ts');
+  const owner = { workspaceId: WS_A, userId: USER_1 };
+  const dataDir = path.join(store.directory, 'data');
+  const games = gameProjectsFor(cloudDataDir(dataDir, owner));
+  t.after(() => setGameShelfForTesting(undefined));
+  setGameShelfForTesting(fakeShelf().client);
+  const { game } = await games.create(brief);
+  setGameShelfForTesting(null);
+  const reads: { range?: string }[] = [];
+  const shelf = {
+    async read(input: { projectId: string; path: string; range?: string }) {
+      reads.push({ ...(input.range ? { range: input.range } : {}) });
+      if (input.range === 'bytes=99-') throw Object.assign(new Error('unsatisfiable'), { code: 'invalid_request', status: 416 });
+      const body = new TextEncoder().encode(input.range ? '0123' : '0123456789');
+      return { status: 'ok' as const, body, revision: '7', etag: '"e1"', ...(input.range ? { contentRange: 'bytes 0-3/10' } : {}) };
+    },
+  };
+  let bindingReads = 0;
+  let now = 1_000_000;
+  const source = new ShelfGameSource({
+    dataDir,
+    shelf,
+    nowMs: () => now,
+    getShelfBinding: (bindingOwner, gameId) => {
+      bindingReads += 1;
+      return gameProjectsFor(cloudDataDir(dataDir, bindingOwner)).getShelfBinding(gameId);
+    },
+  });
+
+  await source.readFile(game.id, 'a.mp3', { tokenOwner: owner });
+  await source.readFile(game.id, 'b.mp3', { tokenOwner: owner });
+  await source.resolveEntry(game.id, { previewOwner: owner, revision: '7' });
+  assert.equal(bindingReads, 1, 'token requests reuse the confirmed owner');
+  await source.getProject(owner as never, game.id);
+  assert.equal(bindingReads, 2, 'a request without a token checks ownership again');
+  now += GAME_OWNER_CACHE_MS + 1;
+  await source.readFile(game.id, 'a.mp3', { tokenOwner: owner });
+  assert.equal(bindingReads, 3, 'the remembered owner expires');
+
+  reads.length = 0;
+  const partial = await source.readFile(game.id, 'a.mp3', { tokenOwner: owner, range: 'bytes=0-3' });
+  assert.deepEqual(reads, [{ range: 'bytes=0-3' }]);
+  assert.equal(partial?.contentRange, 'bytes 0-3/10');
+  assert.equal(partial?.data.toString('utf8'), '0123');
+  reads.length = 0;
+  const whole = await source.readFile(game.id, 'a.mp3', { tokenOwner: owner, range: 'bytes=99-' });
+  assert.deepEqual(reads, [{ range: 'bytes=99-' }, {}], 'a range Shelf cannot serve is read whole');
+  assert.equal(whole?.contentRange, undefined);
+  assert.equal(whole?.data.byteLength, 10);
+}));
+
 test('the Shelf client reads the guide variable names and sends the first token of a rotation list', async () => {
   const { mkdtemp, writeFile } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

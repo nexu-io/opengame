@@ -492,6 +492,8 @@ export function ConversationStream({
       requestId?: string;
       keepDraftAttachments?: boolean;
       engine?: SuperAgentEngine;
+      /** `performance.now()` when the user pressed send; the turn reports the time until its request went out. */
+      clickedAt?: number;
     },
   ) => Promise<boolean>;
   onUpdateQueued?: (
@@ -1363,6 +1365,7 @@ export function ConversationStream({
   const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
+    const clickedAt = performance.now();
     try {
       if (pendingSampleUploadRef.current) {
         await pendingSampleUploadRef.current;
@@ -1490,6 +1493,7 @@ export function ConversationStream({
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
           initialArtifact: toGameArtifact(remixCopy, displayTitle),
+          clickedAt,
         });
         if (!ok) restoreComposerDraft(draftSnapshot);
         return;
@@ -1671,6 +1675,7 @@ export function ConversationStream({
             // A built-in template copy is playable before the Agent starts editing it, so open it right away.
             ...(ready || isBuiltInTemplateRemix ? { initialArtifact: toGameArtifact(effectiveGameForInstructions, displayTitle) } : {}),
             requestId: firstSendId,
+            clickedAt,
           });
           if (ok) {
             firstSendRef.current = null;
@@ -1920,6 +1925,7 @@ export function ConversationStream({
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
+          clickedAt,
         });
         if (!ok) {
           restoreComposerDraft(draftSnapshot);

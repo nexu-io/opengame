@@ -1328,5 +1328,6 @@
   "Describe what you want to change in “{title}” below. Super Agent will inspect the existing files and edit in place.": "直接在下方描述想对《{title}》修改的内容，Super Agent 会先读取现有工程文件再就地调整。",
   "Polish gameplay feel and pacing": "优化玩法手感与难度节奏",
   "Upgrade visuals and UI details": "升级美术画面与界面细节",
-  "Check and fix current issues": "检查并修复当前问题"
+  "Check and fix current issues": "检查并修复当前问题",
+  "This preview has expired. Reopen it to keep playing.": "预览已过期，请重新打开后继续游玩。"
 }

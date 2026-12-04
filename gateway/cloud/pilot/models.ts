@@ -80,7 +80,7 @@ export function createCloudModelReader(source: ModelListSource = pilotModelSourc
 export const listCloudModels = createCloudModelReader();
 
 // Scoped reads do not share a cached model list across AMR identities.
-export async function listGrantedCloudModels(client: PilotClient, signal?: AbortSignal): Promise<CloudModel[]> {
+export async function listGrantedCloudModels(client: Pick<PilotClient, 'listModels'>, signal?: AbortSignal): Promise<CloudModel[]> {
   const deadline = AbortSignal.timeout(3_000);
   try {
     const response = await client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline);
@@ -88,6 +88,23 @@ export async function listGrantedCloudModels(client: PilotClient, signal?: Abort
   } catch {
     throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
   }
+}
+
+/**
+ * A client whose model list is fetched once and reused for the rest of a send (OPEND-6244): choosing the model and
+ * checking whether it takes images read the same list. A failed fetch is not cached, so a later read tries again.
+ */
+export function sharedModelList(client: Pick<PilotClient, 'listModels'>): Pick<PilotClient, 'listModels'> {
+  let pending: ReturnType<PilotClient['listModels']> | undefined;
+  return {
+    listModels: signal => {
+      pending ??= client.listModels(signal).catch(error => {
+        pending = undefined;
+        throw error;
+      });
+      return pending;
+    },
+  };
 }
 
 /**

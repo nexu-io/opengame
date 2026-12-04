@@ -438,7 +438,7 @@ export type ApiEventBusPort = StudioEventBusPort &
 /** Shape of `gateway/cloud-bridge.ts`; declared here so the strict cloud type check never loads it. */
 interface CloudBridge {
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
-  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession): Promise<void>;
+  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession, trackingUserId?: string): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /** True while the Pilot turn the token names is still running for that chat and game. */
   isPilotTurnActive(claims: PilotTurnClaims): Promise<boolean>;
@@ -464,6 +464,7 @@ interface CloudBridgeModule {
       index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
       versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
     };
+    conversationTracking?: (userId: string) => ReturnType<CloudTrackingHandle['superAgentTracking']>;
   }): Promise<CloudBridge>;
 }
 
@@ -491,6 +492,8 @@ let cloudBridge: Promise<CloudBridge> | undefined;
  * binds its library here when it is created and the bridge reaches it through this indirection.
  */
 let cloudLibraryIndexer: AssetLibraryService | undefined;
+/** The running api app's server-side tracking, bound the same way; conversations report turn events through it. */
+let cloudConversationTracking: CloudTrackingHandle | undefined;
 
 /** The bridge is enabled only when a persistent data disk is configured. */
 export function isCloudBridgeEnabled(config: Pick<AppConfig, 'APP_DATA_DIR'>): boolean {
@@ -515,6 +518,9 @@ export function loadCloudBridge(config: Pick<AppConfig,
       publicOrigin: config.APP_PUBLIC_ORIGIN,
       amrPilotAuth: amrPilotAuthFromConfig(config),
       ...(pilotTurnTokens ? { pilotTurnTokens } : {}),
+      conversationTracking: userId => ({
+        track: (...args) => cloudConversationTracking?.superAgentTracking(userId).track(...args) ?? 'disabled',
+      }),
       library: {
         index: async (workspaceId, input) => cloudLibraryIndexer?.indexShelfFiles({ workspaceId, ...input }),
         versionFile: async (workspaceId, assetId, versionId) => {
@@ -2427,6 +2433,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     presignPutTtlSec: config.S3_PRESIGN_PUT_TTL_SEC,
   });
   cloudLibraryIndexer = assets;
+  cloudConversationTracking = cloudTracking;
   const exportsService = new ExportService({
     db,
     storage,
@@ -2525,6 +2532,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     projects: deps.gameProjectReadPort ?? shelfGames ?? undefined,
     draftPolicy: shelfGames && gameContentSources.includes(shelfGames) ? 'owner-only' : undefined,
     shares: deps.gameShareSnapshotPort ?? publication,
+    leases: authCache,
   });
   const gameSearchTemplates: GameTemplateCatalogPort =
     deps.gameSearchTemplateCatalog ??
@@ -2812,7 +2820,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         );
       }
       const gameToken = extractGamePreviewToken(c.req.raw);
-      const verifiedGameToken = gamePlay.verifyPreviewToken(gameToken, gameId);
+      const verifiedGameToken = await gamePlay.verifyPreviewToken(gameToken, gameId);
       if (!verifiedGameToken) {
         return applyIsolatedPreviewHeaders(
           c.json(
@@ -3544,7 +3552,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
         return amrPilotIdentitySchema.parse(JSON.parse(raw));
       },
     } : undefined;
-    await bridge.handleRequest(bindings.incoming, bindings.outgoing, { workspaceId: auth.workspaceId, userId: auth.userId }, session);
+    await bridge.handleRequest(
+      bindings.incoming, bindings.outgoing, { workspaceId: auth.workspaceId, userId: auth.userId }, session, auth.appUserId ?? auth.userId,
+    );
     return RESPONSE_ALREADY_SENT;
   };
   const gallery = new Hono<AuthEnv>();

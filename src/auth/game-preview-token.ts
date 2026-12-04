@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { GamePlayKind } from '../services/game-ports.ts';
 import {
   signSignedTokenEnvelope,
@@ -10,6 +11,8 @@ export const GAME_PREVIEW_TOKEN_PREFIX = 'om_gpt_' as const;
 export const GAME_PREVIEW_TOKEN_QUERY_PARAM = 'gpt' as const;
 export const GAME_PREVIEW_TOKEN_HEADER = 'x-opengame-preview-token' as const;
 export const DEFAULT_GAME_PREVIEW_TOKEN_TTL_SEC = 900;
+/** Redis key prefix of a renewed token's lease; the rest of the key is the token's SHA-256 (OPEND-6244). */
+export const GAME_PREVIEW_LEASE_KEY_PREFIX = 'game-preview-lease:' as const;
 
 const GAME_PREVIEW_ENVELOPE: SignedTokenEnvelopeFormat = {
   prefix: GAME_PREVIEW_TOKEN_PREFIX,
@@ -51,6 +54,8 @@ export interface VerifyGamePreviewTokenOptions {
   readonly expectedKind?: GamePlayKind;
   readonly expectedRevision?: string;
   readonly nowMs?: number;
+  /** Accept a token past its `exp`; the caller then decides by the token's lease whether it is still valid. */
+  readonly ignoreExpiry?: boolean;
 }
 
 /**
@@ -122,7 +127,7 @@ export function verifyGamePreviewToken(
   if (payload.uid !== undefined && typeof payload.uid !== 'string') return null;
 
   const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
-  if (payload.exp <= nowSec) return null;
+  if (!options.ignoreExpiry && payload.exp <= nowSec) return null;
 
   if (options.expectedGameId !== undefined && payload.gid !== options.expectedGameId) {
     return null;
@@ -144,6 +149,11 @@ export function verifyGamePreviewToken(
     iat: payload.iat,
     exp: payload.exp,
   };
+}
+
+/** The Redis key of a token's lease. The token itself is not stored, only its hash. */
+export function gamePreviewLeaseKey(token: string): string {
+  return GAME_PREVIEW_LEASE_KEY_PREFIX + createHash('sha256').update(token).digest('hex');
 }
 
 /**

@@ -110,6 +110,8 @@ const mediaGenerationDimensions = {
   requested_audio: 'boolean',
 } as const;
 const superAgentRuntimeKinds = ['local-direct', 'local-bridge', 'remote-service'] as const;
+// What started a turn: the user's message, a queued message sent after the previous turn, or a message that interrupted it.
+const superAgentTriggerSources = ['user', 'queued', 'steer'] as const;
 const superAgentIntents = ['chat', 'coding', 'design', 'research', 'visualization', 'image', 'video', 'audio', 'game', 'website', 'slides', 'brand', 'other'] as const;
 const superAgentApprovalKinds = ['generation', 'command', 'file', 'tool', 'other'] as const;
 export const superAgentFeedbackReasons = [
@@ -389,8 +391,16 @@ export const omEvents = {
     creation_route: ['natural_language', 'template', 'reference_video', 'existing_project'],
     attribution_source: ['project_catalog', 'none'],
   }, required: ['work_id', 'project_id', 'stage', 'task_type'] },
+  // A Super Agent turn the conversation accepted; pairs with super_agent_turn_result by run_id (the turn's requestId).
+  super_agent_turn_start: { producers: ['worker'], fields: {
+    run_id: 'code', trigger_source: superAgentTriggerSources, runtime_kind: superAgentRuntimeKinds, engine: 'slug',
+    intent: superAgentIntents, client_prep_ms: 'integer',
+  }, required: ['run_id', 'trigger_source', 'runtime_kind'] },
   // Terminal Super Agent turn and approval outcomes. No prompts, replies, titles or raw error text.
   super_agent_turn_result: { producers: ['worker'], fields: {
+    run_id: 'code', trigger_source: superAgentTriggerSources,
+    // Milliseconds from the user's click (when the page reported it) to each point of a cloud turn.
+    session_ready_ms: 'integer', input_sent_ms: 'integer', first_event_ms: 'integer', first_content_ms: 'integer',
     runtime_kind: superAgentRuntimeKinds, engine: 'slug', model_id: 'model_id',
     permission_mode: ['on-request', 'auto'], intent: superAgentIntents,
     outcome: ['completed', 'failed', 'cancelled'], duration_ms: 'integer',

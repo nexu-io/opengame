@@ -1334,5 +1334,6 @@
   "Describe what you want to change in “{title}” below. Super Agent will inspect the existing files and edit in place.": "Beschreibe unten, was du an „{title}“ ändern möchtest. Super Agent prüft die vorhandenen Dateien und bearbeitet sie direkt.",
   "Polish gameplay feel and pacing": "Spielgefühl und Tempo verfeinern",
   "Upgrade visuals and UI details": "Optik und UI-Details verbessern",
-  "Check and fix current issues": "Aktuelle Probleme prüfen und beheben"
+  "Check and fix current issues": "Aktuelle Probleme prüfen und beheben",
+  "This preview has expired. Reopen it to keep playing.": "Diese Vorschau ist abgelaufen. Öffne sie erneut, um weiterzuspielen."
 }

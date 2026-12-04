@@ -7137,8 +7137,10 @@ test('super_agent_turn_result isolates per-turn deliverables, backfills runtime 
     await service.start(claudeChat.id, { requestId: 'tel-6', text: 'Follow up' }, { origin: 'http://127.0.0.1:4173', phase1: () => phase1 });
     assert.equal((await service.waitForChat(claudeChat.id)).state, 'failed');
 
-    await tracking.flush();
+    // A flush sends at most 16 events; six turns now queue more than that (each also has a start event).
+    while (await tracking.flush() !== 'empty');
     const events = tracked.filter(e => e.event === 'super_agent_turn_result');
+    assert.equal(tracked.filter(e => e.event === 'super_agent_turn_start').length, 6);
     assert.equal(events.length, 6);
 
     assert.equal(events[0].properties.outcome, 'completed');

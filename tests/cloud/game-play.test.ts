@@ -13,6 +13,7 @@ import {
 } from '../../src/auth/game-preview-token.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
+import { InMemoryAuthCache } from '../../src/auth/store.ts';
 import { createGamesRouter } from '../../src/routes/games/index.ts';
 import { createGamePlayRoutes } from '../../src/routes/games/play.ts';
 import {
@@ -944,5 +945,71 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     const sameOriginHtml = await sameOriginRes.text();
     assert.ok(sameOriginHtml.includes('var PARENT_ORIGIN = "";'));
     assert.ok(sameOriginHtml.includes('var parentOrigin="";'));
+  });
+
+  it('renews preview tokens through a lease, caches token files until the token ends, and forwards single ranges (OPEND-6244)', async () => {
+    class RangeDraftSource extends FakeDraftSource {
+      readonly ranges: Array<string | undefined> = [];
+      override async readFile(gameId: string, relativePath: string, options?: { revision?: string; range?: string }) {
+        this.ranges.push(options?.range);
+        const file = await super.readFile(gameId, relativePath, options);
+        return file && options?.range ? { ...file, data: file.data.subarray(0, 2), contentRange: `bytes 0-1/${file.data.byteLength}` } : file;
+      }
+    }
+    const source = new RangeDraftSource();
+    let now = Date.parse('2026-12-04T00:00:00.000Z');
+    const play = new GamePlayService({
+      sources: [source],
+      tokenSecret: SECRET,
+      appOrigin: APP_ORIGIN,
+      previewOrigin: PREVIEW_ORIGIN,
+      tokenTtlSec: 900,
+      nowMs: () => now,
+      leases: new InMemoryAuthCache(),
+    });
+    const app = mountPlayApp(play);
+    const issued = await app.request(`${APP_ORIGIN}/motion-api/games/draft-game-a/preview-url?kind=project`, { headers: { 'x-test-user': 'user-a' } });
+    assert.equal(issued.status, 200);
+    const { url } = await issued.json() as { url: string };
+    const token = extractGamePreviewToken(new Request(url))!;
+    const asset = new URL('./assets/sprite.png', url).href;
+
+    const entry = await app.request(url);
+    assert.equal(entry.headers.get('cache-control'), 'no-store', 'the entry page is never cached');
+    const fresh = await app.request(asset);
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.headers.get('cache-control'), 'private, max-age=900, immutable');
+
+    const renew = (user?: string, credential = token) => app.request(`${APP_ORIGIN}/motion-api/games/draft-game-a/preview-url/renew`, {
+      method: 'POST',
+      headers: { [GAME_PREVIEW_TOKEN_HEADER]: credential, ...(user ? { 'x-test-user': user } : {}) },
+    });
+    now += 840_000;
+    assert.equal((await renew('user-b')).status, 403, 'another account cannot renew the draft preview');
+    assert.equal((await renew()).status, 401, 'a private draft needs its signed-in viewer');
+    const renewed = await renew('user-a');
+    assert.equal(renewed.status, 200);
+    assert.equal(renewed.headers.get('cache-control'), 'no-store');
+    assert.equal((await renewed.json() as { expiresAt: string }).expiresAt, new Date(now + 900_000).toISOString());
+
+    now += 300_000;
+    const leased = await app.request(asset);
+    assert.equal(leased.status, 200, 'the renewed token keeps loading files after its exp');
+    assert.equal(leased.headers.get('cache-control'), 'private, max-age=600, immutable');
+
+    now += 600_000;
+    assert.equal((await app.request(asset)).status, 401, 'the token stops working when its lease ends');
+    assert.equal((await renew('user-a')).status, 403, 'an expired token cannot be renewed');
+
+    const second = signGamePreviewToken({ gameId: 'draft-game-a', kind: 'project', revision: 'rev-42', workspaceId: USER_A.workspaceId, userId: USER_A.userId, ttlSec: 900, nowMs: now }, SECRET);
+    const secondAsset = url.replace(encodeURIComponent(token), encodeURIComponent(second.token)).replace('index.html', 'assets/sprite.png');
+    source.ranges.length = 0;
+    const partial = await app.request(secondAsset, { headers: { range: 'bytes=0-1' } });
+    assert.equal(partial.status, 206);
+    assert.equal(partial.headers.get('content-range'), 'bytes 0-1/8');
+    assert.equal(partial.headers.get('content-length'), '2');
+    await app.request(secondAsset, { headers: { range: 'bytes=0-1,4-5' } });
+    await app.request(url.replace(encodeURIComponent(token), encodeURIComponent(second.token)), { headers: { range: 'bytes=0-1' } });
+    assert.deepEqual(source.ranges, ['bytes=0-1', undefined, undefined], 'only one range of a non-entry file is forwarded');
   });
 });

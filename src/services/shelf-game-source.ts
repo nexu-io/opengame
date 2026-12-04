@@ -37,6 +37,17 @@ type LocatedGame = { owner: CloudDataOwner; meta: StoredGameMeta };
 
 const GAME_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,100}$/;
 
+/**
+ * How long a confirmed owner of a game is trusted, for requests made with a preview token, without reading its
+ * metadata and Shelf binding again (OPEND-6244). A preview loads dozens of files, and each request checked ownership
+ * two or three times. The token pins the revision, so remembered metadata cannot serve a newer game as an older one;
+ * requests without a token, such as issuing a preview address, always read it afresh. Only a confirmed owner is
+ * remembered, so a game that was just created is found at once.
+ */
+export const GAME_OWNER_CACHE_MS = 60_000;
+/** Upper bound of remembered owners; the oldest is dropped first. */
+const GAME_OWNER_CACHE_MAX = 1_000;
+
 function revisionOf(meta: StoredGameMeta): string {
   return (meta.updatedAt ?? 'v1').replace(/[^a-zA-Z0-9_.:-]/g, '-');
 }
@@ -54,8 +65,18 @@ export class ShelfGameSource implements GamePlayContentSource, GameProjectReadPo
   private readonly getShelfBinding: (owner: CloudDataOwner, gameId: string) => Promise<string | undefined>;
   /** Who created a game, with the IDs as the signed-in user's session spells them. */
   private readonly owners = new Map<string, CloudDataOwner>();
+  /** Recently confirmed owners, by owner and game. */
+  private readonly confirmed = new Map<string, { located: LocatedGame; until: number }>();
+  private readonly nowMs: () => number;
 
-  constructor(options: { dataDir: string; shelf: Pick<ShelfClient, 'read'> | null; files?: GameBundleFiles; getShelfBinding: ShelfGameSource['getShelfBinding'] }) {
+  constructor(options: {
+    dataDir: string;
+    shelf: Pick<ShelfClient, 'read'> | null;
+    files?: GameBundleFiles;
+    getShelfBinding: ShelfGameSource['getShelfBinding'];
+    nowMs?: () => number;
+  }) {
+    this.nowMs = options.nowMs ?? Date.now;
     this.dataDir = path.resolve(options.dataDir);
     this.shelf = options.shelf;
     this.getShelfBinding = options.getShelfBinding;
@@ -73,18 +94,25 @@ export class ShelfGameSource implements GamePlayContentSource, GameProjectReadPo
   }
 
   /** A workspace game in the given creator's directory. */
-  private async ownedBy(owner: { workspaceId: string; userId: string }, gameId: string): Promise<LocatedGame | null> {
+  private async ownedBy(owner: { workspaceId: string; userId: string }, gameId: string, byToken = false): Promise<LocatedGame | null> {
     if (!GAME_ID.test(gameId) || !isCloudDataOwner(owner)) return null;
+    const key = cloudDataKey(owner) + '/' + gameId;
+    const cached = byToken ? this.confirmed.get(key) : undefined;
+    if (cached && cached.until > this.nowMs()) return cached.located;
     const meta = await this.readMeta(owner, gameId);
     if (!meta || (!this.files && !meta.shelfProjectId) || (meta.source && meta.source !== 'mine')) return null;
     if (meta.shelfProjectId && await this.getShelfBinding(owner, gameId) !== meta.shelfProjectId) return null;
     this.owners.set(gameId, { workspaceId: owner.workspaceId, userId: owner.userId });
-    return { owner: { workspaceId: owner.workspaceId, userId: owner.userId }, meta };
+    const located = { owner: { workspaceId: owner.workspaceId, userId: owner.userId }, meta };
+    this.confirmed.delete(key);
+    if (this.confirmed.size >= GAME_OWNER_CACHE_MAX) this.confirmed.delete(this.confirmed.keys().next().value!);
+    this.confirmed.set(key, { located, until: this.nowMs() + GAME_OWNER_CACHE_MS });
+    return located;
   }
 
   private async locate(gameId: string, options?: GameSourceReadOptions): Promise<LocatedGame | null> {
     const owner = options?.previewOwner ?? options?.auth ?? options?.tokenOwner;
-    if (owner) return this.ownedBy(owner, gameId);
+    if (owner) return this.ownedBy(owner, gameId, owner === options?.previewOwner || owner === options?.tokenOwner);
     if (!GAME_ID.test(gameId)) return null;
     const known = this.owners.get(gameId);
     if (known) return this.ownedBy(known, gameId);
@@ -155,8 +183,15 @@ export class ShelfGameSource implements GamePlayContentSource, GameProjectReadPo
         return { path: relativePath, data, mime: gameMimeForPath(relativePath),
           revision: revision ?? revisionOf(located.meta), etag: '"' + createHash('sha256').update(data).digest('hex') + '"' };
       }
-      const result = await this.shelf.read({ projectId: located.meta.shelfProjectId, path: relativePath,
-        ...(options?.revision ? { revision: options.revision } : {}) });
+      const input = { projectId: located.meta.shelfProjectId, path: relativePath,
+        ...(options?.revision ? { revision: options.revision } : {}) };
+      // A range Shelf cannot serve (416) is read whole, so play answers it with the file's real size.
+      const result = options?.range
+        ? await this.shelf.read({ ...input, range: options.range }).catch((error: unknown) => {
+          if ((error as { status?: unknown } | null)?.status === 416) return this.shelf!.read(input);
+          throw error;
+        })
+        : await this.shelf.read(input);
       if (result.status !== 'ok') return null;
       verifyShelfRevision(options?.revision, result.revision);
       return {
@@ -167,6 +202,7 @@ export class ShelfGameSource implements GamePlayContentSource, GameProjectReadPo
           : gameMimeForPath(relativePath),
         etag: result.etag,
         revision: result.revision,
+        ...(result.contentRange ? { contentRange: result.contentRange } : {}),
       };
     } catch (error) {
       if (error instanceof CloudError && error.status === 404) return null;

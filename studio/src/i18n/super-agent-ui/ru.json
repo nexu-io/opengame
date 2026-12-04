@@ -1333,5 +1333,6 @@
   "Describe what you want to change in “{title}” below. Super Agent will inspect the existing files and edit in place.": "Опишите ниже, что нужно изменить в «{title}». Super Agent изучит текущие файлы и внесёт правки на месте.",
   "Polish gameplay feel and pacing": "Улучшить динамику и ощущения от игры",
   "Upgrade visuals and UI details": "Улучшить графику и детали интерфейса",
-  "Check and fix current issues": "Проверить и исправить текущие проблемы"
+  "Check and fix current issues": "Проверить и исправить текущие проблемы",
+  "This preview has expired. Reopen it to keep playing.": "Срок действия предпросмотра истёк. Откройте его снова, чтобы продолжить игру."
 }

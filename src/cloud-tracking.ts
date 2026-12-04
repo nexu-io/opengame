@@ -18,6 +18,8 @@ import { cloudStudioEvents, mcpToolNames, omEvents } from '../tracking/events.ts
 import { createPosthogSender, type PosthogEventIdentity } from '../tracking/node.ts';
 import { exportFailureCodes, exportFailureStages, toolFailureFields, toolInputFields } from '../tracking/tool-fields.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
+import type { OmTracking } from '../shared/tracking.ts';
+import type { HostContext } from '../tracking/host.ts';
 
 export { CLOUD_ALLOWED_STUDIO_EVENTS, CLOUD_BLOCKED_SURFACE_AREAS, isCloudFullTrackingEnabled };
 
@@ -140,6 +142,11 @@ export interface CloudTrackingHandle {
     error?: unknown;
     userId?: string | null;
   }): void;
+  /**
+   * The tracker a signed-in user's conversations report through (OPEND-6244): their turn, approval and tool events
+   * go out as server events for that user, with the conversation's host context.
+   */
+  superAgentTracking(userId: string | null | undefined): Pick<OmTracking, 'track'>;
   flush(options?: { timeoutMs?: number }): Promise<TracertFlushResult | null>;
   shutdown(options?: { timeoutMs?: number }): Promise<void>;
 }
@@ -174,6 +181,7 @@ function disabledCloudTracking(reason: 'environment' | null): CloudTrackingHandl
     trackTaskTerminal: () => {},
     trackExportResult: () => {},
     trackMcpToolFinished: () => {},
+    superAgentTracking: () => ({ track: () => 'disabled' as const }),
     flush: async () => null,
     shutdown: async () => {},
   };
@@ -439,6 +447,7 @@ export function createCloudTracking(
     eventId?: string;
     occurredAt?: Date;
     tracertEntrypoint?: string;
+    hostContext?: HostContext;
   }): void {
     if (!isActive()) return;
     const targetTracker = params.entrypoint === 'worker' ? workerTracker : serverTracker;
@@ -473,6 +482,7 @@ export function createCloudTracking(
         occurred_at: occurredAt.toISOString(),
         entrypoint: params.entrypoint,
         ...deviceContext(),
+        ...(params.hostContext ? { host_context: params.hostContext } : {}),
         properties: cleanProps,
       });
       if (status === 'duplicate') return;
@@ -829,6 +839,22 @@ export function createCloudTracking(
           ...failureDimensions,
         },
       });
+    },
+    superAgentTracking(userId) {
+      return {
+        track(event, properties, eventId, _entrypoint, host) {
+          emitServerEvent({
+            event,
+            entrypoint: 'worker',
+            userId,
+            properties: properties as Record<string, unknown>,
+            ...(eventId ? { eventId } : {}),
+            ...(host ? { hostContext: host } : {}),
+          });
+          // The server sender batches and validates on its own and reports no per-event status.
+          return 'queued';
+        },
+      };
     },
     async flush(flushOptions) {
       const timeoutMs = flushOptions?.timeoutMs ?? 3000;

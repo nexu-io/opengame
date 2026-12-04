@@ -23,6 +23,7 @@ import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import type { WorkspaceStore } from '../workspace.ts';
+import type { OmTracking } from '../shared/tracking.ts';
 
 type ServerModule = typeof import('../server.ts');
 type WorkspaceModule = typeof import('../workspace.ts');
@@ -41,12 +42,17 @@ export type CloudBridgeOptions = {
     index(workspaceId: string, input: LibraryIndexInput): Promise<unknown>;
     versionFile(workspaceId: string, assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
   };
+  /** The api's server-side tracking for one person (OPEND-6244); their conversations report turn events through it. */
+  conversationTracking?: (userId: string) => Pick<OmTracking, 'track'>;
 };
 
 export type CloudBridge = {
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
-  /** Runs one request through `server.ts` against the signed-in person's own data directory. */
-  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession): Promise<void>;
+  /**
+   * Runs one request through `server.ts` against the signed-in person's own data directory. `trackingUserId` is the
+   * ID the person's events are reported under; without it their conversations report none.
+   */
+  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession, trackingUserId?: string): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /** True while the Pilot turn the token names is still running for that chat and game. */
   isPilotTurnActive(claims: PilotTurnClaims): Promise<boolean>;
@@ -129,6 +135,8 @@ export async function createCloudBridge(
   // the lifetime of the process. The store is created synchronously so concurrent first
   // requests of the same person share it.
   const stores = new Map<string, WorkspaceStore>();
+  // Owners whose conversation service already reports through the person's tracking.
+  const tracked = new Set<string>();
   const storeFor = async (owner: CloudDataOwner): Promise<WorkspaceStore> => {
     const key = cloudDataKey(owner);
     let store = stores.get(key);
@@ -165,7 +173,7 @@ export async function createCloudBridge(
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).getShelfBinding(gameId);
     },
-    async handleRequest(req, res, owner, session) {
+    async handleRequest(req, res, owner, session, trackingUserId) {
       if (closing) {
         res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"code":"SHUTTING_DOWN"}');
         return;
@@ -175,6 +183,11 @@ export async function createCloudBridge(
         return;
       }
       const store = await storeFor(owner);
+      const key = cloudDataKey(owner);
+      if (trackingUserId && options.conversationTracking && !tracked.has(key)) {
+        superAgent.superAgentConversations(store, options.conversationTracking(trackingUserId));
+        tracked.add(key);
+      }
       // `server.ts` only accepts its own host and requires Origin to match Host on writes.
       // The cloud app has one public origin, so requests are handled as if they arrived on it
       // even when a proxy rewrote the Host header.

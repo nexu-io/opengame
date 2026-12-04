@@ -1328,5 +1328,6 @@
   "Describe what you want to change in “{title}” below. Super Agent will inspect the existing files and edit in place.": "「{title}」で変更したい内容を以下に入力してください。Super Agent が既存ファイルを確認して直接編集します。",
   "Polish gameplay feel and pacing": "操作感とテンポを改善する",
   "Upgrade visuals and UI details": "ビジュアルと UI の細部を磨く",
-  "Check and fix current issues": "現在の問題を確認して修正する"
+  "Check and fix current issues": "現在の問題を確認して修正する",
+  "This preview has expired. Reopen it to keep playing.": "このプレビューは期限切れです。続けて遊ぶには開き直してください。"
 }

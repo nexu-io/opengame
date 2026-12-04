@@ -237,6 +237,13 @@ test('pilot turn: records the send ID before sending, then sends user text with 
   assert.equal((writes.at(-1) as any).activeInput, undefined);
 });
 
+test('pilot turn: reports when the session is ready and when the input was sent (OPEND-6244)', async () => {
+  const { turn, deps } = setup();
+  const milestones: string[] = [];
+  await runPilotTurn(turn, turnInput, { ...deps, onMilestone: milestone => { milestones.push(milestone); } });
+  assert.deepEqual(milestones, ['session_ready', 'input_sent']);
+});
+
 const WORKSPACE_ID = '0f0c3b8e-1d2a-4c5b-9e7f-1234567890ab';
 const USER_ID = '7a6b5c4d-3e2f-4a1b-8c9d-abcdef012345';
 const SECRET = 'pilot-turn-token-test-secret-0123456789';

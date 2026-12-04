@@ -1328,5 +1328,6 @@
   "Describe what you want to change in “{title}” below. Super Agent will inspect the existing files and edit in place.": "아래에 “{title}”에서 변경할 내용을 입력하세요. Super Agent가 기존 파일을 확인한 뒤 바로 수정합니다.",
   "Polish gameplay feel and pacing": "게임플레이 손맛과 템포 다듬기",
   "Upgrade visuals and UI details": "비주얼과 UI 디테일 업그레이드",
-  "Check and fix current issues": "현재 문제 점검 및 수정"
+  "Check and fix current issues": "현재 문제 점검 및 수정",
+  "This preview has expired. Reopen it to keep playing.": "미리보기가 만료되었습니다. 계속 플레이하려면 다시 여세요."
 }
