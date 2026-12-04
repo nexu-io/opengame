@@ -105,7 +105,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   // These tests cover the regular Explore layout; the Black Friday hero takes it over from 2026-11-25 20:00 (UTC+8)
-  // until 2026-12-12, so pin a clock inside the campaign but before the hero. Hero tests set their own time.
+  // until 2026-12-13, so pin a clock inside the campaign but before the hero. Hero tests set their own time.
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
   localStorage.clear();

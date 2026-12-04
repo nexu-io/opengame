@@ -18,17 +18,17 @@ export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
 
 /**
  * When the campaign shows: the banner, the Pricing badge and the campaign fields on links and events. It runs from
- * 2026-11-21 18:00 to 2026-12-12 00:00 Beijing time, extended from 2026-12-05; the end is also the countdown's end.
+ * 2026-11-21 18:00 to 2026-12-13 00:00 Beijing time (through 2026-12-12 23:59:59 +08:00); the end is also the countdown's end.
  */
 export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-11-21T18:00:00+08:00');
-export const BLACK_FRIDAY_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
+export const BLACK_FRIDAY_ENDS_AT = Date.parse('2026-12-13T00:00:00+08:00');
 export function blackFridayActive(now = Date.now()) {
   return now >= BLACK_FRIDAY_STARTS_AT && now < BLACK_FRIDAY_ENDS_AT;
 }
 
 /**
  * Explore Black Friday hero takeover window: launches 2026-11-25 20:00 Beijing time and ends right after
- * 2026-12-11 23:59:59 Beijing time (2026-12-12 00:00:00+08:00), restoring the previous Explore layout afterwards.
+ * 2026-12-12 23:59:59 Beijing time (2026-12-13 00:00:00+08:00), restoring the previous Explore layout afterwards.
  */
 export const BLACK_FRIDAY_HERO_STARTS_AT = Date.parse('2026-11-25T20:00:00+08:00');
 export const BLACK_FRIDAY_HERO_ENDS_AT = BLACK_FRIDAY_ENDS_AT;
