@@ -1,0 +1,39 @@
+{
+  "base": {
+    "sha256": "115057f5a88fb95022aa6f5232575923a5d4f53c812894c295e18ff4549e3ce3",
+    "bytes": 76813701
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "o.load(\"item/\"+t,r,",
+      "replace": "o.load(\"event/item/\"+t,r,"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "u.load(\"item/\"+e.type,p,",
+      "replace": "u.load(\"event/item/\"+e.type,p,"
+    },
+    {
+      "file": "assets/main/import/03/0300997ee.json",
+      "find": "[\"cc.LightProbesData\",[],3]",
+      "replace": "[\"cc.LightProbeInfo\",[],3]"
+    },
+    {
+      "file": "assets/main/import/03/0300997ee.json",
+      "find": "[202,[203]]",
+      "replace": "[203]"
+    },
+    {
+      "file": "assets/resources/native/98/98e274d6-b981-4ccf-9166-d55f99d38b64.tmx.part1",
+      "find": "zhujianjiangjie",
+      "replace": "hezunjiangjie"
+    },
+    {
+      "file": "assets/resources/import/02/022039627.json.part1",
+      "find": "zhujianjiangjie",
+      "replace": "hezunjiangjie"
+    }
+  ]
+}

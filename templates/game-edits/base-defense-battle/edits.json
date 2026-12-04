@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "c453846bd6d840f398cacd29ba08db0926e5b17a294afcb04b1af3639d33fc0b",
+    "bytes": 13218235
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "var e=this.m_readed_remote_json.tuijianweiinfolist,t=0;t<e.length",
+      "replace": "var e=this.m_readed_remote_json.tuijianweiinfolist||[],t=0;t<e.length"
+    }
+  ]
+}

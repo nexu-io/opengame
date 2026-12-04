@@ -1,0 +1,24 @@
+{
+  "base": {
+    "sha256": "d60a40c4572fc97071f0138c36e9c02fd0b50fca92a9bf9362d2f60c6fe489ae",
+    "bytes": 3563237
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "playBGM:function(t){var e=this.getUrl(t);this.bgmAudioID>=0&&cc.audioEngine.stop(this.bgmAudioID),this.bgmAudioID=cc.audioEngine.play(e,!0,this.bgmVolume)}",
+      "replace": "playBGM:function(t){var self=this,request=this._bgmRequest=(this._bgmRequest||0)+1;cc.resources.load(\"sound/\"+t,cc.AudioClip,function(error,clip){if(error){cc.warn(error);return}if(request!==self._bgmRequest)return;if(self.bgmAudioID>=0)cc.audioEngine.stop(self.bgmAudioID);self.bgmAudioID=cc.audioEngine.play(clip,true,self.bgmVolume)})}"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "playSFX:function(t){var e=this.getUrl(t);cc.audioEngine.play(e,!1,this.sfxVolume)}",
+      "replace": "playSFX:function(t){var self=this;cc.resources.load(\"sound/\"+t,cc.AudioClip,function(error,clip){if(error){cc.warn(error);return}cc.audioEngine.play(clip,false,self.sfxVolume)})}"
+    },
+    {
+      "file": "assets/main/import/06/06b0227e7.json",
+      "find": "[33,\"ClosePanel\",-170]",
+      "replace": "[4,\"CommonTipPanel\",\"ClosePanel\",-170]"
+    }
+  ]
+}

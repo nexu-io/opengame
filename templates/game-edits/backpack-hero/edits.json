@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "5f8fa2da9aca3c7e03b99cc63bb70e76822297cd8f2dca1580c1d96c92be8589",
+    "bytes": 5885686
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "cocos-js/_virtual_cc-0455c859.part1.js",
+      "find": "i._updateUVs=function(){this._assembler&&this._assembler.updateUVs(this)}",
+      "replace": "i._updateUVs=function(){this.spriteFrame&&this._assembler&&this._assembler.updateUVs(this)}"
+    }
+  ]
+}

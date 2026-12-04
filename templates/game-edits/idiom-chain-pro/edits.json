@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "e94bcf8e7ef2dbada408b1d7cc9c13668e5f23a37373d909ef8cdd44d5c211b3",
+    "bytes": 4475471
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "cc.director.getPhysicsManager().enabled=e,cc.director.getPhysicsManager().gravity=cc.v2(0,-300),t&&(cc.director.getPhysicsManager().debugDrawFlags=cc.PhysicsManager.DrawBits.e_shapeBit),cc.director.getCollisionManager().enabled=e,cc.director.getCollisionManager().enabledDebugDraw=t",
+      "replace": "var physics=cc.director.getPhysicsManager(),collision=cc.director.getCollisionManager();if(physics){physics.enabled=e;physics.gravity=cc.v2(0,-300);if(t)physics.debugDrawFlags=cc.PhysicsManager.DrawBits.e_shapeBit}if(collision){collision.enabled=e;collision.enabledDebugDraw=t}"
+    }
+  ]
+}

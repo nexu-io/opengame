@@ -1,0 +1,19 @@
+{
+  "base": {
+    "sha256": "a752196a31bdc8d87d36e1c4012ae508e2746ecbf914f5e7135fd5cd026bd8b1",
+    "bytes": 15176901
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "\"adSwitch\": 1,\\n    }",
+      "replace": "\"adSwitch\": 1\\n    }"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "this.getCloudConfig().catch(function(t){console.error(t)})",
+      "replace": "this.getCloudConfig().catch(function(){console.warn(\"Cloud configuration unavailable; using bundled defaults.\")})"
+    }
+  ]
+}

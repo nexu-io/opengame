@@ -14,7 +14,24 @@ function checkEditFile(name: string, data: Buffer) {
   assert(!data.subarray(0, 50).toString().startsWith('version https://git-lfs.github.com/spec/v1'), 'Unresolved LFS pointer: ' + name);
 }
 
-type Edits = { base: GameBundle; removed: string[] };
+type Replacement = { file: string; find: string; replace: string };
+type Edits = { base: GameBundle; removed: string[]; replacements?: Replacement[] };
+
+// Keep small corrections to packed sources reviewable without vendoring the entire script.
+function replacedFiles(base: Map<string, Buffer>, replacements: Replacement[] = []) {
+  const patched = new Map<string, Buffer>();
+  for (const { file, find, replace } of replacements) {
+    const source = patched.get(file) ?? base.get(file);
+    assert(source && typeof find === 'string' && find.length && typeof replace === 'string', 'Invalid source replacement: ' + file);
+    const needle = Buffer.from(find);
+    const offset = source.indexOf(needle);
+    assert(offset !== -1 && source.indexOf(needle, offset + 1) === -1, 'Expected exactly one match in ' + file);
+    const result = Buffer.concat([source.subarray(0, offset), Buffer.from(replace), source.subarray(offset + needle.length)]);
+    checkEditFile(file, result);
+    patched.set(file, result);
+  }
+  return patched;
+}
 async function optionalJson(file: string) {
   try { return JSON.parse(await readFile(file, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; return undefined; }
@@ -69,6 +86,7 @@ export async function editedBundle(root: string, id: string): Promise<Buffer | u
   const edits: Edits | undefined = await optionalJson(path.join(dir, 'edits.json'));
   if (!edits) return;
   const files = await baseFiles(id, edits.base);
+  for (const [name, data] of replacedFiles(files, edits.replacements)) files.set(name, data);
   for (const name of edits.removed) assert(files.delete(name), 'Missing base file: ' + name);
   const changes = await tree(path.join(dir, 'files')).catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -129,6 +147,14 @@ export async function edit(command: string, id: string, workspace: string, templ
   const current = await tree(dest);
   const bytes = archive(id, current);
   const card = JSON.parse(current.get('game.json')!.toString());
+  const retained = new Set<string>();
+  for (const [name, contents] of replacedFiles(original, previous?.replacements)) {
+    if (current.get(name)?.equals(contents)) {
+      original.set(name, contents);
+      retained.add(name);
+    }
+  }
+  const replacements = previous?.replacements?.filter(change => retained.has(change.file));
   const changes = new Map([...current].filter(([name, value]) => !original.get(name)?.equals(value)));
   for (const [name, data] of changes) checkEditFile(name, data);
   const removed = [...original.keys()].filter(name => !current.has(name)).sort();
@@ -136,7 +162,7 @@ export async function edit(command: string, id: string, workspace: string, templ
   const staged = await mkdtemp(path.join(editRoot, '.stage-'));
   try {
     await writeFiles(path.join(staged, 'files'), changes);
-    await writeJSON(path.join(staged, 'edits.json'), { base, removed });
+    await writeJSON(path.join(staged, 'edits.json'), { base, removed, ...(replacements?.length ? { replacements } : {}) });
     if (previous) await rename(dir, path.join(staged, '.previous'));
     try { await rename(staged, dir); }
     catch (error) { if (previous) await rename(path.join(staged, '.previous'), dir); throw error; }

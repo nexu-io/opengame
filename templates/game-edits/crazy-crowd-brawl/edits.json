@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "5c8a41a4214610b81f2d3952ebfde0b3677c2a6bebb8aa36cba6dd2fe7e9d841",
+    "bytes": 6074954
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "cocos-js/cc.part1.js",
+      "find": "setValue:Function(\"value\",\"this.target.\"+_+\" = value;\"),getValue:Function(\"return this.target.\"+_+\";\")",
+      "replace": "setValue:function(value){this.target[_]=value},getValue:function(){return this.target[_]}"
+    }
+  ]
+}

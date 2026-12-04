@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "9849bc3f3f8ae9c9185074f538a00dc64e0a02a71b02d8e5d67427fc9c18eb01",
+    "bytes": 2306489
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "cocos2d-js-min.part0.js",
+      "find": "var t=this.getComponent(cc.Widget);t&&t.updateAlignment()",
+      "replace": "var t=cc.Widget&&this.getComponent(cc.Widget);t&&t.updateAlignment()"
+    }
+  ]
+}

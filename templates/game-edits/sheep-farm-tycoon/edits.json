@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "41b5cb2b3ce188cfe92a863f2190ffc6f4a5aa1806b06c16633cac163ed7fdd1",
+    "bytes": 5454072
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "\"prefab/anim/carspeedup\",\"scene/main\"",
+      "replace": "\"prefab/anim/carspeedup\""
+    }
+  ]
+}

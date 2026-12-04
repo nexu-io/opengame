@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "d063e744b0768c04b263daa3113e6fbe6001e7c9b95b5b9d5642655e1370ca5c",
+    "bytes": 1932938
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "cc.eventManager.addListener({event:cc.EventListener.TOUCH_ONE_BY_ONE,onTouchBegan:function(){return\"START\"==t.GAME.state&&t.GAME.operateAble&&t.playerJump(),!0},onTouchEnded:function(){}},t.node)",
+      "replace": "this.node.on(cc.Node.EventType.TOUCH_START,function(){\"START\"==t.GAME.state&&t.GAME.operateAble&&t.playerJump()},this)"
+    }
+  ]
+}

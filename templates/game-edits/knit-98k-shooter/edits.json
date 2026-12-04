@@ -1,0 +1,24 @@
+{
+  "base": {
+    "sha256": "988fdb3506491676dbcf10f99b83feb8ad0c6eead0b87e74d1381ae432e1cdb5",
+    "bytes": 6950670
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "this.ald=new s,this.initSdk(),this.initSystemEvent(),this.getHBState(),this.getSceneValue()",
+      "replace": "this.ald=new s;if(cc.sys.isBrowser){this.hb={isOpen:false};this._handler={};return}this.initSdk(),this.initSystemEvent(),this.getHBState(),this.getSceneValue()"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "n.playVideo=function(e,t){var n=this;",
+      "replace": "n.playVideo=function(e,t){if(!this._handler.adVideo){if(e)e(false);return}var n=this;"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "n.shareRedPack=function(e){return!!this._handler.share&&",
+      "replace": "n.shareRedPack=function(e){if(!this._handler.share){if(e)e(false);return false}return "
+    }
+  ]
+}

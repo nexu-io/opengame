@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "c0e898c6e6856287b2747cba596eba38dcd1e89eac057f071b49cc7c26e09b98",
+    "bytes": 3995877
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "this.bg2.getChildByName(\"zhedang\").getChildByName(\"shuziheidi\").runAction",
+      "replace": "cc.find(\"Canvas/Layer_2/endbg/shuziheidi\").runAction"
+    }
+  ]
+}

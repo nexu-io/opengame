@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "ac47ebd97989ecad1ab2bf82f654289fea9dcc6685feb3969ba67e11437ba891",
+    "bytes": 21812218
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "src/settings.json",
+      "find": "\"preloadBundles\":[{\"bundle\":\"main\"}]",
+      "replace": "\"preloadBundles\":[{\"bundle\":\"UI\"},{\"bundle\":\"main\"}]"
+    }
+  ]
+}

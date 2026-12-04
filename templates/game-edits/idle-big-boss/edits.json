@@ -1,0 +1,29 @@
+{
+  "base": {
+    "sha256": "5d6bfcc0af6ec1b641730baf8763b7187360fae881300455c592bb28bf788a7d",
+    "bytes": 20919576
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.part0.js",
+      "find": "var t=null;for(var o in cc.loader._resources",
+      "replace": "var info=cc.assetManager.resources.getAssetInfo(e);if(info&&info.path)return info.path;var t=null;for(var o in cc.loader._resources"
+    },
+    {
+      "file": "assets/main/index.part0.js",
+      "find": "t||(t=cc.loader._assetTables.assets._pathToUuid)",
+      "replace": "t||(t=cc.loader._assetTables&&cc.loader._assetTables.assets&&cc.loader._assetTables.assets._pathToUuid)"
+    },
+    {
+      "file": "assets/main/index.part0.js",
+      "find": "t.complete=function(){e.showLogin()}",
+      "replace": "t.push(function(done){cc.resources.loadDir(\"audio\",cc.AudioClip,function(error){if(error)cc.warn(error);done()})}),t.complete=function(){e.showLogin()}"
+    },
+    {
+      "file": "assets/main/index.part0.js",
+      "find": "var i=cc.loader.getRes(e,cc.AudioClip);",
+      "replace": "var i=cc.loader.getRes(e,cc.AudioClip)||cc.resources.get(e.replace(/^main\\//,\"\").replace(/\\.mp3$/i,\"\"),cc.AudioClip);"
+    }
+  ]
+}

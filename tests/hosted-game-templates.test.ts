@@ -10,7 +10,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { GameProjects } from '../game-projects.ts';
-import { edit } from '../scripts/game-template-edits.ts';
+import { edit, editedBundle } from '../scripts/game-template-edits.ts';
 import { buildGameTemplateBundles, gameDeliveryManifest, checkGameDownloadIndex, readGameDownloadIndex, stageOptimizedGameBundles } from '../scripts/game-template-publication.ts';
 import { HostedGameTemplates, defaultLfsBatchUrl, gameBundleUrl, lfsBatchUrlFromRemote } from '../shared/hosted-game-templates.ts';
 import { readProjectZip } from '../shared/project-zip.ts';
@@ -605,6 +605,42 @@ test('a hosted source edit reconstructs the pinned ZIP and the main build export
   await writeFile(index, JSON.stringify({ schemaVersion: 1, games: { demo: lock(candidate) } }));
   await writeFile(path.join(changes, 'files', 'index.html'), 'unreviewed');
   await assert.rejects(buildGameTemplateBundles(root, undefined, options), /integrity/);
+});
+
+test('packed source replacements require a unique match and survive open and save', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'opengame-packed-edit-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const templates = path.join(temp, 'templates');
+  const root = path.join(templates, 'games');
+  const descriptor = path.join(templates, 'game-edits', 'demo', 'edits.json');
+  await mkdir(path.dirname(descriptor), { recursive: true });
+  await mkdir(path.join(root, 'demo'), { recursive: true });
+  const card = Buffer.from('{"id":"demo"}');
+  await writeFile(path.join(root, 'demo', 'game.json'), card);
+  const base = zip([{ name: 'game.json', data: card }, { name: 'index.html', data: Buffer.from('left old old right\r\n') }]);
+  const pin = (bytes: Buffer) => ({ sha256: mediaDigest(bytes), bytes: bytes.length });
+  const source = { base: pin(base), removed: [] };
+  const replacement = { file: 'index.html', find: 'old right', replace: 'new right' };
+  t.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array(base)));
+  for (const find of ['absent', 'old']) {
+    await writeFile(descriptor, JSON.stringify({ ...source, replacements: [{ ...replacement, find }] }));
+    await assert.rejects(editedBundle(root, 'demo'), /exactly one match/);
+  }
+  const edits = { ...source, replacements: [replacement] };
+  await writeFile(descriptor, JSON.stringify(edits));
+  const candidate = (await editedBundle(root, 'demo'))!;
+  assert.equal(readProjectZip(candidate).get('index.html')!.toString(), 'left old new right\r\n');
+  const index = path.join(templates, 'game-downloads.json');
+  await writeFile(index, JSON.stringify({ schemaVersion: 1, games: { demo: pin(candidate) } }));
+  const working = path.join(temp, 'working');
+  await edit('open', 'demo', working, templates);
+  await edit('save', 'demo', working, templates);
+  assert.deepEqual(JSON.parse(await readFile(descriptor, 'utf8')), edits);
+  assert.deepEqual(await editedBundle(root, 'demo'), candidate);
+  await writeFile(path.join(working, 'demo', 'index.html'), 'revised');
+  await edit('save', 'demo', working, templates);
+  assert.deepEqual(JSON.parse(await readFile(descriptor, 'utf8')), source);
+  assert.equal(readProjectZip((await editedBundle(root, 'demo'))!).get('index.html')!.toString(), 'revised');
 });
 
 test('contributors can open a remote-cover game, save an edit twice and reconstruct it before publication', async t => {

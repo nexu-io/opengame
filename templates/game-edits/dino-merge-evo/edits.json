@@ -1,0 +1,14 @@
+{
+  "base": {
+    "sha256": "1b830728a573ccd8c12b00da2254ecbe0447e7203c1a6e4f7b58d550d5f4f2d4",
+    "bytes": 18829894
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/pack1/index.js",
+      "find": "this.meshRenderer[o].lightmapSettings.bakeable=!0",
+      "replace": "this.meshRenderer[o].lightmapSettings&&(this.meshRenderer[o].lightmapSettings.bakeable=!0)"
+    }
+  ]
+}

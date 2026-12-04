@@ -1,0 +1,24 @@
+{
+  "base": {
+    "sha256": "624f1090e5bd24556525f87fce7846f0af5b3bcde096905dca608079b7c5bab8",
+    "bytes": 11996187
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "src/settings.json",
+      "find": "\"preloadBundles\":[{\"bundle\":\"main\"}]",
+      "replace": "\"preloadBundles\":[{\"bundle\":\"main2\"},{\"bundle\":\"main\"}]"
+    },
+    {
+      "file": "assets/main2/index.js",
+      "find": "System.register(\"chunks:///_virtual/apeng.js\",[\"./cjs-loader.mjs\"],(function(t,e){var i;return{setters:[function(t){i=t.default}]",
+      "replace": "System.register(\"chunks:///_virtual/apeng.js\",[\"./cjs-loader.mjs\",\"cc\"],(function(t,e){var i,_cc_;return{setters:[function(t){i=t.default},function(engine){_cc_=engine}]"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "h.versionId&&h.showLoadingText?(i.active=!0,i.getComponentInChildren(a).string=h.versionId):i.active=!1",
+      "replace": "i&&(h.versionId&&h.showLoadingText?(i.active=!0,i.getComponentInChildren(a).string=h.versionId):i.active=!1)"
+    }
+  ]
+}

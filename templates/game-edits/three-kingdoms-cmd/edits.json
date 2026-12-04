@@ -1,0 +1,39 @@
+{
+  "base": {
+    "sha256": "db88cf060f2c18eb98ed1af33be49e31fc48420d3cc125b4691ba10dcfe42bb7",
+    "bytes": 12890399
+  },
+  "removed": [],
+  "replacements": [
+    {
+      "file": "assets/main/index.js",
+      "find": "httpPost(e,t,n,i){t||(t={}),t.appid=r.tyqSDKConfig.appId",
+      "replace": "httpPost(e,t,n,i){if(cc.sys.isBrowser||!r.tyqSDKConfig.appId){if(i)i();return}t||(t={}),t.appid=r.tyqSDKConfig.appId"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "n(0)}),this._onlineTime",
+      "replace": "n&&n(0)}),this._onlineTime"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "n=[\"loginSuccess\",\"showWaiting\"",
+      "replace": "n=[\"addLiftNum\",\"loginSuccess\",\"showWaiting\""
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "if(void 0===this.effectArr[e])return console.error(\"\\u6ca1\\u6709\\u64ad\\u8fd9\\u4e2a\\u97f3\\u6548\\u554a\")",
+      "replace": "if(void 0===this.effectArr[e])return"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "TyqSdk.login(),console.error(VER)",
+      "replace": "TyqSdk.login(),console.info(VER)"
+    },
+    {
+      "file": "assets/main/index.js",
+      "find": "if(void 0===this.effectArr[t])return console.error(\"\\u6ca1\\u6709\\u64ad\\u8fd9\\u4e2a\\u97f3\\u6548\\u554a\")",
+      "replace": "if(void 0===this.effectArr[t])return"
+    }
+  ]
+}

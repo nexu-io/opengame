@@ -22,8 +22,8 @@
       "bytes": 14504332
     },
     "apex-food-chain": {
-      "sha256": "9849bc3f3f8ae9c9185074f538a00dc64e0a02a71b02d8e5d67427fc9c18eb01",
-      "bytes": 2306489
+      "sha256": "ab3f114cf4a7ea06cda940b31c521d288ad8808330827d01ad06455b7685808a",
+      "bytes": 1510072
     },
     "archero-bow-legend": {
       "sha256": "551cda3dfb6403abc1c8834f0b4d337a2095c708a4b1cd87a64b649446ae2fac",
@@ -34,16 +34,16 @@
       "bytes": 3761885
     },
     "arrow-pop-clear": {
-      "sha256": "624f1090e5bd24556525f87fce7846f0af5b3bcde096905dca608079b7c5bab8",
-      "bytes": 11996187
+      "sha256": "2b948ccbaeebedd01684c31cc7cee0a1a3e6ecb4ca17b8ce74885892576b5585",
+      "bytes": 6240028
     },
     "assault-duel-combat": {
       "sha256": "9c5b8619d378abb81fbcc3bb290aa2b9bd96c7357df1c8f878d3ab175e6e6b1b",
       "bytes": 8116179
     },
     "backpack-hero": {
-      "sha256": "5f8fa2da9aca3c7e03b99cc63bb70e76822297cd8f2dca1580c1d96c92be8589",
-      "bytes": 5885686
+      "sha256": "10d13fd0a56ba80fef171abb8486020df5f85716be13dc978e63c9c1a8c88e5b",
+      "bytes": 2634061
     },
     "ball-laser-bounce": {
       "sha256": "572f10fa9f1ece65bf4d726cc8044735c7fdbbbcf9f119269ba282567efe2f73",
@@ -58,8 +58,8 @@
       "bytes": 4179388
     },
     "base-defense-battle": {
-      "sha256": "c453846bd6d840f398cacd29ba08db0926e5b17a294afcb04b1af3639d33fc0b",
-      "bytes": 13218235
+      "sha256": "ebf62880773807b08e22a549931d57be70236bbdcdbbba6311c41185bec9bb81",
+      "bytes": 9122628
     },
     "battle-cars-arena": {
       "sha256": "694e97dbc24f3e0f9d4b1ef7245ed38f49811aae391c9725b0d492f6c2579e63",
@@ -126,8 +126,8 @@
       "bytes": 3401761
     },
     "breakout-fire": {
-      "sha256": "d3326efee9771c71bdb33b7cd98898b2c5d3096ca9f75a141f2218b039f20977",
-      "bytes": 11455778
+      "sha256": "cb384e33634782cf335dabbb287e335a4b2d64a84b7233779b927269460d3b45",
+      "bytes": 7235568
     },
     "breakout-siege-3d": {
       "sha256": "e83bf1b6f8a2f286932c73939d529a8f413b5df48bdecdba525ef4b9388ae0a6",
@@ -250,16 +250,16 @@
       "bytes": 1357920
     },
     "comeback-life-quest": {
-      "sha256": "a752196a31bdc8d87d36e1c4012ae508e2746ecbf914f5e7135fd5cd026bd8b1",
-      "bytes": 15176901
+      "sha256": "721a1616bccd2d675471f0339d88c727ed4239c40158013913d7e66c3a5725fd",
+      "bytes": 11591108
     },
     "corgi-dash-run": {
       "sha256": "908ac97c9583b19d62368ec4f46a98616fe9b34c88646fc89e65972253ece9f5",
       "bytes": 2991123
     },
     "crazy-crowd-brawl": {
-      "sha256": "5c8a41a4214610b81f2d3952ebfde0b3677c2a6bebb8aa36cba6dd2fe7e9d841",
-      "bytes": 6074954
+      "sha256": "777c0b2aff2b2196e28e3d954eed6aaad96bded0d7ff1b795f1c90a223ce7298",
+      "bytes": 2000565
     },
     "crowd-rush-3d": {
       "sha256": "b2c1e72ab375559fb5a8696e27c976e790766196ffb3a7630bab874dcb2f2ead",
@@ -286,16 +286,16 @@
       "bytes": 7669072
     },
     "daily-meme-quiz": {
-      "sha256": "2dcca48f5372fdb4a55dcd2655cda7a0dfce554b5d7f0e852aac4a77d80bcba6",
-      "bytes": 5885203
+      "sha256": "98dabc74a5a2c868704178ac902f15934db093b0e28aaa0b8b9ad80f3640a11d",
+      "bytes": 4455365
     },
     "dino-island-3d": {
       "sha256": "73ce9854036565e870b2e0c99247e0727631467166c29b747e9a0baaab61f957",
       "bytes": 18489070
     },
     "dino-merge-evo": {
-      "sha256": "1b830728a573ccd8c12b00da2254ecbe0447e7203c1a6e4f7b58d550d5f4f2d4",
-      "bytes": 18829894
+      "sha256": "f08e9a6aeca68d2f42eeb2e4c2fbe2713ca6c8ddd2428368d0271b5e5721fe15",
+      "bytes": 5730341
     },
     "doctor-sim-3d": {
       "sha256": "f45bc09cb5cc94bff3b57950a8cf0cb440bfbf75fc923cdc1cf3b14e1c7ce64e",
@@ -346,8 +346,8 @@
       "bytes": 10694414
     },
     "earn-100-million": {
-      "sha256": "d60a40c4572fc97071f0138c36e9c02fd0b50fca92a9bf9362d2f60c6fe489ae",
-      "bytes": 3563237
+      "sha256": "f348052ce47e2fcbc672affb525edc509414e1f6943f5c7a148c02242462dcbd",
+      "bytes": 2084741
     },
     "escape-match": {
       "sha256": "4b11d3055ecc9c61cf82e4e89d236caade64f02c513e07a4afe6d57be87bb864",
@@ -466,16 +466,16 @@
       "bytes": 2648192
     },
     "idiom-chain-pro": {
-      "sha256": "e94bcf8e7ef2dbada408b1d7cc9c13668e5f23a37373d909ef8cdd44d5c211b3",
-      "bytes": 4475471
+      "sha256": "41a7c45277de9a36ec84f62b72a24737dd1f0901429451999ff6280f75c36810",
+      "bytes": 1906945
     },
     "idiom-hero-202": {
       "sha256": "939241f876255f6f68a16dacdd41235bb792a00ca5df9cffd6303644fdbf39f6",
       "bytes": 6632710
     },
     "idle-big-boss": {
-      "sha256": "5d6bfcc0af6ec1b641730baf8763b7187360fae881300455c592bb28bf788a7d",
-      "bytes": 20919576
+      "sha256": "fdd0d8bda9b0122645f3ec2674558c4dfbfceb4efc48ce2e8ef63feecff32825",
+      "bytes": 14421263
     },
     "imperial-palace-merge": {
       "sha256": "b5957c0143e76e70ae2fae5bffdd2ba17051d78dde7102c36b935fc082cf63e0",
@@ -498,8 +498,8 @@
       "bytes": 7516773
     },
     "king-brick-breaker": {
-      "sha256": "a09df0532727aff65f6edd594614747c6836f7958f427361617006cf4cf637cf",
-      "bytes": 2339181
+      "sha256": "c7be190e8dde8b29f15d805797d01e86495d0da96a26e60718783576da5874e5",
+      "bytes": 821318
     },
     "kitty-block-jam": {
       "sha256": "8837b8d1acaa02530d0497987e731adf04417be032eebc99d0fc4cf84637b9a3",
@@ -518,8 +518,8 @@
       "bytes": 4296063
     },
     "knit-98k-shooter": {
-      "sha256": "988fdb3506491676dbcf10f99b83feb8ad0c6eead0b87e74d1381ae432e1cdb5",
-      "bytes": 6950670
+      "sha256": "5e466b05a1e77ebd1ccb81af8a20cd7f7e499a14c380960b167a74a69bf4d4f2",
+      "bytes": 5135506
     },
     "knit-yarn-unravel": {
       "sha256": "563eded799426d34ea5b8683a73c12f3f2ea1321cfdd16ac269c889ed7214f6d",
@@ -630,8 +630,8 @@
       "bytes": 5457090
     },
     "music-ball-3d": {
-      "sha256": "c0e898c6e6856287b2747cba596eba38dcd1e89eac057f071b49cc7c26e09b98",
-      "bytes": 3995877
+      "sha256": "0ac630b81e8175d383546959a648a5aca6c86e58de526f11601a7aa4cccb70d8",
+      "bytes": 2523336
     },
     "my-burger-bistro": {
       "sha256": "e53db059c24fd5ebc41d39a9786e6eb7ee088d8e09bc804f072cf74f6c9d2808",
@@ -778,8 +778,8 @@
       "bytes": 17010994
     },
     "school-tycoon-3d": {
-      "sha256": "115057f5a88fb95022aa6f5232575923a5d4f53c812894c295e18ff4549e3ce3",
-      "bytes": 76813701
+      "sha256": "a3e47f5311dee1ee6e8db05c791790787ffca948a89f818219559004e3ea502c",
+      "bytes": 12070941
     },
     "screw-puzzle": {
       "sha256": "e53c6b95e71133212e51f586d6702c150ce6c7e96ffbd9c60d6bed16f6964be6",
@@ -794,16 +794,16 @@
       "bytes": 24256982
     },
     "sheep-farm-tycoon": {
-      "sha256": "41b5cb2b3ce188cfe92a863f2190ffc6f4a5aa1806b06c16633cac163ed7fdd1",
-      "bytes": 5454072
+      "sha256": "62e7ff9643737959c33d44ffe8769bda5a6840a8d9729e03d4ab269c1c63b215",
+      "bytes": 3490380
     },
     "snow-dash-runner": {
       "sha256": "fc1362747a565aa7c8a62b2dddad2425795c1b8a36fcf00ab16c58efc6c64083",
       "bytes": 12744506
     },
     "snowball-rush-io": {
-      "sha256": "d063e744b0768c04b263daa3113e6fbe6001e7c9b95b5b9d5642655e1370ca5c",
-      "bytes": 1932938
+      "sha256": "f88da52917208c9a6c84f7aa1335d50b069ae408e3e99b317baca16ec532e35b",
+      "bytes": 896737
     },
     "soccer-blitz-2d": {
       "sha256": "cd19ca1ec0112a605401f5e036caae8eebb5c767f575baaf809c25786c8cb1c6",
@@ -870,8 +870,8 @@
       "bytes": 3153989
     },
     "three-kingdoms-cmd": {
-      "sha256": "db88cf060f2c18eb98ed1af33be49e31fc48420d3cc125b4691ba10dcfe42bb7",
-      "bytes": 12890399
+      "sha256": "6da55a1cfcdf57cbfae4c0368f1ae295b3c638828201e3e6828150af8c99a17b",
+      "bytes": 8041614
     },
     "thumb-pinball-pop": {
       "sha256": "a2416b2a93c240ffbc331e5dfc947be52582f324b8cd87c4a920ae0956a6b30f",
@@ -994,8 +994,8 @@
       "bytes": 7878256
     },
     "zombie-siege-3d": {
-      "sha256": "ac47ebd97989ecad1ab2bf82f654289fea9dcc6685feb3969ba67e11437ba891",
-      "bytes": 21812218
+      "sha256": "c38d37cb7e9e0e98833bf695124bec9ce613019214d5a4bc352153b0bf0051bc",
+      "bytes": 9099552
     },
     "zuma-marble-blast": {
       "sha256": "9e7340ad6778a3ff03964783a6be81b1554dcbf0a889b0e1b7d466d1f2d5fb4e",
