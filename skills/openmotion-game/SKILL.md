@@ -27,6 +27,7 @@ When `remixOf` points to a ready built-in template, infer whether custom edits w
 | Trigger | Load Strictly On Demand |
 |---|---|
 | **`realtime-3d` (mandatory before assets)** | [3D & vendored kits](references/game-3d-animation.md) (`animation`) |
+| **Local offline 3D generation, multi-view texture fusion, 8-view GLB inspection, or local GLB repair** | [local 3D asset forge](references/game-local-3d-forge.md) (`forge`) — ask user confirmation before any ~2.7 GB first-time local weight download |
 | **9:16 portrait casual / one-hand / IAA mini-game (any tab)** | [portrait mini-game](references/game-portrait-minigame.md) (`minigame`) |
 | **Explicit buy-side playable ad** | [game-playable-ad.md](references/game-playable-ad.md) (`playable`) |
 | **Commercial remake** | [remake](references/game-original-remake.md) |
