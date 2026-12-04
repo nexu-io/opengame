@@ -147,7 +147,8 @@ COPY browser.ts catalog-service.ts design-projects.ts editor-runtime.ts editor-s
      project-archive.ts project-asset-names.ts project-management.ts review-comments.ts template-catalog.ts workspace.ts ./
 COPY scripts/diagnostic-redaction.mjs scripts/diagnostics.mjs scripts/game-glb-inspect.mjs \
      scripts/npm-runtime.mjs scripts/runtime-assets.mjs scripts/source-build-state.mjs \
-     scripts/workbuddy-config.mjs scripts/runtime-lock.json ./scripts/
+     scripts/workbuddy-config.mjs scripts/runtime-lock.json \
+     scripts/audit-original-remake.mjs ./scripts/
 COPY packages/multimodal-models/ ./packages/multimodal-models/
 COPY templates/game-kits/ ./templates/game-kits/
 COPY templates/game-downloads.json ./templates/game-downloads.json
