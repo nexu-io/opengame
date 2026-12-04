@@ -1,9 +1,7 @@
-name: Dispatch OpenGame lane image build
+name: OpenGame lane build notice
 
-# Outbound Forgejo Actions dispatch from GitHub-hosted runners is blocked by
-# Cloudflare (HTTP 403 HTML challenge). Auto-build is moving to a Forgejo-side
-# poller of nexu-io/opengame cloud/main. Keep this workflow green as a notice.
-
+# Forgejo polls cloud/main. Cloudflare challenges API requests from
+# GitHub-hosted runners.
 on:
   push:
     branches: [cloud/main]
@@ -13,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: 'Ignored while Forgejo-side poller is the trigger path'
+        description: 'Unused. Run the OpenGame watcher in Forgejo to poll immediately.'
         type: string
         required: false
 
@@ -28,6 +26,6 @@ jobs:
       - name: Explain trigger direction
         run: |
           cat <<'MSG'
-          GitHub→Forgejo workflow dispatch is blocked by Cloudflare on code.powerformer.net.
-          OpenGame lane image builds are triggered from infra/apps on Forgejo (poll cloud/main).
+          Forgejo checks cloud/main for OpenGame lane builds every five minutes.
+          To check immediately, run "Watch OpenGame cloud/main" on infra/apps main.
           MSG
