@@ -484,3 +484,17 @@ describe('GameRemixPanel', () => {
     expect(container.querySelector('.om-remix-strip')).toBeNull();
   });
 });
+
+describe('remix layout width', () => {
+  it('stacks when the artifact pane, not the window, is too narrow for game, panel and rail', async () => {
+    const { remixStacksAt } = await import('./GameRemixHost');
+    // Panel 304 + rail 76 + a 360px game = 740 in the feed; 664 without the rail.
+    expect(remixStacksAt(450, true)).toBe(true);
+    expect(remixStacksAt(700, true)).toBe(true);
+    expect(remixStacksAt(1000, true)).toBe(false);
+    expect(remixStacksAt(700, false)).toBe(false);
+    expect(remixStacksAt(600, false)).toBe(true);
+    // Not measured yet: leave the layout to the window rule.
+    expect(remixStacksAt(0, true)).toBe(false);
+  });
+});

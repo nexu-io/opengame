@@ -139,6 +139,14 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, r
 
 /** Matches the stylesheet's breakpoint where the panel stacks under the game. */
 const REMIX_STACKED_QUERY = '(max-width: 900px)';
+/** Widths the side-by-side layout needs: the remix panel, the feed's side rail, and the narrowest playable game. */
+const REMIX_PANEL_WIDTH = 304;
+const REMIX_RAIL_WIDTH = 76;
+const REMIX_MIN_GAME_WIDTH = 360;
+/** Side by side only when the artifact pane itself (not the window) fits the game, the panel and (in the feed) the rail. */
+export function remixStacksAt(paneWidth: number, withRail: boolean) {
+  return paneWidth > 0 && paneWidth < REMIX_PANEL_WIDTH + (withRail ? REMIX_RAIL_WIDTH : 0) + REMIX_MIN_GAME_WIDTH;
+}
 
 export function GameRemixHost({
   artifact, isTrial, previewing, annotating, templateGame: trialTemplateGame, templateCatalog, orientation, canRemix, reloadKey, audio, feedRail,
@@ -191,15 +199,31 @@ export function GameRemixHost({
   // Wide windows: game, then this panel, then the feed's side rail at the far right. Narrow windows
   // (the panel stacks under the game) leave the rail where the feed puts it, docked under the game.
   const [railSlot, setRailSlot] = useState<HTMLDivElement | null>(null);
-  const [stacked, setStacked] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(REMIX_STACKED_QUERY).matches);
+  // Stacked when the window is narrow (as before) or when the artifact pane is too narrow for game + panel
+  // (+ rail): a wide window with a pane dragged narrow must not squeeze the game to a sliver.
+  const [narrowWindow, setNarrowWindow] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.(REMIX_STACKED_QUERY).matches));
   useEffect(() => {
     const query = window.matchMedia?.(REMIX_STACKED_QUERY);
     if (!query) return;
-    const sync = () => setStacked(query.matches);
+    const sync = () => setNarrowWindow(query.matches);
     sync();
     query.addEventListener('change', sync);
     return () => query.removeEventListener('change', sync);
   }, []);
+  const [layoutEl, setLayoutEl] = useState<HTMLDivElement | null>(null);
+  const [paneWidth, setPaneWidth] = useState(0);
+  useEffect(() => {
+    if (!layoutEl) return;
+    setPaneWidth(layoutEl.getBoundingClientRect().width);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => {
+      const width = entries[entries.length - 1]?.contentRect.width;
+      if (typeof width === 'number') setPaneWidth(width);
+    });
+    observer.observe(layoutEl);
+    return () => observer.disconnect();
+  }, [layoutEl]);
+  const stacked = narrowWindow || remixStacksAt(paneWidth, Boolean(feedRail && mode === 'trial'));
   // DEV ONLY: `?remixSignedOut=1` on a dev server shows the signed-out path without signing out for real.
   const forcedSignedOut = import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('remixSignedOut');
   const signedIn = !forcedSignedOut && getMotionSignedIn() === true;
@@ -345,7 +369,7 @@ export function GameRemixHost({
   };
 
   return (
-    <div className="om-remix-layout" data-testid="game-remix-layout" data-mode={mode}>
+    <div ref={setLayoutEl} className="om-remix-layout" data-testid="game-remix-layout" data-mode={mode} data-stacked={stacked || undefined}>
       <div ref={stageRef} className="om-remix-stage" data-skinned={(remixFrame && !inFeed) || undefined} data-orientation={template?.orientation ?? orientation ?? 'landscape'}>
         {/* Always wrapped, so the feed stage is not remounted when the remix picture takes over. */}
         {frameNode && !inFeed ? frameNode : (

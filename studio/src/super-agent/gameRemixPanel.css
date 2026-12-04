@@ -472,15 +472,14 @@
   white-space: nowrap;
 }
 
-@media (max-width: 900px) {
-  .om-remix-layout { flex-direction: column; }
-  .om-remix-panel {
-    flex: 0 0 auto;
-    width: 100%;
-    max-height: 46%;
-    border-inline-start: 0;
-    border-top: 1px solid var(--motion-border);
-  }
+/* Stacked (set by GameRemixHost): a narrow window, or an artifact pane too narrow for game + panel (+ rail). */
+.om-remix-layout[data-stacked] { flex-direction: column; }
+.om-remix-layout[data-stacked] .om-remix-panel {
+  flex: 0 0 auto;
+  width: 100%;
+  max-height: 46%;
+  border-inline-start: 0;
+  border-top: 1px solid var(--motion-border);
 }
 
 /* The same hand-off, told inside the conversation once the copy is with the Agent. */
