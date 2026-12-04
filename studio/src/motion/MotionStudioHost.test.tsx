@@ -222,6 +222,26 @@ it('searches projects in an overlay and closes it without removing the header br
   expect(container.querySelector('.om-app-collapsed-bar')).not.toBeNull();
 });
 
+it.each([900, 1023])('opens the app sidebar as a drawer in the %ipx editor without changing the desktop preference', width => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  localStorage.setItem('openmotion.app-sidebar.open', '0');
+  render();
+  // An inline sidebar would leave the editor dock too narrow to open its side panels.
+  expect(container.querySelector('.om-app-sidebar-slot')).toBeNull();
+  expect(document.querySelector('.om-app-sidebar-drawer')).toBeNull();
+  act(() => container.querySelector<HTMLButtonElement>('.om-app-collapsed-bar :is([aria-label="展开侧栏"], [aria-label="Open sidebar"])')!.click());
+  expect(document.querySelector('.om-app-sidebar-drawer')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar-slot')).toBeNull();
+  expect(localStorage.getItem('openmotion.app-sidebar.open')).toBe('0');
+});
+
+it('keeps the inline app sidebar in the 1024px editor', () => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+  render();
+  expect(container.querySelector('.om-app-sidebar-slot:not([data-collapsed])')).not.toBeNull();
+  expect(document.querySelector('.om-app-sidebar-drawer')).toBeNull();
+});
+
 it('shows the workspace without a separate rail on direct editor links', () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   history.replaceState(null, '', '/?embed=1#project/demo');

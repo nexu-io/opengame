@@ -257,6 +257,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     collectionSkillTrigger.current = null;
   }, [page.templateCollection, page.skill]);
   const [narrow, setNarrow] = useState(() => window.innerWidth < 768);
+  // Below 1024px an inline app sidebar leaves the editor dock too narrow to open its side panels.
+  const [compactEditor, setCompactEditor] = useState(() => window.innerWidth < 1024);
+  const [appSidebarDrawerOpen, setAppSidebarDrawerOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
   const [appSidebarOpen, setAppSidebarOpen] = useState(() => {
     if (window.innerWidth < 768) return false;
@@ -267,12 +270,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     } catch { /* Ignore unavailable storage. */ }
     return true;
   });
-  const updateAppSidebarOpen = useCallback((next: boolean) => {
-    setAppSidebarOpen(next);
-    if (!narrow) {
-      try { localStorage.setItem('openmotion.app-sidebar.open', next ? '1' : '0'); } catch { /* Ignore unavailable storage. */ }
-    }
-  }, [narrow]);
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
   const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
@@ -282,6 +279,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const [projectQuery, setProjectQuery] = useState('');
   const editorRoute = !settings && !pageOpen;
   const editorActive = editorRoute && !connectionsOpen;
+  // The overlay drawer has its own open state, so the saved desktop preference survives it.
+  const appSidebarOverlay = narrow || (compactEditor && editorActive);
+  const updateAppSidebarOpen = useCallback((next: boolean) => {
+    if (appSidebarOverlay) { setAppSidebarDrawerOpen(next); return; }
+    setAppSidebarOpen(next);
+    try { localStorage.setItem('openmotion.app-sidebar.open', next ? '1' : '0'); } catch { /* Ignore unavailable storage. */ }
+  }, [appSidebarOverlay]);
+  useEffect(() => { if (!appSidebarOverlay) setAppSidebarDrawerOpen(false); }, [appSidebarOverlay]);
   const motionTemplatesOpen = page.motion && !templatesPage && !settings;
   const previousOperationError = useRef('');
   useEffect(() => {
@@ -330,6 +335,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       }
       setNarrow(query.matches);
     };
+    query.addEventListener('change', update); return () => query.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 1023px)');
+    const update = () => setCompactEditor(query.matches);
     query.addEventListener('change', update); return () => query.removeEventListener('change', update);
   }, []);
   useEffect(() => {
@@ -678,7 +688,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   })();
   const isAgentOwnedHeader = navPage.superAgent && !navPage.settings && !navTemplatesPage;
   const isEditorSurface = navEditorActive || (!navSettings && !navTemplatesPage && Boolean(navPage.designScene));
-  const showTopHeader = !hostChrome && (!appSidebarOpen || narrow || (!isAgentOwnedHeader && !isEditorSurface));
+  const showTopHeader = !hostChrome && (!appSidebarOpen || appSidebarOverlay || (!isAgentOwnedHeader && !isEditorSurface));
 
   const appNavProps: AppNavigationProps = {
     currentPage: navCurrentPage,
@@ -733,7 +743,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <Dialog.Root open={sidebarOpen && narrow && editorActive} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-navigation-collapsed={navigationCollapsed}>
       <div className="om-app-shell">
-        {!hostChrome && !narrow && (
+        {!hostChrome && !appSidebarOverlay && (
           <div
             className="om-app-sidebar-slot"
             data-collapsed={!appSidebarOpen || undefined}
@@ -747,8 +757,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />
           </div>
         )}
-        {!hostChrome && narrow && appSidebarOpen && (
-          <Dialog.Root open onOpenChange={setAppSidebarOpen}>
+        {!hostChrome && appSidebarOverlay && appSidebarDrawerOpen && (
+          <Dialog.Root open onOpenChange={setAppSidebarDrawerOpen}>
             <Dialog.Portal>
               <Dialog.Backdrop className="hf-overlay-backdrop" />
               <Dialog.Popup
@@ -759,8 +769,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 <AppSidebar
                   {...appNavProps}
                   inDrawer
-                  onCollapse={() => setAppSidebarOpen(false)}
-                  onAfterNavigate={() => setAppSidebarOpen(false)}
+                  onCollapse={() => setAppSidebarDrawerOpen(false)}
+                  onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
                 />
               </Dialog.Popup>
             </Dialog.Portal>
@@ -773,7 +783,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             {showTopHeader && (
               <AppCollapsedTopBar
                 {...appNavProps}
-                sidebarCollapsed={!appSidebarOpen || narrow}
+                sidebarCollapsed={!appSidebarOpen || appSidebarOverlay}
                 variant={exploreShowsHero ? 'overlay' : 'bar'}
                 overDarkHero={exploreShowsHero}
                 hidePricing={isAgentOwnedHeader}
