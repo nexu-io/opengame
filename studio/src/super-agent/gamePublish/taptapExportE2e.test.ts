@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createServer } from 'node:http';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +9,43 @@ import { AssetLibrary } from '../../../../gateway/asset-library.ts';
 import { clearPublishBundleCache } from '../../../../gateway/web-publish-bundle.ts';
 import { WorkspaceStore } from '../../../../workspace.ts';
 import { buildPlatformPackage, unzipArchive } from './gamePackage';
+import { buildTaptapStoreArt, type Rasterize } from './taptapStoreArt';
+
+/** Minimal valid PNG bytes whose IHDR chunk declares `width` × `height` and distinct pixel tag. */
+function makePngWithDimensions(width: number, height: number, tag: number): Buffer {
+  // Build a genuine 1x1-style PNG signature + IHDR with target width/height + unique IDAT + IEND.
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer) => {
+    let crc = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) crc = crcTable[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 4, 'ascii');
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', Buffer.from([tag])), chunk('IEND', Buffer.alloc(0))]);
+}
+
+function pngDimensions(bytes: Uint8Array): { width: number; height: number } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16, false), height: view.getUint32(20, false) };
+}
 
 /** Entry names from a zip's central directory, including directory entries. */
 async function zipEntryNames(blob: Blob): Promise<string[]> {
@@ -178,6 +215,112 @@ describe('TapTap /export end-to-end packaging', () => {
       clearPublishBundleCache();
       const vfsCleanPkg = await buildPlatformPackage(game.id, 'taptap', 'neon-castle', realHttpFetch, { orientation: 'portrait' });
       expect(vfsCleanPkg.checks.some(check => check.tone === 'fail')).toBe(false);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('builds TapTap store art over live HTTP /games/:id, /files, cover, and playtest PNGs while skipping contact sheets', async () => {
+    const workspace = await mkdtemp(path.join(tmpdir(), 'opengame-taptap-store-e2e-'));
+    const games = new GameProjects(workspace);
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      const handled = await gameHttp(req, res, url, workspace, async () => ({}));
+      if (!handled) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    const origin = `http://127.0.0.1:${port}`;
+
+    try {
+      const { game } = await games.create({
+        prompt: 'Starlight Runner',
+        genre: 'casual',
+        multiplayer: false,
+        orientation: 'landscape',
+      });
+      const { dir } = await games.locate(game.id);
+      await mkdir(path.join(dir, 'assets/playtests'), { recursive: true });
+      const coverBytes = makePngWithDimensions(1920, 1080, 1);
+      const shot1Bytes = makePngWithDimensions(1280, 720, 11);
+      const shot2Bytes = makePngWithDimensions(1280, 720, 22);
+      const shot3Bytes = makePngWithDimensions(1280, 720, 33);
+      const sheetBytes = makePngWithDimensions(2560, 720, 99);
+      await writeFile(path.join(dir, 'assets/cover.png'), coverBytes);
+      await writeFile(path.join(dir, 'assets/playtests/run1-1-sheet-aaaabbbb.png'), sheetBytes);
+      await writeFile(path.join(dir, 'assets/playtests/run1-1-start-11112222.png'), shot1Bytes);
+      await writeFile(path.join(dir, 'assets/playtests/run1-1-mid-33334444.png'), shot2Bytes);
+      await writeFile(path.join(dir, 'assets/playtests/run1-1-boss-55556666.png'), shot3Bytes);
+      await games.updateMeta(game.id, {
+        title: 'Starlight Runner',
+        description: 'Dash across orbital rings and dodge plasma beams.',
+        cover: 'assets/cover.png',
+        i18n: {
+          'zh-CN': {
+            title: '星光跑酷',
+            description: '穿越轨道环并躲避等离子射线。',
+          },
+        },
+      });
+
+      const requests: string[] = [];
+      const realHttpFetch: typeof fetch = (input, init) => {
+        const raw = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        requests.push(raw);
+        return fetch(raw.startsWith('/') ? `${origin}${raw}` : raw, init);
+      };
+
+      const promoOptions: Array<{ promoTitle?: string } | undefined> = [];
+      const rasterize: Rasterize = async (_src, width, height, type, _quality, options) => {
+        if (width === 1920 && height === 1080) promoOptions.push(options);
+        return new Blob([makePngWithDimensions(width, height, width === 512 ? 41 : 42)], { type });
+      };
+
+      const store = await buildTaptapStoreArt({
+        gameId: game.id,
+        gameTitle: 'Starlight Runner',
+        orientation: 'landscape',
+        locale: 'zh-CN',
+        slug: 'starlight-runner',
+        fetchImpl: realHttpFetch,
+        decode: async blob => {
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          const dims = pngDimensions(bytes);
+          return { ...dims, close() {} } as ImageBitmap;
+        },
+        rasterize,
+        iconEdges: async () => 'art',
+      });
+
+      expect(requests).toContain(`/motion-api/games/${encodeURIComponent(game.id)}`);
+      expect(requests).toContain(`/motion-api/games/${encodeURIComponent(game.id)}/files`);
+      expect(requests.some(url => url.includes('-sheet-'))).toBe(false);
+      expect(promoOptions).toEqual([{ promoTitle: '星光跑酷' }]);
+      expect(store.screenshots).toEqual({
+        required: 3,
+        included: 3,
+        missing: 0,
+        files: ['screenshot-1.png', 'screenshot-2.png', 'screenshot-3.png'],
+      });
+      expect(store.gaps).toEqual([]);
+      expect(store.checks.some(check => check.tone === 'fail')).toBe(false);
+
+      const extracted = await unzipArchive(new Uint8Array(await store.blob.arrayBuffer()));
+      expect([...extracted.keys()].sort()).toEqual([
+        'icon-512.png',
+        'promo-1920x1080.jpg',
+        'screenshot-1.png',
+        'screenshot-2.png',
+        'screenshot-3.png',
+        'store-text.txt',
+      ]);
+      expect(Buffer.from(extracted.get('screenshot-1.png')!)).toEqual(shot3Bytes);
+      expect(Buffer.from(extracted.get('screenshot-2.png')!)).toEqual(shot2Bytes);
+      expect(Buffer.from(extracted.get('screenshot-3.png')!)).toEqual(shot1Bytes);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
