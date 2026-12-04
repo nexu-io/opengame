@@ -63,7 +63,7 @@ Navigation, Explore, the Workflows hub, the MCP catalog, and run persistence all
 
 1. **Register the definition** in `shared/scenarios.ts` (`scenarioDefinitions`), specifying `id`, `category` (`topic | campaign | role`), `title`, `subtitle`, `description`, `icon`, `links`, `briefFields`, and ordered `steps` (referencing valid `studioScenes` IDs, `RemixIcon` names from `packages/design-system/icons.svg`, and `skills: ScenarioSkillRef[]` entries pointing to curated `library` Skills or `workflow` resource URIs).
 2. **Add a local cover mapping** in `studio/src/scenario/scenarioCovers.ts`.
-3. **Add translations across all 10 non-English locales** in `studio/src/i18n/scenario-ui.json` — covering title, subtitle, description, fields, steps, and every `skill.label` / `skill.role` (preserving `{placeholders}`, `openmotion_*` tool names, and using `项目` rather than `工程` in `zh-CN`).
+3. **Add translations across all 11 non-English locales** in `studio/src/i18n/scenario-ui.json` — covering title, subtitle, description, fields, steps, and every `skill.label` / `skill.role` (preserving `{placeholders}`, `openmotion_*` tool names, and using `项目` rather than `工程` in `zh-CN`).
 4. **Optionally add a starter page recipe** in `shared/scenario-content.ts` if the scenario introduces a new `PageRecipeId`.
 
 Validate changes with:

@@ -268,5 +268,32 @@
     "No active worker is attached. A new export keeps this unknown record.": "Önceki görev şu anda çalışmıyor. Yeni bir dışa aktarma, sonucu belirsiz bu kaydı korur.",
     "No matching task was found. Copy diagnostics, then reload the editor before exporting again.": "Eşleşen görev bulunamadı. Tanılama bilgilerini kopyalayın, ardından yeniden dışa aktarmadan önce düzenleyiciyi yenileyin.",
     "Reload editor": "Düzenleyiciyi yenile"
+  },
+  "vi": {
+    "Export completed": "Xuất hoàn tất",
+    "Cancelling…": "Đang hủy…",
+    "Result needs checking": "Kết quả cần kiểm tra",
+    "Last confirmed stage: {stage}": "Giai đoạn xác nhận gần nhất: {stage}",
+    "Last checked: {time}": "Kiểm tra gần nhất: {time}",
+    "Started: {time}": "Bắt đầu: {time}",
+    "{fps} fps": "{fps} fps",
+    "Could not open a new tab. Allow pop-ups or download this file.": "Không thể mở tab mới. Cho phép cửa sổ bật lên hoặc tải tệp này xuống.",
+    "Recheck": "Kiểm tra lại",
+    "Checking file…": "Đang kiểm tra tệp…",
+    "Recheck the file before downloading": "Kiểm tra lại tệp trước khi tải xuống",
+    "The export result is not confirmed. Recheck the original task.": "Kết quả xuất chưa được xác nhận. Kiểm tra lại tác vụ gốc.",
+    "Copy diagnostics": "Sao chép thông tin chẩn đoán",
+    "Hide diagnostics": "Ẩn thông tin chẩn đoán",
+    "Diagnostic information": "Thông tin chẩn đoán",
+    "Export completed. The original file is currently unavailable; the record is kept.": "Xuất đã hoàn tất. Tệp gốc hiện không truy cập được; bản ghi vẫn được giữ.",
+    "Export completed. File access could not be confirmed.": "Xuất đã hoàn tất. Không thể xác nhận quyền truy cập tệp.",
+    "Recheck file": "Kiểm tra lại tệp",
+    "An export is already in progress. Check the original task.": "Một tác vụ xuất đang diễn ra. Kiểm tra tác vụ gốc.",
+    "Couldn't confirm cancellation. Check the original export.": "Không thể xác nhận việc hủy. Kiểm tra tác vụ xuất gốc.",
+    "Export result pending": "Kết quả xuất đang chờ",
+    "Export current version as a new task": "Xuất phiên bản hiện tại thành tác vụ mới",
+    "No active worker is attached. A new export keeps this unknown record.": "Không có worker đang hoạt động nào được gắn. Tác vụ xuất mới vẫn giữ bản ghi chưa rõ này.",
+    "No matching task was found. Copy diagnostics, then reload the editor before exporting again.": "Không tìm thấy tác vụ phù hợp. Sao chép thông tin chẩn đoán, rồi tải lại trình chỉnh sửa trước khi xuất lại.",
+    "Reload editor": "Tải lại trình chỉnh sửa"
   }
 }

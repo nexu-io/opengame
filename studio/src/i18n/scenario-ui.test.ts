@@ -48,7 +48,7 @@ describe('scenario workflow i18n resources', () => {
     }
   });
 
-  it('keeps identical key sets, non-empty translations and matching placeholders across all 10 non-English locales', () => {
+  it('keeps identical key sets, non-empty translations and matching placeholders across all 11 non-English locales', () => {
     expect(Object.keys(scenarioUi).sort()).toEqual([...nonEnglishLocales].sort());
     const keys = Object.keys(scenarioUi['zh-CN']).sort();
     expect(keys.length).toBeGreaterThan(150);
@@ -108,7 +108,7 @@ describe('scenario workflow i18n resources', () => {
     expect(mcpUi['zh-CN']['Run the Black Friday campaign workflow']).toBe('运行黑五电商活动工作流');
   });
 
-  it('covers every scenario catalog string across all 10 non-English locales', () => {
+  it('covers every scenario catalog string across all 11 non-English locales', () => {
     const strings = new Set<string>();
     const skillStrings = new Set<string>();
     for (const category of scenarioCategories) strings.add(category.label);
@@ -148,7 +148,7 @@ describe('scenario workflow i18n resources', () => {
     }
   });
 
-  it('covers StepCapabilityBar, Assets sidebar, disclosures, and export/import controls across all 10 non-English locales', () => {
+  it('covers StepCapabilityBar, Assets sidebar, disclosures, and export/import controls across all 11 non-English locales', () => {
     const uiStrings = [
       'Hot',
       'Assets',

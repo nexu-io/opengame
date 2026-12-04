@@ -13,6 +13,7 @@ const copy = {
   'pt-BR': ['Estúdio open-source de jogos e vídeo com IA. Transforme ideias, templates e referências em jogos jogáveis e vídeos editáveis com seu agente de IA.', 'pt_BR'],
   it: ['Studio open-source AI per giochi e video. Trasforma idee, modelli e riferimenti in giochi giocabili e video modificabili con il tuo agente IA.', 'it_IT'],
   tr: ['Açık kaynaklı AI Oyun ve Video Stüdyosu. Yapay zekâ ajanınızla fikirleri, şablonları ve referansları oynanabilir oyunlara ve düzenlenebilir videolara dönüştürün.', 'tr_TR'],
+  vi: ['Studio Game & Video AI mã nguồn mở. Biến ý tưởng, mẫu và tài liệu tham khảo thành game chơi được và video chỉnh sửa được cùng AI agent của bạn.', 'vi_VN'],
 };
 
 // Reuse the public README hero unchanged. Its immutable URL and attribution are

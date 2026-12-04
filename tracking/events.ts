@@ -516,7 +516,7 @@ export const omEvents = {
       'close_modal', 'check_balance',
       'open_account', 'open_subscription', 'open_browser_signin', 'get_api_key', 'open_account_settings', 'connect_provider'],
     // The chosen value of a control with a small fixed set of choices; never free text.
-    option: ['on', 'off', 'light', 'dark', 'en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr',
+    option: ['on', 'off', 'light', 'dark', 'en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi',
       'all', 'images', 'video', 'audio', 'fonts',
       'captions', 'code-animation', 'vfx', 'transitions', 'effects', 'text-effects', 'social', 'data', 'scenes',
       '0.25', '0.5', '1', '1.5', '2', 'featured', 'ads', 'clone', 'motion', 'script', 'pinned', 'other'],

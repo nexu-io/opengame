@@ -10,6 +10,7 @@ export const languages = [
   { locale: 'pt-BR', label: 'Português (BR)' },
   { locale: 'it', label: 'Italiano' },
   { locale: 'tr', label: 'Türkçe' },
+  { locale: 'vi', label: 'Tiếng Việt' },
 ] as const;
 
 export type Locale = typeof languages[number]['locale'];
@@ -19,7 +20,7 @@ export type Translate = (message: string, values?: MessageValues, context?: stri
 export type Message = string | Partial<Record<Intl.LDMLPluralRule, string>>;
 
 export const NON_ENGLISH_LOCALES: readonly NonEnglishLocale[] = [
-  'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr',
+  'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi',
 ];
 
 export const I18N_NAMESPACES = [
@@ -94,6 +95,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-community-mcp-ui.json', namespace: 'mcp' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-share-guide-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/super-agent-ui.json', namespace: 'super-agent' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/super-agent-ui-part2.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/campaign-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/monetization-hooks-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/scenario-ui.json', namespace: 'scenario' },

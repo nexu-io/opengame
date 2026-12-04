@@ -262,5 +262,29 @@
     "unavailable": "Bu kılavuzda deneme alanları yok. Gereksinimleri kopyala ve Agent ile devam et.",
     "library": "Şablon kitaplığı",
     "pending": "Değişiklikler bu cihazda kalır"
+  },
+  "vi": {
+    "make": "Biến thành của riêng bạn",
+    "hint": "Thay đổi các trường để cập nhật mẫu này ngay lập tức.",
+    "edit": "Tiếp tục trong trình chỉnh sửa",
+    "copy": "Sao chép yêu cầu sản xuất",
+    "reset": "Khôi phục mẫu",
+    "example": "Ví dụ",
+    "reference": "Video tham khảo",
+    "breakdown": "Tham khảo và phân tích",
+    "download": "Tải xuống motion.md",
+    "document": "Xem toàn bộ tài liệu",
+    "source": "Xem nguồn gốc",
+    "chapters": "Chọn một khoảnh khắc để thử",
+    "notice": "Ví dụ được soạn này minh họa chuyển động tham khảo; đây không phải phim tham khảo gốc.",
+    "saved": "Bản nháp đã lưu trên thiết bị này",
+    "failed": "Không mở được dự án. Bản nháp của bạn vẫn được giữ; hãy thử lại.",
+    "opening": "Đang chuẩn bị dự án chỉnh sửa được...",
+    "copied": "Đã sao chép yêu cầu sản xuất.",
+    "manual": "Sao chép thất bại. Hãy chọn và sao chép các yêu cầu sản xuất bên dưới.",
+    "variables": "Văn bản và màu dùng thử của bạn sẽ được giữ sang dự án mới. Hãy tiếp tục với Agent của bạn.",
+    "unavailable": "Hướng dẫn này không có trường dùng thử. Hãy sao chép các yêu cầu để tiếp tục với Agent của bạn.",
+    "library": "Thư viện mẫu",
+    "pending": "Thay đổi chỉ lưu trên thiết bị này"
   }
 }

@@ -6,6 +6,8 @@ import errorUi from './error-ui.json';
 import settingsUi from './settings-ui.json';
 import templateUi from './template-ui.json';
 import superAgentUi from './super-agent-ui.json';
+import superAgentUiPart2 from './super-agent-ui-part2.json';
+import brandKitUi from './brand-kit-ui.json';
 import mcpUi from './mcp-ui.json';
 import studioNavigationUi from './studio-navigation-ui.json';
 import gameStudioUi from './game-studio-ui.json';
@@ -110,8 +112,8 @@ describe('editor language resources', () => {
     }
   });
 
-  it('offers the eleven requested languages and a complete vocabulary in each dictionary', () => {
-    expect(languages.map(language => language.locale)).toEqual(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']);
+  it('offers the twelve requested languages and a complete vocabulary in each dictionary', () => {
+    expect(languages.map(language => language.locale)).toEqual(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi']);
     const keys = Object.keys(dictionaries['zh-CN']).sort();
     for (const [locale, dictionary] of Object.entries(dictionaries)) {
       expect(Object.keys(dictionary).sort(), locale).toEqual(keys);
@@ -155,7 +157,7 @@ describe('editor language resources', () => {
 it('keeps Chinese additions interpolated and preserves fallback for unexposed advanced controls', () => {
   const otherLocales = languages.filter(({ locale }) => locale !== 'zh-CN').map(({ locale }) => ({
     locale,
-    additions: { ...errorUi[locale as keyof typeof errorUi], ...templateUi[locale as keyof typeof templateUi], ...settingsUi[locale as keyof typeof settingsUi], ...superAgentUi[locale as keyof typeof superAgentUi] } as Record<string, string>,
+    additions: { ...errorUi[locale as keyof typeof errorUi], ...templateUi[locale as keyof typeof templateUi], ...settingsUi[locale as keyof typeof settingsUi], ...superAgentUi[locale as keyof typeof superAgentUi], ...superAgentUiPart2[locale as keyof typeof superAgentUiPart2], ...brandKitUi[locale as keyof typeof brandKitUi] } as Record<string, string>,
   }));
   for (const [source, translated] of Object.entries(mvpMessages['zh-CN']!)) {
     expect(isKnownMessage(source)).toBe(true);

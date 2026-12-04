@@ -526,5 +526,56 @@ export const scenarioPromptLocales: Record<string, { actions: Record<string, str
       "9:16 Vertical": "9:16 Dikey",
       "1:1 Square": "1:1 Kare"
     }
+  },
+  "vi": {
+    "actions": {
+      "storyboard": "Tạo một khung bảng phân cảnh.",
+      "motion-film": "Tạo một chuỗi phim chuyển động.",
+      "soundtrack": "Sáng tác một bản nhạc nền.",
+      "stills": "Tạo một khung hình chính phong cách neon với độ tương phản cao và bố cục studio.",
+      "film": "Tạo một chuỗi chuyển động mượt mà.",
+      "page-images": "Tạo một hình ảnh chính cho trang sản phẩm.",
+      "promo-video": "Tạo một video quảng bá cho đợt ra mắt sản phẩm.",
+      "product-images": "Tạo một ảnh sản phẩm thương mại với ánh sáng chiến dịch Black Friday nổi bật.",
+      "sales-film": "Tạo một video bán hàng Black Friday dài 30 giây.",
+      "persona": "Tạo một chân dung nhất quán của nhà sáng tạo dưới ánh sáng studio tự nhiên.",
+      "voice": "Thu âm phần lồng tiếng cho tập này.",
+      "talking-video": "Tạo một video người dẫn chuyện với cử chỉ và khung hình tự nhiên."
+    },
+    "terms": {
+      "Film concept": "Ý tưởng phim",
+      "Animation concept": "Ý tưởng hoạt hình",
+      "Visual style": "Phong cách hình ảnh",
+      "Aspect ratio": "Tỷ lệ khung hình",
+      "Duration": "Thời lượng",
+      "Copy tone": "Giọng điệu nội dung",
+      "Code animation style": "Phong cách hoạt hình bằng mã",
+      "Product name": "Tên sản phẩm",
+      "Key value props": "Điểm giá trị cốt lõi",
+      "Product details": "Chi tiết sản phẩm",
+      "Sale price": "Giá khuyến mãi",
+      "Promo code": "Mã khuyến mãi",
+      "Sale window": "Thời gian khuyến mãi",
+      "Persona name": "Tên persona",
+      "Creator niche": "Lĩnh vực nội dung",
+      "Episode topic": "Chủ đề tập",
+      "Voice style": "Phong cách giọng",
+      "Bold & direct": "Mạnh mẽ & trực diện",
+      "Friendly": "Thân thiện",
+      "Premium": "Cao cấp",
+      "Playful": "Vui tươi",
+      "Informative": "Giàu thông tin",
+      "Art animation": "Hoạt hình nghệ thuật",
+      "Product film": "Phim sản phẩm",
+      "Explainer": "Giải thích",
+      "3D scene": "Cảnh 3D",
+      "Interactive game": "Game tương tác",
+      "15s": "15 giây",
+      "30s": "30 giây",
+      "60s": "60 giây",
+      "16:9 Landscape": "16:9 Ngang",
+      "9:16 Vertical": "9:16 Dọc",
+      "1:1 Square": "1:1 Vuông"
+    }
   }
 };

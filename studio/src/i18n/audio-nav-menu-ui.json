@@ -108,5 +108,16 @@
     "Full-arrangement music from mood and genre prompts": "Ruh hali ve tür istemlerinden tam düzenlemeli müzikler",
     "Crisp foley, transitions and sound cues on demand": "Anında net foley, geçiş ve ses efektleri",
     "Open in Audio workspace with this model selected": "Bu model seçili olarak Ses çalışma alanında aç"
+  },
+  "vi": {
+    "NEW": "MỚI",
+    "Try now": "Thử ngay",
+    "Audio models": "Mô hình âm thanh",
+    "Loading audio models…": "Đang tải mô hình âm thanh…",
+    "Expressive narration with natural pacing and voice control": "Lời dẫn giàu biểu cảm với nhịp điệu tự nhiên và kiểm soát giọng",
+    "Studio-grade background scores and instrumentals": "Nhạc nền và nhạc không lời chất lượng studio",
+    "Full-arrangement music from mood and genre prompts": "Nhạc phối đầy đủ từ prompt về tâm trạng và thể loại",
+    "Crisp foley, transitions and sound cues on demand": "Hiệu ứng foley, chuyển cảnh và tín hiệu âm thanh sắc nét theo yêu cầu",
+    "Open in Audio workspace with this model selected": "Mở trong không gian làm việc Âm thanh với mô hình này được chọn"
   }
 }

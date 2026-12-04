@@ -23,7 +23,7 @@ test('every capability and benefit has a real shared icon', () => {
 
 test('review comments and their handbook scenario are localized across all interface languages', () => {
   const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/review-ui.json', import.meta.url), 'utf8'));
-  assert.equal(Object.keys(translations).length, 10);
+  assert.equal(Object.keys(translations).length, 11);
   const keys = Object.keys(translations['zh-CN']).sort();
   const scenario = mcpScenarios.find(item => item.id === 'review-comments')!;
   for (const [language, values] of Object.entries(translations) as [string, Record<string, string>][]) {
@@ -137,7 +137,7 @@ test('media example preserves setup and task continuation across supported langu
   assert.match(skill, /MCP handbook example \| \[Discovery and setup\]/);
 });
 
-test('asset naming scenario is localized in all eleven interface languages', () => {
+test('asset naming scenario is localized in all twelve interface languages', () => {
   const translations = JSON.parse(readFileSync(new URL('../studio/src/i18n/mcp-ui.json', import.meta.url), 'utf8'));
   const scenario = mcpScenarios.find(item => item.id === 'asset-naming')!;
   for (const locale of Object.values(translations) as Record<string, string>[]) {

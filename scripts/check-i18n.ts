@@ -13,8 +13,8 @@ import {
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 /**
- * Legacy multi-locale UI JSON files that predate the strict 10-locale
- * completeness requirement. Any new `*-ui.json` file must provide all 10
+ * Legacy multi-locale UI JSON files that predate the strict 11-locale
+ * completeness requirement. Any new `*-ui.json` file must provide all 11
  * non-English locales with identical key sets; remove files from this list
  * once their remaining translations are backfilled.
  */
@@ -116,7 +116,7 @@ export async function checkI18n(): Promise<void> {
     );
   }
 
-  // 2. Validate per-locale base dictionaries and skill-library dictionaries (strict 10-locale parity)
+  // 2. Validate per-locale base dictionaries and skill-library dictionaries (strict 11-locale parity)
   for (const dir of ['studio/src/i18n', 'studio/src/i18n/skill-library']) {
     const zhRef = await readJson<Record<string, Message>>(`${dir}/zh-CN.json`);
     const refKeys = Object.keys(zhRef).sort();
@@ -129,7 +129,7 @@ export async function checkI18n(): Promise<void> {
     }
   }
 
-  // 3. Validate all extension sources, placeholder parity, 10-locale ratchet, and cross-file conflicts
+  // 3. Validate all extension sources, placeholder parity, 11-locale ratchet, and cross-file conflicts
   const zhKeyOrigins = new Map<string, Map<string, string>>();
 
   for (const source of I18N_EXTENSION_SOURCES) {

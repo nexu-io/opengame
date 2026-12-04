@@ -108,7 +108,7 @@ it('routes generated media through OpenMotion only for media skills', () => {
 it('reads library skills through MCP and runs a generator skill through its own scripts', () => {
   const brief = (id: string, locale = 'en', duration = 10, aspect: '16:9' | '9:16' | '1:1' = '1:1') =>
     skillPrompt(motionSkills.find(skill => skill.id === id)!, { subject: 'x', duration, aspect, style: '' }, locale, 'https://example.test/install.md');
-  for (const locale of ['en', 'zh-CN', 'ja', 'ko', 'ru', 'de', 'fr', 'es', 'pt-BR', 'it', 'tr']) {
+  for (const locale of ['en', 'zh-CN', 'ja', 'ko', 'ru', 'de', 'fr', 'es', 'pt-BR', 'it', 'tr', 'vi']) {
     const growth = brief('openmotion-growth-teardown', locale);
     expect(growth).toContain('openmotion_get_skill');
     expect(growth).toContain('openmotion-growth-teardown');
@@ -129,7 +129,7 @@ it('reads library skills through MCP and runs a generator skill through its own 
 
 it('routes the shortcut command through MCP for library skills and the generator for generator skills', () => {
   const short = (id: string, locale: string) => skillShortcut(motionSkills.find(skill => skill.id === id)!, { subject: 'x', duration: 10, aspect: '9:16', style: '' }, locale, 'https://example.test/install.md');
-  for (const locale of ['en', 'zh-CN', 'ja', 'ko', 'ru', 'de', 'fr', 'es', 'pt-BR', 'it', 'tr']) {
+  for (const locale of ['en', 'zh-CN', 'ja', 'ko', 'ru', 'de', 'fr', 'es', 'pt-BR', 'it', 'tr', 'vi']) {
     expect(short('openmotion-growth-teardown', locale)).toContain('openmotion_get_skill');
     expect(short('openmotion-growth-teardown', locale)).toContain('openmotion-growth-teardown');
     expect(short('openmotion-whiteboard-doodle', locale)).toContain('openmotion-whiteboard-doodle');

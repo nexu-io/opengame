@@ -178,7 +178,7 @@ it('plays X-hosted Seedance showcase videos inside a no-referrer srcDoc iframe o
   expect(lightboxIframe.getAttribute('srcdoc')).toContain(xCase.videoHd ?? xCase.video!);
 });
 
-it('localizes Seedance 2.5 and GPT Image 2.6 hubs across all 10 non-English locales and adapts masonry columns to viewport widths', async () => {
+it('localizes Seedance 2.5 and GPT Image 2.6 hubs across all 11 non-English locales and adapts masonry columns to viewport widths', async () => {
   const originalWidth = window.innerWidth;
   try {
     for (const [width, expectedCols] of [[375, 1], [768, 2], [1024, 3], [1440, 4]] as const) {
@@ -205,7 +205,7 @@ it('localizes Seedance 2.5 and GPT Image 2.6 hubs across all 10 non-English loca
         expect(zhMessages[example.prompt], `zh-CN prompt: ${example.title}`).toBeTruthy();
       }
     }
-    for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const) {
+    for (const locale of ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr', 'vi'] as const) {
       const messages = modelHubUi[locale] as Record<string, string>;
       container = document.createElement('div'); document.body.append(container);
       root = createRoot(container);

@@ -78,5 +78,13 @@
     "Browse free game assets": "Ücretsiz oyun varlıklarına göz at",
     "Search the 2D sprite and UI catalog or switch to 3D models. Check the source and license before use.": "2B hareketli görseller ve arayüz öğeleri arayın veya 3B modellere geçin. Kullanmadan önce kaynağı ve lisansı kontrol edin.",
     "Use openmotion_asset_manage with browse_models, my conversationId, dimension=2d and query=tileset to show me dungeon tiles. For a 3D prop, use dimension=3d. Open the source page for items that need a provider download.": "openmotion_asset_manage ile browse_models, conversationId değerim, dimension=2d ve query=tileset kullanarak zindan karolarını göster. 3B nesneler için dimension=3d kullan. Sağlayıcıdan indirilen öğeler için kaynak sayfasını aç."
+  },
+  "vi": {
+    "Preview a game asset": "Xem trước tài nguyên game",
+    "Open a workspace file or a saved asset version in the conversation viewer.": "Mở tệp trong không gian làm việc hoặc phiên bản tài nguyên đã lưu trong trình xem cuộc trò chuyện.",
+    "Show the selected asset in this Studio conversation using openmotion_asset_manage with action=present_asset and conversationId. Use the workspace-relative path or the exact assetId and versionId. For a GLB animation, use its embedded clip name.": "Hiển thị tài nguyên đã chọn trong cuộc trò chuyện Studio này bằng openmotion_asset_manage với action=present_asset và conversationId. Dùng đường dẫn tương đối trong không gian làm việc hoặc assetId và versionId chính xác. Với hoạt ảnh GLB, dùng tên clip được nhúng của nó.",
+    "Browse free game assets": "Duyệt tài nguyên game miễn phí",
+    "Search the 2D sprite and UI catalog or switch to 3D models. Check the source and license before use.": "Tìm trong danh mục sprite 2D và UI hoặc chuyển sang mô hình 3D. Kiểm tra nguồn và giấy phép trước khi dùng.",
+    "Use openmotion_asset_manage with browse_models, my conversationId, dimension=2d and query=tileset to show me dungeon tiles. For a 3D prop, use dimension=3d. Open the source page for items that need a provider download.": "Dùng openmotion_asset_manage với browse_models, conversationId của tôi, dimension=2d và query=tileset để cho tôi xem các ô gạch hầm ngục. Với vật phẩm 3D, dùng dimension=3d. Mở trang nguồn cho các mục cần tải xuống từ nhà cung cấp."
   }
 }

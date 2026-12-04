@@ -183,13 +183,13 @@ test('template prompts use the public repository URL in every package environmen
   assert.match(prompt, /Selected template \(exact-id\)/); assert.match(prompt, /HTML and MP4/);
 });
 
-test('template prompts cover all eleven locales and preserve literal template values', async () => {
+test('template prompts cover all twelve locales and preserve literal template values', async () => {
   const { templatePrompts } = await import('../shared/template-prompts.ts');
   const info = { templateEnvironment: 'dev', transport: { env: {} } } as Parameters<typeof templatePrompt>[0];
   const template = { id: 'same-id', title: 'Literal $& {name}' };
-  assert.equal(Object.keys(templatePrompts).length, 11);
+  assert.equal(Object.keys(templatePrompts).length, 12);
   const prompts = Object.keys(templatePrompts).map(locale => templatePrompt(info, 'codex', template, locale));
-  assert.equal(new Set(prompts).size, 11);
+  assert.equal(new Set(prompts).size, 12);
   for (const prompt of prompts) {
     assert.ok(prompt.includes(template.title)); assert.ok(prompt.includes(template.id));
     assert.ok(prompt.includes('https://github.com/nexu-io/openmotion'));

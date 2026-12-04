@@ -166,6 +166,19 @@ const LOCALE_NAMESPACE_IMPORTERS: Record<NonEnglishLocale, Record<I18nNamespace,
     design: () => import('virtual:openmotion-i18n/locale/tr/design'),
     editor: () => import('virtual:openmotion-i18n/locale/tr/editor'),
   },
+  vi: {
+    core: () => import('virtual:openmotion-i18n/locale/vi/core'),
+    'super-agent': () => import('virtual:openmotion-i18n/locale/vi/super-agent'),
+    game: () => import('virtual:openmotion-i18n/locale/vi/game'),
+    mcp: () => import('virtual:openmotion-i18n/locale/vi/mcp'),
+    scenario: () => import('virtual:openmotion-i18n/locale/vi/scenario'),
+    'model-hub': () => import('virtual:openmotion-i18n/locale/vi/model-hub'),
+    skills: () => import('virtual:openmotion-i18n/locale/vi/skills'),
+    assets: () => import('virtual:openmotion-i18n/locale/vi/assets'),
+    settings: () => import('virtual:openmotion-i18n/locale/vi/settings'),
+    design: () => import('virtual:openmotion-i18n/locale/vi/design'),
+    editor: () => import('virtual:openmotion-i18n/locale/vi/editor'),
+  },
 };
 
 function notifyLocaleUpdates(): void {

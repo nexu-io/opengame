@@ -295,5 +295,32 @@
     "shortcutStyle": "; stil: {style}",
     "shortcutLibrary": " openmotion_get_skill (skillId {id}) ile oku ve SKILL.md'sini izle.",
     "shortcutGenerator": " Videoyu kendi üreticisiyle yap; o süreyi veya kadrajı yapamıyorsa üreticinin videosunu koru ve bana ortaya çıkan süreyi ve kadrajı söyle."
+  },
+  "vi": {
+    "intro": "Hướng dẫn: Dùng plugin OpenMotion. Nếu chưa cài đặt, hãy làm theo {installUrl} để cài đặt và kết nối, rồi tiếp tục.",
+    "borrow": "Làm video chuyển động bằng OpenMotion, học theo kỹ thuật của dự án mã nguồn mở {name}.",
+    "own": "Làm video bằng skill \"{name}\" của OpenMotion.",
+    "reference": "Tham khảo: {repository} (giấy phép: {license})",
+    "ownSource": "Nguồn: skill của OpenMotion",
+    "brief": "Tóm tắt:",
+    "deliverable": "- Sản phẩm bàn giao: {output}",
+    "content": "- Nội dung: {subject}",
+    "format": "- Thời lượng: {duration}s; tỉ lệ khung hình: {aspect}",
+    "style": "- Phong cách: {style}",
+    "technique": "- Kỹ thuật học theo: {technique}",
+    "steps": "Các bước:",
+    "step1": "1. Khám phá các công cụ MCP của OpenMotion trong Agent này (chỉ dùng các công cụ mà tools/list trả về) rồi làm theo skill sản xuất OpenMotion đã cài đặt. Nếu sau khi cài đặt vẫn không kết nối được, hãy dừng lại và báo cho tôi; đừng đoán mò.",
+    "step2": "2. Tạo dự án bằng openmotion_create_project (projectType=natural_language, requestId ổn định, tiêu đề và tóm tắt ở trên), rồi đọc projectId, revision và currentVersionId bằng openmotion_get_project.",
+    "media": "Khi cần tạo hình ảnh, video hoặc âm thanh, hãy dùng openmotion_media_use (kiểm tra nhà cung cấp đã cấu hình trước bằng inspect); đừng cài CLI của nền tảng khác và đừng đưa khóa vào đoạn chat.",
+    "step3": "3. Soạn bố cục HTML/CSS/JS gốc để chuyển kỹ thuật thành hoạt họa trên timeline. Lưu bằng openmotion_edit_project, truyền expectedRevision và expectedVersionId; khi xung đột, hãy đọc lại thay vì ghi đè sửa đổi trên GUI.",
+    "step4": "4. Chỉ học theo kỹ thuật; đừng sao chép toàn bộ mã nguồn thượng nguồn. Nếu thực sự cần một dependency, hãy nêu nguồn và giấy phép của nó.",
+    "libraryStep3": "3. Đọc skill này bằng openmotion_get_skill (skillId {id}) rồi làm theo SKILL.md mà nó trả về. Dùng các tệp mà nó liệt kê trong localSource, hoặc tải xuống từ các URL objects và kiểm tra SHA-256.",
+    "libraryStep4": "4. Làm theo SKILL.md đó: soạn bố cục HTML/CSS/JS gốc theo các quy tắc về bố cục, cảnh, thời lượng và chất liệu, và chạy mọi script kiểm tra mà nó nêu. Lưu bằng openmotion_edit_project, truyền expectedRevision và expectedVersionId; khi xung đột, hãy đọc lại thay vì ghi đè sửa đổi trên GUI.",
+    "generatorStep4": "4. Làm phim bằng trình tạo riêng của skill đúng như SKILL.md của nó mô tả: chạy các script của nó và giữ nguyên cảnh, độ dài và bố cục mà chúng tạo ra; đừng tự viết tay hay viết lại các cảnh. Lưu các tệp dự án đã tạo bằng openmotion_edit_project, truyền expectedRevision và expectedVersionId; khi xung đột, hãy đọc lại thay vì ghi đè sửa đổi trên GUI. Nếu trình tạo không làm được độ dài hoặc tỉ lệ khung hình đã chọn, vẫn làm phim bằng nó và báo cho tôi độ dài và khung hình mà nó tạo ra; đừng bao giờ tự viết cảnh cho vừa yêu cầu.",
+    "step5": "5. Khi xong, mở bằng openmotion_open_preview, gửi cho tôi URL xem trước và giữ dự án chỉnh sửa được trong OpenMotion.",
+    "shortcut": "Dùng skill \"{title}\" của OpenMotion để làm video {duration}s {aspect}: {subject}{style}. Tham khảo kỹ thuật: {repository}. Nếu chưa cài OpenMotion, hãy cài đặt và kết nối trước bằng {installUrl}.",
+    "shortcutStyle": "; phong cách: {style}",
+    "shortcutLibrary": " Đọc bằng openmotion_get_skill (skillId {id}) rồi làm theo SKILL.md của nó.",
+    "shortcutGenerator": " Làm phim bằng trình tạo riêng của nó; nếu trình tạo không làm được độ dài hay khung hình đó, hãy giữ phim của nó và báo cho tôi độ dài và khung hình mà nó tạo ra."
   }
 }

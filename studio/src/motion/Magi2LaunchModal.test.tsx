@@ -94,8 +94,8 @@ afterEach(() => {
 });
 
 describe('OpenGame Magi2LaunchModal logic & assets', () => {
-  it('provides complete localized copy across all 11 supported locales via i18n bundles', () => {
-    expect(languages).toHaveLength(11);
+  it('provides complete localized copy across all 12 supported locales via i18n bundles', () => {
+    expect(languages).toHaveLength(12);
     const en = resolveMagi2ModalCopy('en', (msg, values, context) => translate('en', msg, values, context));
     expect(en.eyebrow).toBe('7 Days Unlimited!');
     expect(en.headline).toBe('First Launch · MAGI-2');
