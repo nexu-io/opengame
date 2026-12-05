@@ -1,0 +1,18 @@
+{
+  "name": "@opengame/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Modular, channel-agnostic GameBridge SDK base and runtime adapters for OpenGame",
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core/index.ts",
+    "./ads": "./src/modules/ads/index.ts",
+    "./storage": "./src/modules/storage.ts",
+    "./device": "./src/modules/device.ts",
+    "./share": "./src/modules/share.ts",
+    "./ui": "./src/modules/ui.ts",
+    "./engagement": "./src/modules/engagement.ts",
+    "./bridges": "./src/bridges/index.ts"
+  }
+}
