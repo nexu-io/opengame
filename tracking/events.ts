@@ -182,7 +182,7 @@ const gameNews = { news_item_count: 'integer', news_item_id: 'slug', news_source
 const gameLeaderboard = { leaderboard_id: ['h5_playable', 'market_trends', 'trend_board', 'opportunities', 'monetize', 'new', 'social', 'origin_earn', 'hot', 'remix'], leaderboard_data: ['live', 'curated', 'mock'] } as const;
 const webPublishTargets = ['design', 'game', 'motion', 'html'] as const;
 /** Game publish wizard targets (studio/src/super-agent/gamePublish/platforms.ts GamePublishPlatformId). */
-export const gamePublishPlatforms = ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu', 'douyin', 'itch', 'telegram', 'playable-ad'] as const;
+export const gamePublishPlatforms = ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu', 'douyin', 'playgama', 'itch', 'telegram', 'playable-ad'] as const;
 const generationOffer = { offer_kind: ['sign_in', 'upgrade'], offer_visit_id: 'uuid' } as const;
 // A site campaign or login/upgrade touchpoint shown in the application chrome or studio surfaces.
 // hook_id identifies which product touchpoint triggered the flow; entry_id joins the click to sign-in, Pricing visit and payment.

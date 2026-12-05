@@ -16,7 +16,7 @@ import { GAME_PUBLISH_DEV_TOOLS, type GamePublishDevToolId } from './devTools';
 import { PLAYABLE_NETWORKS, playableNetwork, type PlayableNetwork, type PlayableNetworkId } from './playableNetworks';
 import type { platformIcons } from '../../../../packages/design-system/platform-icons.js';
 
-export type GamePublishPlatformId = 'wechat' | 'douyin-minigame' | 'qq' | 'taptap' | 'xiaohongshu' | 'douyin' | 'itch' | 'telegram' | 'playable-ad';
+export type GamePublishPlatformId = 'wechat' | 'douyin-minigame' | 'qq' | 'taptap' | 'xiaohongshu' | 'douyin' | 'playgama' | 'itch' | 'telegram' | 'playable-ad';
 
 export interface GamePublishField {
   label: string;
@@ -61,11 +61,13 @@ export interface GamePublishPlatform {
 }
 
 /** Game platforms shown in the platform tiles, in order. Playable ads are shown as one tile per network (PLAYABLE_NETWORKS). */
-export const ENABLED_PUBLISH_PLATFORMS: readonly GamePublishPlatformId[] = ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu', 'douyin', 'itch', 'telegram'];
+export const ENABLED_PUBLISH_PLATFORMS: readonly GamePublishPlatformId[] = ['wechat', 'douyin-minigame', 'qq', 'taptap', 'xiaohongshu', 'douyin', 'playgama', 'itch', 'telegram'];
 
 const WECHAT_CONSOLE = { label: 'Open WeChat console', href: 'https://mp.weixin.qq.com/' };
 const DOUYIN_CONSOLE = { label: 'Open Douyin developer console', href: 'https://developer.open-douyin.com/console' };
 const QQ_CONSOLE = { label: 'Open QQ console', href: 'https://q.qq.com/' };
+const PLAYGAMA_CONSOLE = { label: 'Open Playgama console', href: 'https://developer.playgama.com/' };
+const PLAYGAMA_DOCS = { label: 'Playgama Bridge SDK docs', href: 'https://wiki.playgama.com/playgama/bridge-sdk/getting-started' };
 /**
  * TapTap (China) H5 games. Requirements from the official docs (checked 2026-11-30):
  *  - store art: https://developer.taptap.cn/docs/store/release/publish/material/
@@ -311,6 +313,52 @@ export const GAME_PUBLISH_PLATFORMS: readonly GamePublishPlatform[] = [
     resultDetail: 'Douyin sends the review result as an in-app message',
     resultAction: 'Open Douyin creator platform',
     resultHref: 'https://vcreate.douyin.com/',
+  },
+  {
+    id: 'playgama',
+    group: 'Global',
+    name: 'Playgama',
+    effort: 'Auto-injects Bridge SDK · test ads in QA Tool',
+    badge: 'PG',
+    steps: [
+      {
+        kind: 'package',
+        packageTarget: 'playgama',
+        short: 'Download',
+        title: 'Download the Playgama zip',
+        why: 'Includes Playgama Bridge SDK v2 and playgama-bridge-config.json at the zip root with zero ad unit IDs needed.',
+        todo: ['Download the zip'],
+        links: [PLAYGAMA_DOCS],
+        cta: 'Downloaded',
+      },
+      {
+        short: 'Test ads',
+        title: 'Upload and verify ads in Playgama QA Tool',
+        why: 'Your Playgama developer account handles distribution and ad monetization across Playgama and partner portals.',
+        todo: [
+          'Sign in at developer.playgama.com, click Add Game, and upload the zip under Game Archive',
+          'Wait for the automatic build check to pass, then click Test Game to open Playgama QA Tool',
+          'Play once in QA Tool and trigger interstitial or rewarded ads to confirm ad overlays, mute, and pause work',
+        ],
+        links: [PLAYGAMA_CONSOLE],
+        cta: 'Ads verified in QA Tool',
+      },
+      {
+        short: 'Submit',
+        title: 'Fill in details and submit for review',
+        why: 'Moderation and partner channel selection stay under your developer account.',
+        todo: [
+          'Complete the English title, description, how-to-play, category, covers, and distribution exclusions',
+          'Click Submit Game to send it for moderation',
+        ],
+        links: [PLAYGAMA_CONSOLE],
+        cta: 'I submitted it',
+      },
+    ],
+    resultTitle: 'You submitted it to Playgama',
+    resultDetail: 'Moderation takes 1–5 business days and Playgama distributes to selected partner portals automatically',
+    resultAction: 'Open Playgama console',
+    resultHref: PLAYGAMA_CONSOLE.href,
   },
   {
     id: 'itch',

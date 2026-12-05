@@ -11,6 +11,19 @@
  */
 import path from 'node:path';
 import { deflateRawSync } from 'node:zlib';
+import {
+  buildPlaygamaBridgeConfig,
+  buildPlaygamaOpenGameBridgeScript,
+  findNonAsciiPlaygamaPaths,
+  findPlaygamaExternalHosts,
+  hasOrderedPlaygamaBridgeScripts,
+  hasPlaygamaAdHooks,
+  injectPlaygamaBridgeHtml,
+  isValidJsonObject,
+  PLAYGAMA_ADAPTER_SCRIPT_FILE,
+  PLAYGAMA_BRIDGE_CONFIG_FILE,
+  PLAYGAMA_MAX_ARCHIVE_MB,
+} from '../shared/game-sdk/playgama-bridge.ts';
 
 export type PlayableExportNetworkId =
   | 'douyin_playable'
@@ -25,7 +38,8 @@ export type PlayableExportNetworkId =
   | 'moloco'
   | 'liftoff';
 
-export type GameChannelExportFormat = 'playable' | 'douyin_minigame' | 'taptap' | 'zip';
+export const GAME_CHANNEL_EXPORT_FORMATS = ['playable', 'douyin_minigame', 'taptap', 'playgama', 'zip'] as const;
+export type GameChannelExportFormat = (typeof GAME_CHANNEL_EXPORT_FORMATS)[number];
 
 export interface PlayableNetworkSpec {
   id: PlayableExportNetworkId;
@@ -670,6 +684,106 @@ export async function buildChannelExportPackage(
       bytes: data.length,
       limitBytes,
       format: options.format,
+      passed: checks.every(c => c.tone !== 'fail'),
+      checks,
+    };
+  }
+
+  if (options.format === 'playgama') {
+    const hasIndex = fileMap.has('index.html');
+    const rawHtml = fileMap.get('index.html')?.toString('utf8') ?? '';
+    const rewrittenHtml = hasIndex ? injectPlaygamaBridgeHtml(rawHtml) : '';
+
+    const stageMap = new Map<string, Buffer>(fileMap);
+    if (hasIndex) {
+      stageMap.set('index.html', Buffer.from(rewrittenHtml, 'utf8'));
+    }
+    const rawConfig = stageMap.get(PLAYGAMA_BRIDGE_CONFIG_FILE)?.toString('utf8');
+    const configValid = rawConfig !== undefined ? isValidJsonObject(rawConfig) : true;
+    if (rawConfig === undefined) {
+      stageMap.set(PLAYGAMA_BRIDGE_CONFIG_FILE, Buffer.from(buildPlaygamaBridgeConfig(), 'utf8'));
+    }
+    if (!stageMap.has(PLAYGAMA_ADAPTER_SCRIPT_FILE)) {
+      stageMap.set(PLAYGAMA_ADAPTER_SCRIPT_FILE, Buffer.from(buildPlaygamaOpenGameBridgeScript(), 'utf8'));
+    }
+
+    const zipEntries = [...stageMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([rel, data]) => ({ name: rel, data }));
+    const data = buildDeflatedZip(zipEntries);
+    const limitBytes = PLAYGAMA_MAX_ARCHIVE_MB * 1024 * 1024;
+    const nonAscii = findNonAsciiPlaygamaPaths(zipEntries.map(e => e.name));
+    const external = findPlaygamaExternalHosts(
+      zipEntries.map(e => ({ name: e.name, content: e.data.toString('utf8') })),
+    );
+    const bridgeSdkPresent = hasIndex
+      && hasOrderedPlaygamaBridgeScripts(rewrittenHtml)
+      && stageMap.has(PLAYGAMA_ADAPTER_SCRIPT_FILE);
+    const adSources: string[] = [];
+    for (const [rel, buf] of fileMap.entries()) {
+      if (rel === PLAYGAMA_ADAPTER_SCRIPT_FILE) continue;
+      if (/\.(?:html?|css|m?js|cjs)$/i.test(rel)) {
+        adSources.push(rel === 'index.html' ? rewrittenHtml : buf.toString('utf8'));
+      }
+    }
+    const adHooksPresent = hasPlaygamaAdHooks(adSources);
+
+    const checks: ExportCheck[] = [
+      {
+        id: 'package_size',
+        label: 'Package size',
+        tone: data.length <= limitBytes ? 'ok' : 'fail',
+        detail: `${data.length} B / ${limitBytes} B (${PLAYGAMA_MAX_ARCHIVE_MB} MB cap)`,
+      },
+      {
+        id: 'entry_layout',
+        label: 'Zip entry layout',
+        tone: hasIndex && configValid && stageMap.has(PLAYGAMA_BRIDGE_CONFIG_FILE) ? 'ok' : 'fail',
+        detail: !hasIndex
+          ? 'Missing index.html at zip root'
+          : !configValid
+            ? `${PLAYGAMA_BRIDGE_CONFIG_FILE} is not a valid JSON object`
+            : `index.html and ${PLAYGAMA_BRIDGE_CONFIG_FILE} at zip root`,
+      },
+      {
+        id: 'bridge_sdk',
+        label: 'Playgama Bridge SDK',
+        tone: bridgeSdkPresent ? 'ok' : 'fail',
+        detail: bridgeSdkPresent
+          ? 'Playgama Bridge v2 CDN script and OpenGame adapter bundled in <head>'
+          : 'Missing Playgama Bridge SDK script in index.html <head>',
+      },
+      {
+        id: 'ascii_filenames',
+        label: 'Pure-ASCII filenames',
+        tone: nonAscii.length === 0 ? 'ok' : 'fail',
+        detail: nonAscii.length === 0 ? 'All zip entry paths are pure ASCII' : `Non-ASCII paths: ${nonAscii.join(', ')}`,
+      },
+      {
+        id: 'external_resources',
+        label: 'External resources',
+        tone: external.length === 0 ? 'ok' : 'fail',
+        detail: external.length === 0
+          ? 'None besides Playgama Bridge SDK'
+          : `Disallowed external hosts: ${external.join(', ')}`,
+      },
+      {
+        id: 'ad_hooks',
+        label: 'In-game ads',
+        tone: adHooksPresent ? 'ok' : 'warn',
+        detail: adHooksPresent
+          ? 'Interstitial or rewarded ad calls detected'
+          : 'No ad calls detected; add OpenDesignGameSDK.ads.showInterstitial() at natural pauses before moderation',
+      },
+    ];
+
+    return {
+      fileName: `${slug}-playgama.zip`,
+      mimeType: 'application/zip',
+      data,
+      bytes: data.length,
+      limitBytes,
+      format: 'playgama',
       passed: checks.every(c => c.tone !== 'fail'),
       checks,
     };

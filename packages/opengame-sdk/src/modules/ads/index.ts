@@ -23,3 +23,12 @@ export {
   type MiniGameInterstitialAd,
   type MiniGameRewardedVideoAd,
 } from './adapters/minigame.ts';
+export {
+  createPlaygamaAdAdapter,
+  PLAYGAMA_BRIDGE_CDN_URL,
+  type PlaygamaAdAdapterOptions,
+  type PlaygamaAdState,
+  type PlaygamaBridgeAdvertisement,
+  type PlaygamaBridgeGlobal,
+  type PlaygamaBridgePlatform,
+} from './adapters/playgama.ts';

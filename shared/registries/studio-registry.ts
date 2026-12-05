@@ -171,7 +171,7 @@ const gameStudioSpec: StudioSpec = {
       readOnly: false,
       schemaMode: 'on_demand',
       inputSchema: obj({
-        format: { enum: ['playable', 'douyin_minigame', 'taptap', 'zip'] },
+        format: { enum: ['playable', 'douyin_minigame', 'taptap', 'playgama', 'zip'] },
         network: { enum: ['douyin_playable', 'tencent_playable', 'mraid', 'applovin', 'google', 'unity', 'meta', 'tiktok', 'mintegral', 'moloco', 'liftoff'] },
         ios: { type: 'string', maxLength: 500 },
         android: { type: 'string', maxLength: 500 },

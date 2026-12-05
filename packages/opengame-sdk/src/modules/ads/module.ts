@@ -17,6 +17,7 @@ import type {
   GameAdPlacement,
   GameBridgeAds,
 } from './types.ts';
+import { createPlaygamaAdAdapter } from './adapters/playgama.ts';
 
 export const DEFAULT_ADS_LOAD_TIMEOUT_MS = 15_000;
 export const DEFAULT_ADS_SHOW_TIMEOUT_MS = 120_000;
@@ -118,6 +119,7 @@ function findPreinstalledBridgeAds(
 }
 
 function autoResolveAdapter(ctx: SdkModuleContext): AdAdapter {
+  if (ctx.env.host === 'playgama') return createPlaygamaAdAdapter({ globalScope: ctx.host });
   return createUnavailableAdAdapter(ctx.env.host);
 }
 
