@@ -73,6 +73,8 @@ export interface GameStudioTopbarProps {
   shareNode?: ReactNode;
   runtimeErrorsNode?: ReactNode;
   publishNode?: ReactNode;
+  globalHeaderLeading?: ReactNode;
+  globalHeaderTrailing?: ReactNode;
   tabIconFor: (artifact: SuperAgentArtifact) => string;
 }
 
@@ -130,6 +132,8 @@ export function GameStudioTopbar({
   shareNode,
   runtimeErrorsNode,
   publishNode,
+  globalHeaderLeading,
+  globalHeaderTrailing,
   tabIconFor,
 }: GameStudioTopbarProps) {
   const { t } = useI18n();
@@ -191,6 +195,7 @@ export function GameStudioTopbar({
   return (
     <header className="om-sa-viewer-toolbar om-sa-game-studio-bar" data-game-studio>
       <div className="om-sa-game-studio-views">
+        {globalHeaderLeading}
         <div className="om-sa-game-studio-tabs" role="tablist" aria-label={t('Game Studio views')}>
           {visibleTabs.map(tab => {
             const isActive = activeView === tab.id;
@@ -521,6 +526,12 @@ export function GameStudioTopbar({
             />
           </Tooltip>
         </div>
+        {globalHeaderTrailing && (
+          <>
+            <span className="om-sa-toolbar-divider" aria-hidden="true" />
+            <div className="om-sa-viewer-global-trailing">{globalHeaderTrailing}</div>
+          </>
+        )}
       </div>
 
       {viewerProgressLoading && (

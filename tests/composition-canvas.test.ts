@@ -30,6 +30,21 @@ test('all canvas presets preserve authored geometry, targets and timing through 
     assert.equal(compositionCanvasSource(content, parsers).canvas.fit, fit);
   }
   assert.throws(() => compositionCanvasSource('<div data-composition-id="main"></div>', parsers, { ratio: '9:16', fit: 'contain' }), /dimensions/);
+  assert.throws(() => compositionCanvasSource('<!doctype html><html><body data-composition-id="main" data-width="1920" data-height="1080"></body></html>', parsers, { ratio: '9:16', fit: 'contain' }), /container root/);
+});
+test('canvas framing supports semantic HTML container roots such as main and section', () => {
+  const mainSource = source.replace('<div id="main"', '<main id="main"').replace('</div><script>', '</main><script>');
+  const first = compositionCanvasSource(mainSource, parsers, { ratio: '16:9', fit: 'contain' });
+  assert.deepEqual(first.canvas, { ratio: '16:9', width: 1920, height: 1080, fit: 'contain' });
+  const firstDoc = parseHTML(first.content).document;
+  assert.equal(firstDoc.querySelector('[data-composition-id]')?.tagName, 'DIV');
+  assert.equal(firstDoc.querySelector('[data-canvas-content]')?.tagName, 'MAIN');
+  assert.equal(firstDoc.querySelector('#main > h1')?.textContent, 'Keep & animate');
+  const second = compositionCanvasSource(first.content, parsers, { ratio: '9:16', fit: 'cover' });
+  assert.deepEqual(second.canvas, { ratio: '9:16', width: 1080, height: 1920, fit: 'cover' });
+  const secondDoc = parseHTML(second.content).document;
+  assert.equal(secondDoc.querySelectorAll('[data-canvas-frame]').length, 1);
+  assert.equal(secondDoc.querySelector('[data-canvas-content]')?.tagName, 'MAIN');
 });
 test('canvas framing preserves root attribute selectors, nested composition styling and CSS source', async () => {
   const scene = await readFile(path.join(pluginRoot, 'template-library/decision-tree/compositions/decision_tree.html'), 'utf8');

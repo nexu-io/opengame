@@ -15,6 +15,8 @@
   border-radius: 0;
   overflow: hidden;
   isolation: isolate;
+  contain: layout style paint;
+  transform: translateZ(0);
   color: var(--motion-black-friday-ink-light);
   background: var(--bf-surface);
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--motion-black-friday-ink-light) 12%, transparent);

@@ -333,9 +333,9 @@
 /* Opt-in host-owned navigation when an embedding host provides navigation. */
 .om-application[data-host-chrome="true"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 [data-motion-studio] .om-application[data-host-chrome="true"] { background: var(--motion-panel); }
-.om-application[data-host-chrome="true"] > :is(.om-app-header, .om-app-rail), .om-application[data-host-chrome="true"] > .motion-workspace > .om-project-navigation { display: none; }
-.om-application[data-host-chrome="true"] > .motion-workspace { grid-column: 1; grid-row: 1; margin: 0; }
-[data-motion-studio] .om-application[data-host-chrome="true"] > .motion-workspace { border-radius: 0; box-shadow: none; border: 0; }
+.om-application[data-host-chrome="true"] > :is(.om-app-header, .om-app-rail), .om-application[data-host-chrome="true"] .motion-workspace > .om-project-navigation { display: none; }
+.om-application[data-host-chrome="true"] .motion-workspace { grid-column: 1; grid-row: 1; margin: 0; }
+[data-motion-studio] .om-application[data-host-chrome="true"] .motion-workspace { border-radius: 0; box-shadow: none; border: 0; }
 
 /* Measure the actual space between the brand and tools, including in library dialogs. */
 .om-creative-navigation { flex: 1 1 0; min-width: 0; container: creative-nav / inline-size; }

@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DesignError, designProjectsFor } from '../design-projects.ts';
 import { GameError, GameProjects } from '../game-projects.ts';
+import { parseCreatorProfilePublishId } from '../shared/game-persona-contract.ts';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
 import {
   webPublishTargetKinds,
@@ -11,6 +12,7 @@ import {
   type WebPublishTargetKind,
 } from '../shared/web-publish.ts';
 import type { WorkspaceStore } from '../workspace.ts';
+import { resolveCreatorProfilePublishTarget } from './creator-profile-publish.ts';
 import { buildMediaSettingsHandoff } from './media-use.ts';
 import {
   DEFAULT_SOCIAL_IMAGE_URL,
@@ -291,9 +293,18 @@ export async function resolveWebPublishTarget(
     };
   }
 
-  // targetKind === 'html' (arbitrary HTML directory or standalone .html/.htm file)
+  // targetKind === 'html' (creator profile page or arbitrary HTML directory / standalone .html/.htm file)
   const rawSourcePath = input.sourcePath?.trim();
   const explicitId = input.targetId?.trim();
+  if (!rawSourcePath && explicitId && parseCreatorProfilePublishId(explicitId)) {
+    return resolveCreatorProfilePublishTarget(
+      rootDir,
+      explicitId,
+      input.readOnly === true,
+      webPublishFor(rootDir),
+      input.title,
+    );
+  }
   if (!rawSourcePath) {
     throw new Error('INVALID_ARGUMENT: sourcePath is required when publishing html targets');
   }

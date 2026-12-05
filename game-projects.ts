@@ -5436,7 +5436,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
   const json = (status: number, data: unknown) => { res.writeHead(status, { 'Content-Type':'application/json', 'Cache-Control':'no-store' }); res.end(JSON.stringify(data)); return true; };
   try {
     const parts = url.pathname.slice(prefix.length).split('/').filter(Boolean).map(decodeURIComponent);
-    if (await gameCommunityHttp(req, res, parts, workspace, input)) return true;
+    if (await gameCommunityHttp(req, res, parts, workspace, input, url)) return true;
     const service = gameProjectsFor(workspace, runtimeRoot);
     if (!parts.length) {
       if (req.method === 'GET') return json(200, await service.catalog());

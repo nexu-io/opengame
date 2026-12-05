@@ -1915,10 +1915,7 @@ function FullUserMessageBubble({
   const { t } = useI18n();
   const isLong = useMemo(() => isLongUserQuery(text), [text]);
   const lineCount = useMemo(() => text.trim().split(/\r?\n/).length, [text]);
-  const [pinnedOpen, setPinnedOpen] = useState(false);
-  const [hoverExpanded, setHoverExpanded] = useState(false);
-  const hoverTimerRef = useRef<number | null>(null);
-  const suppressHoverRef = useRef(false);
+  const [expanded, setExpanded] = useState(false);
 
   const hasInlineMentions = Boolean(segments?.some(seg => seg.type === 'mention'));
   const attachmentByKey = useMemo(() => {
@@ -1950,53 +1947,12 @@ function FullUserMessageBubble({
     });
   }, [hasInlineMentions, segments, text, attachmentByKey, onPreviewAttachment]);
 
-  useEffect(() => () => {
-    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
-  }, []);
-
   if (!isLong) {
     return <div className="om-sa-user-bubble">{renderedContent}</div>;
   }
 
-  const expanded = pinnedOpen || hoverExpanded;
-
-  const clearHoverTimer = () => {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-  };
-
-  const handleMouseEnter = () => {
-    if (pinnedOpen || hoverExpanded || suppressHoverRef.current) return;
-    clearHoverTimer();
-    hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = null;
-      setHoverExpanded(true);
-    }, 240);
-  };
-
-  const handleMouseLeave = () => {
-    clearHoverTimer();
-    suppressHoverRef.current = false;
-    if (!pinnedOpen && hoverExpanded) {
-      setHoverExpanded(false);
-    }
-  };
-
-  const handleExpandClick = () => {
-    clearHoverTimer();
-    suppressHoverRef.current = false;
-    setPinnedOpen(true);
-    setHoverExpanded(false);
-  };
-
-  const handleCollapseClick = () => {
-    clearHoverTimer();
-    suppressHoverRef.current = true;
-    setPinnedOpen(false);
-    setHoverExpanded(false);
-  };
+  const handleExpandClick = () => setExpanded(true);
+  const handleCollapseClick = () => setExpanded(false);
 
   const metaHint = lineCount > 4
     ? t('{count} lines', { count: lineCount })
@@ -2007,8 +1963,6 @@ function FullUserMessageBubble({
       className="om-sa-user-bubble om-sa-user-bubble-collapsible"
       data-expanded={expanded || undefined}
       data-collapsed={!expanded || undefined}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
     >
       {expanded && (
         <div className="om-sa-user-bubble-bar">
@@ -2265,13 +2219,40 @@ export function ExecutionTimeline({
   const { t, locale } = useI18n();
   const [localTurnFeedback, setLocalTurnFeedback] = useState<Record<string, SuperAgentTurnFeedback | null>>({});
   const [openFeedback, setOpenFeedback] = useState<OpenTurnFeedbackState | null>(null);
+  const [copiedUserMsgId, setCopiedUserMsgId] = useState<string | null>(null);
   const feedbackSeqRef = useRef<Record<string, number>>({});
+  const copiedUserMsgTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setLocalTurnFeedback({});
     setOpenFeedback(null);
+    setCopiedUserMsgId(null);
     feedbackSeqRef.current = {};
+    if (copiedUserMsgTimerRef.current !== null) {
+      window.clearTimeout(copiedUserMsgTimerRef.current);
+      copiedUserMsgTimerRef.current = null;
+    }
   }, [chat.id]);
+
+  useEffect(() => () => {
+    if (copiedUserMsgTimerRef.current !== null) {
+      window.clearTimeout(copiedUserMsgTimerRef.current);
+      copiedUserMsgTimerRef.current = null;
+    }
+  }, []);
+
+  const handleCopyUserMessage = (messageId: string, fullText: string) => {
+    if (!fullText) return;
+    onCopyText(fullText);
+    setCopiedUserMsgId(messageId);
+    if (copiedUserMsgTimerRef.current !== null) {
+      window.clearTimeout(copiedUserMsgTimerRef.current);
+    }
+    copiedUserMsgTimerRef.current = window.setTimeout(() => {
+      setCopiedUserMsgId(prev => (prev === messageId ? null : prev));
+      copiedUserMsgTimerRef.current = null;
+    }, 1500);
+  };
 
   const getTurnFeedback = (turnId: string): SuperAgentTurnFeedback | null =>
     Object.hasOwn(localTurnFeedback, turnId)
@@ -2470,14 +2451,32 @@ export function ExecutionTimeline({
                       attachments={turn.user.attachments}
                       onPreviewAttachment={onPreviewAttachment}
                     />
-                    {sentTime && (
-                      <time
-                        className="om-sa-user-time"
-                        dateTime={new Date(turn.user.createdAt).toISOString()}
-                        title={sentTime.full}
+                    {(sentTime || Boolean(turn.user.text.trim())) && (
+                      <div
+                        className="om-sa-user-meta"
+                        data-copied={copiedUserMsgId === turn.user.id ? 'true' : undefined}
                       >
-                        {sentTime.short}
-                      </time>
+                        {sentTime && (
+                          <time
+                            className="om-sa-user-time"
+                            dateTime={new Date(turn.user.createdAt).toISOString()}
+                            title={sentTime.full}
+                          >
+                            {sentTime.short}
+                          </time>
+                        )}
+                        {turn.user.text.trim() && (
+                          <Tooltip label={copiedUserMsgId === turn.user.id ? t('Copied') : t('Copy message')}>
+                            <IconButton
+                              variant="plain"
+                              className="om-sa-turn-action-btn om-sa-user-copy-btn"
+                              aria-label={t('Copy message')}
+                              onClick={() => handleCopyUserMessage(turn.user!.id, turn.user!.text)}
+                              icon={<RemixIcon name={copiedUserMsgId === turn.user.id ? 'check-line' : 'file-copy-line'} size={13} />}
+                            />
+                          </Tooltip>
+                        )}
+                      </div>
                     )}
                   </div>
                 </article>

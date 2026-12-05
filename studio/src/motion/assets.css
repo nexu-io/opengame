@@ -86,7 +86,8 @@
   .om-asset-composer { width: 400px; padding: var(--motion-space-20); }
 }
 @container asset-workspace (max-width: 700px) {
-  .om-assets-page { flex-direction: column; overflow-y: auto; }
+  .om-assets-page { flex-direction: column; }
+  .om-assets-page:not([data-previewing="true"]) { overflow-y: auto; }
 
   .om-assets-main { padding: var(--motion-space-16); }
   .om-assets-heading { align-items: flex-start; flex-wrap: wrap; }
@@ -254,7 +255,7 @@
 
 /* Single-file workspace: filmstrip, selected bytes and immutable version history. */
 .om-asset-workspace { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.om-asset-workspace-header { display: flex; align-items: center; gap: var(--motion-space-12); padding: var(--motion-space-10) var(--motion-space-16); flex: none; }
+.om-asset-workspace-header { display: flex; align-items: center; gap: var(--motion-space-10); min-height: 44px; box-sizing: border-box; padding: var(--motion-space-6) var(--motion-space-14); flex: none; background: var(--motion-bg); border-bottom: 1px solid var(--motion-border-subtle); }
 .om-asset-workspace-header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .om-asset-workspace-actions { margin-inline-start: auto; flex: none; display: flex; align-items: center; gap: var(--motion-space-8); }
 .om-asset-workspace-header > button { flex: none; }

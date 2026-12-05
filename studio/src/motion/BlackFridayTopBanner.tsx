@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useEffect, useState, type CSSProperties, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import flameArtUrl from './bf-dusk-flame.jpg';
@@ -17,7 +17,7 @@ let impressionReported = false;
 export function resetBlackFridayImpression() { impressionReported = false; }
 
 /** `onClose` is the visitor's dismissal; `onExpire` hides the banner when the campaign window ends while the page is open. */
-export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onClose: () => void; onExpire?: () => void; trackingPage: CreativePage }) {
+export const BlackFridayTopBanner = memo(function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onClose: () => void; onExpire?: () => void; trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const [time, setTime] = useState(() => readBlackFridayCountdown());
 
@@ -125,4 +125,4 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       </Button>
     </aside>
   );
-}
+});

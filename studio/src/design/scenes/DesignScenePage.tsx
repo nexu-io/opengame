@@ -16,6 +16,7 @@ import { GallerySearchField } from '../../motion/GalleryFilters';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import designArtwork from '../../motion/scene-art/studio-glass-sculpture.avif';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
+import { useOptionalWorkspaceChrome } from '../../motion/WorkspaceChromeContext';
 import { BrandKitPicker, type SelectedBrandKit } from '../BrandKitPicker';
 import { designClient, peekCachedDesignSkills, peekCachedDesignTemplates } from '../designClient';
 import { DesignProjectList } from '../DesignProjectList';
@@ -50,6 +51,7 @@ export function DesignScenePage({
   onStartScenario?: () => void;
 }) {
   const { t, locale } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
   const { info: integrationInfo } = useIntegrationInfo();
   const toast = useToast();
   const showToast = toast.showToast;
@@ -376,6 +378,7 @@ export function DesignScenePage({
       {!scenario ? (
         <>
           <header className="om-studio-bar">
+            {chrome?.collapsedNavLeading}
             <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={onExplore}>
               {t('Explore')}
             </Button>
@@ -383,6 +386,9 @@ export function DesignScenePage({
             <nav className="om-asset-tabs" aria-label={t('Scenes')}>
               <DesignSceneTabs activeTab={scene} onSelectDesignScene={onSelectDesignScene} />
             </nav>
+            {chrome?.collapsedNavTrailing && (
+              <div className="om-studio-bar-global-trailing">{chrome.collapsedNavTrailing}</div>
+            )}
           </header>
           <div className="om-design-scroll-body">
             <div className="om-design-page">

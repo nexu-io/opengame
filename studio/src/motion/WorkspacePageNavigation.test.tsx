@@ -202,6 +202,7 @@ it.each(settingsSections)('restores a copied %s page on a fresh mount', async se
       expect(container.querySelector('[role=tab][data-state=active]') || container.querySelector('a[download]')).toBeTruthy();
       expect(container.querySelector('a[download]')?.getAttribute('href')).toBe('/connect/config?host=claude');
     } else if (section === 'brand-kit') expect(document.querySelector('.om-gallery-collection-tabs [aria-current=page]')?.textContent).toContain('Official collection');
+    else if (section === 'profile') expect(container.querySelector('[data-creator-profile-page]')).toBeTruthy();
     else expect(container.querySelector('.om-settings-sections [aria-current=page]')?.textContent).toBeTruthy();
     expect(location.hash).toContain('t=12');
   }
@@ -516,12 +517,16 @@ it('keeps Assets and editor drafts mounted across page history and restores the 
   expect(page().assets).toBe(true);
   const assetDraft = container.querySelector<HTMLInputElement>('[aria-label="Asset draft"]')!;
   assetDraft.value = 'Keep asset prompt';
-  await accountAction('Brand Kit');
-  expect(page()).toMatchObject({ assets: false, settings: 'brand-kit' });
+  await click('Account menu');
+  const accountMenuLabels = [...document.querySelectorAll<HTMLElement>('.om-account-menu [role="menuitem"] .om-menu-label')].map(node => node.textContent);
+  expect(accountMenuLabels).not.toContain('Brand Kit');
+  expect(accountMenuLabels).not.toContain('Game persona');
+  const creatorProfileItem = [...document.querySelectorAll<HTMLElement>('.om-account-menu [role="menuitem"]')].find(node => node.querySelector('.om-menu-label')?.textContent === 'Creator profile');
+  expect(creatorProfileItem, 'Creator profile').toBeTruthy();
+  await act(async () => creatorProfileItem!.click());
+  expect(page()).toMatchObject({ assets: false, settings: 'profile' });
   expect(container.querySelector<HTMLElement>('.om-assets-host')?.hidden).toBe(true);
-  await click('New Brand Kit');
-  expect(page().brandKit).toBe('new');
-  await click('All brand kits'); await click('Close Brand Kit'); await click('Library');
+  await click('Library');
   expect(page()).toMatchObject({ assets: true, settings: null, brandKit: null });
   expect(container.querySelector('[aria-label="Asset draft"]')).toBe(assetDraft);
   expect(assetDraft.value).toBe('Keep asset prompt');
@@ -2438,13 +2443,9 @@ it('surfaces Game Studio in the Explore spotlight carousel and featured showcase
   expect(location.pathname).toBe('/agent');
 });
 
-it('opens Game mode from the top Super Agent navigation and New task while letting Clear mode return to the Agent home', async () => {
-  history.replaceState(null, '', '/agent');
+it('opens default Agent mode from New task while letting users manually enter and clear Game or Design modes', async () => {
+  history.replaceState(null, '', '/agent?mode=game');
   await mount();
-  expect(container.querySelector('.om-sa-home')).not.toBeNull();
-
-  await click('New task');
-  expect(location.pathname + location.search).toBe('/agent?mode=game');
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('game');
   expect(container.querySelector('.om-sa-home')).toBeNull();
   expect(container.querySelector('.om-sa-active-mode-pill .om-sa-mode-select [data-select-arrow]')).not.toBeNull();
@@ -2453,23 +2454,20 @@ it('opens Game mode from the top Super Agent navigation and New task while letti
   expect(location.pathname + location.search).toBe('/agent');
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
 
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
-  expect(location.pathname + location.search).toBe('/agent?mode=game');
-  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('game');
-
-  // Browser Back from New task returns to `/agent` and must restore CreationHome instead of staying pinned in Game mode.
-  await traverse(-1);
-  expect(location.pathname + location.search).toBe('/agent');
-  expect(container.querySelector('.om-sa-home')).not.toBeNull();
-  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBeNull();
-
   await act(async () => ([...container.querySelectorAll<HTMLButtonElement>('.om-sa-starter-card')]
     .find(card => card.textContent?.includes('Design Studio'))!).click());
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('design');
 
+  // New task returns to default Super Agent home (`/agent`) without forcing Game mode.
   await click('New task');
-  expect(location.pathname + location.search).toBe('/agent?mode=game');
-  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('game');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBeNull();
+
+  // Sidebar New task button also stays on default `/agent` home.
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
 });
 
 it('returns to the originating Super Agent conversation from Assets back action and top-nav Super Agent', async () => {
@@ -2548,7 +2546,83 @@ it('returns to the originating Super Agent conversation from Assets back action 
   await click('Swan Coin Pond');
   expect(location.pathname).toBe(`/agent/${chatId}`);
 
-  // Clicking New task while on the conversation starts a fresh Game mode home.
+  // Clicking New task while on the conversation starts a fresh default Agent home.
   await click('New task');
-  expect(location.pathname + location.search).toBe('/agent?mode=game');
+  expect(location.pathname + location.search).toBe('/agent');
+});
+
+it('keeps a single top header without AppCollapsedTopBar when collapsing the sidebar and round-tripping Agent -> Assets -> Agent', async () => {
+  const chatId = 'chat-collapsed-header-1';
+  const assetId = 'b7a9effc-4061-4e94-984d-efb36be28314';
+  const versionId = '32c6af19-ac66-4981-be02-1ff4858f4c6c';
+  const mockChat = {
+    id: chatId,
+    title: 'Espresso Pour',
+    engine: 'codex',
+    model: 'default',
+    reasoning: 'default',
+    permissionMode: 'auto',
+    state: 'idle',
+    createdAt: 1000,
+    updatedAt: 2000,
+    messages: [
+      { id: 'u1', role: 'user', text: 'Make a coffee video', createdAt: 1000 },
+      { id: 'a1', role: 'assistant', text: 'Done.', createdAt: 2000 },
+    ],
+    artifacts: [
+      {
+        id: 'game:espresso',
+        kind: 'game-project',
+        title: 'Espresso Pour',
+        gameId: 'espresso',
+        createdAt: 1400,
+        updatedAt: 1400,
+      },
+      {
+        id: `asset:${assetId}:${versionId}`,
+        kind: 'asset-video',
+        title: 'Coffee Beans',
+        assetId,
+        versionId,
+        previewUrl: `/motion-api/assets/${assetId}/versions/${versionId}/file`,
+        mimeType: 'video/mp4',
+        createdAt: 1500,
+        updatedAt: 1500,
+      },
+    ],
+    approvals: [],
+  };
+  const baseFetcher = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
+    const url = new URL(input, location.origin);
+    if (url.pathname.endsWith(`/super-agent/chats/${chatId}`)) return Response.json({ conversation: mockChat });
+    if (url.pathname.endsWith('/super-agent/chats')) return Response.json({ conversations: [mockChat] });
+    return baseFetcher(input, init);
+  });
+
+  localStorage.setItem('openmotion.app-sidebar.open', '0');
+  history.replaceState(null, '', `/agent/${chatId}`);
+  await mount();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+
+  // Collapsed sidebar on Super Agent embeds nav controls inside the single Agent header instead of stacking AppCollapsedTopBar.
+  expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
+  const streamHead = container.querySelector('.om-sa-stream-head');
+  expect(streamHead).not.toBeNull();
+  expect(streamHead?.querySelector('button[aria-label="Open sidebar"]')).not.toBeNull();
+
+  // Open an asset detail page from Agent: still zero stacked AppCollapsedTopBar above the detail header.
+  const openInAssetsBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Open in Assets"]');
+  expect(openInAssetsBtn).toBeTruthy();
+  await act(async () => { openInAssetsBtn!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(location.pathname).toBe(`/assets/${assetId}`);
+  expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
+
+  // Return to Super Agent: still a single Agent header with inline collapsed controls and no duplicate top bar.
+  const backToAgentBtn = button('Back to Super Agent');
+  expect(backToAgentBtn).toBeTruthy();
+  await act(async () => { backToAgentBtn.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(location.pathname).toBe(`/agent/${chatId}`);
+  expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
+  expect(container.querySelector('.om-sa-stream-head button[aria-label="Open sidebar"]')).not.toBeNull();
 });

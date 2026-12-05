@@ -353,7 +353,7 @@ describe("workspace route registry", () => {
   it("resolves active routes, tracking pages, and arrival views consistently", () => {
     const defaultRoot = readWorkspacePage("");
     expect(resolveActiveWorkspaceRoute(defaultRoot, { templatesPage: false, standaloneMcp: false }).id).toBe("agent");
-    expect(defaultRoot.superAgentMode).toBe("game");
+    expect(defaultRoot.superAgentMode).toBeUndefined();
     expect(resolveRouteArrival(defaultRoot, false)).toBe("agent");
     expect(isWorkspacePageOpen(defaultRoot, false)).toBe(true);
 

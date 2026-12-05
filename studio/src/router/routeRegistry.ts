@@ -7,6 +7,7 @@ export type WorkspaceRouteId =
   | 'agent'
   | 'mcp'
   | 'brand-kit'
+  | 'profile'
   | 'settings'
   | 'model-overview'
   | 'model-hub'
@@ -83,6 +84,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     standalone: true,
     trackingPage: 'brand_kit',
     matches: page => page.settings === 'brand-kit',
+  },
+  {
+    id: 'profile',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'explore',
+    matches: page => page.settings === 'profile',
   },
   {
     id: 'settings',

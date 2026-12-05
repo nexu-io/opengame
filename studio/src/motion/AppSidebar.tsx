@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Modality } from '../../../shared/gateway';
 import type { ScenarioId } from '../../../shared/scenarios';
@@ -43,7 +43,7 @@ import { destinationTarget, reportCreativeClick, type CreativePage } from './exp
 import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
-import { PricingEntry } from './PricingEntry';
+import { PricingEntry, PromoAwarePricingEntry } from './PricingEntry';
 import type { SoundTabId } from './soundTabs';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -130,7 +130,16 @@ export function preloadSidebarFlyoutMenus(): Promise<unknown[]> {
 const FLYOUT_GUTTER_PX = 8;
 const FLYOUT_OPEN_DELAY_MS = 75;
 const FLYOUT_CLOSE_DELAY_MS = 150;
-const FLYOUT_MIN_HEIGHT_PX = 416;
+const FLYOUT_VIEWPORT_MARGIN_PX = 12;
+const FLYOUT_ROW_ALIGN_OFFSET_PX = 8;
+const FLYOUT_ESTIMATED_HEIGHT_PX: Record<SidebarFlyoutId, number> = {
+  agent: 416,
+  image: 416,
+  video: 416,
+  audio: 416,
+  studios: 340,
+  mcp: 220,
+};
 
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
 
@@ -605,22 +614,32 @@ export function AppSidebar({
     }
   }, []);
 
-  const computeFlyoutCoords = useCallback((anchorEl?: HTMLElement | null) => {
+  const computeFlyoutCoords = useCallback((
+    id: SidebarFlyoutId,
+    anchorEl?: HTMLElement | null,
+    measuredHeight?: number,
+  ) => {
     const sidebarEl = sidebarRef.current;
     if (!sidebarEl || sidebarEl.closest('[aria-hidden="true"]')) return null;
     const sidebarRect = sidebarEl.getBoundingClientRect();
     const left = Math.round(sidebarRect.right) || 240;
-    const baseTop = Math.round(sidebarRect.top) + 48;
-    const rowBottom = anchorEl ? Math.round(anchorEl.getBoundingClientRect().bottom) : baseTop;
-    const maxTop = Math.max(baseTop, window.innerHeight - FLYOUT_MIN_HEIGHT_PX - 12);
-    const top = rowBottom > baseTop + FLYOUT_MIN_HEIGHT_PX
-      ? Math.min(Math.max(baseTop, rowBottom - FLYOUT_MIN_HEIGHT_PX + 24), maxTop)
-      : baseTop;
+    const minTop = Math.max(FLYOUT_VIEWPORT_MARGIN_PX, Math.round(sidebarRect.top) + 8);
+    const availableHeight = Math.max(240, window.innerHeight - minTop - FLYOUT_VIEWPORT_MARGIN_PX);
+    const panelHeight = Math.min(
+      measuredHeight && measuredHeight > 0 ? Math.ceil(measuredHeight) : FLYOUT_ESTIMATED_HEIGHT_PX[id],
+      availableHeight,
+    );
+    const anchorRect = anchorEl?.getBoundingClientRect();
+    const desiredTop = anchorRect
+      ? Math.round(anchorRect.top) - FLYOUT_ROW_ALIGN_OFFSET_PX
+      : minTop;
+    const maxTop = Math.max(minTop, window.innerHeight - panelHeight - FLYOUT_VIEWPORT_MARGIN_PX);
+    const top = Math.min(Math.max(minTop, desiredTop), maxTop);
     return {
       left,
       top,
-      maxWidth: Math.max(280, window.innerWidth - left - FLYOUT_GUTTER_PX - 12),
-      maxHeight: Math.max(240, window.innerHeight - top - 12),
+      maxWidth: Math.max(280, window.innerWidth - left - FLYOUT_GUTTER_PX - FLYOUT_VIEWPORT_MARGIN_PX),
+      maxHeight: Math.max(240, window.innerHeight - top - FLYOUT_VIEWPORT_MARGIN_PX),
     };
   }, []);
 
@@ -636,7 +655,7 @@ export function AppSidebar({
     if (inDrawer) return;
     if (id !== 'studios') prefetchStudioTarget(id);
     activeAnchorRef.current = anchorEl ?? null;
-    const coords = computeFlyoutCoords(anchorEl);
+    const coords = computeFlyoutCoords(id, anchorEl);
     if (coords) setFlyoutCoords(coords);
     setOpenFlyout(id);
   }, [inDrawer, computeFlyoutCoords]);
@@ -754,7 +773,8 @@ export function AppSidebar({
       closeFlyoutNow();
     };
     const onResize = () => {
-      const coords = computeFlyoutCoords(activeAnchorRef.current);
+      const panel = flyoutRef.current?.firstElementChild as HTMLElement | null;
+      const coords = computeFlyoutCoords(openFlyout, activeAnchorRef.current, panel?.getBoundingClientRect().height);
       if (coords) setFlyoutCoords(coords);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -766,6 +786,30 @@ export function AppSidebar({
       window.removeEventListener('resize', onResize);
     };
   }, [openFlyout, closeFlyoutNow, computeFlyoutCoords]);
+
+  useLayoutEffect(() => {
+    if (!openFlyout) return;
+    const panel = flyoutRef.current?.firstElementChild as HTMLElement | null;
+    if (!panel) return;
+    const syncPosition = () => {
+      const coords = computeFlyoutCoords(openFlyout, activeAnchorRef.current, panel.getBoundingClientRect().height);
+      if (!coords) return;
+      setFlyoutCoords(prev => (
+        prev
+        && prev.left === coords.left
+        && prev.top === coords.top
+        && prev.maxWidth === coords.maxWidth
+        && prev.maxHeight === coords.maxHeight
+          ? prev
+          : coords
+      ));
+    };
+    syncPosition();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncPosition);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [openFlyout, computeFlyoutCoords]);
 
   const toggleStudios = () => {
     closeFlyoutNow();
@@ -1415,10 +1459,157 @@ export function AppSidebar({
   );
 }
 
+export type AppCollapsedNavLeadingProps = Pick<
+  AppNavigationProps,
+  | 'onNewTask'
+  | 'onSelectChat'
+  | 'onNavigate'
+  | 'onChooseStudio'
+  | 'onOpenScenario'
+  | 'onOpenScenarioHub'
+  | 'openSettings'
+  | 'openAsset'
+  | 'onCommunity'
+  | 'onSkill'
+  | 'onOpenDesignScene'
+  | 'onOpenDesignProject'
+  | 'onOpenMotionProject'
+  | 'onOpenGame'
+  | 'onOpenBrandKit'
+  | 'onOpenMcp'
+  | 'onNotify'
+  | 'destination'
+> & {
+  onExpand: () => void;
+  overlay?: boolean;
+};
+
+export function AppCollapsedNavLeading({
+  onExpand,
+  onNewTask,
+  onSelectChat,
+  onNavigate,
+  onChooseStudio,
+  onOpenScenario,
+  onOpenScenarioHub,
+  openSettings,
+  openAsset,
+  onCommunity,
+  onSkill,
+  onOpenDesignScene,
+  onOpenDesignProject,
+  onOpenMotionProject,
+  onOpenGame,
+  onOpenBrandKit,
+  onOpenMcp,
+  onNotify,
+  destination,
+  overlay = false,
+}: AppCollapsedNavLeadingProps) {
+  const { t } = useI18n();
+  const { openAssets } = useWorkspaceChrome();
+  return (
+    <div className={overlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
+      <Tooltip label={t('Open sidebar')} side="bottom">
+        <IconButton
+          variant="ghost"
+          type="button"
+          className="motion-icon-button"
+          aria-label={t('Open sidebar')}
+          onClick={onExpand}
+          icon={<RemixIcon name="side-bar-line" size={16} />}
+        />
+      </Tooltip>
+      <Tooltip label={t('New task')} side="bottom">
+        <IconButton
+          variant="ghost"
+          type="button"
+          className="motion-icon-button"
+          aria-label={t('New task')}
+          onClick={onNewTask}
+          icon={<RemixIcon name="edit-line" size={16} />}
+        />
+      </Tooltip>
+      <WorkspaceSearchTrigger
+        onSkill={onSkill}
+        destination={destination}
+        onLibrary={openAssets}
+        onAccount={() => openSettings('account')}
+        onAsset={openAsset}
+        onScene={onNavigate}
+        onStudio={onChooseStudio}
+        onCommunity={onCommunity}
+        onNewAgentChat={onNewTask}
+        onAgentChat={onSelectChat}
+        onOpenDesignScene={onOpenDesignScene}
+        onOpenDesignProject={onOpenDesignProject}
+        onOpenMotionProject={onOpenMotionProject}
+        onOpenGame={onOpenGame}
+        onOpenBrandKit={onOpenBrandKit}
+        onOpenMcp={onOpenMcp}
+        onOpenSettings={openSettings}
+        onOpenScenario={id => onOpenScenario?.(id)}
+        onOpenScenarioHub={onOpenScenarioHub}
+        onNotify={onNotify}
+      />
+    </div>
+  );
+}
+
+export type AppCollapsedNavTrailingProps = Pick<
+  AppNavigationProps,
+  'settings' | 'openSettings' | 'trackingPage' | 'onNotify'
+> & {
+  sidebarCollapsed?: boolean;
+  showPricing?: boolean;
+  promoBannerMounted?: boolean;
+  includeWindowControls?: boolean;
+};
+
+export function AppCollapsedNavTrailing({
+  settings,
+  openSettings,
+  trackingPage,
+  onNotify,
+  sidebarCollapsed = true,
+  showPricing = true,
+  promoBannerMounted = false,
+  includeWindowControls = true,
+}: AppCollapsedNavTrailingProps) {
+  if (!sidebarCollapsed && !showPricing) return null;
+  return (
+    <div className="om-app-inline-nav-trailing">
+      {sidebarCollapsed && (
+        <div className="om-app-header-links">
+          <CommunityLink />
+          <GitHubLink />
+        </div>
+      )}
+      {showPricing && (
+        promoBannerMounted ? (
+          <PromoAwarePricingEntry promoBannerMounted trackingPage={trackingPage} layout="sidebar" />
+        ) : (
+          <PricingEntry trackingPage={trackingPage} layout="sidebar" />
+        )
+      )}
+      {sidebarCollapsed && (
+        <ApplicationAccountMenu
+          variant="header"
+          settings={settings}
+          openSettings={openSettings}
+          trackingPage={trackingPage}
+        />
+      )}
+      {sidebarCollapsed && includeWindowControls && <DesktopWindowControls />}
+    </div>
+  );
+}
+
 export function AppCollapsedTopBar({
   sidebarCollapsed = true,
   variant = 'bar',
   overDarkHero = false,
+  scrolled = false,
   hidePricing = false,
   currentPage,
   onExpand,
@@ -1470,12 +1661,11 @@ export function AppCollapsedTopBar({
   sidebarCollapsed?: boolean;
   variant?: 'bar' | 'overlay';
   overDarkHero?: boolean;
+  scrolled?: boolean;
   hidePricing?: boolean;
   onExpand: () => void;
   pageTitle?: string;
 }) {
-  const { t } = useI18n();
-  const { openAssets } = useWorkspaceChrome();
   const isOverlay = variant === 'overlay';
 
   return (
@@ -1483,54 +1673,33 @@ export function AppCollapsedTopBar({
       className="om-app-collapsed-bar"
       data-variant={variant}
       data-over-dark-hero={overDarkHero || undefined}
+      data-scrolled={scrolled || undefined}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
     >
       <div className="om-app-collapsed-bar-left">
         {sidebarCollapsed && (
-          <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
-            <Tooltip label={t('Open sidebar')} side="bottom">
-              <IconButton
-                variant="ghost"
-                type="button"
-                className="motion-icon-button"
-                aria-label={t('Open sidebar')}
-                onClick={onExpand}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
-              />
-            </Tooltip>
-            <Tooltip label={t('New task')} side="bottom">
-              <IconButton
-                variant="ghost"
-                type="button"
-                className="motion-icon-button"
-                aria-label={t('New task')}
-                onClick={onNewTask}
-                icon={<RemixIcon name="edit-line" size={16} />}
-              />
-            </Tooltip>
-            <WorkspaceSearchTrigger
-              onSkill={onSkill}
-              destination={destination}
-              onLibrary={openAssets}
-              onAccount={() => openSettings('account')}
-              onAsset={openAsset}
-              onScene={onNavigate}
-              onStudio={onChooseStudio}
-              onCommunity={onCommunity}
-              onNewAgentChat={onNewTask}
-              onAgentChat={onSelectChat}
-              onOpenDesignScene={onOpenDesignScene}
-              onOpenDesignProject={onOpenDesignProject}
-              onOpenMotionProject={onOpenMotionProject}
-              onOpenGame={onOpenGame}
-              onOpenBrandKit={onOpenBrandKit}
-              onOpenMcp={onOpenMcp}
-              onOpenSettings={openSettings}
-              onOpenScenario={id => onOpenScenario?.(id)}
-              onOpenScenarioHub={onOpenScenarioHub}
-              onNotify={onNotify}
-            />
-          </div>
+          <AppCollapsedNavLeading
+            overlay={isOverlay}
+            onExpand={onExpand}
+            onNewTask={onNewTask}
+            onSelectChat={onSelectChat}
+            onNavigate={onNavigate}
+            onChooseStudio={onChooseStudio}
+            onOpenScenario={onOpenScenario}
+            onOpenScenarioHub={onOpenScenarioHub}
+            openSettings={openSettings}
+            openAsset={openAsset}
+            onCommunity={onCommunity}
+            onSkill={onSkill}
+            onOpenDesignScene={onOpenDesignScene}
+            onOpenDesignProject={onOpenDesignProject}
+            onOpenMotionProject={onOpenMotionProject}
+            onOpenGame={onOpenGame}
+            onOpenBrandKit={onOpenBrandKit}
+            onOpenMcp={onOpenMcp}
+            onNotify={onNotify}
+            destination={destination}
+          />
         )}
         {!isOverlay && sidebarCollapsed && <span className="om-app-collapsed-divider" aria-hidden="true" />}
         {!isOverlay && (pageTitle ? (

@@ -39,6 +39,9 @@ export default mergeConfig(studioConfig, defineConfig({
       // ws: game rooms use a WebSocket on /motion-api/games/:id/rooms/:room.
       const backendProxy = { target: target.origin, changeOrigin: false, ws: true };
       return {
+        define: {
+          __OPENMOTION_DEV_BACKEND_ORIGIN__: JSON.stringify(target.origin),
+        },
         server: {
           host: '127.0.0.1',
           proxy: {

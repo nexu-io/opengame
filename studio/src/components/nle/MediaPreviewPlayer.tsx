@@ -7,7 +7,7 @@ import { VolumeControl } from "../../player/components/VolumeControl";
 import { SpeedMenu } from "../../player/components/SpeedMenu";
 import { formatTime } from "../../player/lib/time";
 import { usePlayerStore } from "../../player/store/playerStore";
-import { releaseMediaElement } from "../../utils/releaseMediaElement";
+import { bindMediaElementSource } from "../../utils/releaseMediaElement";
 import { AudioPreviewWaveform } from "./AudioPreviewWaveform";
 import "../../../../packages/design-system/studio/discovery.css";
 import "./audioPreview.css";
@@ -34,8 +34,8 @@ export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform,
     media.current.playbackRate = rate;
   }, [volume, muted, rate]);
   useEffect(() => {
-    const element = media.current;
-    return () => releaseMediaElement(element);
+    if (failed) return;
+    return bindMediaElementSource(media.current, url);
   }, [url, kind, failed]);
   const toggle = () => {
     if (!media.current) return;

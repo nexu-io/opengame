@@ -4,8 +4,10 @@ import { assetMediaUrl, assetVersion, type AssetReference, type LibraryAsset } f
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { AssetPreview } from './AssetBrowser';
+import { PricingEntry } from './PricingEntry';
 import { ResizablePane } from './ResizablePane';
 import { Tooltip } from '../components/ui/Tooltip';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 
 function formatAssetSize(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -94,14 +96,15 @@ function AssetVersionItem({ preview, selected, onSelect, children }: { preview: 
   </Button>;
 }
 
-export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, taskControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, onBack, onVersion, onUpdate, onEdit, onReference, onFirstFrame, onOpenReference, onUpload, onDownload }: {
+export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, taskControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, embedGlobalChrome = false, onBack, onVersion, onUpdate, onEdit, onReference, onFirstFrame, onOpenReference, onUpload, onDownload }: {
   asset: LibraryAsset; versionId: string; active: boolean; uploading: boolean; saving?: boolean; navigation: ReactNode; editor?: ReactNode; taskControls?: ReactNode;
-  backLabel?: string; modelDisplayName?: string; voiceName?: string; durationLabel?: string; editLabel?: string;
+  backLabel?: string; modelDisplayName?: string; voiceName?: string; durationLabel?: string; editLabel?: string; embedGlobalChrome?: boolean;
   onBack: () => void; onVersion: (id: string) => void;
   onUpdate: (changes: Record<string, unknown>) => Promise<boolean | void>; onEdit: () => void; onFirstFrame?: () => void; onReference?: () => void;
   onOpenReference: (reference: AssetReference) => void; onUpload: () => void; onDownload: () => void;
 }) {
   const { t, formatDate } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
   const editing = Boolean(editor);
   const viewer = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -115,10 +118,15 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
   const number = asset.versions.findIndex(v => v.id === version.id) + 1;
   const update = async (changes: Record<string, unknown>) => { if (!saving) await onUpdate(changes); };
   return <section className="om-asset-workspace" aria-label={t('Asset preview')} data-editing={editing}>
-    <header className="om-asset-workspace-header">
+    <header className="om-asset-workspace-header" data-global-chrome={embedGlobalChrome || undefined}>
+      {embedGlobalChrome && chrome?.collapsedNavLeading}
       <Button variant="plain" className="om-nav-item" onClick={onBack}><RemixIcon name="arrow-left-line" size={16} />{backLabel ?? t('All assets')}</Button>
       <Tooltip label={asset.name} wrap><strong>{asset.name}</strong></Tooltip><span className="om-badge">V{number}</span>
-      <div className="om-asset-workspace-actions">{taskControls}<a className="om-button" href={assetMediaUrl(asset.id, version.id) + '?download=1'} download onClick={onDownload}><RemixIcon name="download-2-line" size={15} />{t('Download')}</a></div>
+      <div className="om-asset-workspace-actions">
+        {taskControls}
+        <a className="om-button" href={assetMediaUrl(asset.id, version.id) + '?download=1'} download onClick={onDownload}><RemixIcon name="download-2-line" size={15} />{t('Download')}</a>
+        {embedGlobalChrome && (chrome?.collapsedNavTrailing ?? <PricingEntry trackingPage="creative_studio" layout="sidebar" />)}
+      </div>
     </header>
     <div className="om-asset-workspace-body">
       <ResizablePane className="om-asset-filmstrip om-surface-divider" storageKey="motion-asset-filmstrip-width" initial={150} min={112} max={280} edge="right" label={t('Resize asset navigation')}>

@@ -3,6 +3,7 @@ import { useI18n } from '../i18n/I18n';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
+import { usePromoBannerCollapsed } from './promoBannerCollapseStore';
 import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 import { useAccountSummary } from './AccountSettings';
@@ -78,4 +79,19 @@ export function PricingEntry({
       )}
     </a>
   );
+}
+
+/** Leaf wrapper that hides header Pricing/Upgrade while the top promo banner is expanded on screen. */
+export function PromoAwarePricingEntry({
+  promoBannerMounted,
+  trackingPage,
+  layout = 'sidebar',
+}: {
+  promoBannerMounted: boolean;
+  trackingPage: CreativePage;
+  layout?: 'header' | 'sidebar';
+}) {
+  const promoBannerCollapsed = usePromoBannerCollapsed();
+  if (promoBannerMounted && !promoBannerCollapsed) return null;
+  return <PricingEntry trackingPage={trackingPage} layout={layout} />;
 }

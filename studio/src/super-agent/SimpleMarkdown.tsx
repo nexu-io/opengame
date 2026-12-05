@@ -4,6 +4,7 @@ import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { PreviewLink } from './PreviewLink';
+import { isRelativeInternalAppHref } from './internalLinkRouting';
 
 type TableAlign = 'left' | 'center' | 'right';
 
@@ -198,9 +199,13 @@ export function parseBlocks(source: string): Block[] {
   return blocks;
 }
 
-function isInternalAppHref(raw: string): boolean {
+function isInternalMediaApiHref(raw: string): boolean {
   const trimmed = raw.trim();
   return trimmed.startsWith('/api/') || trimmed.startsWith('/motion-api/');
+}
+
+function isInternalAppHref(raw: string): boolean {
+  return isRelativeInternalAppHref(raw);
 }
 
 function safeHref(raw: string): string | null {
@@ -218,10 +223,15 @@ function safeHref(raw: string): string | null {
 
 function safeImageSrc(raw: string): string | null {
   const trimmed = raw.trim();
-  if (isInternalAppHref(trimmed)) {
+  if (isInternalMediaApiHref(trimmed)) {
     return trimmed;
   }
-  return safeHref(trimmed);
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
 }
 
 const LOCAL_FILE_EXT_RE = /\.(?:md|markdown|mdx|txt|json|jsonl|csv|tsx?|jsx?|mjs|cjs|css|scss|less|html?|py|sh|ya?ml|svg|png|jpe?g|webp|gif|pdf|glb|glsl|wgsl|xml)$/i;

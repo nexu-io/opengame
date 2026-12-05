@@ -12,6 +12,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from '../com
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { PoolItemPreviewDialog, PoolThumb } from './PoolItemPreview';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 
 const QUICK_RUN_MENU_LIMIT = 5;
 
@@ -92,6 +93,7 @@ export function ScenarioHeader({
   busy,
 }: ScenarioHeaderProps) {
   const { t, formatDate } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [previewItem, setPreviewItem] = useState<PoolItem | null>(null);
@@ -155,6 +157,7 @@ export function ScenarioHeader({
   return (
     <header className="om-scenario-header">
       <div className="om-scenario-header-lead">
+        {chrome?.collapsedNavLeading}
         <div className="om-scenario-header-back">
           {breadcrumb ?? (
             <Button
@@ -498,6 +501,7 @@ export function ScenarioHeader({
             </MenuItem>
           </Menu>
         </div>
+        {chrome?.collapsedNavTrailing}
       </div>
 
       <PoolItemPreviewDialog

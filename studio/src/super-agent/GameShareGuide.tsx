@@ -168,7 +168,15 @@ export function GameShareGuide({ gameId, eligible, children }: {
     }
     const measure = () => {
       const rect = targetRef.current?.getBoundingClientRect();
-      setAnchor(rect && rect.width > 0 ? { x: rect.left + rect.width * 0.72, y: rect.bottom - 6 } : null);
+      if (!rect || rect.width <= 0) {
+        setAnchor(null);
+        return;
+      }
+      const rawX = rect.left + rect.width * 0.72;
+      const minX = Math.min(260, Math.max(24, window.innerWidth - 24));
+      const maxX = Math.max(24, window.innerWidth - 28);
+      const clampedX = Math.min(maxX, Math.max(minX, rawX));
+      setAnchor({ x: clampedX, y: rect.bottom - 6 });
     };
     measure();
     window.addEventListener('resize', measure);

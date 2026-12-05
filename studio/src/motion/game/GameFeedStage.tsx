@@ -52,6 +52,7 @@ import { GameFeedFramePool } from './GameFeedFramePool';
 import { useGameStageOverride } from './gameStageOverride';
 import { GameFeedNudgeCarousel, type FeedNudgeItem } from './GameFeedNudgeCarousel';
 import { GameEarningsNews } from './GameEarningsNews';
+import { recordGameForYouAction } from './gamePersonaStore';
 import {
   reactionToApiValue,
   resolveEffectiveGameReaction,
@@ -396,9 +397,16 @@ export function GameFeedStage({
     if (highIntentReached || !readyForNudge) return;
     const timer = window.setTimeout(() => {
       setHighIntentReached(true);
+      recordGameForYouAction({
+        itemId: game.id,
+        kind: 'game',
+        action: 'play_15s',
+        tags: { genres: [game.genre] },
+        dwellMs: FEED_HIGH_INTENT_PLAY_MS,
+      });
     }, FEED_HIGH_INTENT_PLAY_MS);
     return () => window.clearTimeout(timer);
-  }, [highIntentReached, readyForNudge]);
+  }, [highIntentReached, readyForNudge, game.id, game.genre]);
 
   useEffect(() => {
     if (bfWindowActive) setBfExpired(false);

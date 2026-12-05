@@ -9,11 +9,23 @@ import { accountDirectory } from './account-directory.ts';
 import { isSafeExternalUrl } from '../shared/external-playable-feed.ts';
 import { isValidCommunityItem } from '../shared/game-community-contract.ts';
 import { communityPresetLikes, communityPresetReactions, type CommunityPresetItem } from '../shared/game-community-presets.ts';
+import {
+  GAME_ACTION_HISTORY_LIMIT,
+  GAME_CREDIT_REWARD_USD,
+  defaultGamePersona,
+  normalizeCreatorUsername,
+  normalizeGameActionEvent,
+  normalizeGamePersona,
+  slugifyCreatorUsername,
+  type GameActionEvent,
+  type GameCreatorPersona,
+} from '../shared/game-persona-contract.ts';
 
 const FEED_TTL = 5 * 60 * 1000;
 const FAILURE_TTL = 60 * 1000;
 const FEED_MAX_BYTES = 8 * 1024 * 1024;
 const WRITE_MAX_BYTES = 4 * 1024;
+const PERSONA_WRITE_MAX_BYTES = 16 * 1024;
 const STATE_LIMIT = 2000;
 const reactionIds = new Set(['love', 'unicorn', 'mindblown', 'hands', 'fire', 'money']);
 const bundledFeedPath = fileURLToPath(new URL('../shared/game-community-feed.json', import.meta.url));
@@ -22,7 +34,14 @@ type JsonObject = Record<string, unknown>;
 export type CommunityItem = JsonObject & { id: string; publishedAt: string };
 type Feed = { items: CommunityItem[]; source: 'remote' | 'bundled'; generatedAt: string };
 type Follows = { communities: string[]; topics: string[] };
-type Viewer = { liked: string[]; reactions: Record<string, string[]>; follows: Follows; updatedAt: string };
+type Viewer = {
+  liked: string[];
+  reactions: Record<string, string[]>;
+  follows: Follows;
+  persona?: GameCreatorPersona | null;
+  actions?: GameActionEvent[];
+  updatedAt: string;
+};
 type State = { version: 1; viewers: Record<string, Viewer> };
 type Totals = Record<string, { likes: number; reactions: Record<string, number> }>;
 
@@ -166,7 +185,22 @@ function parseState(value: unknown): State {
       if (!Array.isArray(entries) || entries.some(id => typeof id !== 'string' || !reactionIds.has(id))) throw new Error('Invalid reaction state');
       if (entries.length) reactions[itemId] = [...new Set(entries)] as string[];
     }
-    const viewer: Viewer = { liked: [...new Set(raw.liked)] as string[], reactions, follows: followsInput(raw.follows), updatedAt: raw.updatedAt };
+    const persona = raw.persona !== undefined && raw.persona !== null ? normalizeGamePersona(raw.persona) : null;
+    const actions: GameActionEvent[] = [];
+    if (Array.isArray(raw.actions)) {
+      for (const entry of raw.actions) {
+        const normalized = normalizeGameActionEvent(entry);
+        if (normalized) actions.push(normalized);
+      }
+    }
+    const viewer: Viewer = {
+      liked: [...new Set(raw.liked)] as string[],
+      reactions,
+      follows: followsInput(raw.follows),
+      ...(persona ? { persona } : {}),
+      ...(actions.length ? { actions: actions.slice(-GAME_ACTION_HISTORY_LIMIT) } : {}),
+      updatedAt: raw.updatedAt,
+    };
     checkCapacity(viewer);
     state.viewers[id] = viewer;
   }
@@ -257,13 +291,13 @@ export class CommunityStore {
     });
   }
 
-  private async update<T>(viewerId: string, change: (viewer: Viewer) => void, result: (viewer: Viewer, totals: Totals) => T): Promise<T> {
+  private async update<T>(viewerId: string, change: (viewer: Viewer, current: State) => void, result: (viewer: Viewer, totals: Totals) => T): Promise<T> {
     return serialized(async () => {
       const current = await this.load();
       const viewer = structuredClone(current.viewers[viewerId] ?? emptyViewer());
       // structuredClone restores Object.prototype; use a dictionary for arbitrary feed IDs.
       viewer.reactions = Object.assign(dictionary<string[]>(), viewer.reactions);
-      change(viewer);
+      change(viewer, current);
       checkCapacity(viewer);
       viewer.updatedAt = new Date().toISOString();
       const state: State = { version: 1, viewers: { ...current.viewers, [viewerId]: viewer } };
@@ -303,9 +337,227 @@ export class CommunityStore {
     const follows = followsInput(value);
     return this.update(viewerId, viewer => { viewer.follows = follows; }, viewer => viewer.follows);
   }
+
+  private usedUsernames(state: State, excludeViewerId: string): Set<string> {
+    const taken = new Set<string>();
+    for (const [id, v] of Object.entries(state.viewers)) {
+      if (id === excludeViewerId || !v.persona) continue;
+      const handle = normalizeCreatorUsername(v.persona.username) ?? slugifyCreatorUsername(v.persona.displayName);
+      taken.add(handle);
+    }
+    return taken;
+  }
+
+  private resolveUniqueUsername(state: State, viewerId: string, candidate: string, strict: boolean): string {
+    const taken = this.usedUsernames(state, viewerId);
+    if (!taken.has(candidate)) return candidate;
+    if (strict) {
+      throw new CommunityError('That username is already taken. Try another one.', 409, 'USERNAME_TAKEN');
+    }
+    for (let suffix = 2; suffix < 10_000; suffix += 1) {
+      const next = `${candidate.slice(0, Math.max(3, 29 - String(suffix).length))}-${suffix}`;
+      if (!taken.has(next)) return next;
+    }
+    return `${candidate.slice(0, 22)}-${randomUUID().slice(0, 6)}`;
+  }
+
+  async checkUsernameAvailability(viewerId: string, rawUsername: string) {
+    const normalized = normalizeCreatorUsername(rawUsername);
+    if (!normalized) {
+      return { available: false, normalized: null, reason: 'invalid' as const };
+    }
+    return serialized(async () => {
+      const state = await this.load();
+      const taken = this.usedUsernames(state, viewerId);
+      if (taken.has(normalized)) {
+        return { available: false, normalized, reason: 'taken' as const };
+      }
+      return { available: true, normalized };
+    });
+  }
+
+  async findByUsername(viewerId: string, rawUsername: string, fallbackUserName?: string) {
+    const target = normalizeCreatorUsername(rawUsername);
+    if (!target) return null;
+    return serialized(async () => {
+      const state = await this.load();
+      for (const [id, viewer] of Object.entries(state.viewers)) {
+        if (!viewer.persona) continue;
+        const handle = normalizeCreatorUsername(viewer.persona.username) ?? slugifyCreatorUsername(viewer.persona.displayName);
+        if (handle === target) {
+          return structuredClone({
+            persona: { ...viewer.persona, username: handle },
+            isOwner: id === viewerId,
+          });
+        }
+      }
+      const viewer = state.viewers[viewerId];
+      if (!viewer?.persona) {
+        const fallbackPersona = defaultGamePersona(fallbackUserName);
+        if (fallbackPersona.username === target) {
+          return structuredClone({ persona: fallbackPersona, isOwner: true });
+        }
+      }
+      return null;
+    });
+  }
+
+  async getPersonaState(viewerId: string, seedDisplayName?: string) {
+    return serialized(async () => {
+      const state = await this.load();
+      const viewer = state.viewers[viewerId] ?? emptyViewer();
+      const persona = viewer.persona ?? defaultGamePersona(seedDisplayName);
+      const claimedAt = persona.creditRewardClaimedAt ?? null;
+      return structuredClone({
+        viewerId,
+        persona,
+        persisted: Boolean(viewer.persona),
+        actions: viewer.actions ?? [],
+        creditReward: {
+          amountUsd: GAME_CREDIT_REWARD_USD,
+          claimed: Boolean(claimedAt),
+          claimedAt,
+          mode: 'local-preview' as const,
+        },
+      });
+    });
+  }
+
+  savePersona(viewerId: string, rawPersona: unknown) {
+    const hasExplicitUsername = object(rawPersona) && 'username' in rawPersona && rawPersona.username !== undefined;
+    let explicitUsername: string | null = null;
+    if (hasExplicitUsername) {
+      explicitUsername = normalizeCreatorUsername((rawPersona as JsonObject).username);
+      if (!explicitUsername) {
+        throw new CommunityError(
+          'Username must be 3–30 characters using lowercase letters, numbers, hyphens, or underscores.',
+          400,
+          'INVALID_USERNAME',
+        );
+      }
+    }
+    const normalized = normalizeGamePersona(rawPersona);
+    if (!normalized) throw new CommunityError('Invalid game persona payload');
+    return this.update(viewerId, (viewer, currentState) => {
+      const existing = viewer.persona ?? null;
+      const desiredUsername = explicitUsername ?? existing?.username ?? normalized.username;
+      const username = this.resolveUniqueUsername(currentState, viewerId, desiredUsername, Boolean(explicitUsername));
+      const creditRewardClaimedAt = existing?.creditRewardClaimedAt ?? normalized.creditRewardClaimedAt;
+      const onboardingCompletedAt = existing?.onboardingCompletedAt ?? normalized.onboardingCompletedAt;
+      const onboardingDismissedAt = normalized.onboardingCompletedAt
+        ? null
+        : (normalized.onboardingDismissedAt ?? existing?.onboardingDismissedAt ?? null);
+      viewer.persona = {
+        ...normalized,
+        username,
+        onboardingCompletedAt,
+        onboardingDismissedAt,
+        creditRewardClaimedAt,
+        creditRewardUsd: creditRewardClaimedAt ? GAME_CREDIT_REWARD_USD : 0,
+        updatedAt: new Date().toISOString(),
+      };
+    }, viewer => ({
+      viewerId,
+      persona: viewer.persona!,
+      persisted: true,
+    }));
+  }
+
+  completePersonaOnboarding(viewerId: string, rawPersona?: unknown, options?: { claimCreditReward?: boolean }) {
+    const claimCreditReward = options?.claimCreditReward ?? true;
+    const hasExplicitUsername = object(rawPersona) && 'username' in rawPersona && rawPersona.username !== undefined;
+    let explicitUsername: string | null = null;
+    if (hasExplicitUsername) {
+      explicitUsername = normalizeCreatorUsername((rawPersona as JsonObject).username);
+      if (!explicitUsername) {
+        throw new CommunityError(
+          'Username must be 3–30 characters using lowercase letters, numbers, hyphens, or underscores.',
+          400,
+          'INVALID_USERNAME',
+        );
+      }
+    }
+    const incoming = rawPersona !== undefined ? normalizeGamePersona(rawPersona) : null;
+    if (rawPersona !== undefined && !incoming) throw new CommunityError('Invalid game persona payload');
+    let grantedNow = false;
+    return this.update(viewerId, (viewer, currentState) => {
+      const base = incoming ?? viewer.persona ?? defaultGamePersona();
+      const desiredUsername = explicitUsername ?? viewer.persona?.username ?? base.username;
+      const username = this.resolveUniqueUsername(currentState, viewerId, desiredUsername, Boolean(explicitUsername));
+      const nowIso = new Date().toISOString();
+      const existingClaimedAt = viewer.persona?.creditRewardClaimedAt ?? null;
+      const alreadyClaimed = Boolean(existingClaimedAt);
+      grantedNow = claimCreditReward && !alreadyClaimed;
+      const creditRewardClaimedAt = claimCreditReward ? (existingClaimedAt ?? nowIso) : existingClaimedAt;
+      const creditRewardUsd = creditRewardClaimedAt ? GAME_CREDIT_REWARD_USD : 0;
+      const onboardingCompletedAt = viewer.persona?.onboardingCompletedAt ?? nowIso;
+      viewer.persona = {
+        ...base,
+        username,
+        onboardingCompletedAt,
+        onboardingDismissedAt: null,
+        creditRewardClaimedAt,
+        creditRewardUsd,
+        updatedAt: nowIso,
+      };
+    }, viewer => {
+      const claimedAt = viewer.persona!.creditRewardClaimedAt ?? null;
+      const amountUsd = claimedAt ? GAME_CREDIT_REWARD_USD : 0;
+      return {
+        viewerId,
+        persona: viewer.persona!,
+        rewardGrantedNow: grantedNow,
+        creditRewardUsd: amountUsd,
+        creditReward: {
+          amountUsd,
+          claimed: Boolean(claimedAt),
+          claimedAt,
+          mode: 'local-preview' as const,
+        },
+      };
+    });
+  }
+
+  recordActions(viewerId: string, rawEvents: unknown) {
+    if (!Array.isArray(rawEvents) || rawEvents.length === 0 || rawEvents.length > 20) {
+      throw new CommunityError('events must be an array of 1 to 20 items');
+    }
+    const parsed: GameActionEvent[] = [];
+    for (const entry of rawEvents) {
+      const normalized = normalizeGameActionEvent(entry);
+      if (!normalized) throw new CommunityError('Invalid For You action event');
+      parsed.push(normalized);
+    }
+    return this.update(viewerId, viewer => {
+      const existing = viewer.actions ?? [];
+      const seen = new Set(existing.map(item => item.id));
+      const merged = [...existing];
+      for (const event of parsed) {
+        if (seen.has(event.id)) continue;
+        seen.add(event.id);
+        merged.push(event);
+      }
+      viewer.actions = merged.slice(-GAME_ACTION_HISTORY_LIMIT);
+    }, viewer => ({
+      count: viewer.actions?.length ?? 0,
+      actions: viewer.actions ?? [],
+    }));
+  }
+
+  resetPersona(viewerId: string, accountUserName?: string) {
+    return this.update(viewerId, viewer => {
+      delete viewer.persona;
+      delete viewer.actions;
+    }, () => ({
+      viewerId,
+      persona: defaultGamePersona(accountUserName),
+      persisted: false as const,
+      actions: [] as GameActionEvent[],
+    }));
+  }
 }
 const stores = new Map<string, CommunityStore>();
-function storeFor(workspace: string) {
+export function storeFor(workspace: string) {
   const key = path.resolve(workspace);
   let store = stores.get(key);
   if (!store) { store = new CommunityStore(key); stores.set(key, store); }
@@ -313,7 +565,7 @@ function storeFor(workspace: string) {
 }
 
 /** Read the same connector profile/session used by OpenDesignAccount.summary, without refreshing or migrating credentials. */
-export async function communityViewerId(workspace: string): Promise<string> {
+export async function communityAccountProfile(workspace: string): Promise<{ viewerId: string; userName?: string }> {
   try {
     const root = accountDirectory(workspace);
     const [credentials, session] = await Promise.all([
@@ -325,10 +577,17 @@ export async function communityViewerId(workspace: string): Promise<string> {
     if (typeof session?.id === 'string' && session.id && !profile?.pendingLogin
       && profile?.controlKey && profile.controlKeyId && profile.runtimeKey
       && typeof profile.user?.id === 'string' && profile.user.id) {
-      return 'account-' + createHash('sha256').update('opengame-community\0' + profile.user.id).digest('hex');
+      return {
+        viewerId: 'account-' + createHash('sha256').update('opengame-community\0' + profile.user.id).digest('hex'),
+        ...(typeof profile.user?.name === 'string' && profile.user.name.trim() ? { userName: profile.user.name.trim() } : {}),
+      };
     }
   } catch { /* Anonymous and unavailable local credentials use the same local viewer. */ }
-  return 'local';
+  return { viewerId: 'local' };
+}
+
+export async function communityViewerId(workspace: string): Promise<string> {
+  return (await communityAccountProfile(workspace)).viewerId;
 }
 
 /** A post's shown counts: its preset (see `shared/game-community-presets.ts`) plus the marks recorded here. */
@@ -340,9 +599,12 @@ export function shownTotals(item: CommunityItem, recorded?: { likes: number; rea
   return { likes: communityPresetLikes(preset) + (recorded?.likes ?? 0), reactions };
 }
 
-/** Reserve both community namespaces before the generic game ID routes. */
-export async function gameCommunityHttp(req: IncomingMessage, res: ServerResponse, parts: string[], workspace: string, input: (req: IncomingMessage, maxBytes?: number) => Promise<unknown>): Promise<boolean> {
-  if (parts[0] !== 'community-feed' && parts[0] !== 'community-follows') return false;
+/** Reserve community, persona, creator lookup, and For You endpoints before the generic game ID routes. */
+export async function gameCommunityHttp(req: IncomingMessage, res: ServerResponse, parts: string[], workspace: string, input: (req: IncomingMessage, maxBytes?: number) => Promise<unknown>, requestUrl?: URL): Promise<boolean> {
+  const isPersona = parts[0] === 'persona' && (parts.length === 1 || (parts.length === 2 && (parts[1] === 'complete' || parts[1] === 'username-check')));
+  const isCreatorLookup = parts[0] === 'creators' && parts.length === 2;
+  const isForYouEvents = parts[0] === 'for-you' && parts.length === 2 && parts[1] === 'events';
+  if (parts[0] !== 'community-feed' && parts[0] !== 'community-follows' && !isPersona && !isCreatorLookup && !isForYouEvents) return false;
   const json = (status: number, data: unknown) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(data));
@@ -352,14 +614,23 @@ export async function gameCommunityHttp(req: IncomingMessage, res: ServerRespons
     const follows = parts[0] === 'community-follows' && parts.length === 1;
     const feed = parts[0] === 'community-feed' && parts.length === 1;
     const action = parts[0] === 'community-feed' && parts.length === 3 && ['like', 'reactions'].includes(parts[2]);
-    if (!follows && !feed && !action) return json(404, { error: 'Unknown community endpoint' });
-    const allowed = follows ? ['GET', 'PUT'] : feed ? ['GET'] : ['PUT'];
+    const personaRoot = parts[0] === 'persona' && parts.length === 1;
+    const personaComplete = parts[0] === 'persona' && parts.length === 2 && parts[1] === 'complete';
+    const usernameCheck = parts[0] === 'persona' && parts.length === 2 && parts[1] === 'username-check';
+    if (!follows && !feed && !action && !personaRoot && !personaComplete && !usernameCheck && !isCreatorLookup && !isForYouEvents) {
+      return json(404, { error: 'Unknown community endpoint' });
+    }
+    const allowed = follows ? ['GET', 'PUT']
+      : (feed || usernameCheck || isCreatorLookup) ? ['GET']
+      : personaRoot ? ['GET', 'PUT', 'DELETE']
+      : (personaComplete || isForYouEvents) ? ['POST']
+      : ['PUT'];
     if (!allowed.includes(req.method ?? '')) {
       res.setHeader('Allow', allowed.join(', '));
       return json(405, { error: 'Method not allowed' });
     }
     const store = storeFor(workspace);
-    const viewerId = await communityViewerId(workspace);
+    const { viewerId, userName } = await communityAccountProfile(workspace);
     if (feed) {
       const loaded = await feedLoader.load();
       const { totals: recorded, viewer } = await store.snapshot(viewerId);
@@ -369,12 +640,38 @@ export async function gameCommunityHttp(req: IncomingMessage, res: ServerRespons
       return json(200, { ...loaded, totals, recorded, viewer });
     }
     if (follows && req.method === 'GET') return json(200, (await store.snapshot(viewerId)).viewer.follows);
+    if (personaRoot && req.method === 'GET') return json(200, await store.getPersonaState(viewerId, userName));
+    if (personaRoot && req.method === 'DELETE') return json(200, await store.resetPersona(viewerId, userName));
+    if (usernameCheck) {
+      const candidate = (requestUrl ?? new URL(req.url ?? '', 'http://localhost')).searchParams.get('username') ?? '';
+      return json(200, await store.checkUsernameAvailability(viewerId, candidate));
+    }
+    if (isCreatorLookup) {
+      const found = await store.findByUsername(viewerId, parts[1], userName);
+      if (!found) return json(404, { error: 'Creator not found' });
+      return json(200, found);
+    }
+
     const target = action ? (await feedLoader.load()).items.find(item => item.id === parts[1]) : undefined;
     if (action && !target) return json(404, { error: 'Unknown community item' });
     let body: unknown;
-    try { body = await input(req, WRITE_MAX_BYTES); }
-    catch { throw new CommunityError('Invalid JSON body or body exceeds 4 KB'); }
+    const maxBytes = (personaRoot || personaComplete || isForYouEvents) ? PERSONA_WRITE_MAX_BYTES : WRITE_MAX_BYTES;
+    try { body = await input(req, maxBytes); }
+    catch { throw new CommunityError(`Invalid JSON body or body exceeds ${Math.round(maxBytes / 1024)} KB`); }
+
     if (follows) return json(200, await store.follow(viewerId, body));
+    if (personaRoot) return json(200, await store.savePersona(viewerId, body));
+    if (personaComplete) {
+      const payload = object(body) && 'persona' in body ? body.persona : body;
+      const claimCreditReward = object(body) && typeof body.claimCreditReward === 'boolean'
+        ? body.claimCreditReward
+        : true;
+      return json(200, await store.completePersonaOnboarding(viewerId, payload, { claimCreditReward }));
+    }
+    if (isForYouEvents) {
+      const events = object(body) && Array.isArray(body.events) ? body.events : body;
+      return json(200, await store.recordActions(viewerId, events));
+    }
     if (!object(body)) throw new CommunityError('Expected a JSON object');
     if (parts[2] === 'like') {
       if (typeof body.liked !== 'boolean') throw new CommunityError('liked must be a boolean');

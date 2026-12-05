@@ -77,6 +77,10 @@ it('reports Super Agent game market open, filter, search, and remix events match
   // Flush initial catalog fetch microtasks.
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
+  const allGamesTab = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-tab'))
+    .find(tab => tab.textContent?.includes('All games'));
+  expect(allGamesTab).toBeTruthy();
+  await act(async () => { allGamesTab!.click(); });
   const tileCover = container.querySelector<HTMLButtonElement>('.om-sa-game-tile-cover');
   expect(tileCover).toBeTruthy();
   await act(async () => { tileCover!.click(); });

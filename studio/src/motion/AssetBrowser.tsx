@@ -20,7 +20,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { AssetAudioPreview } from './AssetAudioPreview';
 import { ModelAssetPreview } from './ModelAssetPreview';
 import { AssetHoverVideo } from './AssetHoverVideo';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { bindMediaElementSource } from '../utils/releaseMediaElement';
 import { SettingsDialog } from './settingsPrimitives';
 import { assetRequest } from './assetClient';
 import { peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
@@ -36,7 +36,10 @@ function AssetPreviewContent({ asset, version, controls, previewing, autoPlay }:
   const image = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const src = assetMediaUrl(asset.id, version.id);
-  useEffect(() => { const element = video.current; return () => releaseMediaElement(element); }, [src, controls, failed]);
+  useEffect(() => {
+    if (!controls || failed || asset.modality !== 'video') return;
+    return bindMediaElementSource(video.current, src, { autoPlay });
+  }, [src, controls, failed, asset.modality, autoPlay]);
   useLayoutEffect(() => { if (image.current?.complete && image.current.naturalWidth > 0) setLoaded(true); }, [src]);
   // Transparent results sit on a checkerboard so their cut-out edges stay visible.
   const transparent = asset.modality === 'image' && version.parameters?.background === 'transparent';

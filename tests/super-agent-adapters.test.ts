@@ -855,6 +855,59 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
     }),
     'Neon Status Card Prototype',
   );
+  // Semantic i18n titles: preserve real task prompts instead of clobbering with bare artifact names
+  assert.equal(
+    generateSuperAgentTitle({
+      prompt: '你能帮我搜索和调研一下，然后写一篇文档吗？我希望能够了解整个拉花和游戏的全过程。',
+      intent: 'game',
+      artifactTitle: '一键拉花',
+      artifactKind: 'game-project',
+      locale: 'zh-CN',
+    }),
+    '搜索和调研一下，然后写一篇文档吗',
+  );
+  assert.equal(
+    generateSuperAgentTitle({
+      currentTitle: '一键拉花',
+      intent: 'game',
+      artifactTitle: '一键拉花',
+      artifactKind: 'game-project',
+      locale: 'zh-CN',
+    }),
+    '制作《一键拉花》小游戏',
+  );
+  assert.equal(
+    generateSuperAgentTitle({
+      prompt: 'Stack the Moon',
+      intent: 'game',
+      artifactTitle: 'Stack the Moon',
+      artifactKind: 'game-project',
+      locale: 'en-US',
+    }),
+    'Build Stack the Moon game',
+  );
+  assert.equal(
+    generateSuperAgentTitle({
+      prompt: '',
+      intent: 'game',
+      artifactTitle: 'Stack the Moon',
+      artifactKind: 'game-project',
+      locale: 'ja',
+    }),
+    '「Stack the Moon」ゲームを作成',
+  );
+  // Raw UUIDs in prompts/titles are treated as machine noise and replaced by the semantic artifact title
+  assert.equal(
+    generateSuperAgentTitle({
+      currentTitle: 'Update game b3de73cf-d063-4002-b4c3-59d1e4f640e0',
+      prompt: 'Update game b3de73cf-d063-4002-b4c3-59d1e4f640e0 with faster meteors',
+      intent: 'game',
+      artifactTitle: 'Star Drifter 99',
+      artifactKind: 'game-project',
+      locale: 'en-US',
+    }),
+    'Build Star Drifter 99 game',
+  );
 
   assert.equal(superAgentIntentMeta('coding').icon, 'code-s-slash-line');
   assert.deepEqual(superAgentIntentMeta('design'), { icon: 'palette-line', tone: 'image', label: 'Design Studio' });

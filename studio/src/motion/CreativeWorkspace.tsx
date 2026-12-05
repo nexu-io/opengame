@@ -10,6 +10,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { WorkspaceResourceActions } from './WorkspaceResourceActions';
+import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { BackToExploreButton } from './BackToExploreButton';
 import { AssetsPage } from './AssetsPage';
 import { findCinemaTemplate, type CinemaTemplate } from './cinemaTemplates';
@@ -46,6 +47,7 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
   skill: string | null; onCollection: (studio: TechniqueStudio, replace?: boolean) => void; onExplore: () => void; drafts: RefObject<Map<string, AssetDraft>>; destination: StudioDestination | null; active: boolean; visit: number; onNavigate: (next: StudioDestination, nextSoundTab?: SoundTabId | null) => void; hasProject: boolean;
 }) {
   const { t, locale } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
   const landingTabsRef = useRef<HTMLElement>(null);
   const comingSoon = studioComingSoon(destination?.studio);
   const catalog = useMediaCatalog(active && Boolean(destination) && !comingSoon,
@@ -124,6 +126,7 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     {breadcrumb}
     {destination.home ? (onBackToExplore ? <BackToExploreButton onClick={onBackToExplore} /> : !breadcrumb && <WorkspaceBack fallback={onExplore} />) : <>
     <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined}>
+      {chrome?.collapsedNavLeading}
       {!showSoundBar && (onBackToExplore ? <BackToExploreButton onClick={onBackToExplore} />
         : !breadcrumb && !destination.landing && studio.id === 'cinema' ? <WorkspaceBack inline fallback={onExplore} />
         : !breadcrumb && studio.surface === 'techniques' && <WorkspaceBack inline onBack={() => reportCreativeClick('creative_studio', 'studio_bar', 'open_skills', destinationTarget(destination))} fallback={() => onCollection(studio)} />)}
@@ -153,6 +156,9 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
         onNavigate(next);
       }}>{t(item.label)}</Button>)}{studio.id === 'design' && onSelectDesignScene && <DesignSceneTabs activeTab={null} onSelectDesignScene={onSelectDesignScene} />}</nav>}
       {onOpenBrandKit && <div className="om-control-row om-studio-library-link"><WorkspaceResourceActions onBrandKit={onOpenBrandKit} /></div>}
+      {chrome?.collapsedNavTrailing && (
+        <div className="om-studio-bar-global-trailing">{chrome.collapsedNavTrailing}</div>
+      )}
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">

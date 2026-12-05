@@ -74,6 +74,8 @@ describe('createAppRouter semantic route handles', () => {
     ['/assets/asset-1', 'assets', true, true],
     ['/brand-kit', 'brand-kit', false, true],
     ['/brand-kit/mine', 'brand-kit', false, true],
+    ['/profile', 'profile', false, true],
+    ['/profile/PocketFox32', 'profile', false, true],
     ['/settings', 'settings', false, true],
     ['/settings/providers', 'settings', false, true],
     ['/mcp-setup', 'mcp', false, true],
@@ -581,8 +583,8 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/', '?page=shorts')).toBe('/studios/shorts');
 
     // Phase 4c — core surfaces and legacy root/editor entrypoints
-    expect(resolveLegacyQueryRedirect('/', '')).toBe('/agent?mode=game');
-    expect(resolveLegacyQueryRedirect('/', '?embed=1')).toBe('/agent?embed=1&mode=game');
+    expect(resolveLegacyQueryRedirect('/', '')).toBe('/agent');
+    expect(resolveLegacyQueryRedirect('/', '?embed=1')).toBe('/agent?embed=1');
     expect(resolveLegacyQueryRedirect('/', '?page=explore&community=product-films&medium=image')).toBe(
       '/explore?community=product-films&medium=image',
     );
@@ -603,7 +605,7 @@ describe('LegacyQueryRedirect', () => {
     ).toBe('/editor/p1?session=s1&embed=1#project/p1?v=1&t=12');
     expect(resolveLegacyQueryRedirect('/', '', '#project/p1?t=12')).toBe('/editor/p1#project/p1?t=12');
     expect(resolveLegacyQueryRedirect('/', '?session=s1')).toBe('/editor?session=s1');
-    expect(resolveLegacyQueryRedirect('/', '?page=api&tool=openmotion_media_use')).toBe('/agent?mode=game');
+    expect(resolveLegacyQueryRedirect('/', '?page=api&tool=openmotion_media_use')).toBe('/agent');
 
     // Root template/hostChrome embeds and incomplete/unknown legacy URLs remain untouched.
     expect(resolveLegacyQueryRedirect('/', '?templates=1&embed=1')).toBeNull();

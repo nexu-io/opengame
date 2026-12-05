@@ -14,7 +14,7 @@ import { assetMediaUrl } from '../../../shared/asset-library';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { bindMediaElementSource, releaseMediaElement } from '../utils/releaseMediaElement';
 
 export const INLINE_AUDIO_EVENT = 'om-sa-inline-audio-play';
 
@@ -317,7 +317,7 @@ export function MediaPreviewLightbox({
       releaseMediaElement(video);
       return;
     }
-    return () => releaseMediaElement(video);
+    return bindMediaElementSource(video, mediaUrl, { autoPlay: true });
   }, [open, isVideo, activeItem.id, mediaUrl, retrySeq]);
 
   const stepIndex = useCallback((delta: number) => {

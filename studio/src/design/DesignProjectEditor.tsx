@@ -19,6 +19,7 @@ import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
 import { DesignDeployPopover } from './DesignDeployPopover';
@@ -332,6 +333,7 @@ export function DesignProjectEditor({
   onNotify,
 }: DesignProjectEditorProps) {
   const { t, locale } = useI18n();
+  const workspaceChrome = useOptionalWorkspaceChrome();
   const { info: integrationInfo } = useIntegrationInfo();
   const promptOptions = { integration: integrationInfo, language: locale !== 'en' ? locale : null };
   const toast = useToast();
@@ -1310,6 +1312,7 @@ export function DesignProjectEditor({
       {!embedded && (
         <header className="om-design-header">
           <div className="om-design-header-group">
+            {workspaceChrome?.collapsedNavLeading}
             <Tooltip label={t('Back to projects')}>
               <IconButton aria-label={t('Back to projects')} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={onBack} />
             </Tooltip>
@@ -1445,6 +1448,7 @@ export function DesignProjectEditor({
                 </Popover.Positioner>
               </Popover.Portal>
             </Popover.Root>
+            {workspaceChrome?.collapsedNavTrailing}
           </div>
         </header>
       )}

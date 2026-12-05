@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react';
+import { StrictMode, act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetDetailWorkspace } from './AssetDetailWorkspace';
@@ -184,4 +184,40 @@ it('reveals a clipped action label only on overflow and rechecks resized or tran
   expect(action.hasAttribute('aria-describedby')).toBe(false);
   await act(async () => action.click());
   expect(edit).toHaveBeenCalledOnce();
+});
+
+it('keeps video asset src attached after React StrictMode effect cleanup and rebind', async () => {
+  const videoAsset: LibraryAsset = {
+    id: 'video-asset-1',
+    name: 'Espresso pour',
+    modality: 'video',
+    createdAt: 1,
+    updatedAt: 2,
+    currentVersionId: 'vv1',
+    versions: [
+      { id: 'vv1', createdAt: 1, source: 'generated', filename: 'pour.mp4', mimeType: 'video/mp4', bytes: 12_800_000, sha256: 'vid1', references: [], width: 720, height: 1280, duration: 12 },
+    ],
+  };
+  await act(async () => root.render(
+    <StrictMode>
+      <AssetDetailWorkspace
+        asset={videoAsset}
+        versionId="vv1"
+        navigation={<div>Asset navigation</div>}
+        active
+        uploading={false}
+        onBack={back}
+        onVersion={version}
+        onUpdate={update}
+        onEdit={edit}
+        onReference={vi.fn()}
+        onOpenReference={reference}
+        onUpload={vi.fn()}
+        onDownload={vi.fn()}
+      />
+    </StrictMode>,
+  ));
+  const videoEl = container.querySelector<HTMLVideoElement>('.om-asset-viewer-stage video');
+  expect(videoEl).not.toBeNull();
+  expect(videoEl?.getAttribute('src')).toBe('/motion-api/assets/video-asset-1/versions/vv1/file');
 });

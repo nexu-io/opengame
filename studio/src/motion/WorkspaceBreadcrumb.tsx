@@ -13,6 +13,7 @@ function sourceLabel(href: string): string {
   if (page.templates || page.template) return 'Template library';
   if (page.settings === 'mcp') return 'MCP';
   if (page.settings === 'brand-kit') return 'Brand Kit';
+  if (page.settings === 'profile') return 'Creator profile';
   if (page.settings) return settingsSectionLabel(page.settings);
   if (page.scenario) return findScenarioRouting(page.scenario)?.title ?? 'Workflows';
   if (page.scenarioHub) return 'Workflows';

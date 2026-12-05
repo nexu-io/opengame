@@ -8,7 +8,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { bindMediaElementSource, releaseMediaElement } from '../utils/releaseMediaElement';
 import { TemplatePoster } from './TemplateGalleryCard';
 import { mediaLabels } from './creativeStudios';
 import { ModelAvatar } from './settingsPrimitives';
@@ -47,18 +47,24 @@ export function WorkspaceSearchPreview({
   const templateVideoRef = useRef<HTMLVideoElement>(null);
   const assetVideoRef = useRef<HTMLVideoElement>(null);
 
+  const assetMediaSrc = item?.kind === 'asset' && item.asset?.modality === 'video' && !assetMediaFailed
+    ? assetMediaUrl(item.asset.id, item.asset.currentVersionId)
+    : null;
+  const templateMediaSrc = item?.kind === 'motion-template' && playingVideo && !videoFailed
+    ? (item.template?.previewUrl ?? null)
+    : null;
+
   useEffect(() => {
     setPlayingVideo(false);
     setVideoFailed(false);
     setAssetMediaFailed(false);
     setThumbFailed(false);
-    const tplEl = templateVideoRef.current;
-    const assetEl = assetVideoRef.current;
-    return () => {
-      releaseMediaElement(tplEl);
-      releaseMediaElement(assetEl);
-    };
   }, [item?.key]);
+
+  useEffect(() => {
+    if (!assetMediaSrc) return;
+    return bindMediaElementSource(assetVideoRef.current, assetMediaSrc);
+  }, [item?.key, assetMediaSrc]);
 
   // Debounce mounting heavy Design preview iframes when scrubbing rapidly through rows
   useEffect(() => {
@@ -72,16 +78,17 @@ export function WorkspaceSearchPreview({
 
   useEffect(() => {
     const el = templateVideoRef.current;
-    if (!playingVideo || item?.kind !== 'motion-template') {
+    if (!templateMediaSrc) {
       releaseMediaElement(el);
       return;
     }
+    const cleanup = bindMediaElementSource(el, templateMediaSrc, { autoPlay: true });
     if (el) {
       el.currentTime = 0;
       void el.play().catch(() => {});
     }
-    return () => releaseMediaElement(el);
-  }, [playingVideo, item?.kind]);
+    return cleanup;
+  }, [templateMediaSrc, item?.key]);
 
   if (!item) {
     return (

@@ -109,6 +109,7 @@ export function GameLeaderboards({
   trendBoardCatalog,
   defaultRegion,
   defaultView,
+  preferredRegion = null,
 }: {
   games: GameCard[];
   externalGames?: GameCard[];
@@ -122,14 +123,15 @@ export function GameLeaderboards({
   trendBoardCatalog?: ProductTrendBoardCatalog;
   defaultRegion?: MarketTrendRegion;
   defaultView?: LeaderboardViewId;
+  preferredRegion?: MarketTrendRegion | null;
 }) {
   const { t, locale } = useI18n();
   const [manualRegion, setManualRegion] = useState<MarketTrendRegion | null>(null);
   const [manualView, setManualView] = useState<LeaderboardViewId | null>(defaultView ?? null);
   const [playableSort, setPlayableSort] = useState<PlayableBoardSortId>('market_trends');
   const detectedRegion = useMemo(
-    () => defaultRegion ?? detectDefaultTrendRegion(locale),
-    [defaultRegion, locale],
+    () => defaultRegion ?? preferredRegion ?? detectDefaultTrendRegion(locale),
+    [defaultRegion, preferredRegion, locale],
   );
   const region = manualRegion ?? detectedRegion;
 

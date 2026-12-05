@@ -2,6 +2,13 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import type { GameCard } from '../../../../shared/game-contract';
+import {
+  personaAudiencesToCommunityTypes,
+  personaAudiencesToPlatforms,
+  personaRegionsToCommunityPlatforms,
+  personaRegionsToCommunityRegions,
+  type GameCreatorPersona,
+} from '../../../../shared/game-persona-contract';
 import { Select, type SelectOption } from '../../components/ui/Select';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
@@ -46,8 +53,10 @@ import {
 } from './gameTracking';
 import { GameCommunityDetail } from './GameCommunityDetail';
 import { GameCommunityReactions } from './GameCommunityReactions';
+import { recordGameForYouAction } from './gamePersonaStore';
 import { communityServerLikes, loadCommunityServer, saveLike, useCommunityServer } from './gameCommunityServer';
 import { useCommunityText } from './gameCommunityText';
+import { findScrollContainer, useStickyRailTop } from './useStickyRailTop';
 import './gameCommunityFeed.css';
 
 const typeCopy: Record<CommunityFeedType, { label: string; icon: string }> = {
@@ -95,7 +104,7 @@ export type CommunityCreateRequest = { item: CommunityFeedItem; prompt: string }
  * a reader can follow. Each post is our own short summary linking to the original, with one action that starts a
  * new game from it.
  */
-export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTitle, onPlayGame, signedIn, onRequireSignIn }: {
+export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTitle, onPlayGame, signedIn, onRequireSignIn, persona, personaConfigured }: {
   /** Whether the reader is signed in; `false` sends a like or reaction to sign-in first. Unknown is treated as signed in. */
   signedIn?: boolean;
   onRequireSignIn?: () => void;
@@ -106,6 +115,8 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   onPlayGame?: (game: GameCard) => void;
   /** Items to show instead of the server's or the bundled list (tests). */
   items?: CommunityFeedItem[];
+  persona?: GameCreatorPersona | null;
+  personaConfigured?: boolean;
 }) {
   // The server's list and every reader's totals; until they arrive the bundled list and this browser's marks show.
   const server = useCommunityServer();
@@ -135,6 +146,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   const [liked, setLiked] = useState(() => readLikedCommunityItems());
   const moreRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLElement>(null);
+  const railRef = useRef<HTMLElement>(null);
   const [openId, setOpenId] = useState<string | null>(() => (entryTarget && 'postId' in entryTarget ? entryTarget.postId : null));
   // A feed kept mounted while the reader is elsewhere follows each new entry: a post, a topic, or the plain list.
   useEffect(() => {
@@ -149,11 +161,25 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   }, []);
   const [board, setBoard] = useState<'posts' | 'topics'>('posts');
   const [boardDays, setBoardDays] = useState<7 | 30>(30);
+  const [matchPersona, setMatchPersona] = useState(false);
 
-  const items = useMemo(
-    () => communityFeed({ type, gamePlatform: community, region, topicId, following: null }, source),
-    [type, community, region, topicId, source, server.version],
-  );
+  const items = useMemo(() => {
+    const base = communityFeed({ type, gamePlatform: community, region, topicId, following: null }, source);
+    if (!matchPersona || !personaConfigured || !persona) return base;
+    const targetRegions = new Set(personaRegionsToCommunityRegions(persona.regions));
+    const targetPlatforms = new Set([
+      ...personaRegionsToCommunityPlatforms(persona.regions),
+      ...personaAudiencesToPlatforms(persona.audiences),
+    ]);
+    const targetTypes = new Set(personaAudiencesToCommunityTypes(persona.audiences));
+    if (!targetRegions.size && !targetPlatforms.size && !targetTypes.size && !persona.genres.length) return base;
+    return base.filter(item =>
+      targetRegions.has(item.region)
+      || targetPlatforms.has(item.gamePlatform)
+      || targetTypes.has(item.type)
+      || Boolean(item.genre && persona.genres.includes(item.genre as any)),
+    );
+  }, [type, community, region, topicId, source, server.version, matchPersona, personaConfigured, persona]);
   const typeCounts = useMemo(() => communityFeedTypeCounts(source), [source, server.version]);
   const communities = useMemo(() => communityList(source), [source, server.version]);
   const hotTopics = useMemo(() => communityHotTopics(source, undefined, boardDays), [source, boardDays, server.version]);
@@ -189,15 +215,27 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     reportCommunityTopicClick(id, position);
   };
   const clearFilters = () => {
-    setType('all'); setCommunity('all'); setRegion('all'); setTopicId('all'); resetPage();
+    setType('all'); setCommunity('all'); setRegion('all'); setTopicId('all'); setMatchPersona(false); resetPage();
     reportCommunityFilter('type', 'reset');
   };
   const openPost = (item: CommunityFeedItem, position: number) => {
     reportCommunityPostOpen(item, position);
+    recordGameForYouAction({
+      itemId: item.id,
+      kind: 'community_post',
+      action: 'open_detail',
+      tags: {
+        platforms: [item.gamePlatform],
+        regions: [item.region],
+        ...(item.topicId ? { topics: [item.topicId] } : {}),
+        ...(item.genre ? { genres: [item.genre] } : {}),
+      },
+    });
     setOpenId(item.id);
     rootRef.current?.scrollIntoView?.({ block: 'start' });
   };
   const openItem = useMemo(() => (openId ? communityFeed(undefined, source).find(item => item.id === openId) ?? null : null), [openId, source, server.version]);
+  useStickyRailTop(railRef, { rebindKey: openItem?.id ?? null });
 
   const toggleLike = (item: CommunityFeedItem, position: number) => {
     // Liking is an account action: a signed-out reader is taken to sign-in and the like is not recorded.
@@ -209,19 +247,35 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     writeLikedCommunityItems(next);
     void saveLike(item.id, like);
     reportCommunityLike(item, position, like);
+    if (like) {
+      recordGameForYouAction({
+        itemId: item.id,
+        kind: 'community_post',
+        action: 'like',
+        tags: {
+          platforms: [item.gamePlatform],
+          regions: [item.region],
+          ...(item.topicId ? { topics: [item.topicId] } : {}),
+          ...(item.genre ? { genres: [item.genre] } : {}),
+        },
+      });
+    }
   };
 
-  // The next page loads by itself a little before the reader reaches the end of the list.
+  // The next page loads well before the reader reaches the end of the list so the sticky rail never bounces off the grid bottom.
   const hasMore = items.length > visibleCount;
   useEffect(() => {
     const node = moreRef.current;
     if (!node || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const scrollContainer = findScrollContainer(node);
+    const viewportHeight = scrollContainer?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 800);
+    const prefetchMargin = Math.max(1200, Math.round(viewportHeight * 2));
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
         setVisibleCount(count => count + PAGE_SIZE);
         reportCommunityShowMore();
       }
-    }, { rootMargin: '600px 0px' });
+    }, { root: scrollContainer, rootMargin: `${prefetchMargin}px 0px` });
     observer.observe(node);
     return () => observer.disconnect();
   // The list unmounts while a post is open, so the observer is rebound to the new sentinel when it returns.
@@ -229,6 +283,17 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
 
   const create = (item: CommunityFeedItem, position: number) => {
     reportCommunityCreateClick(item, position);
+    recordGameForYouAction({
+      itemId: item.id,
+      kind: 'community_post',
+      action: 'make_like_this',
+      tags: {
+        platforms: [item.gamePlatform],
+        regions: [item.region],
+        ...(item.topicId ? { topics: [item.topicId] } : {}),
+        ...(item.genre ? { genres: [item.genre] } : {}),
+      },
+    });
     const title = text.title(item);
     const platform = platformName(item.gamePlatform, t);
     const prompt = item.type === 'platform' || item.type === 'howto'
@@ -265,6 +330,18 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                 onClick={() => { if (type !== 'all') pickType('all'); }}>
                 <span>{t('For you')}</span>
               </Button>
+              {personaConfigured && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-game-community-chip"
+                  aria-pressed={matchPersona}
+                  onClick={() => { setMatchPersona(prev => !prev); resetPage(); }}
+                >
+                  <RemixIcon name="sparkling-line" size={14} />
+                  <span>{translate('Match persona', undefined, 'game for you')}</span>
+                </Button>
+              )}
               {COMMUNITY_FEED_TYPES.filter(entry => typeCounts[entry] > 0).map(entry => (
                 <Button key={entry} variant="plain" type="button" className="om-game-community-chip" aria-pressed={type === entry} onClick={() => pickType(type === entry ? 'all' : entry)}>
                   <RemixIcon name={typeCopy[entry].icon} size={14} />
@@ -413,7 +490,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
           )}
         </div>
 
-        <aside className="om-game-community-rail">
+        <aside ref={railRef} className="om-game-community-rail">
           <section className="om-game-community-panel" aria-label={t('Leaderboards')}>
             <header className="om-game-community-board-head">
               <div className="om-game-community-board-tabs" role="tablist">
@@ -534,7 +611,7 @@ export function looksLikeLogo(image: { naturalWidth: number; naturalHeight: numb
 }
 
 /** The picture on a card: the first picture of the original post, with a count of the rest. Hidden if it fails or looks like a logo. */
-function CardCover({ item }: { item: CommunityFeedItem }) {
+export function CardCover({ item }: { item: CommunityFeedItem }) {
   const [broken, setBroken] = useState(false);
   const first = item.images?.[0];
   if (!first) return null;
@@ -555,7 +632,7 @@ function CardCover({ item }: { item: CommunityFeedItem }) {
 }
 
 /** The source's face on a card: its site icon when the host serves one, otherwise its initial. */
-function SourceAvatar({ item }: { item: CommunityFeedItem }) {
+export function SourceAvatar({ item }: { item: CommunityFeedItem }) {
   const [failed, setFailed] = useState(false);
   const icon = communitySourceIcon(item);
   if (icon && !failed) {

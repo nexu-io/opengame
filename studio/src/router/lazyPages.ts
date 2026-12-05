@@ -28,6 +28,8 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/McpConnectionPage.tsx',
   'motion/BrandKitPage.tsx',
   'motion/ConnectionDialog.tsx',
+  'motion/game/GameCreatorProfilePage.tsx',
+  'motion/game/GlobalGamePersonaModal.tsx',
 ] as const;
 
 export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[number], readonly I18nNamespace[]> = {
@@ -49,6 +51,8 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'motion/McpConnectionPage.tsx': ['mcp', 'settings'],
   'motion/BrandKitPage.tsx': ['settings'],
   'motion/ConnectionDialog.tsx': ['mcp', 'settings'],
+  'motion/game/GameCreatorProfilePage.tsx': ['game', 'super-agent'],
+  'motion/game/GlobalGamePersonaModal.tsx': ['game'],
 };
 
 export type LazyPageKey =
@@ -69,6 +73,8 @@ export type LazyPageKey =
   | 'settings'
   | 'mcp'
   | 'brandKit'
+  | 'profile'
+  | 'gamePersonaModal'
   | 'connectionDialog';
 
 const preloaders = new Map<LazyPageKey, () => Promise<unknown>>();
@@ -137,6 +143,7 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
       return page.specialty?.id === 'ads' && !page.skills ? 'scenarioHub' : 'skills';
     case 'design': return page.designProject ? 'designEditor' : 'design';
     case 'brand-kit': return 'brandKit';
+    case 'profile': return 'profile';
     case 'settings': return 'settings';
     case 'mcp': return 'mcp';
     case 'motion': return 'motion';
@@ -194,6 +201,7 @@ export function preloadStudioRoute(target: string): void {
   if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }
   if (target === 'assets') { preloadWorkspacePage('assets'); return; }
   if (target === 'brand-kit') { preloadWorkspacePage('brandKit'); return; }
+  if (target === 'profile') { preloadWorkspacePage('profile'); return; }
   if (target === 'settings') { preloadWorkspacePage('settings'); return; }
   if (target === 'skills') { preloadWorkspacePage('skills'); return; }
   preloadWorkspacePage('creative');
@@ -275,3 +283,11 @@ LAZY_PAGE_I18N_MANIFEST['motion/BrandKitPage.tsx']);
 export const LazyConnectionDialog = lazyPage('connectionDialog', () =>
   import('../motion/ConnectionDialog').then(module => ({ default: module.ConnectionDialog })),
 LAZY_PAGE_I18N_MANIFEST['motion/ConnectionDialog.tsx']);
+
+export const LazyGameCreatorProfilePage = lazyPage('profile', () =>
+  import('../motion/game/GameCreatorProfilePage').then(module => ({ default: module.GameCreatorProfilePage })),
+LAZY_PAGE_I18N_MANIFEST['motion/game/GameCreatorProfilePage.tsx']);
+
+export const LazyGlobalGamePersonaModal = lazyPage('gamePersonaModal', () =>
+  import('../motion/game/GlobalGamePersonaModal').then(module => ({ default: module.GlobalGamePersonaModal })),
+LAZY_PAGE_I18N_MANIFEST['motion/game/GlobalGamePersonaModal.tsx']);

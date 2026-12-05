@@ -48,8 +48,9 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
 import { GameFeedStage } from './GameFeedStage';
-import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
-import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, formatPlays, gameApi, gameSource, isIsolatedGameFrame, isTopEarningGame, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, rememberInstruction, settingLabels, styleLabels } from './gameCatalog';
+import { displayGamePlays, useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
+import { formatCommunityCount } from './gameCommunityFeedData';
+import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, gameApi, gameSource, isIsolatedGameFrame, isTopEarningGame, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
 import { GameSearchRecovery } from './GameSearchRecovery';
 import { gameStatusBadge } from './gameStatusBadge';
@@ -879,7 +880,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
             )}
           </span>
         )
-        : game.plays > 0 && <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatPlays(game.plays, locale)}</span>}
+        : <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatCommunityCount(displayGamePlays(game), locale)}</span>}
     </div>
   </article>;
 }
@@ -1247,13 +1248,34 @@ function GameProject({
           : view === 'code' ? <pre className="om-game-code" tabIndex={0}>{source ?? t('Loading game…')}</pre>
           : view === 'trailer' && trailerReady ? <video className="om-game-trailer-video" src={trailer!.videoUrl!.replace(/^\/api\//, '/motion-api/')} controls autoPlay playsInline />
           // A creator's own site keeps its own origin; local games stay script-only.
-          : game.external && !game.external.embeddable ? <div className="om-game-external">
-              {coverUrl(game) && <img src={coverUrl(game)!} alt="" />}
-              <div><strong>{t('This game only runs on the creator’s site.')}</strong>
-                <Button variant="ghost" className="om-button h-auto" data-primary onClick={popout}><RemixIcon name="external-link-line" size={15} />{t('Open original')}</Button></div>
-            </div>
+          : game.external && !game.external.embeddable ? (() => {
+              const externalCard = <div className="om-game-external">
+                {coverUrl(game) && <img src={coverUrl(game)!} alt="" />}
+                <div><strong>{t('This game only runs on the creator’s site.')}</strong>
+                  <Button variant="ghost" className="om-button h-auto" data-primary onClick={popout}><RemixIcon name="external-link-line" size={15} />{t('Open original')}</Button></div>
+              </div>;
+              return onFeedNext && onFeedPrevious ? (
+                <GameFeedStage
+                  game={game}
+                  previousGame={feedPreviousGame}
+                  canGoPrevious={Boolean(feedCanGoPrevious)}
+                  totalPoolCount={Math.max(1, feedTotalCount ?? 1)}
+                  transitionDirection={feedDirection ?? null}
+                  cycledNotice={feedCycled}
+                  iframeRef={frame}
+                  canRemix={false}
+                  onPrevious={onFeedPrevious}
+                  onNext={onFeedNext}
+                  onReplay={() => { setSource(null); setReload(value => value + 1); }}
+                  onShare={() => void openCloudShare()}
+                  onGameUpdated={onChange}
+                >
+                  {externalCard}
+                </GameFeedStage>
+              ) : externalCard;
+            })()
           : url ? (
-            !mine && onFeedNext && onFeedPrevious ? (
+            onFeedNext && onFeedPrevious ? (
               <GameFeedStage
                 game={game}
                 previousGame={feedPreviousGame}
@@ -1262,11 +1284,11 @@ function GameProject({
                 transitionDirection={feedDirection ?? null}
                 cycledNotice={feedCycled}
                 iframeRef={frame}
-                canRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id)}
+                canRemix={!mine && !game.multiplayer && !isExternalEmbedRemixBlocked(game.id)}
                 onPrevious={onFeedPrevious}
                 onNext={onFeedNext}
                 onReplay={() => { setSource(null); setReload(value => value + 1); }}
-                onRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) ? onRemix : undefined}
+                onRemix={!mine && !game.multiplayer && !isExternalEmbedRemixBlocked(game.id) ? onRemix : undefined}
                 onShare={() => void openCloudShare()}
                 onGameUpdated={onChange}
               >

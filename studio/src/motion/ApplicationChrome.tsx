@@ -10,7 +10,8 @@ import { useAccountSummary } from './AccountSettings';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
-import { repositorySupportLinks } from './githubRepository';
+import { OPENGAME_GITHUB_REPOSITORY, repositorySupportLinks } from './githubRepository';
+import { useCommunityLink } from './CommunityLink';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
 import { StartEntry } from './StartEntry';
@@ -18,6 +19,7 @@ import { AccountAvatar, BalanceMenuItem, planLabel, quotaShare } from './Balance
 import balanceStyles from './BalanceEntry.module.css';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
+import { useGamePersona } from './game/gamePersonaStore';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -48,8 +50,10 @@ export function ApplicationAccountMenu({
   variant?: 'header' | 'sidebar';
 }) {
   const { t, locale, setLocale } = useI18n();
+  const communityLink = useCommunityLink();
   const desktopApp = isDesktopApp();
   const { account, refresh } = useAccountSummary();
+  const personaState = useGamePersona();
   const theme = useStudioThemePreference();
   const accountState = account?.state, previousState = useRef<string | undefined>(undefined);
   // A header sign-in finishes in the browser: announce it here, since Settings > Account is not open to do so.
@@ -81,7 +85,7 @@ export function ApplicationAccountMenu({
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
       <MenuSeparator />
       <MenuItem onClick={() => { if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' }); openSettings('subscription'); }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
-      <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>
+      <MenuItem onClick={() => openSettings('profile')} onPointerEnter={() => { preloadWorkspacePage('profile'); preloadWorkspacePage('gamePersonaModal'); }} onFocus={() => { preloadWorkspacePage('profile'); preloadWorkspacePage('gamePersonaModal'); }}><span className={balanceStyles.row}><span className="om-menu-label"><RemixIcon name="gamepad-line" size={16} />{t('Creator profile', undefined, 'game for you')}</span>{signedIn && personaState.status === 'ready' && !personaState.configured && <span className={balanceStyles.plan}>{t('Set up', undefined, 'game for you')}</span>}</span></MenuItem>
       <MenuSeparator />
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
       <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
@@ -101,6 +105,20 @@ export function ApplicationAccountMenu({
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
+      <MenuItem render={<a href={communityLink.href} target="_blank" rel="noopener noreferrer" />}>
+        <span className="om-menu-label">
+          <RemixIcon name="group-line" size={16} />
+          {communityLink.label}
+          <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+        </span>
+      </MenuItem>
+      <MenuItem render={<a href={OPENGAME_GITHUB_REPOSITORY} target="_blank" rel="noopener noreferrer" />}>
+        <span className="om-menu-label">
+          <RemixIcon name="code-s-slash-line" size={16} />
+          GitHub
+          <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+        </span>
+      </MenuItem>
       {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
       {desktopApp && (
         <>

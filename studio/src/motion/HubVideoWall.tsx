@@ -19,7 +19,7 @@ import type { HubVideo } from './gemini4Videos';
 import { reportHubClick } from './exploreTracking';
 import { designSystemAsset } from '../../../packages/design-system/index.js';
 import { platformIcons } from '../../../packages/design-system/platform-icons.js';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { bindMediaElementSource } from '../utils/releaseMediaElement';
 
 /** Per-video motion.md written from each reference film, keyed by video id. */
 const motionDocuments: Record<string, string> = Object.fromEntries(Object.entries(import.meta.glob('./model-hubs/gemini-4/motion/*.md', { query: '?url', import: 'default', eager: true }) as Record<string, string>)
@@ -55,10 +55,7 @@ function rowMajorColumns(videos: HubVideo[], count: number) {
 
 function HubCardVideo({ src }: { src: string }) {
   const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    return () => releaseMediaElement(element);
-  }, [src]);
+  useEffect(() => bindMediaElementSource(ref.current, src, { autoPlay: true }), [src]);
   return <video ref={ref} className="om-gallery-animation" src={src} muted loop playsInline autoPlay aria-hidden="true" />;
 }
 

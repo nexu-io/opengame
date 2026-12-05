@@ -14,11 +14,13 @@ export function canvasRatio(width: number, height: number): string {
   return canvasPresets.find(item => Math.abs(item.width / item.height - width / height) < 0.001)?.ratio || `${width}:${height}`;
 }
 
+const canvasRootTags = new Set(['DIV', 'MAIN', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'ASIDE', 'FIGURE', 'NAV']);
+
 /** Native source owns framing. Preview and export consume these same dimensions and transforms. */
 export function compositionCanvasSource(html: string, parsers: { parseHTML: typeof parseHTML; rewriteStyles: (source: string, aliases: Map<string, string>) => string }, change?: { ratio: CanvasRatio; fit: CanvasFit }) {
   const { document } = parsers.parseHTML(html);
   let root = document.querySelector('[data-composition-id]');
-  if (!root || root.tagName !== 'DIV') throw new Error('Choose a native composition with a div root');
+  if (!root || !canvasRootTags.has(root.tagName.toUpperCase())) throw new Error('Choose a native composition with an HTML container root');
   const width = Number(root.getAttribute('data-width')), height = Number(root.getAttribute('data-height'));
   if (![width, height].every(value => Number.isFinite(value) && value > 0)) throw new Error('Composition requires explicit canvas dimensions');
   if (!change) return { content: html, canvas: { width, height, ratio: canvasRatio(width, height), fit: root.getAttribute('data-canvas-fit') === 'cover' ? 'cover' : 'contain' } as CanvasSettings };

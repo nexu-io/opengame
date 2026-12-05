@@ -758,6 +758,7 @@ export type SuperAgentChat = {
   id: string;
   title: string;
   titleCustomized?: boolean;
+  locale?: string;
   intent?: SuperAgentIntent;
   workingDir?: string;
   projectDir?: string;
@@ -927,6 +928,7 @@ export type SuperAgentTurnInput = {
   paidGenerationPolicy?: PaidGenerationPolicy;
   /** Optional per-turn override to fail fast instead of entering 'waiting' state on approvals. */
   failFastOnApproval?: boolean;
+  locale?: string;
 };
 
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -2272,8 +2274,8 @@ function stripPromptNoise(raw: string): string {
   }
 
   cleaned = cleaned
-    .replace(/^(?:(?:can you |could you )?please(?: help(?: me)?)?|help me|use\s+(?:openmotion|opendesign)_[a-z0-9_]+(?:\s+and\s+(?:openmotion|opendesign)_[a-z0-9_]+)*\s+to|call\s+(?:openmotion|opendesign)_[a-z0-9_]+(?:\s+with\s+[^\s,]+)?\s+(?:and|to)?)\s+/i, '')
-    .replace(/^(?:请帮我|麻烦帮我|麻烦你|能否帮我|请你|帮我|我想)\s*/, '')
+    .replace(/^(?:(?:can you |could you |would you )?please(?: help(?: me)?)?|help me|i(?:'d| would) like(?: you)? to|i want(?: you)? to|use\s+(?:openmotion|opendesign)_[a-z0-9_]+(?:\s+and\s+(?:openmotion|opendesign)_[a-z0-9_]+)*\s+to|call\s+(?:openmotion|opendesign)_[a-z0-9_]+(?:\s+with\s+[^\s,]+)?\s+(?:and|to)?)\s+/i, '')
+    .replace(/^(?:请问(?:你|您)?(?:能|可以)?帮我|你(?:能|可以)帮我|您(?:能|可以)帮我|请帮我|麻烦帮我|麻烦你|能否帮我|请你|帮我|我想(?:要)?|我要)\s*/, '')
     .trim();
 
   return cleaned;
@@ -2281,43 +2283,231 @@ function stripPromptNoise(raw: string): string {
 
 function clipTitle(raw: string, maxLen = 48): string {
   const oneSentence = raw.split(/[。！？\n]|(?:\.\s)/)[0]?.trim() ?? raw.trim();
-  const text = (oneSentence || raw).replace(/\s+/g, ' ').trim();
+  const text = (oneSentence || raw).replace(/\s+/g, ' ').replace(/[，,、；;：:]+$/, '').trim();
   if (text.length <= maxLen) return text;
   const sliced = text.slice(0, maxLen);
   const lastSpace = sliced.lastIndexOf(' ');
   if (lastSpace >= Math.floor(maxLen * 0.55)) {
-    return sliced.slice(0, lastSpace).trim();
+    return sliced.slice(0, lastSpace).replace(/[，,、；;：:]+$/, '').trim();
   }
-  return sliced.trim();
+  return sliced.replace(/[，,、；;：:]+$/, '').trim();
+}
+
+type TitleLang = 'zh' | 'ja' | 'ko' | 'de' | 'es' | 'fr' | 'it' | 'pt' | 'ru' | 'tr' | 'en';
+
+function resolveTitleLanguage(prompt?: string, locale?: string, artifactTitle?: string): TitleLang {
+  const sample = (prompt || '').trim();
+  if (sample) {
+    if (/[\u3040-\u30ff]/.test(sample)) return 'ja';
+    if (/[\uac00-\ud7af]/.test(sample)) return 'ko';
+    if (/[\u4e00-\u9fff]/.test(sample)) return 'zh';
+    if (/[\u0400-\u04ff]/.test(sample)) return 'ru';
+  }
+  const normalizedLocale = (locale ?? '').trim().toLowerCase();
+  if (normalizedLocale.startsWith('zh')) return 'zh';
+  if (normalizedLocale.startsWith('ja')) return 'ja';
+  if (normalizedLocale.startsWith('ko')) return 'ko';
+  if (normalizedLocale.startsWith('de')) return 'de';
+  if (normalizedLocale.startsWith('es')) return 'es';
+  if (normalizedLocale.startsWith('fr')) return 'fr';
+  if (normalizedLocale.startsWith('it')) return 'it';
+  if (normalizedLocale.startsWith('pt')) return 'pt';
+  if (normalizedLocale.startsWith('ru')) return 'ru';
+  if (normalizedLocale.startsWith('tr')) return 'tr';
+  if (normalizedLocale.startsWith('en')) return 'en';
+
+  const fallback = (artifactTitle || '').trim();
+  if (/[\u3040-\u30ff]/.test(fallback)) return 'ja';
+  if (/[\uac00-\ud7af]/.test(fallback)) return 'ko';
+  if (/[\u4e00-\u9fff]/.test(fallback)) return 'zh';
+  if (/[\u0400-\u04ff]/.test(fallback)) return 'ru';
+  return 'en';
+}
+
+const SEMANTIC_ACTION_PREFIX_RE = /^(?:build|create|make|design|write|generate|edit|fix|debug|refactor|review|research|analyze|explain|remix|update|add|implement|optimize|plan|制作|创建|开发|设计|撰写|写|生成|修改|修复|排查|重构|优化|调研|研究|搜索|分析|改编|复刻|整理|补充|梳理|审查|作成|開発|設計|生成|修正|調査|만들기|생성|수정|디자인|설계)/i;
+
+type SemanticArtifactCategory = 'game' | 'video' | 'website' | 'slides' | 'document' | 'image' | 'audio';
+
+function resolveSemanticArtifactCategory(
+  intent?: SuperAgentIntent,
+  artifactKind?: SuperAgentArtifactKind,
+): SemanticArtifactCategory | undefined {
+  if (artifactKind === 'game-project' || intent === 'game') return 'game';
+  if (artifactKind === 'motion-project' || artifactKind === 'motion-export' || artifactKind === 'asset-video' || intent === 'video') return 'video';
+  if (intent === 'slides') return 'slides';
+  if (intent === 'research') return 'document';
+  if (artifactKind === 'design-project' || intent === 'website' || intent === 'design') return 'website';
+  if (artifactKind === 'asset-image' || intent === 'image') return 'image';
+  if (artifactKind === 'asset-audio' || intent === 'audio') return 'audio';
+  return undefined;
+}
+
+const ARTIFACT_TITLE_TEMPLATES: Record<SemanticArtifactCategory, Record<TitleLang, (name: string) => string>> = {
+  game: {
+    zh: name => `制作《${name}》小游戏`,
+    ja: name => `「${name}」ゲームを作成`,
+    ko: name => `${name} 게임 만들기`,
+    de: name => `Spiel „${name}“ erstellen`,
+    es: name => `Crear juego «${name}»`,
+    fr: name => `Créer le jeu « ${name} »`,
+    it: name => `Crea il gioco «${name}»`,
+    pt: name => `Criar jogo "${name}"`,
+    ru: name => `Создать игру «${name}»`,
+    tr: name => `"${name}" oyununu oluştur`,
+    en: name => `Build ${name} game`,
+  },
+  video: {
+    zh: name => `制作《${name}》视频`,
+    ja: name => `「${name}」動画を作成`,
+    ko: name => `${name} 영상 만들기`,
+    de: name => `Video „${name}“ erstellen`,
+    es: name => `Crear video «${name}»`,
+    fr: name => `Créer la vidéo « ${name} »`,
+    it: name => `Crea il video «${name}»`,
+    pt: name => `Criar vídeo "${name}"`,
+    ru: name => `Создать видео «${name}»`,
+    tr: name => `"${name}" videosunu oluştur`,
+    en: name => `Create ${name} video`,
+  },
+  website: {
+    zh: name => `设计《${name}》页面`,
+    ja: name => `「${name}」ページをデザイン`,
+    ko: name => `${name} 페이지 디자인`,
+    de: name => `Seite „${name}“ gestalten`,
+    es: name => `Diseñar «${name}»`,
+    fr: name => `Concevoir « ${name} »`,
+    it: name => `Progetta «${name}»`,
+    pt: name => `Criar design "${name}"`,
+    ru: name => `Спроектировать «${name}»`,
+    tr: name => `"${name}" tasarımını oluştur`,
+    en: name => `Design ${name}`,
+  },
+  slides: {
+    zh: name => `制作《${name}》演示文稿`,
+    ja: name => `「${name}」スライドを作成`,
+    ko: name => `${name} 슬라이드 만들기`,
+    de: name => `Präsentation „${name}“ erstellen`,
+    es: name => `Crear presentación «${name}»`,
+    fr: name => `Créer les diapositives « ${name} »`,
+    it: name => `Crea presentazione «${name}»`,
+    pt: name => `Criar slides "${name}"`,
+    ru: name => `Создать презентацию «${name}»`,
+    tr: name => `"${name}" sunumunu oluştur`,
+    en: name => `Create ${name} slides`,
+  },
+  document: {
+    zh: name => `撰写《${name}》文档`,
+    ja: name => `「${name}」ドキュメントを作成`,
+    ko: name => `${name} 문서 작성`,
+    de: name => `Dokument „${name}“ schreiben`,
+    es: name => `Redactar «${name}»`,
+    fr: name => `Rédiger « ${name} »`,
+    it: name => `Scrivi «${name}»`,
+    pt: name => `Escrever "${name}"`,
+    ru: name => `Написать документ «${name}»`,
+    tr: name => `"${name}" belgesini yaz`,
+    en: name => `Write ${name} doc`,
+  },
+  image: {
+    zh: name => `生成《${name}》图片`,
+    ja: name => `「${name}」画像を生成`,
+    ko: name => `${name} 이미지 생성`,
+    de: name => `Bild „${name}“ generieren`,
+    es: name => `Generar imagen «${name}»`,
+    fr: name => `Générer l’image « ${name} »`,
+    it: name => `Genera immagine «${name}»`,
+    pt: name => `Gerar imagem "${name}"`,
+    ru: name => `Создать изображение «${name}»`,
+    tr: name => `"${name}" görselini oluştur`,
+    en: name => `Generate ${name} image`,
+  },
+  audio: {
+    zh: name => `生成《${name}》音频`,
+    ja: name => `「${name}」音声を生成`,
+    ko: name => `${name} 오디오 생성`,
+    de: name => `Audio „${name}“ generieren`,
+    es: name => `Generar audio «${name}»`,
+    fr: name => `Générer l’audio « ${name} »`,
+    it: name => `Genera audio «${name}»`,
+    pt: name => `Gerar áudio "${name}"`,
+    ru: name => `Создать аудио «${name}»`,
+    tr: name => `"${name}" sesini oluştur`,
+    en: name => `Generate ${name} audio`,
+  },
+};
+
+function formatSemanticArtifactTitle(
+  artifactTitle: string,
+  intent?: SuperAgentIntent,
+  artifactKind?: SuperAgentArtifactKind,
+  lang: TitleLang = 'en',
+): string {
+  const cleaned = clipTitle(artifactTitle, 36);
+  if (!cleaned) return '';
+  if (SEMANTIC_ACTION_PREFIX_RE.test(cleaned)) {
+    return normalizeSuperAgentTitle(cleaned);
+  }
+  const category = resolveSemanticArtifactCategory(intent, artifactKind);
+  if (!category) {
+    return normalizeSuperAgentTitle(clipTitle(artifactTitle));
+  }
+  return normalizeSuperAgentTitle(clipTitle(ARTIFACT_TITLE_TEMPLATES[category][lang](cleaned)));
 }
 
 export function generateSuperAgentTitle(input: {
   prompt?: string;
   intent?: SuperAgentIntent;
   artifactTitle?: string;
+  artifactKind?: SuperAgentArtifactKind;
   assistantText?: string;
   currentTitle?: string;
+  locale?: string;
 }): string {
+  const hasMachineNoise = (text: string) =>
+    /\b(?:openmotion|opendesign)_[a-z_]+/i.test(text)
+    || /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(text);
   const current = (input.currentTitle ?? '').trim();
   const currentLower = current.toLowerCase();
   const currentIsGeneric = !current || GENERIC_TITLES.has(currentLower);
-  const currentIsNoisy = /^\[(?:Mode|Coding):/i.test(current) || current.length > 48 || /\b(?:openmotion|opendesign)_[a-z_]+/i.test(current);
+  const currentIsNoisy = /^\[(?:Mode|Coding):/i.test(current) || current.length > 48 || hasMachineNoise(current);
 
   const promptClean = input.prompt ? stripPromptNoise(input.prompt) : '';
-  const promptWasLongOrComplex = Boolean(input.prompt && (promptClean.length > 42 || input.prompt.length > 60 || /\b(?:openmotion|opendesign)_[a-z_]+/i.test(input.prompt)));
+  const promptHasMachineNoise = Boolean(input.prompt && hasMachineNoise(input.prompt));
+  const lang = resolveTitleLanguage(promptClean, input.locale, input.artifactTitle);
 
   const artifact = (input.artifactTitle ?? '').trim();
-  if (artifact && !GENERIC_TITLES.has(artifact.toLowerCase()) && artifact.toLowerCase() !== 'new project') {
-    if (currentIsGeneric || currentIsNoisy || promptWasLongOrComplex || !input.prompt) {
-      return normalizeSuperAgentTitle(clipTitle(artifact));
-    }
-  }
+  const hasUsableArtifact = Boolean(
+    artifact
+    && !GENERIC_TITLES.has(artifact.toLowerCase())
+    && artifact.toLowerCase() !== 'new project'
+    && artifact.toLowerCase() !== 'game project',
+  );
 
-  if (promptClean && !GENERIC_TITLES.has(promptClean.toLowerCase())) {
-    if (!current || currentIsGeneric || currentIsNoisy) {
-      return normalizeSuperAgentTitle(clipTitle(promptClean));
+  // If the current title is already semantic (e.g. from user prompt or Agent thread naming),
+  // preserve it instead of overwriting with a bare artifact/game name.
+  if (!currentIsGeneric && !currentIsNoisy) {
+    // Only upgrade if the current title is literally just the bare artifact name and we can make it semantic.
+    if (hasUsableArtifact && currentLower === artifact.toLowerCase()) {
+      const semantic = formatSemanticArtifactTitle(artifact, input.intent, input.artifactKind, lang);
+      if (semantic && semantic.toLowerCase() !== currentLower) {
+        return semantic;
+      }
     }
     return normalizeSuperAgentTitle(current);
+  }
+
+  // Prefer the user's own task description whenever it is meaningful and not raw tool/UUID syntax.
+  if (promptClean && !GENERIC_TITLES.has(promptClean.toLowerCase()) && !promptHasMachineNoise) {
+    // If the user's prompt is identical to the bare artifact name (e.g. template card click),
+    // enrich it with a localized action verb so the task title describes what was done.
+    if (hasUsableArtifact && promptClean.toLowerCase() === artifact.toLowerCase()) {
+      return formatSemanticArtifactTitle(artifact, input.intent, input.artifactKind, lang);
+    }
+    return normalizeSuperAgentTitle(clipTitle(promptClean));
+  }
+
+  if (hasUsableArtifact) {
+    return formatSemanticArtifactTitle(artifact, input.intent, input.artifactKind, lang);
   }
 
   if (input.assistantText) {

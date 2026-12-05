@@ -16,6 +16,7 @@ import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
 import { closeDesignDeployFor } from './gateway/design-deploy.ts';
 import { AdaptivePoller } from './shared/lifecycle.ts';
 import { mapWebPublishError, resolveWebPublishTarget } from './gateway/web-publish-ops.ts';
+import { parseCreatorProfilePublishId } from './shared/game-persona-contract.ts';
 import { webPublishTargetKinds, type WebPublishMode, type WebPublishTargetKind } from './shared/web-publish.ts';
 import { createAutomationHost } from './gateway/automation-host.ts';
 import { MCP_HTTP_PATH } from './shared/mcp-http.ts';
@@ -964,7 +965,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             const embedUrl = url.searchParams.get('embedUrl') ?? undefined;
             const title = url.searchParams.get('title') ?? undefined;
             const target =
-              targetKind === 'html' && !sourcePath
+              targetKind === 'html' && !sourcePath && !parseCreatorProfilePublishId(targetId)
                 ? { kind: 'html' as const, id: targetId, entryPath: filePath || 'index.html' }
                 : await resolveWebPublishTarget(rootStore, { targetKind, targetId, sourcePath, filePath, embedUrl, title, readOnly: true }, originUrl);
             return json(res, 200, await publishService.status(target, { filePath, refresh }));
@@ -996,7 +997,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             const embedUrl = url.searchParams.get('embedUrl')
               ?? (typeof body?.embedUrl === 'string' ? body.embedUrl : undefined);
             const target =
-              targetKind === 'html' && !sourcePath
+              targetKind === 'html' && !sourcePath && !parseCreatorProfilePublishId(targetId)
                 ? { kind: 'html' as const, id: targetId, entryPath: filePath || 'index.html' }
                 : await resolveWebPublishTarget(rootStore, { targetKind, targetId, sourcePath, filePath, embedUrl, readOnly: true }, originUrl);
             return json(res, 200, await publishService.unpublish(target, { filePath }));

@@ -1563,6 +1563,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     document.body.appendChild(container);
     root = createRoot(container);
 
+    const onCopyText = vi.fn();
     await act(async () => {
       root!.render(
         <I18nProvider initialLocale="zh-CN">
@@ -1573,7 +1574,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
             engineLabel="Codex"
             onOpenArtifactId={vi.fn()}
             onPreviewAttachment={vi.fn()}
-            onCopyText={vi.fn()}
+            onCopyText={onCopyText}
             onNotify={onNotify}
             onRateTurn={onRateTurn}
             onApprove={vi.fn()}
@@ -1582,11 +1583,17 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
       );
     });
 
-    // User message renders a hover-revealed timestamp right below the bubble
+    // User message renders a hover-revealed timestamp and copy action right below the bubble
     const userTime = container.querySelector<HTMLTimeElement>('.om-sa-message[data-role="user"] .om-sa-user-time')!;
     expect(userTime).toBeTruthy();
     expect(userTime.textContent?.trim()).toMatch(/\d{2}:\d{2}/);
     expect(userTime.getAttribute('dateTime')).toBe(new Date(now - 30_000).toISOString());
+
+    const userCopyBtn = container.querySelector<HTMLButtonElement>('.om-sa-message[data-role="user"] .om-sa-user-copy-btn')!;
+    expect(userCopyBtn).toBeTruthy();
+    expect(userCopyBtn.getAttribute('aria-label')).toBe('复制消息');
+    await act(async () => userCopyBtn.click());
+    expect(onCopyText).toHaveBeenCalledWith('复用 · 3D 物理麻将');
 
     const upBtn = () => container!.querySelector<HTMLButtonElement>('.om-sa-turn-rate-btn[data-rating="positive"]')!;
     const downBtn = () => container!.querySelector<HTMLButtonElement>('.om-sa-turn-rate-btn[data-rating="negative"]')!;

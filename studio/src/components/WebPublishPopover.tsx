@@ -2,6 +2,10 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
+import {
+  buildGameSocialSharePayload,
+  type GameSocialSharePlatform,
+} from '../../../shared/game-social-share';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type {
   WebPublicationRecord,
@@ -17,6 +21,7 @@ import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { publishAccountAttribution } from '../motion/pageTracking';
 import { newTrackingId, send } from '../motion/reporting';
 import { flushPendingRemixSaves, hasPendingRemixSaves, useCopySyncedVersion } from '../motion/game/gameSkins';
+import { GameSocialPlatformIcon } from '../motion/game/gameSocialPlatformIcons';
 import { Popover } from './ui/Popover';
 import { WebPublishApiError, webPublishClient, webPublishErrorKind, type WebPublishErrorKind } from './webPublishClient';
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
@@ -56,6 +61,43 @@ export interface WebPublishPopoverProps {
 
 type ActiveOp = WebPublishMode | 'stop' | null;
 type PublishNoticeState = 'ready_to_copy' | 'copied' | null;
+
+const SOCIAL_PLATFORM_LABELS: Record<GameSocialSharePlatform, string> = {
+  x: 'X',
+  discord: 'Discord',
+  reddit: 'Reddit',
+  whatsapp: 'WhatsApp',
+  facebook: 'Facebook',
+  telegram: 'Telegram',
+  weibo: 'Weibo',
+  xiaohongshu: 'Xiaohongshu',
+  instagram: 'Instagram',
+  wechat: 'WeChat',
+};
+
+async function writeSocialClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall back to execCommand */ }
+  try {
+    if (typeof document === 'undefined') return false;
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 export function buildShareOnXUrl(
   url: string,
@@ -489,6 +531,101 @@ export function WebPublishPopover({
   const triggerLive = isPublished || (!status && typeof triggerPlaysCount === 'number');
   const shareLabel = triggerLabel ?? t('Share');
 
+  const handleSocialCopyAndOpen = useCallback(async (
+    platform: GameSocialSharePlatform,
+    copyText: string,
+    entryUrl?: string,
+  ) => {
+    const pendingWindow = entryUrl ? window.open('about:blank', '_blank') : null;
+    const ok = await writeSocialClipboard(copyText);
+    if (!ok) {
+      pendingWindow?.close();
+      onNotifyRef.current?.(t('Could not copy automatically', undefined, 'game for you'), 'error');
+      return;
+    }
+    onNotifyRef.current?.(
+      platform === 'wechat'
+        ? t('Copied! Paste into WeChat to share with friends', undefined, 'game for you')
+        : t('Copied! Paste into {platform} to post', {
+            platform: t(SOCIAL_PLATFORM_LABELS[platform], undefined, 'game for you'),
+          }, 'game for you'),
+      'info',
+    );
+    if (entryUrl) {
+      if (pendingWindow) {
+        pendingWindow.opener = null;
+        pendingWindow.location.href = entryUrl;
+      } else {
+        window.open(entryUrl, '_blank', 'noopener,noreferrer');
+      }
+    }
+  }, [t]);
+
+  const renderSocialShareGrid = (liveUrl: string) => {
+    const effectiveTitle = title || status?.title || pub?.name;
+    const payload = buildGameSocialSharePayload({
+      kind: targetKind === 'game' ? 'game' : 'page',
+      title: effectiveTitle,
+      url: liveUrl,
+      locale,
+    });
+    return (
+      <div className="om-web-publish-social" data-testid="web-publish-social-share">
+        <span className="om-web-publish-social-label">{t('Share on social', undefined, 'game for you')}</span>
+        <div className="om-web-publish-social-grid">
+          {payload.platforms.map(entry => {
+            const label = t(SOCIAL_PLATFORM_LABELS[entry.platform], undefined, 'game for you');
+            if (entry.platform === 'x') {
+              return (
+                <a
+                  key={entry.platform}
+                  className="om-web-publish-social-btn om-web-publish-x-link"
+                  href={buildShareOnXUrl(liveUrl, { title: effectiveTitle, targetKind })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-platform="x"
+                  aria-label={t('Share on X')}
+                >
+                  <GameSocialPlatformIcon platform="x" size={24} />
+                  <span className="om-web-publish-social-name" aria-hidden="true">{label}</span>
+                  <span className="om-web-publish-sr-only">{t('Share on X')}</span>
+                </a>
+              );
+            }
+            if (entry.mode === 'intent' && entry.shareUrl) {
+              return (
+                <a
+                  key={entry.platform}
+                  className="om-web-publish-social-btn"
+                  href={entry.shareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-platform={entry.platform}
+                >
+                  <GameSocialPlatformIcon platform={entry.platform} size={24} />
+                  <span className="om-web-publish-social-name">{label}</span>
+                </a>
+              );
+            }
+            return (
+              <Button
+                key={entry.platform}
+                variant="plain"
+                type="button"
+                className="om-web-publish-social-btn"
+                data-platform={entry.platform}
+                onClick={() => void handleSocialCopyAndOpen(entry.platform, payload.copyText, entry.entryUrl)}
+              >
+                <GameSocialPlatformIcon platform={entry.platform} size={24} />
+                <span className="om-web-publish-social-name">{label}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <Popover
       open={open}
@@ -657,15 +794,7 @@ export function WebPublishPopover({
                   <RemixIcon name={copied ? 'check-line' : 'link'} size={15} />
                   <span>{t(copied ? 'Share link copied' : 'Copy share link')}</span>
                 </Button>
-                <a
-                  className="om-web-publish-full om-web-publish-x-link"
-                  href={buildShareOnXUrl(pub.url, { title: title || status?.title || pub.name, targetKind })}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <RemixIcon name="share-forward-line" size={15} />
-                  <span>{t('Share on X')}</span>
-                </a>
+                {renderSocialShareGrid(pub.url)}
                 {status?.freshness === 'outdated' && (
                   <Button
                     variant="ghost"
@@ -771,15 +900,7 @@ export function WebPublishPopover({
                 <RemixIcon name={copied ? 'check-line' : 'link'} size={15} />
                 <span>{t(copied ? 'Share link copied' : 'Copy share link')}</span>
               </Button>
-              <a
-                className="om-web-publish-full om-web-publish-x-link"
-                href={buildShareOnXUrl(pub.url, { title: title || status?.title || pub.name, targetKind })}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <RemixIcon name="share-forward-line" size={15} />
-                <span>{t('Share on X')}</span>
-              </a>
+              {renderSocialShareGrid(pub.url)}
             </>
           )}
 

@@ -649,6 +649,11 @@ it('does not claim clipboard success when async post-publish copy is rejected, s
   expect(xIntent.searchParams.get('text')).toContain('#OpenGame');
   expect(xIntent.searchParams.get('text')).toContain('Neon Dash');
 
+  // Unified social share grid is also present after deploying so users can post directly to social platforms.
+  const socialGrid = popover.querySelector('[data-testid="web-publish-social-share"]');
+  expect(socialGrid).toBeTruthy();
+  expect(socialGrid!.querySelectorAll('.om-web-publish-social-btn')).toHaveLength(10);
+
   // Real click on primary Copy share link button invokes clipboard API and reports copied: true.
   await act(async () => {
     copyBtn.click();

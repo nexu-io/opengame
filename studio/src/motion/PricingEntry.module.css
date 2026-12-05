@@ -157,7 +157,7 @@
   }
 }
 
-@container (max-width: 340px) {
+@container (max-width: 420px) {
   .sidebar .label {
     display: none;
   }

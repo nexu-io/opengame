@@ -52,7 +52,9 @@ it('round-trips the Black Friday collection and its selected Skill without leaki
 
 it('opens retired API links in the usual workspace and drops their tool on navigation', () => {
   const link = 'http://localhost/?page=api&tool=openmotion_media_use';
-  expect(readWorkspacePage(new URL(link).search)).toMatchObject({ superAgent: true, superAgentMode: 'game' });
+  const retired = readWorkspacePage(new URL(link).search);
+  expect(retired).toMatchObject({ superAgent: true });
+  expect(retired.superAgentMode).toBeUndefined();
   const project = new URL(link + '&project=film#project/film');
   expect(readWorkspacePage(project.search, project.hash)).toEqual(readWorkspacePage('?project=film', project.hash));
   expect(workspacePageHref(project.href, { motion: true })).toBe('/motion?project=film#project/film');
@@ -490,6 +492,26 @@ it('round-trips ?mode=game on /agent and clears it when opening a chat or leavin
   });
   expect(href).toBe('/agent?mode=game');
 
+  const withGame = readWorkspacePage('?mode=game&game=stickman-sniper-pro', '', '/agent');
+  expect(withGame).toMatchObject({
+    superAgent: true,
+    superAgentMode: 'game',
+    gameId: 'stickman-sniper-pro',
+  });
+  expect(
+    workspacePageHref('http://localhost/explore', {
+      superAgent: true,
+      superAgentChat: null,
+      superAgentMode: 'game',
+      gameId: 'stickman-sniper-pro',
+    }),
+  ).toBe('/agent?mode=game&game=stickman-sniper-pro');
+  expect(
+    workspacePageHref('http://localhost/agent?mode=game&game=stickman-sniper-pro', {
+      superAgentMode: 'design',
+    }),
+  ).toBe('/agent?mode=design');
+
   const cleared = workspacePageHref('http://localhost/agent?mode=game', { superAgentMode: null });
   expect(cleared).toBe('/agent');
 
@@ -548,4 +570,16 @@ it('round-trips ?mode=design and ?scene=<module> on /agent, preserves legacy mod
     designScene: 'prototype',
     superAgent: false,
   });
+  expect(readWorkspacePage('', '', '/profile')).toMatchObject({
+    settings: 'profile',
+    creator: null,
+    superAgent: false,
+  });
+  expect(readWorkspacePage('', '', '/profile/pocketfox-studio')).toMatchObject({
+    settings: 'profile',
+    creator: 'pocketfox-studio',
+    superAgent: false,
+  });
+  expect(workspacePageHref('http://localhost/agent?mode=game', { settings: 'profile' })).toBe('/profile');
+  expect(workspacePageHref('http://localhost/agent?mode=game', { settings: 'profile', creator: 'pocketfox-studio' })).toBe('/profile/pocketfox-studio');
 });

@@ -7,7 +7,7 @@ export function MotionLoading({ overlay = false, label }: { overlay?: boolean; l
   return (
     <div className="motion-loading" role="status" data-overlay={overlay || undefined}>
       <OpenDesignLoadingMark height={32} className="motion-loading-mark" />
-      <span className="motion-loading-label">{label ?? t('Opening project…')}</span>
+      <span className="motion-loading-label">{label ?? t('Make game great again')}</span>
     </div>
   );
 }

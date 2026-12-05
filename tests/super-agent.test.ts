@@ -1081,7 +1081,7 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
   const done = await service.get(chat.id);
   assert.equal(done.state, 'idle');
   assert.equal(done.intent, 'game');
-  assert.equal(done.title, 'Star Drifter 99');
+  assert.equal(done.title, 'Build Star Drifter 99 game');
   const gameArtifact = done.artifacts.find(item => item.kind === 'game-project' && item.projectId === gameId);
   assert.ok(gameArtifact);
   assert.equal(gameArtifact.title, 'Star Drifter 99');
@@ -4398,13 +4398,45 @@ test('extractActionCardFromTool maps provider handoffs, low-balance failures, an
   assert.equal(resolveMediaSetupEntry(textOnlyProviders, { capabilities: emptyMediaCapabilities }), 'agent_media_signed_out');
 
   // Guard against presenting /settings/providers as a web artifact (both absolute same-origin and relative forms)
-  const { isProviderSettingsWebArtifactUrl } = await import('../gateway/super-agent.ts');
+  const { isProviderSettingsWebArtifactUrl, classifyInternalWebArtifactUrl } = await import('../gateway/super-agent.ts');
   const ownOrigin = 'http://127.0.0.1:4120';
   assert.equal(isProviderSettingsWebArtifactUrl('http://127.0.0.1:4120/settings/providers?provider=account&entry_from=agent_media_signed_out', ownOrigin), true);
   assert.equal(isProviderSettingsWebArtifactUrl('/settings/providers?entry_from=agent_media_signed_out', ownOrigin), true);
   assert.equal(isProviderSettingsWebArtifactUrl('/settings/providers/', ownOrigin), true);
   assert.equal(isProviderSettingsWebArtifactUrl('https://example.com/settings/providers', ownOrigin), false);
   assert.equal(isProviderSettingsWebArtifactUrl('http://127.0.0.1:4120/games/demo', ownOrigin), false);
+
+  // Guard against nesting internal OpenDesign pages inside kind="web" preview tabs
+  assert.deepEqual(
+    classifyInternalWebArtifactUrl('http://127.0.0.1:4120/editor/proj-1?session=s-1&embed=1#project/proj-1', ownOrigin),
+    { kind: 'motion-project', projectId: 'proj-1' },
+  );
+  assert.deepEqual(
+    classifyInternalWebArtifactUrl('/design/projects/dproj-1', ownOrigin),
+    { kind: 'design-project', projectId: 'dproj-1' },
+  );
+  assert.deepEqual(
+    classifyInternalWebArtifactUrl('http://localhost:4120/motion-api/games/game-1/play/index.html', ownOrigin),
+    { kind: 'game-project', projectId: 'game-1' },
+  );
+  assert.deepEqual(
+    classifyInternalWebArtifactUrl('http://127.0.0.1:4120/brand-kit/kit-1', ownOrigin),
+    { kind: 'brand-kit', kitId: 'kit-1' },
+  );
+  assert.deepEqual(
+    classifyInternalWebArtifactUrl('/api/exports/job-1/file', ownOrigin),
+    { kind: 'motion-export', jobId: 'job-1' },
+  );
+  assert.deepEqual(
+    classifyInternalWebArtifactUrl('http://127.0.0.1:4120/settings/models', ownOrigin),
+    { kind: 'blocked-app-page', pathname: '/settings/models' },
+  );
+  assert.deepEqual(
+    classifyInternalWebArtifactUrl('/explore?embed=1', ownOrigin),
+    { kind: 'blocked-app-page', pathname: '/explore' },
+  );
+  assert.equal(classifyInternalWebArtifactUrl('http://127.0.0.1:3000/settings/models', ownOrigin), null);
+  assert.equal(classifyInternalWebArtifactUrl('https://example.com/editor/proj-1', ownOrigin), null);
 });
 
 test('Super Agent runs multimodal generation automatically by default, gates when disabled in preferences, cleans up on HTTP disconnect, and surfaces server-side onboarding/billing cards', () => fixture(async store => {

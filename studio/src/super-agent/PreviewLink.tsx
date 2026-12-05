@@ -5,6 +5,7 @@ import { SUPER_AGENT_API, type SuperAgentArtifact } from '../../../shared/super-
 import type { LocalPreviewFile } from '../../../shared/platform-host';
 import { getDesktopBridge } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
+import { rewriteInternalPreviewHref } from './internalLinkRouting';
 
 export const PreviewLinkContext = createContext<{
   chatId?: string | null;
@@ -64,7 +65,8 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
     target = { href: `${SUPER_AGENT_API}/file-content?${params}`,
       file: chatId && !useRegisteredRoot ? { kind: 'workspace-file', conversationId: chatId, path, ...(key ? { rootKey: key } : {}) } : undefined };
   } else if (href) {
-    target = { href, file: linkedFile(href, chatId) };
+    const normalizedHref = rewriteInternalPreviewHref(href, origin);
+    target = { href: normalizedHref, file: linkedFile(normalizedHref, chatId) };
   }
   const props = { className, title, 'aria-label': label, 'aria-current': current || undefined };
   function handleClick(event: MouseEvent<HTMLElement>) {

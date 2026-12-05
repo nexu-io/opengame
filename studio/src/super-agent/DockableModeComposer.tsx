@@ -60,6 +60,7 @@ export function DockableModeComposer({ ref, scrollRef, mountEditor, focusEditor,
     if (!scroll || !slot) return;
 
     let lastScrollTop = scroll.scrollTop;
+    let rafId = 0;
     const syncPosition = () => {
       if (!scroll.clientHeight) return;
       const scrolled = scroll.scrollTop !== lastScrollTop;
@@ -80,14 +81,23 @@ export function DockableModeComposer({ ref, scrollRef, mountEditor, focusEditor,
       }
     };
 
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(syncPosition) : null;
+    const scheduleSync = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncPosition();
+      });
+    };
+
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleSync) : null;
     observer?.observe(scroll);
     observer?.observe(slot);
     syncPosition();
-    scroll.addEventListener('scroll', syncPosition, { passive: true });
+    scroll.addEventListener('scroll', scheduleSync, { passive: true });
     return () => {
       observer?.disconnect();
-      scroll.removeEventListener('scroll', syncPosition);
+      scroll.removeEventListener('scroll', scheduleSync);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [scrollRef, resizeDock]);
 

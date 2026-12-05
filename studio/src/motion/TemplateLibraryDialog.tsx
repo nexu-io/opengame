@@ -35,7 +35,7 @@ import { Popover } from '../components/ui/Popover';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { copyTextToClipboard, copyTextWithMethod } from '../utils/clipboard';
-import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { bindMediaElementSource } from '../utils/releaseMediaElement';
 import { orderedPurposes } from './templateDiscoveryTaxonomy';
 import { templateContributionUrl, templateSubmissionPrompt } from './templateContribution';
 import styles from './TemplateLibraryDialog.module.css';
@@ -82,8 +82,8 @@ function DetailMedia({ template }: { template: GalleryTemplate }) {
   const [attempt, retry] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
   useEffect(() => {
-    const element = videoRef.current;
-    return () => releaseMediaElement(element);
+    if (!template.previewUrl || failed) return;
+    return bindMediaElementSource(videoRef.current, template.previewUrl, { autoPlay: true });
   }, [template.previewUrl, attempt, failed]);
   return <div className={styles.stageMedia} style={{ aspectRatio: templateAspect(template), width: `min(100%, calc(var(--stage-media-height) * ${templateAspect(template)}))` }} aria-busy={Boolean(template.previewUrl && waiting && !failed)}>
     <TemplatePoster template={template} eager />

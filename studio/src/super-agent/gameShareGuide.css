@@ -55,6 +55,7 @@
   gap: var(--motion-space-4);
   padding-block: var(--motion-space-4);
   padding-inline: var(--motion-space-12) 22px;
+  max-width: calc(100vw - 24px);
   border: 0;
   border-radius: var(--motion-radius-lg);
   background: var(--motion-raised);

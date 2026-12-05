@@ -44,6 +44,8 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../super-agent/gameShareGuide.css",
     "../super-agent/gameRemixPanel.css",
     "../super-agent/gameTuning.css",
+    "../motion/game/gameForYou.css",
+    "../motion/game/gamePersona.css",
     "../../../packages/design-system/studio/formFields.css",
     "../../../packages/design-system/studio/menuPanels.css",
     "../../../packages/design-system/studio/propertyPanelControls.css",

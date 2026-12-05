@@ -61,6 +61,8 @@ export const REGION_LABELS: Record<MarketTrendRegion, string> = {
 export interface MechanicDescriptor {
   title: string;
   coverKind: { kind: 'genre'; key: GameGenre } | { kind: 'setting'; key: GameSetting };
+  summaryEn: string;
+  summaryZh: string;
   promptEn: string;
   promptZh: string;
 }
@@ -73,72 +75,96 @@ export const MECHANIC_DESCRIPTORS: Record<MechanicId, MechanicDescriptor> = {
   'stone-gacha': {
     title: 'Gem Appraisal & Blind Box',
     coverKind: { kind: 'setting', key: 'fantasy' },
+    summaryEn: 'Slice raw geodes, appraise crystal clarity, and auction rare finds in quick blind-box loops.',
+    summaryZh: '切开原石、鉴定晶莹成色并拍卖稀有藏品，强反馈盲盒循环极易起量。',
     promptEn: 'Create a 100% original portrait casual workshop game about cutting raw mineral geodes, appraising crystal clarity, and auctioning rare pieces. Use original studio-crafted art, tactile slicing feedback, progressive appraisal orders, and short IAA-friendly levels with zero third-party IP.',
     promptZh: '制作一款 100% 原创的竖屏开石鉴宝与盲盒估价休闲小游戏：玩家挑选原石、切石抛光、鉴定成色并在工坊拍卖升级工具。要求原创美术与角色、爽快触感反馈、短局关卡与激励广告复活/提示节奏，不借鉴任何第三方 IP。',
   },
   'organizing-unpack': {
     title: 'Cozy Unpacking & Tidy',
     coverKind: { kind: 'setting', key: 'modern' },
+    summaryEn: 'Snap stationery, camping gear, and bento items into tidy slots with crisp ASMR feedback.',
+    summaryZh: '将露营装备、文具与便当精准归位，解压吸附音效带来高留存短局体验。',
     promptEn: 'Create an original portrait ASMR organizing and cozy unpacking puzzle game where players sort handcrafted stationery, camping gear, and bento items into neat compartments with crisp snap feedback and escalating spatial layouts. Keep all visuals and themes completely original.',
     promptZh: '制作一款原创竖屏治愈收纳与强迫症整理小游戏：将露营装备、文具盒或便当盒里的物品按空间与颜色精准摆齐，配有清脆吸附音效、渐进式关卡与短局提示道具，整体美术与主题 100% 原创。',
   },
   'parking-sort': {
     title: 'Traffic & Arrow Sort',
     coverKind: { kind: 'genre', key: 'racing' },
+    summaryEn: 'Clear tangled shuttle lanes with 1-tap moves and match waiting passengers by color queue.',
+    summaryZh: '单指点击疏通交错车流并按颜色匹配登车队列，天然适配激励道具变现。',
     promptEn: 'Create an original portrait directional traffic-escape and color-queue puzzle game where players clear tangled shuttle lanes and match waiting passengers by color. Include clean 1-tap controls, tight spatial puzzles, undo/extra-slot powerups, and fully original visual design.',
     promptZh: '制作一款原创竖屏挪车与箭头消除解谜小游戏：玩家点击疏通交错的穿梭车流并按颜色匹配登车队列，要求单手点击流畅、关卡由浅入深、内置临时车位/洗牌等激励道具，美术与命名完全原创。',
   },
   'screw-puzzle': {
     title: 'Physics Screw Puzzle',
     coverKind: { kind: 'setting', key: 'retro' },
+    summaryEn: 'Unbolt colored screws under gravity so layered plates swing down into matching trays.',
+    summaryZh: '重力物理学拆螺丝解谜，拧下彩色螺栓令多层木板坠落，直觉上手又烧脑。',
     promptEn: 'Create an original portrait 2D physics screw-unbolting puzzle game with layered wooden and acrylic plates that swing and drop under gravity as colored bolts are sorted into matching trays. Include tactile rotation feedback, 5 handcrafted escalating levels, and original UI art.',
     promptZh: '制作一款原创竖屏物理拆螺丝解谜小游戏：多层木板与亚克力板在重力下摆动掉落，玩家按颜色拧下螺丝装入对应收纳盒。要求物理手感顺滑、5 个递增难度关卡、支持加孔位/锤子道具，美术风格 100% 原创。',
   },
   'match-merge': {
     title: 'Match & Merge Puzzle',
     coverKind: { kind: 'genre', key: 'casual' },
+    summaryEn: 'Drag and combine matching curios into higher-tier collections with chain-reaction orders.',
+    summaryZh: '拖拽合成高阶藏品解锁连锁消除与订单，受众广且长线留存表现稳定。',
     promptEn: 'Create an original portrait match-and-merge puzzle game set in a sunlit botanical workshop where combining matching curios unlocks higher-tier creations and combo cascades. Include clear onboarding, juicy chain reactions, and original artwork.',
     promptZh: '制作一款原创竖屏消除合成休闲小游戏：在阳光植物工坊中三消或拖拽合成高阶藏品，触发爽快连锁消除与订单解锁。要求上手即玩、单手操作流畅、美术与命名 100% 原创。',
   },
   'roguelike-td': {
     title: 'Roguelike Tower Defense',
     coverKind: { kind: 'genre', key: 'shooter' },
+    summaryEn: 'Defend an auto-firing bastion and draft 1-of-3 elemental builds against rising swarms.',
+    summaryZh: '自动射击据点搭配每波三选一技能构筑，割草清屏爽感与复玩率极高。',
     promptEn: 'Create an original portrait roguelike wave-defense game where an auto-firing bastion chooses 1-of-3 elemental skill upgrades between waves to hold back escalating clockwork swarms. Include punchy hitstop, crisp synergies, and completely original characters and art.',
     promptZh: '制作一款原创竖屏肉鸽塔防割草小游戏：自动射击据点迎战波次机械虫潮，每波三选一元素技能构筑流派（分裂、连锁、冰冻等），要求打击感强烈、数值成长爽快、美术与角色 100% 原创。',
   },
   simulation: {
     title: 'Shop & Kitchen Tycoon',
     coverKind: { kind: 'setting', key: 'modern' },
+    summaryEn: 'Serve neighborhood orders, upgrade kitchen stations, and automate helpers in 2-minute loops.',
+    summaryZh: '轻度开店模拟经营，出餐收银、升级厨具并招募帮手，2 分钟一局正反馈足。',
     promptEn: 'Create an original portrait cozy shop-and-kitchen management game where players serve quirky neighborhood customers, upgrade counters, automate helpers, and expand themed stalls in bite-sized 2-minute sessions with original art.',
     promptZh: '制作一款原创竖屏模拟经营与轻度开店小游戏：经营一家深夜小食铺，接单制作、升级厨具、招募帮手并解锁新摊位。要求 2 分钟内有清晰正反馈循环、适配竖屏单手游玩，美术完全原创。',
   },
   'puzzle-casual': {
     title: 'Block & Logic Puzzle',
     coverKind: { kind: 'genre', key: 'casual' },
+    summaryEn: 'Place polyomino blocks to clear rows and stack combo multipliers in daily brainteasers.',
+    summaryZh: '多边形积木填行消除搭配连击倍分与每日挑战，买量友好且包体轻量。',
     promptEn: 'Create an original portrait block-placement and line-clearing brainteaser with tactile piece previews, combo multipliers, and a daily challenge board. Keep the visual palette clean, modern, and 100% original.',
     promptZh: '制作一款原创竖屏方块放置与逻辑消除益智小游戏：拖拽多边形积木填满行列触发连击倍分，配清晰的落点预览与每日挑战模式，视觉清爽现代、100% 原创。',
   },
   'action-arcade': {
     title: 'Arcade Drift & Dash',
     coverKind: { kind: 'setting', key: 'cyberpunk' },
+    summaryEn: 'Thread neon corners with one-button drift boosts, combo gates, and zero-wait retries.',
+    summaryZh: '单键霓虹漂移冲刺与连击门竞速，零等待重开带来强刷榜粘性。',
     promptEn: 'Create an original high-tempo arcade drift and arena-dash game with tight one-button boost turns, combo gates, instant retries, and an original stylized neon-track aesthetic.',
     promptZh: '制作一款原创快节奏街机漂移与竞技冲刺小游戏：极简操控完成弯道漂移加速、穿越连击门并支持零等待重开，赛道与载具设计 100% 原创。',
   },
   'rpg-idle': {
     title: 'Idle Adventure RPG',
     coverKind: { kind: 'genre', key: 'platformer' },
+    summaryEn: 'Lead an auto-battling squad through stylized biomes, forge relics, and prestige faster.',
+    summaryZh: '小队自动闯关打宝、锻造遗物并解锁转生数值暴涨，兼顾碎片化放置与养成。',
     promptEn: 'Create an original portrait idle adventure RPG where a tiny expedition squad auto-battles through stylized biomes, collects forged relics, and unlocks satisfying prestige upgrades with original character designs.',
     promptZh: '制作一款原创竖屏放置挂机冒险小游戏：迷你探险小队自动闯关打怪、收集锻造遗物并解锁爽快的数值成长与转生升级，角色与世界观 100% 原创。',
   },
   'word-trivia': {
     title: 'Word & Trivia Pairing',
     coverKind: { kind: 'genre', key: 'story' },
+    summaryEn: 'Sort clue cards into clean thematic stacks before moves run out, with smart hint chains.',
+    summaryZh: '限定步数内完成词图联想归类，题库节奏轻快、提示道具转化率高。',
     promptEn: 'Create an original portrait word-association and category-card sorting puzzle where players group related clues into clean stacks before running out of moves. Support instant hints and crisp card animations.',
     promptZh: '制作一款原创竖屏文字联想与词图分类益智小游戏：在限定步数内将线索卡片归类成组，触发连消奖励并支持提示道具，题库与界面完全原创。',
   },
   'slg-sim': {
     title: 'Squad Tactics SLG',
     coverKind: { kind: 'setting', key: 'medieval' },
+    summaryEn: 'Deploy counter-matching squads, capture resource outposts, and merge battalions in 90s skirmishes.',
+    summaryZh: '90 秒短局调配克制兵种、占领据点并合成高阶队列，轻策略与爽感兼备。',
     promptEn: 'Create an original portrait light-strategy squad tactics game where players deploy counter-matching units, capture resource outposts, and merge battalions across short 90-second skirmishes with original heraldry and art.',
     promptZh: '制作一款原创竖屏轻策略兵团布阵小游戏：90 秒短局内调配克制兵种、占领资源据点并合成高阶队列，旗帜、角色与战场美术 100% 原创。',
   },
@@ -327,6 +353,11 @@ const BUNDLED_SEO_KEYWORDS_BY_MECHANIC = new Map<MechanicId, readonly string[]>(
   [...bundledMarketTrendsSnapshot.regions.global, ...bundledMarketTrendsSnapshot.opportunities]
     .map(entry => [entry.mechanicId, sanitizeSeoKeywords(entry.seoKeywords)] as const),
 );
+
+export function mechanicSummaryForLocale(mechanicId: MechanicId, locale: string): string {
+  const spec = MECHANIC_DESCRIPTORS[mechanicId];
+  return locale === 'zh-CN' ? spec.summaryZh : spec.summaryEn;
+}
 
 export function opportunityPromptForLocale(mechanicId: MechanicId, locale: string, _seoKeywords?: string[]): string {
   const spec = MECHANIC_DESCRIPTORS[mechanicId];

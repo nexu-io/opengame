@@ -146,6 +146,7 @@ import {
   SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE,
   SUPER_AGENT_TURN_TIMEOUT_MS,
 } from '../shared/super-agent.ts';
+import { editorProjectIdFromPath, isSpaRoutePath, spaPathnameToSearch } from '../shared/spa-routes.ts';
 import { resolveProviderSetupEntry, type ProviderSetupEntry } from '../shared/workspace-url.ts';
 import { getWorkflow, readWorkflowResource, workflowNames, workflowResources, workflowSections } from '../shared/workflow.ts';
 import type { WorkspaceStore } from '../workspace.ts';
@@ -766,6 +767,103 @@ export type ActionCardAccountContext = {
   accountMediaEntitlement?: 'included' | 'not-included' | 'unknown';
 };
 
+export type InternalWebArtifactResolution =
+  | { kind: 'motion-project'; projectId: string }
+  | { kind: 'design-project'; projectId: string }
+  | { kind: 'game-project'; projectId: string }
+  | { kind: 'brand-kit'; kitId: string }
+  | { kind: 'motion-export'; jobId: string }
+  | { kind: 'asset'; assetId: string; versionId: string }
+  | { kind: 'blocked-app-page'; pathname: string };
+
+function isLoopbackHostName(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]';
+}
+
+function isSameServerOrigin(target: URL, ownOrigin: string): boolean {
+  try {
+    const own = new URL(ownOrigin);
+    if (target.origin === own.origin) return true;
+    return target.protocol === own.protocol
+      && target.port === own.port
+      && isLoopbackHostName(target.hostname)
+      && isLoopbackHostName(own.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function classifyInternalWebArtifactUrl(rawUrl: string, origin: string): InternalWebArtifactResolution | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let target: URL;
+  try {
+    const ownOrigin = new URL(origin).origin;
+    target = trimmed.startsWith('/') && !trimmed.startsWith('//')
+      ? new URL(trimmed, ownOrigin)
+      : new URL(webAddress(trimmed));
+    if (!isSameServerOrigin(target, ownOrigin)) return null;
+  } catch {
+    return null;
+  }
+
+  const pathname = target.pathname;
+  const decodeSeg = (value: string) => {
+    try { return decodeURIComponent(value); } catch { return value; }
+  };
+
+  const assetMatch = pathname.match(/^\/(?:motion-api|api)\/assets\/([^/?#]+)\/versions\/([^/?#]+)\/(?:file|media)\/?$/i);
+  if (assetMatch) {
+    return { kind: 'asset', assetId: decodeSeg(assetMatch[1]), versionId: decodeSeg(assetMatch[2]) };
+  }
+
+  const exportMatch = pathname.match(/^\/(?:motion-api|api)\/exports\/([^/?#]+)\/file\/?$/i);
+  if (exportMatch) {
+    return { kind: 'motion-export', jobId: decodeSeg(exportMatch[1]) };
+  }
+
+  const designApiMatch = pathname.match(/^\/(?:motion-api|api)\/design\/raw\/([^/?#]+)\//i);
+  if (designApiMatch) {
+    return { kind: 'design-project', projectId: decodeSeg(designApiMatch[1]) };
+  }
+
+  const gameApiMatch = pathname.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\//i);
+  if (gameApiMatch) {
+    return { kind: 'game-project', projectId: decodeSeg(gameApiMatch[1]) };
+  }
+
+  const pathEditorProject = editorProjectIdFromPath(pathname);
+  if (pathEditorProject) {
+    return { kind: 'motion-project', projectId: pathEditorProject };
+  }
+
+  if (!isSpaRoutePath(pathname)) return null;
+
+  const effectiveSearch = pathname !== '/' ? spaPathnameToSearch(pathname, target.search) : target.search;
+  const query = new URLSearchParams(effectiveSearch);
+  const page = query.get('page');
+
+  if (page === 'design' && query.get('designProject')) {
+    return { kind: 'design-project', projectId: query.get('designProject')! };
+  }
+  if (page === 'game' && query.get('game')) {
+    return { kind: 'game-project', projectId: query.get('game')! };
+  }
+  if (page === 'brand-kit' && query.get('kit')) {
+    return { kind: 'brand-kit', kitId: query.get('kit')! };
+  }
+  if ((!page || page === 'editor') && query.get('templates') !== '1' && !query.get('template')) {
+    const hashProjectMatch = target.hash.match(/^#project\/([^/?#]+)/);
+    const projectId = query.get('project')?.trim() || (hashProjectMatch ? decodeSeg(hashProjectMatch[1]) : '');
+    if (projectId) {
+      return { kind: 'motion-project', projectId };
+    }
+  }
+
+  return { kind: 'blocked-app-page', pathname };
+}
+
 export function isProviderSettingsWebArtifactUrl(rawUrl: string, origin: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
@@ -1130,6 +1228,9 @@ function validateTurnInput(
   }
   if (input.failFastOnApproval !== undefined && typeof input.failFastOnApproval !== 'boolean') {
     throw new Error('failFastOnApproval must be boolean');
+  }
+  if (input.locale !== undefined && (typeof input.locale !== 'string' || input.locale.length > 32)) {
+    throw new Error('Invalid locale');
   }
   return sanitizeContextTags(input.contextTags);
 }
@@ -3784,11 +3885,15 @@ export class SuperAgentConversations {
         startedAt,
         updatedAt: startedAt,
       };
+      if (typeof input.locale === 'string' && input.locale.trim()) {
+        chat.locale = input.locale.trim();
+      }
       if (!chat.titleCustomized && (!chat.messages.length || isGenericSuperAgentTitle(chat.title))) {
         chat.title = generateSuperAgentTitle({
           prompt: input.text,
           intent: chat.intent,
           currentTitle: chat.title,
+          locale: chat.locale,
         });
       }
       const userMessageId = randomUUID();
@@ -6696,11 +6801,41 @@ export class SuperAgentConversations {
         const versionId = typeof rawArgs.versionId === 'string' ? rawArgs.versionId : (await new AssetLibrary(this.store).get(assetId)).currentVersionId;
         return this.presentAsset(active.chat.id, { assetId, versionId, animation: rawArgs.animation as string | undefined }, rawArgs.title as string | undefined);
       }
-      if (String(rawArgs.kind) === 'web' && typeof rawArgs.url === 'string' && isProviderSettingsWebArtifactUrl(rawArgs.url, runtime.origin)) {
-        return {
-          presented: false,
-          note: 'Model providers / OpenDesign sign-in is already surfaced through the inline action card in chat; do not present /settings/providers as a web artifact.',
-        };
+      if (String(rawArgs.kind) === 'web' && typeof rawArgs.url === 'string') {
+        if (isProviderSettingsWebArtifactUrl(rawArgs.url, runtime.origin)) {
+          return {
+            presented: false,
+            note: 'Model providers / OpenDesign sign-in is already surfaced through the inline action card in chat; do not present /settings/providers as a web artifact.',
+          };
+        }
+        const internal = classifyInternalWebArtifactUrl(rawArgs.url, runtime.origin);
+        if (internal) {
+          if (internal.kind === 'blocked-app-page') {
+            return {
+              presented: false,
+              note: `Internal OpenDesign page (${internal.pathname}) should not be presented inside a web preview tab. Link to it directly in your reply so clicking navigates natively.`,
+            };
+          }
+          if (internal.kind === 'asset') {
+            return this.presentAsset(
+              active.chat.id,
+              { assetId: internal.assetId, versionId: internal.versionId },
+              rawArgs.title as string | undefined,
+            );
+          }
+          const upgradedArgs: Record<string, unknown> = {
+            kind: internal.kind,
+            ...(rawArgs.title !== undefined ? { title: rawArgs.title } : {}),
+            ...(internal.kind === 'brand-kit'
+              ? { kitId: internal.kitId }
+              : internal.kind === 'motion-export'
+                ? { jobId: internal.jobId }
+                : { projectId: internal.projectId }),
+          };
+          const artifact = await this.resolvePresentedArtifact(upgradedArgs);
+          const stored = await this.presentChatArtifact(active, artifact);
+          return { presented: true, artifact: stored };
+        }
       }
       let gameValidationFailed: { diagnostics: Array<{ path: string; message: string }> } | undefined;
       if (String(rawArgs.kind) === 'game-project' && typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim()) {
@@ -8481,18 +8616,20 @@ export class SuperAgentConversations {
     }
     if (!error && !active.chat.titleCustomized) {
       const firstUserText =
-        active.chat.messages.find(m => m.role === 'user' && !isGenericSuperAgentTitle(generateSuperAgentTitle({ prompt: m.text })))?.text
+        active.chat.messages.find(m => m.role === 'user' && !isGenericSuperAgentTitle(generateSuperAgentTitle({ prompt: m.text, locale: active.chat.locale })))?.text
         ?? active.chat.messages.find(m => m.role === 'user')?.text;
-      const latestArtifactTitle =
-        [...active.chat.artifacts].reverse().find(a => a.kind !== 'web')?.title
-        ?? active.chat.artifacts.at(-1)?.title;
+      const latestArtifact =
+        [...active.chat.artifacts].reverse().find(a => a.kind !== 'web')
+        ?? active.chat.artifacts.at(-1);
       const latestAssistantText = [...active.chat.messages].reverse().find(m => m.role === 'assistant')?.text;
       active.chat.title = generateSuperAgentTitle({
         prompt: firstUserText,
         intent: active.chat.intent,
-        artifactTitle: latestArtifactTitle,
+        artifactTitle: latestArtifact?.title,
+        artifactKind: latestArtifact?.kind,
         assistantText: latestAssistantText,
         currentTitle: active.chat.title,
+        locale: active.chat.locale,
       });
     }
     const shouldAutoDequeue =

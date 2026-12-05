@@ -18,6 +18,7 @@ export type WorkspaceSurfaceKey =
   | 'assets'
   | 'skills'
   | 'brand-kit'
+  | 'profile'
   | 'mcp'
   | 'settings'
   | 'game';
@@ -33,6 +34,7 @@ export type WorkspaceChrome = {
   openProviderSettings?: (provider?: string, entryFrom?: ProviderSetupEntry) => void;
   openAccountSettings?: () => void;
   openSubscriptionSettings?: () => void;
+  openCreatorProfile?: () => void;
   openHome: () => void;
   openAssets: () => void;
   openInSuperAgent?: (payload: SuperAgentHandoffPayload) => void;
@@ -46,6 +48,12 @@ export type WorkspaceChrome = {
   sidebarOpen: boolean;
   navigationCollapsed: boolean;
   projectNavigation?: ReactNode;
+  appSidebarCollapsed?: boolean;
+  collapsedNavLeading?: ReactNode;
+  collapsedNavTrailing?: ReactNode;
+  headerAccountMenu?: ReactNode;
+  promoBannerVisible?: boolean;
+  setPromoBannerCollapsed?: (collapsed: boolean) => void;
   settingsOpen?: boolean;
   setSourceUpdateAnchor?: (element: HTMLElement | null) => void;
   registerEditor: (guard: EditorGuard | null) => void;

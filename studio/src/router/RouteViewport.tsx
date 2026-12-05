@@ -31,6 +31,7 @@ import {
   LazyDesignProjectEditor,
   LazyDesignScenePage,
   LazyExploreStudios,
+  LazyGameCreatorProfilePage,
   LazyMcpConnectionPage,
   LazyModelHub,
   LazyModelOverview,
@@ -45,6 +46,7 @@ import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
+import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 
 function RouteLoadingFallback() {
   return (
@@ -74,6 +76,7 @@ export type RouteViewportProps = {
   motionTemplatesOpen: boolean;
   standaloneMcp: boolean;
   visibleSettings: SettingsSection | null;
+  embedAssetDetailChrome?: boolean;
   showStudioBackToExplore: boolean;
   connectionEntry: McpEntry;
   studioVisit: number;
@@ -85,6 +88,7 @@ export type RouteViewportProps = {
   openModelSettings: () => void;
   openProviderSettings?: (provider?: string, entryFrom?: ProviderSetupEntry) => void;
   navigatePage: (patch: WorkspacePagePatch, replace?: boolean, mode?: 'from-page' | 'keep') => void;
+  navigateWorkspaceUrl?: (relativeHref: string, replace?: boolean) => void;
   openHome: () => void;
   openSettings: (section: SettingsSection, entry?: McpEntry) => void;
   closeSettings: () => void;
@@ -120,6 +124,7 @@ export function RouteViewport({
   motionTemplatesOpen,
   standaloneMcp,
   visibleSettings,
+  embedAssetDetailChrome = false,
   showStudioBackToExplore,
   connectionEntry,
   studioVisit,
@@ -131,6 +136,7 @@ export function RouteViewport({
   openModelSettings,
   openProviderSettings,
   navigatePage,
+  navigateWorkspaceUrl,
   openHome,
   openSettings,
   closeSettings,
@@ -554,6 +560,7 @@ export function RouteViewport({
             onAssetRoute={selectAssetRoute}
             requestedTab={libraryTabRequest}
             onOpenBrandKit={openLibraryBrandKit}
+            embedDetailGlobalChrome={embedAssetDetailChrome}
             backLabel={fromSuperAgent ? t('Back to {studio}', { studio: 'Super Agent' }) : undefined}
             onBackToSource={fromSuperAgent ? returnToSuperAgent : undefined}
           />
@@ -573,7 +580,7 @@ export function RouteViewport({
             homeVisit={agentHomeVisit}
             requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
             requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
-            requestedGameId={gameStudioActive ? (page.gameId ?? null) : null}
+            requestedGameId={(gameStudioActive || page.superAgentMode === 'game') ? (page.gameId ?? null) : null}
             browseGameTemplates={gameStudioActive && page.gameTemplates}
             isGameStudioRoute={gameStudioActive}
             pricingInWorkspaceHeader={gameStudioActive && !hostChrome}
@@ -625,6 +632,7 @@ export function RouteViewport({
             onOpenMcp={() => openMcp(undefined, undefined, true)}
             // "Play while you wait" opens a community game on the game templates page.
             onPlayCommunityGame={openGameStudioDetail}
+            onNavigateWorkspaceUrl={navigateWorkspaceUrl}
           />
         </RouteSurface>
       </KeepAliveSlot>
@@ -666,6 +674,22 @@ export function RouteViewport({
             onSelect={brandKit => navigatePage({ brandKit })}
             previewsEnabled={!connectionsOpen}
             hasProject={Boolean(projectId)}
+          />
+        </SettingsSurfaceBoundary>
+      ) : visibleSettings === 'profile' ? (
+        <SettingsSurfaceBoundary key="profile">
+          <LazyGameCreatorProfilePage
+            requestedUsername={page.creator}
+            onBack={() => {
+              if (source && restoreWorkspaceSource(source)) return;
+              navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', settings: null, templates: false });
+            }}
+            onPlayGame={game => openGameStudioDetail(game.id)}
+            onBrowseTemplates={() => navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', settings: null, templates: false })}
+            onCreateWithPrompt={payload => {
+              queueSuperAgentHandoff(payload);
+              navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', settings: null, templates: false });
+            }}
           />
         </SettingsSurfaceBoundary>
       ) : (

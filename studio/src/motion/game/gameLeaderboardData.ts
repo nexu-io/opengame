@@ -62,8 +62,10 @@ export interface OpportunityEntry {
   gameGenre: GameGenre;
   orientation: 'portrait' | 'landscape';
   opportunityScore: number;
+  heat: number;
   marketHits: number;
   templateCount: number;
+  platformCount: number;
   crowdingLevel: 'opportunity' | 'balanced' | 'crowded';
   seoKeywords: string[];
   recommendedTemplateIds: string[];
@@ -241,8 +243,10 @@ export function buildOpportunityBoard(
         gameGenre: opp.gameGenre,
         orientation: opp.orientation,
         opportunityScore: opp.opportunityScore,
+        heat: hasReliableRegional && regional && regional.heat > 0 ? regional.heat : opp.heat,
         marketHits: hasReliableRegional && regional ? regional.marketHits : opp.marketHits,
         templateCount: opp.templateCount,
+        platformCount: hasReliableRegional && regional && regional.platformCount > 0 ? regional.platformCount : opp.platformCount,
         crowdingLevel: hasReliableRegional && regional ? regional.crowdingLevel : opp.crowdingLevel,
         seoKeywords: hasReliableRegional && regional?.seoKeywords?.length ? regional.seoKeywords : opp.seoKeywords,
         recommendedTemplateIds: opp.recommendedTemplateIds,

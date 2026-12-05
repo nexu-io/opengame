@@ -450,6 +450,54 @@ export function computeSeededLikeBaseline(
   return Math.max(min, raw) + playBump;
 }
 
+/**
+ * Deterministic seeded play count baseline so every game card displays active,
+ * tiered community plays while still preserving real play additions on top.
+ */
+export function computeSeededPlayBaseline(
+  game: Pick<GameCard, 'id' | 'tags' | 'plays' | 'likes' | 'source'>,
+): number {
+  const rng = seedXoshiro128ss(`play-baseline:v1:${game.id}`);
+  const skew = rng() ** 1.35;
+  const jitter = Math.floor(rng() * 149) - 74;
+  const curatedRank = CURATED_RANK_MAP.get(game.id) ?? null;
+
+  let min = 2150;
+  let max = 16400;
+  if (curatedRank !== null && curatedRank < 30) {
+    min = 18400;
+    max = 168000;
+  } else if (curatedRank !== null || isTopEarningGame(game)) {
+    min = 6800;
+    max = 48500;
+  } else if (game.source === 'community') {
+    min = 12400;
+    max = 98000;
+  } else if (game.source === 'mine') {
+    min = 520;
+    max = 4280;
+  }
+
+  const raw = Math.round(min + skew * (max - min)) + jitter;
+  const likeBase = computeSeededLikeBaseline({ ...game, plays: 0 });
+  const ratioFloor = Math.round(likeBase * (6.5 + rng() * 5.5));
+  return Math.max(min, raw, ratioFloor);
+}
+
+/** Combined play count for display: deterministic seeded baseline plus real plays. */
+export function displayGamePlays(
+  game: Pick<GameCard, 'id' | 'tags' | 'plays' | 'likes' | 'source' | 'shareStats'>,
+): number {
+  return computeSeededPlayBaseline(game) + Math.max(0, game.shareStats?.plays ?? game.plays ?? 0);
+}
+
+/** Combined like count for display: deterministic seeded baseline plus real likes. */
+export function displayGameLikes(
+  game: Pick<GameCard, 'id' | 'tags' | 'plays' | 'likes' | 'source'>,
+): number {
+  return computeSeededLikeBaseline(game) + Math.max(0, game.likes || 0);
+}
+
 /** Format feed like counts with exact grouping below 10K so every +1 click ticks visibly. */
 export function formatFeedLikeCount(count: number, locale: string): string {
   const safe = Math.max(0, Math.round(count));

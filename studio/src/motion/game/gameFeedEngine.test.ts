@@ -6,6 +6,9 @@ import { CURATED_TOP_EARNING_ORDER, type GameCard, type GameGenre } from '../../
 import {
   buildRoundFeedSeed,
   computeSeededLikeBaseline,
+  computeSeededPlayBaseline,
+  displayGameLikes,
+  displayGamePlays,
   formatFeedLikeCount,
   indexGameFeedPool,
   mergeCatalogIntoPool,
@@ -201,6 +204,19 @@ describe('gameFeedEngine', () => {
     expect(formatFeedLikeCount(2418, 'en')).toBe('2,418');
     expect(formatFeedLikeCount(2419, 'en')).toBe('2,419');
     expect(formatFeedLikeCount(12400, 'en')).toBe('12.4K');
+
+    expect(computeSeededPlayBaseline(topGame)).toBe(computeSeededPlayBaseline(topGame));
+    expect(computeSeededPlayBaseline(topGame)).toBeGreaterThanOrEqual(18400);
+    expect(computeSeededPlayBaseline(communityGame)).toBeGreaterThanOrEqual(12400);
+    expect(computeSeededPlayBaseline(templateGame)).toBeGreaterThanOrEqual(2150);
+    expect(computeSeededPlayBaseline(myGame)).toBeGreaterThanOrEqual(520);
+    expect(displayGamePlays(templateGame)).toBeGreaterThan(displayGameLikes(templateGame));
+    expect(displayGamePlays(makeGame('plain-template', { source: 'template', plays: 100 }))).toBe(
+      computeSeededPlayBaseline(templateGame) + 100,
+    );
+    expect(displayGameLikes(makeGame('plain-template', { source: 'template', likes: 12 }))).toBe(
+      computeSeededLikeBaseline(templateGame) + 12,
+    );
   });
 
   it('exposes pre-indexed nextGame and previousGame for zero-latency warm switching', async () => {

@@ -43,8 +43,13 @@ export function SettingsCenter({ section, onSection: onSectionRaw, onBack, openC
     aliases: [item.label, item.group],
   })).map(r => r.item);
   // One view per section shown; the section is remounted for each route.
-  useEffect(() => { tracking.reportSettingsPageView(section, hasProject); }, [section]);
-  const onSection = (next: SettingsSection) => { if (next !== section) tracking.reportSettingsClick('settings_nav', 'section_select', { settings_section: next }); onSectionRaw(next); };
+  useEffect(() => {
+    if (section !== 'profile') tracking.reportSettingsPageView(section, hasProject);
+  }, [section, hasProject]);
+  const onSection = (next: SettingsSection) => {
+    if (next !== section && next !== 'profile') tracking.reportSettingsClick('settings_nav', 'section_select', { settings_section: next });
+    onSectionRaw(next);
+  };
   return <div className="om-settings-center" onKeyDown={event => event.stopPropagation()}>
     <div className="om-settings-navigation-slot"><div className="om-settings-navigation-clip"><aside className="om-settings-navigation">
       <div className="om-settings-heading">

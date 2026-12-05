@@ -16,6 +16,7 @@ import {
 import { CommunityLikeButton, regionLabel } from './GameCommunityFeed';
 import { GameCommunityReactions } from './GameCommunityReactions';
 import { useCommunityText } from './gameCommunityText';
+import { useStickyRailTop } from './useStickyRailTop';
 import { reportCommunityRelatedGame, reportCommunitySourceClick } from './gameTracking';
 
 /**
@@ -105,6 +106,8 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
   const platform = communityGamePlatformLabels[item.gamePlatform];
 
   const barStyle = useDockedBarStyle();
+  const railRef = useRef<HTMLElement>(null);
+  useStickyRailTop(railRef);
 
   return (
     <div className="om-game-community-layout" data-community-detail={item.id}>
@@ -184,7 +187,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
         </DockedBar>
       </article>
 
-      <aside className="om-game-community-rail">
+      <aside ref={railRef} className="om-game-community-rail">
         {relatedGames.length > 0 && onPlayGame && (
           <section className="om-game-community-panel" aria-label={t('Play a related game')}>
             <header className="om-game-community-panel-head"><h3>{t('Play a related game')}</h3></header>

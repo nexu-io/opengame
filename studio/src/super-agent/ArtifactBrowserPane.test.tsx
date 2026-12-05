@@ -1569,4 +1569,205 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(iframeV3?.getAttribute('src')).toContain('rev=fp-v3');
     expect(container.querySelector('.om-sa-game-update-pill')).toBeNull();
   });
+
+  it('shows GameFeedStage up/down swipe controls for standalone My game previews while keeping Code/Publish tabs', async () => {
+    const myPlayableGame = {
+      id: 'my-playable-game',
+      title: 'My Playable Game',
+      description: 'Standalone playable user game',
+      genre: 'casual' as const,
+      style: 'pixel' as const,
+      setting: 'modern' as const,
+      multiplayer: false,
+      maxPlayers: 1,
+      orientation: 'portrait' as const,
+      status: 'published' as const,
+      cover: '/cover.webp',
+      playUrl: '/api/games/my-playable-game/play/index.html',
+      plays: 24,
+      likes: 6,
+      dislikes: 0,
+      reaction: 0 as const,
+      favorite: false,
+      source: 'mine' as const,
+      remixOf: null,
+      controls: 'Tap',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    };
+    const artifact: SuperAgentArtifact = {
+      id: `game:${myPlayableGame.id}`,
+      kind: 'game-project',
+      projectId: myPlayableGame.id,
+      title: myPlayableGame.title,
+      url: '/motion-api/games/my-playable-game/play/index.html',
+      createdAt: 1000,
+      updatedAt: 1000,
+      presentedAt: 1000,
+    };
+    const onNextGame = vi.fn();
+    const onPreviousGame = vi.fn();
+    const bridge: GameFeedPaneBridge = {
+      currentGame: myPlayableGame,
+      previousGame: bundledGames[0],
+      nextGame: bundledGames[1],
+      canGoPrevious: true,
+      totalPoolCount: 120,
+      transitionDirection: null,
+      cycledNotice: false,
+      onNextGame,
+      onPreviousGame,
+      onSurpriseMe: vi.fn(),
+    };
+
+    // Standalone preview (chatId: null) opens inside GameFeedStage with Previous/Next swipe buttons.
+    await renderViewer([artifact], artifact.id, {
+      studioMode: 'game',
+      chatId: null,
+      gameFeed: bridge,
+    });
+    expect(container.querySelector('[data-game-feed-stage]')).not.toBeNull();
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-game-studio-tab[role="tab"]')];
+    expect(tabs.map(tab => tab.dataset.tabId)).toEqual(['preview', 'code']);
+    expect(container.querySelector('.om-sa-publish-trigger')).not.toBeNull();
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Next game"]')!.click();
+      container.querySelector<HTMLButtonElement>('button[aria-label="Previous game"]')!.click();
+    });
+    expect(onNextGame).toHaveBeenCalledTimes(1);
+    expect(onPreviousGame).toHaveBeenCalledTimes(1);
+
+    // Switching to Code exits GameFeedStage cleanly to inspect files.
+    const codeTab = tabs.find(tab => tab.dataset.tabId === 'code')!;
+    await act(async () => {
+      codeTab.click();
+    });
+    expect(container.querySelector('[data-game-feed-stage]')).toBeNull();
+  });
+
+  it('keeps standard ProjectPreviewCodeView for active-chat My game builds and enables GameFeedStage for remote templates and external fallback cards', async () => {
+    const myChatGame = {
+      id: 'chat-built-game',
+      title: 'Chat Built Game',
+      description: 'Built inside an active chat',
+      genre: 'shooter' as const,
+      style: 'pixel' as const,
+      setting: 'space' as const,
+      multiplayer: false,
+      maxPlayers: 1,
+      orientation: 'landscape' as const,
+      status: 'published' as const,
+      cover: '/cover.webp',
+      playUrl: '/api/games/chat-built-game/play/index.html',
+      plays: 10,
+      likes: 2,
+      dislikes: 0,
+      reaction: 0 as const,
+      favorite: false,
+      source: 'mine' as const,
+      remixOf: null,
+      controls: 'WASD',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    };
+    const chatArtifact: SuperAgentArtifact = {
+      id: `game:${myChatGame.id}`,
+      kind: 'game-project',
+      projectId: myChatGame.id,
+      title: myChatGame.title,
+      url: '/motion-api/games/chat-built-game/play/index.html',
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    await renderViewer([chatArtifact], chatArtifact.id, {
+      studioMode: 'game',
+      chatId: 'chat-game-1',
+      gameFeed: {
+        currentGame: myChatGame,
+        totalPoolCount: 10,
+        transitionDirection: null,
+        cycledNotice: false,
+        onNextGame: vi.fn(),
+        onPreviousGame: vi.fn(),
+        onSurpriseMe: vi.fn(),
+      },
+    });
+    expect(container.querySelector('[data-game-feed-stage]')).toBeNull();
+
+    // Remote non-bundled template resolves trial swipe stage immediately from gameFeed.currentGame before catalog() returns.
+    const remoteTemplate = {
+      ...myChatGame,
+      id: 'prism-remote-only-template',
+      title: 'Remote PRISM Template',
+      source: 'template' as const,
+      playUrl: '/api/games/prism-remote-only-template/play/index.html',
+    };
+    const remoteArtifact: SuperAgentArtifact = {
+      id: `game:${remoteTemplate.id}`,
+      kind: 'game-project',
+      projectId: remoteTemplate.id,
+      title: remoteTemplate.title,
+      url: '/motion-api/games/prism-remote-only-template/play/index.html',
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    await renderViewer([remoteArtifact], remoteArtifact.id, {
+      studioMode: 'game',
+      chatId: 'chat-game-1',
+      gameFeed: {
+        currentGame: remoteTemplate,
+        nextGame: bundledGames[0],
+        totalPoolCount: 50,
+        transitionDirection: null,
+        cycledNotice: false,
+        onNextGame: vi.fn(),
+        onPreviousGame: vi.fn(),
+        onSurpriseMe: vi.fn(),
+      },
+    });
+    expect(container.querySelector('[data-game-feed-stage]')).not.toBeNull();
+
+    // Non-embeddable external community game keeps GameFeedStage swipe rail around the external link card.
+    const externalOnlyGame = {
+      ...myChatGame,
+      id: 'community-external-only',
+      title: 'Creator Site Game',
+      source: 'community' as const,
+      playUrl: 'https://creator.example.com/play',
+      external: {
+        url: 'https://creator.example.com/play',
+        author: '@maker',
+        postUrl: 'https://x.com/maker/status/1',
+        model: 'Gemini',
+        embeddable: false,
+      },
+    };
+    const externalArtifact: SuperAgentArtifact = {
+      id: `game:${externalOnlyGame.id}`,
+      kind: 'game-project',
+      title: externalOnlyGame.title,
+      url: externalOnlyGame.playUrl,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    await renderViewer([externalArtifact], externalArtifact.id, {
+      studioMode: 'game',
+      chatId: null,
+      gameFeed: {
+        currentGame: externalOnlyGame,
+        nextGame: bundledGames[0],
+        totalPoolCount: 50,
+        transitionDirection: null,
+        cycledNotice: false,
+        onNextGame: vi.fn(),
+        onPreviousGame: vi.fn(),
+        onSurpriseMe: vi.fn(),
+      },
+    });
+    expect(container.querySelector('[data-game-feed-stage]')).not.toBeNull();
+    expect(container.textContent).toContain('This game only runs on the creator’s site.');
+    expect(container.querySelector('button[aria-label="Next game"]')).not.toBeNull();
+  });
 });

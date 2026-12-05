@@ -7,7 +7,7 @@ import { LOCAL_DIRECT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
 import { defaultEngineForRuntime, effectiveEngineForRuntime } from './runtimeDefaultEngine';
 import type { AgentChoice, LocalAgent } from '../../../shared/local-agents';
-import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
+import { assetMediaUrl, type LibraryAsset } from '../../../shared/asset-library';
 import { assetRequest } from '../motion/assetClient';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { motionApi } from '../motion/useWorkspace';
@@ -42,6 +42,10 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
+import { DesktopWindowControls } from '../motion/AppSidebar';
+import { PricingEntry } from '../motion/PricingEntry';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { useDesktopChrome } from '../utils/platformHost';
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import {
@@ -114,185 +118,14 @@ import {
   updateSuperAgentChat,
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
+import {
+  getDefaultKnownAppOrigins,
+  resolveInternalArtifactRoute,
+  type InternalArtifactRoute,
+} from './internalLinkRouting';
 import './superAgent.css';
 
-type InternalArtifactRoute =
-  | { kind: 'artifact'; artifactId: string }
-  | { kind: 'library-asset'; assetId: string; versionId: string; canonicalUrl: string }
-  | { kind: 'workspace-file'; path: string; rootKey?: string };
-
-function isLoopbackHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]';
-}
-
-function isSameAppOrigin(parsed: URL, currentOrigin?: string): boolean {
-  if (!currentOrigin) return false;
-  try {
-    const current = new URL(currentOrigin);
-    if (parsed.origin === current.origin) return true;
-    return parsed.protocol === current.protocol
-      && parsed.port === current.port
-      && isLoopbackHost(parsed.hostname)
-      && isLoopbackHost(current.hostname);
-  } catch {
-    return false;
-  }
-}
-
-function decodePathSegment(raw: string): string {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
-function parseLibraryAssetPath(pathname: string): { assetId: string; versionId: string } | null {
-  const match = pathname.match(/^\/(?:motion-api|api)\/assets\/([^/?#]+)\/versions\/([^/?#]+)\/(?:file|media)\/?$/i);
-  if (!match) return null;
-  const assetId = decodePathSegment(match[1]);
-  const versionId = decodePathSegment(match[2]);
-  return assetId && versionId ? { assetId, versionId } : null;
-}
-
-function normalizeInternalPathForMatch(rawUrl: string, currentOrigin?: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('/')) {
-    return trimmed.split(/[?#]/)[0].replace(/^\/api\//i, '/motion-api/');
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      if (!isSameAppOrigin(parsed, currentOrigin)) return null;
-      return parsed.pathname.replace(/^\/api\//i, '/motion-api/');
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function matchLibraryAssetRoute(
-  assetRef: { assetId: string; versionId: string },
-  artifacts: readonly SuperAgentArtifact[],
-  currentOrigin?: string,
-): InternalArtifactRoute {
-  const existing =
-    artifacts.find(
-      item => !item.animation && item.assetId === assetRef.assetId && (!item.versionId || item.versionId === assetRef.versionId),
-    )
-    ?? artifacts.find(item => item.id === `asset:${assetRef.assetId}:${assetRef.versionId}`)
-    ?? artifacts.find(item => {
-      if (!item.url) return false;
-      const itemPath = normalizeInternalPathForMatch(item.url, currentOrigin);
-      const itemRef = itemPath ? parseLibraryAssetPath(itemPath) : null;
-      return Boolean(itemRef && itemRef.assetId === assetRef.assetId && itemRef.versionId === assetRef.versionId);
-    });
-  if (existing) return { kind: 'artifact', artifactId: existing.id };
-  return {
-    kind: 'library-asset',
-    assetId: assetRef.assetId,
-    versionId: assetRef.versionId,
-    canonicalUrl: assetMediaUrl(assetRef.assetId, assetRef.versionId),
-  };
-}
-
-export function resolveInternalArtifactRoute(
-  rawTarget: string,
-  artifacts: readonly SuperAgentArtifact[],
-  currentOrigin?: string,
-): InternalArtifactRoute | null {
-  const trimmed = rawTarget.trim();
-  if (!trimmed) return null;
-
-  // Resolve local disk paths under `<dataDir>/asset-library/files/<assetId>/<versionId>/<file>`
-  // (e.g. from tool-output filePath links in assistant Markdown) into native library assets.
-  const directLibraryRef = parseLibraryAssetRef(trimmed, currentOrigin);
-  if (directLibraryRef) {
-    return matchLibraryAssetRoute(directLibraryRef, artifacts, currentOrigin);
-  }
-
-  let parsed: URL;
-  if (trimmed.startsWith('/')) {
-    try {
-      parsed = new URL(trimmed, currentOrigin || 'http://localhost');
-    } catch {
-      return null;
-    }
-  } else if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      parsed = new URL(trimmed);
-    } catch {
-      return null;
-    }
-    if (!isSameAppOrigin(parsed, currentOrigin)) return null;
-  } else {
-    return null;
-  }
-
-  const pathname = parsed.pathname;
-
-  const assetRef = parseLibraryAssetPath(pathname);
-  if (assetRef) {
-    return matchLibraryAssetRoute(assetRef, artifacts, currentOrigin);
-  }
-
-  const fileContentMatch = pathname.match(/^\/(?:motion-api|api)\/super-agent\/file-content\/?$/i);
-  if (fileContentMatch) {
-    const filePath = parsed.searchParams.get('path')?.trim();
-    if (filePath) {
-      const nestedLibraryRef = parseLibraryAssetRef(filePath, currentOrigin);
-      if (nestedLibraryRef) {
-        return matchLibraryAssetRoute(nestedLibraryRef, artifacts, currentOrigin);
-      }
-      const rootKey = parsed.searchParams.get('rootKey')?.trim() || undefined;
-      return { kind: 'workspace-file', path: filePath, rootKey };
-    }
-  }
-
-  const gamePlayMatch = pathname.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\/play(?:\/(.+))?$/i);
-  if (gamePlayMatch) {
-    const gameId = decodePathSegment(gamePlayMatch[1]);
-    const rawSubpath = gamePlayMatch[2]
-      ? gamePlayMatch[2].split('/').map(decodePathSegment).join('/').replace(/^\/+/, '')
-      : '';
-    if (rawSubpath && detectGameAssetPreview(rawSubpath) !== null) {
-      return { kind: 'workspace-file', path: rawSubpath, rootKey: `game:${gameId}` };
-    }
-    const existing = artifacts.find(
-      item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`),
-    );
-    if (existing) return { kind: 'artifact', artifactId: existing.id };
-  }
-
-  const gameMatch = pathname.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\//i);
-  if (gameMatch) {
-    const gameId = decodePathSegment(gameMatch[1]);
-    const existing = artifacts.find(
-      item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`),
-    );
-    if (existing) return { kind: 'artifact', artifactId: existing.id };
-  }
-
-  const designMatch = pathname.match(/^\/(?:motion-api|api)\/design\/raw\/([^/?#]+)\//i);
-  if (designMatch) {
-    const designId = decodePathSegment(designMatch[1]);
-    const existing = artifacts.find(
-      item => item.kind === 'design-project' && (item.projectId === designId || item.id === `design:${designId}`),
-    );
-    if (existing) return { kind: 'artifact', artifactId: existing.id };
-  }
-
-  const normalizedTargetPath = pathname.replace(/^\/api\//i, '/motion-api/');
-  const directMatch = artifacts.find(item => {
-    if (!item.url) return false;
-    const itemPath = normalizeInternalPathForMatch(item.url, currentOrigin);
-    return Boolean(itemPath && itemPath === normalizedTargetPath);
-  });
-  return directMatch ? { kind: 'artifact', artifactId: directMatch.id } : null;
-}
+export { resolveInternalArtifactRoute };
 
 function artifactKindFromContentType(contentType: string | null): 'asset-3d' | 'asset-audio' | 'asset-video' | 'asset-image' | null {
   if (!contentType) return null;
@@ -555,6 +388,7 @@ export function SuperAgentWorkspace({
   onOpenProviderSettings,
   onOpenAccountSettings,
   onOpenMcp,
+  onNavigateWorkspaceUrl,
   externalGameRemixSeed = null,
   externalSelectionSeed = null,
 }: {
@@ -582,6 +416,7 @@ export function SuperAgentWorkspace({
   onOpenProviderSettings?: (provider?: string, entryFrom?: ProviderSetupEntry) => void;
   onOpenAccountSettings?: () => void;
   onOpenMcp: () => void;
+  onNavigateWorkspaceUrl?: (relativeHref: string) => void;
   externalGameRemixSeed?: { id: number; game: GameCard } | null;
   externalSelectionSeed?: {
     id: number;
@@ -590,6 +425,7 @@ export function SuperAgentWorkspace({
   } | null;
 }) {
   const { t, locale } = useI18n();
+  const workspaceChrome = useOptionalWorkspaceChrome();
   const { toasts, showToast, dismissToast } = useToast();
   const { data: agentDir, refresh: refreshAgents } = useLocalAgents();
   const { data: runtimesDir, refresh: refreshRuntimes } = useAgentRuntimes();
@@ -1849,15 +1685,8 @@ export function SuperAgentWorkspace({
     showToast(t('Could not preview resource'), 'error', 'feedback');
   }, [openMediaArtifactInLightbox, registerLocalPreviewArtifact, resourcesCatalog?.items, showToast, t]);
 
-  const handleOpenFilePath = useCallback((rawPath: string, label?: string, rootKey?: string) => {
-    const trimmed = rawPath.trim().replace(/^file:\/\//i, '');
-    const hashIdx = trimmed.indexOf('#');
-    const cleanPath = (hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed).trim();
-    if (!cleanPath) return;
-
-    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
-    const routed = resolveInternalArtifactRoute(cleanPath, viewerArtifacts, currentOrigin);
-    if (routed?.kind === 'artifact') {
+  const dispatchInternalRoute = useCallback(async (routed: InternalArtifactRoute) => {
+    if (routed.kind === 'artifact') {
       const resolvedId = chatArtifacts.replaced.get(routed.artifactId) ?? routed.artifactId;
       const target = viewerArtifacts.find(item => item.id === resolvedId);
       if (target && isMediaArtifact(target.kind)) {
@@ -1867,8 +1696,173 @@ export function SuperAgentWorkspace({
       void handleOpenArtifactId(routed.artifactId);
       return;
     }
-    if (routed?.kind === 'library-asset') {
-      void openLibraryAssetByRef(routed.assetId, routed.versionId, routed.canonicalUrl);
+    if (routed.kind === 'library-asset') {
+      await openLibraryAssetByRef(routed.assetId, routed.versionId, routed.canonicalUrl);
+      return;
+    }
+    if (routed.kind === 'motion-editor') {
+      const catalogTitle = resourcesCatalog?.items.find(
+        item => item.kind === 'motion-project' && item.id === routed.projectId,
+      )?.title;
+      const now = Date.now();
+      openLocalPreviewArtifact({
+        id: `motion:${routed.projectId}`,
+        kind: 'motion-project',
+        title: catalogTitle || t('Motion Studio'),
+        subtitle: 'Motion Studio',
+        projectId: routed.projectId,
+        ...(routed.sessionId ? { sessionId: routed.sessionId } : {}),
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+      return;
+    }
+    if (routed.kind === 'motion-export') {
+      const now = Date.now();
+      const exportArtifact: SuperAgentArtifact = {
+        id: `export:${routed.jobId}`,
+        kind: 'motion-export',
+        title: t('Exported Video (MP4)'),
+        subtitle: 'Motion export',
+        jobId: routed.jobId,
+        downloadUrl: routed.downloadUrl,
+        mimeType: 'video/mp4',
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      };
+      registerLocalPreviewArtifact(exportArtifact);
+      openMediaArtifactInLightbox(exportArtifact, [...viewerArtifacts, exportArtifact]);
+      return;
+    }
+    if (routed.kind === 'design-editor') {
+      const catalogTitle = resourcesCatalog?.items.find(
+        item => item.kind === 'design-project' && item.id === routed.projectId,
+      )?.title;
+      const now = Date.now();
+      openLocalPreviewArtifact({
+        id: `design:${routed.projectId}`,
+        kind: 'design-project',
+        title: catalogTitle || t('Design Studio'),
+        projectId: routed.projectId,
+        url: designRoutes.raw(routed.projectId, 'index.html'),
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+      return;
+    }
+    if (routed.kind === 'game-editor') {
+      const catalogTitle = resourcesCatalog?.items.find(
+        item => item.kind === 'game-project' && item.id === routed.projectId,
+      )?.title;
+      const now = Date.now();
+      openLocalPreviewArtifact({
+        id: `game:${routed.projectId}`,
+        kind: 'game-project',
+        title: catalogTitle || t('Game Studio'),
+        projectId: routed.projectId,
+        url: routed.url,
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+      return;
+    }
+    if (routed.kind === 'brand-kit-preview') {
+      const catalogTitle = resourcesCatalog?.items.find(
+        item => item.kind === 'brand-kit' && item.id === routed.kitId,
+      )?.title;
+      const now = Date.now();
+      openLocalPreviewArtifact({
+        id: `brand:${routed.kitId}`,
+        kind: 'brand-kit',
+        title: catalogTitle || t('Brand Kit'),
+        kitId: routed.kitId,
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+      return;
+    }
+    if (routed.kind === 'workspace-page') {
+      if (onNavigateWorkspaceUrl) {
+        onNavigateWorkspaceUrl(routed.href);
+        return;
+      }
+      const { page, entryFrom } = routed;
+      if (page.settings === 'models') {
+        onOpenModelSettings?.();
+        return;
+      }
+      if (page.settings === 'providers') {
+        onOpenProviderSettings?.(page.provider ?? undefined, entryFrom);
+        return;
+      }
+      if (page.settings === 'account') {
+        onOpenAccountSettings?.();
+        return;
+      }
+      if (page.settings === 'local') {
+        onOpenAgentSettings();
+        return;
+      }
+      if (page.settings === 'mcp') {
+        onOpenMcp();
+        return;
+      }
+      if (page.settings === 'brand-kit') {
+        onOpenBrandKit(page.brandKit ?? undefined);
+        return;
+      }
+      if (page.assets && page.assetId) {
+        onOpenAsset(page.assetId, page.assetVersion ?? undefined);
+        return;
+      }
+      if (page.specialty?.id === 'game') {
+        onOpenGameStudio?.(page.gameId ?? undefined);
+        return;
+      }
+      if (page.superAgent) {
+        onChatIdChange(page.superAgentChat, false, page.superAgentMode ?? null);
+        return;
+      }
+      if (typeof window !== 'undefined') {
+        window.location.assign(routed.href);
+      }
+    }
+  }, [
+    chatArtifacts.replaced,
+    viewerArtifacts,
+    openMediaArtifactInLightbox,
+    openLibraryAssetByRef,
+    resourcesCatalog?.items,
+    openLocalPreviewArtifact,
+    registerLocalPreviewArtifact,
+    onNavigateWorkspaceUrl,
+    onOpenModelSettings,
+    onOpenProviderSettings,
+    onOpenAccountSettings,
+    onOpenAgentSettings,
+    onOpenMcp,
+    onOpenBrandKit,
+    onOpenAsset,
+    onOpenGameStudio,
+    onChatIdChange,
+    t,
+  ]);
+
+  const handleOpenFilePath = useCallback((rawPath: string, label?: string, rootKey?: string) => {
+    const trimmed = rawPath.trim().replace(/^file:\/\//i, '');
+    const hashIdx = trimmed.indexOf('#');
+    const cleanPath = (hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed).trim();
+    if (!cleanPath) return;
+
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const routed = resolveInternalArtifactRoute(cleanPath, viewerArtifacts, currentOrigin, getDefaultKnownAppOrigins());
+    if (routed && routed.kind !== 'workspace-file') {
+      void dispatchInternalRoute(routed);
       return;
     }
     if (routed?.kind === 'workspace-file') {
@@ -1902,7 +1896,7 @@ export function SuperAgentWorkspace({
       updatedAt: now,
       presentedAt: now,
     });
-  }, [chatArtifacts.replaced, viewerArtifacts, openLocalPreviewArtifact, openLibraryAssetByRef, openMediaArtifactInLightbox]);
+  }, [viewerArtifacts, dispatchInternalRoute, openLocalPreviewArtifact]);
 
   const handleOpenChangedFile = (file: SuperAgentFileOperation) => {
     if (detectGameAssetPreview(file.path)) {
@@ -1927,23 +1921,13 @@ export function SuperAgentWorkspace({
 
   const handleOpenWebUrl = async (url: string) => {
     const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
-    const routed = resolveInternalArtifactRoute(url, viewerArtifacts, currentOrigin);
-    if (routed?.kind === 'artifact') {
-      const resolvedId = chatArtifacts.replaced.get(routed.artifactId) ?? routed.artifactId;
-      const target = viewerArtifacts.find(item => item.id === resolvedId);
-      if (target && isMediaArtifact(target.kind)) {
-        openMediaArtifactInLightbox(target, viewerArtifacts);
+    const routed = resolveInternalArtifactRoute(url, viewerArtifacts, currentOrigin, getDefaultKnownAppOrigins());
+    if (routed) {
+      if (routed.kind === 'workspace-file') {
+        handleOpenFilePath(routed.path, undefined, routed.rootKey);
         return;
       }
-      void handleOpenArtifactId(routed.artifactId);
-      return;
-    }
-    if (routed?.kind === 'workspace-file') {
-      handleOpenFilePath(routed.path, undefined, routed.rootKey);
-      return;
-    }
-    if (routed?.kind === 'library-asset') {
-      await openLibraryAssetByRef(routed.assetId, routed.versionId, routed.canonicalUrl);
+      await dispatchInternalRoute(routed);
       return;
     }
     const trimmed = url.trim();
@@ -3252,8 +3236,9 @@ export function SuperAgentWorkspace({
     return measured > 0 ? measured : 240;
   }, []);
 
+  const isStackedLayout = narrow || (containerWidth > 0 && containerWidth <= 820);
   const effectiveViewerWidth =
-    viewerExpanded || narrow || viewerWidth === null
+    viewerExpanded || isStackedLayout || viewerWidth === null
       ? null
       : clampSuperAgentViewerWidth(viewerWidth, containerWidth, getDockedSidebarWidth());
 
@@ -3261,7 +3246,7 @@ export function SuperAgentWorkspace({
   const activeViewerArtifact = viewerArtifacts.find(item => item.id === activeTabId);
   const motionEditor = activeViewerArtifact?.kind === 'motion-project' && Boolean(activeViewerArtifact.projectId);
   const stackedViewer = stackedArtifactViewerHeight(containerHeight, viewerHeight, motionEditor);
-  const viewerSizeStyle = narrow && !viewerExpanded && containerHeight > 0
+  const viewerSizeStyle = isStackedLayout && !viewerExpanded && containerHeight > 0
     ? { flexBasis: stackedViewer.value }
     : effectiveViewerWidth === null
       ? undefined
@@ -3357,6 +3342,59 @@ export function SuperAgentWorkspace({
     />
   );
 
+  const sidebarCollapsed = Boolean(workspaceChrome?.appSidebarCollapsed);
+  const gameShowcaseMergedRef = useRef(false);
+  const setPromoBannerCollapsed = workspaceChrome?.setPromoBannerCollapsed;
+  const isGameBannerContext = Boolean(
+    active
+    && (requestedMode === 'game' || activeChat?.intent === 'game' || browseGameTemplates),
+  );
+  const isGameBannerContextRef = useRef(isGameBannerContext);
+  isGameBannerContextRef.current = isGameBannerContext;
+  const viewerOpenRef = useRef(viewerOpen);
+  viewerOpenRef.current = viewerOpen;
+
+  const syncPromoBannerCollapsed = useCallback(() => {
+    if (!setPromoBannerCollapsed) return;
+    const shouldCollapse = Boolean(
+      isGameBannerContextRef.current
+      && (gameShowcaseMergedRef.current || viewerOpenRef.current),
+    );
+    setPromoBannerCollapsed(shouldCollapse);
+  }, [setPromoBannerCollapsed]);
+
+  const handleGameShowcaseMergedChange = useCallback((merged: boolean) => {
+    if (gameShowcaseMergedRef.current === merged) return;
+    gameShowcaseMergedRef.current = merged;
+    syncPromoBannerCollapsed();
+  }, [syncPromoBannerCollapsed]);
+
+  useEffect(() => {
+    syncPromoBannerCollapsed();
+  }, [isGameBannerContext, syncPromoBannerCollapsed, viewerOpen]);
+  useEffect(() => () => {
+    setPromoBannerCollapsed?.(false);
+  }, [setPromoBannerCollapsed]);
+  const desktopChrome = useDesktopChrome();
+  const hasCustomWindowControls = Boolean(desktopChrome?.customWindowControls);
+  // Keep Pricing and the account avatar anchored in the center conversation header
+  // (whether the sidebar is open or collapsed, and in split view), moving them to the
+  // right viewer header only when the viewer is fullscreen-expanded and hides the stream.
+  const showStreamHeaderPricing = false;
+  const promoBannerMounted = Boolean(workspaceChrome?.promoBannerVisible);
+  const showInlinePricing = !pricingInWorkspaceHeader;
+  const headerAccountMenu = workspaceChrome?.headerAccountMenu ?? null;
+  const headerAccountAndPricing = (showInlinePricing || headerAccountMenu || (sidebarCollapsed && hasCustomWindowControls)) ? (
+    <div className="om-app-inline-nav-trailing">
+      {showInlinePricing && <PricingEntry trackingPage="creative_studio" layout="sidebar" />}
+      {headerAccountMenu}
+      {sidebarCollapsed && hasCustomWindowControls && <DesktopWindowControls />}
+    </div>
+  ) : null;
+  const viewerOwnsTopRight = viewerOpen && viewerExpanded;
+  const streamGlobalTrailing = !viewerOwnsTopRight ? headerAccountAndPricing : null;
+  const viewerGlobalTrailing = viewerOwnsTopRight ? headerAccountAndPricing : null;
+
   return (
     <div
       ref={rootRef}
@@ -3410,6 +3448,11 @@ export function SuperAgentWorkspace({
             sending={sending}
             sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={viewerOpen}
+            globalHeaderLeading={!viewerExpanded ? workspaceChrome?.collapsedNavLeading : null}
+            globalHeaderTrailing={streamGlobalTrailing}
+            showHeaderPricing={showStreamHeaderPricing}
+            promoBannerMounted={promoBannerMounted}
+            onShowcaseMergedChange={handleGameShowcaseMergedChange}
             activeViewerArtifactId={viewerOpen ? (activeViewerArtifact?.id ?? null) : null}
             counts={resourcesCatalog?.counts ?? null}
             attachments={attachments}
@@ -3490,7 +3533,7 @@ export function SuperAgentWorkspace({
           />
         </div>
 
-      {viewerOpen && !viewerExpanded && !narrow && (
+      {viewerOpen && !viewerExpanded && !isStackedLayout && (
         <div
           role="separator"
           tabIndex={0}
@@ -3520,7 +3563,7 @@ export function SuperAgentWorkspace({
         />
       )}
 
-      {viewerOpen && !viewerExpanded && narrow && (
+      {viewerOpen && !viewerExpanded && isStackedLayout && (
         <div
           role="separator"
           tabIndex={0}
@@ -3585,6 +3628,8 @@ export function SuperAgentWorkspace({
               activeTabId={activeTabId}
               collapseMotionProjectListOnOpen={activeTabId === automaticallyOpenedMotionId}
               expanded={viewerExpanded}
+              globalHeaderLeading={viewerExpanded ? workspaceChrome?.collapsedNavLeading : null}
+              globalHeaderTrailing={viewerGlobalTrailing}
               workspaceItems={resourcesCatalog?.items ?? []}
               onSelectTab={id => void handleOpenArtifactId(id)}
               onCloseTab={handleCloseTab}
