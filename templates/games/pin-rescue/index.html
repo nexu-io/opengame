@@ -255,7 +255,9 @@ canvas.addEventListener('pointermove', e => { if (e.pointerId !== activePointer)
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'])
     canvas.addEventListener(event, e => { if (e.pointerId === activePointer)
         activePointer = null; });
-window.__omGame = { state: () => ({ phase, score, elapsed: Number(elapsed.toFixed(2)), muted, assetsReady: art.filter(im => im.complete && im.naturalWidth).length, ...snapshot() }), start, restart };
+const omPhase = () => phase === 'won' ? 'win' : phase === 'lost' ? 'loss' : phase;
+const omState = () => { const s = snapshot(); return { phase: omPhase(), running: phase === 'playing', tick: Math.round(elapsed * 60), score, elapsed: Number(elapsed.toFixed(2)), muted, assetsReady: art.filter(im => im.complete && im.naturalWidth).length, selfId: 'player-1', players: { 'player-1': { connected: true, x: px, z: py } }, ...s }; };
+window.__omGame = { getState: omState, state: omState, getStats: () => ({ tick: Math.round(elapsed * 60), score, phase: omPhase() }), start, restart };
 function frame(ms) {
     const dt = document.hidden ? 0 : Math.min(.033, Math.max(0, (ms - last) / 1000 || 0));
     last = ms;
