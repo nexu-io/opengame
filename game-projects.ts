@@ -26,6 +26,10 @@ import { ensureRuntime, execute, pluginRoot, HYPERFRAMES_VERSION } from './hyper
 import { verificationBinaries } from './scripts/verify-export.ts';
 import type { Duplex } from 'node:stream';
 import { injectAudioGuardHtml, injectGameAudioBridgeHtml, injectPreviewBridgeHtml, injectViewportGuardHtml, isValidPreviewBridgeToken } from './shared/preview-bridge.ts';
+import { lintGameAds } from './shared/game-sdk/lint.ts';
+import { injectGameAdsMockHtml } from './shared/game-sdk/preview-mock-script.ts';
+import { normalizeGameAdsManifest, readGameAdsManifest } from './shared/game-sdk/schema.ts';
+import type { GameAdsManifest } from './packages/opengame-sdk/src/modules/ads/types.ts';
 import { attachmentDisposition } from './shared/http-header.ts';
 import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hosted-game-templates.ts';
 import { lfsPointer } from './shared/repository-template-catalog.ts';
@@ -2529,7 +2533,7 @@ type StoredGame = GameCard & {
   originSurface?: 'studio' | 'external_mcp';
   sidebarHidden?: boolean;
 };
-type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n' | 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'>;
+type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n' | 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'> & { ads?: GameAdsManifest | null };
 type Viewer = { plays: number; reaction: -1 | 0 | 1; favorite: boolean };
 
 function syncLocalizedTitles(game: StoredGame) {
@@ -3949,7 +3953,7 @@ server.listen(port, '127.0.0.1', () => {
   }
   async updateMeta(id: string, patch: GameMetaPatch) { return this.mutate(async () => {
     const { dir } = await this.locate(id, true);
-    const allowedKeys = ['title','description','controls','cover','i18n','genre','style','setting','orientation','playableAd'];
+    const allowedKeys = ['title','description','controls','cover','i18n','genre','style','setting','orientation','playableAd','ads'];
     if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(key => !allowedKeys.includes(key))) throw new GameError('Invalid metadata fields');
     const text = (key: string, value: unknown) => {
       const limit = key === 'title' ? 200 : key === 'controls' ? 4000 : 20000;
@@ -3977,6 +3981,18 @@ server.listen(port, '127.0.0.1', () => {
     if (Object.hasOwn(patch, 'playableAd')) {
       if (typeof patch.playableAd !== 'boolean') throw new GameError('Invalid metadata playableAd');
       changes.playableAd = patch.playableAd;
+    }
+    let clearAds = false;
+    if (Object.hasOwn(patch, 'ads')) {
+      if (patch.ads === null) {
+        clearAds = true;
+      } else {
+        try {
+          changes.ads = normalizeGameAdsManifest(patch.ads);
+        } catch (error) {
+          throw new GameError(error instanceof Error ? error.message : 'Invalid metadata ads');
+        }
+      }
     }
     const game = await jsonFile<StoredGame>(path.join(dir,'game.json'));
     const nextOrientation = changes.orientation ?? game.orientation ?? 'landscape';
@@ -4020,6 +4036,7 @@ server.listen(port, '127.0.0.1', () => {
     }
     if (game.titleCustomized) delete changes.title;
     Object.assign(game,changes);
+    if (clearAds) delete game.ads;
     if (clearMismatchedCover) game.cover = null;
     if (formatChanged) {
       game.rawPrompt = formatGameBriefPrompt(stripGameBriefPromptSuffixes(prePatchPrompt), {
@@ -4033,7 +4050,7 @@ server.listen(port, '127.0.0.1', () => {
     await this.save(id, game); return this.get(id);
   }); }
   async validate(id: string) {
-    const game = await this.get(id), diagnostics: { path: string; message: string }[] = [], warnings: string[] = [];
+    const game = await this.get(id), diagnostics: { path: string; message: string; code?: string; line?: number; fix?: string }[] = [], warnings: string[] = [];
     const { dir } = await this.locate(id);
     // Playable ads may name app-store destinations for a user-initiated CTA.
     const allowedHosts = game.playableAd ? adStoreHosts : gameCdnHosts;
@@ -4129,6 +4146,24 @@ server.listen(port, '127.0.0.1', () => {
       warnings.push(`Cloud-publish portability warning in ${item.path}: ${item.message}`);
     }
     warnings.push(...portability.warnings);
+    const adsAudit = lintGameAds({
+      moduleSources: moduleGraph.moduleSources,
+      indexHtml: indexHtmlSource,
+      manifest: game as unknown as Record<string, unknown>,
+    });
+    for (const finding of adsAudit.diagnostics) {
+      if (finding.severity === 'error') {
+        diagnostics.push({
+          path: finding.path,
+          message: `[${finding.code}] ${finding.message}`,
+          code: finding.code,
+          line: finding.line,
+          fix: finding.fix,
+        });
+      } else {
+        warnings.push(`[${finding.code}] ${finding.path}:${finding.line}: ${finding.message} Fix: ${finding.fix}`);
+      }
+    }
     if (game.style === '3d' || moduleGraph.importsThree) {
       const hasFixedLogicTick = logicInfo.hasLogicModule
         || [...moduleGraph.moduleSources.values()].some(src => /\btickRate\b|1\s*\/\s*(?:20|30)\b/.test(src));
@@ -5635,9 +5670,15 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       const bridgeToken = url.searchParams.get('omBridge');
       const hasBridge = isValidPreviewBridgeToken(bridgeToken);
       const wantsAudioBridge = url.searchParams.get('audioBridge') === '1';
+      const fetchDest = String(req.headers?.['sec-fetch-dest'] ?? '').toLowerCase();
       const wantsViewportGuard = hasBridge
         || url.searchParams.get('omViewportGuard') === '1'
-        || req.headers?.['sec-fetch-dest'] === 'iframe';
+        || fetchDest === 'iframe';
+      const wantsAdsMock = fetchDest !== 'empty'
+        || wantsViewportGuard
+        || wantsAudioBridge
+        || url.searchParams.has('adsMock')
+        || url.searchParams.has('adsMockDelay');
       let payload: Buffer = file.data;
       if (entry && file.mime.startsWith('text/html')) {
         if (entryGame?.remixState) {
@@ -5648,6 +5689,12 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
           payload = Buffer.from(injectGameRemixStateHtml(payload.toString('utf8'), entryGame.remixState, preload), 'utf8');
         }
         payload = injectCocosChunkGuardHtml(payload);
+        // Studio local preview & playtest are hard-locked to MockAdapter (zero external ad requests, unchanged CSP),
+        // while raw `sec-fetch-dest: empty` reads (Code viewer / export / bundler) receive untouched source HTML.
+        if (wantsAdsMock) {
+          const adsManifest = await service.get(id).then(card => readGameAdsManifest(card), () => null);
+          payload = injectGameAdsMockHtml(payload, adsManifest ? { placements: adsManifest.placements } : {});
+        }
         if (hasBridge) payload = injectPreviewBridgeHtml(payload, bridgeToken);
         if (wantsAudioBridge) payload = injectGameAudioBridgeHtml(payload);
         if (wantsViewportGuard) {
