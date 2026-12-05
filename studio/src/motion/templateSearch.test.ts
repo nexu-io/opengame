@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import { matchesTemplateSearch, matchingSkillsForQuery, normalizedTemplateQuery, scoreTemplateSearch, templateSearchBrief, validReferenceLink } from './templateSearch';
+import { matchesTemplateSearch, matchingSkillsForQuery, normalizedTemplateQuery, prepareTemplateSearchIndex, rankTemplateSearch, scoreTemplateSearch, scoreTemplateSearchMap, templateSearchBrief, validReferenceLink } from './templateSearch';
 import translations from '../i18n/template-search-ui.json';
 import { languages, translate } from '../i18n/messages';
 const t = (value: string) => value;
@@ -103,5 +103,23 @@ describe('reference handoff', () => {
     expect(prompt).toContain('Our product');
     expect(prompt).not.toContain('https:');
     expect(prompt).not.toContain('sent');
+  });
+});
+describe('exact category-name queries', () => {
+  // Mirrors the catalog API: a looser title-word match must not outrank the named category.
+  const showcase = entry({ id: 'showcase', collection: 'reference', role: 'proof', title: 'Logo cycles, then cuts to a scrolling roll of cuts' });
+  const aroll = entry({ id: 'aroll', collection: 'reference', role: 'a-roll', title: 'Creator talking head' });
+  it('ranks the named category first in both Studio rankers', () => {
+    const index = prepareTemplateSearchIndex([showcase, aroll], t);
+    for (const query of ['A-roll Cuts', '  a-roll   cuts ']) {
+      expect(rankTemplateSearch(index, query).map(({ item }) => item.id)[0]).toBe('aroll');
+      const scores = scoreTemplateSearchMap(index, query);
+      expect(scores.get('aroll')!).toBeGreaterThan(scores.get('showcase') ?? 0);
+    }
+    expect(scoreTemplateSearch(aroll, 'A-roll Cuts', t)).toBeGreaterThan(scoreTemplateSearch(showcase, 'A-roll Cuts', t));
+  });
+  it('leaves partial category words on the ordinary ranking', () => {
+    const index = prepareTemplateSearchIndex([showcase, aroll], t);
+    expect(rankTemplateSearch(index, 'cuts').map(({ item }) => item.id)[0]).toBe('showcase');
   });
 });
