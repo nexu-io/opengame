@@ -1,4 +1,6 @@
 import type { GameRemixAssetOverride, GameRemixState } from './game-contract.ts';
+import { ORIGINAL_SOUND_ID, isBuiltInSoundPackId, sanitizeBgmName } from './game-audio-packs.ts';
+import { injectRemixAudioHtml, type RemixAudioRuntimeConfig } from './game-remix-audio.ts';
 
 const SAFE_SKIN_OR_THEME_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const SAFE_BUILT_IN_SKIN_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -62,11 +64,17 @@ export function normalizePersistedRemixState(raw: unknown): GameRemixState | nul
     if (count > 0) assets = cleaned;
   }
 
+  const soundId = isBuiltInSoundPackId(obj.soundId) && obj.soundId !== ORIGINAL_SOUND_ID ? obj.soundId : undefined;
+  const bgm = isSafeRelPath(obj.bgm) ? obj.bgm : undefined;
+  const bgmName = bgm ? sanitizeBgmName(obj.bgmName) : undefined;
+  const soundBgm = (soundId || bgm) && typeof obj.soundBgm === 'boolean' ? obj.soundBgm : undefined;
+
   const hasNonOriginalSkin = skinId !== 'original';
   const hasParams = Object.keys(params).length > 0;
   const hasHero = Boolean(hero && heroAsset);
   const hasAssets = Boolean(assets && Object.keys(assets).length > 0);
-  if (!hasNonOriginalSkin && !hasParams && !hasHero && !hasAssets) return null;
+  const hasAudio = Boolean(soundId || bgm);
+  if (!hasNonOriginalSkin && !hasParams && !hasHero && !hasAssets && !hasAudio) return null;
 
   return {
     skinId,
@@ -74,6 +82,10 @@ export function normalizePersistedRemixState(raw: unknown): GameRemixState | nul
     ...(hero && heroAsset ? { hero, heroAsset } : heroAsset && hasAssets ? { heroAsset } : {}),
     ...(assets ? { assets } : {}),
     ...(agentHero ? { agentHero: true } : {}),
+    ...(soundId ? { soundId } : {}),
+    ...(bgm ? { bgm } : {}),
+    ...(bgmName ? { bgmName } : {}),
+    ...(typeof soundBgm === 'boolean' ? { soundBgm } : {}),
   };
 }
 
@@ -86,6 +98,7 @@ export type RemixRuntimeAsset = {
 export type RemixRuntimeOverrides = {
   query: Record<string, string>;
   assets: RemixRuntimeAsset[];
+  audio?: RemixAudioRuntimeConfig;
 };
 
 export type GameRemixPreload = {
@@ -169,8 +182,16 @@ export function resolveRemixRuntimeOverrides(raw: GameRemixState | null | undefi
     assets.push({ name: state.heroAsset, src: state.hero });
   }
 
-  if (Object.keys(query).length === 0 && assets.length === 0) return null;
-  return { query, assets };
+  const audio: RemixAudioRuntimeConfig | undefined = (state.soundId && isBuiltInSoundPackId(state.soundId) && state.soundId !== ORIGINAL_SOUND_ID) || state.bgm
+    ? {
+        soundId: state.soundId && isBuiltInSoundPackId(state.soundId) ? state.soundId : ORIGINAL_SOUND_ID,
+        ...(state.bgm ? { bgm: state.bgm } : {}),
+        ...(typeof state.soundBgm === 'boolean' ? { bgmEnabled: state.soundBgm } : {}),
+      }
+    : undefined;
+
+  if (Object.keys(query).length === 0 && assets.length === 0 && !audio) return null;
+  return { query, assets, ...(audio ? { audio } : {}) };
 }
 
 function escapeInlineScriptJson(value: unknown): string {
@@ -195,9 +216,13 @@ export function injectGameRemixStateHtml(
   state: GameRemixState | null | undefined,
   preload?: GameRemixPreload,
 ): string {
-  if (!html || /<script\b[^>]*\bdata-om-remix-defaults\b/i.test(html)) return html;
+  if (!html) return html;
   const overrides = resolveRemixRuntimeOverrides(state);
   if (!overrides) return html;
+
+  let result = overrides.audio ? injectRemixAudioHtml(html, overrides.audio).toString('utf8') : html;
+  if (Object.keys(overrides.query).length === 0 && overrides.assets.length === 0) return result;
+  if (/<script\b[^>]*\bdata-om-remix-defaults\b/i.test(result)) return result;
 
   const skinCss = sanitizeSkinCss(preload?.skinCss);
   const skinJsonPath = preload?.skinJsonPath && isSafeRelPath(preload.skinJsonPath) ? preload.skinJsonPath : undefined;
@@ -342,14 +367,14 @@ if(assets.length){
 }
 })();</script>`;
 
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/<head\b[^>]*>/i, match => `${match}\n${script}`);
+  if (/<head\b[^>]*>/i.test(result)) {
+    return result.replace(/<head\b[^>]*>/i, match => `${match}\n${script}`);
   }
-  if (/<html\b[^>]*>/i.test(html)) {
-    return html.replace(/<html\b[^>]*>/i, match => `${match}\n<head>\n${script}\n</head>`);
+  if (/<html\b[^>]*>/i.test(result)) {
+    return result.replace(/<html\b[^>]*>/i, match => `${match}\n<head>\n${script}\n</head>`);
   }
-  if (/<!doctype[^>]*>/i.test(html)) {
-    return html.replace(/<!doctype[^>]*>/i, match => `${match}\n${script}`);
+  if (/<!doctype[^>]*>/i.test(result)) {
+    return result.replace(/<!doctype[^>]*>/i, match => `${match}\n${script}`);
   }
-  return `${script}\n${html}`;
+  return `${script}\n${result}`;
 }

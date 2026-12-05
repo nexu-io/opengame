@@ -6,13 +6,24 @@
 // links, exports, and reloads match Studio, while browser storage keeps trial picks and instant UI state.
 import { useSyncExternalStore } from 'react';
 import type { GameCard, GameRemixAssetOverride, GameRemixSpec, GameRemixStateInput, HeroAiSubject, HeroAiView } from '../../../../shared/game-contract';
+import { ORIGINAL_SOUND_ID, isBuiltInSoundPackId, sanitizeBgmName } from '../../../../shared/game-audio-packs';
 import { bundledGames, gameApi } from './gameCatalog';
 
 export type GameSkin = GameRemixSpec['skins'][number];
 export type GameParam = GameRemixSpec['params'][number];
 export type GameSkinTemplate = GameRemixSpec & { id: string; orientation?: GameCard['orientation'] };
-/** `hero` replaces the template's hero picture: a file in the game's bundle, or a small data URL the player uploaded. */
-export type GameSkinSelection = { skinId: string; params: Record<string, number>; hero?: string };
+/** `hero` replaces the template's hero picture; `soundId` and `bgm` replace the game's audio pack / looping BGM live. */
+export type GameSkinSelection = {
+  skinId: string;
+  params: Record<string, number>;
+  hero?: string;
+  soundId?: string;
+  /** Game-relative path (`remix-assets/bgm-...mp3`) once persisted, or an uploaded `data:audio/...` URL in trial/pending state. */
+  bgm?: string;
+  bgmName?: string;
+  /** Whether the preset ambient synth BGM / custom BGM plays (omitted or `true` means enabled). */
+  soundBgm?: boolean;
+};
 /** What a copy was made from. The service should store this on the game record instead. */
 export type GameCopyRecord = GameSkinSelection & {
   templateId: string; createdAt: number;
@@ -173,7 +184,9 @@ export function allParams(template: GameSkinTemplate, selection: GameSkinSelecti
 
 export function isOriginalSelection(template: GameSkinTemplate, selection: GameSkinSelection | null | undefined): boolean {
   const skinId = selection?.skinId ?? template.skins[0]?.id;
-  return skinId === template.skins[0]?.id && !selection?.hero && Object.keys(changedParams(template, selection)).length === 0;
+  const hasSound = Boolean(selection?.soundId && selection.soundId !== ORIGINAL_SOUND_ID);
+  const hasBgm = Boolean(selection?.bgm);
+  return skinId === template.skins[0]?.id && !selection?.hero && !hasSound && !hasBgm && Object.keys(changedParams(template, selection)).length === 0;
 }
 
 export function formatParamValue(param: GameParam, value: number): string {
@@ -199,6 +212,9 @@ export const isBundleHero = (hero: string | undefined): hero is string => Boolea
 
 /** Where the Studio shows a hero picture from: the bundle file, or the uploaded data URL itself. */
 export const heroPreviewUrl = (gameId: string, hero: string) => (isBundleHero(hero) ? gamePlayFileUrl(gameId, hero) : hero);
+
+/** Where the Studio plays a custom BGM file from: the persisted bundle file, or the uploaded data URL itself. */
+export const audioPreviewUrl = (gameId: string, bgm: string) => (!bgm.startsWith('data:') && safePath(bgm) ? gamePlayFileUrl(gameId, bgm) : bgm);
 
 /** Shrinks a picked image to a small PNG data URL that fits a postMessage and browser storage. */
 export async function heroDataUrl(file: Blob, maxSide = 256): Promise<string> {
@@ -299,13 +315,32 @@ function writeThemes(themes: Record<string, AiTheme>): Set<string> {
     }
   }
 }
+/** Large uploaded audio data URLs stay in memory until persisted to `remix-assets/` so browser storage never overflows. */
+const MAX_INLINE_STORAGE_BGM_CHARS = 256 * 1024;
+function stripLargeBgm<T extends GameSkinSelection>(entry: T): T {
+  if (entry.bgm && entry.bgm.startsWith('data:') && entry.bgm.length > MAX_INLINE_STORAGE_BGM_CHARS) {
+    const { bgm: _bgm, bgmName: _bgmName, ...rest } = entry;
+    return rest as T;
+  }
+  return entry;
+}
+function stripLargeBgmMap<T extends GameSkinSelection>(map: Record<string, T>): Record<string, T> {
+  let changed = false;
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(map)) {
+    const next = stripLargeBgm(value);
+    if (next !== value) changed = true;
+    out[key] = next;
+  }
+  return changed ? out : map;
+}
 const setState = (next: RemixState) => {
   const themesChanged = next.aiThemes !== state.aiThemes;
   state = next;
   if (typeof window !== 'undefined') {
     const { copies, aiThemes, syncedVersions: _syncedVersions, ...session } = next;
-    write('sessionStorage', SESSION_KEY, session);
-    write('localStorage', COPIES_KEY, copies);
+    write('sessionStorage', SESSION_KEY, { ...session, selections: stripLargeBgmMap(session.selections) });
+    write('localStorage', COPIES_KEY, stripLargeBgmMap(copies));
     // Pictures are large: written only when the themes themselves changed. Themes left out of storage for room
     // leave the list too, so none can be picked that a reload would lose (except one just drawn, which stays for
     // this visit while the player is told it is not kept, and copy-local hydrated themes backed by disk files).
@@ -398,7 +433,20 @@ export function finishAgentEdit(copyId: string) {
   // The Agent redrew the hero inside the copy's own files: the picture picked earlier must not cover it.
   const copy = state.copies[copyId];
   const copies = edit.kind === 'swap' && copy && (copy.hero || isAiThemeId(copy.skinId))
-    ? { ...state.copies, [copyId]: { templateId: copy.templateId, createdAt: copy.createdAt, skinId: copy.skinId, params: copy.params, ...(isAiThemeId(copy.skinId) ? { agentHero: true } : {}) } }
+    ? {
+        ...state.copies,
+        [copyId]: {
+          templateId: copy.templateId,
+          createdAt: copy.createdAt,
+          skinId: copy.skinId,
+          params: copy.params,
+          ...(copy.soundId ? { soundId: copy.soundId } : {}),
+          ...(copy.bgm ? { bgm: copy.bgm } : {}),
+          ...(copy.bgmName ? { bgmName: copy.bgmName } : {}),
+          ...(typeof copy.soundBgm === 'boolean' ? { soundBgm: copy.soundBgm } : {}),
+          ...(isAiThemeId(copy.skinId) ? { agentHero: true } : {}),
+        },
+      }
     : state.copies;
   setState({ ...state, copies, agentEdits: { ...state.agentEdits, [copyId]: { ...edit, finishedAt: Date.now() } } });
 }
@@ -444,12 +492,20 @@ export function buildRemixStateInput(
   }
   const heroAsset = template?.heroAsset;
   const hero = heroAsset && selection.hero ? selection.hero : undefined;
+  const soundId = isBuiltInSoundPackId(selection.soundId) && selection.soundId !== ORIGINAL_SOUND_ID ? selection.soundId : undefined;
+  const bgm = selection.bgm?.trim() ? selection.bgm.trim() : undefined;
+  const bgmName = bgm ? sanitizeBgmName(selection.bgmName) : undefined;
+  const soundBgm = (soundId || bgm) && typeof selection.soundBgm === 'boolean' ? selection.soundBgm : undefined;
   return {
     skinId: selection.skinId,
     ...(Object.keys(params).length > 0 ? { params } : {}),
     ...(hero && heroAsset ? { hero, heroAsset } : heroAsset && assets ? { heroAsset } : {}),
     ...(assets ? { assets } : {}),
     ...(options?.agentHero ? { agentHero: true } : {}),
+    ...(soundId ? { soundId } : {}),
+    ...(bgm ? { bgm } : {}),
+    ...(bgmName ? { bgmName } : {}),
+    ...(typeof soundBgm === 'boolean' ? { soundBgm } : {}),
   };
 }
 
@@ -499,6 +555,15 @@ export function persistGameCopy(
         try {
           const saved = await gameApi.saveRemixState(copyId, currentPayload);
           lastSaved = saved;
+          // Replace a pending inline `data:audio/...` BGM URL with its compact server-persisted path once stored.
+          const currentCopy = state.copies[copyId];
+          const persistedBgm = saved.remixState?.bgm;
+          if (!entry.dirty && currentCopy && currentCopy.bgm?.startsWith('data:') && persistedBgm) {
+            setState({
+              ...state,
+              copies: { ...state.copies, [copyId]: { ...currentCopy, bgm: persistedBgm } },
+            });
+          }
           markCopySynced(copyId, `${saved.updatedAt}:${Date.now()}`);
           callback?.(saved);
         } catch {
@@ -561,6 +626,10 @@ export function hydrateGameCopyFromServer(game: Pick<GameCard, 'id' | 'remixOf' 
     params: persisted.params ?? {},
     ...(persisted.hero ? { hero: persisted.hero } : {}),
     ...(persisted.agentHero ? { agentHero: true } : {}),
+    ...(persisted.soundId ? { soundId: persisted.soundId } : {}),
+    ...(persisted.bgm ? { bgm: persisted.bgm } : {}),
+    ...(persisted.bgmName ? { bgmName: persisted.bgmName } : {}),
+    ...(typeof persisted.soundBgm === 'boolean' ? { soundBgm: persisted.soundBgm } : {}),
     createdAt: Date.now(),
   };
   setState({

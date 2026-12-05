@@ -33,7 +33,9 @@ import { zip } from './scripts/zip.mjs';
 import { auditOriginalRemake, renderAuditMarkdown } from './scripts/audit-original-remake.mjs';
 import { escapeHtml } from './shared/scenario-content.ts';
 import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameCreated, type GameEditableKind, type GameGenre, type GameHandoff, type GameRemixAssetOverride, type GameRemixOptions, type GameRemixState, type GameRemixStateInput, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
-import { injectGameRemixStateHtml, normalizePersistedRemixState } from './shared/game-remix-inject.ts';
+import { REMIX_HOST_QUERY_PARAM, injectGameRemixStateHtml, normalizePersistedRemixState } from './shared/game-remix-inject.ts';
+import { MAX_REMIX_AUDIO_BYTES, ORIGINAL_SOUND_ID, isBuiltInSoundPackId, sanitizeBgmName } from './shared/game-audio-packs.ts';
+import { injectRemixAudioHtml } from './shared/game-remix-audio.ts';
 import { sanitizeExternalMcpOrigin, type ExternalMcpOrigin } from './shared/external-mcp-origin.ts';
 import { isGameCatalogListId, normalizePlaytestActions, normalizePlaytestScripts, PLAYTEST_VALID_ACTION_EXAMPLE } from './shared/game-tools.ts';
 import { isGameTuningFilePath } from './shared/game-tuning.ts';
@@ -1142,6 +1144,7 @@ function briefInput(raw: any): GameBrief {
 const REMIX_ASSETS_DIR = 'remix-assets';
 const MAX_REMIX_IMAGE_BYTES = 4 * 1024 * 1024;
 const REMIX_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i;
+const REMIX_AUDIO_DATA_URL_RE = /^data:audio\/(mpeg|mp3|wav|wave|x-wav|ogg|mp4|x-m4a|m4a|aac|webm);base64,([A-Za-z0-9+/=\s]+)$/i;
 const REMIX_SAFE_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const REMIX_SAFE_KEY = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const REMIX_SAFE_REL = /^[A-Za-z0-9][A-Za-z0-9_./-]*$/;
@@ -1218,6 +1221,33 @@ function remixStateInput(raw: unknown): GameRemixStateInput {
   if (obj.agentHero != null && typeof obj.agentHero !== 'boolean') {
     throw new GameError('Invalid agentHero');
   }
+  let soundId: string | null | undefined;
+  if (obj.soundId === null) soundId = null;
+  else if (obj.soundId !== undefined) {
+    if (typeof obj.soundId !== 'string') throw new GameError('Invalid soundId');
+    const trimmed = obj.soundId.trim();
+    if (!trimmed) soundId = null;
+    else if (!isBuiltInSoundPackId(trimmed)) throw new GameError('Invalid soundId');
+    else soundId = trimmed;
+  }
+  let bgm: string | null | undefined;
+  if (obj.bgm === null) bgm = null;
+  else if (obj.bgm !== undefined) {
+    if (typeof obj.bgm !== 'string') throw new GameError('Invalid bgm');
+    bgm = obj.bgm.trim() || null;
+  }
+  let bgmName: string | null | undefined;
+  if (obj.bgmName === null) bgmName = null;
+  else if (obj.bgmName !== undefined) {
+    if (typeof obj.bgmName !== 'string') throw new GameError('Invalid bgmName');
+    bgmName = sanitizeBgmName(obj.bgmName) ?? null;
+  }
+  let soundBgm: boolean | null | undefined;
+  if (obj.soundBgm === null) soundBgm = null;
+  else if (obj.soundBgm !== undefined) {
+    if (typeof obj.soundBgm !== 'boolean') throw new GameError('Invalid soundBgm');
+    soundBgm = obj.soundBgm;
+  }
   return {
     ...(skinId !== undefined ? { skinId } : {}),
     ...(params !== undefined ? { params } : {}),
@@ -1225,7 +1255,72 @@ function remixStateInput(raw: unknown): GameRemixStateInput {
     ...(heroAsset !== undefined ? { heroAsset } : {}),
     ...(assets !== undefined ? { assets } : {}),
     ...(obj.agentHero === true ? { agentHero: true } : {}),
+    ...(soundId !== undefined ? { soundId } : {}),
+    ...(bgm !== undefined ? { bgm } : {}),
+    ...(bgmName !== undefined ? { bgmName } : {}),
+    ...(soundBgm !== undefined ? { soundBgm } : {}),
   };
+}
+
+function audioExtFromSubtype(subtype: string): string {
+  switch (subtype.toLowerCase()) {
+    case 'mpeg':
+    case 'mp3': return 'mp3';
+    case 'wav':
+    case 'wave':
+    case 'x-wav': return 'wav';
+    case 'ogg': return 'ogg';
+    case 'mp4':
+    case 'x-m4a':
+    case 'm4a':
+    case 'aac': return 'm4a';
+    case 'webm': return 'webm';
+    default: return 'mp3';
+  }
+}
+
+async function materializeRemixAudioAsset(
+  targetDir: string,
+  rawSrc: string,
+  keptFiles: Set<string>,
+): Promise<string | undefined> {
+  const trimmed = rawSrc.trim();
+  if (!trimmed) return undefined;
+  const dataMatch = REMIX_AUDIO_DATA_URL_RE.exec(trimmed);
+  if (dataMatch) {
+    const ext = audioExtFromSubtype(dataMatch[1]);
+    const bytes = Buffer.from(dataMatch[2].replace(/\s+/g, ''), 'base64');
+    if (bytes.length === 0) return undefined;
+    if (bytes.length > MAX_REMIX_AUDIO_BYTES) {
+      throw new GameError('Remix audio exceeds 3 MiB limit');
+    }
+    const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+    const relPath = `${REMIX_ASSETS_DIR}/bgm-${digest}.${ext}`;
+    const absPath = await safeFile(targetDir, relPath, true);
+    await mkdir(path.dirname(absPath), { recursive: true });
+    const existing = await lstat(absPath).catch(() => null);
+    if (!existing?.isFile() || existing.size !== bytes.length) {
+      await writeFile(absPath, bytes);
+    }
+    keptFiles.add(relPath);
+    return relPath;
+  }
+  if (REMIX_SAFE_REL.test(trimmed) && !trimmed.includes('..') && trimmed.length <= 240) {
+    let normalizedRel: string;
+    try {
+      normalizedRel = cleanGamePath(trimmed);
+    } catch {
+      return undefined;
+    }
+    if (!/\.(mp3|wav|ogg|m4a|webm)$/i.test(normalizedRel)) return undefined;
+    const absPath = await safeFile(targetDir, normalizedRel).catch(() => null);
+    const info = absPath ? await lstat(absPath).catch(() => null) : null;
+    if (info?.isFile()) {
+      if (normalizedRel.startsWith(`${REMIX_ASSETS_DIR}/`)) keptFiles.add(normalizedRel);
+      return normalizedRel;
+    }
+  }
+  return undefined;
 }
 
 async function materializeRemixAsset(
@@ -1297,6 +1392,15 @@ async function persistRemixStateFiles(
     if (Object.keys(resolved).length > 0) assets = resolved;
   }
 
+  const soundId = typeof input.soundId === 'string' && isBuiltInSoundPackId(input.soundId) && input.soundId !== ORIGINAL_SOUND_ID
+    ? input.soundId
+    : undefined;
+  const bgm = typeof input.bgm === 'string'
+    ? await materializeRemixAudioAsset(targetDir, input.bgm, keptFiles)
+    : undefined;
+  const bgmName = bgm ? sanitizeBgmName(input.bgmName) : undefined;
+  const soundBgm = (soundId || bgm) && typeof input.soundBgm === 'boolean' ? input.soundBgm : undefined;
+
   // Prune stale remix-assets files no longer referenced by the current selection.
   const remixDir = path.join(targetDir, REMIX_ASSETS_DIR);
   const remixDirInfo = await lstat(remixDir).catch(() => null);
@@ -1321,6 +1425,10 @@ async function persistRemixStateFiles(
     ...(hero && heroAsset ? { hero, heroAsset } : heroAsset && assets ? { heroAsset } : {}),
     ...(assets ? { assets } : {}),
     ...(input.agentHero ? { agentHero: true } : {}),
+    ...(soundId ? { soundId } : {}),
+    ...(bgm ? { bgm } : {}),
+    ...(bgmName ? { bgmName } : {}),
+    ...(typeof soundBgm === 'boolean' ? { soundBgm } : {}),
   });
   return normalized ?? undefined;
 }
@@ -1351,6 +1459,26 @@ function remixOverridesInput(raw: any): GameRemixOptions {
     heroAsset = raw.heroAsset.trim() || undefined;
   }
   const assets = parseRemixAssetsInput(raw.assets);
+  let soundId: string | undefined;
+  if (raw.soundId != null) {
+    if (typeof raw.soundId !== 'string') throw new GameError('Invalid soundId');
+    const trimmed = raw.soundId.trim();
+    if (trimmed) {
+      if (!isBuiltInSoundPackId(trimmed)) throw new GameError('Invalid soundId');
+      soundId = trimmed;
+    }
+  }
+  let bgm: string | undefined;
+  if (raw.bgm != null) {
+    if (typeof raw.bgm !== 'string') throw new GameError('Invalid bgm');
+    bgm = raw.bgm.trim() || undefined;
+  }
+  let bgmName: string | undefined;
+  if (raw.bgmName != null) {
+    if (typeof raw.bgmName !== 'string') throw new GameError('Invalid bgmName');
+    bgmName = sanitizeBgmName(raw.bgmName);
+  }
+  if (raw.soundBgm != null && typeof raw.soundBgm !== 'boolean') throw new GameError('Invalid soundBgm');
   return {
     ...(raw.genre != null ? { genre: raw.genre } : {}),
     ...(raw.style != null ? { style: raw.style } : {}),
@@ -1363,6 +1491,10 @@ function remixOverridesInput(raw: any): GameRemixOptions {
     ...(hero !== undefined ? { hero } : {}),
     ...(heroAsset !== undefined ? { heroAsset } : {}),
     ...(assets !== undefined ? { assets } : {}),
+    ...(soundId !== undefined ? { soundId } : {}),
+    ...(bgm !== undefined ? { bgm } : {}),
+    ...(bgmName !== undefined ? { bgmName } : {}),
+    ...(typeof raw.soundBgm === 'boolean' ? { soundBgm: raw.soundBgm } : {}),
   };
 }
 function assertSinglePlayerAuthoring(multiplayer: boolean) {
@@ -3215,6 +3347,9 @@ export class GameProjects {
       || overrides.params !== undefined
       || overrides.hero !== undefined
       || overrides.assets !== undefined
+      || overrides.soundId !== undefined
+      || overrides.bgm !== undefined
+      || overrides.soundBgm !== undefined
     );
     const persistedRemixState = hasExplicitRemixSelection
       ? await persistRemixStateFiles(target, {
@@ -3223,6 +3358,10 @@ export class GameProjects {
         hero: overrides.hero,
         heroAsset: overrides.heroAsset ?? originalMeta.remix?.heroAsset,
         assets: overrides.assets,
+        soundId: overrides.soundId,
+        bgm: overrides.bgm,
+        bgmName: overrides.bgmName,
+        soundBgm: overrides.soundBgm,
       })
       : (!overrides.cleanScaffold ? normalizePersistedRemixState(originalMeta.remixState) ?? undefined : undefined);
     const game: StoredGame = { ...original, mcpOrigin: undefined, originSurface: undefined, sidebarHidden: undefined, editableKind, genre, style, setting, orientation, playableAd, titleCustomized: undefined, tags: undefined, kit: scaffoldKit, cover: keepOriginalCover ? (originalMeta.cover ?? null) : null, ...(rawPrompt ? { rawPrompt } : {}), ...(readyBuiltInTemplate ? { pristineTemplateCopy: true } : {}), ...(persistedRemixState ? { remixState: persistedRemixState } : { remixState: undefined }), id: newId, title: readyBuiltInTemplate ? original.title : `${original.title.slice(0,72)} remix`, source: 'mine' as const, status: promoteToReady ? ('ready' as const) : ('draft' as const), plays: 0, likes: 0, dislikes: 0, reaction: 0 as const, favorite: false, remixOf: id, createdAt: now, updatedAt: now };
@@ -5635,6 +5774,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       const bridgeToken = url.searchParams.get('omBridge');
       const hasBridge = isValidPreviewBridgeToken(bridgeToken);
       const wantsAudioBridge = url.searchParams.get('audioBridge') === '1';
+      const wantsRemixHost = url.searchParams.get(REMIX_HOST_QUERY_PARAM) === '1';
       const wantsViewportGuard = hasBridge
         || url.searchParams.get('omViewportGuard') === '1'
         || req.headers?.['sec-fetch-dest'] === 'iframe';
@@ -5647,6 +5787,8 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
             : undefined;
           payload = Buffer.from(injectGameRemixStateHtml(payload.toString('utf8'), entryGame.remixState, preload), 'utf8');
         }
+        // Injected before audioBridge / audioGuard so those wrap AudioNode.connect first when scripts run in head order.
+        if (wantsRemixHost) payload = injectRemixAudioHtml(payload);
         payload = injectCocosChunkGuardHtml(payload);
         if (hasBridge) payload = injectPreviewBridgeHtml(payload, bridgeToken);
         if (wantsAudioBridge) payload = injectGameAudioBridgeHtml(payload);

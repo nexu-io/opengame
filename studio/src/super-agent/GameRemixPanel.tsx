@@ -12,6 +12,8 @@ import {
 import { reportGameRemixClick } from '../motion/game/gameTracking';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
+import { ORIGINAL_SOUND_ID, isBuiltInSoundPackId, soundPackFor } from '../../../shared/game-audio-packs';
+import { GameAudioPicker } from './GameAudioPicker';
 import { GameHeroPicker } from './GameHeroPicker';
 import { GameThemeAiPicker } from './GameThemeAiPicker';
 import './gameRemixPanel.css';
@@ -205,6 +207,13 @@ function LightEdits({ gameId, template, selection, onChange, onPreview, game, ac
           </div>
         </Section>
       )}
+      <GameAudioPicker
+        gameId={gameId}
+        selection={selection}
+        onChange={onChange}
+        onOpenAccount={account?.onSignIn}
+        onOpenSettings={account?.onOpenCardSettings}
+      />
       {template.heroAsset && (
         <GameHeroPicker
           gameId={gameId}
@@ -267,8 +276,11 @@ export function selectionSummary(template: GameSkinTemplate | null, selection: G
   if (!template || !selection) return '';
   const look = lookFor(template, selection.skinId, themes, copyId);
   const count = Object.keys(changedParams(template, selection)).length;
+  const hasSound = isBuiltInSoundPackId(selection.soundId) && selection.soundId !== ORIGINAL_SOUND_ID;
   return [
     template.skins.length > 1 || look.ai ? t('{skin} theme', { skin: look.ai ? look.name : t(look.name) }) : '',
+    hasSound ? t(soundPackFor(selection.soundId).name) : '',
+    selection.bgm ? t('Custom BGM') : '',
     selection.hero ? t('your own hero') : '',
     count > 0 ? t('{count} numbers changed', { count }) : '',
   ].filter(Boolean).join(' · ');

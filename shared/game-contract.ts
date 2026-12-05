@@ -208,6 +208,14 @@ export type GameRemixState = {
   assets?: Record<string, GameRemixAssetOverride>;
   /** True when the Agent redrew the hero file directly so a drawn theme's hero does not cover it. */
   agentHero?: boolean;
+  /** Built-in WebAudio sound pack id (e.g. `guofeng`, `retro8bit`); omitted when `original`. */
+  soundId?: string;
+  /** Game-relative path of an uploaded custom looping BGM track (e.g. `remix-assets/bgm-...mp3`). */
+  bgm?: string;
+  /** Display filename for the uploaded custom BGM track. */
+  bgmName?: string;
+  /** Whether the preset pack's ambient synth BGM / custom BGM plays (default true when set). */
+  soundBgm?: boolean;
 };
 
 /** Payload sent by Studio to save quick-remix state on an existing workspace copy. */
@@ -220,6 +228,12 @@ export type GameRemixStateInput = {
   /** Live asset overrides (game-relative file paths or `data:image/...` URLs for AI-drawn themes). */
   assets?: Record<string, GameRemixAssetOverride> | null;
   agentHero?: boolean;
+  /** Built-in sound pack id (`original` clears). */
+  soundId?: string | null;
+  /** Game-relative file path or `data:audio/...` URL for uploaded custom BGM (`null` clears). */
+  bgm?: string | null;
+  bgmName?: string | null;
+  soundBgm?: boolean | null;
 };
 
 /** Optional metadata overrides applied when remixing an existing local game or template. */
@@ -240,6 +254,14 @@ export type GameRemixOptions = {
   heroAsset?: string;
   /** Additional live asset overrides (e.g. AI-drawn theme parts). Persisted on the created copy. */
   assets?: Record<string, GameRemixAssetOverride>;
+  /** Built-in WebAudio sound pack id. Persisted on the created copy. */
+  soundId?: string;
+  /** Custom looping BGM track (game-relative path or `data:audio/...` URL). Persisted on the created copy. */
+  bgm?: string;
+  /** Display filename for the uploaded custom BGM track. */
+  bgmName?: string;
+  /** Whether the preset ambient BGM / custom BGM plays. */
+  soundBgm?: boolean;
   /** Start from a clean editable starter scaffold instead of copying a compiled bundle's 900+ engine files. */
   cleanScaffold?: boolean;
 };

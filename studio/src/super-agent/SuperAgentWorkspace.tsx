@@ -2486,6 +2486,10 @@ export function SuperAgentWorkspace({
             skinId: overrides.skinId ?? ORIGINAL_SKIN_ID,
             params: overrides.params ?? {},
             ...(overrides.hero ?? savedPick?.hero ? { hero: overrides.hero ?? savedPick?.hero } : {}),
+            ...(overrides.soundId ?? savedPick?.soundId ? { soundId: overrides.soundId ?? savedPick?.soundId } : {}),
+            ...(overrides.bgm ?? savedPick?.bgm ? { bgm: overrides.bgm ?? savedPick?.bgm } : {}),
+            ...(overrides.bgmName ?? savedPick?.bgmName ? { bgmName: overrides.bgmName ?? savedPick?.bgmName } : {}),
+            ...(typeof (overrides.soundBgm ?? savedPick?.soundBgm) === 'boolean' ? { soundBgm: overrides.soundBgm ?? savedPick?.soundBgm } : {}),
           }
         : savedPick;
       const persistedPayload = effectiveSelection
@@ -2497,15 +2501,27 @@ export function SuperAgentWorkspace({
         ...(typeof persistedPayload?.hero === 'string' ? { hero: persistedPayload.hero } : {}),
         ...(typeof persistedPayload?.heroAsset === 'string' ? { heroAsset: persistedPayload.heroAsset } : {}),
         ...(persistedPayload?.assets ? { assets: persistedPayload.assets } : {}),
+        ...(typeof persistedPayload?.soundId === 'string' ? { soundId: persistedPayload.soundId } : {}),
+        ...(typeof persistedPayload?.bgm === 'string' ? { bgm: persistedPayload.bgm } : {}),
+        ...(typeof persistedPayload?.bgmName === 'string' ? { bgmName: persistedPayload.bgmName } : {}),
+        ...(typeof persistedPayload?.soundBgm === 'boolean' ? { soundBgm: persistedPayload.soundBgm } : {}),
         ...(overrides ?? {}),
       };
       const created = await gameApi.remix(game.id, { ready: true, ...remixPayload });
       const hero = (typeof remixPayload.hero === 'string' ? remixPayload.hero : undefined) ?? created.game.remixState?.hero;
+      const soundId = created.game.remixState?.soundId ?? remixPayload.soundId;
+      const bgm = created.game.remixState?.bgm ?? (typeof remixPayload.bgm === 'string' ? remixPayload.bgm : undefined);
+      const bgmName = created.game.remixState?.bgmName ?? remixPayload.bgmName;
+      const soundBgm = created.game.remixState?.soundBgm ?? remixPayload.soundBgm;
       recordGameCopy(created.game.id, {
         templateId: game.id,
         skinId: created.game.remixState?.skinId ?? remixPayload.skinId ?? ORIGINAL_SKIN_ID,
         params: created.game.remixState?.params ?? remixPayload.params ?? {},
         ...(hero ? { hero } : {}),
+        ...(soundId ? { soundId } : {}),
+        ...(bgm ? { bgm } : {}),
+        ...(bgmName ? { bgmName } : {}),
+        ...(typeof soundBgm === 'boolean' ? { soundBgm } : {}),
       });
       reportGameCreate('remix', { game: created.game, handoff: 'super_agent' }, { source: game });
       const previousCopyId = remixedCopyIdRef.current;

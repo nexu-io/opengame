@@ -4,6 +4,7 @@
 import { lazy, Suspense } from 'react';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { heroDrawSetup, type HeroDrawModel } from '../motion/game/heroDrawing';
+import { audioGenerateSetup, type AudioGenModel } from '../motion/game/audioGeneration';
 import { gatewayRequest } from '../motion/gatewayClient';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
@@ -27,6 +28,22 @@ export const REMIX_GATE_ENTRY = {
 export async function remixDrawGate(): Promise<{ gate: RemixGate | null; model?: HeroDrawModel }> {
   const forced = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
   const setup = await heroDrawSetup();
+  const account = forced?.has('remixSignedOut') ? 'sign-in' : forced?.get('remixPlan') ? 'upgrade' : setup.account;
+  if (account === 'sign-in') return { gate: 'sign_in' };
+  if (account === 'upgrade') {
+    const plan = forced?.get('remixPlan') ?? (await gatewayRequest<AccountSummary>('settings/account').catch(() => null))?.plan;
+    return { gate: (plan ?? '').toLowerCase() === 'go' ? 'upgrade_go' : 'upgrade_free' };
+  }
+  return { gate: null, model: setup.model };
+}
+
+/**
+ * What stands between the player and AI BGM generation, and the music model to use when ready.
+ * Shares the exact same sign-in / plan upgrade rules and dev preview flags as `remixDrawGate`.
+ */
+export async function remixAudioGate(): Promise<{ gate: RemixGate | null; model?: AudioGenModel }> {
+  const forced = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+  const setup = await audioGenerateSetup();
   const account = forced?.has('remixSignedOut') ? 'sign-in' : forced?.get('remixPlan') ? 'upgrade' : setup.account;
   if (account === 'sign-in') return { gate: 'sign_in' };
   if (account === 'upgrade') {

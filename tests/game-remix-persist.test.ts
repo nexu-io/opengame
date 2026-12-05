@@ -531,3 +531,93 @@ test('zero-flash preload applies skin CSS vars synchronously, resolves skin.json
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('sound pack and custom BGM persist into remix-assets, prune when cleared, and inject valid runtime audio script', async () => {
+  const TINY_MP3_DATA_URL = `data:audio/mpeg;base64,${Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00test-bgm').toString('base64')}`;
+
+  // 1. Normalization & runtime injection (including JS syntax verification via vm.Script)
+  assert.equal(normalizePersistedRemixState({ skinId: 'original', params: {}, soundId: 'original' }), null);
+  assert.equal(normalizePersistedRemixState({ skinId: 'original', params: {}, soundId: 'unknown-pack' }), null);
+  const soundOnly = normalizePersistedRemixState({
+    skinId: 'original',
+    params: {},
+    soundId: 'guofeng',
+    soundBgm: false,
+  });
+  assert.deepEqual(soundOnly, { skinId: 'original', params: {}, soundId: 'guofeng', soundBgm: false });
+
+  const baseHtml = '<!doctype html><html><head><title>Audio Demo</title></head><body><script>/* game */</script></body></html>';
+  const injected = injectGameRemixStateHtml(baseHtml, soundOnly);
+  const audioScriptMatch = injected.match(/<script data-om-remix-audio="1">([\s\S]*?)<\/script>/);
+  assert.ok(audioScriptMatch, 'expected data-om-remix-audio script tag');
+  assert.ok(!injected.includes('data-om-remix-defaults'), 'sound-only state should not inject empty defaults script');
+  assert.doesNotThrow(() => new vm.Script(audioScriptMatch[1]), 'injected remix audio script must parse cleanly');
+  assert.ok(audioScriptMatch[1].includes('"soundId":"guofeng"'));
+  assert.ok(audioScriptMatch[1].includes('"bgmEnabled":false'));
+  // Idempotent when called twice
+  assert.equal(injectGameRemixStateHtml(injected, soundOnly), injected);
+
+  // 2. End-to-end GameProjects persistence, remix-assets/bgm-*.mp3 materialization, publish bundle & pruning
+  clearPublishBundleCache();
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'og-remix-audio-'));
+  const gamesRoot = path.join(tempRoot, 'games');
+  const templatesRoot = path.join(tempRoot, 'templates');
+  const tplDir = path.join(templatesRoot, 'mini-beep');
+  await mkdir(gamesRoot, { recursive: true });
+  await mkdir(tplDir, { recursive: true });
+  await writeFile(path.join(tplDir, 'index.html'), baseHtml);
+  await writeFile(path.join(tplDir, 'game.json'), JSON.stringify({
+    id: 'mini-beep',
+    title: 'Mini Beep',
+    description: 'test',
+    status: 'ready',
+    orientation: 'portrait',
+    remix: {
+      skins: [
+        { id: 'original', name: 'Original', thumb: 'cover.webp' },
+        { id: 'candy', name: 'Candy', thumb: 'cover.webp' },
+      ],
+      params: [],
+    },
+  }));
+  await writeFile(path.join(tplDir, 'cover.webp'), 'stub');
+
+  try {
+    const service = new GameProjects(tempRoot, templatesRoot);
+    const created = await service.remix('mini-beep', {
+      ready: true,
+      skinId: 'original',
+      soundId: 'retro8bit',
+      bgm: TINY_MP3_DATA_URL,
+      bgmName: 'my-loop.mp3',
+    });
+    const bgmRel = created.game.remixState?.bgm;
+    assert.equal(created.game.remixState?.soundId, 'retro8bit');
+    assert.equal(created.game.remixState?.bgmName, 'my-loop.mp3');
+    assert.ok(bgmRel && /^remix-assets\/bgm-[a-f0-9]{12}\.mp3$/.test(bgmRel), `unexpected bgm path: ${bgmRel}`);
+
+    const copyDir = (await service.locate(created.game.id)).dir;
+    const bundle = await buildPublishBundle({
+      dataDirectory: tempRoot,
+      kind: 'game',
+      targetId: created.game.id,
+      sourcePath: copyDir,
+      entryPath: 'index.html',
+    });
+    const entryHtml = bundle.files.find(f => f.file === 'index.html')!.data.toString('utf8');
+    assert.ok(entryHtml.includes('data-om-remix-audio="1"'));
+    assert.ok(entryHtml.includes(`"bgm":"${bgmRel}"`));
+    assert.ok(bundle.files.some(f => f.file === bgmRel), 'uploaded BGM should be included in publish/ZIP bundle');
+
+    // Reject invalid soundId
+    await assert.rejects(() => service.updateRemixState(created.game.id, { soundId: 'bad-pack' }), /Invalid soundId/);
+
+    // Resetting back to original prunes remix-assets/bgm-*.mp3 cleanly
+    const reset = await service.updateRemixState(created.game.id, { skinId: 'original', params: {}, soundId: 'original', bgm: null });
+    assert.equal(reset.remixState, undefined);
+    const copyEntries = await readdir(copyDir);
+    assert.ok(!copyEntries.includes('remix-assets'), 'stale remix-assets folder should be pruned');
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
