@@ -203,6 +203,43 @@ describe('drawTheme', () => {
   });
 });
 
+describe('tile placement', () => {
+  it('lays a trimmed strip across the whole width of its frame, against the top', async () => {
+    const { tilePlacement } = await import('./themeDrawing');
+    // A 1000×200 rooftop strip in a 360×331 tile: full width, roof surface on the top edge, transparent below.
+    expect(tilePlacement({ width: 1000, height: 200 }, { width: 360, height: 331 })).toEqual({ x: 0, y: 0, width: 360, height: 72 });
+    // Taller than the frame once it is full width: the bottom is cut by the frame.
+    expect(tilePlacement({ width: 300, height: 600 }, { width: 360, height: 331 }).height).toBe(720);
+  });
+});
+
+describe('backdrop cropping', () => {
+  it('keeps the middle of a scene, the top of a scene with a sky behind it, and the bottom of a sky', async () => {
+    const { coverOffsetY } = await import('./themeDrawing');
+    // A square picture drawn 800 high into a 450-high backdrop.
+    expect(coverOffsetY(450, 800, 'middle')).toBe(-175);
+    expect(coverOffsetY(450, 800, 'top')).toBe(0);
+    expect(coverOffsetY(450, 800, 'bottom')).toBe(-350);
+  });
+  it('asks for scenery across the whole backdrop, not a strip over an empty field', async () => {
+    const { themePartPrompt } = await import('./themeDrawing');
+    expect(themePartPrompt({ asset: 'village', role: 'scene' }, 'Candy volcano island')).toContain('fill the lower half of the picture too');
+  });
+});
+
+describe('cut-out trimming', () => {
+  it('finds the box around the visible pixels, and nothing in an empty picture', async () => {
+    const { alphaBounds } = await import('./themeDrawing');
+    const w = 6, h = 4, data = new Uint8ClampedArray(w * h * 4);
+    const show = (x: number, y: number) => { data[(y * w + x) * 4 + 3] = 255; };
+    expect(alphaBounds(data, w, h)).toBeNull();
+    show(1, 2); show(4, 1); show(3, 2);
+    expect(alphaBounds(data, w, h)).toEqual({ x: 1, y: 1, width: 4, height: 2 });
+    data[(0 * w + 0) * 4 + 3] = 10; // faint edge noise below the threshold is not part of the picture
+    expect(alphaBounds(data, w, h)).toEqual({ x: 1, y: 1, width: 4, height: 2 });
+  });
+});
+
 describe('theme naming and prompts', () => {
   it('draws a prop or a hero as the card says: view, subject and cut-out', () => {
     const roof = themePartPrompt({ asset: 'roof', role: 'prop', describe: 'One tile of the rooftop the hero runs on', view: 'side' }, 'Snowy village');
