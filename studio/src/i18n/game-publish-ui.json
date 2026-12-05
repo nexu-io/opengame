@@ -793,7 +793,10 @@
     "External CDN or third-party SDK detected": "检测到外部 CDN 或第三方 SDK",
     "Protected IP or brand term detected": "检测到受保护 IP 或品牌词",
     "Store technical readiness issues found": "存在上架技术规范问题",
-    "Compliance check unavailable": "合规检测暂不可用，可点击重试"
+    "Compliance check unavailable": "合规检测暂不可用，可点击重试",
+    "Show China platforms ({count})": "显示中国区平台（{count}）",
+    "Hide China platforms": "收起中国区平台",
+    "China platforms": "中国区平台"
   },
   "ja": {
     "WeChat Mini Game": "WeChat ミニゲーム",
@@ -1589,7 +1592,10 @@
     "External CDN or third-party SDK detected": "外部CDNまたはサードパーティSDKを検出",
     "Protected IP or brand term detected": "保護対象のIPまたはブランド名を検出",
     "Store technical readiness issues found": "ストア公開の技術要件に問題があります",
-    "Compliance check unavailable": "コンプライアンス検査を実行できませんでした"
+    "Compliance check unavailable": "コンプライアンス検査を実行できませんでした",
+    "Show China platforms ({count})": "中国向けプラットフォームを表示（{count}）",
+    "Hide China platforms": "中国向けプラットフォームを非表示",
+    "China platforms": "中国向けプラットフォーム"
   },
   "ko": {
     "WeChat Mini Game": "WeChat 미니게임",
@@ -2385,7 +2391,10 @@
     "External CDN or third-party SDK detected": "외부 CDN 또는 서드파티 SDK 감지됨",
     "Protected IP or brand term detected": "보호된 IP 또는 브랜드 용어 감지됨",
     "Store technical readiness issues found": "스토어 기술 준비 항목에 문제가 있습니다",
-    "Compliance check unavailable": "규정 준수 검사를 사용할 수 없습니다"
+    "Compliance check unavailable": "규정 준수 검사를 사용할 수 없습니다",
+    "Show China platforms ({count})": "중국 플랫폼 보기({count})",
+    "Hide China platforms": "중국 플랫폼 숨기기",
+    "China platforms": "중국 플랫폼"
   },
   "de": {
     "WeChat Mini Game": "WeChat-Minispiel",
@@ -3181,7 +3190,10 @@
     "External CDN or third-party SDK detected": "Externes CDN oder Drittanbieter-SDK erkannt",
     "Protected IP or brand term detected": "Geschützte IP oder Markenbegriff erkannt",
     "Store technical readiness issues found": "Technische Store-Anforderungen nicht erfüllt",
-    "Compliance check unavailable": "Compliance-Prüfung nicht verfügbar"
+    "Compliance check unavailable": "Compliance-Prüfung nicht verfügbar",
+    "Show China platforms ({count})": "Chinesische Plattformen anzeigen ({count})",
+    "Hide China platforms": "Chinesische Plattformen ausblenden",
+    "China platforms": "Chinesische Plattformen"
   },
   "fr": {
     "WeChat Mini Game": "Mini-jeu WeChat",
@@ -3977,7 +3989,10 @@
     "External CDN or third-party SDK detected": "CDN externe ou SDK tiers détecté",
     "Protected IP or brand term detected": "Propriété intellectuelle ou marque protégée détectée",
     "Store technical readiness issues found": "Problèmes techniques de publication détectés",
-    "Compliance check unavailable": "Vérification de conformité indisponible"
+    "Compliance check unavailable": "Vérification de conformité indisponible",
+    "Show China platforms ({count})": "Afficher les plateformes chinoises ({count})",
+    "Hide China platforms": "Masquer les plateformes chinoises",
+    "China platforms": "Plateformes chinoises"
   },
   "ru": {
     "WeChat Mini Game": "Мини-игра WeChat",
@@ -4773,7 +4788,10 @@
     "External CDN or third-party SDK detected": "Обнаружен внешний CDN или сторонний SDK",
     "Protected IP or brand term detected": "Обнаружен защищённый IP или товарный знак",
     "Store technical readiness issues found": "Найдены технические проблемы готовности к публикации",
-    "Compliance check unavailable": "Проверка соответствия недоступна"
+    "Compliance check unavailable": "Проверка соответствия недоступна",
+    "Show China platforms ({count})": "Показать китайские платформы ({count})",
+    "Hide China platforms": "Скрыть китайские платформы",
+    "China platforms": "Китайские платформы"
   },
   "es": {
     "WeChat Mini Game": "Minijuego de WeChat",
@@ -5569,7 +5587,10 @@
     "External CDN or third-party SDK detected": "Se detectó un CDN externo o SDK de terceros",
     "Protected IP or brand term detected": "Se detectó PI o marca protegida",
     "Store technical readiness issues found": "Se encontraron problemas técnicos de publicación",
-    "Compliance check unavailable": "Comprobación de cumplimiento no disponible"
+    "Compliance check unavailable": "Comprobación de cumplimiento no disponible",
+    "Show China platforms ({count})": "Mostrar plataformas de China ({count})",
+    "Hide China platforms": "Ocultar plataformas de China",
+    "China platforms": "Plataformas de China"
   },
   "pt-BR": {
     "WeChat Mini Game": "Minijogo do WeChat",
@@ -6365,7 +6386,10 @@
     "External CDN or third-party SDK detected": "CDN externo ou SDK de terceiros detectado",
     "Protected IP or brand term detected": "PI ou termo de marca protegida detectado",
     "Store technical readiness issues found": "Problemas técnicos de publicação encontrados",
-    "Compliance check unavailable": "Verificação de conformidade indisponível"
+    "Compliance check unavailable": "Verificação de conformidade indisponível",
+    "Show China platforms ({count})": "Mostrar plataformas da China ({count})",
+    "Hide China platforms": "Ocultar plataformas da China",
+    "China platforms": "Plataformas da China"
   },
   "it": {
     "WeChat Mini Game": "Minigioco WeChat",
@@ -7161,7 +7185,10 @@
     "External CDN or third-party SDK detected": "Rilevato CDN esterno o SDK di terze parti",
     "Protected IP or brand term detected": "Rilevato IP o marchio protetto",
     "Store technical readiness issues found": "Rilevati problemi tecnici di pubblicazione",
-    "Compliance check unavailable": "Verifica di conformità non disponibile"
+    "Compliance check unavailable": "Verifica di conformità non disponibile",
+    "Show China platforms ({count})": "Mostra piattaforme cinesi ({count})",
+    "Hide China platforms": "Nascondi piattaforme cinesi",
+    "China platforms": "Piattaforme cinesi"
   },
   "tr": {
     "WeChat Mini Game": "WeChat Mini Oyunu",
@@ -7957,6 +7984,9 @@
     "External CDN or third-party SDK detected": "Harici CDN veya üçüncü taraf SDK algılandı",
     "Protected IP or brand term detected": "Korunan IP veya marka terimi algılandı",
     "Store technical readiness issues found": "Mağaza teknik hazırlık sorunları bulundu",
-    "Compliance check unavailable": "Uyumluluk denetimi kullanılamıyor"
+    "Compliance check unavailable": "Uyumluluk denetimi kullanılamıyor",
+    "Show China platforms ({count})": "Çin platformlarını göster ({count})",
+    "Hide China platforms": "Çin platformlarını gizle",
+    "China platforms": "Çin platformları"
   }
 }

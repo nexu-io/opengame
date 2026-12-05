@@ -749,6 +749,9 @@
 .om-gp-platform-group { display: grid; margin-top: var(--motion-space-12); }
 .om-gp-platform-group-title { margin: 0; font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); color: var(--motion-muted); }
 .om-gp-badge { font-weight: var(--motion-weight-semibold); }
+.om-gp-china-disclosure { margin-top: var(--motion-space-10); display: grid; justify-items: start; }
+.om-gp-china-toggle { padding: 2px 0; font-size: var(--motion-text-xs); color: var(--motion-muted); }
+.om-gp-china-toggle:hover { color: var(--motion-text); }
 
 /* WeChat key file and preview code, under the Agent's message in the conversation. */
 .om-gp-inline { display: grid; justify-items: start; gap: var(--motion-space-8); }
