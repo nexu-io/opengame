@@ -6,17 +6,18 @@
  * exactly that revision:
  *
  * - `get` and `read_file` read the revision from Shelf.
- * - `validate`, `simulate`, `playtest`, `capture_cover` and `publish` copy the revision into a temporary snapshot
- *   laid out like a local workspace (`<tmp>/games/<id>/`, with the game's metadata) and run the same game-projects
- *   operations the local MCP uses against it. The snapshot is removed afterwards.
+ * - `validate`, `simulate`, `playtest` and `publish` copy the revision into a temporary snapshot laid out like a
+ *   local workspace (`<tmp>/games/<id>/`, with the game's metadata) and run the same game-projects operations the
+ *   local MCP uses against it. The snapshot is removed afterwards.
+ * - `capture_cover` takes no screenshot (OPEND-6125): the Agent screenshots the game with its sandbox browser and
+ *   saves `assets/cover.png`, which Pilot's commit puts in the revision. The tool checks the file is there and points
+ *   the game's cover at it.
  * - `set_status` and `update_meta` change the game record through the local MCP code path.
  *
- * Playtest screenshots and the captured cover are outputs, not game source: they go to the game's folder on the
- * owner-scoped diagnostics directory or, for a cover, the game's assets/playtests directory.
- * Returned paths are rewritten to the game's play URLs.
+ * Playtest screenshots are outputs, not game source: they go to the game's folder on the owner-scoped diagnostics
+ * directory. Returned paths are rewritten to the game's play URLs.
  */
 import { shelfGameTuning } from './shelf/game-tuning.ts';
-import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -70,9 +71,8 @@ const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 const READ_CONCURRENCY = 8;
 /** Binding and creation fields that would make the snapshot look like a Shelf game again. */
 const SHELF_FIELDS = ['shelfRemixReceiptKey', 'shelfProjectId', 'shelfRevision', 'shelfFiles', 'createRequest'];
-const PLAYTESTS_DIR = 'assets/playtests';
-/** Covers captured here; an earlier one is removed when a new cover replaces it. */
-const CAPTURED_COVER = /^assets\/playtests\/cover-[a-f0-9]{8}\.png$/;
+/** Where the Agent saves the cover it screenshots in its sandbox; the same path the local capture writes. */
+const COVER_PATH = 'assets/cover.png';
 
 const fail = (message: string, status: number, code: string) => new GameError(message, status, code, false);
 
@@ -203,53 +203,42 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     return result;
   }
 
-  async function runInBrowser(
-    games: GameProjects,
-    snapshot: Snapshot,
-    gameId: string,
-    run: () => Promise<Record<string, unknown>>,
-    cover?: string,
-  ) {
+  async function runPlaytest(games: GameProjects, snapshot: Snapshot, gameId: string, args: Record<string, unknown>) {
     const playBase = (await games.get(gameId)).playUrl.replace(/index\.html$/, '');
     const replacements: Array<[string, string]> = [
-      ...(cover ? [[path.join(snapshot.gameDir, 'assets', 'cover.png'), playBase + cover] as [string, string]] : []),
       [snapshot.service.playtestDiagnosticsDir(gameId) + path.sep, '/motion-api/games/' + encodeURIComponent(gameId) + '/playtests/'],
       [snapshot.gameDir + path.sep, playBase],
     ];
     try {
-      const result = await run();
-      if (!cover) await keepPlaytestOutputs(snapshot, games, gameId);
+      const result = await snapshot.service.playtest(gameId, args as Parameters<GameProjects['playtest']>[1]);
+      await keepPlaytestOutputs(snapshot, games, gameId);
       return relocate(result, replacements);
     } catch (error) {
-      if (cover || !(error instanceof GameError)) throw error;
+      if (!(error instanceof GameError)) throw error;
       // A failed playtest names its screenshot; keep it and point the message at it.
       await keepPlaytestOutputs(snapshot, games, gameId).catch(() => {});
       throw new GameError(relocate(error.message, replacements), error.status, error.code, error.applied);
     }
   }
 
-  async function captureCover(games: GameProjects, snapshot: Snapshot, gameId: string, args: Record<string, unknown>) {
-    const { dir } = await games.locate(gameId, true);
-    const previous = (JSON.parse(await readFile(path.join(dir, 'game.json'), 'utf8')) as { cover?: unknown }).cover;
-    const cover = `${PLAYTESTS_DIR}/cover-${randomUUID().slice(0, 8)}.png`;
-    return runInBrowser(games, snapshot, gameId, async () => {
-      const captured = await snapshot.service.captureCover(gameId, args as Parameters<GameProjects['captureCover']>[1]);
-      const target = path.join(dir, ...cover.split('/'));
-      await mkdir(path.dirname(target), { recursive: true });
-      await copyFile(path.join(snapshot.gameDir, 'assets', 'cover.png'), target);
-      let game;
-      try {
-        // The same metadata change capture_cover makes locally; play serves `assets/playtests/` from disk.
-        game = await games.updateMeta(gameId, { cover });
-      } catch (error) {
-        await rm(target, { force: true });
-        throw error;
-      }
-      if (typeof previous === 'string' && previous !== cover && CAPTURED_COVER.test(previous)) {
-        await rm(path.join(dir, ...previous.split('/')), { force: true });
-      }
-      return { ...captured, game, cover };
-    }, cover);
+  /** Points the game's cover at the screenshot the Agent saved in this revision. */
+  async function captureCover(games: GameProjects, projectId: string, gameId: string, revision: string) {
+    let saved;
+    try {
+      saved = await shelf!.stat({ projectId, path: COVER_PATH, revision });
+    } catch (error) {
+      throw shelfFailure(error, revision);
+    }
+    if (!saved) {
+      throw fail(`No ${COVER_PATH} in this revision. Screenshot the running game in your sandbox browser and save it to /workspace/${COVER_PATH} first.`, 404, 'GAME_COVER_NOT_FOUND');
+    }
+    try {
+      // updateMeta reads the cover from Shelf and accepts only an image of cover size, as it does for local covers.
+      return { game: await games.updateMeta(gameId, { cover: COVER_PATH }), cover: COVER_PATH };
+    } catch (error) {
+      if (error instanceof GameError && error.status === 400 && !error.code) throw fail(error.message, 400, 'GAME_COVER_INVALID');
+      throw error;
+    }
   }
 
   return {
@@ -311,8 +300,8 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         return { ...await games.get(gameId), hasLogicModule: files.some(file => file.path === 'logic.js'), files, revision };
       }
       if (tool === 'read_file') return { ...await games.read(gameId, call.args.path as string, revision), revision };
+      if (tool === 'capture_cover') return { ...await captureCover(games, projectId, gameId, revision), revision };
 
-      const browser = tool === 'playtest' || tool === 'capture_cover';
       const run = async () => {
         const snapshot = await materialize(games, location, revision);
         try {
@@ -321,18 +310,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
             case 'validate': return { ...await snapshot.service.validate(gameId), revision };
             case 'simulate': return { ...await snapshot.service.simulate(gameId, args as Parameters<GameProjects['simulate']>[1]), revision };
             case 'publish': return { ...await games.publish(gameId, snapshot.service), revision };
-            case 'playtest': {
-              const result = await runInBrowser(games, snapshot, gameId, () =>
-                snapshot.service.playtest(gameId, args as Parameters<GameProjects['playtest']>[1]));
-              return { ...result, revision };
-            }
-            default: return { ...await captureCover(games, snapshot, gameId, args), revision };
+            default: return { ...await runPlaytest(games, snapshot, gameId, args), revision };
           }
         } finally {
           await dispose(snapshot);
         }
       };
-      return browser ? queueBrowserRun(store.directory, run) : run();
+      return tool === 'playtest' ? queueBrowserRun(store.directory, run) : run();
     },
   };
 }

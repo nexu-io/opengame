@@ -63,9 +63,14 @@ function fakeShelf() {
       if (!body) throw new ShelfError('not_found', 'file not found', { status: 404 });
       return { status: 'ok' as const, body: new Uint8Array(body), revision, etag: `${revision}:${input.path}` };
     },
+    async stat(input: { projectId: string; path: string; revision?: string }) {
+      const { revision, files } = at(input.projectId, input.revision);
+      const body = files.get(input.path);
+      return body ? { path: input.path, size: body.length, etag: `${revision}:${input.path}` } : null;
+    },
   } as unknown as ShelfClient;
   /** What the Agent's sandbox does through Pilot: a new revision with these files. */
-  const commit = (projectId: string, files: Record<string, string>) => {
+  const commit = (projectId: string, files: Record<string, string | Buffer>) => {
     const revisions = revisionsOf(projectId);
     revisions.push(new Map(Object.entries(files).map(([name, body]) => [name, Buffer.from(body)])));
     commits += 1;
@@ -92,6 +97,17 @@ function frame() {
 frame();
 `;
 const brokenHtml = '<!doctype html><html><body><canvas id="game"></canvas><script src="./missing.js"></script></body></html>';
+
+/** The start of a PNG file: enough for the cover size check, which reads only the IHDR dimensions. */
+function pngHeader(width: number, height: number) {
+  const bytes = Buffer.alloc(33);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(bytes);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12, 'ascii');
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
 
 const status = (expected: number, code?: string) => (error: unknown) => {
   assert.ok(error instanceof Error);
@@ -286,26 +302,11 @@ describe('cloud game tools', () => {
       status(409, 'game_not_on_shelf'));
   });
 
-  test('capture_cover and playtest run in a browser on the revision and keep their images on the data disk', async t => {
+  test('playtest runs in a browser on the revision and keeps its images on the data disk', async t => {
     if (!await browserExecutable().catch(() => undefined)) { t.skip('Local Chrome is unavailable'); return; }
     const games = gameProjectsFor((await storeFor(OWNER)).directory);
-    const gameDir = path.join(games.root, gameId);
     const commits = shelf.commits();
-    const playBase = (await games.get(gameId)).playUrl.replace(/index\.html$/, '');
     try {
-      const captured = await tools.callGameTool(claims(), { name: 'openmotion_game_capture_cover', args: { id: gameId, delayMs: 200 }, revision: r2 }) as any;
-      assert.match(captured.cover, /^assets\/playtests\/cover-[a-f0-9]{8}\.png$/);
-      assert.equal(captured.screenshotPath, playBase + captured.cover);
-      assert.equal(captured.revision, r2);
-      assert.equal(JSON.parse(await readFile(path.join(gameDir, 'game.json'), 'utf8')).cover, captured.cover);
-      assert.equal(captured.game.cover, playBase + captured.cover);
-      const served = await games.staticFile(gameId, captured.cover);
-      assert.equal(served.mime, 'image/png');
-
-      const again = await tools.callGameTool(claims(), { name: 'openmotion_game_capture_cover', args: { id: gameId, delayMs: 200 }, revision: r2 }) as any;
-      const covers = (await readdir(path.join(gameDir, 'assets', 'playtests'))).filter(name => name.startsWith('cover-'));
-      assert.deepEqual(covers, [path.posix.basename(again.cover)], 'a new cover replaces the one captured before');
-
       const report = await kernelCall('opendesign_verify', {
         verifier: 'playtest', durationMs: 600, scripts: [{ type: 'key', key: 'd', event: 'down' }, { type: 'wait', ms: 300 }, { type: 'screenshot', label: 'moved' }, { type: 'key', key: 'd', event: 'up' }],
       }, r2);
@@ -334,5 +335,33 @@ describe('cloud game tools', () => {
     }
     assert.equal(shelf.commits(), commits, 'outputs never go to Shelf');
     assert.deepEqual(await readdir(snapshotDir), []);
+  });
+
+  // Runs last: it commits revisions after r3.
+  test('capture_cover makes the screenshot the Agent saved in the revision the cover, without a browser', async () => {
+    const games = gameProjectsFor((await storeFor(OWNER)).directory);
+    const coverOf = async () => JSON.parse(await readFile(path.join(games.root, gameId, 'game.json'), 'utf8')).cover;
+    const capture = (revision: string) => tools.callGameTool(claims(), { name: 'openmotion_game_capture_cover', args: { id: gameId }, revision });
+    const before = await coverOf();
+
+    await assert.rejects(capture(r2), status(404, 'GAME_COVER_NOT_FOUND'));
+    const notImage = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': 'not an image' });
+    await assert.rejects(capture(notImage), status(400, 'GAME_COVER_INVALID'));
+    const tooSmall = shelf.commit(projectId, { 'index.html': playableHtml, 'assets/cover.png': pngHeader(320, 180) });
+    await assert.rejects(capture(tooSmall), status(400, 'GAME_COVER_INVALID'));
+    assert.equal(await coverOf(), before, 'a rejected cover leaves the game unchanged');
+
+    const saved = shelf.commit(projectId, { 'index.html': playableHtml, 'main.js': playableMain, 'assets/cover.png': pngHeader(1280, 720) });
+    const commits = shelf.commits();
+    const captured = await kernelCall('opendesign_studio_action', { action: 'capture_cover' }, saved);
+    assert.equal(captured.cover, 'assets/cover.png');
+    assert.equal(captured.revision, saved);
+    assert.equal(captured.game.cover, (await games.get(gameId)).playUrl.replace(/index\.html$/, '') + 'assets/cover.png');
+    assert.equal(await coverOf(), 'assets/cover.png');
+    const served = await games.staticFile(gameId, 'assets/cover.png');
+    assert.equal(served.mime, 'image/png');
+    assert.deepEqual(served.data, pngHeader(1280, 720));
+    assert.equal(shelf.commits(), commits, 'the tool never writes Shelf');
+    assert.deepEqual(await readdir(snapshotDir), [], 'no snapshot is made');
   });
 });
