@@ -68,6 +68,7 @@ import {
   reportGameRemixClick,
   type LeaderboardOrigin,
 } from '../motion/game/gameTracking';
+import { resolveStarters, starterPage, type ResolvedStarter } from '../motion/game/gameStarters';
 
 import { newTrackingId, optionId as optionFilter } from '../motion/reporting';
 import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
@@ -1739,6 +1740,15 @@ export function ModeResourceShowcase({
     );
 
   const selectedKeys = useMemo(() => new Set(attachments.map(resourceKey)), [attachments]);
+  // Game prompt starters: each fills the composer with a ready brief and attaches its built-in template,
+  // so sending it remixes a game that already plays instead of starting from a blank box.
+  const [starterRotation, setStarterRotation] = useState(0);
+  const gameStarterOptions = useMemo(() => resolveStarters(gameCatalog), [gameCatalog]);
+  const visibleGameStarters = starterPage(gameStarterOptions, starterRotation);
+  const pickGameStarter = (starter: ResolvedStarter, position: number) => {
+    reportGameClick('game_composer', 'prompt_starter', starter.game, { position });
+    onPickPrompt(t(starter.prompt), { optionsPatch: { gameTemplate: starter.game }, referenceImage: null, clearGameAttachments: true });
+  };
   const selectGameForAgent = (game: GameCard) => {
     if (game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
     const title = localizedGameTitle(game, locale);
@@ -2279,6 +2289,43 @@ export function ModeResourceShowcase({
       </div>}
       <div className="om-sa-mode-composer-group">
         {composer}
+        {mode.id === 'game' && visibleGameStarters.length > 0 && (
+        <div className="om-sa-mode-ideas om-sa-game-starters" role="group" aria-label={t('Start from a popular template')} data-composer-source>
+          {visibleGameStarters.map(starter => {
+            const cover = coverUrl(starter.game);
+            return (
+              <Button
+                key={starter.templateId}
+                variant="plain"
+                type="button"
+                className="om-sa-idea-chip om-sa-game-starter"
+                aria-pressed={modeOptions?.gameTemplate?.id === starter.templateId}
+                title={t('Start from {title}', { title: localizedGameTitle(starter.game, locale) })}
+                onClick={() => pickGameStarter(starter, gameStarterOptions.indexOf(starter))}
+              >
+                <span className="om-sa-game-starter-art" aria-hidden="true">
+                  {cover ? <img src={cover} alt="" loading="lazy" decoding="async" /> : <RemixIcon name="gamepad-line" size={12} />}
+                </span>
+                <span>{t(starter.label)}</span>
+              </Button>
+            );
+          })}
+          {gameStarterOptions.length > visibleGameStarters.length && (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-idea-chip om-sa-game-starter-more"
+              onClick={() => {
+                reportGameClick('game_composer', 'refresh_starters');
+                setStarterRotation(value => value + 1);
+              }}
+            >
+              <RemixIcon name="refresh-line" size={12} />
+              <span>{t('More ideas')}</span>
+            </Button>
+          )}
+        </div>
+        )}
         {mode.id !== 'game' && (
         <div className="om-sa-mode-ideas" data-composer-source>
           {mode.id === 'design' ? (
