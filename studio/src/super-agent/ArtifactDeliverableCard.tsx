@@ -310,8 +310,10 @@ export async function triggerFetchDownload(url: string, fallbackFilename: string
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
     try {
-      const payload = (await res.json()) as { error?: string };
-      if (payload.error) message = payload.error;
+      // Routes answer either { error: "text" } or { error: { code, message } }.
+      const payload = (await res.json()) as { error?: string | { message?: unknown } };
+      const detail = typeof payload.error === 'string' ? payload.error : payload.error?.message;
+      if (typeof detail === 'string' && detail) message = detail;
     } catch {
       // Non-JSON error body; keep HTTP status.
     }
