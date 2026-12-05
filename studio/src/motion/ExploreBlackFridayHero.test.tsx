@@ -111,7 +111,7 @@ it('shows the Black Friday hero and spotlight cards during the campaign window a
   expect(onModelHub).toHaveBeenNthCalledWith(2, 'gpt-image-2-6');
 });
 
-it('removes the Black Friday hero and restores the previous Explore layout right after 2026-12-11 23:59:59 +08:00', async () => {
+it('removes the Black Friday hero and restores the previous Explore layout right after 2026-12-12 23:59:59 +08:00', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_HERO_ENDS_AT - 1000);
   renderExplore();
