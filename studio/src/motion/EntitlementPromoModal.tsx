@@ -4,7 +4,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp } from '../utils/platformHost';
-import { buildLoginUrl, syncHostedAccountAfterSignIn } from './AccountSettings';
+import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
@@ -199,11 +199,11 @@ export function EntitlementPromoModal({
         void openAuthPopup(popupUrl, {
           attemptId,
           verifySessionOnClose: async () => {
-            const ok = Boolean(await syncHostedAccountAfterSignIn());
-            // If the modal closed or a retry superseded this attempt while `/account/summary`
+            const ok = Boolean(await probeHostedAccountAfterSignIn());
+            // If the modal closed or a retry superseded this attempt while session sync
             // was in flight, still broadcast the live session so the shell never stalls in a
             // half-signed-in split-brain state.
-            if (ok && (!mountedRef.current || activeAttemptIdRef.current !== attemptId)) {
+            if (ok && !sessionAnnounced && (!mountedRef.current || activeAttemptIdRef.current !== attemptId)) {
               sessionAnnounced = true;
               clearAuthPendingDraft();
               window.dispatchEvent(new Event('motion:account-changed'));

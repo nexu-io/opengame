@@ -589,6 +589,13 @@ export function RouteViewport({
             requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
             requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
+            onRequestedGameIdChange={nextGameId => {
+              if (!gameStudioActive && !(page.superAgent && page.superAgentMode === 'game')) return;
+              // Sync `?game=` on `/studios/game` and whenever a `?game=` param is already present.
+              if (!gameStudioActive && !page.gameId) return;
+              if ((page.gameId ?? null) === nextGameId) return;
+              navigatePage({ gameId: nextGameId }, true);
+            }}
             browseGameTemplates={gameStudioActive && page.gameTemplates}
             isGameStudioRoute={gameStudioActive}
             pricingInWorkspaceHeader={gameStudioActive && !hostChrome}

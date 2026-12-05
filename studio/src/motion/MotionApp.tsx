@@ -14,7 +14,7 @@ import { parseProjectIdFromHash } from '../utils/projectRouting';
 import { resolveWorkspaceRoute } from './resolveWorkspaceRoute';
 import { preloadMotionProjectEditor } from './MotionProjectEditor';
 import { readEditorLoadingLayout, type EditorLoadingLayout } from './EditorLoading';
-import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { EditorOpeningGateHost, SuspenseOpeningGateMarker } from './editorOpeningGate';
 import { RecoveryScreen } from '../components/RecoveryScreen';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -130,10 +130,13 @@ function MotionAppContent() {
       });
     }
   }, [projectId, sessionId, ready, routeError, libraryOnly]);
+  const settingsPageRef = useRef(settingsPage);
+  settingsPageRef.current = settingsPage;
   useEffect(() => {
     const onAccountChanged = () => {
       setReady(null);
       setRouteError(null);
+      if (settingsPageRef.current && isKnownCloudGuest()) return;
       retry(value => value + 1);
     };
     window.addEventListener('motion:account-changed', onAccountChanged);

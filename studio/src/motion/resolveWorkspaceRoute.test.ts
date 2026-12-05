@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { resolveWorkspaceRoute } from './resolveWorkspaceRoute';
 
 const projectId = '11111111-1111-1111-1111-111111111111';
@@ -21,6 +21,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  setCloudAuthHint(null);
   setCachedCloudDisklessMode(null);
 });
 
@@ -82,4 +83,10 @@ it('refuses a project removed from an older cloud catalog during navigation', as
     .mockResolvedValueOnce(Response.json({ ...catalog, projects: [] }));
   await expect(resolveWorkspaceRoute(projectId, sessionId, false, signal)).rejects.toThrow('项目不存在');
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([path, '/motion-api/projects']);
+});
+
+it('skips /motion-api/projects for a known cloud guest on a project-less template library route', async () => {
+  setCloudAuthHint('guest');
+  await expect(resolveWorkspaceRoute(null, null, true, signal)).resolves.toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
 });

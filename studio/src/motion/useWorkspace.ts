@@ -227,6 +227,7 @@ export function useWorkspace(
     const controller = new AbortController();
     const openedAt = Date.now();
     const refreshCatalog = watchWorkspaceRead(controller.signal, async () => {
+      if (isKnownCloudGuest()) return Infinity;
       let catalog: ProjectCatalog;
       try {
         catalog = await motionApi<ProjectCatalog>('/projects', { signal: controller.signal, priority: editingProject ? 'low' : 'auto' });
@@ -279,6 +280,7 @@ export function useWorkspace(
     }
     const controller = new AbortController();
     const refreshStatus = watchWorkspaceRead(controller.signal, async () => {
+      if (isKnownCloudGuest()) return Infinity;
       let data: WorkspaceStatus;
       try {
         data = await request<WorkspaceStatus>(workspaceStatusPath, { signal: controller.signal });

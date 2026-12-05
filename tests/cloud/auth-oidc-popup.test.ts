@@ -249,4 +249,64 @@ describe('Popup OIDC Login & Callback Flow', () => {
     assert.equal(res.status, 302);
     assert.equal(res.headers.get('location'), desktopReturn);
   });
+
+  it('serves GET /auth/session as HTTP 200 for guests, stale cookies, active sessions, post-logout, and dev mode', async () => {
+    const { app, startLogin } = await createOidcHarness();
+
+    // Guest without cookie: HTTP 200 (never 401) with strict private cache headers.
+    const guestRes = await app.request('/auth/session');
+    assert.equal(guestRes.status, 200);
+    assert.equal(guestRes.headers.get('cache-control'), 'private, no-store');
+    assert.equal(guestRes.headers.get('vary'), 'Cookie, Authorization');
+    assert.deepEqual(await guestRes.json(), { authenticated: false, authMode: 'oidc' });
+
+    // Stale/forged cookie still resolves cleanly to authenticated: false with HTTP 200.
+    const staleRes = await app.request('/auth/session', {
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=stale-revoked-token-value-1234567890` },
+    });
+    assert.equal(staleRes.status, 200);
+    assert.deepEqual(await staleRes.json(), { authenticated: false, authMode: 'oidc' });
+
+    // Complete popup login to obtain a valid session cookie.
+    const { state, txCookie } = await startLogin('/auth/login?popup=1&returnTo=%2Fstudios%2Fgame');
+    const cb = await app.request(`/auth/callback?code=auth-code-123&state=${encodeURIComponent(state)}`, {
+      headers: { Cookie: `om_oidc_tx=${encodeURIComponent(txCookie)}` },
+    });
+    assert.equal(cb.status, 200);
+    const sessionCookie = extractCookieValue(cb.headers.getSetCookie(), SESSION_COOKIE_NAME);
+    assert.ok(sessionCookie);
+
+    const activeRes = await app.request('/auth/session', {
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionCookie)}` },
+    });
+    assert.equal(activeRes.status, 200);
+    assert.deepEqual(await activeRes.json(), { authenticated: true, authMode: 'oidc' });
+
+    // After logout, the same cookie resolves back to authenticated: false without 401.
+    const logoutRes = await app.request('/auth/logout', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://motion.example.test',
+        Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionCookie)}`,
+      },
+    });
+    assert.equal(logoutRes.status, 200);
+
+    const afterLogoutRes = await app.request('/auth/session', {
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionCookie)}` },
+    });
+    assert.equal(afterLogoutRes.status, 200);
+    assert.deepEqual(await afterLogoutRes.json(), { authenticated: false, authMode: 'oidc' });
+
+    // Dev mode always reports authenticated: true.
+    const devApp = new Hono<AuthEnv>();
+    devApp.route('/', createAuthRoutes({
+      config: makeConfig({ APP_PUBLIC_ORIGIN: 'http://127.0.0.1:4173', AUTH_MODE: 'dev' }),
+      store: new InMemoryAuthStore(),
+      cache: new InMemoryAuthCache(),
+    }));
+    const devRes = await devApp.request('/auth/session');
+    assert.equal(devRes.status, 200);
+    assert.deepEqual(await devRes.json(), { authenticated: true, authMode: 'dev' });
+  });
 });

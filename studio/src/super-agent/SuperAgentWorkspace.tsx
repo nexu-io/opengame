@@ -566,6 +566,7 @@ export function SuperAgentWorkspace({
   requestedMode = null,
   requestedDesignModule = null,
   requestedGameId = null,
+  onRequestedGameIdChange,
   browseGameTemplates = false,
   isGameStudioRoute,
   pricingInWorkspaceHeader = false,
@@ -592,6 +593,7 @@ export function SuperAgentWorkspace({
   requestedMode?: SuperAgentCreationModeId | null;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
   requestedGameId?: string | null;
+  onRequestedGameIdChange?: (gameId: string | null) => void;
   browseGameTemplates?: boolean;
   isGameStudioRoute?: boolean;
   pricingInWorkspaceHeader?: boolean;
@@ -618,6 +620,11 @@ export function SuperAgentWorkspace({
   } | null;
 }) {
   const { t, locale } = useI18n();
+  const onRequestedGameIdChangeRef = useRef(onRequestedGameIdChange);
+  onRequestedGameIdChangeRef.current = onRequestedGameIdChange;
+  const syncsRequestedGameUrlRef = useRef(Boolean(isGameStudioRoute || requestedGameId));
+  syncsRequestedGameUrlRef.current = Boolean(isGameStudioRoute || requestedGameId);
+  const handledRequestedGameRef = useRef<string | null>(null);
   const cloud = useCloudDisklessMode();
   const cloudGuest = useIsKnownCloudGuest();
   const { toasts, showToast, dismissToast } = useToast();
@@ -765,6 +772,7 @@ export function SuperAgentWorkspace({
     setDraftSeed(null);
     setViewerOpen(false);
     setViewerExpanded(false);
+    handledRequestedGameRef.current = null;
   }, [homeVisit]);
   // Clear a one-shot mode seed once the route owns that mode so later Browser Back to `/agent` resets to CreationHome.
   useEffect(() => {
@@ -825,6 +833,7 @@ export function SuperAgentWorkspace({
     setActiveTabId(NEW_VIEWER_TAB_ID);
     setViewerOpen(false);
     setViewerExpanded(false);
+    handledRequestedGameRef.current = null;
     lastArtifactStateRef.current = { chatId: null, sig: '', artifactIds: [], presentedById: {} };
   }, [releasePreviewWebTabs]);
   const chatArtifacts = useMemo(() => {
@@ -866,7 +875,6 @@ export function SuperAgentWorkspace({
   }, [chatId, active]);
   const [pendingDeployArtifactId, setPendingDeployArtifactId] = useState<string | null>(null);
   const [pendingCodeFile, setPendingCodeFile] = useState<{ artifactId: string; filePath: string; seq: number } | null>(null);
-  const handledRequestedGameRef = useRef<string | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const sidebarDockedRef = useRef(true);
@@ -1437,6 +1445,7 @@ export function SuperAgentWorkspace({
     if (payload.newChat !== false && !payload.initialArtifact) {
       setActiveChat(null);
       setViewerOpen(false);
+      handledRequestedGameRef.current = null;
     }
 
     setDraftSeed({
@@ -2312,6 +2321,10 @@ export function SuperAgentWorkspace({
     setOpenTabIds(prev => (prev.includes(fullArtifact.id) ? prev : [...prev, fullArtifact.id]));
     setActiveTabId(fullArtifact.id);
     setViewerOpen(true);
+    if (!liveActiveChat && syncsRequestedGameUrlRef.current) {
+      handledRequestedGameRef.current = game.id;
+      onRequestedGameIdChangeRef.current?.(game.id);
+    }
     if (narrow) setViewerExpanded(true);
     if (liveActiveChat) {
       try {
@@ -2396,8 +2409,12 @@ export function SuperAgentWorkspace({
     });
     setActiveTabId(fullArtifact.id);
     setViewerOpen(true);
+    if (!activeChat && syncsRequestedGameUrlRef.current) {
+      handledRequestedGameRef.current = game.id;
+      onRequestedGameIdChangeRef.current?.(game.id);
+    }
     if (narrow) setViewerExpanded(true);
-  }, [activeTabId, isCloudMode, locale, narrow, previewArtifacts, updateGameRecord]);
+  }, [activeChat, activeTabId, isCloudMode, locale, narrow, previewArtifacts, updateGameRecord]);
 
   const handleSurpriseMe = useCallback(async () => {
     ArtifactBrowserPane.preload?.();
@@ -2927,6 +2944,8 @@ export function SuperAgentWorkspace({
     setPendingDeployArtifactId(null);
     setViewerExpanded(false);
     setViewerOpen(false);
+    handledRequestedGameRef.current = null;
+    onRequestedGameIdChangeRef.current?.(null);
   }, []);
 
   useEffect(() => {
@@ -2946,17 +2965,18 @@ export function SuperAgentWorkspace({
     closeGamePublishIfActive(tabId);
     previewArtifactIdsRef.current.delete(tabId);
     setPreviewArtifacts(prev => prev.filter(item => item.id !== tabId));
-    setOpenTabIds(prev => {
-      const next = prev.filter(id => id !== tabId);
-      const closingActive = activeTabId === tabId;
-      if (closingActive) {
-        setActiveTabId(next.at(-1) ?? NEW_VIEWER_TAB_ID);
-      }
-      if (next.length === 0 && closingActive && (target?.kind === 'game-project' || !activeChat)) {
-        setViewerOpen(false);
-      }
-      return next;
-    });
+    const nextTabs = openTabIds.filter(id => id !== tabId);
+    const closingActive = activeTabId === tabId;
+    const shouldCloseViewer = nextTabs.length === 0 && closingActive && (target?.kind === 'game-project' || !activeChat);
+    setOpenTabIds(prev => prev.filter(id => id !== tabId));
+    if (closingActive) {
+      setActiveTabId(nextTabs.at(-1) ?? NEW_VIEWER_TAB_ID);
+    }
+    if (shouldCloseViewer) {
+      setViewerOpen(false);
+      handledRequestedGameRef.current = null;
+      onRequestedGameIdChangeRef.current?.(null);
+    }
   };
 
   const handleCopyText = async (code: string) => {

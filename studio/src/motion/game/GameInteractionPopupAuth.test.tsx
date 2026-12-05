@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_POPUP_MESSAGE_TYPE } from '../../../../shared/auth-popup';
 import type { GameCard } from '../../../../shared/game-contract';
 import { I18nProvider } from '../../i18n/I18n';
-import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../../utils/cloudRuntime';
 import { resetAccountSummaryCacheForTest } from '../AccountSettings';
 import { clearAuthPendingDraft, readAuthPendingDraft } from '../authRecoveryStore';
 import { EntitlementModalHost } from '../EntitlementModalHost';
@@ -658,5 +658,80 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     expect(childMountCount).toBe(mountsBefore);
     expect(reactionBodies).toEqual([{ value: 1, source: 'template' }]);
     expect(host.querySelector<HTMLButtonElement>('button[data-variant="like"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('probes GET /auth/session on popup close and avoids /account/summary 401 when guest cancels sign-in', async () => {
+    setCloudAuthHint('guest');
+    const requestedPaths: string[] = [];
+    let sessionAuthenticated = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const parsed = new URL(url, window.location.origin);
+        requestedPaths.push(parsed.pathname);
+        if (parsed.pathname === '/auth/session') {
+          return Response.json({ authenticated: sessionAuthenticated, authMode: 'oidc' }, { status: 200 });
+        }
+        if (parsed.pathname.endsWith('/account/summary')) {
+          return sessionAuthenticated
+            ? Response.json({
+                state: 'signed-in',
+                user: { id: 'user-probe-1', email: 'probe@example.test', name: 'Probe' },
+                activeWorkspace: { id: 'ws-probe-1', name: 'WS' },
+                plan: 'free',
+              })
+            : Response.json({ code: 'UNAUTHORIZED' }, { status: 401 });
+        }
+        if (parsed.pathname.endsWith('/games/comet-guard/reaction')) {
+          return Response.json({ likes: 11, dislikes: 0, plays: 42, reaction: 1, favorite: false });
+        }
+        return Response.json({ items: {} });
+      }),
+    );
+
+    const mockPopup = { closed: false, close: vi.fn(), focus: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(mockPopup as unknown as Window);
+    const iframeRef = { current: null as HTMLIFrameElement | null };
+
+    act(() => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <EntitlementModalHost />
+          <GameFeedStage game={SAMPLE_GAME} iframeRef={iframeRef} onNext={() => {}} onPrevious={() => {}}>
+            <div>Game Frame</div>
+          </GameFeedStage>
+        </I18nProvider>,
+      );
+    });
+    await flush(10);
+
+    act(() => host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!.click());
+    await flush(10);
+
+    let signInCta: HTMLButtonElement | null = null;
+    await vi.waitFor(() => {
+      signInCta = host.querySelector<HTMLButtonElement>('.om-epm-cta');
+      expect(signInCta).not.toBeNull();
+    });
+
+    vi.useFakeTimers();
+    try {
+      act(() => signInCta!.click());
+
+      // User closes the OIDC popup without signing in.
+      mockPopup.closed = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900);
+      });
+
+      // Must probe /auth/session (200) and never fire /motion-api/account/summary (which would 401).
+      expect(requestedPaths).toContain('/auth/session');
+      expect(requestedPaths.filter(p => p.endsWith('/account/summary'))).toEqual([]);
+      expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')?.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -11333,3 +11333,60 @@ it('closes the private chat and its SSE stream when the visitor signs out in pla
   expect(MockEventSource.instances.filter(instance => !instance.closed)).toEqual([]);
   expect(chatRequests.length).toBe(requestsBeforeSignOut);
 });
+
+it('syncs requestedGameId on feed Next switch and clears it when closing the game viewer', async () => {
+  const onRequestedGameIdChange = vi.fn();
+  const baseFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/motion-api/games') || url.includes('/cloud-api/games')) {
+      return jsonResponse({ games: [] });
+    }
+    return baseFetch(input, init);
+  });
+
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace
+          active
+          chatId={null}
+          requestedMode="game"
+          requestedGameId="community-little-prince"
+          onRequestedGameIdChange={onRequestedGameIdChange}
+          onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  await flush();
+
+  const viewer = container.querySelector('.om-sa-viewer');
+  expect(viewer).toBeTruthy();
+
+  // Clicking Next game in the feed rail notifies the router callback with the newly active game id.
+  const nextBtn = viewer?.querySelector<HTMLButtonElement>('.om-gf-rail button[aria-label="Next game"]')!;
+  expect(nextBtn).toBeTruthy();
+  onRequestedGameIdChange.mockClear();
+  await act(async () => nextBtn.click());
+  await flush();
+  expect(onRequestedGameIdChange).toHaveBeenCalled();
+  const switchedId = onRequestedGameIdChange.mock.calls.at(-1)?.[0];
+  expect(typeof switchedId).toBe('string');
+  expect(switchedId).not.toBe('community-little-prince');
+
+  // Closing the viewer clears the `?game=` URL parameter cleanly.
+  const closeBtn = viewer?.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!;
+  expect(closeBtn).toBeTruthy();
+  onRequestedGameIdChange.mockClear();
+  await act(async () => closeBtn.click());
+  await flush();
+  expect(onRequestedGameIdChange).toHaveBeenCalledWith(null);
+});

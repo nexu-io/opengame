@@ -1,5 +1,5 @@
 import type { CreativeSession } from '../../../shared/session';
-import { getCachedCloudDisklessMode, ensureCloudDisklessMode } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, ensureCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { isolatedPreviewOrigin } from '../player/lib/previewLease';
 import { motionApi, type ProjectCatalog } from './useWorkspace';
 import { confirmedRoute, validWorkspaceProject, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
@@ -48,6 +48,10 @@ export async function resolveWorkspaceRoute(projectId: string | null, sessionId:
     const route = confirmedRoute(opened, projectId, sessionId);
     if (route) return typeof opened.revision === 'string' && opened.revision.trim()
       ? { ...route, openingHead: { projectId, revision: opened.revision } } : route;
+  }
+
+  if (cloud && isKnownCloudGuest() && libraryOnly && !projectId && !sessionId) {
+    return null;
   }
 
   let catalog: ProjectCatalog;
