@@ -267,7 +267,7 @@ export class AssetConversations {
     rpc.send({ method: 'initialized' });
     const options = { cwd, approvalPolicy: 'on-request', sandbox: 'read-only', developerInstructions: instructions, ...(input.model ? { model: input.model } : {}) };
     const result = active.chat.threadId
-      ? await rpc.request('thread/resume', { ...options, threadId: active.chat.threadId })
+      ? await rpc.request('thread/resume', { ...options, threadId: active.chat.threadId, excludeTurns: true })
       : await rpc.request('thread/start', { ...options, dynamicTools: [...[assetUseTool, assetLibraryTool].map(tool => ({ type: 'function', name: tool.name, description: tool.description, inputSchema: tool.inputSchema })), modelsTool] });
     active.chat.threadId = result.thread.id; await this.persist(active);
     if (active.stopped) return;
