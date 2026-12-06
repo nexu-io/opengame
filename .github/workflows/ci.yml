@@ -107,6 +107,29 @@ jobs:
       - name: Check composition, discovery and install attribution
         if: steps.scope.outputs.full == 'true'
         run: node --test tests/composition-canvas.test.ts tests/short-form-discovery.test.ts tests/install-attribution-worker.test.ts
+      - name: Check and build SDK capability ledger site when relevant paths change
+        if: steps.scope.outputs.full == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          should_run=true
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base="$(git rev-parse HEAD^1)"
+            if [[ -z "$(git diff --name-only "$base" HEAD -- docs-site packages/opengame-sdk shared/game-sdk studio/src/super-agent/gamePublish .github/workflows/ci.yml)" ]]; then
+              should_run=false
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$BASE_SHA" =~ ^[a-f0-9]{40}$ && ! "$BASE_SHA" =~ ^0+$ ]] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            if [[ -z "$(git diff --name-only "$BASE_SHA" HEAD -- docs-site packages/opengame-sdk shared/game-sdk studio/src/super-agent/gamePublish .github/workflows/ci.yml)" ]]; then
+              should_run=false
+            fi
+          fi
+          if [[ "$should_run" == "true" ]]; then
+            npm --prefix docs-site ci --no-audit --no-fund
+            npm --prefix docs-site run check:drift
+            npm --prefix docs-site run build
+          else
+            echo "Skipping docs-site check (no SDK, publish, or docs-site changes)."
+          fi
 
   windows-agent-launch:
     name: Windows Agent launch
