@@ -1677,6 +1677,22 @@ export async function discardBuildBackups(backups: BuildOutputBackupSet | null):
   await rm(backups.rootDir, { recursive: true, force: true }).catch(() => {});
 }
 
+async function readCheckoutIdentity(
+  exec: ExecRunner,
+  repoRoot: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ commit: string; branch: string | undefined }> {
+  const commit = (await runGit(exec, repoRoot, ['rev-parse', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim().toLowerCase();
+  let branch: string | undefined;
+  try {
+    branch = (await runGit(exec, repoRoot, ['symbolic-ref', '--quiet', '--short', 'HEAD'], env, DEFAULT_LOCAL_GIT_TIMEOUT_MS)).stdout.trim();
+  } catch (error) {
+    // A detached HEAD is a valid identity, but an unreadable checkout is not.
+    if ((error as { code?: unknown }).code !== 1) throw error;
+  }
+  return { commit, branch };
+}
+
 async function isAncestor(
   exec: ExecRunner,
   repoRoot: string,
@@ -2100,8 +2116,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
       }
       const classification = classifyChangedFiles(changedFiles);
 
-      // Re-check worktree cleanliness immediately before reset --hard so edits saved
-      // while git fetch was in flight are never discarded.
+      // Check worktree cleanliness after fetch before stopping an idle backend.
       let dirtyBeforeReset: string[];
       try {
         dirtyBeforeReset = await readDirtyWorktreeFiles();
@@ -2227,39 +2242,135 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         }
       }
 
+      // The busy and backend shutdown checks above can await external work. Recheck
+      // ownership and cleanliness after them, immediately before mutating the checkout.
+      const currentCheckout = await readCheckoutIdentity(exec, repoRoot, env);
+      if (currentCheckout.commit !== previousCommit || currentCheckout.branch !== branch) {
+        const status = currentCheckout.branch !== branch ? 'non_target_branch' : 'non_fast_forward';
+        await writeUpdateState(options.dataDirectory, {
+          lastCheckedAt: now,
+          lastAttemptAt: now,
+          lastStatus: status,
+          currentCommit: currentCheckout.commit,
+          remoteCommit: targetCommit,
+          branch: currentCheckout.branch,
+          lastError: undefined,
+        }).catch(() => {});
+        return finish({
+          status,
+          updated: false,
+          reason: 'checkout_changed_during_update',
+          branch: currentCheckout.branch,
+          previousCommit,
+          currentCommit: currentCheckout.commit,
+          fetchMs,
+          ...(preStoppedBackend?.restarted ? { restarted: true } : {}),
+          failureStage: status === 'non_fast_forward' ? 'non_fast_forward' : 'eligibility',
+          errorKind: 'none',
+        });
+      }
+
+      let dirtyBeforeMutation: string[];
+      try {
+        dirtyBeforeMutation = await readDirtyWorktreeFiles();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await writeUpdateState(options.dataDirectory, {
+          lastCheckedAt: undefined,
+          lastAttemptAt: now,
+          lastStatus: 'failed',
+          currentCommit: currentCheckout.commit,
+          remoteCommit: targetCommit,
+          branch: currentCheckout.branch,
+          lastError: message.slice(0, 500),
+        }).catch(() => {});
+        return finish({
+          status: 'failed',
+          updated: false,
+          branch: currentCheckout.branch,
+          previousCommit,
+          currentCommit: currentCheckout.commit,
+          fetchMs,
+          ...(preStoppedBackend?.restarted ? { restarted: true } : {}),
+          failureStage: 'dirty_worktree',
+          errorKind: classifySourceUpdateErrorKind(error, 'dirty_worktree'),
+          error: message,
+        });
+      }
+      if (dirtyBeforeMutation.length > 0) {
+        await writeUpdateState(options.dataDirectory, {
+          lastCheckedAt: now,
+          lastAttemptAt: now,
+          lastStatus: 'dirty_worktree',
+          currentCommit: currentCheckout.commit,
+          remoteCommit: targetCommit,
+          branch: currentCheckout.branch,
+          lastError: undefined,
+        }).catch(() => {});
+        return finish({
+          status: 'dirty_worktree',
+          updated: false,
+          reason: 'Local modifications detected before applying update',
+          branch: currentCheckout.branch,
+          previousCommit,
+          currentCommit: currentCheckout.commit,
+          fetchMs,
+          dirtyFiles: dirtyBeforeMutation,
+          ...(preStoppedBackend?.restarted ? { restarted: true } : {}),
+          failureStage: 'dirty_worktree',
+          errorKind: 'none',
+        });
+      }
+
       try {
         await runGit(exec, repoRoot, ['reset', '--hard', targetCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const errorKind = classifySourceUpdateErrorKind(error, 'reset');
         let gitRolledBack = false;
+        let checkoutChanged = false;
+        let remainingCommit: string | undefined;
+        let remainingBranch: string | undefined;
         try {
-          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
-          gitRolledBack = true;
+          const checkout = await readCheckoutIdentity(exec, repoRoot, env);
+          remainingCommit = checkout.commit;
+          remainingBranch = checkout.branch;
+          // A reset can fail before moving HEAD or after reaching its target.
+          // Neither case permits overwriting work made outside this update.
+          checkoutChanged = (checkout.commit !== previousCommit && checkout.commit !== targetCommit)
+            || checkout.branch !== branch
+            || (await readDirtyWorktreeFiles()).length > 0;
+          if (!checkoutChanged) {
+            await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
+            gitRolledBack = true;
+            remainingCommit = previousCommit;
+          }
         } catch {
           gitRolledBack = false;
         }
+        const failureMessage = checkoutChanged ? `${message}; rollback skipped because the checkout changed during the update` : message;
         await writeUpdateState(options.dataDirectory, {
           lastCheckedAt: undefined,
           lastAttemptAt: now,
           lastStatus: gitRolledBack ? 'failed_rolled_back' : 'failed',
-          currentCommit: previousCommit,
+          currentCommit: remainingCommit,
           remoteCommit: targetCommit,
-          branch,
-          lastError: message.slice(0, 500),
+          branch: remainingBranch,
+          lastError: failureMessage.slice(0, 500),
         }).catch(() => {});
         return finish({
           status: gitRolledBack ? 'failed_rolled_back' : 'failed',
           updated: false,
           rolledBack: gitRolledBack,
-          branch,
+          ...(checkoutChanged ? { reason: 'checkout_changed_during_update' } : {}),
+          branch: remainingBranch,
           previousCommit,
-          currentCommit: previousCommit,
+          currentCommit: remainingCommit,
           fetchMs,
           ...(preStoppedBackend?.restarted ? { restarted: true } : {}),
           failureStage: 'reset',
           errorKind,
-          error: message,
+          error: failureMessage,
         });
       }
 
@@ -2345,17 +2456,27 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
         const message = error instanceof Error ? error.message : String(error);
         const errorKind = classifySourceUpdateErrorKind(error, activeStage);
         let gitRolledBack = false;
+        let checkoutChanged = false;
+        let remainingCommit = targetCommit;
+        let remainingBranch: string | undefined = branch;
         try {
-          await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
-          gitRolledBack = true;
+          const checkout = await readCheckoutIdentity(exec, repoRoot, env);
+          remainingCommit = checkout.commit;
+          remainingBranch = checkout.branch;
+          checkoutChanged = checkout.commit !== targetCommit
+            || checkout.branch !== branch
+            || (await readDirtyWorktreeFiles()).length > 0;
+          if (!checkoutChanged) {
+            await runGit(exec, repoRoot, ['reset', '--hard', previousCommit], env, DEFAULT_GIT_RESET_TIMEOUT_MS);
+            gitRolledBack = true;
+            remainingCommit = previousCommit;
+          }
         } catch {
           gitRolledBack = false;
         }
 
-        // Always restore backed-up build outputs (or discard backups if git reset failed)
-        // regardless of whether dependency reinstall succeeds, so studio/build is recovered
-        // whenever possible and any unrestored backup remains preserved under gitignored
-        // .artifacts/install for manual recovery.
+        // Restore outputs only while this update still owns the checkout. Keep backups
+        // for manual recovery when another checkout or edit prevented the rollback.
         const restoredBuildState = gitRolledBack ? await loadBuildStateModule(repoRoot).catch(() => null) : null;
         if (buildBackups) {
           if (gitRolledBack) {
@@ -2363,7 +2484,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
             if (outputsRestored && restoredBuildState && existsSync(path.join(repoRoot, '.artifacts/install/source-build.json'))) {
               await restoredBuildState.recordSourceBuild(repoRoot).catch(() => {});
             }
-          } else {
+          } else if (!checkoutChanged) {
             await discardBuildBackups(buildBackups);
           }
           buildBackups = null;
@@ -2381,22 +2502,24 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
           }
         }
 
+        const failureMessage = checkoutChanged ? `${message}; rollback skipped because the checkout changed during the update` : message;
         await writeUpdateState(options.dataDirectory, {
           lastCheckedAt: undefined,
           lastAttemptAt: now,
           lastStatus: gitRolledBack ? 'failed_rolled_back' : 'failed',
-          currentCommit: gitRolledBack ? previousCommit : targetCommit,
+          currentCommit: remainingCommit,
           remoteCommit: targetCommit,
-          branch,
-          lastError: message.slice(0, 500),
+          branch: remainingBranch,
+          lastError: failureMessage.slice(0, 500),
         }).catch(() => {});
         return finish({
           status: gitRolledBack ? 'failed_rolled_back' : 'failed',
           updated: false,
           rolledBack: gitRolledBack,
-          branch,
+          ...(checkoutChanged ? { reason: 'checkout_changed_during_update' } : {}),
+          branch: remainingBranch,
           previousCommit,
-          currentCommit: gitRolledBack ? previousCommit : targetCommit,
+          currentCommit: remainingCommit,
           fetchMs,
           depsMs,
           buildMs,
@@ -2406,7 +2529,7 @@ export async function applySourceUpdate(options: SourceUpdateOptions): Promise<S
           ...(preStoppedBackend?.restarted ? { restarted: true } : {}),
           failureStage: gitRolledBack ? activeStage : 'rollback',
           errorKind,
-          error: message,
+          error: failureMessage,
         });
       }
 
