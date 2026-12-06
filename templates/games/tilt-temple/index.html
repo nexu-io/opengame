@@ -51,7 +51,9 @@ function release(e,cancel=false){if(pointer!==e.pointerId)return;pointer=null;if
 canvas.addEventListener('pointerup',e=>release(e));canvas.addEventListener('pointercancel',e=>release(e,true));
 window.addEventListener('blur',()=>{pointer=null;cancelInput();last=0;});
 document.addEventListener('visibilitychange',()=>{pointer=null;cancelInput();last=0;});
-window.__omGame={state:()=>({phase,score,elapsed,...details()}),start,restart};
+const omPhase=()=>phase==='won'?'win':phase==='lost'?'loss':phase;
+const omState=()=>{const d=details();return{phase:omPhase(),running:phase==='playing',tick:Math.round(elapsed*60),score,elapsed,selfId:'player-1',players:{'player-1':{connected:true,x:d.ball.x,z:d.ball.y}},...d};};
+window.__omGame={getState:omState,state:omState,getStats:()=>({tick:Math.round(elapsed*60),score,phase:omPhase()}),start,restart};
 
 // A collision-resolved ball maze. Every wall set leaves a verified key-to-exit route.
 let level=0,ball,keyTaken=false,tilt={x:0,y:0},anchor=null,deaths=0,stars=[],levelStart=0;

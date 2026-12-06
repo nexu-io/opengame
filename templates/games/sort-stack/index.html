@@ -51,7 +51,9 @@ function release(e,cancel=false){if(pointer!==e.pointerId)return;pointer=null;if
 canvas.addEventListener('pointerup',e=>release(e));canvas.addEventListener('pointercancel',e=>release(e,true));
 window.addEventListener('blur',()=>{pointer=null;cancelInput();last=0;});
 document.addEventListener('visibilitychange',()=>{pointer=null;cancelInput();last=0;});
-window.__omGame={state:()=>({phase,score,elapsed,...details()}),start,restart};
+const omPhase=()=>phase==='won'?'win':phase==='lost'?'loss':phase;
+const omState=()=>{const d=details();return{phase:omPhase(),running:phase==='playing',tick:Math.round(elapsed*60),score,elapsed,selfId:'player-1',players:{'player-1':{connected:true,x:d.selected>=0?75+d.selected*75:225,z:420}},...d};};
+window.__omGame={getState:omState,state:omState,getStats:()=>({tick:Math.round(elapsed*60),score,phase:omPhase()}),start,restart};
 
 // Fixed solvable puzzles produced by reversible single-ring shuffles.
 const puzzles=[[[0,1,2,0],[1,2,0,1],[2,0,1,2],[],[]],[[0,2,1,0],[1,0,2,1],[2,1,0,2],[],[]],[[0,1,2,0],[1,2,0,1],[2,0,1,2],[],[]],[[0,1,2,3],[1,2,3,0],[2,3,0,1],[3,0,1,2],[],[]],[[0,1,2,3],[1,2,3,0],[2,3,0,1],[3,0,1,2],[],[]]];
