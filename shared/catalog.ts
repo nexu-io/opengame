@@ -1,5 +1,5 @@
 import type { LocalTemplateSource } from './repository-template-catalog.ts';
-import { rankSearchResults } from './fuzzy-search.ts';
+import { normalizeSearchText, rankSearchResults } from './fuzzy-search.ts';
 
 export const templateCategories = [
   { id: 'featured', label: '精选模板' }, { id: 'clone', label: '视频复刻' },
@@ -148,7 +148,7 @@ export function templatePage(items: GalleryTemplate[], options: { category?: str
     const rank = (item: GalleryTemplate) => { const index = item.kind === 'prism' ? -1 : featuredTemplateIds.indexOf(item.id); return index < 0 ? featuredTemplateIds.length : index; };
     categoryMatches.sort((a, b) => rank(a) - rank(b));
   }
-  const matches = query.trim()
+  let matches = query.trim()
     ? rankSearchResults(categoryMatches, query, item => ({
         id: item.id,
         title: item.title,
@@ -165,6 +165,12 @@ export function templatePage(items: GalleryTemplate[], options: { category?: str
         ],
       })).map(entry => entry.item)
     : categoryMatches;
+  // A query that names a category exactly lists that category before looser word matches.
+  const namedCategory = normalizeSearchText(query);
+  if (namedCategory) {
+    const named = matches.filter(item => normalizeSearchText(templateCategoryLabel(item)) === namedCategory);
+    if (named.length) { const first = new Set(named); matches = [...named, ...matches.filter(item => !first.has(item))]; }
+  }
   const visible = grouped ? groupTemplates(matches) : matches;
   return { items: visible.slice(offset, offset + limit), total: visible.length, entryTotal: matches.length, catalogTotal: items.length,
     offset, next: offset + limit < visible.length ? offset + limit : null };
