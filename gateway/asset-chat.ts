@@ -81,8 +81,10 @@ export class AssetAgentRpc {
     this.child.stderr.on('data', (chunk: string) => {
       this.privateStderr = (this.privateStderr + chunk).slice(-4096);
     });
+    let protocolError: Error | undefined;
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (chunk: string) => {
+      if (protocolError) return;
       this.buffer += chunk;
       if (this.buffer.length > 8_000_000) { this.close(); return; }
       let end: number;
@@ -95,7 +97,7 @@ export class AssetAgentRpc {
             this.pending.delete(message.id); clearTimeout(pending.timer);
             if (message.error) pending.reject(Object.assign(new Error(message.error.message || 'Agent request failed'), Number.isSafeInteger(message.error.code) ? { rpcCode: message.error.code } : {})); else pending.resolve(message.result);
           } else onMessage(message);
-        } catch { onClose(new Error('Invalid Agent protocol response')); this.close(); }
+        } catch { protocolError = new Error('Invalid Agent protocol response'); this.close(); return; }
       }
     });
     let closed = false;
@@ -109,11 +111,12 @@ export class AssetAgentRpc {
         privateStderr: this.privateStderr,
         intentional: this.intentionalClose,
       });
-      this.terminalError = error;
-      for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
+      const closeError = protocolError ?? error;
+      this.terminalError = closeError;
+      for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(closeError); }
       this.pending.clear();
       resolveExit();
-      onClose(error);
+      onClose(closeError);
     };
     this.child.once('error', spawnError => settleClose({ spawnError: spawnError as NodeJS.ErrnoException }));
     // Wait for `close` instead of `exit` so private stderr finishes draining before classification.
