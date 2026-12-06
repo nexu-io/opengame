@@ -87,6 +87,9 @@ export async function boundedMediaBody(
   limit: number,
   options?: BoundedMediaBodyOptions,
 ): Promise<Buffer> {
+  // Release a rejected response instead of leaving its stream/connection open
+  // until garbage collection or the fetch timeout. Preserve the HTTP error.
+  if (response.status !== 200) await response.body?.cancel().catch(() => undefined);
   assert.equal(response.status, 200, `Media download returned HTTP ${response.status}`);
   assert(response.body, 'Missing media body');
   const signal = options?.signal;
