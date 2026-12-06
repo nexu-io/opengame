@@ -92,9 +92,12 @@ function summarizeBatch(job: ContentBatchJob): ContentBatchSummary {
 }
 
 function derivedBatchRequestId(batchId: string, itemId: string, stepId: string, attempt: number): string {
-  const raw = `batch-${batchId.slice(0, 8)}-${itemId.slice(0, 8)}-${stepId}-a${attempt}`.replace(/[^A-Za-z0-9_-]/g, '-');
+  const digest = sha256Hex(JSON.stringify([batchId, itemId, stepId, attempt]));
+  const safeItem = itemId.slice(0, 16).replace(/[^A-Za-z0-9_-]/g, '-');
+  const safeStep = stepId.slice(0, 24).replace(/[^A-Za-z0-9_-]/g, '-');
+  const raw = `batch-${batchId.slice(0, 8)}-${safeItem}-${safeStep}-a${attempt}-${digest.slice(0, 12)}`;
   if (raw.length <= 100 && REQUEST_ID_RE.test(raw)) return raw;
-  return `bt-${sha256Hex(`${batchId}:${itemId}:${stepId}:${attempt}`).slice(0, 48)}`;
+  return `bt-${digest.slice(0, 48)}`;
 }
 
 function extractStepOutputs(tool: string, result: any): BatchItemOutputRef[] {
@@ -193,8 +196,14 @@ export class ContentBatchService {
       this.indexFile(),
       { requestMap: {}, summaries: [] },
     );
+    const requestMap: Record<string, string> = Object.create(null);
+    if (raw.requestMap && typeof raw.requestMap === 'object' && !Array.isArray(raw.requestMap)) {
+      for (const [key, value] of Object.entries(raw.requestMap)) {
+        if (typeof value === 'string') requestMap[key] = value;
+      }
+    }
     return {
-      requestMap: raw.requestMap && typeof raw.requestMap === 'object' ? raw.requestMap : {},
+      requestMap,
       summaries: Array.isArray(raw.summaries) ? raw.summaries : [],
     };
   }
@@ -273,10 +282,15 @@ export class ContentBatchService {
       if (!pipeline.length || pipeline.length > BATCH_LIMITS.maxSteps) {
         throw new Error(`INVALID_ARGUMENT: mcp-pipeline requires 1..${BATCH_LIMITS.maxSteps} steps`);
       }
+      const seenStepIds = new Set<string>();
       for (const step of pipeline) {
         if (!step?.id || !step?.tool || typeof step.tool !== 'string' || !step.tool.startsWith('openmotion_')) {
           throw new Error(`INVALID_ARGUMENT: Invalid pipeline step tool "${String(step?.tool)}"`);
         }
+        if (seenStepIds.has(step.id)) {
+          throw new Error(`INVALID_ARGUMENT: Duplicate pipeline step id "${step.id}"`);
+        }
+        seenStepIds.add(step.id);
         if (step.tool === 'openmotion_assets_use' && step.arguments?.action === 'batch') {
           throw new Error('INVALID_ARGUMENT: Recursive batch invocation inside pipeline is forbidden');
         }
@@ -286,19 +300,38 @@ export class ContentBatchService {
     const created = await withProcessLock(this.lockPath, async () => {
       if (input.requestId) {
         const index = await this.readIndex();
-        const existingId = index.requestMap[input.requestId];
-        if (existingId) {
+        const existingId = Object.hasOwn(index.requestMap, input.requestId)
+          ? index.requestMap[input.requestId]
+          : undefined;
+        if (existingId && UUID_RE.test(existingId)) {
           const existing = await jsonFile<ContentBatchJob | null>(this.jobFile(existingId), null);
           if (existing) return { batch: existing, replayed: true };
         }
       }
 
       const now = Date.now();
+      const usedItemIds = new Set<string>();
+      const explicitItemIds = input.items.map(item => {
+        const rawId = typeof item?.id === 'string' ? item.id.trim().slice(0, 80) : '';
+        if (!rawId) return undefined;
+        if (usedItemIds.has(rawId)) {
+          throw new Error(`INVALID_ARGUMENT: Duplicate item id "${rawId}"`);
+        }
+        usedItemIds.add(rawId);
+        return rawId;
+      });
       const items: BatchItemRecord[] = input.items.map((item, idx) => {
         const label = typeof item?.label === 'string' ? item.label.trim().slice(0, BATCH_LIMITS.maxLabelChars) : '';
         if (!label) throw new Error(`INVALID_ARGUMENT: Item ${idx + 1} label is required`);
+        let id = explicitItemIds[idx];
+        if (!id) {
+          let candidate = idx + 1;
+          while (usedItemIds.has(`item-${candidate}`)) candidate += 1;
+          id = `item-${candidate}`;
+          usedItemIds.add(id);
+        }
         return {
-          id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 80) : `item-${idx + 1}`,
+          id,
           index: idx,
           label,
           ...(item.target ? { target: item.target } : {}),
