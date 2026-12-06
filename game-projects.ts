@@ -3194,7 +3194,7 @@ export class GameProjects {
       }
       editableKind = 'source';
     } else {
-      const copiedFiles = (await inventory(dir)).filter(file => !isPublishRecord(file.path));
+      const copiedFiles = (await inventory(dir)).filter(file => !isPublishRecord(file.path) && !isWechatPortArtifact(file.path) && !isPlaytestArtifact(file.path));
       for (const file of copiedFiles) {
         const dest = path.join(target, file.path);
         await mkdir(path.dirname(dest), { recursive: true });
@@ -3660,8 +3660,8 @@ server.listen(port, '127.0.0.1', () => {
       let total = 0;
       entries = [];
       for (const item of files) {
-        // WeChat publish progress belongs to this computer, not to the game source.
-        if (isPublishRecord(item.path)) continue;
+        // WeChat publish progress and derived Mini Game ports belong to the platform target, not the web game source.
+        if (isPublishRecord(item.path) || isWechatPortArtifact(item.path)) continue;
         if (item.path.toLowerCase() === 'game.json' || nonPlayableAuxiliaryPath.test(item.path.toLowerCase())) continue;
         total += item.bytes;
         if (total > maxExportBytes) throw new GameError(`Game export exceeds ${maxExportMb} MiB limit`, 413);
@@ -5385,10 +5385,17 @@ export function gameProjectsFor(workspace: string, runtimeRoot?: string) {
   const key = path.resolve(workspace); if (!services.has(key)) services.set(key,new GameProjects(key));
   const service = services.get(key)!; if (runtimeRoot) service.runtimeRoot = runtimeRoot; return service;
 }
+function normalizeGameArtifactPath(relative: string) {
+  return path.posix.normalize(relative.replace(/\\/g, '/')).replace(/^(?:\.\/|\/)+/, '');
+}
 /** Canonical lowercase non-playable auxiliary directories excluded from web exports and status downgrades on write. */
 const nonPlayableAuxiliaryPath = /^(?:trailer|design|exports|wechat-minigame|assets\/playtests|assets-raw)(?:\/|$)/;
 /** publish/ holds this computer's publish records (WeChat AppID, preview code): never served, exported or remixed. */
-function isPublishRecord(relative: string) { return /^publish(?:\/|$)/i.test(path.posix.normalize(relative.replace(/\\/g, '/')).replace(/^(?:\.\/|\/)+/, '')); }
+function isPublishRecord(relative: string) { return /^publish(?:\/|$)/i.test(normalizeGameArtifactPath(relative)); }
+/** wechat-minigame/ holds a derived platform port and smoke-test report: never inherited by remixes or web exports. */
+function isWechatPortArtifact(relative: string) { return /^wechat-minigame(?:\/|$)/i.test(normalizeGameArtifactPath(relative)); }
+/** assets/playtests/ holds ephemeral playtest captures for the source game: never inherited by remixes. */
+function isPlaytestArtifact(relative: string) { return /^assets\/playtests(?:\/|$)/i.test(normalizeGameArtifactPath(relative)); }
 
 /**
  * The community feed for the read-only MCP tool. It reads through the server's own loader (`gateway/game-community.ts`):
