@@ -15,9 +15,23 @@ import { adoptAgentProcess, agentInvocation, withCallerSurfaceEnv, type AgentInv
 
 export const codexAppServerArgs = ['app-server', '--listen', 'stdio://'];
 
+export const AGENT_RPC_RECEIVE_LIMIT_CHARS = 8_000_000;
+
 export class AgentConnectionClosedError extends Error {
-  constructor() {
-    super('Agent connection closed');
+  constructor(message = 'Agent connection closed') {
+    super(message);
+  }
+}
+
+/**
+ * Raised instead of an opaque intentional close when an app-server response exceeds the receive limit.
+ * Deliberately not an AgentConnectionClosedError: the supervisor reconnects and replays work for that
+ * error during initialize/session, and replaying a response that is already too large cannot succeed.
+ */
+export class AgentResponseTooLargeError extends Error {
+  readonly code = 'AGENT_RESPONSE_TOO_LARGE';
+  constructor(limit = AGENT_RPC_RECEIVE_LIMIT_CHARS) {
+    super(`Agent stream output exceeded limit: response exceeded the ${limit.toLocaleString('en-US')}-character receive limit. Reduce the conversation context and try again.`);
   }
 }
 
@@ -69,6 +83,7 @@ export class AssetAgentRpc {
   private privateStderr = '';
   private exited = false;
   private terminalError?: Error;
+  private overflowError?: AgentResponseTooLargeError;
   private intentionalClose = false;
   private killTimer?: NodeJS.Timeout;
   private readonly exitPromise: Promise<void>;
@@ -84,7 +99,11 @@ export class AssetAgentRpc {
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (chunk: string) => {
       this.buffer += chunk;
-      if (this.buffer.length > 8_000_000) { this.close(); return; }
+      if (this.buffer.length > AGENT_RPC_RECEIVE_LIMIT_CHARS) {
+        this.overflowError = new AgentResponseTooLargeError();
+        this.close();
+        return;
+      }
       let end: number;
       while ((end = this.buffer.indexOf('\n')) >= 0) {
         const line = this.buffer.slice(0, end); this.buffer = this.buffer.slice(end + 1);
@@ -104,7 +123,7 @@ export class AssetAgentRpc {
       closed = true;
       this.exited = true;
       if (this.killTimer) { clearTimeout(this.killTimer); this.killTimer = undefined; }
-      const error = classifyAgentCloseError({
+      const error = this.overflowError ?? classifyAgentCloseError({
         ...details,
         privateStderr: this.privateStderr,
         intentional: this.intentionalClose,
