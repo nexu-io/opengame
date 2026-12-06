@@ -7,7 +7,7 @@
 
 - [Changelog and stable release descriptions](https://github.com/nexu-io/openmotion/blob/main/CHANGELOG.md)
 
-- [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+- [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [ภาษาไทย](../README.th.md)
 - [使用与首次体验](usage.md)
 - [All-in-One Studio 产品蓝图与 Super Motion Video Agent](product/studio-vision.md)
 - [创作者与媒体 Agent 事实包](media-kit.md)
