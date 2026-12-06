@@ -2443,7 +2443,8 @@ export class SuperAgentConversations {
       // Turning automatic multimodal generation back on immediately unblocks waiting generation approvals in auto-mode chats.
       for (const active of this.active.values()) {
         if (active.stopped || active.deleted || active.chat.permissionMode !== 'auto') continue;
-        if (active.paidGenerationPolicy === 'forbid' || this.options.paidGenerationPolicy === 'forbid') continue;
+        // A turn or service policy of "ask" or "forbid" outranks the workspace switch.
+        if (this.resolveEffectivePaidPolicy(active, next) !== 'auto') continue;
         const resolvers: ((decision: ApprovalDecision) => void)[] = [];
         for (const [approvalId, resolvePending] of active.approvals.entries()) {
           if (active.approvalMeta?.get(approvalId)?.kind !== 'generation') continue;
