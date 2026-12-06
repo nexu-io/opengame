@@ -191,7 +191,7 @@ banner is shown, and `ui_click` for `claim_offer` and `close_banner` (`area=camp
 `entry_id`, equal to that click's `od_entry_id` after removing any `opengame-` prefix, so a click joins the Pricing
 visit and payment. OpenGame builds use `utm_source=opengame`. `utm_medium` and the click's `element` tell the banner
 and the header entry apart; dedicated entry sources need AMR to register them first.
-The campaign shows from 2026-11-21 18:00 until 2026-12-05 00:00 Beijing time. Outside that window the banner is hidden,
+The campaign shows from 2026-11-21 18:00 until 2026-12-13 00:00 Beijing time (through 2026-12-12 23:59:59 +08:00). Outside that window the banner is hidden,
 the Pricing entry has no badge, links omit `utm_campaign` and clicks omit `campaign_id`. A dismissed banner stays
 hidden for the rest of the visitor's local day and returns the next day.
 
