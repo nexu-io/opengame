@@ -84,6 +84,7 @@ export class AssetAgentRpc {
     let protocolError: Error | undefined;
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (chunk: string) => {
+      if (protocolError) return;
       this.buffer += chunk;
       if (this.buffer.length > 8_000_000) { this.close(); return; }
       let end: number;
@@ -96,7 +97,7 @@ export class AssetAgentRpc {
             this.pending.delete(message.id); clearTimeout(pending.timer);
             if (message.error) pending.reject(Object.assign(new Error(message.error.message || 'Agent request failed'), Number.isSafeInteger(message.error.code) ? { rpcCode: message.error.code } : {})); else pending.resolve(message.result);
           } else onMessage(message);
-        } catch { protocolError = new Error('Invalid Agent protocol response'); this.close(); }
+        } catch { protocolError = new Error('Invalid Agent protocol response'); this.close(); return; }
       }
     });
     let closed = false;

@@ -1118,6 +1118,7 @@ class CodexAppRpc {
     this.child.stdout.setEncoding('utf8');
     let protocolError;
     this.child.stdout.on('data', chunk => {
+      if (protocolError) return;
       this.buffer += chunk;
       if (this.buffer.length > 8_000_000) { this.close(); return; }
       let end;
@@ -1139,6 +1140,7 @@ class CodexAppRpc {
         } catch {
           protocolError = new Error('Invalid Agent protocol response');
           this.close();
+          return;
         }
       }
     });
