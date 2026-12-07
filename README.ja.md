@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/readme/opengame-logo.svg" width="400" alt="OpenGame"></p>
 
-<p align="center"><strong>世界初の Super Game Agent —— オープンソース・フルスタック AI ゲームスタジオ</strong></p>
+<p align="center"><strong>世界初の Super Game Agent —— 最初の $100K ゲームを世に送り出す</strong></p>
 
 <p align="center">
   <img src="docs/readme/opengame-hero.webp" width="100%" alt="OpenGame — 世界初の Super Game Agent。22種類のローカル AI Agent と25本の内蔵ゲームテンプレートから、3D・アニメ・ドット絵・9:16 縦型ミニゲームを制作・リミックス・検証・公開。">
@@ -15,7 +15,6 @@
 <p align="center">
   <a href="https://go.open-design.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=opengame&amp;utm_content=readme_ja"><img src="docs/readme/badges/opendesign-go.svg" alt="OpenDesign Go モデルサブスクリプション" /></a>
   <a href="https://discord.com/invite/M7NnHS9gNa"><img src="docs/readme/badges/discord.svg" alt="OpenGame Discord コミュニティに参加" /></a>
-  <a href="https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=b6cs46dc-acb2-48ed-941d-c45642ead841"><img src="docs/readme/badges/feishu.svg" alt="OpenGame Feishu グループに参加" /></a>
   <a href="https://x.com/OpenDesignHQ"><img src="docs/readme/badges/x-opendesignhq.svg" alt="OpenDesign 公式 X (@OpenDesignHQ)" /></a>
   <a href="https://x.com/OpenDesignDevs"><img src="docs/readme/badges/x-opendesigndevs.svg" alt="OpenDesign 開発者向け X (@OpenDesignDevs)" /></a>
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/readme/badges/youtube.svg" alt="OpenDesign YouTube チャンネル" /></a>
@@ -35,7 +34,7 @@ OpenGame は**世界初のオープンソース・フルスタック Super Game 
 
 - 🚀 **Agent で AAA 級の 3D ゲームを構築。** **DeepSeek（DSH）**・**Claude**・**Codex**・**Gemini** からコード・3D シーン・アート・BGM・ボイスを丸ごと駆動し、一言のプロンプトから遊べる 3D アクション・レース・オープンワールドを制作。
 - 🎮 **あらゆるゲームをワンクリックでリミックス＆スタイル変換。** **25 本のプレイ可能な内蔵テンプレート**（3D・ボクセル・ドット絵・アニメ・9:16 ヒットミニゲーム／プレイアブル広告）を完全オープンソースで搭載し、検証済みゲームループのまま数分で画風や世界観を刷新。
-- 💰 **稼げるゲームを届ける：制作 → 検証 → 配信・収益化。** ロジック検証・バランスシミュレーション・実機プレイテスト・カバー撮影・トレーラー録画まで自動化し、Web 共有リンクや単一ファイル **9:16 プレイアブル広告**、**WeChat ミニゲーム / TikTok / Douyin** 向けの配信・収益化パスへ接続。
+- 💰 **最初の $100K ゲームを届ける：制作 → 検証 → 配信・収益化。** ロジック検証・バランスシミュレーション・実機プレイテスト・カバー撮影・トレーラー録画まで自動化し、**8 つのゲームプラットフォーム**（公式 CLI による **TapTap Agent 自動公開**、**WeChat / Douyin / QQ ミニゲーム**、**Xiaohongshu**、**Telegram**、**itch.io** など）および **9 つのプレイアブル広告ネットワーク**（AppLovin、Google Ads、Unity、Meta、TikTok / Pangle、Mintegral、Moloco、Liftoff、MRAID）へ直結。
 - 🔓 **フルスタック・オープンソース（BYOA + BYOK）。** コード・アート・映像・BGM・ボイス・効果音・Three.js 3D まですべてオープンソース。普段お使いの [ローカル Agent](#agent-wall) と API キー、または [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_ja)（ブラックフライデー期間中は最安割引・**DeepSeek V4.1 Flash** や **Seedream** などのモデルが無料）にすぐ接続できます。
 
 <a id="quick-start"></a> <a id="クイックスタート"></a>
@@ -313,21 +312,22 @@ openmotion-game を使って、霧深い夕暮れの竹林の崖を舞台にし�
 1. **静的検査 & 50-Tick ロジック検証（`openmotion_game_validate`）** — `index.html`、許可アセット/CDN ポリシー、決定論的エクスポートを検証し、50-tick スモークテスト（1 tick あたり `< 5 ms`）を実行。
 2. **3 段階決定論バランスシミュレーション（`openmotion_game_simulate`）** — ブラウザ不要の高速シミュレーションで、熟練ルート（`reference`）が勝利条件に到達すること、低熟練ルートが苦戦すること、無操作（`idle`）が `< 2500` tick 以内に適切に敗北することを検証。
 3. **ヘッドレス Chromium 実操作プレイテスト（`openmotion_game_playtest`）** — 1〜4 クライアントで実際のキーボード／マウス／タッチ操作を実行し、3C 応答性、`390×844` モバイル画面崩れの有無、メディア読み込み、コンソール＆通信エラーゼロを確認。
-4. **ゲームキャンバス専用カバー撮影（`openmotion_game_capture_cover`）** — 隔離されたヘッドレス Chrome 上でゲームキャンバスから直接 `1280×720` PNG カバーを自動撮影。
-5. **自動ゲームプレイトレーラー生成（`openmotion_game_trailer`）** — 実機ヘッドレス操作から `1280×720` の 5 秒ハイライトを 3 本録画し、タイトル＋ハイライト＋Play Now 構成の編集可能な約 19 秒 MP4 トレーラーを書き出し。
+4. **ゲームキャンバス専用カバー撮影（`openmotion_game_capture_cover`）** — 隔離されたヘッドレス Chrome 上でゲームキャンバスから直接 `1280×720`（縦画面ゲームは `720×1280`）PNG カバーを自動撮影。
+5. **自動ゲームプレイトレーラー生成（`openmotion_game_trailer`）** — 実機ヘッドレス操作から `1280×720`（縦画面ゲームは `720×1280`）の 5 秒ハイライトを 3 本録画し、タイトル＋ハイライト＋Play Now 構成の編集可能な約 19 秒 MP4 トレーラーを書き出し。
 
 <a id="publish-monetize"></a>
 
 ## 🚀 配信から収益化までのエンドツーエンド経路
 
-プレイ可能なプロトタイプを、そのまま共有・配信・収益化できる完成品へとつなげます。
+プレイ可能なプロトタイプを実際の収益へつなげます。**TapTap**、**WeChat / Douyin / QQ ミニゲーム**、**Xiaohongshu**、**Telegram**、**itch.io**、さらに獲得施策向けの **9 つのモバイル・プレイアブル広告ネットワーク**まで、OpenGame は個人クリエイターが一言から最初の **$100K ゲーム** へ到達するためのパイプラインです。
 
 | ステージ | 現在利用可能 | ロードマップ（開発中） |
 | --- | --- | --- |
-| **ローカルカタログ & 試遊** | ローカルの OpenGame Studio カタログへ即時公開（`openmotion_game_publish`）。プレイ回数記録・お気に入り・ワンクリック Remix 対応 | ジャンル別・収益モデル別に厳選した **Top 100 収益化ミニゲームテンプレート** |
-| **ワンクリック Web 公開** | OpenDesign Cloud 経由で静的バンドル化＆公開リンク発行（`openmotion_assets_use action="web_publish"`）。ローカル素材 URL の自動書換・圧縮対応 | カスタムドメイン＆埋め込み用ゲームウィジェットカード |
-| **モバイル・プレイアブル広告** | **9:16 プレイアブル広告モード**（`playableAd: true`）標準搭載：初手即プレイ・指チュートリアル・短尺ループ・単一インライン HTML・App Store / Google Play CTA カード | 主要アドネットワーク向け自動パッケージプリセット（AppLovin / Unity Ads / Meta / TikTok） |
-| **ミニゲームプラットフォーム & 収益化** | そのまま各プラットフォームへラップ可能な自己完結型 HTML5/JS プロジェクト出力、および宣伝用の自動録画 MP4 トレーラー | **L1–L4 ガイド付きストア公開支援**（パッケージスクリプト・審査チェックリスト・Skill）：**WeChat ミニゲーム**、**Douyin ミニゲーム**、**TikTok**、**itch.io / Poki / CrazyGames** |
+| **ローカルカタログ & 試遊** | ローカルの OpenGame Studio カタログへ即時公開（`opendesign_publish target="local_market"`）。プレイ回数記録・お気に入り・ワンクリック Remix 対応 | ジャンル別・収益モデル別に厳選した **Top 100 収益化ミニゲームテンプレート** |
+| **ワンクリック Web 公開** | OpenDesign Cloud 経由で静的バンドル化＆公開リンク発行（`opendesign_publish target="cloud_web"`）。ローカル素材 URL の自動書換・圧縮対応 | カスタムドメイン＆埋め込み用ゲームウィジェットカード |
+| **モバイル・プレイアブル広告（9 ネットワーク）** | **9:16 プレイアブル広告モード**（`playableAd: true`）に加え、公開パネル上に **9 つの広告ネットワークタイル**（**MRAID**、**AppLovin**、**Google Ads**、**Unity**、**Meta**、**TikTok / Pangle**、**Mintegral**、**Moloco**、**Liftoff**）を直接配置。ネットワークを選んでストア URL を入力するだけで各規格準拠の単一 HTML / Zip・CTA フック・容量チェック済みパッケージを出力し、主要 8 ネットワークの管理画面リンクへ直行可能（MRAID は汎用コンソール向け仕様に対応） | 複数ネットワーク一括エクスポート & クリエイティブ A/B バリアント自動生成 |
+| **TapTap（公式 CLI による Agent 公開）** | 公開パネルで **TapTap** を選ぶと、Agent が公式 **`@taptap/cli`** を引き継いで実行（[ガイド](skills/openmotion-game/references/taptap-h5-publish.md)）：CLI 未導入なら自動インストール → ログインリンク提示・ユーザー承認 → ゲーム作成 → H5 Zip ビルド＆プリフライト検証（64 MiB 超過時は素材圧縮を案内して一時停止）→ アップロード＆メインパッケージ紐付け → 512×512 アイコン・1920×1080 宣材画像・ストア情報の登録 → Agent がヘッドレスプレイテスト 1 回でゲームの向きに合わせたプレイ画面スクリーンショット 3 枚（横画面 `1280×720`／縦画面 `720×1280`）を自動撮影し、ユーザー自身の Agent または OpenDesign 画像生成でキャッチコピー付きストア画像と 16:9 キーアートに仕上げる提案まで対応。規約同意・資格入力・最終審査提出はユーザー管理のまま | 審査前チェック拡張 |
+| **ゲームプラットフォーム & ミニゲーム（8 対象）** | 統一公開パネルで **8 つのゲームプラットフォーム** に対応——**WeChat ミニゲーム**（QR プレビュー＆アップロード対応 3 ステップウィザード）、**TapTap**（H5 自動パッケージ + 公式 CLI Agent 公開）、**Xiaohongshu**、**Douyin インタラクティブスペース**、**itch.io** は自動パッケージングとプリフライトに対応；**Douyin ミニゲーム**・**QQ ミニゲーム**は DevTools / 管理画面向けステップガイドを提供；**Telegram** は OpenDesign 公開リンクを BotFather で紐付けて接続（自動録画 MP4 トレーラー対応） | Douyin ミニゲーム・QQ ミニゲーム向けの自動パッケージングとさらなる Agent 自動公開、および Poki / CrazyGames など海外 Web ポータル対応 |
 | **AI ゲームアリーナ** | ローカル単人プレイおよび既存のルーム型プレイテスト | **マルチモデル対戦アリーナ** — 複数の最先端 LLM 同士をリアルタイムのゲーム内で直接対決 |
 
 <a id="technical-guide"></a>
@@ -388,7 +388,7 @@ openmotion-game を使って、霧深い夕暮れの竹林の崖を舞台にし�
 }
 ```
 
-> 制作したゲーム、生成アセット、API キーをリポジトリ更新から安全に分離するため、`MOTION_DATA_DIR` は Git チェックアウト外のパスに配置してください。詳細は [セットアップガイド](docs/opengame-setup.md) · [アーキテクチャ解説](docs/opengame-architecture.md) をご覧ください。
+> 制作したゲーム、生成アセット、API キーをリポジトリ更新から安全に分離するため、`MOTION_DATA_DIR` は Git チェックアウト外のパスに配置してください。ソースチェックアウトでも既定で統合 15 ツールの **OpenDesign Kernel v2**（`opendesign_*`、`/mcp` や `openmotion setup` と共通）が有効になり、サーバー側では従来の `openmotion_*` 呼び出しも互換サポートされます。古いクライアントで従来のツール一覧が必要な場合のみ `env` に `"OPENDESIGN_MCP_KERNEL": "legacy"` を指定してください。詳細は [セットアップガイド](docs/opengame-setup.md) · [アーキテクチャ解説](docs/opengame-architecture.md) をご覧ください。
 
 ### 12 個のゲーム専用 MCP ツール
 
@@ -404,7 +404,7 @@ OpenGame はローカル stdio MCP 経由で完全なゲーム開発ツール群
 | `openmotion_game_validate` | `index.html`・CDN ポリシー・決定論的ロジック出力を検証し 50-tick スモークテストを実行 |
 | `openmotion_game_simulate` | 3 段階決定論的ヘッドレスシミュレーション（`reference` 勝利 / 低熟練 / `idle` 敗北）を実行 |
 | `openmotion_game_playtest` | 隔離ヘッドレス Chrome（1〜4 クライアント）を起動し実入力・`390×844` レイアウト・コンソール健全性を検証 |
-| `openmotion_game_capture_cover` | ゲームキャンバスから `1280×720` PNG カバー画像を `assets/cover.png` へ自動撮影 |
+| `openmotion_game_capture_cover` | ゲームキャンバスから `1280×720`（縦画面は `720×1280`）PNG カバー画像を `assets/cover.png` へ自動撮影 |
 | `openmotion_game_trailer` | 実機ヘッドレス操作クリップを録画し編集可能な約 19 秒 MP4 トレーラーを書き出し |
 | `openmotion_game_set_status` | プロジェクトのライフサイクル状態（`building` / `ready` / `failed`）を遷移 |
 | `openmotion_game_publish` | 再検証のうえローカル Game Studio カタログへ公開 |
@@ -463,6 +463,7 @@ OpenGame は、ゲーム開発・クリエイティブツール・AI Agent の�
 | **[DSH Game Studio](https://github.com/ZSeven-W/dsh-game-studio)** & **[dsh-games](https://github.com/finiking/dsh-games)**（作者：[@FiniYang](https://x.com/FiniYang)） | Open Source | DeepSeek Harness（DSH）上の AI ネイティブゲーム制作ワークショップ、自動プレイテスト、プレイアブルゲームウォールの設計着想・参考 |
 | **[OpenDesign](https://github.com/nexu-io/open-design)** & **[OpenMotion](https://github.com/nexu-io/openmotion)** | Apache-2.0 | 共通オープンソース基盤（デザインシステム、マルチモーダル Model Gateway、ワークスペース設計、MCP ツール契約） |
 | **[Three.js](https://github.com/mrdoob/three.js)** | MIT | 3D テンプレートおよび Agent 生成 3D ゲームを支える同梱オフライン 3D レンダリングエンジン（[LICENSE-three.txt](templates/game-kits/vendor/LICENSE-three.txt)） |
+| **[OpenDCAI/GameFactory-3A](https://github.com/OpenDCAI/GameFactory-3A)** | Apache-2.0 | [templates/game-kits/vendor/](templates/game-kits/vendor/) に同梱した 4 つのオフライン Three.js 3D ランタイム補助キット（`VfxKit.js`・`CollisionProbe.js`・`GameFeel.js`・`VisualKit.js`、固定リビジョン [`889fcac`](https://github.com/OpenDCAI/GameFactory-3A/commit/889fcac0dd974cf8eab64a507ece3d5c6ecba7ff)）の移植・改変元（[NOTICE-GameFactory-3A.md](templates/game-kits/vendor/NOTICE-GameFactory-3A.md) · [LICENSE-GameFactory-3A.txt](templates/game-kits/vendor/LICENSE-GameFactory-3A.txt)） |
 | **[KayKit Adventurers Character Pack](https://www.kaylousberg.com/)**（作者：Kay Lousberg） | CC0 | [templates/game-kits/characters/](templates/game-kits/characters/) に同梱したリグ済み 3D キャラクター（Mage・Knight）（[LICENSE-KayKit.txt](templates/game-kits/characters/LICENSE-KayKit.txt)） |
 | **[Cocos Creator / Cocos Engine](https://github.com/cocos/cocos-engine)** | MIT | オフラインプレイ可能なミニゲームテンプレートを支えるオープンソースゲームエンジンランタイム |
 | **[Model Context Protocol (MCP) SDK](https://github.com/modelcontextprotocol/typescript-sdk)** & **[Vercel Skills CLI](https://github.com/vercel-labs/skills)** | MIT / Apache-2.0 | 22 のローカル AI Agent 接続プロトコルおよび軽量 Skill 配布基盤 |

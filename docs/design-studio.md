@@ -36,12 +36,13 @@ Every content write verifies `expectedRevision` (SHA-256 of sorted project files
 
 ## MCP tools & annotation loop
 
-Four public MCP tools back Design Studio (using the same `DesignProjects` domain service as the `/motion-api/design/*` HTTP adapter):
+Five public MCP tools back Design Studio (using the same `DesignProjects` domain service as the `/motion-api/design/*` HTTP adapter):
 
 1. `openmotion_design_catalog` (read-only): list/read scenarios, starter templates (`library/design/templates`), design systems (`library/design/systems`), design Skills (`library/design/skills`) and craft rules (`library/design/craft`).
-2. `openmotion_design_project`: `create`, `list`, `get`, `rename`, `duplicate`, `trash`, `restore`, `delete` (trashed only), `open` (returns `previewUrl` and `editorUrl`), `open_in`, `export` and `import`.
-3. `openmotion_design_edit`: `read_file` (paged), `write` (atomic multi-file + deletes with `expectedRevision` → new `vN`), `list_versions`, `restore_version`.
+2. `openmotion_design_project`: `create`, `list`, `get`, `rename`, `duplicate`, `trash`, `restore`, `delete` (trashed only), `open` (returns `previewUrl` and `editorUrl`), `open_in`, `export` (returns a safe same-origin `downloadUrl` + `exportId`), `import`, `deploy`, `deploy_status` and `unpublish`.
+3. `openmotion_design_edit`: `read_file` (paged), `write` (atomic multi-file + deletes with `expectedRevision` → new `vN`), `import_asset`, `list_versions`, `restore_version`.
 4. `openmotion_design_comments`: `list`, `create`, `update` (`open` → `resolved` with `expectedCommentRevision`), `delete`.
+5. `openmotion_design_verify` (read-only): isolated headless Chromium verification across viewports and interaction steps, diagnostic contact-sheet capture outside the project tree, and deck HTML / revision-matched `.pptx` OOXML checks.
 
 Workflow guide URI: `openmotion://workflow/design/start` (references: `scenarios`, `iterate`, `export`, `systems`).
 
@@ -50,12 +51,15 @@ Workflow guide URI: `openmotion://workflow/design/start` (references: `scenarios
 ## Import, export & local editors
 
 - **Export formats:** `zip` (visible project tree), `open-design` (Open Design compatible ZIP with `DESIGN-MANIFEST.json`, `DESIGN-HANDOFF.md` and `.open-design/project.json`), `html` (standalone single file with local CSS/JS/images inlined), `pdf` and `png` (rendered via headless Chrome / `puppeteer-core`), and `pptx` (deck slides captured at 1920×1080 with speaker notes via `pptxgenjs`).
+- **Visual export contract (`pdf`, `png`, `pptx`):** these formats require an HTML entry file (`400` otherwise) and render offline in an isolated browser context: external network resources are blocked, and the export response reports them as `blockedExternalResources` plus a `warnings` message (also `X-OpenMotion-Blocked-External-Resources` and `X-OpenMotion-Export-Warning` on the HTTP endpoint). Bundle CDN fonts, images and scripts into the project before exporting.
 - **Import:** accepts Open Design export ZIPs, Claude Design ZIPs, OpenMotion design ZIPs, or local project folders (reading `.open-design/project.json` and `DESIGN-MANIFEST.json` when present).
 - **Open in:** detects Cursor, VS Code, Windsurf, Zed, Antigravity, WebStorm, Xcode, Finder/Explorer/File Manager, Terminal and Warp and opens the project folder directly.
 
 ## Current limits
 
 - OpenMotion does not embed a chat/coding agent inside Design Studio; creation and AI iteration happen in your connected MCP Agent.
-- Visual exports (`pdf`, `png`, `pptx`) require a local Chrome/Chromium executable (`browserExecutable()`).
+- Visual exports (`pdf`, `png`, `pptx`) require a local Chrome/Chromium executable (`browserExecutable()`) and an HTML entry file.
+- Visual exports render offline for safety: external network resources (CDN fonts, remote images, scripts, preconnects) are blocked, so the artifact can differ from the editor preview unless those assets are bundled locally. Blocked URLs are returned in `blockedExternalResources` (first 20 samples) with `blockedExternalResourceCount` and a human-readable `warnings` entry; the count is exact for that export, and only becomes a lower bound (header `500+`, warning "at least 500") when the internal tracking cap is exceeded.
+- Chromium runs with its sandbox on macOS, Windows and Linux. On Linux, an unprivileged container without sandbox user-namespace support fails closed with `503 UNSUPPORTED`; isolated container deployments opt in with `OPENDESIGN_ALLOW_UNSANDBOXED_EXPORT=1` and rely on the container as the isolation boundary (the shipped `deploy/` Compose stack already does this).
 - PPTX export renders each slide as a high-resolution image with attached speaker notes (editable shape conversion via `dom-to-pptx` is not bundled).
 - Cloud public sharing and Vercel/Cloudflare deployment are not part of this local service.

@@ -1,0 +1,69 @@
+/**
+ * `@opengame/sdk` — Unified cross-channel runtime SDK for OpenGame
+ * (primary global `window.OpenDesignGameSDK`, backwards-compatible `GameBridge` aliases).
+ * Zero Node or DOM build dependencies.
+ */
+export * from './core/index.ts';
+export * from './modules/ads/index.ts';
+export * from './bridges/index.ts';
+export {
+  createStorageModule,
+  type GameBridgeStorage,
+  type StorageModuleOptions,
+} from './modules/storage.ts';
+export {
+  createDeviceModule,
+  type CapsuleMenuRect,
+  type DeviceViewportInfo,
+  type GameBridgeDevice,
+  type HapticStyle,
+  type SafeAreaInsets,
+} from './modules/device.ts';
+export {
+  createShareModule,
+  type GameBridgeShare,
+  type SharePayload,
+} from './modules/share.ts';
+export {
+  createUiModule,
+  type GameBridgeUi,
+  type ModalOptions,
+  type ToastOptions,
+} from './modules/ui.ts';
+export {
+  createEngagementModule,
+  type GameBridgeEngagement,
+} from './modules/engagement.ts';
+
+import { createGameBridge, installGameBridge, type CreateGameBridgeOptions } from './core/bridge.ts';
+import { createAdsModule, type AdsModuleOptions } from './modules/ads/module.ts';
+import { createStorageModule, type StorageModuleOptions } from './modules/storage.ts';
+import { createDeviceModule } from './modules/device.ts';
+import { createShareModule } from './modules/share.ts';
+import { createUiModule } from './modules/ui.ts';
+import { createEngagementModule } from './modules/engagement.ts';
+
+export interface CreateFullGameBridgeOptions extends CreateGameBridgeOptions {
+  ads?: AdsModuleOptions;
+  storage?: StorageModuleOptions;
+}
+
+/** Convenience factory registering all 6 standard modules (`ads`, `storage`, `device`, `share`, `ui`, `engagement`). */
+export function createStandardGameBridge(options: CreateFullGameBridgeOptions = {}) {
+  return createGameBridge(options)
+    .use(createAdsModule(options.ads))
+    .use(createStorageModule(options.storage))
+    .use(createDeviceModule())
+    .use(createShareModule())
+    .use(createUiModule())
+    .use(createEngagementModule());
+}
+
+/**
+ * Creates and installs the standard 6-module SDK onto `globalScope[GAME_SDK_CONFIG.globalName]`
+ * (default `OpenDesignGameSDK`) and mirrors compatibility aliases.
+ */
+export function installStandardGameBridge(options: CreateFullGameBridgeOptions = {}) {
+  const bridge = createStandardGameBridge(options);
+  return installGameBridge(bridge, options.globalScope);
+}

@@ -1,3 +1,6 @@
+import type { ModelAudioKind } from './audio-kind.ts';
+import type { MediaModelLimits } from './gateway.ts';
+
 /** Settings contracts contain public metadata only. Credentials remain service-owned. */
 export const modelKinds = ['text', 'image', 'video', 'audio', 'transcription', 'embedding', 'reranker'] as const;
 export type ModelKind = typeof modelKinds[number];
@@ -32,28 +35,39 @@ export type ModelMetadata = {
 export type DirectoryModel = ModelMetadata & {
   id: string; provider: string; modelId: string; label: string; kind: ModelKind;
   enabled: boolean; source: 'builtin' | 'live' | 'custom'; mode?: string;
+  /** Provider-published audio domain (`speech` | `music` | `sfx`) when known from catalog metadata. */
+  audioKind?: ModelAudioKind;
+  description?: string;
+  /** Provider-published routing tags (e.g. `fast`, `budget`, `high_quality`, `multi_reference`, `1080p`). */
+  recommendedCapabilities?: string[];
   /** Accepts one input image to edit; set only from the provider's own capability data. */
   supportsImageReference?: boolean;
   /** Most input images the provider accepts: edit references for images, a first frame for video. */
   maxInputImages?: number;
   /** Provider-published native options (durations, resolutions, ratios, quality, sizes, profiles). */
   nativeOptions?: Record<string, unknown>;
+  /** Server-published input limits from `expand=schema`. */
+  limits?: MediaModelLimits;
+  /** Compact server-published speech voice IDs extracted from `expand=schema` for newly onboarded speech models. */
+  schemaVoices?: string[];
 };
 export type ProviderDirectory = {
   providers: ProviderConnection[]; models: DirectoryModel[];
   defaults: Partial<Record<ModelKind, string>>;
 };
 /** Why the latest sign-in attempt ended without an account session. */
-export type AccountErrorCode = 'connector_unavailable' | 'setup_failed' | 'authorization_expired' | 'credentials_rejected';
+export type AccountErrorCode = 'connector_unavailable' | 'setup_failed' | 'interrupted' | 'authorization_expired' | 'credentials_rejected';
 /** Non-secret progress of one connector sign-in: stages are `stage:result[:errorKind]`. */
 export type AccountAttempt = {
-  id: string; stages: string[]; persisted: boolean; receipt?: 'accepted' | 'rejected'; exitCode?: number | null;
+  id: string; stages: string[]; persisted: boolean; createRetries?: number; pollRetries?: number; interruption?: 'process_signal' | 'connector_exit_130' | 'client_deadline'; receipt?: 'accepted' | 'rejected'; exitCode?: number | null; httpStatus?: number; networkReason?: 'dns' | 'connection_refused' | 'connection_reset' | 'timeout';
   /** Confirms credentials an interrupted attempt had already saved; the connector shows no activation link for it. */
   resumed?: boolean;
 };
 export type AccountSummary = {
   state: 'signed-out' | 'authorizing' | 'signed-in' | 'reauth-required' | 'unavailable';
   user?: { name?: string; email?: string }; authorizationUrl?: string; userCode?: string;
+  /** Correlates a continued sign-in with its original entry while authorization is pending. */
+  signInEntryId?: string;
   /** While authorizing: whether the connector opened the activation page in the default browser, once it has tried. */
   browserOpened?: boolean;
   /** While authorizing: the browser approved the sign-in and the account is being set up locally. */

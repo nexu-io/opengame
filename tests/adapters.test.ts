@@ -83,7 +83,7 @@ test('local adapters share one runtime, launch outside its cwd and preserve prev
       const child = spawnSync(config.command, config.args, { cwd: tmpdir(), env: { ...process.env, ...config.env }, encoding: 'utf8', timeout: 10_000,
         input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n' });
       assert.equal(child.status, 0, child.stderr);
-      assert.ok(JSON.parse(child.stdout).result.tools.some(tool => tool.name === 'openmotion_export_request'));
+      assert.ok(JSON.parse(child.stdout).result.tools.some(tool => tool.name === 'opendesign_studio_action'));
 
       assert.deepEqual((await (await import('node:fs/promises')).readdir(path.join(plugin, 'skills'))).sort(), [...packagedSkills].sort());
     }
@@ -120,7 +120,7 @@ test('bundled runtime adapters preserve the Node preload and launch with a minim
     await cp(process.execPath, node);
     await mkdir(path.join(runtime, 'docs'));
     for (const name of ['AGENTS.md', 'CLAUDE.md']) await writeFile(path.join(runtime, name), '# Fixture');
-    for (const filename of ['scripts/export-adapters.ts', 'scripts/package.ts', 'scripts/zip.mjs', 'scripts/distribution.ts', 'shared/onboarding-templates.ts', 'packages/design-system/index.js', 'packages/design-system/provider-icons.js', 'packages/design-system/platform-icons.js', 'shared/entry.ts', 'shared/integration.ts', 'shared/review-comments.ts', 'shared/template-guide.ts', 'shared/transcript-workflow.ts', 'shared/template-locale.ts', 'shared/template-prompts.ts', 'shared/workflow.ts', 'shared/font-catalog.ts', 'shared/workflow-entry.js', 'shared/public-names.mjs', 'shared/product-identity.ts', 'packages/design-system/icons.svg', 'packages/design-system/remix-icon-LICENSE.txt', 'packages/design-system/remix-icon-NOTICE.txt']) {
+    for (const filename of ['scripts/export-adapters.ts', 'scripts/package.ts', 'scripts/zip.mjs', 'scripts/distribution.ts', 'shared/onboarding-templates.ts', 'packages/design-system/index.js', 'packages/design-system/provider-icons.js', 'packages/design-system/platform-icons.js', 'shared/entry.ts', 'shared/integration.ts', 'shared/capability-tools.ts', 'shared/brand-kit-tool.ts', 'shared/review-comments.ts', 'shared/template-guide.ts', 'shared/transcript-workflow.ts', 'shared/template-locale.ts', 'shared/template-prompts.ts', 'shared/workflow.ts', 'shared/font-catalog.ts', 'shared/workflow-entry.js', 'shared/public-names.mjs', 'shared/product-identity.ts', 'packages/design-system/icons.svg', 'packages/design-system/remix-icon-LICENSE.txt', 'packages/design-system/remix-icon-NOTICE.txt']) {
       await mkdir(path.dirname(path.join(runtime, filename)), { recursive: true });
       await cp(path.join(source, filename), path.join(runtime, filename));
     }

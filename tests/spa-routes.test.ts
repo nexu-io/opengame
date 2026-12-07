@@ -106,7 +106,7 @@ test('standalone SPA paths skip native Studio pre-launch while editor paths extr
   assert.equal(isStandaloneSpaPath('/mcp-setup', '?project=project'), true);
   assert.equal(isStandaloneSpaPath('/model-hub/gemini-4', '?session=conversation'), true);
   assert.equal(isStandaloneSpaPath('/models/veo-3', '?session=conversation'), true);
-  assert.equal(isStandaloneSpaPath('/model-hub', '?session=conversation'), false);
+  assert.equal(isStandaloneSpaPath('/model-hub', '?session=conversation'), true);
   assert.equal(isStandaloneSpaPath('/models', '?session=conversation'), false);
   assert.equal(isStandaloneSpaPath('/audio/sfx', '?session=conversation'), true);
   assert.equal(isStandaloneSpaPath('/sound', '?session=conversation'), true);
@@ -143,6 +143,9 @@ test('spaPathnameToSearch maps semantic SPA pathnames to workspace query paramet
   assert.equal(spaPathnameToSearch('/studios/3d'), '?page=3d');
   assert.equal(spaPathnameToSearch('/studios/3d/text-to-video'), '?page=3d&scene=text-to-video');
   assert.equal(spaPathnameToSearch('/studios/game', '?game=done'), '?game=done&page=game');
+  assert.equal(spaPathnameToSearch('/studios/game', '?id=done'), '?page=game&game=done');
+  assert.equal(spaPathnameToSearch('/game', '?id=done'), '?page=game&game=done');
+  assert.equal(spaPathnameToSearch('/game', '?game=explicit&id=legacy'), '?game=explicit&page=game');
   assert.equal(spaPathnameToSearch('/studios'), '?page=studios');
   assert.equal(spaPathnameToSearch('/templates'), '?templates=1');
   assert.equal(spaPathnameToSearch('/editor/proj-1'), '?page=editor&project=proj-1');

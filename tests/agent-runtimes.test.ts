@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { startAgentBridge } from '../gateway/agent-bridge.ts';
+import { executeRemoteServiceRun } from '../gateway/agent-service-adapter.ts';
+import { superAgentError } from '../tracking/tool-fields.ts';
 import {
   renderBridgeInstallPowerShellScript,
   renderBridgeInstallShellScript,
@@ -64,17 +66,18 @@ test('standalone bridge script passes node --check, embeds all 29 Agents, and in
     assert.ok(script.includes(JSON.stringify(agent.id)), `Missing agent ID in bridge script: ${agent.id}`);
   }
   // The standalone script is what Windows hosts download; its Claude branch must
-  // resolve npm .cmd shims before spawn, matching gateway/super-agent.ts and
-  // gateway/agent-bridge.ts. Keep this parity check so the paths cannot drift.
+  // resolve npm .cmd shims via claudeCliInvocation() before spawn, matching
+  // gateway/super-agent.ts and gateway/agent-bridge.ts, and must re-check abort
+  // after the async shim resolution. Keep this parity check so the paths cannot drift.
   const claudeBranch = script.slice(
     script.indexOf("dispatch.engine === 'claude'"),
     script.indexOf('await sendEvent(dispatch.runId, { type: \'turn.completed\' })'),
   );
-  const resolved = claudeBranch.indexOf('const command = await agentInvocation(bin, cliArgs);');
-  assert.ok(resolved > 0, 'Claude branch must resolve npm shims through agentInvocation()');
-  assert.ok(claudeBranch.indexOf('signal.throwIfAborted();', resolved) > resolved,
+  const resolvedAt = claudeBranch.indexOf('claudeCliInvocation(bin, baseCliArgs');
+  assert.ok(resolvedAt > 0, 'Claude branch must resolve npm shims through claudeCliInvocation()');
+  assert.ok(claudeBranch.indexOf('runController.signal.throwIfAborted();', resolvedAt) > resolvedAt,
     'Claude branch must re-check abort after the async shim resolution');
-  assert.match(claudeBranch, /spawn\(command\.bin, command\.args,/);
+  assert.match(claudeBranch, /spawn\(claudeCmd\.bin, claudeCmd\.args,/);
   assert.doesNotMatch(claudeBranch, /spawn\(bin, cliArgs,/);
 
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'openmotion-bridge-syntax-'));
@@ -166,12 +169,28 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
           assert.equal(payload.result?.success, true);
           queueMicrotask(() => {
             void this.onMessage({
+              method: 'item/started',
+              params: { item: { id: 'b-msg-note', type: 'agentMessage', text: '', phase: 'commentary' } },
+            });
+            void this.onMessage({
+              method: 'item/agentMessage/delta',
+              params: { itemId: 'b-msg-note', delta: 'Opening bridge preview...' },
+            });
+            void this.onMessage({
+              method: 'item/completed',
+              params: { item: { id: 'b-msg-note', type: 'agentMessage', text: 'Opening bridge preview...', phase: 'commentary' } },
+            });
+            void this.onMessage({
+              method: 'item/started',
+              params: { item: { id: 'b-msg-1', type: 'agentMessage', text: '', phase: 'final_answer' } },
+            });
+            void this.onMessage({
               method: 'item/agentMessage/delta',
               params: { itemId: 'b-msg-1', delta: 'Executed via local bridge.' },
             });
             void this.onMessage({
               method: 'item/completed',
-              params: { item: { id: 'b-msg-1', type: 'agentMessage', text: 'Executed via local bridge.' } },
+              params: { item: { id: 'b-msg-1', type: 'agentMessage', text: 'Executed via local bridge.', phase: 'final_answer' } },
             });
             void this.onMessage({
               method: 'turn/completed',
@@ -190,6 +209,8 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
       serverUrl: origin,
       token: bundle.token,
       name: 'Workstation Mac',
+      configDir: path.join(store.directory, 'bridge-config'),
+      hostCodexHome: path.join(store.directory, 'empty-codex-home'),
       heartbeatMs: 10_000,
       resolveBin: async bin => (bin === 'codex' ? '/usr/local/bin/codex' : null),
       inspectAgent: async id => ({
@@ -259,7 +280,8 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.runtimeId, bridgeHandle.runtimeId);
-    assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.text.includes('Executed via local bridge.')));
+    assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.phase === 'commentary' && m.text.includes('Opening bridge preview...')));
+    assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.phase === 'final_answer' && m.text.includes('Executed via local bridge.')));
     assert.ok(finalChat.artifacts.some((a: any) => a.kind === 'web' && a.url === 'https://example.com/'));
 
     // Revoking token disconnects and rejects subsequent bridge auth
@@ -431,7 +453,7 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
     assert.equal(startTurn.status, 200);
 
     let finalChat: any;
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 240; i++) {
       const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}`);
       const body = await poll.json() as any;
       finalChat = body.conversation;
@@ -450,6 +472,42 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
     await new Promise<void>(resolve => mockAgentServer.close(() => resolve()));
   }
 }));
+
+test('remote Agent turns fail if the service disconnects or returns a structured HTTP failure', async () => {
+  let upstreamUnavailable = false;
+  const server = createServer((_req, res) => {
+    if (upstreamUnavailable) {
+      res.writeHead(502, { 'Content-Type': 'text/plain' });
+      res.end('Upstream unavailable');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end('event: thread.started\ndata: {"threadId":"existing-thread"}\n\n');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as { port: number };
+    const run = () => executeRemoteServiceRun({
+      endpoint: `http://127.0.0.1:${port}`,
+      authType: 'none',
+    }, {
+      runId: 'run-1', chatId: 'chat-1', engine: 'test-agent', prompt: 'Hello',
+      instructions: '', dynamicTools: [], permissionMode: 'on-request',
+    }, {
+      onEvent: event => assert.equal(event.type, 'thread.started'),
+      onToolCall: () => assert.fail('No tool should execute'),
+      signal: new AbortController().signal,
+    });
+    await assert.rejects(run, /stream disconnected before completion/);
+    upstreamUnavailable = true;
+    await assert.rejects(run, error => {
+      assert.equal(superAgentError(error), 'NETWORK_ERROR');
+      return true;
+    });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
 
 test('separate AgentRuntimeRegistry instances isolate fallback empty state across workspaces', async () => {
   const dirA = await mkdtemp(path.join(os.tmpdir(), 'openmotion-rt-a-'));
@@ -577,6 +635,8 @@ test('standalone bridge script stays in Codex event and workingDir parity with g
   }
   assert.ok(standaloneScript.includes('dispatch.workingDir'), 'standalone bridge must support dispatch.workingDir');
   assert.ok(standaloneScript.includes("'workspace-write'"), 'standalone bridge must enable workspace-write sandbox for validated workingDir');
+  assert.ok(standaloneScript.includes('prepareManagedCodexHome'), 'standalone bridge must isolate CODEX_HOME');
+  assert.ok(standaloneScript.includes('evaluateCodexAutoApproval'), 'standalone bridge must gate auto-mode approvals');
 });
 
 test('local bridge forwards Coding workingDir and validates it on the bridge machine', () => fixture(async store => {
@@ -624,6 +684,8 @@ test('local bridge forwards Coding workingDir and validates it on the bridge mac
       serverUrl: origin,
       token: bundle.token,
       name: 'Coding Laptop',
+      configDir: path.join(store.directory, 'bridge-coding-config'),
+      hostCodexHome: path.join(store.directory, 'empty-codex-home'),
       discoverAgents: async () => [{
         id: 'codex',
         label: 'Codex',

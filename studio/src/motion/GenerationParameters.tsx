@@ -1,9 +1,9 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { modelReferenceLimit, type Model } from '../../../shared/gateway';
-import { compatibleImageResolutions, generationOptions, resolveGenerationParameters, usesInputImageRatio, videoAudioAlwaysOn, type GenerationOption } from '../../../shared/generation-options';
+import { compatibleImageResolutions, formatResolutionLabel, generationOptions, resolveGenerationParameters, usesInputImageRatio, videoAudioAlwaysOn, type GenerationOption } from '../../../shared/generation-options';
 import { cn } from '../components/ui/cn';
 import { FieldTrigger } from '../components/ui/FormField';
 import { Popover } from '../components/ui/Popover';
@@ -44,6 +44,75 @@ export function shotParameters(model: Model, preferences?: { aspect: string; dur
     }
   }
   return { values, advanced: '{}' };
+}
+/** Prune structured quick-control overrides that are no longer valid for the active model schema. */
+export function sanitizeParameterDraft(draft: ParameterDraft, model: Model, hasInputImage = false): ParameterDraft {
+  const entries = Object.entries(draft.values);
+  if (!entries.length) return draft;
+  const fields = ((hasInputImage ? generationOptions(model, true) : undefined) ?? model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
+  const fieldByKey = new Map(fields.map(field => [field.key, field]));
+  const aspectField = fieldByKey.get('aspect_ratio');
+  const activeRatio = draft.values.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default;
+  const allowedResolutions = compatibleImageResolutions(model, activeRatio, hasInputImage);
+  let changed = false;
+  const nextValues: Record<string, unknown> = {};
+  for (const [key, val] of entries) {
+    const field = fieldByKey.get(key);
+    if (!field) { changed = true; continue; }
+    let valid = false;
+    if (field.kind === 'choice') {
+      const inChoices = Boolean(field.choices?.some(choice => choice.value === val))
+        || Boolean(field.allowCustom && typeof val === 'string' && val.trim());
+      valid = inChoices && (key !== 'resolution' || !allowedResolutions || allowedResolutions.includes(String(val)));
+    } else if (field.kind === 'boolean') {
+      valid = typeof val === 'boolean';
+    } else if (field.kind === 'number') {
+      valid = typeof val === 'number' && Number.isFinite(val)
+        && (field.step !== 1 || Number.isInteger(val))
+        && (field.min === undefined || val >= field.min)
+        && (field.max === undefined || val <= field.max);
+    } else if (field.kind === 'text') {
+      valid = typeof val === 'string';
+    }
+    if (valid) nextValues[key] = val;
+    else changed = true;
+  }
+  return changed ? { ...draft, values: nextValues } : draft;
+}
+/** Restore persisted generation parameters into structured quick-control values instead of raw JSON. */
+export function parameterDraftFromParams(
+  params: Record<string, unknown>,
+  model: Model,
+  hasInputImage = false,
+): ParameterDraft {
+  const activeFields = ((hasInputImage ? generationOptions(model, true) : undefined) ?? model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
+  const baseFields = (model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
+  const structuredKeys = new Set([...activeFields, ...baseFields].map(field => field.key));
+  const values: Record<string, unknown> = {};
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined) continue;
+    if (key === 'output' && value && typeof value === 'object' && !Array.isArray(value)
+      && (structuredKeys.has('aspect_ratio') || structuredKeys.has('resolution'))) {
+      const restOutput: Record<string, unknown> = {};
+      for (const [subKey, subValue] of Object.entries(value as Record<string, unknown>)) {
+        if (subValue === undefined) continue;
+        if ((subKey === 'aspect_ratio' || subKey === 'resolution') && structuredKeys.has(subKey)) {
+          values[subKey] = subValue;
+        } else {
+          restOutput[subKey] = subValue;
+        }
+      }
+      if (Object.keys(restOutput).length) extra.output = restOutput;
+      continue;
+    }
+    if (structuredKeys.has(key)) values[key] = value;
+    else extra[key] = value;
+  }
+  // Never hide uneditable `extra` keys in `advanced` on structured or OpenDesign models where raw JSON is removed.
+  const keepSchemalessExtra = structuredKeys.size === 0 && model.provider !== 'account' && model.provider !== 'opendesign';
+  const advanced = keepSchemalessExtra && Object.keys(extra).length ? JSON.stringify(extra, null, 2) : '{}';
+  return sanitizeParameterDraft({ values, advanced }, model, hasInputImage);
 }
 export function requestParameters(draft: ParameterDraft, model?: Model, hasInputImage = false, defaultValues?: Record<string, unknown>): Record<string, unknown> {
   const extra = JSON.parse(draft.advanced);
@@ -176,9 +245,13 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   const { t } = useI18n();
   const settingsLabelId = useId();
   const settingsSummaryId = useId();
+  const [openPopover, setOpenPopover] = useState<string | null>(null);
+  const popoverOpenChange = (key: string) => (next: boolean) => {
+    setOpenPopover(current => (next ? key : current === key ? null : current));
+  };
   const boxed = appearance === 'boxed';
   let extra: Record<string, unknown> = {};
-  try { extra = requestParameters({ ...draft, values: {} }); } catch { /* The raw editor remains editable; submission reports parse errors through Toast. */ }
+  try { extra = requestParameters({ ...draft, values: {} }); } catch { /* Submission reports invalid saved parameters. */ }
   const inputImageRatio = parameterInputImageRatio(model, draft, hasInputImage);
   const activeOptions = (hasInputImage ? generationOptions(model, true) : undefined) ?? model.generationOptions;
   const fields = (activeOptions?.fields ?? []).filter(field => (!inputImageRatio || field.key !== 'ratio') && !hidden.includes(field.key));
@@ -206,12 +279,14 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     if (typeof v === 'object') return t('Custom');
     if (typeof v === 'boolean') return t(v ? 'On' : 'Off');
     if (field.key === 'duration' && typeof v === 'number' && v > 0) return `${v}s`;
-    return t(option?.label ?? String(v));
+    const rawLabel = option?.label ?? String(v);
+    return t(field.key === 'resolution' ? formatResolutionLabel(rawLabel) : rawLabel);
   };
-  const set = (field: GenerationOption, value: unknown) => {
+  const set = (field: GenerationOption, value: unknown, closePopover = false) => {
     if (field.key === 'resolution' && typeof value === 'string' && isLockedResolution?.(value)) {
       const option = field.choices?.find(c => c.value === value);
-      onLockedResolutionClick?.(value, option?.label ?? value);
+      setOpenPopover(null);
+      onLockedResolutionClick?.(value, formatResolutionLabel(option?.label ?? value));
       return;
     }
     const values = { ...draft.values };
@@ -221,6 +296,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
       const nextAllowed = compatibleImageResolutions(model, value ?? extra.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default, hasInputImage);
       if (nextAllowed && typeof values.resolution === 'string' && !nextAllowed.includes(values.resolution)) delete values.resolution;
     }
+    if (closePopover) setOpenPopover(null);
     onChange({ ...draft, values });
   };
   const summaryLabel = (field: GenerationOption) => {
@@ -242,10 +318,20 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   const hasQuickCards = Boolean(durationField || resolutionField || ratioField || audioField || alwaysOnAudio);
   const quickCardKeys = new Set(['duration', 'resolution', 'ratio', 'generate_audio']);
   const remainingFields = fields.filter(f => !quickCardKeys.has(f.key));
-  const compactSummary = hasQuickCards && fields.length >= 2 && remainingFields.length === 0 && !inputImageRatio;
+  const compactSummary = hasQuickCards && remainingFields.length === 0 && !inputImageRatio;
   const popoverFields = compactSummary ? [] : fields;
+  const showSettingsPopover = popoverFields.length > 0 || inputImageRatio || activeOptions?.delivery === 'prompt';
+  const popoverMounted = openPopover === null
+    || (openPopover === 'settings' && showSettingsPopover)
+    || (openPopover === 'quick:duration' && Boolean(durationField))
+    || (openPopover === 'quick:resolution' && Boolean(resolutionField))
+    || (openPopover === 'quick:ratio' && Boolean(ratioField))
+    || (openPopover === 'count' && Boolean(count));
+  useEffect(() => {
+    if (!popoverMounted) setOpenPopover(null);
+  }, [popoverMounted]);
 
-  const renderRatioTiles = (field: GenerationOption) => (
+  const renderRatioTiles = (field: GenerationOption, closeOnPick = false) => (
     <div className="om-generation-ratios" role="group" aria-label={t(field.label)}>
       {field.choices?.map(option => {
         const match = option.label.match(/(\d+):(\d+)/), ratio = match ? Number(match[1]) / Number(match[2]) : 1;
@@ -256,7 +342,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
             className="om-option-tile"
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
             aria-pressed={value(field) === option.value}
-            onClick={() => set(field, option.value)}
+            onClick={() => set(field, option.value, closeOnPick)}
           >
             {match ? <span className="om-ratio-outline" style={{ width: 22 * Math.min(ratio, 1), height: 22 / Math.max(ratio, 1) }} /> : <RemixIcon name="ruler-line" size={20} />}
             <span>{t(option.label)}</span>
@@ -266,7 +352,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     </div>
   );
 
-  const renderChoicePills = (field: GenerationOption) => (
+  const renderChoicePills = (field: GenerationOption, closeOnPick = false) => (
     <div className="om-option-pills" role="group" aria-label={t(field.label)}>
       {choicesFor(field).map(option => {
         const locked = field.key === 'resolution' && typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value));
@@ -278,9 +364,9 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
             disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
             aria-pressed={!locked && value(field) === option.value}
             data-locked={locked || undefined}
-            onClick={() => set(field, option.value)}
+            onClick={() => set(field, option.value, closeOnPick)}
           >
-            {t(option.label)}
+            {t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
             {locked && <RemixIcon name="lock-line" size={12} />}
           </Button>
         );
@@ -299,17 +385,19 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const autoOption = !hasDefault || current === '__auto' ? [{ value: '__auto', label: t('Model default') }] : [];
     return <Select appearance={appearance} label={t(field.label)} value={current} popupClassName={popupClassName} onCommit={next => set(field, choices.find(choice => String(choice.value) === next)?.value)}
       options={[...autoOption, ...choices.map(choice => {
-        const baseLabel = t(field.key === 'resolution' && /^\d+k$/i.test(choice.label) ? choice.label.toUpperCase() : choice.label);
+        const baseLabel = t(field.key === 'resolution' ? formatResolutionLabel(choice.label) : choice.label);
         const locked = field.key === 'resolution' && typeof choice.value === 'string' && Boolean(isLockedResolution?.(choice.value));
         return {
           value: String(choice.value),
           label: locked ? `${baseLabel} · Pro` : baseLabel,
+          allowReselect: locked || undefined,
           disabled: constraints[field.key] !== undefined && constraints[field.key] !== choice.value,
         };
       })]} />;
   };
   const quickPicker = (field: GenerationOption, title: string, popupClass: string, content: ReactNode) => {
     const name = t(title);
+    const popoverKey = `quick:${field.key}`;
     const trigger = boxed
       ? <FieldTrigger className="om-picker-trigger" aria-label={name}>
         <span className="om-picker-trigger-label">{label(field)}</span><SelectArrow />
@@ -321,7 +409,8 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         </span>
         <RemixIcon name="arrow-right-s-line" size={15} />
       </Button>;
-    const picker = <Popover side="right" align="start" aria-label={name} className={cn(popupClass, popupClassName)} trigger={trigger}>
+    const picker = <Popover side="right" align="start" aria-label={name} className={cn(popupClass, popupClassName)}
+      open={openPopover === popoverKey} onOpenChange={popoverOpenChange(popoverKey)} trigger={trigger}>
       <div className="om-creation-row">
         <strong>{name}</strong>
         {Object.hasOwn(draft.values, field.key) && <Button variant="plain" className="om-nav-item" onClick={() => set(field, undefined)}>{t('Reset')}</Button>}
@@ -331,13 +420,14 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     return boxed ? <div className="om-label"><span className="om-eyebrow">{name}</span>{picker}</div> : picker;
   };
   const settingsLabel = t('Generation settings');
-  const settingsSummary = compactSummary ? t('Advanced parameters') : summary || (boxed ? t('Model parameters') : settingsLabel);
+  const settingsSummary = summary || (boxed ? t('Model parameters') : settingsLabel);
   const settingsTrigger = boxed ? <FieldTrigger className="om-picker-trigger om-generation-summary"
     aria-labelledby={settingsLabelId} aria-describedby={settingsSummaryId}>
     <RemixIcon name="equalizer-line" size={17} /><span id={settingsSummaryId}>{settingsSummary}</span><SelectArrow />
   </FieldTrigger> : <Button variant="plain" className="om-nav-item om-generation-summary">
     <RemixIcon name="equalizer-line" size={17} /><span>{settingsSummary}</span><RemixIcon name="arrow-down-s-line" size={15} />
   </Button>;
+  if (!hasQuickCards && !showSettingsPopover && !count) return null;
   return <div className={boxed ? 'om-label' : 'om-generation-settings'}>
     {boxed && <span id={settingsLabelId} className="om-eyebrow">{settingsLabel}</span>}
     {hasQuickCards && (
@@ -345,8 +435,9 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         {durationField && quickPicker(durationField, 'Duration', 'om-duration-popover',
           <DurationControl field={durationField} boxed={boxed} currentValue={typeof value(durationField) === 'number' ? value(durationField) as number : undefined}
             onCommit={v => set(durationField, v)} />)}
-        {resolutionField && quickPicker(resolutionField, 'Resolution', 'om-choice-popover', renderChoicePills(resolutionField))}
-        {ratioField && quickPicker(ratioField, 'Aspect ratio', 'om-ratio-popover', renderRatioTiles(ratioField))}
+        {/* Single-field quick pickers auto-close on selection; multi-field Generation settings keeps its popover open. */}
+        {resolutionField && quickPicker(resolutionField, 'Resolution', 'om-choice-popover', renderChoicePills(resolutionField, true))}
+        {ratioField && quickPicker(ratioField, 'Aspect ratio', 'om-ratio-popover', renderRatioTiles(ratioField, true))}
         {audioField && (
           <Button
             variant="plain"
@@ -374,13 +465,13 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
         )}
       </div>
     )}
-    <div className="om-generation-summary-row" data-compact={compactSummary || undefined}>
-      <Popover side="top" align="start" aria-label={settingsLabel} className={cn('om-generation-popover', popupClassName)} trigger={settingsTrigger}>
+    {(showSettingsPopover || count) && <div className="om-generation-summary-row" data-compact={compactSummary || undefined}>
+      {showSettingsPopover && <Popover side="top" align="start" aria-label={settingsLabel} className={cn('om-generation-popover', popupClassName)}
+        open={openPopover === 'settings'} onOpenChange={popoverOpenChange('settings')} trigger={settingsTrigger}>
         <div className="om-creation-row"><strong>{t('Generation settings')}</strong><Button variant="plain" className="om-nav-item" onClick={() => onChange(emptyParameters)}>{t('Reset')}</Button></div>
         <p className="om-eyebrow">{model.label}</p>
         {inputImageRatio && <p className="om-muted">{t('Aspect ratio follows the first frame.')}</p>}
         {activeOptions?.delivery === 'prompt' && <p className="om-muted">{t('Creative preferences sent to Codex. The Agent chooses the final output settings.')}</p>}
-        {!fields.length && <p className="om-muted">{t('This model uses provider-specific parameters. Add them in Advanced parameters.')}</p>}
         {popoverFields.length > 0 && <div className="om-generation-fields">{popoverFields.map(field => <div className="om-generation-field" key={field.key}>
           <div className="om-creation-row"><label className="om-label" htmlFor={`generation-${field.key}`}>{t(field.label)}{field.required ? ' *' : ''}</label>{Object.hasOwn(draft.values, field.key) && <IconButton variant="plain" className="om-nav-item" aria-label={t('Reset {name}', { name: t(field.label) })} onClick={() => set(field, undefined)} icon={<RemixIcon name="refresh-line" size={14} />} />}</div>
           {field.key === 'duration' && (field.kind === 'number' || (field.kind === 'choice' && (field.choices?.length ?? 0) <= 6))
@@ -404,16 +495,9 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
                 </label>}
               </>}
         </div>)}</div>}
-        <details className="om-creation-options" open={compactSummary || undefined}>
-          <summary className="om-nav-item"><RemixIcon name="code-s-slash-line" size={15} />{t('Advanced parameters')}<RemixIcon name="arrow-down-s-line" size={14} /></summary>
-          <p className="om-muted">{t('Provider JSON. Quick controls override matching fields.')}</p>
-          <label className="om-field" data-form-field={boxed ? 'intrinsic' : undefined}>
-            <textarea data-form-control={boxed ? 'embedded' : undefined} aria-label={t('Model parameters')} rows={4}
-              value={draft.advanced} onChange={e => onChange({ ...draft, advanced: e.target.value })} />
-          </label>
-        </details>
-      </Popover>
+      </Popover>}
       {count && <Popover side="top" align="end" aria-label={t('Output count')} className={popupClassName}
+        open={openPopover === 'count'} onOpenChange={popoverOpenChange('count')}
         trigger={<Button variant="plain" className="om-nav-item"><RemixIcon name="stack-line" size={16} />×{label(count)}</Button>}>
         <label className="om-label">{t('Output count')}
           <div className="om-field" data-form-field={boxed ? 'regular' : undefined}>
@@ -422,6 +506,6 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
           </div>
         </label>
       </Popover>}
-    </div>
+    </div>}
   </div>;
 }

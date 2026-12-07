@@ -38,9 +38,9 @@ export type CapabilityExecutor =
   | {
       kind: 'prompt-preset';
       providers: readonly string[];
-      models: readonly string[];
+      models?: readonly string[];
       modelRequires?: CapabilityModelRequirement;
-      recommendedModel: string;
+      recommendedModel?: string;
       mode?: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
       defaultParameters?: Record<string, unknown>;
       defaultDuration?: number;
@@ -243,10 +243,10 @@ export const asset3dCapabilityControls: readonly CapabilityControl[] = [
     label: '3D workflow',
     defaultValue: 'auto',
     choices: [
-      { value: 'auto', label: 'Auto (infer from inputs)', prompt: 'automatically select rig/rig_retarget when original_model_task_id or rigPreset is supplied, multiview_to_model when 2–4 reference images are pinned, image_to_model when 1 reference image is pinned, or text_to_model from text' },
+      { value: 'auto', label: 'Auto (infer from inputs)', prompt: 'automatically select rig/rig_retarget when original_model_task_id or rigPreset is supplied on tripo-3.0, multiview_to_model when 2–8 reference images are pinned (2–4 on tripo-3.0), image_to_model when 1 reference image is pinned, or text_to_model from text' },
       { value: 'text_to_model', label: 'Text to 3D mesh', prompt: 'generate a static PBR 3D mesh (.glb) from a text prompt' },
       { value: 'image_to_model', label: 'Image to 3D mesh (rigid)', prompt: 'reconstruct a static PBR 3D mesh (.glb) from 1 clean isolated concept image — use for rigid objects (vehicles, weapons, instanced foreground props/landmarks), not articulated humanoids' },
-      { value: 'multiview_to_model', label: 'Multiview to 3D mesh', prompt: 'reconstruct a static PBR 3D mesh (.glb) from 2–4 multi-angle reference images' },
+      { value: 'multiview_to_model', label: 'Multiview to 3D mesh', prompt: 'reconstruct a static PBR 3D mesh (.glb) from 2–8 multi-angle reference images (2–4 on tripo-3.0; inspect action=models modality=3d for model-native view limits)' },
       { value: 'rig', label: 'Humanoid auto-rig (2-step, 0 clips)', prompt: 'generate from 1 front-facing empty-handed A-pose concept image and auto-rig with a real Mixamo skeleton only (.glb + boneNames + rigTaskId; 0 animation clips — follow with 1-step operation="retarget" reusing rigTaskId to attach real clips)' },
       { value: 'rig_retarget', label: 'Humanoid rig & animate (3-step, recommended)', prompt: 'default for animated humanoid heroes, bosses & NPCs: generate from 1 front empty-handed A-pose concept, auto-rig with Mixamo skeleton, and retarget native animation clips via options.rigPreset (prefer multi-clip "mixamo-locomotion" or "mixamo-combat"), or Tripo v3 preset:* parameters (mutually exclusive: parameters.animation="preset:idle" or parameters.animations up to 5 presets)' },
       { value: 'retarget', label: 'Retarget existing rig (1-step)', prompt: 'reuse parameters.original_model_task_id (a prior rigTaskId, e.g. to upgrade a 0-clip rigged GLB or add clips) with multi-clip rigPreset ("mixamo-locomotion" / "mixamo-combat") or mutually exclusive parameters.animation / parameters.animations (preset: prefix required by Tripo v3) without re-meshing or re-rigging' },
@@ -262,7 +262,7 @@ export const asset3dCapabilityControls: readonly CapabilityControl[] = [
   },
   {
     key: 'quality',
-    label: 'Mesh face budget',
+    label: 'Mesh face budget (Tripo 3.0)',
     defaultValue: 'hero-balanced',
     choices: [
       { value: 'prop-low', label: 'Prop (≤5k faces)', prompt: 'low-poly face budget (~5,000 faces; automatic WebP texture slimming) for signature weapons or instanced foreground landmarks (reuse >= 2)' },
@@ -272,7 +272,7 @@ export const asset3dCapabilityControls: readonly CapabilityControl[] = [
   },
   {
     key: 'rigPreset',
-    label: 'Rig / animation preset',
+    label: 'Rig / animation preset (Tripo 3.0)',
     defaultValue: 'none',
     choices: [
       { value: 'none', label: 'Static mesh only (rigid objects)', prompt: 'unrigged static PBR GLB for rigid vehicles, weapons, and instanced props only — never use with DIY bounding-box skinning for articulated humanoids' },
@@ -353,9 +353,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
-      models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'],
       modelRequires: 'image-transparent-background',
-      recommendedModel: 'gpt-image-2.6-sunburst',
       mode: 'text-to-image',
       defaultParameters: { background: 'transparent' },
     },
@@ -375,9 +373,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
-      models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'seedream-5.0-flash'],
       modelRequires: 'image-multi-reference',
-      recommendedModel: 'gpt-image-2.6-sunburst',
       mode: 'text-to-image',
     },
   },
@@ -396,9 +392,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
-      models: ['seedream-5.5', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'seedream-5.0-flash'],
       modelRequires: 'image-edit',
-      recommendedModel: 'seedream-5.5',
       mode: 'text-to-image',
     },
   },
@@ -418,9 +412,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
-      models: ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'seedream-5.0-flash'],
       modelRequires: 'image-multi-reference',
-      recommendedModel: 'gpt-image-2.6-sunburst',
       mode: 'text-to-image',
     },
   },
@@ -555,9 +547,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
-      models: ['doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115', 'wan-2.7'],
       modelRequires: 'video-text-to-video',
-      recommendedModel: 'doubao-seedance-2-5-260628',
       mode: 'text-to-video',
     },
   },
@@ -576,9 +566,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
-      models: ['doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115', 'wan-2.7'],
       modelRequires: 'video-text-to-video',
-      recommendedModel: 'doubao-seedance-2-5-260628',
       mode: 'text-to-video',
       defaultDuration: 10,
     },
@@ -598,9 +586,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
-      models: ['doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115', 'wan-2.7'],
       modelRequires: 'video-text-to-video',
-      recommendedModel: 'doubao-seedance-2-5-260628',
       mode: 'text-to-video',
       forceAudio: true,
     },
@@ -844,7 +830,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
   {
     id: '3d-asset',
     title: '3D asset generation',
-    summary: 'Generate PBR textured 3D mesh assets (.glb) from a clean isolated concept image (preferred) or text, with automatic texture slimming and real Mixamo humanoid rigging. Allocate 3D budget first to P0 near-camera focal subjects: for animated humanoid heroes/bosses/NPCs, prefer operation="rig_retarget" with multi-clip presets ("mixamo-locomotion" or "mixamo-combat", up to 5 clips in one retarget step) from front empty-handed A-pose concepts, or upgrade any existing 0-clip rigged asset in 1 step via operation="retarget" reusing its rigTaskId; use static image_to_model for rigid vehicles, weapons, and 1–2 reusable foreground props.',
+    summary: 'Generate PBR textured 3D mesh assets (.glb) from a clean isolated concept image (preferred) or text, with automatic texture slimming and real Mixamo humanoid rigging. Inspect openmotion_capability_discover action="models" modality="3d" to see every active 3D model\'s server-published operations and parameter schema. Allocate 3D budget first to P0 near-camera focal subjects: for animated humanoid heroes/bosses/NPCs, prefer a GLB-rigging route (tripo-3.0 operation="rig_retarget" with multi-clip presets "mixamo-locomotion" or "mixamo-combat" from front empty-handed A-pose concepts, or 1-step operation="retarget" reusing rigTaskId); use static image_to_model/multiview_to_model for rigid vehicles, weapons, and reusable foreground props. Note: rigPreset, quality face budgets, and Tripo rig/retarget presets apply to tripo-3.0 only; other 3D models dynamically support text_to_model, image_to_model, multiview_to_model (up to 8 references) and every server-advertised operation via parameters.operation with model-native parameters — always pass browser-safe polygon limits (~10k–30k faces) and PBR flags when a model defaults to high-poly meshes, and use GLB-producing operations because Three.js imports binary .glb only.',
     modality: '3d',
     category: 'generate',
     icon: 'box-3-line',
@@ -852,7 +838,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: false, mcp: true },
     costTier: 'high',
     requiresExplicitApproval: true,
-    input: { promptRequired: false, minReferences: 0, maxReferences: 4, controls: asset3dCapabilityControls },
+    input: { promptRequired: false, minReferences: 0, maxReferences: 8, controls: asset3dCapabilityControls },
     executor: { kind: 'script', scriptId: 'opendesign-3d' },
   },
   {
@@ -944,7 +930,7 @@ export function capabilitySupportsModel(capability: CapabilityDefinition, model:
     if (capability.executor.modelRequires) {
       return matchesModelRequirement(capability.executor.modelRequires, model);
     }
-    return capability.executor.models.includes(model.modelId);
+    return capability.executor.models?.includes(model.modelId) ?? false;
   }
   if (capability.executor.kind === 'dedicated-model') {
     if (!capability.executor.providers.includes(model.provider)) return false;
@@ -1027,7 +1013,8 @@ export function buildCapabilityPrompt(
   const capability = findCapability(capabilityId, catalog);
   if (capabilityId === 'remove-background') {
     return 'Remove the entire background and isolate only the main subject cleanly on a transparent background. '
-      + 'Keep the subject identical in shape, texture, and lighting.' + (note ? ' ' + note : '');
+      + 'Keep the subject identical in shape, texture, and lighting. '
+      + 'Do not render a checkerboard pattern, white backdrop, or cast background shadow.' + (note ? ' ' + note : '');
   }
   if (capabilityId === 'relight') {
     const controls = capability?.input.controls ?? relightCapabilityControls;

@@ -5,7 +5,9 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { mediaEditorDestination, motionStudio, type StudioDestination, type StudioScene } from './creativeStudios';
 import { studioExamples } from './sceneShowcase';
-import { findModelHub } from './modelHubs';
+import { gemini4Spotlight as geminiHub } from './gemini4Spotlight';
+import { gptImageStory, seedanceStory } from './exploreModelStories';
+import { gptImageSpotlight as gptImageHub, seedanceSpotlight as seedanceHub } from './mediaModelSpotlights';
 import { motionSkills, motionStudioCover } from './skillCatalog';
 import { useSkillPreview } from './useSkillPreview';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
@@ -33,7 +35,6 @@ interface FeaturedSlide {
   /** Highlights Game Studio with both Super Agent and direct Game Studio entry points. */
   game?: true;
 }
-const geminiHub = findModelHub('gemini-4')!;
 const slides: FeaturedSlide[] = [{
   id: 'game',
   title: 'Game Studio',
@@ -54,6 +55,12 @@ const slides: FeaturedSlide[] = [{
 }, {
   id: 'hub-' + geminiHub.id, title: geminiHub.latestModel, subtitle: geminiHub.eyebrow, icon: 'sparkling-line', poster: geminiHub.poster, hub: geminiHub.id,
   hint: geminiHub.summary, scenario: 'gemini-4-neon',
+}, {
+  id: seedanceHub.id, title: seedanceHub.latestModel, subtitle: 'Video', icon: 'film-line',
+  poster: seedanceHub.poster, hub: seedanceHub.id, hint: seedanceStory.description,
+}, {
+  id: gptImageHub.id, title: gptImageHub.latestModel, subtitle: 'Image', icon: 'image-line',
+  poster: gptImageHub.poster, hub: gptImageHub.id, hint: gptImageStory.description,
 }, ...spotlightScenes.map(target => {
   const { scene } = target;
   const { id } = scene;
@@ -78,14 +85,20 @@ function FeaturedClip({ src, playing }: { src: string; playing: boolean }) {
   useEffect(() => { if (playing) setStarted(true); }, [playing]);
   useEffect(() => {
     const video = player.current;
+    if (!video || !videoSource || failed) return;
+    // Restore src when an <Activity> or StrictMode cycle re-attaches after releaseMediaElement().
+    if (video.getAttribute('src') !== videoSource) {
+      setReady(false);
+      video.setAttribute('src', videoSource);
+    }
+    return () => releaseMediaElement(video);
+  }, [videoSource, failed]);
+  useEffect(() => {
+    const video = player.current;
     if (!video) return;
     if (playing) void video.play().catch(() => { /* The poster remains available if autoplay is blocked. */ });
     else video.pause();
   }, [playing, videoSource]);
-  useEffect(() => {
-    const video = player.current;
-    return () => releaseMediaElement(video);
-  }, [videoSource, failed]);
   return videoSource && !failed ? <video ref={player} src={videoSource} muted loop playsInline preload="none" aria-hidden="true"
     style={{ opacity: ready ? 1 : 0 }} onLoadedData={() => setReady(true)} onError={() => setFailed(true)} /> : null;
 }
@@ -170,9 +183,9 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
           <ExploreCoverImage src={slide.poster} eager={current} />
           {current && active && visible && slide.clip && <FeaturedClip src={slide.clip} playing={playing} />}
         </div></div>
-        {slide.credit && <small className="om-scene-credit">{slide.credit}</small>}
         <div className="om-discovery-hero-copy">
           <span><RemixIcon name={slide.icon} size={16} />{t(slide.subtitle)}</span>
+          {slide.credit && <small className="om-explore-credit">{slide.credit}</small>}
           <h2>{t(slide.title)}</h2><p>{t(slide.hint)}</p>
           <div className="om-hero-actions">
             {showWorkflowPrimary && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="workflow" data-primary="media" onClick={() => {

@@ -1,17 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { handler as serverHandler } from '../server.ts';
 import { assetHash } from '../gateway/asset-library.ts';
+import { superAgentConversations } from '../gateway/super-agent.ts';
 import { fixture } from './fixtures.ts';
 import { execute, pluginRoot } from '../hyperframes.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
 import { Phase1Service } from '../phase1.ts';
 import { OpenDesignAccount } from '../gateway/account.ts';
-import { readCappedBytes } from '../gateway/network.ts';
-import { productionApi } from '../gateway/opendesign.ts';
+import { ProviderError, readCappedBytes } from '../gateway/network.ts';
+import { createTracker } from '../tracking/core.ts';
+import { omEvents } from '../tracking/events.ts';
+import { cloudSpatialCatalog, productionApi } from '../gateway/opendesign.ts';
 import { gatewayFor } from '../gateway/service.ts';
-import { clearOpenDesign3dDiscoveryCache, normalizeTripoAnimation } from '../gateway/opendesign-3d.ts';
+import { clearOpenDesign3dDiscoveryCache, discoverOpenDesign3d, discoverOpenDesignSpatial, discoverOpenDesignWorld, normalizeTripoAnimation } from '../gateway/opendesign-3d.ts';
+import { sortModelsWithinProviders } from '../shared/opendesign-models.ts';
 import {
   capabilityRun,
   registerCapabilityQuoteEstimator,
@@ -954,7 +961,7 @@ function makeTinyWav(): Buffer {
   return buf;
 }
 
-function makeTinyGlb(): Buffer {
+function makeTinyGlb(names = ['Idle']): Buffer {
   const json = JSON.stringify({
     asset: { version: '2.0' },
     meshes: [{ name: 'HeroMesh', primitives: [{ attributes: { POSITION: 0 } }] }],
@@ -963,7 +970,7 @@ function makeTinyGlb(): Buffer {
     buffers: [{ byteLength: 36 }],
     nodes: [{ name: 'mixamorigRightHand' }],
     skins: [{ joints: [0] }],
-    animations: [{ name: 'Idle', channels: [], samplers: [] }],
+    animations: names.map(name => ({ name, channels: [], samplers: [] })),
   });
   let jsonBuf = Buffer.from(json, 'utf8');
   const jsonPad = (4 - (jsonBuf.length % 4)) % 4;
@@ -982,6 +989,42 @@ function makeTinyGlb(): Buffer {
   binHeader.write('BIN\0', 4);
   return Buffer.concat([header, jsonHeader, jsonBuf, binHeader, binBuf]);
 }
+
+test('present_asset binds pinned clips and scoped workspace files to a durable conversation', () => fixture(async store => {
+  const api = service(store);
+  const chats = superAgentConversations(store);
+  const chat = await chats.create();
+  const other = await chats.create();
+  const cwd = path.join(store.directory, 'super-agent', 'work', chat.id);
+  await mkdir(cwd, { recursive: true });
+  const model = path.join(cwd, 'hero.glb');
+  await writeFile(model, makeTinyGlb(['Idle', 'Run']));
+  await writeFile(path.join(cwd, 'unknown.dat'), 'opaque');
+  const imported = await api.call('openmotion_asset_manage', { action: 'import', sourcePath: model, requestId: 'hero-glb' });
+  const ref = { assetId: imported.asset.id, versionId: imported.asset.currentVersionId };
+  const present = (source: Record<string, unknown>) => api.call('openmotion_asset_manage', { action: 'present_asset', conversationId: chat.id, ...source });
+  const [idle, run] = await Promise.all(['Idle', 'Run'].map(animation => present({ ...ref, animation })));
+  assert.equal(idle.artifact.kind, 'asset-3d');
+  assert.notEqual(idle.artifact.id, run.artifact.id);
+  const replay = await present({ ...ref, animation: 'Idle' });
+  assert.equal(replay.artifact.id, idle.artifact.id);
+  assert.ok(replay.artifact.presentedAt > idle.artifact.presentedAt);
+  const file = await present({ path: 'hero.glb', animation: 'Run' });
+  assert.equal(file.artifact.kind, 'workspace-file');
+  assert.equal(file.artifact.filePath, 'hero.glb');
+  assert.equal(new URL(file.artifact.url, 'http://localhost').searchParams.get('chatId'), chat.id);
+  for (const source of [{ ...ref, animation: 'missing' }, { path: 'hero.glb', animation: 'missing' }]) {
+    await assert.rejects(present(source), { availableAnimations: ['Idle', 'Run'], applied: false });
+  }
+  for (const source of [{ ...ref, path: 'hero.glb' }, { path: model }, { path: 'https://example.com/file.glb' }, { path: '../hero.glb' },
+    { path: 'unknown.dat' }, { path: 'hero.glb', conversationId: other.id }, { ...ref, versionId: chat.id }, { ...ref, conversationId: ref.assetId },
+    { ...ref, url: '/fake' }, { assetId: ref.assetId }, { ...ref, conversationId: undefined }]) await assert.rejects(present(source));
+  const saved = JSON.parse(await readFile(await chats.file(chat.id), 'utf8'));
+  assert.deepEqual(new Set(saved.messages.flatMap((message: { artifactIds: string[] }) => message.artifactIds)), new Set([idle.artifact.id, run.artifact.id, file.artifact.id]));
+  assert.equal(saved.messages.length, 3);
+  assert.equal(saved.activeArtifactId, file.artifact.id);
+  assert.equal((await chats.get(other.id)).artifacts.length, 0);
+}, false));
 
 test('sound-effects capability gates honestly on AMR audio_sound_effects and submits exact AMR #1161 contract', () =>
   fixture(async store => {
@@ -1908,7 +1951,7 @@ test('direct account sound-effects discovers via control-key probe, enforces 450
       if (url === `${productionApi}/api/v1/billing/summary`) {
         return Response.json({ membershipTier: 'plus', balanceUsd: '10.00', totalAvailableCreditsUsd: '10.00' });
       }
-      if (url === `${productionApi}/api/v1/media/models?include_audio=true`) {
+      if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
         assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer acct-sfx-control');
         return Response.json({
           models: [{ model: 'elevenlabs-sound-v3', kind: 'audio_sound_effects' }],
@@ -1973,19 +2016,17 @@ test('direct account sound-effects discovers via control-key probe, enforces 450
       const models = await account.models(true);
       assert.ok(models.some(m => m.id === 'account:elevenlabs-sound-v3' && m.kind === 'audio' && m.mode === 'text-to-audio'));
 
-      // >450-char prompt must fail before submitting any direct account SFX request.
-      const tooLong = await api.call('openmotion_capability_run', {
-        action: 'run',
-        requestId: 'acct-sfx-too-long',
-        capabilityId: 'sound-effects',
-        model: 'account:elevenlabs-sound-v3',
-        prompt: 'x'.repeat(451),
-      });
-      await gateway.tick();
-      await Promise.all([...gateway.active.values()].map(task => task.done));
-      const failedState = await api.call('openmotion_job_manage', { action: 'status', jobId: tooLong.job.id });
-      assert.equal(failedState.job.state, 'failed');
-      assert.match(failedState.job.error ?? '', /450/);
+      // >450-char prompt must reject pre-queue with OPTIONS_INVALID before creating or submitting any account SFX job.
+      await assert.rejects(
+        () => api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'acct-sfx-too-long',
+          capabilityId: 'sound-effects',
+          model: 'account:elevenlabs-sound-v3',
+          prompt: 'x'.repeat(451),
+        }),
+        /450/,
+      );
       assert.equal(sfxPosts.length, 0);
 
       // Valid prompt posts expected payload, polls /audio/tasks/{id}, and completes cleanly.
@@ -2248,6 +2289,2533 @@ test('3d-asset aligns with OpenDesign Cloud API + Tripo v3 contract: preset norm
       );
       assert.equal(submitted.length, submittedBeforeRejects, 'non-GLB operations, formats, and mismatched reference counts must fail fast before submitting paid tasks');
     } finally {
+      await gateway.close();
+    }
+  }));
+
+test('capability discovery and execution unlock live AMR-entitled account models on Go while keeping un-entitled capabilities gated', () =>
+  fixture(async store => {
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+
+    const accountFetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url === `${productionApi}/api/v1/workspaces`) return Response.json({ items: [] });
+      if (url === `${productionApi}/api/v1/billing/summary`) {
+        return Response.json({ membershipTier: 'go', balanceUsd: '0.00' });
+      }
+      if (url === `${productionApi}/api/v1/media/models?include_audio=true&expand=schema`) {
+        return Response.json({
+          models: [{
+            model: 'magi-2',
+            kind: 'video',
+            enabled: true,
+            capabilities: { max_input_images: 1, ratios: { values: ['16:9', '9:16', '1:1', 'adaptive'], default: '16:9' } },
+          }],
+        });
+      }
+      return new Response(`unexpected ${url}`, { status: 404 });
+    }) as typeof fetch;
+
+    const account = gateway.account = new OpenDesignAccount(store.directory, {
+      fetcher: accountFetch,
+      run: async args => {
+        if (args[0] === 'model') return JSON.stringify({ source: 'remote', data: [{ id: 'language-one' }] });
+        return '{}';
+      },
+    });
+
+    await mkdir(account.home, { recursive: true });
+    await writeFile(path.join(account.root, 'session.json'), JSON.stringify({ id: 'acct-go-session' }));
+    await writeFile(path.join(account.root, 'models.json'), '[]');
+    await writeFile(path.join(account.home, 'config.json'), JSON.stringify({
+      profiles: {
+        prod: {
+          apiUrl: productionApi,
+          user: { id: 'acct-go-user' },
+          controlKey: 'acct-go-control',
+          controlKeyId: 'acct-go-key-id',
+          runtimeKey: 'acct-go-runtime',
+        },
+      },
+    }));
+
+    try {
+      await gateway.status(false, { refreshAccount: true });
+
+      const listed = await api.call('openmotion_capability_discover', { action: 'list' });
+      const t2v = listed.capabilities.find((c: any) => c.id === 'text-to-video');
+      const i2v = listed.capabilities.find((c: any) => c.id === 'image-to-video');
+      const t2i = listed.capabilities.find((c: any) => c.id === 'text-to-image');
+      const music = listed.capabilities.find((c: any) => c.id === 'music');
+      assert.equal(t2v?.available, true);
+      assert.equal(t2v?.recommendedModel, 'account:magi-2');
+      assert.equal(i2v?.available, true);
+      assert.equal(i2v?.recommendedModel, 'account:magi-2');
+      assert.equal(t2i?.available, false);
+      assert.equal(t2i?.compatibleModelCount, 0);
+      assert.equal(music?.available, false);
+      assert.equal(music?.compatibleModelCount, 0);
+
+      const described = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-video' });
+      assert.deepEqual(described.capability.compatibleModels.map((m: any) => m.id), ['account:magi-2']);
+
+      const videoDryRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        capabilityId: 'text-to-video',
+        prompt: 'Sunset over neon harbor',
+        dryRun: true,
+      });
+      assert.equal(videoDryRun.dryRun, true);
+      assert.equal(videoDryRun.selectedModel, 'account:magi-2');
+
+      const rawDryRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        modality: 'video',
+        model: 'account:magi-2',
+        prompt: 'Sunset over neon harbor',
+        dryRun: true,
+      });
+      assert.equal(rawDryRun.dryRun, true);
+      assert.equal(rawDryRun.selectedModel, 'account:magi-2');
+
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          capabilityId: 'text-to-image',
+          prompt: 'Porcelain cup',
+          dryRun: true,
+        }),
+        /CAPABILITY_UNAVAILABLE/,
+      );
+    } finally {
+      await gateway.close();
+    }
+  }));
+
+test('cloudSpatialCatalog excludes disabled 3D and world models', async () => {
+  const fetcher = (async () => Response.json({
+    models: [
+      { model: 'tripo-3.0', kind: '3d_generations', enabled: false },
+      { model: 'tripo-3.1', kind: '3d_generations', enabled: true },
+      { model: 'worldlabs-atlas', kind: 'world_generations', enabled: false },
+      { model: 'worldlabs-atlas-pro', kind: 'world_generations' },
+    ],
+  })) as typeof fetch;
+
+  const catalog = await cloudSpatialCatalog(productionApi, 'test-token', fetcher);
+  assert.deepEqual(catalog.models3d.map(m => m.modelId), ['tripo-3.1']);
+  assert.deepEqual(catalog.modelsWorld.map(m => m.modelId), ['worldlabs-atlas-pro']);
+});
+
+test('spatial discovery cache is scoped to active credentials and drops stale results on account switch or sign-out', () => fixture(async store => {
+  clearOpenDesign3dDiscoveryCache();
+  const seenAuthHeaders: string[] = [];
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const auth = new Headers(init?.headers).get('authorization') ?? '';
+    seenAuthHeaders.push(auth);
+    if (url.endsWith('/api/v1/billing/summary')) {
+      return Response.json({ membershipTier: auth.includes('key-a') ? 'pro' : 'free', balanceUsd: '10.00' });
+    }
+    if (url.includes('/api/v1/media/models')) {
+      if (auth === 'Bearer key-a') {
+        return Response.json({
+          models: [
+            { model: 'tripo-3.0', kind: '3d_generations', enabled: true },
+            { model: 'worldlabs-atlas', kind: 'world_generations', enabled: true },
+          ],
+        });
+      }
+      return Response.json({ models: [] });
+    }
+    return new Response(`unexpected ${url}`, { status: 404 });
+  }) as typeof fetch;
+
+  const gateway = gatewayFor(store);
+  gateway.options.fetcher = fetcher;
+  const account = gateway.account = new OpenDesignAccount(store.directory, {
+    fetcher,
+    run: async args => {
+      if (args[0] === 'model') return JSON.stringify({ source: 'remote', data: [{ id: 'language-one' }] });
+      return '{}';
+    },
+  });
+
+  await mkdir(account.home, { recursive: true });
+  const writeAccountProfile = async (sessionId: string, controlKey: string, keyId: string) => {
+    await writeFile(path.join(account.root, 'session.json'), JSON.stringify({ id: sessionId }));
+    await writeFile(path.join(account.root, 'models.json'), '[]');
+    await writeFile(path.join(account.home, 'config.json'), JSON.stringify({
+      profiles: {
+        prod: {
+          apiUrl: productionApi,
+          user: { id: `${sessionId}-user` },
+          controlKey,
+          controlKeyId: keyId,
+          runtimeKey: `${controlKey}-runtime`,
+        },
+      },
+    }));
+  };
+
+  try {
+    let statusCalls = 0;
+    const origStatus = gateway.status.bind(gateway);
+    gateway.status = (async (...args: Parameters<typeof gateway.status>) => {
+      statusCalls += 1;
+      return origStatus(...args);
+    }) as typeof gateway.status;
+
+    await writeAccountProfile('session-a', 'key-a', 'key-id-a');
+    const first = await discoverOpenDesignSpatial(store, false);
+    assert.equal(first.live3d.available, true);
+    assert.equal(first.liveWorld.available, true);
+
+    // Cache hit must not re-run aggregate gateway.status() or re-fetch /api/v1/media/models.
+    const statusCallsAfterFirst = statusCalls;
+    const authCountAfterFirst = seenAuthHeaders.length;
+    const cachedHit = await discoverOpenDesignSpatial(store, false);
+    assert.equal(cachedHit.live3d.available, true);
+    assert.equal(cachedHit.liveWorld.available, true);
+    assert.equal(statusCalls, statusCallsAfterFirst);
+    assert.equal(seenAuthHeaders.length, authCountAfterFirst);
+
+    // Switch to account B without clearing the discovery cache; must not reuse account A's 60s cache
+    // and must evict account A's cached endpoint/key from the map.
+    await writeAccountProfile('session-b', 'key-b', 'key-id-b');
+    const switched = await discoverOpenDesignSpatial(store, false);
+    assert.equal(switched.live3d.available, false);
+    assert.equal(switched.liveWorld.available, false);
+
+    // Switching back to account A must re-probe rather than hitting a retained entry for account A.
+    const authCountBeforeReturn = seenAuthHeaders.length;
+    await writeAccountProfile('session-a', 'key-a', 'key-id-a');
+    const returned = await discoverOpenDesignSpatial(store, false);
+    assert.equal(returned.live3d.available, true);
+    assert.ok(seenAuthHeaders.slice(authCountBeforeReturn).includes('Bearer key-a'));
+
+    // Sign out without clearing the discovery cache; must immediately report unavailable.
+    await writeFile(path.join(account.home, 'config.json'), JSON.stringify({ profiles: {} }));
+    const signedOut = await discoverOpenDesign3d(store, false);
+    assert.equal(signedOut.available, false);
+    assert.ok(seenAuthHeaders.includes('Bearer key-a'));
+    assert.ok(seenAuthHeaders.includes('Bearer key-b'));
+  } finally {
+    clearOpenDesign3dDiscoveryCache();
+    await gateway.close();
+  }
+}));
+
+test('capabilityRun native-audio omits generate_audio on always-on audio models and dryRun enforces media request guards', () => fixture(async store => {
+  const gateway = gatewayFor(store);
+  gateway.options.fetcher = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith('/api/v1/media/models?include_audio=true&expand=schema')) {
+      return Response.json({
+        models: [
+          {
+            model: 'wan-2.7', kind: 'video',
+            capabilities: { durations: { values: [5, 2, 15], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9', '9:16'], default: '16:9' } },
+          },
+          {
+            model: 'doubao-seedance-2-5-260628', kind: 'video',
+            capabilities: { durations: { values: [5, 4, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9', '9:16'], default: '16:9' } },
+          },
+          { model: 'elevenlabs-sound-v3', kind: 'audio_sound_effects', capabilities: {} },
+          { model: 'elevenlabs-music-v2', kind: 'audio_music', capabilities: {} },
+        ],
+      });
+    }
+    throw new Error(`unexpected HTTP call: ${url}`);
+  }) as typeof fetch;
+  try {
+    await gateway.configureProvider('opendesign', { apiKey: 'fixture-key', baseUrl: 'https://cloud.example' });
+    await gateway.listModels({ provider: 'opendesign', refresh: true });
+
+    // native-audio on always-on wan-2.7 must NOT inject undeclared generate_audio=true.
+    const wanDry = await capabilityRun(store, {
+      action: 'run',
+      capabilityId: 'native-audio',
+      model: 'opendesign:wan-2.7',
+      prompt: 'Rain on rooftop',
+      dryRun: true,
+    }) as any;
+    assert.equal(wanDry.effectiveParameters.generate_audio, undefined);
+
+    // native-audio on toggleable Seedance 2.5 still sets generate_audio=true.
+    const seedanceDry = await capabilityRun(store, {
+      action: 'run',
+      capabilityId: 'native-audio',
+      model: 'opendesign:doubao-seedance-2-5-260628',
+      prompt: 'Rain on rooftop',
+      dryRun: true,
+    }) as any;
+    assert.equal(seedanceDry.effectiveParameters.generate_audio, true);
+
+    // dryRun must reject request-level guards identically to real submit (SFX >450 chars, wrong duration keys, music voice, video aspect_ratio).
+    await assert.rejects(
+      capabilityRun(store, {
+        action: 'run',
+        capabilityId: 'sound-effects',
+        model: 'opendesign:elevenlabs-sound-v3',
+        prompt: 'a'.repeat(451),
+        dryRun: true,
+      }),
+      /at most 450 characters/,
+    );
+    await assert.rejects(
+      capabilityRun(store, {
+        action: 'run',
+        capabilityId: 'sound-effects',
+        model: 'opendesign:elevenlabs-sound-v3',
+        prompt: 'Laser pew',
+        parameters: { duration: 2 },
+        dryRun: true,
+      }),
+      /uses parameters\.duration_seconds/,
+    );
+    await assert.rejects(
+      capabilityRun(store, {
+        action: 'run',
+        capabilityId: 'music',
+        model: 'opendesign:elevenlabs-music-v2',
+        prompt: 'Synth loop',
+        parameters: { voice: 'narrator' },
+        dryRun: true,
+      }),
+      /voice is only supported for speech models/,
+    );
+    await assert.rejects(
+      capabilityRun(store, {
+        action: 'run',
+        modality: 'video',
+        model: 'opendesign:wan-2.7',
+        prompt: 'Ocean waves',
+        parameters: { aspect_ratio: '16:9' },
+        dryRun: true,
+      }),
+      /use parameters\.ratio \(not aspect_ratio\)/,
+    );
+  } finally {
+    await gateway.close();
+  }
+}));
+
+test('gateway default model ranking (Plan A) prioritizes speed/stability/cost over lexicographical sort while preserving user Settings defaults and preset recommendations', () => fixture(async store => {
+  const api = service(store);
+  const gateway = gatewayFor(store);
+  gateway.options.detect = async () => [];
+  const fullCatalog = [
+    { model: 'gpt-image-2', kind: 'image', llm_description: 'Legacy general image generation.', recommended_capabilities: ['text_to_image', 'image_editing'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'gpt-image-2.6-flare', kind: 'image', llm_description: 'Fast, cost-effective image generation and editing supporting up to 16 reference images.', recommended_capabilities: ['text_to_image', 'image_editing', 'multi_reference', 'fast'], capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'gpt-image-2.6-sunburst', kind: 'image', llm_description: 'High-fidelity image generation and editing supporting up to 16 reference images.', recommended_capabilities: ['text_to_image', 'image_editing', 'multi_reference', 'high_quality'], capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'nano-banana-2', kind: 'image', llm_description: 'High-detail image generation and editing.', recommended_capabilities: ['text_to_image', 'image_editing', 'high_quality'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'nano-banana-2-lite', kind: 'image', llm_description: 'Fast, lower-cost 1K image generation and editing.', recommended_capabilities: ['text_to_image', 'image_editing', 'fast', 'budget'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.0', kind: 'image', llm_description: 'Balanced 2K image generation and editing.', recommended_capabilities: ['text_to_image', 'image_editing', 'balanced'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.0-flash', kind: 'image', llm_description: 'Ultra-fast, low-cost image generation and editing (up to 10 reference images).', recommended_capabilities: ['text_to_image', 'image_editing', 'fast', 'budget'], capabilities: { edits: true, max_input_images: 10 } },
+    { model: 'seedream-5.0-pro', kind: 'image', llm_description: 'Premium 1K/2K image generation for higher visual fidelity.', recommended_capabilities: ['text_to_image', 'image_editing', 'high_quality'], capabilities: { edits: true, max_input_images: 5 } },
+    { model: 'seedream-5.5', kind: 'image', llm_description: 'Latest-generation low-cost 1K/2K image generation, up to 1 reference image.', recommended_capabilities: ['text_to_image', 'image_editing', 'budget'], capabilities: { edits: true, max_input_images: 1 } },
+    { model: 'seedream-6.0-future', kind: 'image', llm_description: 'Next-gen 4K studio image synthesis with ultra-sharp typography.', recommended_capabilities: ['text_to_image', 'image_editing', '4k', 'typography'], capabilities: { edits: true, max_input_images: 4 } },
+    { model: 'gpt-image-2-6-flare', kind: 'image', capabilities: { edits: true, max_input_images: 16 } },
+    { model: 'doubao-seedance-2-5-260628', kind: 'video', llm_description: 'High-quality 480p/720p/1080p video (4-30s).', recommended_capabilities: ['text_to_video', 'image_to_video', 'long_duration', 'high_quality'], capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'doubao-seedance-2-5-flash-261115', kind: 'video', llm_description: 'Fast, budget-friendly 480p/720p video (4-30s).', recommended_capabilities: ['text_to_video', 'image_to_video', 'fast', 'budget'], capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['480p', '720p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'magi-2', kind: 'video', llm_description: 'Native 1080p video generation (4-5s).', recommended_capabilities: ['text_to_video', 'image_to_video', '1080p'], capabilities: { max_input_images: 5, durations: { values: [4, 5], default: 4 }, resolutions: { values: ['1080p'], default: '1080p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'wan-2.7', kind: 'video', llm_description: 'Versatile 720p/1080p video (2-15s).', recommended_capabilities: ['text_to_video', 'image_to_video', '1080p'], capabilities: { max_input_images: 1, durations: { values: [5, 10], default: 5 }, resolutions: { values: ['720p', '1080p'], default: '720p' }, ratios: { values: ['16:9'], default: '16:9' } } },
+    { model: 'byteplus-tts-2', kind: 'audio_speech', llm_description: 'Low-cost, fast multilingual TTS.', recommended_capabilities: ['text_to_speech', 'budget', 'fast'] },
+    { model: 'elevenlabs-v3', kind: 'audio_speech', llm_description: 'Expressive, high-naturalness multilingual TTS.', recommended_capabilities: ['text_to_speech', 'high_quality', 'multilingual'] },
+    { model: 'elevenlabs-music-v2', kind: 'audio_music', llm_description: 'Text-to-music generation for background scores.', recommended_capabilities: ['text_to_music'] },
+  ];
+
+  gateway.options.fetcher = (async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes('/api/v1/media/models')) {
+      return Response.json({ models: fullCatalog });
+    }
+    return Response.json({ error: `unexpected ${url}` }, { status: 404 });
+  }) as typeof fetch;
+
+  await gateway.configureProvider('opendesign', { apiKey: 'sk-test-plan-a', baseUrl: 'https://amr-mock.example.com', enabled: true });
+  await gateway.listModels({ provider: 'opendesign', refresh: true });
+
+  try {
+    // 1. Discover list & describe follow Plan A instead of lexicographical gpt-image-2 / byteplus-tts-2
+    const listed = await api.call('openmotion_capability_discover', { action: 'list' });
+    const byId = new Map<string, any>(listed.capabilities.map((c: any) => [c.id, c]));
+    assert.equal(byId.get('text-to-image')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('image-edit')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('text-to-video')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
+    assert.equal(byId.get('image-to-video')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
+    assert.equal(byId.get('speech')?.recommendedModel, 'opendesign:elevenlabs-v3');
+    // Prompt-preset capabilities filter dynamically via modelRequires and share the unified top-3 fallback
+    assert.equal(byId.get('remove-background')?.recommendedModel, 'opendesign:gpt-image-2.6-flare');
+    assert.equal(byId.get('image-blend')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('relight')?.recommendedModel, 'opendesign:seedream-5.0-flash');
+    assert.equal(byId.get('camera-control')?.recommendedModel, 'opendesign:doubao-seedance-2-5-flash-261115');
+
+    const t2iDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-image' });
+    const t2iIds = t2iDesc.capability.compatibleModels.map((m: any) => m.modelId);
+    // Top 3 workhorse defaults come first; all remaining models stay discoverable for agent choice
+    assert.deepEqual(t2iIds.slice(0, 3), ['seedream-5.0-flash', 'seedream-5.5', 'gpt-image-2.6-flare']);
+    assert.ok(t2iIds.includes('seedream-6.0-future'));
+    assert.ok(t2iIds.includes('gpt-image-2'));
+    // Server-published llm_description, recommended_capabilities and maxInputImages flow through to agents
+    const futureModel = t2iDesc.capability.compatibleModels.find((m: any) => m.modelId === 'seedream-6.0-future');
+    assert.equal(futureModel?.description, 'Next-gen 4K studio image synthesis with ultra-sharp typography.');
+    assert.deepEqual(futureModel?.recommendedCapabilities, ['text_to_image', 'image_editing', '4k', 'typography']);
+    assert.equal(futureModel?.maxInputImages, 4);
+
+    const editDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'image-edit' });
+    const editIds = editDesc.capability.compatibleModels.map((m: any) => m.modelId);
+    assert.deepEqual(editIds.slice(0, 3), ['seedream-5.0-flash', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']);
+    const sunburstEdit = editDesc.capability.compatibleModels.find((m: any) => m.modelId === 'gpt-image-2.6-sunburst');
+    assert.equal(sunburstEdit?.maxInputImages, 16);
+    assert.ok(sunburstEdit?.recommendedCapabilities?.includes('multi_reference'));
+
+    // listModels search matches server-published recommended_capabilities tags
+    const typographySearch = await gateway.listModels({ provider: 'opendesign', query: 'typography' });
+    assert.deepEqual(typographySearch.models.map(m => m.modelId), ['seedream-6.0-future']);
+
+    const vidDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-video' });
+    assert.deepEqual(
+      vidDesc.capability.compatibleModels.map((m: any) => m.modelId),
+      ['doubao-seedance-2-5-flash-261115', 'magi-2', 'doubao-seedance-2-5-260628', 'wan-2.7'],
+    );
+
+    const speechDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'speech' });
+    assert.deepEqual(
+      speechDesc.capability.compatibleModels.map((m: any) => m.modelId),
+      ['elevenlabs-v3', 'byteplus-tts-2'],
+    );
+
+    // 2. status().capabilities & listModels() follow Plan A within each provider and keep audio speech ahead of music
+    const status = await gateway.status();
+    assert.equal(status.capabilities.find(c => c.modality === 'image')?.selectedModelId, 'opendesign:seedream-5.0-flash');
+    assert.equal(status.capabilities.find(c => c.modality === 'video')?.selectedModelId, 'opendesign:doubao-seedance-2-5-flash-261115');
+    assert.equal(status.capabilities.find(c => c.modality === 'audio')?.selectedModelId, 'opendesign:elevenlabs-v3');
+    const listedImages = await gateway.listModels({ provider: 'opendesign', modality: 'image' });
+    assert.deepEqual(listedImages.models.slice(0, 3).map(m => m.modelId), ['seedream-5.0-flash', 'seedream-5.5', 'gpt-image-2.6-flare']);
+
+    // 3. Dry-run & quote without explicit model default to Plan A #1, and parameter-constrained video skips incompatible Flash
+    const dryDefault = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-image',
+      prompt: 'Fantasy treasure chest icon',
+      dryRun: true,
+    });
+    assert.equal(dryDefault.selectedModel, 'opendesign:seedream-5.0-flash');
+
+    const dryVideo1080p = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-video',
+      prompt: 'Glowing crystal floating in cave',
+      parameters: { resolution: '1080p' },
+      dryRun: true,
+    });
+    assert.equal(dryVideo1080p.selectedModel, 'opendesign:magi-2');
+
+    const dryVideo1080p10s = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-video',
+      prompt: 'Glowing crystal floating in cave',
+      parameters: { resolution: '1080p', duration: 10 },
+      dryRun: true,
+    });
+    assert.equal(dryVideo1080p10s.selectedModel, 'opendesign:doubao-seedance-2-5-260628');
+
+    const quoteDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
+    assert.equal(quoteDefault.quote.selectedModel, 'opendesign:seedream-5.0-flash');
+    const quoteVideo1080p = await api.call('openmotion_capability_discover', {
+      action: 'quote',
+      capabilityId: 'text-to-video',
+      parameters: { resolution: '1080p' },
+    });
+    assert.equal(quoteVideo1080p.quote.selectedModel, 'opendesign:magi-2');
+    await assert.rejects(
+      api.call('openmotion_capability_discover', {
+        action: 'quote',
+        capabilityId: 'image-edit',
+        model: 'opendesign:seedream-5.5',
+        referenceCount: 2,
+      }),
+      /CAPABILITY_MODEL_INCOMPATIBLE/,
+    );
+
+    // 4. User Settings default route ALWAYS overrides Plan A for model capabilities, never presets, and quote honors referenceCount
+    await gateway.setRoute('image', 'opendesign:seedream-5.5');
+    const listedUserDefault = await api.call('openmotion_capability_discover', { action: 'list', modality: 'image' });
+    assert.equal(
+      listedUserDefault.capabilities.find((c: any) => c.id === 'text-to-image')?.recommendedModel,
+      'opendesign:seedream-5.5',
+    );
+    assert.equal(
+      listedUserDefault.capabilities.find((c: any) => c.id === 'remove-background')?.recommendedModel,
+      'opendesign:gpt-image-2.6-flare',
+    );
+    const quoteUserDefault = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'text-to-image' });
+    assert.equal(quoteUserDefault.quote.selectedModel, 'opendesign:seedream-5.5');
+    const quoteMultiRef = await api.call('openmotion_capability_discover', { action: 'quote', capabilityId: 'image-edit', referenceCount: 2 });
+    assert.equal(quoteMultiRef.quote.selectedModel, 'opendesign:seedream-5.0-flash');
+    const dryUserDefault = await api.call('openmotion_capability_run', {
+      action: 'run',
+      capabilityId: 'text-to-image',
+      prompt: 'Fantasy treasure chest icon',
+      dryRun: true,
+    });
+    assert.equal(dryUserDefault.selectedModel, 'opendesign:seedream-5.5');
+    assert.equal(
+      (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
+      'opendesign:seedream-5.5',
+    );
+
+    // 5. Configured OpenDesign outranks local Codex in status().capabilities when no user route is set; explicit Codex route still works
+    await gateway.setRoute('image', null);
+    gateway.options.detect = async () => [
+      { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
+    ];
+    await gateway.agents(true);
+    assert.equal(
+      (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
+      'opendesign:seedream-5.0-flash',
+    );
+    await gateway.setRoute('image', 'codex:image-generation');
+    assert.equal(
+      (await gateway.status()).capabilities.find(c => c.modality === 'image')?.selectedModelId,
+      'codex:image-generation',
+    );
+    await gateway.setRoute('image', null);
+
+    // 6. sortModelsWithinProviders preserves exact cross-provider slot interleaving (prevents Super Agent 80-row pagination eviction)
+    const interleaved = [
+      { id: 'codex:image-generation', provider: 'codex', modelId: 'image-generation', modality: 'image', mode: 'text-to-image' },
+      { id: 'atlascloud:a0', provider: 'atlascloud', modelId: 'a0', modality: 'image', mode: 'text-to-image' },
+      { id: 'fal:fal-ai/kokoro/american-english', provider: 'fal', modelId: 'fal-ai/kokoro/american-english', modality: 'audio', mode: 'text-to-speech' },
+      { id: 'opendesign:gpt-image-2', provider: 'opendesign', modelId: 'gpt-image-2', modality: 'image', mode: 'text-to-image' },
+      ...Array.from({ length: 79 }, (_, i) => ({
+        id: `atlascloud:cached-${i}`, provider: 'atlascloud', modelId: `cached-${i}`, modality: 'image', mode: 'text-to-image',
+      })),
+      { id: 'opendesign:seedream-5.0-flash', provider: 'opendesign', modelId: 'seedream-5.0-flash', modality: 'image', mode: 'text-to-image' },
+    ];
+    const sortedInterleaved = sortModelsWithinProviders(interleaved);
+    assert.equal(sortedInterleaved[0].id, 'codex:image-generation');
+    assert.equal(sortedInterleaved[2].id, 'fal:fal-ai/kokoro/american-english');
+    assert.equal(sortedInterleaved[3].id, 'opendesign:seedream-5.0-flash');
+    assert.equal(sortedInterleaved.at(-1)?.id, 'opendesign:gpt-image-2');
+
+    // 7. Raw gateway.submit with explicit mode and omitted model swaps from default speech to matching music model
+    const rawMusicJob = await gateway.submit({
+      library: { title: 'Retro Loop' },
+      modality: 'audio',
+      mode: 'text-to-audio',
+      prompt: 'Upbeat retro game loop',
+      idempotencyKey: 'raw-audio-mode-swap-1',
+    });
+    assert.equal(rawMusicJob.model.id, 'opendesign:elevenlabs-music-v2');
+  } finally {
+    await gateway.close();
+  }
+}, false));
+
+test('capabilityRun, Phase1 v1, and POST /motion-api/capabilities/run strictly reject non-boolean dryRun values without billing', () =>
+  fixture(async store => {
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    let codexInvocations = 0;
+    gateway.options.detect = async () => [
+      { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
+    ];
+    gateway.options.codex = async () => {
+      codexInvocations += 1;
+      return readFile(await makePng(store.directory, 'should-not-bill.png', 'red'));
+    };
+
+    const invalidDryRuns: unknown[] = ['true', 'false', 1, 0, null, '', {}, []];
+    let studioAlive = true;
+    const server = createServer((req, res) => {
+      void serverHandler(req, res, store, {
+        studio: { alive: () => studioAlive } as any,
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    try {
+      // 1. Direct capabilityRun and Phase1 v1 call reject every non-boolean dryRun (including explicit null) with 0 jobs submitted
+      for (const [index, badDryRun] of invalidDryRuns.entries()) {
+        const basePayload = {
+          model: 'codex:image-generation',
+          modality: 'image',
+          prompt: 'Strict dryRun check',
+          requestId: `req-strict-dry-${index}`,
+          dryRun: badDryRun,
+        };
+        await assert.rejects(
+          capabilityRun(store, { action: 'run', ...basePayload }),
+          (err: any) => err?.code === 'INVALID_ARGUMENT' && err?.invalid_field === 'dryRun' && err?.validation_rule === 'invalid_type',
+          `capabilityRun must reject dryRun=${JSON.stringify(badDryRun)}`,
+        );
+        await assert.rejects(
+          api.call('openmotion_capability_run', basePayload),
+          (err: any) => err?.code === 'INVALID_ARGUMENT' && err?.invalid_field === 'dryRun' && err?.validation_rule === 'invalid_type',
+          `openmotion_capability_run must reject dryRun=${JSON.stringify(badDryRun)}`,
+        );
+      }
+
+      // 2. Studio HTTP POST /motion-api/capabilities/run rejects non-boolean dryRun with HTTP 400 (even with valid requestId)
+      for (const [index, badDryRun] of invalidDryRuns.entries()) {
+        const res = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+          body: JSON.stringify({
+            model: 'codex:image-generation',
+            modality: 'image',
+            prompt: 'HTTP strict dryRun check',
+            requestId: `req-http-dry-${index}`,
+            dryRun: badDryRun,
+          }),
+        });
+        const body = await res.json();
+        assert.equal(res.status, 400, `HTTP route must return 400 for dryRun=${JSON.stringify(badDryRun)}`);
+        assert.equal(body.code, 'INVALID_ARGUMENT');
+        assert.equal(body.invalid_field, 'dryRun');
+        assert.equal(body.validation_rule, 'invalid_type');
+      }
+
+      // 3. Valid dryRun=true succeeds with HTTP 200 without requestId; dryRun=false without requestId fails on requestId
+      const validDryRes = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({
+          model: 'codex:image-generation',
+          modality: 'image',
+          prompt: 'Valid dry run',
+          dryRun: true,
+        }),
+      });
+      assert.equal(validDryRes.status, 200);
+      assert.equal((await validDryRes.json()).dryRun, true);
+
+      const explicitFalseNoReq = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({
+          model: 'codex:image-generation',
+          modality: 'image',
+          prompt: 'Missing requestId',
+          dryRun: false,
+        }),
+      });
+      assert.equal(explicitFalseNoReq.status, 400);
+      assert.equal((await explicitFalseNoReq.json()).invalid_field, 'requestId');
+
+      // 4. When Studio is closed, non-boolean dryRun still returns HTTP 400 (not 503), while dryRun=true returns 200 and omitted dryRun returns 503
+      studioAlive = false;
+      for (const badDryRun of ['true', 1, null]) {
+        const closedBad = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+          body: JSON.stringify({
+            model: 'codex:image-generation',
+            modality: 'image',
+            prompt: 'Closed studio invalid dryRun',
+            requestId: 'req-closed-bad',
+            dryRun: badDryRun,
+          }),
+        });
+        const body = await closedBad.json();
+        assert.equal(closedBad.status, 400, `Closed studio must return 400 for dryRun=${JSON.stringify(badDryRun)}`);
+        assert.equal(body.code, 'INVALID_ARGUMENT');
+        assert.equal(body.invalid_field, 'dryRun');
+      }
+
+      const closedDry = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({
+          model: 'codex:image-generation',
+          modality: 'image',
+          prompt: 'Closed studio valid dryRun',
+          dryRun: true,
+        }),
+      });
+      assert.equal(closedDry.status, 200);
+      assert.equal((await closedDry.json()).dryRun, true);
+
+      const closedLive = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({
+          model: 'codex:image-generation',
+          modality: 'image',
+          prompt: 'Closed studio live run',
+          requestId: 'req-closed-live',
+        }),
+      });
+      assert.equal(closedLive.status, 503);
+
+      assert.equal(codexInvocations, 0, 'Non-boolean dryRun and dryRun=true must never invoke paid provider');
+      assert.equal((await gateway.listJobs()).length, 0, 'Zero jobs must be created');
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await gateway.close();
+    }
+  }, false));
+
+test('signed-in account auto-refreshes stale pre-upgrade and TTL-expired media snapshots to expose live AMR metadata and new models', () =>
+  fixture(async store => {
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+
+    let mediaFetchCount = 0;
+    let velaRunCount = 0;
+    let serveNewModel = false;
+    let failNextFetch = false;
+
+    const accountFetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/billing/summary')) {
+        return Response.json({ membershipTier: 'plus', balanceUsd: '10.00' });
+      }
+      if (url.includes('/api/v1/media/models')) {
+        mediaFetchCount += 1;
+        if (failNextFetch) return new Response('upstream unavailable', { status: 503 });
+        return Response.json({
+          models: [
+            {
+              model: 'gpt-image-2.6-sunburst',
+              kind: 'image',
+              llm_description: 'High-fidelity image generation and editing supporting up to 16 reference images.',
+              recommended_capabilities: ['text_to_image', 'image_editing', 'multi_reference', 'high_quality'],
+              capabilities: { edits: true, max_input_images: 16 },
+            },
+            {
+              model: 'seedream-5.0-flash',
+              kind: 'image',
+              llm_description: 'Ultra-fast, low-cost image generation and editing (up to 10 reference images).',
+              recommended_capabilities: ['text_to_image', 'image_editing', 'fast', 'budget'],
+              capabilities: { edits: true, max_input_images: 10 },
+            },
+            ...(serveNewModel ? [{
+              model: 'seedream-6.0-new',
+              kind: 'image',
+              llm_description: 'Newly launched 4K model.',
+              recommended_capabilities: ['text_to_image', '4k'],
+              capabilities: { edits: true, max_input_images: 8 },
+            }] : []),
+          ],
+        });
+      }
+      return new Response(`unexpected ${url}`, { status: 404 });
+    }) as typeof fetch;
+
+    const account = gateway.account = new OpenDesignAccount(store.directory, {
+      fetcher: accountFetch,
+      mediaCatalogTtlMs: 25,
+      run: async () => {
+        velaRunCount += 1;
+        throw new Error('HTTP-only media catalog refresh should not spawn vela CLI');
+      },
+    });
+
+    await mkdir(account.home, { recursive: true });
+    await writeFile(path.join(account.root, 'session.json'), JSON.stringify({
+      id: 'acct-plus-upgrade',
+      catalogPlan: 'plus',
+      confirmedPlan: 'plus',
+      catalogRevision: 'rev-pre-upgrade',
+    }));
+    // Seed a legacy pre-upgrade catalog-snapshot.json with NO mediaCatalogSchemaVersion / description / recommendedCapabilities.
+    await writeFile(path.join(account.root, 'catalog-snapshot.json'), JSON.stringify({
+      id: 'acct-plus-upgrade',
+      catalogPlan: 'plus',
+      catalogRevision: 'rev-pre-upgrade',
+      models: [
+        { id: 'account:claude-opus-5-5', provider: 'account', modelId: 'claude-opus-5-5', label: 'claude-opus-5-5', kind: 'text', enabled: true, source: 'live' },
+        { id: 'account:seedream-5.0-flash', provider: 'account', modelId: 'seedream-5.0-flash', label: 'seedream-5.0-flash', kind: 'image', enabled: true, source: 'live', mode: 'text-to-image', supportsImageReference: true, maxInputImages: 10 },
+      ],
+    }));
+    await writeFile(path.join(account.home, 'config.json'), JSON.stringify({
+      profiles: {
+        prod: {
+          apiUrl: productionApi,
+          user: { id: 'acct-plus-user' },
+          controlKey: 'acct-plus-control',
+          controlKeyId: 'acct-plus-key-id',
+          runtimeKey: 'acct-plus-runtime',
+        },
+      },
+    }));
+
+    try {
+      // 1. First describe call detects schema-stale pre-upgrade snapshot, refreshes via HTTP only, and returns live metadata immediately.
+      const firstDescribe = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-image' });
+      assert.equal(mediaFetchCount, 1);
+      assert.equal(velaRunCount, 0);
+      const sunburst = firstDescribe.capability.compatibleModels.find((m: any) => m.modelId === 'gpt-image-2.6-sunburst');
+      assert.equal(sunburst?.description, 'High-fidelity image generation and editing supporting up to 16 reference images.');
+      assert.deepEqual(sunburst?.recommendedCapabilities, ['text_to_image', 'image_editing', 'multi_reference', 'high_quality']);
+      assert.equal(sunburst?.maxInputImages, 16);
+
+      // Text models and verified catalogPlan are preserved across media-only refresh.
+      const allAccountModels = await account.models();
+      assert.ok(allAccountModels.some(m => m.id === 'account:claude-opus-5-5' && m.kind === 'text'));
+      assert.equal(await account.catalogVerifiedForPlan('plus'), true);
+
+      // 2. After TTL expires, summary(true) refreshes and picks up a newly launched AMR model automatically.
+      serveNewModel = true;
+      await new Promise(resolve => setTimeout(resolve, 40));
+      await account.summary(true);
+      assert.equal(mediaFetchCount, 2);
+      const afterNew = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-image' });
+      const newModel = afterNew.capability.compatibleModels.find((m: any) => m.modelId === 'seedream-6.0-new');
+      assert.equal(newModel?.description, 'Newly launched 4K model.');
+      assert.deepEqual(newModel?.recommendedCapabilities, ['text_to_image', '4k']);
+
+      // 3. On transient failure after TTL expiry, cached models stay intact and cooldown prevents tight retry loops.
+      failNextFetch = true;
+      await new Promise(resolve => setTimeout(resolve, 40));
+      await account.summary(true);
+      const countAfterFailure = mediaFetchCount;
+      await account.summary(true);
+      assert.equal(mediaFetchCount, countAfterFailure, 'failure cooldown should prevent immediate retry');
+      const stillCached = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'text-to-image' });
+      assert.ok(stillCached.capability.compatibleModels.some((m: any) => m.modelId === 'seedream-6.0-new'));
+    } finally {
+      await gateway.close();
+    }
+  }));
+
+test('media-only refresh never cancels an in-flight full account models(true) sync', () =>
+  fixture(async store => {
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+
+    let releaseFullSync!: () => void;
+    const fullSyncGate = new Promise<void>(resolve => { releaseFullSync = resolve; });
+    let mediaFetchCalls = 0;
+
+    const account = gateway.account = new OpenDesignAccount(store.directory, {
+      mediaCatalogTtlMs: 10,
+      fetcher: (async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/media/models')) {
+          mediaFetchCalls += 1;
+          return Response.json({
+            models: [
+              {
+                model: 'seedream-5.0-flash',
+                kind: 'image',
+                llm_description: 'Ultra-fast image model.',
+                recommended_capabilities: ['text_to_image', 'fast'],
+                capabilities: { edits: true, max_input_images: 10 },
+              },
+            ],
+          });
+        }
+        return new Response(`unexpected ${url}`, { status: 404 });
+      }) as typeof fetch,
+      run: async () => {
+        await fullSyncGate;
+        return JSON.stringify({ source: 'remote', data: [{ id: 'fresh-llm-after-full-sync', label: 'Fresh LLM' }] });
+      },
+    });
+
+    await mkdir(account.home, { recursive: true });
+    await writeFile(path.join(account.root, 'session.json'), JSON.stringify({
+      id: 'acct-concurrent-sync',
+      catalogPlan: 'plus',
+      confirmedPlan: 'plus',
+      catalogRevision: 'rev-old',
+    }));
+    await writeFile(path.join(account.root, 'catalog-snapshot.json'), JSON.stringify({
+      id: 'acct-concurrent-sync',
+      catalogPlan: 'plus',
+      catalogRevision: 'rev-old',
+      models: [
+        { id: 'account:stale-llm', provider: 'account', modelId: 'stale-llm', label: 'Stale LLM', kind: 'text', enabled: true, source: 'live' },
+      ],
+    }));
+    await writeFile(path.join(account.home, 'config.json'), JSON.stringify({
+      profiles: {
+        prod: {
+          apiUrl: productionApi,
+          user: { id: 'acct-concurrent-user' },
+          controlKey: 'acct-concurrent-control',
+          controlKeyId: 'acct-concurrent-key-id',
+          runtimeKey: 'acct-concurrent-runtime',
+        },
+      },
+    }));
+
+    try {
+      // Start a slow full sync, then read mediaModels() while it is still unresolved.
+      const fullSyncPromise = account.models(true);
+      await account.mediaModels();
+      releaseFullSync();
+      await fullSyncPromise;
+
+      const finalModels = await account.models();
+      assert.ok(finalModels.some(m => m.id === 'account:fresh-llm-after-full-sync'), 'full sync text model must commit');
+      const flash = finalModels.find(m => m.id === 'account:seedream-5.0-flash');
+      assert.equal(flash?.description, 'Ultra-fast image model.');
+      assert.equal(mediaFetchCalls, 1, 'mediaModels() should yield while full sync is already in flight');
+    } finally {
+      await gateway.close();
+    }
+  }));
+
+test('3d-asset terminal failure prevents double-counted failure retries, rig/legacy checkpoints resume safely, official AMR retries submit/PUT/commit with credential recheck, and 404 asset_not_found preserves fingerprint while invalidating upload', () =>
+  fixture(async store => {
+    clearOpenDesign3dDiscoveryCache();
+    const events: any[] = [];
+    const tracking = createTracker({
+      registry: omEvents,
+      entrypoint: 'mcp',
+      enabled: true,
+      flushIntervalMs: 0,
+      send: async batch => { events.push(...batch); return 'accepted'; },
+    });
+    const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=', 'base64');
+    const jsonChunk = Buffer.from('{"asset":{"version":"2.0"}} ');
+    const minimalGlb = Buffer.alloc(12 + 8 + jsonChunk.length);
+    minimalGlb.writeUInt32LE(0x46546c67, 0);
+    minimalGlb.writeUInt32LE(2, 4);
+    minimalGlb.writeUInt32LE(minimalGlb.length, 8);
+    minimalGlb.writeUInt32LE(jsonChunk.length, 12);
+    minimalGlb.writeUInt32LE(0x4e4f534a, 16);
+    jsonChunk.copy(minimalGlb, 20);
+
+    const gateway = gatewayFor(store, tracking);
+    gateway.options.detect = async () => [];
+    gateway.options.pollMs = 1;
+
+    // 1. Terminal remote failure records checkpoint.terminalFailure so same-requestId retry fails locally with NOT_RESUMABLE (0 network calls, 0 duplicate media_generation_result)
+    let t2mPosts = 0;
+    let t2mPolls = 0;
+    gateway.options.fetcher = (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/v1/media/models')) {
+        return Response.json({ models: [{ model: 'tripo-3.0', kind: '3d_generations', enabled: true }] });
+      }
+      if (url.endsWith('/api/v1/media/3d/tasks') && method === 'POST') {
+        t2mPosts++;
+        return Response.json({ task_id: 'tripo_dead_1', status: 'queued' }, { status: 202 });
+      }
+      if (url.endsWith('/api/v1/media/3d/tasks/tripo_dead_1')) {
+        t2mPolls++;
+        return Response.json({ status: 'failed', error: { code: 'upstream_error', message: 'mesh failed' } });
+      }
+      return new Response(`unexpected ${method} ${url}`, { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      await gateway.configureProvider('opendesign', { apiKey: 'od-3d-key', baseUrl: productionApi, enabled: true });
+
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-term-1', prompt: 'broken statue', parameters: { slim: false } }, tracking, 'mcp'),
+        /terminal/i,
+      );
+      assert.equal(t2mPosts, 1);
+      assert.equal(t2mPolls, 1);
+
+      // Reusing same requestId must fail fast locally with NOT_RESUMABLE and make ZERO HTTP requests
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-term-1', prompt: 'broken statue', parameters: { slim: false } }, tracking, 'mcp'),
+        (err: any) => err?.code === 'NOT_RESUMABLE' && /already ended in terminal state/i.test(err.message),
+      );
+      assert.equal(t2mPosts, 1, 'terminal checkpoint must not resubmit');
+      assert.equal(t2mPolls, 1, 'terminal checkpoint must not re-poll dead remote task');
+
+      while (tracking.pending() > 0) await tracking.flush();
+      const termResults = events.filter(e => e.event === 'media_generation_result' && e.properties.executor_kind === 'script');
+      const termRejects = events.filter(e => e.event === 'media_generation_rejected' && e.properties.rejection_reason === 'NOT_RESUMABLE');
+      assert.equal(termResults.length, 1, 'dead remote 3D task must emit exactly 1 media_generation_result failure');
+      assert.equal(termRejects.length, 1, 'same-requestId retry after terminal failure must emit NOT_RESUMABLE rejection');
+
+      // 2. Rig with existing uncompleted checkpoint.baseTaskId must poll baseTaskId first and NEVER launch rig if base fails
+      let rigSubmitted = false;
+      let failAllPolls = true;
+      gateway.options.fetcher = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes('/api/v1/media/models')) {
+          return Response.json({ models: [{ model: 'tripo-3.0', kind: '3d_generations', enabled: true }] });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks') && method === 'POST') {
+          const body = JSON.parse(String(init?.body ?? '{}'));
+          if (body.operation === 'rig') {
+            rigSubmitted = true;
+            return Response.json({ task_id: 'tripo_rig_bad', status: 'queued' }, { status: 202 });
+          }
+          return Response.json({ task_id: 'tripo_base_unfin', status: 'queued' }, { status: 202 });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks/tripo_base_unfin')) {
+          if (failAllPolls) throw new TypeError('terminated');
+          return Response.json({ status: 'failed', error: { code: 'upstream_error', message: 'base died' } });
+        }
+        return new Response(`unexpected ${method} ${url}`, { status: 404 });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-rig-guard', options: { operation: 'rig' }, prompt: 'knight', parameters: { slim: false } }, tracking, 'mcp'),
+        /terminated/,
+      );
+      failAllPolls = false;
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-rig-guard', options: { operation: 'rig' }, prompt: 'knight', parameters: { slim: false } }, tracking, 'mcp'),
+        /terminal/i,
+      );
+      assert.equal(rigSubmitted, false, 'rig must never be submitted for an uncompleted/failed baseTaskId');
+
+      // 3. Legacy upgrade checkpoint with { baseTaskId, rigTaskId, retargetTaskId } (no completion flags) resumes retarget directly even if baseTaskId already expired (404)
+      let legacyStep = 0;
+      let polledExpiredBase = false;
+      gateway.options.fetcher = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes('/api/v1/media/models')) {
+          return Response.json({ models: [{ model: 'tripo-3.0', kind: '3d_generations', enabled: true }] });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks') && method === 'POST') {
+          const body = JSON.parse(String(init?.body ?? '{}'));
+          if (body.operation === 'text_to_model') return Response.json({ task_id: 'legacy_base_1', status: 'queued' }, { status: 202 });
+          if (body.operation === 'rig') return Response.json({ task_id: 'legacy_rig_1', status: 'queued' }, { status: 202 });
+          if (body.operation === 'retarget') return Response.json({ task_id: 'legacy_retarget_1', status: 'queued' }, { status: 202 });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks/legacy_base_1')) {
+          if (legacyStep === 1) {
+            polledExpiredBase = true;
+            return new Response(JSON.stringify({ error: { code: '3d_task_not_found' } }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+          }
+          return Response.json({ status: 'succeeded', artifacts: [] });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks/legacy_rig_1')) {
+          return Response.json({ status: 'succeeded', artifacts: [] });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks/legacy_retarget_1')) {
+          if (legacyStep === 0) throw new TypeError('terminated');
+          return Response.json({ status: 'succeeded', artifacts: [{ name: 'model', format: 'glb', content_path: '/api/v1/media/3d/content/legacy.glb' }] });
+        }
+        if (url.endsWith('/api/v1/media/3d/content/legacy.glb')) {
+          return new Response(minimalGlb, { status: 200, headers: { 'Content-Type': 'model/gltf-binary' } });
+        }
+        return new Response(`unexpected ${method} ${url}`, { status: 404 });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-legacy-rt', options: { rigPreset: 'mixamo-idle' }, prompt: 'hero', parameters: { slim: false } }, tracking, 'mcp'),
+        /terminated/,
+      );
+      // Strip completion flags to simulate a pre-upgrade checkpoint containing all 3 task IDs
+      const legacyCpPath = path.join(store.directory, 'assets', 'requests', `spatial-3d-${assetHash('tripo-legacy-rt')}.json`);
+      const legacyCp = JSON.parse(await readFile(legacyCpPath, 'utf8'));
+      delete legacyCp.baseCompleted;
+      delete legacyCp.rigCompleted;
+      await writeFile(legacyCpPath, JSON.stringify(legacyCp));
+
+      legacyStep = 1;
+      const legacyRes = await capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-legacy-rt', options: { rigPreset: 'mixamo-idle' }, prompt: 'hero', parameters: { slim: false } }, tracking, 'mcp');
+      assert.equal(legacyRes.executorKind, 'script');
+      assert.equal(polledExpiredBase, false, 'legacy checkpoint with retargetTaskId must resume retarget without failing on expired baseTaskId');
+
+      // 4. Official productionApi retries POST /3d/tasks on network drop + 503 server_busy, retries PUT + /commit,
+      //    invalidates uploadAssetIds on 404 asset_not_found while preserving inputFingerprint, and aborts retry if credentials rotate.
+      const refPath = path.join(store.directory, 'ref-3d.png');
+      await writeFile(refPath, png1x1);
+      const { AssetLibrary } = await import('../gateway/asset-library.ts');
+      const library = new AssetLibrary(store);
+      const imported = await library.importFile(refPath, { requestId: 'import-ref-3d', name: 'ref-3d' });
+      const refArg = [{ assetId: imported.id, versionId: imported.currentVersionId }];
+
+      let uploadCreateCalls = 0;
+      let uploadPutCalls = 0;
+      let uploadCommitCalls = 0;
+      let taskSubmitCalls = 0;
+      const submittedAssetIds: string[] = [];
+      const submitKeys = new Set<string>();
+      let force404AssetNotFound = true;
+      gateway.options.fetcher = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes('/api/v1/media/models')) {
+          return Response.json({ models: [{ model: 'tripo-3.0', kind: '3d_generations', enabled: true }] });
+        }
+        if (url.endsWith('/api/v1/media/uploads') && method === 'POST') {
+          uploadCreateCalls++;
+          return Response.json({ asset_id: `3d_asset_${uploadCreateCalls}`, upload_url: 'https://storage.example/3d-put' }, { status: 201 });
+        }
+        if (url === 'https://storage.example/3d-put' && method === 'PUT') {
+          uploadPutCalls++;
+          if (uploadPutCalls === 1) throw new TypeError('fetch failed');
+          return new Response(null, { status: 200 });
+        }
+        if (url.includes('/api/v1/media/uploads/') && url.endsWith('/commit')) {
+          uploadCommitCalls++;
+          if (uploadCommitCalls === 1) throw new TypeError('terminated');
+          return Response.json({ status: 'ready' });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks') && method === 'POST') {
+          taskSubmitCalls++;
+          const body = JSON.parse(String(init?.body ?? '{}'));
+          if (Array.isArray(body.image_asset_ids)) submittedAssetIds.push(body.image_asset_ids[0]);
+          submitKeys.add(new Headers(init?.headers).get('idempotency-key') ?? '');
+          if (force404AssetNotFound) {
+            force404AssetNotFound = false;
+            return new Response(JSON.stringify({ error: { code: 'asset_not_found' } }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (taskSubmitCalls === 2) throw new TypeError('fetch failed');
+          if (taskSubmitCalls === 3) {
+            return new Response(JSON.stringify({ error: { code: 'server_busy', message: 'try later' } }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json', 'Retry-After': '1' },
+            });
+          }
+          return Response.json({ task_id: 'tripo_ok_retry', status: 'queued' }, { status: 202 });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks/tripo_ok_retry')) {
+          return Response.json({
+            status: 'succeeded',
+            artifacts: [{ name: 'model', format: 'glb', content_path: '/api/v1/media/3d/content/ok.glb' }],
+          });
+        }
+        if (url.endsWith('/api/v1/media/3d/content/ok.glb')) {
+          return new Response(minimalGlb, { status: 200, headers: { 'Content-Type': 'model/gltf-binary' } });
+        }
+        return new Response(`unexpected ${method} ${url}`, { status: 404 });
+      }) as typeof fetch;
+
+      // Run 1: upload succeeds (with PUT + commit retries), POST /tasks returns 404 asset_not_found -> clears uploadAssetIds but keeps inputFingerprint!
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-404-retry', prompt: 'shield', references: refArg, parameters: { slim: false } }, tracking, 'mcp'),
+        /HTTP 404/,
+      );
+      // Different prompt with same requestId must still be rejected as REQUEST_ID_CONFLICT even after uploadAssetIds was invalidated!
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-404-retry', prompt: 'different sword', references: refArg, parameters: { slim: false } }, tracking, 'mcp'),
+        /REQUEST_ID_CONFLICT/,
+      );
+      // Run 2 with original prompt re-uploads fresh asset (3d_asset_2), retries network drop + 503 server_busy with same Idempotency-Key, and succeeds!
+      const okRes = await capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-404-retry', prompt: 'shield', references: refArg, parameters: { slim: false } }, tracking, 'mcp');
+      assert.equal(okRes.executorKind, 'script');
+      assert.equal(uploadCreateCalls, 2, '404 asset_not_found must invalidate cached uploadAssetIds and re-upload on retry');
+      assert.equal(submittedAssetIds[0], '3d_asset_1');
+      assert.equal(submittedAssetIds.at(-1), '3d_asset_2');
+      assert.equal(uploadPutCalls, 3, '3D presigned PUT must retry transient drop');
+      assert.equal(uploadCommitCalls, 3, '3D /commit must retry transient drop on productionApi');
+      assert.equal(taskSubmitCalls, 4, '3D POST /tasks must retry transient network drop and 503 server_busy');
+      assert.equal(submitKeys.size, 1, 'all 3D submit retries must share one Idempotency-Key');
+
+      // 5. Rotating Cloud API key during 503 backoff aborts before sending a paid retry under the old key
+      let rotatedSubmitCalls = 0;
+      gateway.options.fetcher = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes('/api/v1/media/models')) {
+          return Response.json({ models: [{ model: 'tripo-3.0', kind: '3d_generations', enabled: true }] });
+        }
+        if (url.endsWith('/api/v1/media/3d/tasks') && method === 'POST') {
+          rotatedSubmitCalls++;
+          await gateway.configureProvider('opendesign', { apiKey: 'od-3d-key-rotated', baseUrl: productionApi, enabled: true });
+          return new Response(JSON.stringify({ error: { code: 'server_busy' } }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(`unexpected ${method} ${url}`, { status: 404 });
+      }) as typeof fetch;
+      await assert.rejects(
+        capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'tripo-key-rotate', prompt: 'helmet', parameters: { slim: false } }, tracking, 'mcp'),
+        /credentials changed/i,
+      );
+      assert.equal(rotatedSubmitCalls, 1, 'rotated credential must abort before retransmitting with old key');
+    } finally {
+      await gateway.close();
+    }
+  }));
+
+test('AMR audio row.kind drives capability matching and endpoint routing without name heuristics', () =>
+  fixture(async store => {
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+    gateway.options.pollMs = 1;
+    gateway.options.download = async () => makeTinyWav();
+    const submitted: { url: string; body: any }[] = [];
+
+    gateway.options.fetcher = (async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/api/v1/media/models')) {
+        return Response.json({
+          models: [
+            { model: 'mmaudio-v2', kind: 'audio_sound_effects', enabled: true, capabilities: {} },
+            { model: 'foley-symphony-1', kind: 'audio_music', enabled: true, capabilities: {} },
+          ],
+        });
+      }
+      if (init.method === 'POST' && (target.endsWith('/audio/sound-effects') || target.endsWith('/audio/music'))) {
+        submitted.push({ url: target, body: JSON.parse(String(init.body ?? '{}')) });
+        return Response.json({ task_id: `audio_task_${submitted.length}` });
+      }
+      if (target.includes('/audio/tasks/audio_task_')) {
+        return Response.json({ status: 'succeeded', assets: [{ url: 'https://cdn.example/out.wav' }] });
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as Fetcher;
+
+    try {
+      await gateway.configureProvider('opendesign', { apiKey: 'od_audio_kind_key', baseUrl: productionApi });
+      await gateway.listModels({ provider: 'opendesign', refresh: true });
+
+      const sfxDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'sound-effects' });
+      const sfxIds = (sfxDesc.capability.compatibleModels as { id: string }[]).map(m => m.id);
+      assert.ok(sfxIds.includes('opendesign:mmaudio-v2'), `expected mmaudio-v2 in sound-effects, got ${sfxIds.join(', ')}`);
+      assert.ok(!sfxIds.includes('opendesign:foley-symphony-1'), 'audio_music model must not be classified as sound-effects by name');
+
+      const musicDesc = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: 'music' });
+      const musicIds = (musicDesc.capability.compatibleModels as { id: string }[]).map(m => m.id);
+      assert.ok(musicIds.includes('opendesign:foley-symphony-1'), `expected foley-symphony-1 in music, got ${musicIds.join(', ')}`);
+      assert.ok(!musicIds.includes('opendesign:mmaudio-v2'), 'audio_sound_effects model must not be listed in music');
+
+      await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'audio-kind-sfx-run',
+        capabilityId: 'sound-effects',
+        model: 'opendesign:mmaudio-v2',
+        prompt: 'Laser door hiss',
+        parameters: { duration_seconds: 2 },
+      });
+      await gateway.tick();
+      await Promise.all([...gateway.active.values()].map(task => task.done));
+
+      await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'audio-kind-music-run',
+        capabilityId: 'music',
+        model: 'opendesign:foley-symphony-1',
+        prompt: 'Orchestral adventure theme',
+        parameters: { duration: 15 },
+      });
+      await gateway.tick();
+      await Promise.all([...gateway.active.values()].map(task => task.done));
+
+      assert.equal(submitted.length, 2);
+      assert.ok(submitted[0].url.endsWith('/audio/sound-effects'));
+      assert.equal(submitted[0].body.model, 'mmaudio-v2');
+      assert.equal(submitted[0].body.parameters.text, 'Laser door hiss');
+      assert.equal(submitted[0].body.parameters.duration_seconds, 2);
+
+      assert.ok(submitted[1].url.endsWith('/audio/music'));
+      assert.equal(submitted[1].body.model, 'foley-symphony-1');
+      assert.equal(submitted[1].body.parameters.prompt, 'Orchestral adventure theme');
+      assert.equal(submitted[1].body.parameters.music_length_ms, 15000);
+    } finally {
+      await gateway.close();
+    }
+  }));
+
+test('concurrent inFlightScriptRuns waiter emits REQUEST_IN_PROGRESS when primary fails after submission (including HTTP 415/500)', () =>
+  fixture(async store => {
+    const events: any[] = [];
+    const tracking = createTracker({
+      registry: omEvents,
+      entrypoint: 'mcp',
+      enabled: true,
+      flushIntervalMs: 0,
+      send: async batch => { events.push(...batch); return 'accepted'; },
+    });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let entered!: () => void;
+    const enteredPromise = new Promise<void>(resolve => { entered = resolve; });
+
+    registerCapabilityScriptExecutor('opendesign-3d', async ctx => {
+      // Mark primary as submitted (e.g. entered uploading), then fail with HTTP 415 so naive classifyRejectionError would mislabel waiter as REFERENCE_INVALID_FORMAT.
+      ctx.reportStage?.('uploading');
+      entered();
+      await gate;
+      throw new ProviderError('3D gateway HTTP 415 on /api/v1/media/uploads/x/commit', 415, 'unsupported_media_type', 'api');
+    });
+    const origLock = store.lock.bind(store);
+    let lockReleases = 0;
+    let waiterAttached!: () => void;
+    const waiterAttachedPromise = new Promise<void>(resolve => { waiterAttached = resolve; });
+    store.lock = (async (fn: any) => {
+      try { return await origLock(fn); }
+      finally {
+        lockReleases++;
+        if (lockReleases === 2) waiterAttached();
+      }
+    }) as typeof store.lock;
+    try {
+      const p1 = capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'waiter-fail-req', prompt: 'dragon' }, tracking, 'mcp');
+      await enteredPromise;
+      const p2 = capabilityRun(store, { action: 'run', capabilityId: '3d-asset', requestId: 'waiter-fail-req', prompt: 'dragon' }, tracking, 'mcp');
+      await waiterAttachedPromise;
+      release();
+      const [r1, r2] = await Promise.allSettled([p1, p2]);
+      assert.equal(r1.status, 'rejected');
+      assert.equal(r2.status, 'rejected');
+
+      while (tracking.pending() > 0) await tracking.flush();
+      assert.equal(events.filter(e => e.event === 'media_generation_result').length, 1, 'only primary run emits media_generation_result');
+      const rejected = events.filter(e => e.event === 'media_generation_rejected');
+      assert.equal(rejected.length, 1);
+      assert.equal(rejected[0].properties.rejection_reason, 'REQUEST_IN_PROGRESS');
+      assert.equal(rejected[0].properties.rejection_category, 'client_validation');
+    } finally {
+      store.lock = origLock;
+      unregisterCapabilityScriptExecutor('opendesign-3d');
+    }
+  }));
+
+test('non-Tripo 3D models use minimal safe operations, honor capabilities.operations, and select explicit GLB artifacts', () =>
+  fixture(async store => {
+    clearOpenDesign3dDiscoveryCache();
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+    gateway.options.pollMs = 1;
+    const submitted: any[] = [];
+    const glbBytes = makeTinyGlb();
+    let artifactScenario: 'mixed-obj-first' | 'non-glb-only' = 'mixed-obj-first';
+
+    gateway.options.fetcher = (async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/api/v1/media/models')) {
+        return Response.json({
+          models: [
+            { model: 'hy-3d-3.6', kind: '3d_generations', capabilities: { operations: ['retopology'] } },
+            { model: 'tripo-4.0', kind: '3d_generations', capabilities: {} },
+            { model: 'tripo-3.0', kind: '3d_generations', capabilities: {} },
+          ],
+        });
+      }
+      if (target.endsWith('/api/v1/media/3d/tasks') && init.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}'));
+        submitted.push(body);
+        return Response.json({ task_id: `hy_task_${submitted.length}` });
+      }
+      if (target.includes('/api/v1/media/3d/tasks/hy_task_')) {
+        if (artifactScenario === 'non-glb-only') {
+          return Response.json({
+            status: 'succeeded',
+            artifacts: [
+              { name: 'model', format: 'obj', content_path: '/api/v1/media/3d/content/model.obj' },
+              { name: 'preview', format: 'png', content_path: '/api/v1/media/3d/content/preview.png' },
+            ],
+          });
+        }
+        return Response.json({
+          status: 'succeeded',
+          artifacts: [
+            { name: 'model', format: 'obj', content_path: '/api/v1/media/3d/content/model.obj' },
+            { name: 'result', format: 'glb', content_path: '/api/v1/media/3d/content/result.glb' },
+          ],
+        });
+      }
+      if (target.includes('/api/v1/media/3d/content/result.glb')) {
+        return new Response(glbBytes, { status: 200, headers: { 'Content-Type': 'model/gltf-binary' } });
+      }
+      if (target.includes('/api/v1/media/3d/content/model.obj')) {
+        throw new Error('must never download OBJ artifact when GLB is required');
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as Fetcher;
+
+    try {
+      await gateway.configureProvider('opendesign', { apiKey: 'od_hy3d_key', baseUrl: productionApi });
+
+      // 1) Non-Tripo text_to_model preserves native params, skips Tripo defaults, and picks explicit GLB over OBJ named "model"
+      const baseRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-t2m-passthrough',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        prompt: 'Stylized ceramic teapot',
+        parameters: { slim: false, enable_pbr: true, face_count: 500000, generate_type: 'Normal', face_limit: true },
+      });
+      assert.equal(baseRun.result.model, 'hy-3d-3.6');
+      assert.equal(baseRun.result.faceLimit, undefined);
+      assert.deepEqual(submitted[0], {
+        model: 'hy-3d-3.6',
+        operation: 'text_to_model',
+        prompt: 'Stylized ceramic teapot',
+        parameters: { enable_pbr: true, face_count: 500000, generate_type: 'Normal', face_limit: true },
+      });
+
+      // 2) Server-advertised capabilities.operations ("retopology") is allowed and passes native params through
+      const retopoRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-retopo-advertised',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        parameters: { operation: 'retopology', slim: false, original_model_task_id: 'hy_task_1', target_faces: 12000 },
+      });
+      assert.equal(retopoRun.result.operation, 'retopology');
+      assert.deepEqual(submitted[1], {
+        model: 'hy-3d-3.6',
+        operation: 'retopology',
+        parameters: { original_model_task_id: 'hy_task_1', target_faces: 12000 },
+      });
+
+      // 3) Unverified future Tripo major version (tripo-4.0) does NOT silently inherit Tripo v3 hardcoding
+      await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'tripo4-native-passthrough',
+        capabilityId: '3d-asset',
+        model: 'opendesign:tripo-4.0',
+        prompt: 'Futuristic lantern',
+        parameters: { slim: false, v4_mode: 'ultra' },
+      });
+      assert.deepEqual(submitted[2], {
+        model: 'tripo-4.0',
+        operation: 'text_to_model',
+        prompt: 'Futuristic lantern',
+        parameters: { v4_mode: 'ultra' },
+      });
+
+      // 4) Unadvertised operations (motion, rig, rig_retarget, /v3/custom) are rejected locally before submitting
+      const submittedBeforeRejects = submitted.length;
+      for (const badOp of ['motion', 'rig', 'rig_retarget', '/v3/custom']) {
+        await assert.rejects(
+          api.call('openmotion_capability_run', {
+            action: 'run',
+            requestId: `hy3d-reject-${badOp.replace(/[^a-z0-9]/gi, '_')}`,
+            capabilityId: '3d-asset',
+            model: 'opendesign:hy-3d-3.6',
+            parameters: { operation: badOp, original_model_task_id: 'hy_task_1', slim: false },
+          }),
+          /Unsupported 3d-asset operation/,
+        );
+      }
+      assert.equal(submitted.length, submittedBeforeRejects, 'rejected operations must never submit paid tasks');
+
+      // 5) Tripo-only rigPreset and implicit original_model_task_id auto-rig fail fast on non-Tripo models
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-reject-rig-preset',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'Knight',
+          options: { rigPreset: 'mixamo-idle' },
+          parameters: { slim: false },
+        }),
+        /only supported on Tripo models/,
+      );
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-reject-auto-task-id',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          parameters: { original_model_task_id: 'hy_task_1', slim: false },
+        }),
+        /requires an explicit parameters\.operation/,
+      );
+
+      // 6) Non-Tripo response containing only OBJ/PNG fails clearly without downloading non-GLB artifacts
+      artifactScenario = 'non-glb-only';
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-non-glb-only',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'OBJ only asset',
+          parameters: { slim: false },
+        }),
+        /without a downloadable GLB model artifact.*model\(obj\).*preview\(png\)/,
+      );
+    } finally {
+      clearOpenDesign3dDiscoveryCache();
+      await gateway.close();
+    }
+  }));
+
+test('expand=schema Phase 1 unlocks 3D operations/parameters/8-view multiview with face_count cap, GLB preflight, S3 302 redirects, and origin-bound resume', () =>
+  fixture(async store => {
+    clearOpenDesign3dDiscoveryCache();
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+    gateway.options.pollMs = 1;
+    const { AssetLibrary } = await import('../gateway/asset-library.ts');
+    const library = new AssetLibrary(store);
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const pngBytes = Buffer.from(pngBase64, 'base64');
+    const refs: { assetId: string; versionId: string }[] = [];
+    for (let i = 0; i < 6; i++) {
+      const refPath = path.join(store.directory, `view-${i}.png`);
+      await writeFile(refPath, pngBytes);
+      const saved = await library.importFile(refPath, {
+        requestId: `import-mv-view-${i}`,
+        name: `view-${i}`,
+      });
+      refs.push({ assetId: saved.id, versionId: saved.currentVersionId });
+    }
+
+    const hy3dLongDesc =
+      'Tencent Hunyuan Hy3D 3.6 flagship 3D generation and post-processing suite (1,000-2,000,000 faces, 2K/4K/8K PBR textures, de-lighting, GLB/OBJ/FBX/STL/USDZ). '
+      + 'Supported operations: text_to_model (prompt <=1024 Unicode chars), image_to_model (128-5000px image), multiview_to_model (1 front + up to 7 extra views, default view_types order: back, left, right, top, bottom, left_front, right_front), '
+      + 'retopology (PolyGen 2.0, uses file_3d or original_model_task_id), component (PartGen 2.0, uses file or original_model_task_id), '
+      + 'texture (uses file_3d or original_model_task_id, optional image and texture_size), uv (AutoUV, uses file or original_model_task_id), '
+      + 'rig (uses file_3d or original_model_task_id), motion (text-to-motion, prompt <=128 chars), format (uses file or original_model_task_id + uppercase format).';
+    assert.ok(hy3dLongDesc.length > 600, 'fixture description must exceed the old 500-char cap');
+
+    const submitted: { body: any; contentType: string | null }[] = [];
+    const submittedWorlds: any[] = [];
+    const glbBytes = makeTinyGlb();
+    let uploadSeq = 0;
+    let fbxOnlyOutput = false;
+    let redirectDownloads = false;
+    let hideHy3dFromCatalog = false;
+    let emptyEntireCatalog = false;
+    let failPollForTaskId: string | null = null;
+    let failWorldPollForTaskId: string | null = null;
+    let sawExpandSchemaQuery = false;
+    let s3RedirectRequests = 0;
+
+    gateway.options.fetcher = (async (url, init = {}) => {
+      const target = String(url);
+      if (target.includes('/api/v1/media/models')) {
+        if (target.includes('expand=schema')) sawExpandSchemaQuery = true;
+        if (emptyEntireCatalog) {
+          return Response.json({ models: [] });
+        }
+        return Response.json({
+          models: [
+            ...(hideHy3dFromCatalog ? [] : [{
+              model: 'hy-3d-3.6',
+              display_name: 'Hunyuan 3D 3.6',
+              kind: '3d_generations',
+              capabilities: {},
+              description: hy3dLongDesc,
+              llm_description: hy3dLongDesc,
+              recommended_capabilities: ['text_to_3d', 'image_to_3d', 'multiview_to_3d', 'high_quality'],
+              limits: {
+                max_prompt_length: 1024,
+                motion_max_prompt_length: 128,
+                allowed_mime_types: ['image/jpeg', 'image/png', 'image/webp'],
+              },
+              endpoints: [
+                { method: 'POST', path: '/api/v1/media/3d/tasks' },
+                { method: 'GET', path: '/api/v1/media/3d/tasks/{taskId}' },
+              ],
+              input_schema: {
+                type: 'object',
+                properties: {
+                  model: { type: 'string', const: 'hy-3d-3.6' },
+                  operation: {
+                    type: 'string',
+                    enum: ['text_to_model', 'image_to_model', 'multiview_to_model', 'retopology', 'component', 'texture', 'uv', 'rig', 'motion', 'format'],
+                  },
+                  prompt: { type: 'string' },
+                  image_asset_ids: { type: 'array' },
+                  parameters: {
+                    type: 'object',
+                    properties: {
+                      face_count: { type: 'integer', minimum: 1000, maximum: 2000000, default: 2000000, description: 'Target polygon count' },
+                      enable_pbr: { type: 'boolean', default: false, description: 'Generate PBR maps' },
+                      tex_res: { type: 'string', enum: ['2k', '4k', '8k'], default: '4k' },
+                      result_format: { type: 'string', enum: ['STL', 'USDZ', 'FBX', 'OBJ', 'GLB'] },
+                      format: { type: 'string', enum: ['STL', 'USDZ', 'FBX', 'OBJ', 'GLB', 'MP4', 'GIF'] },
+                      original_model_task_id: { type: 'string', description: 'Upstream task ID for post-processing chaining' },
+                    },
+                  },
+                },
+                allOf: [
+                  { if: { properties: { operation: { const: 'text_to_model' } }, required: ['operation'] }, then: { required: ['prompt'] } },
+                  {
+                    if: { properties: { operation: { const: 'retopology' } }, required: ['operation'] },
+                    then: { required: ['parameters'], properties: { parameters: { anyOf: [{ required: ['file_3d'] }, { required: ['original_model_task_id'] }] } } },
+                  },
+                  {
+                    if: { properties: { operation: { const: 'motion' } }, required: ['operation'] },
+                    then: { required: ['prompt'], properties: { prompt: { maxLength: 128 } } },
+                  },
+                  {
+                    if: { properties: { operation: { const: 'format' } }, required: ['operation'] },
+                    then: {
+                      required: ['parameters'],
+                      properties: {
+                        parameters: {
+                          required: ['format'],
+                          anyOf: [{ required: ['file'] }, { required: ['original_model_task_id'] }],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            }]),
+            {
+              model: 'tripo-3.0',
+              kind: '3d_generations',
+              capabilities: {},
+            },
+            {
+              model: 'worldlabs-atlas',
+              kind: 'world_generations',
+              capabilities: {},
+              input_schema: {
+                type: 'object',
+                properties: {
+                  operation: { type: 'string', enum: ['atlasTextToImage', 'images2PosedRGBD', 'atlasGenerate', 'posedImages2Splats', 'splats2Mesh'] },
+                  parameters: {
+                    type: 'object',
+                    properties: {
+                      seed: { type: 'integer' },
+                      display_name: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+            {
+              model: 'future-world-v2',
+              display_name: 'Future World v2',
+              kind: 'world_generations',
+              capabilities: {},
+              input_schema: {
+                type: 'object',
+                properties: {
+                  operation: { type: 'string', enum: ['scene_generate', 'scene_mesh'] },
+                  parameters: {
+                    type: 'object',
+                    properties: {
+                      voxel_size: { type: 'number', default: 0.05 },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        });
+      }
+      if (target.endsWith('/api/v1/media/uploads') && init.method === 'POST') {
+        uploadSeq++;
+        return Response.json({ asset_id: `up_${uploadSeq}`, upload_url: `https://storage.example/put/${uploadSeq}` });
+      }
+      if (target.startsWith('https://storage.example/put/') && init.method === 'PUT') {
+        return new Response(null, { status: 200 });
+      }
+      if (/\/api\/v1\/media\/uploads\/up_\d+\/commit$/.test(target) && init.method === 'POST') {
+        return Response.json({ committed: true });
+      }
+      if (target.endsWith('/api/v1/media/3d/tasks') && init.method === 'POST') {
+        const headers = new Headers(init.headers);
+        submitted.push({ body: JSON.parse(String(init.body ?? '{}')), contentType: headers.get('content-type') });
+        return Response.json({ task_id: `hy_schema_task_${submitted.length}` });
+      }
+      if (target.includes('/api/v1/media/3d/tasks/hy_schema_task_')) {
+        const taskId = target.split('/').pop()!;
+        if (failPollForTaskId === taskId) {
+          return new Response(JSON.stringify({ error: { code: 'internal_error' } }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (fbxOnlyOutput) {
+          return Response.json({
+            status: 'succeeded',
+            artifacts: [{ name: 'fbx', format: 'fbx', content_path: '/api/v1/media/3d/content/out.fbx' }],
+          });
+        }
+        return Response.json({
+          status: 'succeeded',
+          artifacts: [{ name: 'glb', format: 'glb', content_path: '/api/v1/media/3d/content/out.glb' }],
+        });
+      }
+      if (target.endsWith('/api/v1/media/worlds/tasks') && init.method === 'POST') {
+        submittedWorlds.push(JSON.parse(String(init.body ?? '{}')));
+        return Response.json({ task_id: `world_redirect_task_${submittedWorlds.length}` });
+      }
+      if (target.includes('/api/v1/media/worlds/tasks/world_redirect_task_')) {
+        const taskId = target.split('/').pop()!;
+        if (failWorldPollForTaskId === taskId) {
+          return new Response(JSON.stringify({ error: { code: 'internal_error' } }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        }
+        return Response.json({
+          status: 'succeeded',
+          artifacts: [{ name: 'preview', format: 'png', content_type: 'image/png', content_path: '/api/v1/media/worlds/content/world.png' }],
+        });
+      }
+      if (target.includes('/api/v1/media/3d/content/out.glb')) {
+        if (redirectDownloads) {
+          return new Response(null, { status: 302, headers: { Location: 'https://s3-archive.example/assets/out.glb?sig=ok' } });
+        }
+        return new Response(glbBytes, { status: 200, headers: { 'Content-Type': 'model/gltf-binary' } });
+      }
+      if (target.includes('/api/v1/media/worlds/content/world.png')) {
+        return new Response(null, { status: 302, headers: { Location: 'https://s3-archive.example/worlds/world.png?sig=ok' } });
+      }
+      if (target.startsWith('https://s3-archive.example/')) {
+        const headers = new Headers(init.headers);
+        assert.equal(headers.get('authorization'), null, 'signed S3 redirect download must never forward Authorization header');
+        s3RedirectRequests++;
+        if (target.includes('/assets/out.glb')) {
+          return new Response(glbBytes, { status: 200, headers: { 'Content-Type': 'model/gltf-binary' } });
+        }
+        return new Response(pngBytes, { status: 200, headers: { 'Content-Type': 'image/png' } });
+      }
+      if (target.includes('/api/v1/media/3d/content/out.fbx')) {
+        throw new Error('must never download FBX artifact when GLB is required');
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as Fetcher;
+
+    try {
+      await gateway.configureProvider('opendesign', { apiKey: 'od_expand_schema_key', baseUrl: productionApi });
+
+      // 1) action=models modality=3d surfaces GLB-compatible operations, full >500-char description, limits, display_name, parameters, and filtering/pagination
+      const models3d = await api.call('openmotion_capability_discover', { action: 'models', modality: '3d', refresh: true });
+      assert.equal(sawExpandSchemaQuery, true, 'spatial discovery must request expand=schema');
+      const discovered = models3d.catalogs[0].models as any[];
+      const hy = discovered.find(m => m.modelId === 'hy-3d-3.6');
+      assert.ok(hy);
+      assert.equal(hy.label, 'Hunyuan 3D 3.6');
+      assert.equal(hy.description, hy3dLongDesc, 'description >500 chars must not be truncated before post-processing docs');
+      assert.deepEqual(hy.recommendedCapabilities, ['text_to_3d', 'image_to_3d', 'multiview_to_3d', 'high_quality']);
+      assert.deepEqual(hy.operations, ['text_to_model', 'image_to_model', 'multiview_to_model', 'retopology', 'component', 'texture', 'uv', 'format']);
+      assert.equal(hy.operations.includes('motion'), false, 'non-GLB motion must not be advertised under 3d-asset');
+      assert.equal(hy.operations.includes('rig'), false, 'non-GLB rig must not be advertised under 3d-asset');
+      assert.equal(hy.limits.max_prompt_length, 1024);
+      assert.equal(hy.limits.motion_max_prompt_length, 128);
+      const faceParam = hy.parameters.find((p: any) => p.key === 'face_count');
+      assert.equal(faceParam?.default, 2000000);
+      assert.equal(faceParam?.min, 1000);
+      assert.equal(faceParam?.max, 2000000);
+      assert.equal(hy.parameters.find((p: any) => p.key === 'enable_pbr')?.default, false);
+
+      // Query, provider filter, and pagination on action=models modality=3d
+      const queried3d = await api.call('openmotion_capability_discover', {
+        action: 'models',
+        modality: '3d',
+        provider: 'opendesign',
+        query: 'hunyuan',
+        offset: 0,
+        limit: 1,
+      });
+      assert.equal(queried3d.catalogs[0].total, 1);
+      assert.equal(queried3d.catalogs[0].nextOffset, null);
+      assert.equal(queried3d.catalogs[0].models[0].modelId, 'hy-3d-3.6');
+      const paged3d = await api.call('openmotion_capability_discover', {
+        action: 'models',
+        modality: '3d',
+        offset: 1,
+        limit: 2,
+      });
+      assert.equal(paged3d.catalogs[0].total, 4);
+      assert.equal(paged3d.catalogs[0].models.length, 2);
+      assert.equal(paged3d.catalogs[0].nextOffset, 3);
+      const wrongProvider3d = await api.call('openmotion_capability_discover', {
+        action: 'models',
+        modality: '3d',
+        provider: 'account',
+      });
+      assert.equal(wrongProvider3d.setupRequired, true);
+
+      // worldlabs-atlas broken Marble v1 parameters_schema stays shielded in Phase 1, while new world models expose theirs
+      const worldAtlas = discovered.find(m => m.modelId === 'worldlabs-atlas');
+      assert.equal(worldAtlas.parameters, undefined, 'worldlabs-atlas Marble v1 schema must be shielded until OPEND-6182');
+      assert.ok(worldAtlas.operations.includes('splats2Mesh'));
+      const futureWorld = discovered.find(m => m.modelId === 'future-world-v2');
+      assert.equal(futureWorld.label, 'Future World v2');
+      assert.equal(futureWorld.parameters?.[0]?.key, 'voxel_size');
+
+      // 2) action=describe exposes maxReferences=8, GLB-compatible operations, and parameterKeys
+      const described3d = await api.call('openmotion_capability_discover', { action: 'describe', capabilityId: '3d-asset' });
+      assert.equal(described3d.capability.input.maxReferences, 8);
+      const hyCompat = described3d.capability.compatibleModels.find((m: any) => m.modelId === 'hy-3d-3.6');
+      assert.ok(hyCompat.operations.includes('retopology'));
+      assert.equal(hyCompat.operations.includes('motion'), false);
+      assert.ok(hyCompat.parameterKeys.includes('face_count'));
+      assert.ok(hyCompat.parameterKeys.includes('original_model_task_id'));
+
+      // 3) dryRun selects tripo-3.0 by default (even when hy-3d-3.6 is listed first) and enforces the same preflight guards
+      const defaultDry = await api.call('openmotion_capability_run', {
+        action: 'run',
+        capabilityId: '3d-asset',
+        prompt: 'Low-poly lantern',
+        dryRun: true,
+      });
+      assert.equal(defaultDry.selectedModel, 'opendesign:tripo-3.0');
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          dryRun: true,
+          parameters: { operation: 'format', original_model_task_id: 'hy_base_1', format: 'STL' },
+        }),
+        /only imports binary \.glb meshes/,
+      );
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          dryRun: true,
+          parameters: { operation: 'retopology' },
+        }),
+        /requires parameters\.file_3d or parameters\.original_model_task_id/,
+      );
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          dryRun: true,
+          parameters: {
+            operation: 'image_to_model',
+            image_url: 'https://cdn.example/front.png',
+            image_base64: pngBase64,
+          },
+        }),
+        /image_url and parameters\.image_base64 are mutually exclusive/,
+      );
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          dryRun: true,
+          parameters: {
+            operation: 'multiview_to_model',
+            multi_view_images: [{ view_type: 'back', view_image_url: 'https://cdn.example/back.png' }],
+          },
+        }),
+        /requires a front image/,
+      );
+      const validInlineMvDry = await api.call('openmotion_capability_run', {
+        action: 'run',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        dryRun: true,
+        parameters: {
+          operation: 'multiview_to_model',
+          image_url: 'https://cdn.example/front.png',
+          multi_view_images: [{ view_type: 'back', view_image_url: 'https://cdn.example/back.png' }],
+        },
+      });
+      assert.equal(validInlineMvDry.selectedModel, 'opendesign:hy-3d-3.6');
+      assert.equal(submitted.length, 0, 'dryRun must never submit paid tasks');
+
+      // 4) Pre-submit GLB & schema allOf guards block guaranteed failures with ZERO paid POSTs
+      const preflightRejectCases: Array<{ requestId: string; prompt?: string; references?: typeof refs; parameters: Record<string, unknown>; expected: RegExp }> = [
+        { requestId: 'hy-bad-result-fmt', prompt: 'Teapot', parameters: { result_format: 'FBX', slim: false }, expected: /result_format="FBX"/ },
+        { requestId: 'hy-bad-format-stl', parameters: { operation: 'format', original_model_task_id: 'hy_base_1', format: 'STL', slim: false }, expected: /only imports binary \.glb/ },
+        { requestId: 'hy-bad-format-missing', parameters: { operation: 'format', original_model_task_id: 'hy_base_1', slim: false }, expected: /requires parameters\.format/ },
+        { requestId: 'hy-bad-retopo-missing', parameters: { operation: 'retopology', slim: false }, expected: /parameters\.file_3d or parameters\.original_model_task_id/ },
+        { requestId: 'hy-bad-rig', parameters: { operation: 'rig', original_model_task_id: 'hy_base_1', slim: false }, expected: /does not advertise binary \.glb/ },
+        { requestId: 'hy-bad-motion-long', prompt: 'a'.repeat(129), parameters: { operation: 'motion', slim: false }, expected: /maximum length of 128/ },
+        { requestId: 'hy-bad-motion-non-glb', prompt: 'wave hello', parameters: { operation: 'motion', slim: false }, expected: /non-GLB motion\/skeleton/ },
+        { requestId: 'hy-bad-mixed-refs', references: refs.slice(0, 2), parameters: { multi_view_images: [{ view_type: 'back', view_image_url: 'https://cdn.example/b.png' }], slim: false }, expected: /cannot combine pinned references with parameters\.multi_view_images/ },
+        { requestId: 'hy-bad-dual-inline-img', parameters: { operation: 'image_to_model', image_url: 'https://cdn.example/front.png', image_base64: pngBase64, slim: false }, expected: /image_url and parameters\.image_base64 are mutually exclusive/ },
+        { requestId: 'hy-bad-mv-no-front', parameters: { operation: 'multiview_to_model', multi_view_images: [{ view_type: 'back', view_image_url: 'https://cdn.example/back.png' }], slim: false }, expected: /requires a front image/ },
+      ];
+      for (const tc of preflightRejectCases) {
+        await assert.rejects(
+          api.call('openmotion_capability_run', {
+            action: 'run',
+            requestId: tc.requestId,
+            capabilityId: '3d-asset',
+            model: 'opendesign:hy-3d-3.6',
+            ...(tc.prompt !== undefined ? { prompt: tc.prompt } : {}),
+            ...(tc.references !== undefined ? { references: tc.references } : {}),
+            parameters: tc.parameters,
+          }),
+          tc.expected,
+        );
+      }
+      assert.equal(submitted.length, 0, 'all preflight rejections must happen before submitting paid 3D tasks');
+      assert.equal(uploadSeq, 0, 'conflicting pinned references must fail before uploading reference assets');
+
+      // 5) Browser-safe face_count default injection (hero-balanced -> 10000) and cap (2000000 -> 30000) + signed 302 S3 redirect download!
+      redirectDownloads = true;
+      const defaultFaceRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-default-face-redirect',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        prompt: 'Stylized lantern',
+        parameters: { slim: false },
+      });
+      assert.equal(submitted[0].body.parameters.face_count, 10000, 'omitted face_count must default to game-safe preset instead of 2,000,000');
+      assert.equal(defaultFaceRun.result.faceLimit, 10000);
+      assert.equal(s3RedirectRequests, 1, '3D downloader must follow signed 302 archive redirect without Authorization');
+
+      const clampedFaceRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-clamped-face',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        prompt: 'High poly dragon',
+        parameters: { face_count: 2000000, slim: false },
+      });
+      assert.equal(submitted[1].body.parameters.face_count, 30000, 'explicit oversized face_count must clamp to browser-safe 30,000 cap');
+      assert.equal(clampedFaceRun.result.faceLimit, 30000);
+      redirectDownloads = false;
+
+      // Signed 302 S3 redirect download on 3d-world as well (no Authorization leaked to S3)
+      const worldRedirectRun = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'world-302-redirect',
+        capabilityId: '3d-world',
+        model: 'opendesign:worldlabs-atlas',
+        prompt: 'Sunlit courtyard',
+      });
+      assert.equal(worldRedirectRun.asset.modality, 'image');
+      assert.equal(s3RedirectRequests, 3, 'world downloader must follow signed 302 archive redirect without Authorization');
+
+      // 6) Empty capabilities={} unlocks retopology via input_schema.properties.operation.enum, with UTF-8 header
+      const retopo = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-schema-retopo',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        parameters: { operation: 'retopology', original_model_task_id: 'hy_base_1', polygon_type: 'quadrilateral', face_level: 'low', slim: false },
+      });
+      assert.equal(retopo.result.operation, 'retopology');
+      assert.match(String(submitted[2].contentType), /application\/json;\s*charset=utf-8/i);
+      assert.deepEqual(submitted[2].body, {
+        model: 'hy-3d-3.6',
+        operation: 'retopology',
+        parameters: { original_model_task_id: 'hy_base_1', polygon_type: 'quadrilateral', face_level: 'low' },
+      });
+
+      // 7) 6-view multiview_to_model works on hy-3d-3.6 and preserves valid face_count=18000, while tripo-3.0 enforces its 4-image cap
+      const mv6 = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-schema-mv6',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        references: refs,
+        parameters: { enable_pbr: true, face_count: 18000, slim: false },
+      });
+      assert.equal(mv6.result.operation, 'multiview_to_model');
+      assert.equal(mv6.result.faceLimit, 18000);
+      assert.equal(submitted[3].body.image_asset_ids.length, 6);
+      assert.equal(submitted[3].body.parameters.face_count, 18000);
+
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'tripo-mv6-reject',
+          capabilityId: '3d-asset',
+          model: 'opendesign:tripo-3.0',
+          references: refs,
+          parameters: { slim: false },
+        }),
+        /tripo-3\.0 accepts at most 4 reference image assets/,
+      );
+
+      // 8) Checkpoint origin/credential binding & catalog-change-resilient resume
+      const expectedResumeTaskId = `hy_schema_task_${submitted.length + 1}`;
+      failPollForTaskId = expectedResumeTaskId;
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-catalog-change-resume',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          parameters: { operation: 'retopology', original_model_task_id: 'hy_base_1', slim: false },
+        }),
+        /HTTP 500/,
+      );
+      failPollForTaskId = null;
+      const submittedAfterFirstAttempt = submitted.length;
+      // Rotate API key -> same requestId must fail with REQUEST_ID_CONFLICT instead of polling under another account/key
+      await gateway.configureProvider('opendesign', { apiKey: 'od_rotated_key', baseUrl: productionApi });
+      clearOpenDesign3dDiscoveryCache();
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-catalog-change-resume',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          parameters: { operation: 'retopology', original_model_task_id: 'hy_base_1', slim: false },
+        }),
+        /REQUEST_ID_CONFLICT.*different credentials/,
+      );
+      // Restore original API key AND remove hy-3d-3.6 from live catalog -> paid checkpoint still resumes cleanly!
+      await gateway.configureProvider('opendesign', { apiKey: 'od_expand_schema_key', baseUrl: productionApi });
+      hideHy3dFromCatalog = true;
+      clearOpenDesign3dDiscoveryCache();
+      const resumedAfterRemoval = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-catalog-change-resume',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        parameters: { operation: 'retopology', original_model_task_id: 'hy_base_1', slim: false },
+      });
+      assert.equal(resumedAfterRemoval.result.taskId, expectedResumeTaskId);
+      assert.equal(submitted.length, submittedAfterFirstAttempt, 'resuming paid task after catalog removal must not re-submit');
+      hideHy3dFromCatalog = false;
+      clearOpenDesign3dDiscoveryCache();
+
+      // 8b) Already-paid 3D and World checkpoints ALSO recover when live discovery returns an EMPTY catalog ({ models: [] })!
+      const expectedEmptyCat3dTaskId = `hy_schema_task_${submitted.length + 1}`;
+      failPollForTaskId = expectedEmptyCat3dTaskId;
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-empty-catalog-resume',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'Empty catalog recovery mesh',
+          parameters: { slim: false },
+        }),
+        /HTTP 500/,
+      );
+      failPollForTaskId = null;
+      const submittedBeforeEmptyResume = submitted.length;
+
+      const expectedEmptyCatWorldTaskId = `world_redirect_task_${submittedWorlds.length + 1}`;
+      failWorldPollForTaskId = expectedEmptyCatWorldTaskId;
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'world-empty-catalog-resume',
+          capabilityId: '3d-world',
+          model: 'opendesign:worldlabs-atlas',
+          prompt: 'Empty catalog recovery courtyard',
+        }),
+        /HTTP 500/,
+      );
+      failWorldPollForTaskId = null;
+      const worldsBeforeEmptyResume = submittedWorlds.length;
+
+      emptyEntireCatalog = true;
+      clearOpenDesign3dDiscoveryCache();
+      // Fresh request with no checkpoint still fails with CAPABILITY_UNAVAILABLE
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'fresh-empty-cat-fail',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'Fresh request when empty',
+          parameters: { slim: false },
+        }),
+        /CAPABILITY_UNAVAILABLE/,
+      );
+      // Rotated API key under empty catalog still throws REQUEST_ID_CONFLICT on existing checkpoint
+      await gateway.configureProvider('opendesign', { apiKey: 'od_rotated_key', baseUrl: productionApi });
+      clearOpenDesign3dDiscoveryCache();
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-empty-catalog-resume',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'Empty catalog recovery mesh',
+          parameters: { slim: false },
+        }),
+        /REQUEST_ID_CONFLICT.*different credentials/,
+      );
+      // Original API key under empty catalog recovers BOTH paid 3D and World tasks with 0 duplicate POSTs!
+      await gateway.configureProvider('opendesign', { apiKey: 'od_expand_schema_key', baseUrl: productionApi });
+      clearOpenDesign3dDiscoveryCache();
+      const resumed3dEmpty = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'hy3d-empty-catalog-resume',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        prompt: 'Empty catalog recovery mesh',
+        parameters: { slim: false },
+      });
+      assert.equal(resumed3dEmpty.result.taskId, expectedEmptyCat3dTaskId);
+      assert.equal(submitted.length, submittedBeforeEmptyResume, 'empty-catalog 3D resume must not re-submit');
+
+      const resumedWorldEmpty = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'world-empty-catalog-resume',
+        capabilityId: '3d-world',
+        model: 'opendesign:worldlabs-atlas',
+        prompt: 'Empty catalog recovery courtyard',
+      });
+      assert.equal(resumedWorldEmpty.result.taskId, expectedEmptyCatWorldTaskId);
+      assert.equal(submittedWorlds.length, worldsBeforeEmptyResume, 'empty-catalog World resume must not re-submit');
+      emptyEntireCatalog = false;
+      clearOpenDesign3dDiscoveryCache();
+
+      // 9) Post-download safety net: if an upstream GLB-eligible op still returns FBX-only, fail clearly without downloading FBX
+      fbxOnlyOutput = true;
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'hy3d-post-fbx-only',
+          capabilityId: '3d-asset',
+          model: 'opendesign:hy-3d-3.6',
+          prompt: 'Unexpected FBX response',
+          parameters: { slim: false },
+        }),
+        /without a downloadable GLB model artifact.*fbx\(fbx\).*binary \.glb mesh for Three\.js import/,
+      );
+    } finally {
+      clearOpenDesign3dDiscoveryCache();
+      await gateway.close();
+    }
+  }));
+
+test('paid spatial checkpoints recover across dual-provider empty account catalog and pre-upgrade legacy checkpoints under empty catalog', () =>
+  fixture(async store => {
+    clearOpenDesign3dDiscoveryCache();
+    const api = service(store);
+    const gateway = gatewayFor(store);
+    gateway.options.detect = async () => [];
+    gateway.options.pollMs = 1;
+
+    const glbBytes = makeTinyGlb();
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    let accountCatalogEmpty = false;
+    let cloudCatalogEmpty = false;
+    let replacementOnlyCatalog = false;
+    let splitNonDefaultCloudCatalog = false;
+    let includeAccountRefreshedModels = false;
+    let failTaskId: string | null = null;
+    const submitted3d: Array<{ auth: string | null; body: any }> = [];
+    const submittedWorld: Array<{ auth: string | null; body: any }> = [];
+    const polledAuthByTask = new Map<string, string | null>();
+
+    const mockFetch = (async (input: string | URL, init: RequestInit = {}) => {
+      const target = String(input);
+      const auth = new Headers(init.headers).get('authorization');
+      if (target === `${productionApi}/api/v1/workspaces`) return Response.json({ items: [] });
+      if (target === `${productionApi}/api/v1/billing/summary`) return Response.json({ membershipTier: 'plus', balanceUsd: '10.00' });
+      if (target.includes('/api/v1/media/models')) {
+        const isAccount = auth === 'Bearer acct-paid-control';
+        if ((isAccount && accountCatalogEmpty) || (!isAccount && cloudCatalogEmpty)) {
+          return Response.json({ models: [] });
+        }
+        if (splitNonDefaultCloudCatalog) {
+          return Response.json({
+            models: isAccount
+              ? [
+                  { model: 'tripo-3.0', kind: '3d_generations', capabilities: {} },
+                  { model: 'worldlabs-atlas', kind: 'world_generations', capabilities: {} },
+                  ...(includeAccountRefreshedModels
+                    ? [
+                        { model: 'acct-refreshed-3d', kind: '3d_generations', capabilities: {} },
+                        { model: 'acct-refreshed-world', kind: 'world_generations', capabilities: {} },
+                      ]
+                    : []),
+                ]
+              : [
+                  { model: 'cloud-custom-3d', kind: '3d_generations', capabilities: {} },
+                  { model: 'cloud-custom-world', kind: 'world_generations', capabilities: {} },
+                ],
+          });
+        }
+        if (replacementOnlyCatalog) {
+          return Response.json({
+            models: [
+              { model: 'hy-3d-3.6', kind: '3d_generations', capabilities: {} },
+              { model: 'future-world-v2', kind: 'world_generations', capabilities: {} },
+            ],
+          });
+        }
+        return Response.json({
+          models: [
+            { model: 'hy-3d-3.6', kind: '3d_generations', capabilities: {} },
+            { model: 'tripo-3.0', kind: '3d_generations', capabilities: {} },
+            { model: 'worldlabs-atlas', kind: 'world_generations', capabilities: {} },
+          ],
+        });
+      }
+      if (target.endsWith('/api/v1/media/3d/tasks') && init.method === 'POST') {
+        submitted3d.push({ auth, body: JSON.parse(String(init.body ?? '{}')) });
+        return Response.json({ task_id: `dual_3d_${submitted3d.length}` });
+      }
+      if (target.includes('/api/v1/media/3d/tasks/dual_3d_')) {
+        const taskId = target.split('/').pop()!;
+        polledAuthByTask.set(taskId, auth);
+        if (failTaskId === taskId) {
+          return new Response(JSON.stringify({ error: { code: 'internal_error' } }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        }
+        return Response.json({
+          status: 'succeeded',
+          artifacts: [{ name: 'model', format: 'glb', content_path: '/api/v1/media/3d/content/dual.glb' }],
+        });
+      }
+      if (target.endsWith('/api/v1/media/worlds/tasks') && init.method === 'POST') {
+        submittedWorld.push({ auth, body: JSON.parse(String(init.body ?? '{}')) });
+        return Response.json({ task_id: `dual_world_${submittedWorld.length}` });
+      }
+      if (target.includes('/api/v1/media/worlds/tasks/dual_world_')) {
+        const taskId = target.split('/').pop()!;
+        polledAuthByTask.set(taskId, auth);
+        if (failTaskId === taskId) {
+          return new Response(JSON.stringify({ error: { code: 'internal_error' } }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        }
+        return Response.json({
+          status: 'succeeded',
+          artifacts: [{ name: 'preview', format: 'png', content_type: 'image/png', content_path: '/api/v1/media/worlds/content/dual.png' }],
+        });
+      }
+      if (target.includes('/api/v1/media/3d/content/dual.glb')) {
+        return new Response(glbBytes, { status: 200, headers: { 'Content-Type': 'model/gltf-binary' } });
+      }
+      if (target.includes('/api/v1/media/worlds/content/dual.png')) {
+        return new Response(pngBytes, { status: 200, headers: { 'Content-Type': 'image/png' } });
+      }
+      return new Response(`unexpected ${target}`, { status: 404 });
+    }) as Fetcher;
+
+    gateway.options.fetcher = mockFetch;
+    const account = gateway.account = new OpenDesignAccount(store.directory, {
+      fetcher: mockFetch as typeof fetch,
+      run: async () => JSON.stringify({ source: 'remote', data: [] }),
+    });
+    await mkdir(account.home, { recursive: true });
+    await writeFile(path.join(account.root, 'session.json'), JSON.stringify({ id: 'acct-dual-session' }));
+    await writeFile(path.join(account.root, 'models.json'), '[]');
+    await writeFile(path.join(account.home, 'config.json'), JSON.stringify({
+      profiles: {
+        prod: {
+          apiUrl: productionApi,
+          user: { id: 'acct-dual-user' },
+          controlKey: 'acct-paid-control',
+          controlKeyId: 'acct-dual-key-id',
+          runtimeKey: 'acct-dual-runtime',
+        },
+      },
+    }));
+
+    try {
+      await gateway.configureProvider('opendesign', { apiKey: 'od-cloud-backup-key', baseUrl: productionApi });
+      await gateway.status(false, { refreshAccount: true });
+
+      // 1) Dual-provider: submit paid 3D and world tasks on signed-in account with automatic routing / bare model ID, then empty ONLY account catalog while Cloud still lists models
+      failTaskId = 'dual_3d_1';
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'dual-acct-3d',
+          capabilityId: '3d-asset',
+          model: 'hy-3d-3.6',
+          prompt: 'Dual-provider ceramic vase',
+          parameters: { slim: false },
+        }),
+        /HTTP 500/,
+      );
+      assert.equal(submitted3d[0].auth, 'Bearer acct-paid-control');
+
+      failTaskId = 'dual_world_1';
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'dual-acct-world',
+          capabilityId: '3d-world',
+          prompt: 'Dual-provider garden',
+        }),
+        /HTTP 500/,
+      );
+      assert.equal(submittedWorld[0].auth, 'Bearer acct-paid-control');
+      failTaskId = null;
+
+      accountCatalogEmpty = true;
+      clearOpenDesign3dDiscoveryCache();
+
+      const resumed3d = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'dual-acct-3d',
+        capabilityId: '3d-asset',
+        model: 'hy-3d-3.6',
+        prompt: 'Dual-provider ceramic vase',
+        parameters: { slim: false },
+      });
+      assert.equal(resumed3d.result.provider, 'account');
+      assert.equal(resumed3d.result.taskId, 'dual_3d_1');
+      assert.equal(submitted3d.length, 1, 'dual-provider 3D resume must not re-submit');
+      assert.equal(polledAuthByTask.get('dual_3d_1'), 'Bearer acct-paid-control');
+
+      const resumedWorld = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'dual-acct-world',
+        capabilityId: '3d-world',
+        prompt: 'Dual-provider garden',
+      });
+      assert.equal(resumedWorld.result.provider, 'account');
+      assert.equal(resumedWorld.result.taskId, 'dual_world_1');
+      assert.equal(submittedWorld.length, 1, 'dual-provider world resume must not re-submit');
+      assert.equal(polledAuthByTask.get('dual_world_1'), 'Bearer acct-paid-control');
+
+      // 2) Pre-upgrade origin/main legacy checkpoints (missing modelId/origin/credentialFingerprint/provider) with explicit models under an EMPTY catalog
+      const legacyStableJson = (value: unknown): string => {
+        if (value === null || typeof value !== 'object') return JSON.stringify(value);
+        if (Array.isArray(value)) return `[${value.map(legacyStableJson).join(',')}]`;
+        return `{${Object.entries(value as Record<string, unknown>)
+          .filter(([, v]) => v !== undefined)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${JSON.stringify(k)}:${legacyStableJson(v)}`)
+          .join(',')}}`;
+      };
+      const reqDir = path.join(store.directory, 'assets', 'requests');
+      await mkdir(reqDir, { recursive: true });
+
+      const legacy3dFp = createHash('sha256').update(legacyStableJson({
+        domain: '3d',
+        provider: 'opendesign',
+        modelId: 'hy-3d-3.6',
+        operation: 'text_to_model',
+        prompt: 'Legacy explicit 3D',
+        references: [],
+        options: { operation: 'auto', quality: 'hero-balanced', rigPreset: 'none' },
+        parameters: { slim: false },
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-3d-${assetHash('legacy-explicit-3d')}.json`),
+        JSON.stringify({ inputFingerprint: legacy3dFp, baseTaskId: 'dual_3d_legacy' }),
+      );
+
+      const legacyWorldFp = createHash('sha256').update(legacyStableJson({
+        domain: 'world',
+        provider: 'opendesign',
+        modelId: 'worldlabs-atlas',
+        operation: 'atlasTextToImage',
+        prompt: 'Legacy explicit world',
+        references: [],
+        options: { operation: 'auto' },
+        parameters: {},
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-world-${assetHash('legacy-explicit-world')}.json`),
+        JSON.stringify({ inputFingerprint: legacyWorldFp, worldTaskId: 'dual_world_legacy' }),
+      );
+
+      accountCatalogEmpty = true;
+      cloudCatalogEmpty = true;
+      clearOpenDesign3dDiscoveryCache();
+
+      // Mismatched explicit model must still reject via REQUEST_ID_CONFLICT
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'legacy-explicit-3d',
+          capabilityId: '3d-asset',
+          model: 'opendesign:wrong-model',
+          prompt: 'Legacy explicit 3D',
+          parameters: { slim: false },
+        }),
+        /REQUEST_ID_CONFLICT/,
+      );
+
+      const legacyResumed3d = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-explicit-3d',
+        capabilityId: '3d-asset',
+        model: 'opendesign:hy-3d-3.6',
+        prompt: 'Legacy explicit 3D',
+        parameters: { slim: false },
+      });
+      assert.equal(legacyResumed3d.result.taskId, 'dual_3d_legacy');
+      assert.equal(submitted3d.length, 1, 'pre-upgrade explicit-model 3D resume must not re-submit');
+
+      const legacyResumedWorld = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-explicit-world',
+        capabilityId: '3d-world',
+        model: 'opendesign:worldlabs-atlas',
+        prompt: 'Legacy explicit world',
+      });
+      assert.equal(legacyResumedWorld.result.taskId, 'dual_world_legacy');
+      assert.equal(submittedWorld.length, 1, 'pre-upgrade explicit-model world resume must not re-submit');
+
+      // 3) Pre-upgrade omitted-model checkpoints recover even when the provider replaces tripo-3.0 / worldlabs-atlas with new models
+      const legacyAuto3dFp = createHash('sha256').update(legacyStableJson({
+        domain: '3d',
+        provider: 'account',
+        modelId: 'tripo-3.0',
+        operation: 'text_to_model',
+        prompt: 'Legacy omitted model 3D',
+        references: [],
+        options: { operation: 'auto', quality: 'hero-balanced', rigPreset: 'none' },
+        parameters: { slim: false },
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-3d-${assetHash('legacy-auto-3d-replaced')}.json`),
+        JSON.stringify({ inputFingerprint: legacyAuto3dFp, baseTaskId: 'dual_3d_auto_legacy' }),
+      );
+
+      const legacyAutoWorldFp = createHash('sha256').update(legacyStableJson({
+        domain: 'world',
+        provider: 'account',
+        modelId: 'worldlabs-atlas',
+        operation: 'atlasTextToImage',
+        prompt: 'Legacy omitted model world',
+        references: [],
+        options: { operation: 'auto' },
+        parameters: {},
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-world-${assetHash('legacy-auto-world-replaced')}.json`),
+        JSON.stringify({ inputFingerprint: legacyAutoWorldFp, worldTaskId: 'dual_world_auto_legacy' }),
+      );
+
+      accountCatalogEmpty = false;
+      cloudCatalogEmpty = false;
+      replacementOnlyCatalog = true;
+      clearOpenDesign3dDiscoveryCache();
+
+      const legacyAutoResumed3d = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-auto-3d-replaced',
+        capabilityId: '3d-asset',
+        prompt: 'Legacy omitted model 3D',
+        parameters: { slim: false },
+      });
+      assert.equal(legacyAutoResumed3d.result.taskId, 'dual_3d_auto_legacy');
+      assert.equal(legacyAutoResumed3d.result.model, 'tripo-3.0');
+      assert.equal(submitted3d.length, 1, 'pre-upgrade omitted-model 3D resume must not re-submit when default model is replaced');
+
+      const legacyAutoResumedWorld = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-auto-world-replaced',
+        capabilityId: '3d-world',
+        prompt: 'Legacy omitted model world',
+      });
+      assert.equal(legacyAutoResumedWorld.result.taskId, 'dual_world_auto_legacy');
+      assert.equal(legacyAutoResumedWorld.result.model, 'worldlabs-atlas');
+      assert.equal(submittedWorld.length, 1, 'pre-upgrade omitted-model world resume must not re-submit when default model is replaced');
+
+      // 4) Pre-upgrade omitted-model checkpoints for non-default Cloud models recover even after Account becomes preferred
+      const legacyCloud3dFp = createHash('sha256').update(legacyStableJson({
+        domain: '3d',
+        provider: 'opendesign',
+        modelId: 'cloud-custom-3d',
+        operation: 'text_to_model',
+        prompt: 'Legacy secondary provider 3D',
+        references: [],
+        options: { operation: 'auto', quality: 'hero-balanced', rigPreset: 'none' },
+        parameters: { slim: false },
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-3d-${assetHash('legacy-cloud-nondefault-3d')}.json`),
+        JSON.stringify({ inputFingerprint: legacyCloud3dFp, baseTaskId: 'dual_3d_cloud_nondefault' }),
+      );
+
+      const legacyCloudWorldFp = createHash('sha256').update(legacyStableJson({
+        domain: 'world',
+        provider: 'opendesign',
+        modelId: 'cloud-custom-world',
+        operation: 'atlasTextToImage',
+        prompt: 'Legacy secondary provider world',
+        references: [],
+        options: { operation: 'auto' },
+        parameters: {},
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-world-${assetHash('legacy-cloud-nondefault-world')}.json`),
+        JSON.stringify({ inputFingerprint: legacyCloudWorldFp, worldTaskId: 'dual_world_cloud_nondefault' }),
+      );
+
+      replacementOnlyCatalog = false;
+      splitNonDefaultCloudCatalog = true;
+      clearOpenDesign3dDiscoveryCache();
+
+      // Mismatched prompt on the secondary-provider legacy checkpoint must still fail with REQUEST_ID_CONFLICT
+      await assert.rejects(
+        api.call('openmotion_capability_run', {
+          action: 'run',
+          requestId: 'legacy-cloud-nondefault-3d',
+          capabilityId: '3d-asset',
+          prompt: 'Different prompt must conflict',
+          parameters: { slim: false },
+        }),
+        /REQUEST_ID_CONFLICT/,
+      );
+
+      const legacyCloudResumed3d = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-cloud-nondefault-3d',
+        capabilityId: '3d-asset',
+        prompt: 'Legacy secondary provider 3D',
+        parameters: { slim: false },
+      });
+      assert.equal(legacyCloudResumed3d.result.provider, 'opendesign');
+      assert.equal(legacyCloudResumed3d.result.model, 'cloud-custom-3d');
+      assert.equal(legacyCloudResumed3d.result.taskId, 'dual_3d_cloud_nondefault');
+      assert.equal(polledAuthByTask.get('dual_3d_cloud_nondefault'), 'Bearer od-cloud-backup-key');
+      assert.equal(submitted3d.length, 1, 'pre-upgrade secondary-provider 3D resume must not re-submit');
+
+      const legacyCloudResumedWorld = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-cloud-nondefault-world',
+        capabilityId: '3d-world',
+        prompt: 'Legacy secondary provider world',
+      });
+      assert.equal(legacyCloudResumedWorld.result.provider, 'opendesign');
+      assert.equal(legacyCloudResumedWorld.result.model, 'cloud-custom-world');
+      assert.equal(legacyCloudResumedWorld.result.taskId, 'dual_world_cloud_nondefault');
+      assert.equal(polledAuthByTask.get('dual_world_cloud_nondefault'), 'Bearer od-cloud-backup-key');
+      assert.equal(submittedWorld.length, 1, 'pre-upgrade secondary-provider world resume must not re-submit');
+
+      // 5) Provider-specific cache misses original non-default model while refreshed unfiltered discovery includes it
+      clearOpenDesign3dDiscoveryCache();
+      includeAccountRefreshedModels = false;
+      await discoverOpenDesign3d(store, false, 'account');
+      await discoverOpenDesignWorld(store, false, 'account');
+      includeAccountRefreshedModels = true;
+      await discoverOpenDesign3d(store, true);
+      await discoverOpenDesignWorld(store, true);
+
+      const legacyRefreshed3dFp = createHash('sha256').update(legacyStableJson({
+        domain: '3d',
+        provider: 'account',
+        modelId: 'acct-refreshed-3d',
+        operation: 'text_to_model',
+        prompt: 'Legacy cache split 3D',
+        references: [],
+        options: { operation: 'auto', quality: 'hero-balanced', rigPreset: 'none' },
+        parameters: { slim: false },
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-3d-${assetHash('legacy-cache-split-3d')}.json`),
+        JSON.stringify({ inputFingerprint: legacyRefreshed3dFp, baseTaskId: 'dual_3d_cache_split' }),
+      );
+
+      const legacyRefreshedWorldFp = createHash('sha256').update(legacyStableJson({
+        domain: 'world',
+        provider: 'account',
+        modelId: 'acct-refreshed-world',
+        operation: 'atlasTextToImage',
+        prompt: 'Legacy cache split world',
+        references: [],
+        options: { operation: 'auto' },
+        parameters: {},
+      })).digest('hex');
+      await writeFile(
+        path.join(reqDir, `spatial-world-${assetHash('legacy-cache-split-world')}.json`),
+        JSON.stringify({ inputFingerprint: legacyRefreshedWorldFp, worldTaskId: 'dual_world_cache_split' }),
+      );
+
+      const legacySplitResumed3d = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-cache-split-3d',
+        capabilityId: '3d-asset',
+        prompt: 'Legacy cache split 3D',
+        parameters: { slim: false },
+      });
+      assert.equal(legacySplitResumed3d.result.provider, 'account');
+      assert.equal(legacySplitResumed3d.result.model, 'acct-refreshed-3d');
+      assert.equal(legacySplitResumed3d.result.taskId, 'dual_3d_cache_split');
+      assert.equal(polledAuthByTask.get('dual_3d_cache_split'), 'Bearer acct-paid-control');
+      assert.equal(submitted3d.length, 1, 'cache-split 3D resume must not re-submit');
+
+      const legacySplitResumedWorld = await api.call('openmotion_capability_run', {
+        action: 'run',
+        requestId: 'legacy-cache-split-world',
+        capabilityId: '3d-world',
+        prompt: 'Legacy cache split world',
+      });
+      assert.equal(legacySplitResumedWorld.result.provider, 'account');
+      assert.equal(legacySplitResumedWorld.result.model, 'acct-refreshed-world');
+      assert.equal(legacySplitResumedWorld.result.taskId, 'dual_world_cache_split');
+      assert.equal(polledAuthByTask.get('dual_world_cache_split'), 'Bearer acct-paid-control');
+      assert.equal(submittedWorld.length, 1, 'cache-split world resume must not re-submit');
+    } finally {
+      clearOpenDesign3dDiscoveryCache();
       await gateway.close();
     }
   }));

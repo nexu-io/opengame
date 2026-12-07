@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/readme/opengame-logo.svg" width="400" alt="OpenGame"></p>
 
-<p align="center"><strong>首个 Super Game Agent —— 开源全栈 AI 游戏创作工作台</strong></p>
+<p align="center"><strong>首个 Super Game Agent —— 做出你的第一款 10 万美金游戏</strong></p>
 
 <p align="center">
   <img src="docs/readme/opengame-hero.webp" width="100%" alt="OpenGame —— 首个 Super Game Agent。用你的 AI Agent 制作、一键复刻并发布 3D 与 9:16 可玩游戏。">
@@ -15,7 +15,6 @@
 <p align="center">
   <a href="https://go.open-design.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=opengame&amp;utm_content=readme_zh"><img src="docs/readme/badges/opendesign-go.svg" alt="OpenDesign Go 模型订阅" /></a>
   <a href="https://discord.com/invite/M7NnHS9gNa"><img src="docs/readme/badges/discord.svg" alt="加入 OpenGame Discord 社区" /></a>
-  <a href="https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=b6cs46dc-acb2-48ed-941d-c45642ead841"><img src="docs/readme/badges/feishu.zh-CN.svg" alt="加入 OpenGame 飞书群" /></a>
   <a href="https://x.com/OpenDesignHQ"><img src="docs/readme/badges/x-opendesignhq.svg" alt="OpenDesign 官方 X 账号 @OpenDesignHQ" /></a>
   <a href="https://x.com/OpenDesignDevs"><img src="docs/readme/badges/x-opendesigndevs.svg" alt="OpenDesign 开发者 X 账号 @OpenDesignDevs" /></a>
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/readme/badges/youtube.svg" alt="OpenDesign 的 YouTube 频道" /></a>
@@ -35,7 +34,7 @@ OpenGame 是**首个开源全栈 Super Game Agent**——把 **DeepSeek（DSH）
 
 - 🚀 **用你的 Agent 打造 3A 级大作。** 直接用 **DeepSeek（DSH）**、**Claude**、**Codex**、**Gemini** 驱动代码、3D 场景、美术、配乐与配音全栈生产——从一句话想法到可玩的 3D 动作、竞速与大世界体验。
 - 🎮 **一键复刻 & 风格化任何游戏。** 内置 **25 款可玩游戏模板**（3D、体素、像素、动漫及 9:16 爆款小游戏 / 试玩广告），源码与设计文档全开放；保留成熟核心玩法，几分钟完成换皮与画风重构。
-- 💰 **做能赚钱的游戏：制作 → 验证 → 上架变现。** 自动完成规则校验、仿真试玩、封面截图与实机预告片；一键生成在线试玩链接或单文件 **9:16 试玩广告**，并打通 **微信小游戏 / 抖音 / TikTok** 等平台上架变现路径。
+- 💰 **做出你的第一款 10 万美金游戏：制作 → 验证 → 上架变现。** 自动完成规则校验、数值仿真、无头试玩、封面截图与实机预告片；一键对接 **8 大游戏平台**（含 **TapTap 官方 CLI Agent 自动上架**、**微信 / 抖音 / QQ 小游戏**、**小红书**、**Telegram**、**itch.io**）以及 **9 大试玩广告网络**（AppLovin、Google Ads、Unity、Meta、TikTok / Pangle、Mintegral、Moloco、Liftoff、MRAID）。
 - 🔓 **全栈开源（BYOA + BYOK）。** 代码、美术、视频、音乐、配音与 Three.js 3D 全部开源，支持接入你常用的 [本地 Agent](#agent-wall) 与自有 API Key，也可一键连接 [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_zh)（黑五期间享最低折扣，**DeepSeek V4.1 Flash**、**Seedream** 等模型免费用）。
 
 <a id="quick-start"></a> <a id="快速开始"></a>
@@ -313,21 +312,22 @@ OpenGame 在 [`templates/games/`](templates/games/) 中内置了 **25 款开箱�
 1. **静态规范与 50-Tick 逻辑冒烟 (`openmotion_game_validate`)** —— 校验 `index.html`、资源策略与确定性核心导出，确保单帧逻辑 `< 5 ms`。
 2. **三档无头数值仿真 (`openmotion_game_simulate`)** —— 无需拉起浏览器即可自动验证：标准操作路线能达成真正胜利里程碑、弱操作路线会吃力受挫、挂机路线会在 `< 2500` tick 内正常失败。
 3. **无头 Chrome 真操作试玩 (`openmotion_game_playtest`)** —— 启动 1–4 个独立浏览器客户端执行真实键鼠/触屏脚本，核验 3C 操控手感、`390×844` 移动端适配、生成素材加载状态，以及控制台/网络零报错。
-4. **纯画布高清封面截取 (`openmotion_game_capture_cover`)** —— 在隔离的无头 Chrome 中自动截取 `1280×720` 游戏画布 PNG 到 `assets/cover.png`。
-5. **自动实机预告片 (`openmotion_game_trailer`)** —— 自动录制 3 段 5 秒 `1280×720` 实机片段，合成约 19 秒带封面与「立即游玩」尾板的可编辑视频工程并渲染为 MP4，直接用于社媒宣发。
+4. **纯画布高清封面截取 (`openmotion_game_capture_cover`)** —— 在隔离的无头 Chrome 中自动截取 `1280×720`（竖屏游戏 `720×1280`）游戏画布 PNG 到 `assets/cover.png`。
+5. **自动实机预告片 (`openmotion_game_trailer`)** —— 自动录制 3 段 5 秒 `1280×720`（竖屏游戏 `720×1280`）实机片段，合成约 19 秒带封面与「立即游玩」尾板的可编辑视频工程并渲染为 MP4，直接用于社媒宣发。
 
 <a id="publish-monetize"></a>
 
 ## 🚀 端到端分发与变现路径
 
-让做出来的游戏不止停留在本地——能玩、能分享、能上架、能赚钱。
+让做出来的游戏不止停留在本地，而是跑通真实变现——无论是 **TapTap**、**微信 / 抖音 / QQ 小游戏**、**小红书**、**Telegram**、**itch.io**，还是买量投放用的 **9 大移动端试玩广告网络**，OpenGame 旨在帮个人开发者从一句话跑通第一款 **10 万美金级游戏**。
 
 | 环节 | 当前已支持 | 路线图（推进中） |
 | --- | --- | --- |
-| **本地游玩与模板库** | 一键发布到本地 OpenGame Studio 游戏市场（`openmotion_game_publish`），支持游玩计数、收藏与一键 Remix | **TOP 100 赚钱小游戏模板专栏**，覆盖高变现玩法壳子，拿来即可复刻换皮 |
-| **一键公网分享链接** | 登录后通过 OpenDesign Cloud（`openmotion_assets_use action="web_publish"`）自动重写本地素材路径、压缩资源并生成可分享的在线游玩 URL | 自定义域名与可嵌入试玩卡片 |
-| **移动端试玩广告** | 内置 **9:16 Playable Ad 模式**（`playableAd: true`）：首帧即玩、手势引导、短关卡、单文件内联 HTML 与 App Store / Google Play 转化卡片 | 主流广告平台一键打包预设（AppLovin / Unity Ads / Meta / TikTok） |
-| **小游戏平台上架与变现** | 干净自包含的 HTML5 / JS 工程源码 + 自动录制的实机宣传预告片，方便直接封装投稿与买量宣发 | **L1–L4 分级平台上架引导页面与打包 Skill**：覆盖**微信小游戏**、**抖音小游戏**、**TikTok**、**小红书小工具市场**以及 **itch.io / CrazyGames / Poki** |
+| **本地游玩与模板库** | 一键发布到本地 OpenGame Studio 游戏市场（`opendesign_publish target="local_market"`），支持游玩计数、收藏与一键 Remix | **TOP 100 赚钱小游戏模板专栏**，覆盖高变现玩法壳子，拿来即可复刻换皮 |
+| **一键公网分享链接** | 登录后通过 OpenDesign Cloud（`opendesign_publish target="cloud_web"`）自动重写本地素材路径、压缩资源并生成可分享的在线游玩 URL | 自定义域名与可嵌入试玩卡片 |
+| **移动端试玩广告（9 大网络）** | 内置 **9:16 Playable Ad 模式**（`playableAd: true`），上架面板直接铺开 **9 个试玩广告网络卡片**（**MRAID**、**AppLovin**、**Google Ads**、**Unity**、**Meta**、**TikTok / Pangle**、**Mintegral**、**Moloco**、**Liftoff**）：点选网络并填商店链接即可导出合规单文件 HTML / Zip 包，自动匹配各网络 CTA 钩子与包体校验，并附 8 家主流广告网络后台直达链接（MRAID 通用规范可直接用于对应网络后台） | 多网络一键批量导出与自动素材 A/B 变体 |
+| **TapTap（官方 CLI Agent 上架）** | 在上架面板点 **TapTap** 卡片，由 Agent 接手调用官方 **`@taptap/cli`**（[指南](skills/openmotion-game/references/taptap-h5-publish.md)）：缺 CLI 自动安装 → 发登录链接由用户本人授权 → 创建游戏 → 自动打 H5 包并预检（超过 64 MiB 自动暂停提醒压缩素材）→ 上传并绑定主包 → 自动生成并写入 512×512 图标、1920×1080 宣传图与商店资料 → 由 Agent 用一次无头试玩按游戏方向自动截取 3 张实机截图（横屏 `1280×720` / 竖屏 `720×1280`），并提议用用户自己的 Agent 或 OpenDesign 生图做成带卖点文案的商店截图和 16:9 宣传图。签协议、填资质与最终提审仍由用户本人确认 | 更完整的提审预检 |
+| **游戏平台与小游戏（8 大平台）** | 统一上架面板覆盖 **8 个游戏平台**——**微信小游戏**（3 步上架向导，支持扫码预览与上传）、**TapTap**（H5 自动打包 + 官方 CLI Agent 上架）、**小红书**、**抖音互动空间**与 **itch.io** 支持面板自动打包与预检；**抖音小游戏**与 **QQ 小游戏** 提供分步 DevTools / 后台手动上传引导；**Telegram** 通过发布 OpenDesign 在线链接并在 BotFather 绑定机器人接入；同时配套自动录制的实机 MP4 预告片 | 补齐抖音小游戏、QQ 小游戏等平台的自动打包与更深度 Agent 上架，以及 Poki / CrazyGames 等海外 Web 门户 |
 | **AI 模型游乐场** | 本地单人试玩与已有联机房间的自动入房测试 | **多模型实时游戏对战（AI Arena）**——让多个大模型在游戏里同场实时博弈 |
 
 <a id="technical-guide"></a>
@@ -388,7 +388,7 @@ OpenGame 在 [`templates/games/`](templates/games/) 中内置了 **25 款开箱�
 }
 ```
 
-> 请将 `MOTION_DATA_DIR` 指向仓库目录之外的绝对路径，确保你的游戏工程、生成素材和 API 密钥与仓库更新完全隔离。完整接入细节见 [部署与配置指南](docs/opengame-setup.md) · [系统架构说明](docs/opengame-architecture.md)。
+> 请将 `MOTION_DATA_DIR` 指向仓库目录之外的绝对路径，确保你的游戏工程、生成素材和 API 密钥与仓库更新完全隔离。源码部署现已默认启用统一 15 工具的 **OpenDesign Kernel v2**（`opendesign_*`，与 `/mcp` 和 `openmotion setup` 保持一致），同时服务端保留旧版 `openmotion_*` 兼容；仅当旧客户端明确需要旧工具列表时再在 `env` 中设置 `"OPENDESIGN_MCP_KERNEL": "legacy"`。完整接入细节见 [部署与配置指南](docs/opengame-setup.md) · [系统架构说明](docs/opengame-architecture.md)。
 
 ### 12 个游戏专用 MCP 工具
 
@@ -404,7 +404,7 @@ OpenGame 通过本地 stdio MCP 暴露完整的游戏开发与测试工具集（
 | `openmotion_game_validate` | 校验 `index.html`、资源规范、确定性核心导出并执行 50-tick 逻辑冒烟测试 |
 | `openmotion_game_simulate` | 无需浏览器运行三档有界确定性仿真（标准路线通关 / 弱操作受挫 / 挂机失败） |
 | `openmotion_game_playtest` | 启动隔离无头 Chrome（1–4 客户端）验证真实操控、390×844 竖屏布局及控制台无报错 |
-| `openmotion_game_capture_cover` | 直接截取纯游戏画布的 `1280×720` 高清 PNG 保存到 `assets/cover.png` |
+| `openmotion_game_capture_cover` | 直接截取纯游戏画布的 `1280×720`（竖屏 `720×1280`）高清 PNG 保存到 `assets/cover.png` |
 | `openmotion_game_trailer` | 后台录制真实玩法片段并合成导出约 19 秒可编辑 MP4 宣传预告片 |
 | `openmotion_game_set_status` | 更新游戏构建状态（`building`、`ready`、`failed`） |
 | `openmotion_game_publish` | 重新校验并将游戏发布到本地 Game Studio 市场 |
@@ -463,6 +463,7 @@ OpenGame 的诞生离不开开源游戏、创作工具与 AI Agent 社区的共�
 | **[DSH Game Studio](https://github.com/ZSeven-W/dsh-game-studio)** & **[dsh-games](https://github.com/finiking/dsh-games)**（作者 [@FiniYang](https://x.com/FiniYang)） | 开源 | 深度启发并参考了基于 DeepSeek Harness（DSH）的 AI 原生游戏创作工作坊、自动试玩与可玩游戏墙理念 |
 | **[OpenDesign](https://github.com/nexu-io/open-design)** & **[OpenMotion](https://github.com/nexu-io/openmotion)** | Apache-2.0 | 同源开源底座，复用设计系统、多模态 Model Gateway、工作区架构与 MCP 工具契约 |
 | **[Three.js](https://github.com/mrdoob/three.js)** | MIT | 内置离线 3D 渲染引擎与模型/骨骼加载模块，支撑 3D 模板与原创 3D 游戏（[LICENSE-three.txt](templates/game-kits/vendor/LICENSE-three.txt)） |
+| **[OpenDCAI/GameFactory-3A](https://github.com/OpenDCAI/GameFactory-3A)** | Apache-2.0 | 位于 [templates/game-kits/vendor/](templates/game-kits/vendor/) 的 4 个离线 Three.js 3D 运行时辅助套件（`VfxKit.js`、`CollisionProbe.js`、`GameFeel.js`、`VisualKit.js`，固定版本 [`889fcac`](https://github.com/OpenDCAI/GameFactory-3A/commit/889fcac0dd974cf8eab64a507ece3d5c6ecba7ff)）改编自该仓库（详见 [NOTICE-GameFactory-3A.md](templates/game-kits/vendor/NOTICE-GameFactory-3A.md) · [LICENSE-GameFactory-3A.txt](templates/game-kits/vendor/LICENSE-GameFactory-3A.txt)） |
 | **[KayKit Adventurers Character Pack](https://www.kaylousberg.com/)**（作者 Kay Lousberg） | CC0 | 内置离线带骨骼动画 3D 角色包（Mage 与 Knight），位于 [templates/game-kits/characters/](templates/game-kits/characters/)（[LICENSE-KayKit.txt](templates/game-kits/characters/LICENSE-KayKit.txt)） |
 | **[Cocos Creator / Cocos Engine](https://github.com/cocos/cocos-engine)** | MIT | 支撑多款离线可玩小游戏模板的开源游戏引擎运行时 |
 | **[Model Context Protocol (MCP) SDK](https://github.com/modelcontextprotocol/typescript-sdk)** & **[Vercel Skills CLI](https://github.com/vercel-labs/skills)** | MIT / Apache-2.0 | 支撑 22 个本地 AI Agent 标准化接入协议与轻量化 Skill 分发 |

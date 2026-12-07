@@ -190,6 +190,7 @@ function StepIterationsBridge({
 
 export function ScenarioWorkspace({
   scenarioId,
+  designEntry = false,
   runId,
   stepId,
   mode: routedMode,
@@ -432,6 +433,7 @@ export function ScenarioWorkspace({
     onToast: toast.showToast,
     onNewPoolItems: highlight,
     briefSaveRef,
+    resumeLatest: !designEntry,
   });
 
   const { scenario, run, loading, error, busy, ensureRun, mutate, refresh, startNewRun, reload } = runState;
@@ -1190,6 +1192,8 @@ export function ScenarioWorkspace({
         onTogglePoolCollapsed={togglePoolCollapsed}
         onCopyAgentHandoff={() => void handleCopyAgentHandoff()}
         onExportBundle={() => void handleExportBundle()}
+        onOpenDesignProject={onOpenDesignProject}
+        onOpenMotionProject={onOpenMotionProject}
         exporting={exportingBundle}
         busy={busy}
       />
@@ -1209,6 +1213,7 @@ export function ScenarioWorkspace({
             <ScenarioStudioView
               key={scenario.id}
               scenario={scenario}
+              designEntry={designEntry}
               run={run}
               api={stepApi}
               toast={stepToast}

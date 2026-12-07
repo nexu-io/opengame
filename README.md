@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/readme/opengame-logo.svg" width="400" alt="OpenGame"></p>
 
-<p align="center"><strong>The First Super Game Agent — Open-Source Full-Stack AI Game Studio</strong></p>
+<p align="center"><strong>The First Super Game Agent — Ship Your First $100K Game</strong></p>
 
 <p align="center">
   <img src="docs/readme/opengame-hero.webp" width="100%" alt="OpenGame — The First Super Game Agent. Remix, re-style, test, and publish playable 3D, anime, pixel, and 9:16 mini-games from 25 built-in playable templates across 22 local AI agents.">
@@ -15,7 +15,6 @@
 <p align="center">
   <a href="https://go.open-design.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=opengame&amp;utm_content=readme_en"><img src="docs/readme/badges/opendesign-go.svg" alt="OpenDesign Go model subscriptions" /></a>
   <a href="https://discord.com/invite/M7NnHS9gNa"><img src="docs/readme/badges/discord.svg" alt="Join the OpenGame Discord" /></a>
-  <a href="https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=b6cs46dc-acb2-48ed-941d-c45642ead841"><img src="docs/readme/badges/feishu.svg" alt="Join the OpenGame Feishu group" /></a>
   <a href="https://x.com/OpenDesignHQ"><img src="docs/readme/badges/x-opendesignhq.svg" alt="OpenDesign on X (@OpenDesignHQ)" /></a>
   <a href="https://x.com/OpenDesignDevs"><img src="docs/readme/badges/x-opendesigndevs.svg" alt="OpenDesign Developers on X (@OpenDesignDevs)" /></a>
   <a href="https://www.youtube.com/channel/UChtshixMhvtgBWzoD9R_Qfg"><img src="docs/readme/badges/youtube.svg" alt="OpenDesign on YouTube" /></a>
@@ -35,7 +34,7 @@ OpenGame is **the first open-source Super Game Agent** — turning **DeepSeek (D
 
 - 🚀 **Build AAA-Grade 3D Games with Your Agent.** Drive full-stack 3D gameplay, art, music, and voice straight from **DeepSeek (DSH)**, **Claude**, **Codex**, or **Gemini** — from one prompt to playable 3D action, racing, and open-world games.
 - 🎮 **One-Click Remix & Re-style Any Game.** Start from **25 built-in playable templates** (3D, voxel, anime, pixel & 9:16 hits) with full editable source — keep proven mechanics while swapping characters, worlds, and art styles in minutes.
-- 💰 **Build Games That Earn: Create → Verify → Monetize.** Automated logic checks, balance simulation, headless playtesting, covers, and gameplay trailers — ship live web links, export single-file **9:16 Playable Ads**, and connect publishing paths for **WeChat Mini Games**, **TikTok**, and **Douyin**.
+- 💰 **Ship Your First $100K Game: Create → Verify → Monetize.** Automated logic checks, balance simulation, headless playtesting, covers, and gameplay trailers — publish to **8 game platforms** (including **TapTap** Agent-guided via official CLI, **WeChat / Douyin / QQ Mini Games**, **Xiaohongshu**, **Telegram**, and **itch.io**) or export **9:16 Playable Ads** for **9 ad networks** (AppLovin, Google Ads, Unity, Meta, TikTok / Pangle, Mintegral, Moloco, Liftoff & MRAID).
 - 🔓 **Full-Stack Open Source (BYOA + BYOK).** Code, art, video, music, voice, SFX, and Three.js 3D are all open source — plug in your favorite [local agent](#agent-wall) and own API keys, or connect [OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opengame&utm_content=readme_en) (Black Friday lowest-ever discount, with free access to **DeepSeek V4.1 Flash**, **Seedream**, and more).
 
 <a id="quick-start"></a> <a id="快速开始"></a>
@@ -313,21 +312,22 @@ Agents shouldn't just output code and hope it runs. OpenGame enforces an automat
 1. **Static & 50-Tick Logic Validation (`openmotion_game_validate`)** — Verifies `index.html`, allowed asset/CDN policies, required deterministic exports, and runs a 50-tick smoke test (`< 5 ms` per tick).
 2. **3-Tier Deterministic Balance Simulation (`openmotion_game_simulate`)** — Executes bounded headless routes without a browser to verify that a skilled `reference` route reaches a real win milestone, a degraded weak route struggles, and an `idle` player loses cleanly (`< 2500` ticks).
 3. **Headless Chromium Playtesting (`openmotion_game_playtest`)** — Drives real keyboard/mouse/touch controls across 1–4 clients, checking 3C responsiveness, `390×844` mobile layout integrity, media URL loads, and zero console/network errors.
-4. **Game-Only Cover Capture (`openmotion_game_capture_cover`)** — Captures a clean `1280×720` PNG directly from the game canvas in isolated headless Chrome.
-5. **Automated Gameplay Trailer (`openmotion_game_trailer`)** — Records three real 5-second headless gameplay clips at `1280×720`, composes an editable ~19-second title + highlights + Play Now trailer, and renders an MP4 ready for social launch.
+4. **Game-Only Cover Capture (`openmotion_game_capture_cover`)** — Captures a clean `1280×720` (or `720×1280` for portrait games) PNG directly from the game canvas in isolated headless Chrome.
+5. **Automated Gameplay Trailer (`openmotion_game_trailer`)** — Records three real 5-second headless gameplay clips at `1280×720` (or `720×1280` for portrait games), composes an editable ~19-second title + highlights + Play Now trailer, and renders an MP4 ready for social launch.
 
 <a id="publish-monetize"></a>
 
 ## 🚀 End-to-End Distribution & Monetization
 
-Turn playable prototypes into real games people can play, share, and pay for.
+Turn playable prototypes into real revenue — whether through **TapTap**, **WeChat / Douyin / QQ Mini Games**, **Xiaohongshu**, **Telegram**, **itch.io**, or **9 mobile playable ad networks** for user acquisition. OpenGame is built to take solo creators from one prompt to their first **$100K game**.
 
 | Stage | Available Today | Roadmap (In Progress) |
 | --- | --- | --- |
-| **Play & Local Catalog** | Publish straight to your local OpenGame Studio market (`openmotion_game_publish`) with play tracking, favorites, and 1-click Remix | **Top 100 Profitable Mini-Game Templates** curated by genre & revenue mechanics for instant remixing |
-| **Instant Web Share** | One-click static bundle & live web share link via OpenDesign Cloud (`openmotion_assets_use action="web_publish"`), rewriting local media URLs and compressing assets automatically | Custom domain & embeddable game widget cards |
-| **Mobile Playable Ads** | Built-in **9:16 Playable Ad mode** (`playableAd: true`): first-frame instant play, hand tutorial, rich short-level progression, looping BGM, and App Store / Google Play end-card CTA | Direct ad-network packaging presets (AppLovin, Unity Ads, Meta, TikTok) |
-| **Mini-Game Platforms & Monetization** | Clean self-contained HTML5/JS project exports ready for manual platform wrapping, plus auto-recorded gameplay trailers for launch marketing | **L1–L4 Guided Platform Publishing** (packaging scripts, checklists & Skills) for **WeChat Mini Games (微信小游戏)**, **Douyin Mini Games (抖音小游戏)**, **TikTok**, **Xiaohongshu Mini-Tools**, and **itch.io / Poki / CrazyGames** |
+| **Play & Local Catalog** | Publish straight to your local OpenGame Studio market (`opendesign_publish target="local_market"`) with play tracking, favorites, and 1-click Remix | **Top 100 Profitable Mini-Game Templates** curated by genre & revenue mechanics for instant remixing |
+| **Instant Web Share** | One-click static bundle & live web share link via OpenDesign Cloud (`opendesign_publish target="cloud_web"`), rewriting local media URLs and compressing assets automatically | Custom domain & embeddable game widget cards |
+| **Mobile Playable Ads (9 Networks)** | Built-in **9:16 Playable Ad mode** (`playableAd: true`) + **9 ad-network tiles** directly in the Publish panel (**MRAID**, **AppLovin**, **Google Ads**, **Unity**, **Meta**, **TikTok / Pangle**, **Mintegral**, **Moloco**, **Liftoff**): pick a network, enter the store link, export spec-compliant single-file HTML or Zip packages with the right store CTA & size checks, plus direct console links for all 8 named ad networks (and MRAID specs for generic MRAID consoles) | Multi-network batch export & automated creative A/B variants |
+| **TapTap (Agent-Guided CLI)** | Click **TapTap** in the Publish panel to hand off to your Agent via the official **`@taptap/cli`** ([guide](skills/openmotion-game/references/taptap-h5-publish.md)): auto-installs CLI if missing → sends login link for user authorization → creates the game → builds & preflights the H5 zip (pauses to advise asset compression if export exceeds 64 MiB) → uploads & binds the main package → uploads 512×512 icon, 1920×1080 promo art & store metadata → shoots 3 native-orientation gameplay screenshots itself via one headless playtest (`1280×720` landscape or `720×1280` portrait) and offers to turn them into captioned store screenshots and 16:9 key art with the user's own Agent or OpenDesign image generation. Agreements, qualifications & final review submission stay with the user | Expanded review-readiness checks |
+| **Game Platforms & Mini-Games (8 Targets)** | Unified Game Publish panel with **8 game platforms** — automated packaging & preflight for **WeChat Mini Games** (3-step wizard with QR preview & upload), **TapTap** (H5 zip + Agent-guided via official CLI), **Xiaohongshu**, **Douyin Interactive Space**, and **itch.io**; guided DevTools/console flows for **Douyin Mini Games** and **QQ Mini Games**; and **Telegram** (publish the OpenDesign web link and attach it via BotFather) — alongside recorded MP4 gameplay trailers | Automated packaging & deeper Agent-guided publishing for Douyin Mini Games, QQ Mini Games, WeChat & global web portals (Poki, CrazyGames) |
 | **AI Game Playground** | Local single-player & existing room-based playtesting | **Multi-Model Live Game Arena** — pit multiple frontier LLMs against each other inside live games in real time |
 
 <a id="technical-guide"></a>
@@ -388,7 +388,7 @@ Choose your agent to connect the local OpenGame MCP server and Skills:
 }
 ```
 
-> Keep `MOTION_DATA_DIR` outside the git checkout so your games, generated assets, and provider keys stay cleanly separated from repository updates. See the [full setup guide](docs/opengame-setup.md) and [architecture reference](docs/opengame-architecture.md).
+> Keep `MOTION_DATA_DIR` outside the git checkout so your games, generated assets, and provider keys stay cleanly separated from repository updates. Source checkouts default to the unified 15-tool **OpenDesign Kernel v2** (`opendesign_*`, matching `/mcp` and `openmotion setup`), while still accepting legacy `openmotion_*` calls server-side; set `"OPENDESIGN_MCP_KERNEL": "legacy"` in `env` only if an older client requires legacy tool names in `tools/list`. See the [full setup guide](docs/opengame-setup.md) and [architecture reference](docs/opengame-architecture.md).
 
 ### 12 Dedicated Game MCP Tools
 
@@ -404,7 +404,7 @@ OpenGame exposes a complete game-engineering tool surface over local stdio MCP (
 | `openmotion_game_validate` | Check `index.html`, CDN policy, deterministic logic exports, and run a 50-tick smoke test |
 | `openmotion_game_simulate` | Run bounded 3-tier deterministic headless simulations (`reference` win / weak / `idle` loss) |
 | `openmotion_game_playtest` | Launch isolated headless Chrome (1–4 clients) to test real input controls, `390×844` layout, and console cleanliness |
-| `openmotion_game_capture_cover` | Capture a clean `1280×720` PNG directly from the game canvas into `assets/cover.png` |
+| `openmotion_game_capture_cover` | Capture a clean `1280×720` (or `720×1280` portrait) PNG directly from the game canvas into `assets/cover.png` |
 | `openmotion_game_trailer` | Record real headless gameplay clips and render an editable ~19-second MP4 trailer |
 | `openmotion_game_set_status` | Transition lifecycle status (`building`, `ready`, `failed`) |
 | `openmotion_game_publish` | Revalidate and publish the game into the local Game Studio catalog |
@@ -463,6 +463,7 @@ OpenGame is built on and inspired by the open-source game, creative tooling, and
 | **[DSH Game Studio](https://github.com/ZSeven-W/dsh-game-studio)** & **[dsh-games](https://github.com/finiking/dsh-games)** (by [@FiniYang](https://x.com/FiniYang)) | Open Source | Early open-source inspiration and reference for DeepSeek Harness (DSH) AI-native game creation workflows, automated playtesting, and playable game walls |
 | **[OpenDesign](https://github.com/nexu-io/open-design)** & **[OpenMotion](https://github.com/nexu-io/openmotion)** | Apache-2.0 | Shared open-source design system, multimodal Model Gateway, workspace architecture, and MCP tool contracts |
 | **[Three.js](https://github.com/mrdoob/three.js)** | MIT | Vendored offline 3D rendering engine and model/skeleton loaders powering 3D templates and agent-built 3D games ([LICENSE-three.txt](templates/game-kits/vendor/LICENSE-three.txt)) |
+| **[OpenDCAI/GameFactory-3A](https://github.com/OpenDCAI/GameFactory-3A)** | Apache-2.0 | Source of the four adapted offline Three.js 3D runtime kits (`VfxKit.js`, `CollisionProbe.js`, `GameFeel.js`, `VisualKit.js`, pinned revision [`889fcac`](https://github.com/OpenDCAI/GameFactory-3A/commit/889fcac0dd974cf8eab64a507ece3d5c6ecba7ff)) bundled under [templates/game-kits/vendor/](templates/game-kits/vendor/) ([NOTICE-GameFactory-3A.md](templates/game-kits/vendor/NOTICE-GameFactory-3A.md) · [LICENSE-GameFactory-3A.txt](templates/game-kits/vendor/LICENSE-GameFactory-3A.txt)) |
 | **[KayKit Adventurers Character Pack](https://www.kaylousberg.com/)** (by Kay Lousberg) | CC0 | Bundled offline rigged 3D characters (Mage & Knight) under [templates/game-kits/characters/](templates/game-kits/characters/) ([LICENSE-KayKit.txt](templates/game-kits/characters/LICENSE-KayKit.txt)) |
 | **[Cocos Creator / Cocos Engine](https://github.com/cocos/cocos-engine)** | MIT | Open-source game engine runtime powering offline-playable mini-game templates |
 | **[Model Context Protocol (MCP) SDK](https://github.com/modelcontextprotocol/typescript-sdk)** & **[Vercel Skills CLI](https://github.com/vercel-labs/skills)** | MIT / Apache-2.0 | Standard protocol for connecting 22 local AI agents and lightweight Skill distribution |

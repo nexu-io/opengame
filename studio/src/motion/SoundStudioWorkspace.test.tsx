@@ -789,8 +789,16 @@ describe('SoundStudioWorkspace', () => {
     expect(genRow.textContent).toContain('Eleven v3');
     expect(host.querySelectorAll('.om-sound-day-group').length).toBeGreaterThanOrEqual(1);
 
-    // Cancel action calls onCancelJob.
-    const cancelBtn = [...genRow.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Cancel')!;
+    // Busy-requeued job shows reassuring status badge while keeping Cancel active.
+    const queuedBusyJob: GenerationJob = { ...runningJob, state: 'queued', phase: 'queued_busy', updatedAt: now + 500 };
+    await updateState({ jobs: [queuedBusyJob] });
+    const busyRow = host.querySelector('.om-sound-generating-row')!;
+    expect(busyRow.querySelector('[role="status"]')?.textContent).toBe('Service busy · retrying automatically…');
+    expect([...busyRow.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent === 'Cancel')).toBe(true);
+
+    // Restore running job and verify Cancel action calls onCancelJob.
+    await updateState({ jobs: [runningJob] });
+    const cancelBtn = [...host.querySelectorAll<HTMLButtonElement>('.om-sound-generating-row button')].find(b => b.textContent === 'Cancel')!;
     await act(async () => { cancelBtn.click(); });
     expect(onCancelJob).toHaveBeenCalledWith(runningJob);
 
@@ -908,7 +916,7 @@ describe('SoundStudioWorkspace', () => {
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
-      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/openmotion');
+      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
 
       // Clicking pivot CTA routes to nearest live tab.
       const pivotBtn = host.querySelector<HTMLButtonElement>('.om-sound-soon-footer button')!;
@@ -1124,5 +1132,103 @@ describe('SoundStudioWorkspace', () => {
     // Persisted audioKind overrides ID-only fallback even for opaque model IDs without catalog entries.
     expect(classifyAudioTrackTab('opendesign:acme/narrator-v2', undefined, 'generated', 'speech')).toBe('speech');
     expect(classifyAudioTrackTab('opendesign:acme/impact-v1', undefined, 'generated', 'sfx')).toBe('sfx');
+  });
+
+  it('blocks unentitled Sound Studio submissions, validates 3–300s music and sends the SFX capability with a 450-character limit', async () => {
+    // 1. Free/Go account with mediaEntitlement === 'not-included' shows the upgrade gate and disables Generate.
+    const gatedStudio = makeStudio('music', null, ['account']);
+    gatedStudio.catalog.catalog = {
+      models: [sunoMusic, accountMusic],
+      status: {
+        providers: [
+          { id: 'account', label: 'OpenDesign', available: true, mediaEntitlement: 'not-included', plan: 'free', hasBalance: false },
+          { id: 'atlascloud', label: 'AtlasCloud', available: false },
+        ],
+        routes: { audio: accountMusic.id },
+      },
+    };
+    await renderSound(gatedStudio, { assets: [], initialPrompt: 'Warm lo-fi piano loop' });
+    expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('needs setup before generating');
+    const submitBtn = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(submitBtn.disabled).toBe(true);
+    await act(async () => { submitBtn.click(); });
+    const promptBox = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => {
+      promptBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+    });
+    expect(assetRequestMock).not.toHaveBeenCalled();
+
+    // 2. ElevenLabs music duration input is bounded to 3..300s and keeps in-range presets.
+    const musicStudio = makeStudio('music', accountMusic.id, ['account']);
+    await renderSound(musicStudio, { assets: [], initialPrompt: 'Ambient synth pad' });
+    const durationInput = host.querySelector<HTMLInputElement>('input[type="number"][aria-label="Custom duration (seconds)"]')!;
+    expect(durationInput.min).toBe('3');
+    expect(durationInput.max).toBe('300');
+    const presetLabels = [...host.querySelectorAll<HTMLButtonElement>('.om-sound-duration-row .om-sound-pill')].map(btn => btn.textContent?.trim());
+    expect(presetLabels).toEqual(['Auto', '15s', '30s', '60s']);
+    for (const seconds of ['2', '301']) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(durationInput, seconds);
+        durationInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click(); });
+    }
+    expect(assetRequestMock).not.toHaveBeenCalled();
+
+    // 3. SFX enforces 450-char max prompt length and attaches capabilityId: 'sound-effects' for supported models.
+    const accountSfx: Model = withOptions({
+      id: 'account:elevenlabs-sound-v3',
+      provider: 'account',
+      modelId: 'elevenlabs-sound-v3',
+      label: 'ElevenLabs Sound Effects',
+      modality: 'audio',
+      mode: 'text-to-audio',
+      source: 'live',
+    });
+    const sfxStudio = makeStudio('sfx', accountSfx.id, ['account'], [accountSfx]);
+    await renderSound(sfxStudio, { assets: [] });
+    const sfxTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(sfxTextarea.maxLength).toBeGreaterThan(450);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(sfxTextarea, 'x'.repeat(451));
+      sfxTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('451 / 450');
+    expect(host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
+    await act(async () => { host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click(); });
+    expect(assetRequestMock).not.toHaveBeenCalled();
+
+    await renderSound(sfxStudio, { assets: [], initialPrompt: 'Crisp sci-fi shield activation whoosh' });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click(); });
+    expect(assetRequestMock).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'generate',
+      model: accountSfx.id,
+      capabilityId: 'sound-effects',
+    }));
+  });
+
+  it('routes Sound effect landing templates to the sfx tab instead of music', async () => {
+    const { AudioStudioLanding } = await import('./AudioStudioLanding');
+    const onPrompt = vi.fn();
+    const destination = studioDestination(findMediaStudio('sound')!, 'music');
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <AudioStudioLanding
+            destination={destination}
+            active
+            onPrompt={onPrompt}
+            onCreate={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    const sfxCard = [...host.querySelectorAll('.om-audio-card')]
+      .find(card => card.textContent?.includes('Sound effect'))!;
+    expect(sfxCard).not.toBeNull();
+    const useBtn = [...sfxCard.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Use prompt'))!;
+    await act(async () => { useBtn.click(); });
+    expect(onPrompt).toHaveBeenCalledWith(expect.any(String), 'sfx');
   });
 });

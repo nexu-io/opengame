@@ -1,15 +1,236 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { WebPublishTargetKind } from '../shared/web-publish.ts';
+import {
+  escapeInlineScriptSource, findStartTags, hasCompositionOutsideTemplates, injectTagsAtHeadStart,
+  insertRuntimeTag, isTemplateEntry, parseHTMLContent, RUNTIME_BOOTSTRAP_ATTR, stripEmbeddedRuntimeScripts,
+} from '@hyperframes/core/compiler/html-document';
+import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
+import { currentProductId, type ProductId } from '../shared/product-identity.ts';
+import type { GameRemixSpec, GameRemixState } from '../shared/game-contract.ts';
+import { injectGameRemixStateHtml, normalizePersistedRemixState } from '../shared/game-remix-inject.ts';
+import type { WebPublishOptimizationSummary, WebPublishTargetKind } from '../shared/web-publish.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary } from './asset-library.ts';
+import { loadGameRemixPreload } from './game-remix-preload.ts';
+import { optimizeGamePublishBundle } from './game-publish-bundler.ts';
 import { optimizeGlbTexturesForPublish, transcodeRasterToWebp } from './glb-optimize.ts';
 
 export const MAX_PUBLISH_FILES = 500;
 export const MAX_PUBLISH_BYTES = 50 * 1024 * 1024;
+export const DEFAULT_SOCIAL_IMAGE_URL =
+  'https://releases.open-design.ai/open-motion/media/sha256/730e1d6235820d39ba8adde42810d1165377992136a3b20290ad5d504abb527b.jpg';
 const MAX_RAW_COLLECT_BYTES = 200 * 1024 * 1024;
+const MAX_RAW_GAME_FILES = 10_000;
+const BUNDLE_CACHE_MAX_ENTRIES = 4;
+const BUNDLE_CACHE_TTL_MS = 120_000;
 const WEBP_COMPRESS_MIN_BYTES = 256 * 1024;
+
+export function publishBrandName(product: ProductId = currentProductId()): string {
+  return product === 'opengame' ? 'OpenGame' : 'OpenMotion';
+}
+
+export function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export function sanitizeMetaText(value: string | undefined | null, maxLength = 200): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength)
+    .trim();
+}
+
+export function defaultGameShareDescription(title: string, product: ProductId = currentProductId()): string {
+  const brand = publishBrandName(product);
+  const clean = sanitizeMetaText(title, 100);
+  return clean
+    ? `Play ${clean} instantly in your browser — made with ${brand}.`
+    : `Play instantly in your browser — made with ${brand}.`;
+}
+
+export function normalizeSafeOgImage(raw: string | undefined | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\r\n\u0000-\u001f"'<>]/.test(trimmed)) return null;
+  if (!/^https:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function hasMetaTag(html: string, attr: 'name' | 'property', key: string): boolean {
+  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`<meta\\b[^>]*\\b${attr}\\s*=\\s*["']${escapedKey}["'][^>]*>`, 'i');
+  return re.test(html);
+}
+
+function ensureViewportFitCover(html: string): { html: string; addedTag: string | null } {
+  const viewportRe = /<meta\b[^>]*\bname\s*=\s*["']viewport["'][^>]*>/i;
+  const match = html.match(viewportRe);
+  if (!match) {
+    return {
+      html,
+      addedTag: '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />',
+    };
+  }
+  const tag = match[0];
+  if (/\bviewport-fit\s*=/i.test(tag)) {
+    return { html, addedTag: null };
+  }
+  const contentRe = /(\bcontent\s*=\s*)(["'])([^"']*)\2/i;
+  if (contentRe.test(tag)) {
+    const updatedTag = tag.replace(contentRe, (_full, prefix: string, quote: string, val: string) => {
+      const next = val.trim() ? `${val.trim().replace(/,\s*$/, '')}, viewport-fit=cover` : 'width=device-width, initial-scale=1, viewport-fit=cover';
+      return `${prefix}${quote}${next}${quote}`;
+    });
+    return { html: html.replace(tag, updatedTag), addedTag: null };
+  }
+  const updatedTag = tag.replace(/\/?>$/, ' content="width=device-width, initial-scale=1, viewport-fit=cover" />');
+  return { html: html.replace(tag, updatedTag), addedTag: null };
+}
+
+function extractExistingHtmlTitle(html: string): string | null {
+  const match = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  if (!match) return null;
+  const decoded = match[1]
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&');
+  return sanitizeMetaText(decoded.replace(/\s+·\s+(?:OpenDesign|OpenGame|OpenMotion)\s*$/i, ''), 140) || null;
+}
+
+export function injectGameShareMetadata(
+  html: string,
+  options: {
+    title?: string;
+    fallbackTitle?: string;
+    description?: string;
+    ogImage?: string | null;
+    product?: ProductId;
+  } = {},
+): string {
+  const product = options.product ?? currentProductId();
+  const brand = publishBrandName(product);
+  const safeBrand = escapeHtmlAttr(brand);
+
+  let nextHtml = html.replace(
+    /<title\b[^>]*>([\s\S]*?)\s+·\s+OpenDesign\s*<\/title>/i,
+    (_full, rawTitle: string) => `<title>${rawTitle.trim()} · ${safeBrand}</title>`,
+  );
+
+  const viewport = ensureViewportFitCover(nextHtml);
+  nextHtml = viewport.html;
+
+  const baseTitle =
+    sanitizeMetaText(options.title, 140)
+    || extractExistingHtmlTitle(nextHtml)
+    || sanitizeMetaText(options.fallbackTitle, 140)
+    || brand;
+  const ogTitle = baseTitle.endsWith(`· ${brand}`) ? baseTitle : `${baseTitle} · ${brand}`;
+  const safeOgTitle = escapeHtmlAttr(ogTitle);
+  const description = sanitizeMetaText(options.description, 240) || defaultGameShareDescription(baseTitle, product);
+  const safeDescription = escapeHtmlAttr(description);
+  const ogImage = normalizeSafeOgImage(options.ogImage) ?? DEFAULT_SOCIAL_IMAGE_URL;
+  const safeOgImage = escapeHtmlAttr(ogImage);
+
+  const tagsToInject: string[] = [];
+  if (viewport.addedTag) {
+    tagsToInject.push(viewport.addedTag);
+  }
+  if (!/<title\b[^>]*>[\s\S]*?<\/title>/i.test(nextHtml)) {
+    tagsToInject.push(`<title>${safeOgTitle}</title>`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:type')) {
+    tagsToInject.push('<meta property="og:type" content="website" />');
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:site_name')) {
+    tagsToInject.push(`<meta property="og:site_name" content="${safeBrand}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:title')) {
+    tagsToInject.push(`<meta property="og:title" content="${safeOgTitle}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:description')) {
+    tagsToInject.push(`<meta property="og:description" content="${safeDescription}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:image')) {
+    tagsToInject.push(`<meta property="og:image" content="${safeOgImage}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'name', 'twitter:card')) {
+    tagsToInject.push('<meta name="twitter:card" content="summary_large_image" />');
+  }
+  if (!hasMetaTag(nextHtml, 'name', 'twitter:title')) {
+    tagsToInject.push(`<meta name="twitter:title" content="${safeOgTitle}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'name', 'twitter:description')) {
+    tagsToInject.push(`<meta name="twitter:description" content="${safeDescription}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'name', 'twitter:image')) {
+    tagsToInject.push(`<meta name="twitter:image" content="${safeOgImage}" />`);
+  }
+
+  if (tagsToInject.length === 0) return nextHtml;
+  const block = tagsToInject.join('\n');
+
+  if (/<\/head>/i.test(nextHtml)) {
+    return nextHtml.replace(/<\/head>/i, match => `${block}\n${match}`);
+  }
+  if (/<head\b[^>]*>/i.test(nextHtml)) {
+    return nextHtml.replace(/<head\b[^>]*>/i, match => `${match}\n${block}`);
+  }
+  if (/<html\b[^>]*>/i.test(nextHtml)) {
+    return nextHtml.replace(/<html\b[^>]*>/i, match => `${match}\n<head>\n${block}\n</head>`);
+  }
+  if (/<!doctype[^>]*>/i.test(nextHtml)) {
+    return nextHtml.replace(/<!doctype[^>]*>/i, match => `${match}\n<head>\n${block}\n</head>`);
+  }
+  return `<head>\n${block}\n</head>\n${nextHtml}`;
+}
+
+type LocalGameMetadata = {
+  title?: string;
+  description?: string;
+  cover?: string;
+  remix?: GameRemixSpec;
+  remixState?: GameRemixState;
+};
+
+async function readLocalGameMetadata(sourcePath: string): Promise<LocalGameMetadata> {
+  if (!sourcePath) return {};
+  try {
+    const resolved = path.resolve(sourcePath);
+    const raw = await readFile(path.join(resolved, 'game.json'), 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const remixState = normalizePersistedRemixState(parsed.remixState) ?? undefined;
+    const remix = parsed.remix && typeof parsed.remix === 'object' && !Array.isArray(parsed.remix)
+      ? (parsed.remix as GameRemixSpec)
+      : undefined;
+    return {
+      title: typeof parsed.title === 'string' ? parsed.title : undefined,
+      description: typeof parsed.description === 'string' ? parsed.description : undefined,
+      cover: typeof parsed.cover === 'string' ? parsed.cover : undefined,
+      ...(remix ? { remix } : {}),
+      ...(remixState ? { remixState } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
 
 async function maybeCompressRasterForPublish(
   sourcePath: string,
@@ -23,7 +244,7 @@ async function maybeCompressRasterForPublish(
     return { data: originalBytes, ext, optimized: false };
   }
   const compressed = await transcodeRasterToWebp(sourcePath, originalBytes, isPng ? 'image/png' : 'image/jpeg', {
-    losslessPng: isPng,
+    losslessPng: false,
     quality: 82,
   });
   if (compressed) return { data: compressed, ext: '.webp', optimized: true };
@@ -97,8 +318,54 @@ export interface PublishBundle {
   fileCount: number;
   totalBytes: number;
   bundledAssetCount: number;
+  optimization?: WebPublishOptimizationSummary;
   contentFingerprint: string;
   sizeBreakdown: PublishSizeBreakdown;
+}
+
+const bundleCache = new Map<string, { expiresAt: number; value: PublishBundle }>();
+
+/** Clears the in-memory publish bundle optimization cache (intended for tests). */
+export function clearPublishBundleCache(): void {
+  bundleCache.clear();
+}
+
+async function computeSourceStatSignature(
+  sourcePath: string,
+  kind: WebPublishTargetKind,
+): Promise<string | null> {
+  const resolvedRoot = path.resolve(sourcePath);
+  const rootInfo = await lstat(resolvedRoot).catch(() => null);
+  if (!rootInfo || rootInfo.isSymbolicLink()) return null;
+  if (rootInfo.isFile()) {
+    return `file:${rootInfo.size}:${rootInfo.mtimeMs}`;
+  }
+  if (!rootInfo.isDirectory()) return null;
+
+  const lines: string[] = [];
+  async function walkStat(relDir: string): Promise<void> {
+    const absDir = relDir ? path.join(resolvedRoot, relDir) : resolvedRoot;
+    const entries = (await readdir(absDir, { withFileTypes: true })).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      if (EXCLUDED_NAMES.has(entry.name) || entry.name.startsWith('.env') || entry.name.startsWith('.')) {
+        continue;
+      }
+      const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (kind === 'game' && /^(?:trailer|design|exports|publish|wechat-minigame|openpaas-minigame|assets\/playtests|assets-raw)(?:\/|$)/i.test(relPosix)) {
+        continue;
+      }
+      const info = await lstat(path.join(resolvedRoot, relPosix));
+      if (info.isDirectory()) {
+        await walkStat(relPosix);
+      } else if (info.isFile()) {
+        lines.push(`${relPosix}:${info.size}:${info.mtimeMs}`);
+      }
+    }
+  }
+  await walkStat('');
+  return createHash('sha256').update(lines.join('\n')).digest('hex');
 }
 
 function relativePosixPath(fromFilePath: string, targetFilePath: string): string {
@@ -111,6 +378,7 @@ async function collectSourceFiles(
   sourcePath: string,
   entryPath: string,
   kind: WebPublishTargetKind,
+  maxBytes = MAX_PUBLISH_BYTES,
 ): Promise<Array<{ path: string; data: Buffer }>> {
   const resolvedRoot = path.resolve(sourcePath);
   const rootInfo = await lstat(resolvedRoot).catch(() => null);
@@ -125,8 +393,9 @@ async function collectSourceFiles(
     if (!/\.html?$/i.test(resolvedRoot)) {
       throw new Error('INVALID_ARGUMENT: Single-file web publishing requires an .html or .htm file');
     }
-    if (rootInfo.size > MAX_PUBLISH_BYTES) {
-      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_BYTES / (1024 * 1024)} MiB limit`);
+    const singleFileLimit = Math.max(MAX_PUBLISH_BYTES, maxBytes);
+    if (rootInfo.size > singleFileLimit) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${Math.round(singleFileLimit / (1024 * 1024))} MiB limit`);
     }
     return [{ path: entryPath, data: await readFile(resolvedRoot) }];
   }
@@ -148,7 +417,7 @@ async function collectSourceFiles(
         continue;
       }
       const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (kind === 'game' && /^(?:game\.json$|(?:trailer|design|publish|assets\/playtests|assets-raw)(?:\/|$))/i.test(relPosix)) {
+      if (kind === 'game' && /^(?:game\.json$|(?:trailer|design|exports|publish|wechat-minigame|openpaas-minigame|assets\/playtests|assets-raw)(?:\/|$))/i.test(relPosix)) {
         continue;
       }
       const absPath = path.join(resolvedRoot, relPosix);
@@ -162,13 +431,17 @@ async function collectSourceFiles(
       }
       if (!info.isFile()) continue;
 
-      if (results.length >= MAX_PUBLISH_FILES) {
+      const collectFileLimit = kind === 'game' ? MAX_RAW_GAME_FILES : MAX_PUBLISH_FILES;
+      if (results.length >= collectFileLimit) {
         throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_FILES} files limit`);
       }
       totalBytes += info.size;
-      const collectLimit = /\.glb$/i.test(relPosix) ? MAX_RAW_COLLECT_BYTES : MAX_PUBLISH_BYTES;
-      if (totalBytes > Math.max(collectLimit, results.some(f => /\.glb$/i.test(f.path)) ? MAX_RAW_COLLECT_BYTES : MAX_PUBLISH_BYTES)) {
-        throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_BYTES / (1024 * 1024)} MiB limit`);
+      const rawCollectLimit = Math.max(MAX_RAW_COLLECT_BYTES, maxBytes);
+      const baseLimit = Math.max(MAX_PUBLISH_BYTES, maxBytes);
+      const collectLimit = kind === 'game' || /\.glb$/i.test(relPosix) ? rawCollectLimit : baseLimit;
+      const effectiveLimit = Math.max(collectLimit, results.some(f => /\.glb$/i.test(f.path)) ? rawCollectLimit : baseLimit);
+      if (totalBytes > effectiveLimit) {
+        throw new Error(`INVALID_ARGUMENT: Publication exceeds ${Math.round(effectiveLimit / (1024 * 1024))} MiB limit`);
       }
       results.push({ path: relPosix, data: await readFile(absPath) });
     }
@@ -180,6 +453,54 @@ async function collectSourceFiles(
   }
   results.sort((a, b) => a.path.localeCompare(b.path));
   return results;
+}
+
+/** Compile only the files approved for publication, using the same engine as the editor. */
+async function replaceMotionEntryWithPlayer(files: StagedPublishFile[], entryPath: string, fallbackTitle: string): Promise<void> {
+  const entry = files.find(file => file.file === entryPath);
+  if (!entry) return;
+  const source = entry.data.toString('utf8');
+  if (!hasCompositionOutsideTemplates(source) && !isTemplateEntry(source)) return;
+
+  const snapshot = await mkdtemp(path.join(tmpdir(), 'om-motion-share-'));
+  try {
+    const { bundleToSingleHtml } = await import('@hyperframes/core/compiler');
+    await stagePublishFiles(snapshot, files);
+    const compiled = await bundleToSingleHtml(snapshot, {
+      entryFile: entryPath, inlineAssets: false, staticGuard: false, runtime: 'placeholder',
+    });
+    const runtime = escapeInlineScriptSource(getHyperframeRuntimeScript());
+    let preview = insertRuntimeTag(stripEmbeddedRuntimeScripts(compiled), `<script ${RUNTIME_BOOTSTRAP_ATTR}="1">${runtime}</script>`);
+    const base = path.posix.relative(path.posix.dirname(entryPath), '.');
+    if (base && !findStartTags(preview, 'base').length) {
+      preview = injectTagsAtHeadStart(preview, `<base href="${escapeHtmlAttr(base)}/">`);
+    }
+
+    const playerModule = import.meta.resolve('@hyperframes/player');
+    const [player, license] = await Promise.all([
+      readFile(new URL('./hyperframes-player.global.js', playerModule), 'utf8'),
+      readFile(new URL('../LICENSE', playerModule), 'utf8'),
+    ]);
+    const document = parseHTMLContent(source);
+    const title = sanitizeMetaText(document.title, 140) || fallbackTitle;
+    const lang = document.documentElement.getAttribute('lang') || 'en';
+    entry.data = Buffer.from(`<!doctype html>
+<html lang="${escapeHtmlAttr(lang)}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>${escapeHtmlAttr(title)}</title>
+  <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#121212}hyperframes-player{display:block;width:100%;height:100%}</style>
+  <!-- HyperFrames player and runtime license\n${license.replaceAll('-->', '--&gt;')}\n  -->
+  <script>${escapeInlineScriptSource(player)}</script>
+</head>
+<body>
+  <hyperframes-player controls sandbox-origin="opaque" aria-label="${escapeHtmlAttr(title)}" srcdoc="${escapeHtmlAttr(preview)}"></hyperframes-player>
+</body>
+</html>`, 'utf8');
+  } finally {
+    await rm(snapshot, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -198,10 +519,46 @@ export async function buildPublishBundle(input: {
   entryPath: string;
   virtualEntryHtml?: string;
   maxBytes?: number;
+  title?: string;
+  description?: string;
+  coverImage?: string;
 }): Promise<PublishBundle> {
+  const maxBytes = input.maxBytes ?? MAX_PUBLISH_BYTES;
+  const product = currentProductId();
+  const gameMeta: LocalGameMetadata = input.kind === 'game' && input.virtualEntryHtml === undefined
+    ? await readLocalGameMetadata(input.sourcePath)
+    : {};
+  const shouldUseCache = input.kind === 'game' && input.virtualEntryHtml === undefined && Boolean(input.sourcePath);
+  const statSig = shouldUseCache ? await computeSourceStatSignature(input.sourcePath, input.kind).catch(() => null) : null;
+  const cacheKey = shouldUseCache && statSig
+    ? JSON.stringify([
+        input.kind,
+        input.targetId,
+        path.resolve(input.sourcePath),
+        input.entryPath,
+        maxBytes,
+        product,
+        input.title ?? '',
+        input.description ?? '',
+        input.coverImage ?? '',
+        gameMeta.remixState ?? null,
+        process.env.CWEBP_PATH ?? '',
+        process.env.HYPERFRAMES_FFMPEG_PATH ?? '',
+        statSig,
+      ])
+    : null;
+
+  if (cacheKey) {
+    const cached = bundleCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+    if (cached) bundleCache.delete(cacheKey);
+  }
+
   const rawFiles = input.virtualEntryHtml !== undefined
     ? [{ path: input.entryPath, data: Buffer.from(input.virtualEntryHtml, 'utf8') }]
-    : await collectSourceFiles(input.sourcePath, input.entryPath, input.kind);
+    : await collectSourceFiles(input.sourcePath, input.entryPath, input.kind, maxBytes);
 
   let assetLibrary: AssetLibrary | null = null;
   const getAssetLibrary = () => {
@@ -217,7 +574,7 @@ export async function buildPublishBundle(input: {
   let totalBytes = 0;
   let optimizedGlbCount = 0;
   let optimizedRasterCount = 0;
-  const maxBytes = input.maxBytes ?? MAX_PUBLISH_BYTES;
+  const deferGameBudgetCheck = input.kind === 'game' && input.virtualEntryHtml === undefined;
 
   const resolveBundledAssetPath = async (assetId: string, versionId: string): Promise<string | null> => {
     const key = `${assetId}/${versionId}`;
@@ -256,8 +613,12 @@ export async function buildPublishBundle(input: {
     }
 
     totalBytes += bytes.length;
-    if (rawFiles.length + bundledAssets.size >= MAX_PUBLISH_FILES || totalBytes > maxBytes) {
+    if (!deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= MAX_PUBLISH_FILES || totalBytes > maxBytes)) {
       throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
+    }
+    const rawCollectLimit = Math.max(MAX_RAW_COLLECT_BYTES, maxBytes);
+    if (deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= MAX_RAW_GAME_FILES || totalBytes > rawCollectLimit)) {
+      throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${Math.round(rawCollectLimit / (1024 * 1024))} MiB raw limit`);
     }
 
     let targetPath = `_shared-assets/${assetId}-${versionId}${safeExt}`;
@@ -271,6 +632,7 @@ export async function buildPublishBundle(input: {
   };
 
   const stagedFiles: StagedPublishFile[] = [];
+  const unresolvedLocalAssetRefs: string[] = [];
   for (const file of rawFiles) {
     if (!REWRITABLE_TEXT_FILE.test(file.path)) {
       let data = file.data;
@@ -280,7 +642,7 @@ export async function buildPublishBundle(input: {
         if (optimized.optimized) optimizedGlbCount++;
       }
       totalBytes += data.length;
-      if (totalBytes > maxBytes) {
+      if (!deferGameBudgetCheck && totalBytes > maxBytes) {
         throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
       }
       stagedFiles.push({ file: file.path, data });
@@ -300,6 +662,8 @@ export async function buildPublishBundle(input: {
         const bundledPath = await resolveBundledAssetPath(match[1], match[2]);
         if (bundledPath) {
           replacements.set(full, relativePosixPath(runtimeBasePath, bundledPath));
+        } else if (unresolvedLocalAssetRefs.length < 10) {
+          unresolvedLocalAssetRefs.push(`${file.path}: ${full}`);
         }
       }
       if (replacements.size > 0) {
@@ -339,7 +703,7 @@ export async function buildPublishBundle(input: {
 
     const nextBuf = Buffer.from(text, 'utf8');
     totalBytes += nextBuf.length;
-    if (totalBytes > maxBytes) {
+    if (!deferGameBudgetCheck && totalBytes > maxBytes) {
       throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
     }
     stagedFiles.push({ file: file.path, data: nextBuf });
@@ -350,30 +714,130 @@ export async function buildPublishBundle(input: {
   }
   stagedFiles.sort((a, b) => a.file.localeCompare(b.file));
 
+  // Inject persisted quick-remix defaults before VFS packing so `_om_packs/vfs.js` still lands
+  // first in `<head>`, followed immediately by remix defaults before any game scripts execute.
+  if (input.kind === 'game' && input.virtualEntryHtml === undefined && gameMeta.remixState) {
+    const entryIdx = stagedFiles.findIndex(item => item.file === input.entryPath);
+    if (entryIdx >= 0) {
+      const prevEntry = stagedFiles[entryIdx];
+      const preload = await loadGameRemixPreload(input.sourcePath, gameMeta.remixState, gameMeta.remix);
+      const nextHtml = injectGameRemixStateHtml(prevEntry.data.toString('utf8'), gameMeta.remixState, preload);
+      if (nextHtml !== prevEntry.data.toString('utf8')) {
+        const nextEntryBuf = Buffer.from(nextHtml, 'utf8');
+        totalBytes += nextEntryBuf.length - prevEntry.data.length;
+        stagedFiles[entryIdx] = { file: prevEntry.file, data: nextEntryBuf };
+      }
+    }
+  }
+
+  let finalFiles = stagedFiles;
+  let optimization: WebPublishOptimizationSummary | undefined;
+  let extraAdvisories: string[] = [];
+
+  if (input.kind === 'motion') {
+    await replaceMotionEntryWithPlayer(finalFiles, input.entryPath, input.title || input.targetId);
+    totalBytes = finalFiles.reduce((sum, file) => sum + file.data.length, 0);
+    if (totalBytes > maxBytes) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
+    }
+  }
+
+  if (input.kind === 'game' && input.virtualEntryHtml === undefined) {
+    const optResult = await optimizeGamePublishBundle({
+      entryPath: input.entryPath,
+      files: stagedFiles,
+      originalBytes,
+      originalFileCount: rawFiles.length + bundledAssets.size,
+      optimizedGlbCount,
+      optimizedRasterCount,
+      maxFiles: MAX_PUBLISH_FILES,
+      maxBytes,
+    });
+    finalFiles = optResult.files;
+    totalBytes = optResult.totalBytes;
+    optimizedRasterCount = optResult.optimizedRasterCount;
+    optimization = optResult.optimization;
+    extraAdvisories = optResult.advisories;
+
+    if (finalFiles.length > MAX_PUBLISH_FILES) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_FILES} files limit`);
+    }
+    if (totalBytes > maxBytes) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
+    }
+  }
+
+  if (input.kind === 'game') {
+
+    // Open Graph and Twitter Card unfurlers require absolute HTTPS image URLs.
+    // Relative local cover paths have no stable public origin at bundle time, so fall back to the default card image.
+    const resolveCoverOgImage = (): string => {
+      for (const rawCandidate of [gameMeta.cover, input.coverImage]) {
+        const httpsUrl = normalizeSafeOgImage(rawCandidate);
+        if (httpsUrl) return httpsUrl;
+      }
+      return DEFAULT_SOCIAL_IMAGE_URL;
+    };
+
+    const ogImage = resolveCoverOgImage();
+    const entryIdx = finalFiles.findIndex(item => item.file === input.entryPath);
+    if (entryIdx >= 0) {
+      const prevEntry = finalFiles[entryIdx];
+      const nextHtml = injectGameShareMetadata(prevEntry.data.toString('utf8'), {
+        title: gameMeta.title || input.title,
+        fallbackTitle: input.targetId,
+        description: gameMeta.description || input.description,
+        ogImage,
+        product,
+      });
+      const nextEntryBuf = Buffer.from(nextHtml, 'utf8');
+      const delta = nextEntryBuf.length - prevEntry.data.length;
+      if (delta !== 0 && totalBytes + delta <= maxBytes) {
+        finalFiles = finalFiles.map((item, idx) => (idx === entryIdx ? { file: item.file, data: nextEntryBuf } : item));
+        totalBytes += delta;
+      }
+    }
+
+    if (optimization) {
+      optimization = {
+        ...optimization,
+        optimizedFileCount: finalFiles.length,
+        optimizedBytes: totalBytes,
+        savedBytes: Math.max(0, originalBytes - totalBytes),
+      };
+    }
+  }
+
   const hash = createHash('sha256');
-  for (const file of stagedFiles) {
+  for (const file of finalFiles) {
     const digest = createHash('sha256').update(file.data).digest('hex');
     hash.update(`${file.file}:${digest}\n`);
   }
 
-  const topFiles = [...stagedFiles]
+  const topFiles = [...finalFiles]
     .sort((a, b) => b.data.length - a.data.length)
     .slice(0, 5)
     .map(item => ({ file: item.file, bytes: item.data.length }));
-  const advisories: string[] = [];
-  if (totalBytes > 15 * 1024 * 1024) {
+  const advisories: string[] = [...extraAdvisories];
+  if (unresolvedLocalAssetRefs.length > 0) {
+    advisories.push(
+      `Unresolved local asset URLs were not bundled and will fail on cloud share pages: ${unresolvedLocalAssetRefs.join(', ')}.`,
+    );
+  }
+  if (advisories.length === 0 && totalBytes > 15 * 1024 * 1024) {
     advisories.push(`Bundle is ${(totalBytes / (1024 * 1024)).toFixed(2)} MiB; consider downscaling oversized textures or lazy-loading secondary assets for faster cold starts.`);
   }
   const savedBytes = Math.max(0, originalBytes - totalBytes);
 
-  return {
+  const built: PublishBundle = {
     kind: input.kind,
     targetId: input.targetId,
     entryPath: input.entryPath,
-    files: stagedFiles,
-    fileCount: stagedFiles.length,
+    files: finalFiles,
+    fileCount: finalFiles.length,
     totalBytes,
     bundledAssetCount: bundledAssets.size,
+    ...(optimization ? { optimization } : {}),
     contentFingerprint: hash.digest('hex'),
     sizeBreakdown: {
       originalBytes,
@@ -385,6 +849,16 @@ export async function buildPublishBundle(input: {
       advisories,
     },
   };
+
+  if (cacheKey) {
+    if (bundleCache.size >= BUNDLE_CACHE_MAX_ENTRIES) {
+      const oldestKey = bundleCache.keys().next().value;
+      if (oldestKey !== undefined) bundleCache.delete(oldestKey);
+    }
+    bundleCache.set(cacheKey, { expiresAt: Date.now() + BUNDLE_CACHE_TTL_MS, value: built });
+  }
+
+  return built;
 }
 
 /**

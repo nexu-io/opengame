@@ -1,22 +1,47 @@
+import { prismInternalOrigin } from './prism-publication.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { access, copyFile, link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { lfsPointer } from './repository-template-catalog.ts';
 import { readProjectZip } from './project-zip.ts';
-import { boundedMediaBody, downloadVerifiedBytes, mediaDigest, mediaOrigin } from './repository-media.ts';
+import { boundedMediaBody, downloadVerifiedBytes, isTransientDownloadError, mediaDigest, mediaOrigin } from './repository-media.ts';
 
 export const gameBundlePrefix = 'open-game/games/objects/';
 export const maxGameBundleBytes = 150 * 1024 * 1024;
 export const defaultLfsBatchUrl = 'https://github.com/nexu-io/opengame.git/info/lfs/objects/batch';
-export type GameBundle = { sha256: string; bytes: number };
+export const hostedHtmlOrigin = 'https://r.open-design.ai';
+export type GameBundleFormat = 'zip' | 'html';
+export type GameBundle = { sha256: string; bytes: number; format?: GameBundleFormat; url?: string };
 export type GameDownloadIndex = { schemaVersion: 1; games: Record<string, GameBundle> };
+export type HostedTemplateLoadPhase =
+  | 'idle'
+  | 'cached'
+  | 'downloading'
+  | 'verifying'
+  | 'extracting'
+  | 'ready'
+  | 'failed';
+export interface HostedTemplateLoadStatus {
+  id: string;
+  phase: HostedTemplateLoadPhase;
+  downloadedBytes: number;
+  totalBytes: number;
+  bytesPerSec: number;
+  attempt: number;
+  cached: boolean;
+  error?: string;
+}
 type GitRunner = (file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr: string }>;
 export type HostedGameTemplatesOptions = {
+  usePrismBundleIndex?: boolean;
   runGit?: GitRunner;
   fetcher?: typeof fetch;
+  stallTimeoutMs?: number;
+  retryBackoffsMs?: readonly number[];
 };
 type TemplatePointer = { relative: string; sha256: string; bytes: number };
 type TemplateRegular = { relative: string; size: number; mtimeMs: number };
@@ -344,26 +369,69 @@ async function hydrateSourceTemplate(
 
   throw new Error(`Could not fetch ${id}. Install Git LFS and retry, or run git lfs pull "${include}" --exclude="" in the OpenGame checkout.`, { cause: gitLfsError });
 }
-export function gameBundleUrl(hash: string) {
+
+type ResolvedIndex = { games: GameDownloadIndex['games']; prismIds: Set<string>; invalidIds: Set<string> };
+type GameBundleSource = 'release' | 'prism-internal';
+
+export function gameBundleUrl(hash: string, source: GameBundleSource = 'release') {
   assert(/^[a-f0-9]{64}$/.test(hash), 'Invalid game bundle hash');
+  if (source === 'prism-internal') return `${prismInternalOrigin()}/files/${hash}`;
   return `${mediaOrigin}/${gameBundlePrefix}${hash}.zip`;
+}
+
+/** Validate a content-addressed public single-file HTML template URL bound to its SHA-256 hash. */
+export function isHostedHtmlBundleUrl(rawUrl: unknown, hash: string): rawUrl is string {
+  if (typeof rawUrl !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) return false;
+  let parsed: URL;
+  try { parsed = new URL(rawUrl); } catch { return false; }
+  return parsed.origin === hostedHtmlOrigin && parsed.pathname === `/files/${hash}` && !parsed.search && !parsed.hash;
+}
+
+export function resolveGameBundleUrl(bundle: GameBundle, source: GameBundleSource = 'release'): string {
+  if (bundle.format === 'html') {
+    const url = bundle.url ?? `${hostedHtmlOrigin}/files/${bundle.sha256}`;
+    assert(isHostedHtmlBundleUrl(url, bundle.sha256), 'Invalid hosted HTML game URL');
+    return url;
+  }
+  return gameBundleUrl(bundle.sha256, source);
+}
+
+function bundleCacheKey(id: string, bundle: GameBundle): string {
+  return bundle.format === 'html' ? `${id}:${bundle.sha256}` : bundle.sha256;
+}
+
+function bundleCacheDir(cacheRoot: string, id: string, bundle: GameBundle): string {
+  return bundle.format === 'html'
+    ? path.join(cacheRoot, 'html', `${id}-${bundle.sha256.slice(0, 16)}`)
+    : path.join(cacheRoot, bundle.sha256);
 }
 
 /** Hosted games pinned in game-downloads.json download immutable verified bundles on demand; local source games use the checkout directly. */
 export class HostedGameTemplates {
-  private index?: Promise<GameDownloadIndex>;
+  private index?: Promise<ResolvedIndex>;
+  private indexWarning?: string;
   private pending = new Map<string, Promise<string>>();
   private sourceResolved = new Map<string, string>();
+  private progressByHash = new Map<string, HostedTemplateLoadStatus>();
+  private controllers = new Map<string, AbortController>();
+  private generationByHash = new Map<string, number>();
+  private manualAborts = new WeakSet<AbortController>();
+  private readonly prismIndexPath?: string;
   private readonly indexPath: string;
   private readonly cache: string;
   private readonly runGit: GitRunner;
   private readonly fetcher?: typeof fetch;
+  private readonly stallTimeoutMs: number;
+  private readonly retryBackoffsMs: readonly number[];
   private sourceCheckout?: Promise<boolean>;
   constructor(indexPath: string, cache: string, options?: HostedGameTemplatesOptions) {
+    this.prismIndexPath = options?.usePrismBundleIndex === false ? undefined : process.env.OPENGAME_PRISM_BUNDLE_INDEX;
     this.indexPath = indexPath;
     this.cache = cache;
     this.runGit = options?.runGit ?? defaultRunGit;
     this.fetcher = options?.fetcher;
+    this.stallTimeoutMs = options?.stallTimeoutMs ?? 20_000;
+    this.retryBackoffsMs = options?.retryBackoffsMs ?? [300, 800];
   }
 
   cachedDirectory(installed: string): string | undefined {
@@ -374,17 +442,109 @@ export class HostedGameTemplates {
     this.sourceResolved.delete(installed);
   }
 
-  private async loadIndex(): Promise<GameDownloadIndex> {
-    let text: string;
-    try { text = await readFile(this.indexPath, 'utf8'); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { schemaVersion: 1, games: {} }; throw error; }
-    const index = JSON.parse(text) as GameDownloadIndex;
-    assert(index.schemaVersion === 1 && index.games && typeof index.games === 'object' && !Array.isArray(index.games), 'Invalid game template index');
+  private async loadIndex(): Promise<ResolvedIndex> {
+    const parseIndex = (text: string): GameDownloadIndex => {
+      const index = JSON.parse(text) as GameDownloadIndex;
+      assert(index.schemaVersion === 1 && index.games && typeof index.games === 'object' && !Array.isArray(index.games), 'Invalid game template index');
+      return index;
+    };
+    let local: GameDownloadIndex = { schemaVersion: 1, games: {} };
+    try { local = parseIndex(await readFile(this.indexPath, 'utf8')); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    const result: ResolvedIndex = { games: { ...local.games }, prismIds: new Set(), invalidIds: new Set() };
+    if (!this.prismIndexPath) return result;
+    try {
+      const prism = parseIndex(await readFile(this.prismIndexPath, 'utf8'));
+      for (const [id, bundle] of Object.entries(prism.games)) {
+        if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) || !bundle || !/^[a-f0-9]{64}$/.test(bundle.sha256)
+          || !Number.isSafeInteger(bundle.bytes) || bundle.bytes <= 0 || bundle.bytes > maxGameBundleBytes) {
+          result.invalidIds.add(id);
+          continue;
+        }
+        result.games[id] = bundle;
+        result.prismIds.add(id);
+      }
+      if (result.invalidIds.size) throw new Error('Invalid Prism game bundles: ' + [...result.invalidIds].join(', '));
+      this.indexWarning = undefined;
+    } catch (error) {
+      // The mount may arrive or be repaired while Studio is running.
+      this.index = undefined;
+      const warning = (error as Error).message;
+      if (this.indexWarning !== warning) console.warn('Prism bundle index:', warning);
+      this.indexWarning = warning;
+    }
+    return result;
+  }
+
+  private async indexFor(id: string) {
+    const index = await (this.index ??= this.loadIndex().catch(error => {
+      this.index = undefined;
+      throw error;
+    }));
+    if (index.invalidIds.has(id)) throw new Error('Invalid Prism game bundle: ' + id);
     return index;
   }
 
+  async getStatus(id: string): Promise<HostedTemplateLoadStatus> {
+    const { games } = await this.indexFor(id);
+    if (!Object.hasOwn(games, id)) {
+      return {
+        id,
+        phase: 'cached',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        bytesPerSec: 0,
+        attempt: 0,
+        cached: true,
+      };
+    }
+    const bundle = games[id];
+    const cacheKey = bundleCacheKey(id, bundle);
+    const tracked = this.progressByHash.get(cacheKey);
+    if (tracked) return { ...tracked, id };
+    const dest = bundleCacheDir(this.cache, id, bundle);
+    const existing = await lstat(dest).catch(() => undefined);
+    if (existing?.isDirectory()) {
+      return {
+        id,
+        phase: 'cached',
+        downloadedBytes: bundle.bytes,
+        totalBytes: bundle.bytes,
+        bytesPerSec: 0,
+        attempt: 0,
+        cached: true,
+      };
+    }
+    return {
+      id,
+      phase: 'idle',
+      downloadedBytes: 0,
+      totalBytes: bundle.bytes,
+      bytesPerSec: 0,
+      attempt: 0,
+      cached: false,
+    };
+  }
+
+  async resetDownload(id: string): Promise<boolean> {
+    const { games } = await this.indexFor(id);
+    if (!Object.hasOwn(games, id)) return false;
+    const bundle = games[id];
+    const cacheKey = bundleCacheKey(id, bundle);
+    this.generationByHash.set(cacheKey, (this.generationByHash.get(cacheKey) ?? 0) + 1);
+    const controller = this.controllers.get(cacheKey);
+    if (controller) {
+      this.manualAborts.add(controller);
+      this.controllers.delete(cacheKey);
+      controller.abort(new DOMException('Reset requested', 'AbortError'));
+    }
+    this.pending.delete(cacheKey);
+    this.progressByHash.delete(cacheKey);
+    return true;
+  }
+
   async directory(id: string, installed: string) {
-    const { games } = await (this.index ??= this.loadIndex());
+    const { games, prismIds } = await this.indexFor(id);
     if (!Object.hasOwn(games, id)) {
       this.sourceCheckout ??= access(path.join(path.dirname(installed), '.gitattributes')).then(() => true, error => {
         if (error.code === 'ENOENT') return false;
@@ -405,42 +565,227 @@ export class HostedGameTemplates {
       return installed;
     }
     const bundle = games[id];
-    const url = gameBundleUrl(bundle.sha256);
+    const url = resolveGameBundleUrl(bundle, prismIds.has(id) ? 'prism-internal' : 'release');
     assert(Number.isSafeInteger(bundle.bytes) && bundle.bytes > 0 && bundle.bytes <= maxGameBundleBytes, 'Invalid game bundle length');
-    let ready = this.pending.get(bundle.sha256);
+    const cacheKey = bundleCacheKey(id, bundle);
+    let ready = this.pending.get(cacheKey);
     if (!ready) {
-      ready = this.materialize(id, bundle, url).finally(() => this.pending.delete(bundle.sha256));
-      this.pending.set(bundle.sha256, ready);
+      const task = this.materialize(id, bundle, url, installed).finally(() => {
+        if (this.pending.get(cacheKey) === task) {
+          this.pending.delete(cacheKey);
+        }
+      });
+      ready = task;
+      this.pending.set(cacheKey, ready);
     }
     const resolved = await ready;
     this.sourceResolved.set(installed, resolved);
     return resolved;
   }
 
-  private async materialize(id: string, bundle: GameBundle, url: string) {
+  private updateProgress(hash: string, status: HostedTemplateLoadStatus) {
+    this.progressByHash.set(hash, status);
+  }
+
+  private async materialize(id: string, bundle: GameBundle, url: string, installed: string) {
+    const cacheKey = bundleCacheKey(id, bundle);
+    const generation = this.generationByHash.get(cacheKey) ?? 0;
+    const isStale = () => (this.generationByHash.get(cacheKey) ?? 0) !== generation;
     await mkdir(this.cache, { recursive: true });
     assert((await lstat(this.cache)).isDirectory(), 'Invalid game template cache');
-    const dest = path.join(this.cache, bundle.sha256);
+    const dest = bundleCacheDir(this.cache, id, bundle);
+    await mkdir(path.dirname(dest), { recursive: true });
     const existing = await lstat(dest).catch(error => { if (error.code !== 'ENOENT') throw error; });
-    if (existing) { assert(existing.isDirectory(), 'Invalid cached game template'); return dest; }
-    const temp = await mkdtemp(path.join(this.cache, '.download-'));
-    try {
-      const response = await (this.fetcher ?? globalThis.fetch)(url, { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(120_000) });
-      const bytes = await boundedMediaBody(response, bundle.bytes);
-      assert(bytes.length === bundle.bytes && mediaDigest(bytes) === bundle.sha256, 'Downloaded game template failed integrity verification');
-      const files = readProjectZip(bytes);
-      assert(JSON.parse(files.get('game.json')?.toString() ?? 'null')?.id === id && files.has('index.html'), 'Invalid game template contents');
-      for (const [name, data] of files) {
-        const target = path.join(temp, name);
-        await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(target, data, { flag: 'wx' });
-      }
-      try { await rename(temp, dest); } catch (error) {
-        if (!['ENOTEMPTY', 'EEXIST', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '') || !(await lstat(dest)).isDirectory()) throw error;
+    if (existing) {
+      assert(existing.isDirectory(), 'Invalid cached game template');
+      if (!isStale()) {
+        this.updateProgress(cacheKey, {
+          id,
+          phase: 'cached',
+          downloadedBytes: bundle.bytes,
+          totalBytes: bundle.bytes,
+          bytesPerSec: 0,
+          attempt: 0,
+          cached: true,
+        });
       }
       return dest;
-    } catch (error) {
-      throw new Error(`Could not download game template ${id}. Check the connection and retry.`, { cause: error });
-    } finally { await rm(temp, { recursive: true, force: true }); }
+    }
+
+    const maxAttempts = this.retryBackoffsMs.length + 1;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (isStale()) {
+        throw new Error(`Download reset for ${id}.`);
+      }
+      const controller = new AbortController();
+      this.controllers.set(cacheKey, controller);
+      const totalTimer = globalThis.setTimeout(() => {
+        const timeoutErr = new Error(`Download timed out for ${id}`);
+        timeoutErr.name = 'TimeoutError';
+        controller.abort(timeoutErr);
+      }, 120_000);
+      const temp = await mkdtemp(path.join(path.dirname(dest), '.download-'));
+      let sampleTime = Date.now();
+      let sampleBytes = 0;
+      let bytesPerSec = 0;
+
+      if (!isStale()) {
+        this.updateProgress(cacheKey, {
+          id,
+          phase: 'downloading',
+          downloadedBytes: 0,
+          totalBytes: bundle.bytes,
+          bytesPerSec: 0,
+          attempt,
+          cached: false,
+        });
+      }
+
+      try {
+        const fetcher = this.fetcher ?? globalThis.fetch;
+        const response = await fetcher(url, {
+          redirect: 'error',
+          credentials: 'omit',
+          signal: controller.signal,
+        });
+        const bytes = await boundedMediaBody(response, bundle.bytes, {
+          signal: controller.signal,
+          stallTimeoutMs: this.stallTimeoutMs,
+          onProgress: (downloadedBytes, totalBytes) => {
+            if (isStale() || this.manualAborts.has(controller)) return;
+            const now = Date.now();
+            const elapsedMs = now - sampleTime;
+            if (elapsedMs >= 250) {
+              const instant = ((downloadedBytes - sampleBytes) * 1000) / elapsedMs;
+              bytesPerSec = bytesPerSec > 0 ? Math.round(bytesPerSec * 0.55 + instant * 0.45) : Math.round(instant);
+              sampleTime = now;
+              sampleBytes = downloadedBytes;
+            }
+            this.updateProgress(cacheKey, {
+              id,
+              phase: 'downloading',
+              downloadedBytes,
+              totalBytes,
+              bytesPerSec,
+              attempt,
+              cached: false,
+            });
+          },
+        });
+        if (isStale()) {
+          throw new Error(`Download reset for ${id}.`);
+        }
+
+        this.updateProgress(cacheKey, {
+          id,
+          phase: 'verifying',
+          downloadedBytes: bundle.bytes,
+          totalBytes: bundle.bytes,
+          bytesPerSec,
+          attempt,
+          cached: false,
+        });
+        assert(bytes.length === bundle.bytes && mediaDigest(bytes) === bundle.sha256, 'Downloaded game template failed integrity verification');
+        let files: Map<string, Buffer>;
+        if (bundle.format === 'html') {
+          const cardPath = path.join(installed, 'game.json');
+          const cardBytes = await readFile(cardPath);
+          const card = JSON.parse(cardBytes.toString('utf8'));
+          assert(card?.id === id, 'Invalid hosted HTML template card');
+          files = new Map<string, Buffer>([
+            ['game.json', cardBytes],
+            ['index.html', bytes],
+          ]);
+        } else {
+          files = readProjectZip(bytes);
+          assert(JSON.parse(files.get('game.json')?.toString() ?? 'null')?.id === id && files.has('index.html'), 'Invalid game template contents');
+        }
+        if (isStale()) {
+          throw new Error(`Download reset for ${id}.`);
+        }
+
+        this.updateProgress(cacheKey, {
+          id,
+          phase: 'extracting',
+          downloadedBytes: bundle.bytes,
+          totalBytes: bundle.bytes,
+          bytesPerSec,
+          attempt,
+          cached: false,
+        });
+        const totalEntries = Math.max(1, files.size);
+        let written = 0;
+        for (const [name, data] of files) {
+          if (isStale()) {
+            throw new Error(`Download reset for ${id}.`);
+          }
+          const target = path.join(temp, name);
+          await mkdir(path.dirname(target), { recursive: true });
+          await writeFile(target, data, { flag: 'wx' });
+          written += 1;
+          if ((written % 12 === 0 || written === totalEntries) && !isStale()) {
+            this.updateProgress(cacheKey, {
+              id,
+              phase: 'extracting',
+              downloadedBytes: bundle.bytes,
+              totalBytes: bundle.bytes,
+              bytesPerSec,
+              attempt,
+              cached: false,
+            });
+          }
+        }
+        try { await rename(temp, dest); } catch (error) {
+          if (!['ENOTEMPTY', 'EEXIST', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '') || !(await lstat(dest)).isDirectory()) throw error;
+        }
+        if (!isStale()) {
+          this.updateProgress(cacheKey, {
+            id,
+            phase: 'ready',
+            downloadedBytes: bundle.bytes,
+            totalBytes: bundle.bytes,
+            bytesPerSec,
+            attempt,
+            cached: true,
+          });
+        }
+        return dest;
+      } catch (error) {
+        lastError = error;
+        if (isStale() || this.manualAborts.has(controller)) {
+          throw new Error(`Download reset for ${id}.`, { cause: error });
+        }
+        if (attempt < maxAttempts && isTransientDownloadError(error)) {
+          const backoffMs = this.retryBackoffsMs[attempt - 1] ?? 500;
+          if (backoffMs > 0) await delay(backoffMs);
+          if (isStale()) {
+            throw new Error(`Download reset for ${id}.`, { cause: error });
+          }
+          continue;
+        }
+        const message = `Could not download game template ${id}. Check the connection and retry.`;
+        if (!isStale() && this.controllers.get(cacheKey) === controller) {
+          this.updateProgress(cacheKey, {
+            id,
+            phase: 'failed',
+            downloadedBytes: 0,
+            totalBytes: bundle.bytes,
+            bytesPerSec: 0,
+            attempt,
+            cached: false,
+            error: message,
+          });
+        }
+        throw new Error(message, { cause: error });
+      } finally {
+        globalThis.clearTimeout(totalTimer);
+        if (this.controllers.get(cacheKey) === controller) {
+          this.controllers.delete(cacheKey);
+        }
+        await rm(temp, { recursive: true, force: true });
+      }
+    }
+    throw new Error(`Could not download game template ${id}. Check the connection and retry.`, { cause: lastError });
   }
 }

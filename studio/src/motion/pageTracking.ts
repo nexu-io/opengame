@@ -2,8 +2,10 @@
 // same page_name + area + element convention as the template library, so the funnels read alike.
 // The pages call these and own no tracking code of their own; nothing here may throw into them.
 import { slug } from '../../../tracking/core.ts';
-import { providerSetupEntries, type EntitlementHookId, type ProviderSetupEntry } from '../../../tracking/events.ts';
+import { providerSetupEntries, type ProviderSetupEntry } from '../../../shared/workspace-url';
+import type { EntitlementHookId } from '../../../tracking/events.ts';
 import type { BrandKit } from '../../../shared/brand-kit';
+import type { AccountSummary } from '../../../shared/provider-directory';
 import type { CopyMethod } from '../utils/clipboard';
 import type { MotionSkill, SkillParameters } from './skillCatalog';
 import type { SearchItemKind, SearchScope } from './workspaceSearchTypes';
@@ -218,7 +220,7 @@ export function reportSettingsClick(area: SettingsClickArea, element: Click['ele
   send('ui_click', { ...settingsPage, area, element, ...rest, ...(entry ? { entry_from: entry } : {}), ...(provider ? providerFields(provider) : {}), ...slugField('agent_id', agent) });
 }
 export function reportEntitlementGateView(page: NonNullable<Fields<'surface_view'>['page_name']>, hookId: EntitlementHookId,
-  extra: Pick<Fields<'surface_view'>, 'publish_target' | 'studio_id' | 'modality' | 'entry_id' | 'campaign_id'> = {}) {
+  extra: Pick<Fields<'surface_view'>, 'publish_target' | 'studio_id' | 'modality' | 'entry_id' | 'campaign_id' | 'game_id'> = {}) {
   send('surface_view', { page_name: page, area: 'entitlement_gate', element: 'gate_card', hook_id: hookId, ...extra });
 }
 export function reportEntitlementModalView(page: NonNullable<Fields<'surface_view'>['page_name']>, hookId: EntitlementHookId,
@@ -226,21 +228,28 @@ export function reportEntitlementModalView(page: NonNullable<Fields<'surface_vie
   send('surface_view', { page_name: page, area: 'entitlement_modal', element: 'modal', hook_id: hookId, ...extra });
 }
 export function reportEntitlementModalClick(page: NonNullable<Fields<'ui_click'>['page_name']>,
-  element: Extract<Click['element'], 'open_pricing' | 'close_modal' | 'check_balance' | 'start_sign_in'>,
+  element: Extract<Click['element'], 'open_pricing' | 'close_modal' | 'check_balance' | 'start_sign_in' | 'cancel_sign_in' | 'open_browser_signin'>,
   hookId: EntitlementHookId,
-  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'game_id' | 'publish_target'> = {}) {
+  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'game_id' | 'publish_target' | 'destination'> = {}) {
   send('ui_click', { page_name: page, area: 'entitlement_modal', element, hook_id: hookId, ...extra });
 }
 export function reportEntitlementGateClick(page: NonNullable<Fields<'ui_click'>['page_name']>,
-  element: Extract<Click['element'], 'open_pricing' | 'start_sign_in'>,
+  element: Extract<Click['element'], 'open_pricing' | 'start_sign_in' | 'view_running_tasks' | 'view_billing'>,
   hookId: EntitlementHookId,
-  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'publish_target'> = {}) {
+  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'publish_target' | 'destination'> = {}) {
   send('ui_click', { page_name: page, area: 'entitlement_gate', element, hook_id: hookId, ...extra });
 }
 export function reportEntitlementRefresh(page: NonNullable<Fields<'entitlement_refresh_result'>['page_name']>,
   hookId: EntitlementHookId, entryId: string | undefined, outcome: 'success' | 'failure', planChanged: boolean,
   extra: Pick<Fields<'entitlement_refresh_result'>, 'studio_id' | 'modality' | 'entry_from'> = {}) {
   send('entitlement_refresh_result', { page_name: page, hook_id: hookId, ...(entryId ? { entry_id: entryId } : {}), ...extra, outcome, plan_changed: planChanged });
+}
+/** The plans dialog opened for a saved upgrade intent after a plain sign-in (see upgradeIntent.ts). */
+export function reportUpgradeResumeOpen(attribution: { hookId: EntitlementHookId; entryId: string; studioId?: string; modality?: string },
+  reason: Fields<'upgrade_resume_open'>['resume_reason']) {
+  const modality = attribution.modality === 'image' || attribution.modality === 'video' || attribution.modality === 'audio' || attribution.modality === 'all' ? attribution.modality : undefined;
+  send('upgrade_resume_open', { ...(settingsEntryFrom() ? settingsPage : {}), hook_id: attribution.hookId, entry_id: attribution.entryId, destination: 'plans_dialog', resume_reason: reason,
+    ...(attribution.studioId ? { studio_id: attribution.studioId } : {}), ...(modality ? { modality } : {}) });
 }
 export function reportProviderSetting(provider: { id: string; custom?: boolean; protocol?: string }, action: ProviderAction, outcome: 'success' | 'failure') {
   send('provider_setting_result', { ...settingsPage, ...providerFields(provider), action, outcome });
@@ -339,4 +348,21 @@ export function reportCommandPaletteTopic(searchId: string | undefined) {
 }
 export function reportCommandPaletteAskAgent(searchId: string | undefined) {
   send('ui_click', { ...palettePage, element: 'ask_super_agent', ...(searchId ? { search_id: searchId } : {}) });
+}
+
+// ---------- Web publish ----------
+export type PublishAccountState = NonNullable<Fields<'web_publish_result'>['account_state']>;
+
+/** Maps gateway AccountSummary['state'] to normalized web_publish_result attribution fields. */
+export function publishAccountAttribution(
+  rawState?: AccountSummary['state'],
+): { account_state: PublishAccountState; is_guest?: boolean } {
+  const account_state: PublishAccountState = rawState === 'signed-in' ? 'signed_in'
+    : rawState === 'signed-out' ? 'signed_out'
+      : rawState === 'authorizing' ? 'authorizing'
+        : rawState === 'reauth-required' ? 'reauth_required'
+          : 'unknown';
+  return account_state === 'unknown'
+    ? { account_state }
+    : { account_state, is_guest: account_state === 'signed_out' || account_state === 'reauth_required' };
 }

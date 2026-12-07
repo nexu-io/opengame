@@ -1,10 +1,18 @@
 import { Dialog } from '@base-ui/react/dialog';
+import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { LOCAL_DIRECT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
-import { pickPreferredLocalAgent } from '../../../shared/local-agents';
-import { assetMediaUrl } from '../../../shared/asset-library';
+import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
+import { defaultEngineForRuntime, effectiveEngineForRuntime } from './runtimeDefaultEngine';
+import type { AgentChoice, LocalAgent } from '../../../shared/local-agents';
+import { assetMediaUrl, parseLibraryAssetRef, type LibraryAsset } from '../../../shared/asset-library';
+import { assetRequest } from '../motion/assetClient';
+import { ensureActiveLocaleNamespaces } from '../i18n/messages';
+import { motionApi } from '../motion/useWorkspace';
+import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
+import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentedAssetIds } from './assetPresentation';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
@@ -18,6 +26,7 @@ import {
   type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentDesignModuleId,
+  type SuperAgentEngine,
   type SuperAgentChatSummary,
   type SuperAgentContextTag,
   type SuperAgentFileOperation,
@@ -33,21 +42,51 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
-import { consumeSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
+import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import {
+  fetchExternalPlayableCatalog,
+  getExternalPlayableGameById,
+  isExternalEmbedRemixBlocked,
+} from '../motion/game/externalPlayableGames';
 import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
-import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
+import { ORIGINAL_SKIN_ID, buildRemixStateInput, claimAgentEdit, clearAgentEdit, getRemixState, recordGameCopy, remixTemplateFor } from '../motion/game/gameSkins';
+import type { GameRemixOverrides } from './GameRemixHost';
+import { useGameFeedController } from '../motion/game/gameFeedEngine';
+import { gameEditProgress, isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
+import { reportGameAction, reportGameClick, reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
+import { GameBuildWaitBanner, notifyBuildFinishedInBackground } from './GameBuildWait';
+import { buildWaitTitleFrom, finishedBuildPhase, updateBuildWait, useBuildWait, writeBuildWait } from './buildWaitStore';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { openAgentRuntimesSettings, useAgentRuntimes } from '../motion/useAgentRuntimes';
 import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
+import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
+import {
+  upsertChatSummary,
+  useBackgroundTasksPolling,
+  useOptionalAgentTasks,
+} from './AgentTasksContext';
 import { ConversationSidebar } from './ConversationSidebar';
+import {
+  bindGamePublishChatIfUnbound,
+  closeGamePublishIfActive,
+  unbindGamePublishChatIfActive,
+} from './gamePublish/gamePublishLifecycle';
 import { useReadTaskResults } from './useReadTaskResults';
+import { useLaunchHostAgent } from './launchHost';
 import type { ComposerCommandId } from './ComposerMentionMenu';
 import { ConversationStream, type AgentSelection } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { resourceKey } from './ResourcePickerDialog';
+
+const LazySupportingAssetLightbox = preloadableLazyWithChunkReload(() =>
+  Promise.all([
+    import('./SupportingAssetsSection'),
+    ensureActiveLocaleNamespaces(['assets']).catch(() => {}),
+  ]).then(([module]) => ({ default: module.SupportingAssetLightbox })),
+);
 import {
   approveSuperAgentAction,
   closeSuperAgentBrowserTab,
@@ -55,12 +94,14 @@ import {
   createSuperAgentChat,
   deleteSuperAgentChat,
   deleteSuperAgentQueuedMessage,
+  dismissExternalSuperAgentTask,
   enqueueSuperAgentMessage,
   fetchWorkspaceResources,
   getSuperAgentChat,
   listSuperAgentChats,
   peekCachedSuperAgentChat,
   peekCachedSuperAgentChatList,
+  peekCachedSuperAgentExternalTasks,
   peekCachedWorkspaceResources,
   prefetchSuperAgentChat,
   seedCachedSuperAgentChat,
@@ -73,8 +114,195 @@ import {
   updateSuperAgentChat,
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
-import { gamePublishActions, gamePublishSessionFor, type GamePublishChooseOptions } from './gamePublish/gamePublishStore';
 import './superAgent.css';
+
+type InternalArtifactRoute =
+  | { kind: 'artifact'; artifactId: string }
+  | { kind: 'library-asset'; assetId: string; versionId: string; canonicalUrl: string }
+  | { kind: 'workspace-file'; path: string; rootKey?: string };
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]';
+}
+
+function isSameAppOrigin(parsed: URL, currentOrigin?: string): boolean {
+  if (!currentOrigin) return false;
+  try {
+    const current = new URL(currentOrigin);
+    if (parsed.origin === current.origin) return true;
+    return parsed.protocol === current.protocol
+      && parsed.port === current.port
+      && isLoopbackHost(parsed.hostname)
+      && isLoopbackHost(current.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function decodePathSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function parseLibraryAssetPath(pathname: string): { assetId: string; versionId: string } | null {
+  const match = pathname.match(/^\/(?:motion-api|api)\/assets\/([^/?#]+)\/versions\/([^/?#]+)\/(?:file|media)\/?$/i);
+  if (!match) return null;
+  const assetId = decodePathSegment(match[1]);
+  const versionId = decodePathSegment(match[2]);
+  return assetId && versionId ? { assetId, versionId } : null;
+}
+
+function normalizeInternalPathForMatch(rawUrl: string, currentOrigin?: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) {
+    return trimmed.split(/[?#]/)[0].replace(/^\/api\//i, '/motion-api/');
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (!isSameAppOrigin(parsed, currentOrigin)) return null;
+      return parsed.pathname.replace(/^\/api\//i, '/motion-api/');
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function matchLibraryAssetRoute(
+  assetRef: { assetId: string; versionId: string },
+  artifacts: readonly SuperAgentArtifact[],
+  currentOrigin?: string,
+): InternalArtifactRoute {
+  const existing =
+    artifacts.find(
+      item => !item.animation && item.assetId === assetRef.assetId && (!item.versionId || item.versionId === assetRef.versionId),
+    )
+    ?? artifacts.find(item => item.id === `asset:${assetRef.assetId}:${assetRef.versionId}`)
+    ?? artifacts.find(item => {
+      if (!item.url) return false;
+      const itemPath = normalizeInternalPathForMatch(item.url, currentOrigin);
+      const itemRef = itemPath ? parseLibraryAssetPath(itemPath) : null;
+      return Boolean(itemRef && itemRef.assetId === assetRef.assetId && itemRef.versionId === assetRef.versionId);
+    });
+  if (existing) return { kind: 'artifact', artifactId: existing.id };
+  return {
+    kind: 'library-asset',
+    assetId: assetRef.assetId,
+    versionId: assetRef.versionId,
+    canonicalUrl: assetMediaUrl(assetRef.assetId, assetRef.versionId),
+  };
+}
+
+export function resolveInternalArtifactRoute(
+  rawTarget: string,
+  artifacts: readonly SuperAgentArtifact[],
+  currentOrigin?: string,
+): InternalArtifactRoute | null {
+  const trimmed = rawTarget.trim();
+  if (!trimmed) return null;
+
+  // Resolve local disk paths under `<dataDir>/asset-library/files/<assetId>/<versionId>/<file>`
+  // (e.g. from tool-output filePath links in assistant Markdown) into native library assets.
+  const directLibraryRef = parseLibraryAssetRef(trimmed, currentOrigin);
+  if (directLibraryRef) {
+    return matchLibraryAssetRoute(directLibraryRef, artifacts, currentOrigin);
+  }
+
+  let parsed: URL;
+  if (trimmed.startsWith('/')) {
+    try {
+      parsed = new URL(trimmed, currentOrigin || 'http://localhost');
+    } catch {
+      return null;
+    }
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (!isSameAppOrigin(parsed, currentOrigin)) return null;
+  } else {
+    return null;
+  }
+
+  const pathname = parsed.pathname;
+
+  const assetRef = parseLibraryAssetPath(pathname);
+  if (assetRef) {
+    return matchLibraryAssetRoute(assetRef, artifacts, currentOrigin);
+  }
+
+  const fileContentMatch = pathname.match(/^\/(?:motion-api|api)\/super-agent\/file-content\/?$/i);
+  if (fileContentMatch) {
+    const filePath = parsed.searchParams.get('path')?.trim();
+    if (filePath) {
+      const nestedLibraryRef = parseLibraryAssetRef(filePath, currentOrigin);
+      if (nestedLibraryRef) {
+        return matchLibraryAssetRoute(nestedLibraryRef, artifacts, currentOrigin);
+      }
+      const rootKey = parsed.searchParams.get('rootKey')?.trim() || undefined;
+      return { kind: 'workspace-file', path: filePath, rootKey };
+    }
+  }
+
+  const gamePlayMatch = pathname.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\/play(?:\/(.+))?$/i);
+  if (gamePlayMatch) {
+    const gameId = decodePathSegment(gamePlayMatch[1]);
+    const rawSubpath = gamePlayMatch[2]
+      ? gamePlayMatch[2].split('/').map(decodePathSegment).join('/').replace(/^\/+/, '')
+      : '';
+    if (rawSubpath && detectGameAssetPreview(rawSubpath) !== null) {
+      return { kind: 'workspace-file', path: rawSubpath, rootKey: `game:${gameId}` };
+    }
+    const existing = artifacts.find(
+      item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`),
+    );
+    if (existing) return { kind: 'artifact', artifactId: existing.id };
+  }
+
+  const gameMatch = pathname.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\//i);
+  if (gameMatch) {
+    const gameId = decodePathSegment(gameMatch[1]);
+    const existing = artifacts.find(
+      item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`),
+    );
+    if (existing) return { kind: 'artifact', artifactId: existing.id };
+  }
+
+  const designMatch = pathname.match(/^\/(?:motion-api|api)\/design\/raw\/([^/?#]+)\//i);
+  if (designMatch) {
+    const designId = decodePathSegment(designMatch[1]);
+    const existing = artifacts.find(
+      item => item.kind === 'design-project' && (item.projectId === designId || item.id === `design:${designId}`),
+    );
+    if (existing) return { kind: 'artifact', artifactId: existing.id };
+  }
+
+  const normalizedTargetPath = pathname.replace(/^\/api\//i, '/motion-api/');
+  const directMatch = artifacts.find(item => {
+    if (!item.url) return false;
+    const itemPath = normalizeInternalPathForMatch(item.url, currentOrigin);
+    return Boolean(itemPath && itemPath === normalizedTargetPath);
+  });
+  return directMatch ? { kind: 'artifact', artifactId: directMatch.id } : null;
+}
+
+function artifactKindFromContentType(contentType: string | null): 'asset-3d' | 'asset-audio' | 'asset-video' | 'asset-image' | null {
+  if (!contentType) return null;
+  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime === 'model/gltf-binary' || mime === 'model/gltf+json') return 'asset-3d';
+  if (mime.startsWith('audio/')) return 'asset-audio';
+  if (mime.startsWith('video/')) return 'asset-video';
+  if (mime.startsWith('image/')) return 'asset-image';
+  return null;
+}
 
 function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {
   if (mode === 'game') return 'game';
@@ -107,7 +335,10 @@ function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
 }
 
 const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
-  import('./ArtifactBrowserPane').then(m => ({ default: m.ArtifactBrowserPane })),
+  Promise.all([
+    import('./ArtifactBrowserPane'),
+    ensureActiveLocaleNamespaces(['design', 'editor']).catch(() => {}),
+  ]).then(([m]) => ({ default: m.ArtifactBrowserPane })),
 );
 
 export const preloadArtifactBrowserPane = ArtifactBrowserPane.preload;
@@ -151,17 +382,6 @@ export function stackedArtifactViewerHeight(totalHeight: number, preferredHeight
   return { min, max, value };
 }
 
-function upsertSummary(list: SuperAgentChatSummary[], chat: SuperAgentChat): SuperAgentChatSummary[] {
-  const next = list.filter(item => item.id !== chat.id);
-  next.push(summarizeSuperAgentChat(chat));
-  next.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt);
-  return next;
-}
-
-function isTaskInProgress({ state }: SuperAgentChatSummary): boolean {
-  return state === 'running' || state === 'waiting';
-}
-
 function resourceToArtifactPatch(
   item: SuperAgentResourceAttachment,
 ): Partial<SuperAgentArtifact> | null {
@@ -187,7 +407,7 @@ function resourceToArtifactPatch(
     };
   }
   if (item.kind === 'asset' && item.versionId) {
-    const kind = item.modality === 'video' ? 'asset-video' : item.modality === 'audio' ? 'asset-audio' : 'asset-image';
+    const kind = assetKindForModality[item.modality ?? 'image'];
     const url = assetMediaUrl(item.id, item.versionId);
     return {
       id: `asset:${item.id}:${item.versionId}`,
@@ -254,17 +474,7 @@ function artifactToResourceAttachment(artifact: SuperAgentArtifact): SuperAgentR
       previewUrl: artifact.url,
     };
   }
-  if (artifact.assetId && (artifact.kind === 'asset-image' || artifact.kind === 'asset-video' || artifact.kind === 'asset-audio')) {
-    return {
-      id: artifact.assetId,
-      kind: 'asset',
-      title: artifact.title,
-      subtitle: artifact.subtitle,
-      modality: artifact.kind === 'asset-video' ? 'video' : artifact.kind === 'asset-audio' ? 'audio' : 'image',
-      versionId: artifact.versionId,
-      previewUrl: artifact.url,
-    };
-  }
+  if (isMediaArtifact(artifact.kind)) return mediaArtifactAttachment(artifact);
   if (artifact.kind === 'brand-kit' && artifact.kitId) {
     return {
       id: artifact.kitId,
@@ -303,6 +513,24 @@ function artifactToResourceAttachment(artifact: SuperAgentArtifact): SuperAgentR
   return null;
 }
 
+/** A trial opened optimistically before its chat persistence resolved, plus what the player closed meanwhile. */
+type PendingTrialPresentation = { seq: number; closedTab: boolean; closedViewer: boolean };
+
+/**
+ * Reads and clears the optimistic trial record for one exact Play attempt. A newer Play on the same
+ * game owns its own record, so an older response must not consume or dismiss it.
+ */
+function takePendingTrial(
+  pending: Map<string, PendingTrialPresentation>,
+  artifactId: string,
+  seq: number,
+): PendingTrialPresentation | null {
+  const entry = pending.get(artifactId);
+  if (!entry || entry.seq !== seq) return null;
+  pending.delete(artifactId);
+  return entry;
+}
+
 export function SuperAgentWorkspace({
   active,
   chatId,
@@ -310,12 +538,16 @@ export function SuperAgentWorkspace({
   requestedMode = null,
   requestedDesignModule = null,
   requestedGameId = null,
+  browseGameTemplates = false,
+  isGameStudioRoute,
+  pricingInWorkspaceHeader = false,
   onBack,
   onChangeRequestedMode,
   onChatIdChange,
   onOpenDesignProject,
   onOpenMotionProject,
   onOpenGameStudio,
+  onPlayCommunityGame,
   onOpenAsset,
   onOpenBrandKit,
   onOpenAgentSettings,
@@ -323,6 +555,8 @@ export function SuperAgentWorkspace({
   onOpenProviderSettings,
   onOpenAccountSettings,
   onOpenMcp,
+  externalGameRemixSeed = null,
+  externalSelectionSeed = null,
 }: {
   active: boolean;
   chatId: string | null;
@@ -330,12 +564,17 @@ export function SuperAgentWorkspace({
   requestedMode?: SuperAgentCreationModeId | null;
   requestedDesignModule?: SuperAgentDesignModuleId | null;
   requestedGameId?: string | null;
+  browseGameTemplates?: boolean;
+  isGameStudioRoute?: boolean;
+  pricingInWorkspaceHeader?: boolean;
   onBack?: () => void;
   onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null) => void;
-  onChatIdChange: (id: string | null, replace?: boolean) => void;
+  onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
   onOpenDesignProject: (projectId: string) => void;
   onOpenMotionProject: (projectId: string) => void;
   onOpenGameStudio?: (gameId?: string) => void;
+  /** Opens a community game on the game templates page (used by "play while you wait"). */
+  onPlayCommunityGame?: (gameId: string) => void;
   onOpenAsset: (assetId: string, versionId?: string) => void;
   onOpenBrandKit: (kitId?: string) => void;
   onOpenAgentSettings: () => void;
@@ -343,11 +582,18 @@ export function SuperAgentWorkspace({
   onOpenProviderSettings?: (provider?: string, entryFrom?: ProviderSetupEntry) => void;
   onOpenAccountSettings?: () => void;
   onOpenMcp: () => void;
+  externalGameRemixSeed?: { id: number; game: GameCard } | null;
+  externalSelectionSeed?: {
+    id: number;
+    preferredSelection?: FableAgentSelectionMatch | null;
+    targetLabel?: string;
+  } | null;
 }) {
   const { t, locale } = useI18n();
   const { toasts, showToast, dismissToast } = useToast();
   const { data: agentDir, refresh: refreshAgents } = useLocalAgents();
   const { data: runtimesDir, refresh: refreshRuntimes } = useAgentRuntimes();
+  const launchHostAgent = useLaunchHostAgent();
   const agents = agentDir?.agents ?? [];
 
   const availableRuntimes = useMemo<AgentRuntimeInfo[]>(() => {
@@ -374,14 +620,25 @@ export function SuperAgentWorkspace({
     ];
   }, [runtimesDir, agents]);
 
+  const agentTasks = useOptionalAgentTasks();
+  const usesGlobalSidebar = Boolean(agentTasks);
   const initialCachedConversations = peekCachedSuperAgentChatList();
+  const initialCachedExternalTasks = peekCachedSuperAgentExternalTasks();
   const initialCachedChat = chatId ? peekCachedSuperAgentChat(chatId) ?? null : null;
-  const [conversations, setConversations] = useState<SuperAgentChatSummary[]>(() => initialCachedConversations ?? []);
-  const [loadingList, setLoadingList] = useState(() => Boolean(active) && !initialCachedConversations);
+  const [localConversations, setLocalConversations] = useState<SuperAgentChatSummary[]>(() => initialCachedConversations ?? []);
+  const [localExternalTasks, setLocalExternalTasks] = useState(() => initialCachedExternalTasks ?? []);
+  const [localLoadingList, setLocalLoadingList] = useState(() => Boolean(active) && !initialCachedConversations);
+  const conversations = agentTasks ? agentTasks.conversations : localConversations;
+  const externalTasks = agentTasks ? agentTasks.externalTasks : localExternalTasks;
+  const setConversations = agentTasks ? agentTasks.updateConversations : setLocalConversations;
+  const loadingList = agentTasks ? agentTasks.loading : localLoadingList;
+  const [requestedMineGame, setRequestedMineGame] = useState<GameCard | null>(null);
+  const [takingOverExternalGame, setTakingOverExternalGame] = useState(false);
   const hasLoadedListRef = useRef(Boolean(initialCachedConversations));
   const lastActivationRefreshRef = useRef(0);
   const [activeChat, setActiveChat] = useState<SuperAgentChat | null>(initialCachedChat);
   const routedChatIdRef = useRef(chatId);
+  const catalogComposerRef = useRef<((conversationId: string, prompt: string) => void) | null>(null);
   routedChatIdRef.current = chatId;
   const [loadingChat, setLoadingChat] = useState(() => Boolean(active && chatId && !initialCachedChat));
   const [loadFailed, setLoadFailed] = useState(false);
@@ -401,8 +658,19 @@ export function SuperAgentWorkspace({
     designModule?: SuperAgentDesignModuleId;
   } | null>(null);
   const [gameTemplateSeed, setGameTemplateSeed] = useState<{ id: number; game: GameCard } | null>(null);
+  // The copy the remix panel's "make it mine" just made, so the next prompt edits it in place.
+  const [latestRemixedGame, setLatestRemixedGame] = useState<GameCard | null>(null);
   const playedGamesRef = useRef<Map<string, GameCard>>(new Map());
   const handoffSeqRef = useRef(0);
+  const appliedExternalRemixIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!externalGameRemixSeed || appliedExternalRemixIdRef.current === externalGameRemixSeed.id) return;
+    appliedExternalRemixIdRef.current = externalGameRemixSeed.id;
+    setGameTemplateSeed({
+      id: ++handoffSeqRef.current,
+      game: externalGameRemixSeed.game,
+    });
+  }, [externalGameRemixSeed]);
   const [pendingAutoSends, setPendingAutoSends] = useState<{ id: number; payload: SuperAgentHandoffPayload }[]>([]);
   const pendingAutoSend = pendingAutoSends[0];
   const dispatchedHandoffIdsRef = useRef<Set<number>>(new Set());
@@ -413,6 +681,34 @@ export function SuperAgentWorkspace({
     reasoning: 'default',
   });
   const userPickedEngineRef = useRef(false);
+  const appliedExternalSelectionIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!externalSelectionSeed || appliedExternalSelectionIdRef.current === externalSelectionSeed.id) return;
+    const resolved = externalSelectionSeed.preferredSelection ?? resolveFableAgentSelection(agents);
+    if (!resolved) {
+      if (!agentDir) return;
+      appliedExternalSelectionIdRef.current = externalSelectionSeed.id;
+      const target = externalSelectionSeed.targetLabel ?? 'Claude Fable 5.2';
+      showToast(t('Choose or configure {target} in the model picker below.', { target }), 'info', 'feedback');
+      return;
+    }
+    appliedExternalSelectionIdRef.current = externalSelectionSeed.id;
+    userPickedEngineRef.current = true;
+    setSelection(prev => ({
+      ...prev,
+      engine: resolved.engine,
+      model: resolved.model,
+      reasoning: 'default',
+    }));
+    const target = externalSelectionSeed.targetLabel ?? 'Claude Fable 5.2';
+    showToast(
+      resolved.exactFable
+        ? t('Switched model to {model}', { model: resolved.label })
+        : t('Switched to {agent} for {target}', { agent: resolved.label, target }),
+      'info',
+      'feedback',
+    );
+  }, [externalSelectionSeed, agentDir, agents, showToast, t]);
   const preflightCheckedRef = useRef(false);
   const [permissionMode, setPermissionMode] = useState<SuperAgentPermissionMode>(() => savedPermissionMode());
   const [followUpBehavior] = useFollowUpBehavior();
@@ -430,38 +726,106 @@ export function SuperAgentWorkspace({
   useEffect(() => {
     if (previousHomeVisit.current === homeVisit) return;
     previousHomeVisit.current = homeVisit;
+    setDraftSeed(null);
     setViewerOpen(false);
     setViewerExpanded(false);
   }, [homeVisit]);
+  // Clear a one-shot mode seed once the route owns that mode so later Browser Back to `/agent` resets to CreationHome.
+  useEffect(() => {
+    if (draftSeed?.mode && requestedMode === draftSeed.mode) {
+      setDraftSeed(null);
+    }
+  }, [draftSeed, requestedMode]);
   const viewerPaneId = useId();
   const [viewerWidth, setViewerWidth] = useState<number | null>(null);
   const [viewerHeight, setViewerHeight] = useState<number | null>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>(NEW_VIEWER_TAB_ID);
+  const [automaticallyOpenedMotionId, setAutomaticallyOpenedMotionId] = useState<string | null>(null);
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
   const [previewArtifacts, setPreviewArtifacts] = useState<SuperAgentArtifact[]>([]);
+  const previewArtifactsRef = useRef<SuperAgentArtifact[]>([]);
+  previewArtifactsRef.current = previewArtifacts;
   const previewArtifactIdsRef = useRef<Set<string>>(new Set());
-  const chatArtifacts = useMemo(() => presentChatArtifacts(activeChat?.artifacts ?? []), [activeChat?.artifacts]);
-  const presentedChat = useMemo(() => activeChat && chatArtifacts.replaced.size
+  const localPreviewArtifactIds = useMemo(
+    () => new Set(previewArtifacts.map(item => item.id)),
+    [previewArtifacts],
+  );
+  const activeChatRunning = activeChat?.state === 'running' || activeChat?.state === 'waiting';
+  const gameEdit = useMemo(
+    () => (activeChatRunning && activeChat ? gameEditProgress(activeChat.messages) : null),
+    [activeChatRunning, activeChat],
+  );
+  const previewBrowserSessionIdRef = useRef(
+    `preview-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, ''),
+  );
+  const releasePreviewWebTabs = useCallback((items: readonly SuperAgentArtifact[]) => {
+    for (const item of items) {
+      if (item.kind === 'web') {
+        void closeSuperAgentBrowserTab(null, safeBrowserTabId(item.id), previewBrowserSessionIdRef.current);
+      }
+      if (item.kind === 'game-project') {
+        closeGamePublishIfActive(item.id);
+      }
+    }
+  }, []);
+  useEffect(() => () => {
+    releasePreviewWebTabs(previewArtifactsRef.current);
+  }, [releasePreviewWebTabs]);
+  /** Clears the viewer when no chat is on screen any more: releases preview tabs, closes publish sessions, resets tabs. */
+  const resetViewerState = useCallback((publishArtifactIds: readonly string[]) => {
+    releasePreviewWebTabs(previewArtifactsRef.current);
+    for (const id of publishArtifactIds) closeGamePublishIfActive(id);
+    previewArtifactIdsRef.current.clear();
+    setPreviewArtifacts([]);
+    setOpenTabIds([]);
+    setActiveTabId(NEW_VIEWER_TAB_ID);
+    setAutomaticallyOpenedMotionId(null);
+    setViewerOpen(false);
+    setViewerExpanded(false);
+    lastArtifactStateRef.current = { chatId: null, sig: '', artifactIds: [], presentedById: {} };
+  }, [releasePreviewWebTabs]);
+  const chatArtifacts = useMemo(() => {
+    const result = presentChatArtifacts(activeChat?.artifacts ?? []);
+    if (result.artifacts.some(item => item.kind === 'model-catalog')) {
+      result.artifacts = result.artifacts.map(item => item.kind === 'model-catalog' && ['3D model catalog', 'Game asset catalog', 'Free 3D models'].includes(item.title)
+        ? { ...item, title: t('Game asset catalog') } : item);
+    }
+    return result;
+  }, [activeChat?.artifacts, t]);
+  const presentedChat = useMemo(() => activeChat && chatArtifacts.artifacts !== activeChat.artifacts
     ? { ...activeChat, artifacts: chatArtifacts.artifacts }
     : activeChat, [activeChat, chatArtifacts]);
+  // A publish run started from a standalone preview hands off to a new conversation created with the game in it. Once
+  // that conversation really holds the game (not merely shows it as a preview), keep the run there so later Agent
+  // handoffs reuse it instead of creating another conversation.
+  useEffect(() => {
+    const id = activeChat?.id;
+    if (!id) return;
+    for (const artifact of chatArtifacts.artifacts) {
+      if (artifact.kind !== 'game-project') continue;
+      bindGamePublishChatIfUnbound(artifact.id, id);
+    }
+  }, [activeChat?.id, chatArtifacts.artifacts]);
   const viewerArtifacts = useMemo(() => {
     if (!previewArtifacts.length) return chatArtifacts.artifacts;
     const existingIds = new Set(chatArtifacts.artifacts.map(item => item.id));
     const extras = previewArtifacts.filter(item => !existingIds.has(item.id));
     return extras.length ? [...chatArtifacts.artifacts, ...extras] : chatArtifacts.artifacts;
   }, [chatArtifacts.artifacts, previewArtifacts]);
-  const [pendingDeployArtifactId, setPendingDeployArtifactId] = useState<string | null>(null);
-  const publishLookupRef = useRef(0);
-  const pendingDouyinPublishRef = useRef<{
-    sourceChatId: string | null;
-    chatId: string;
-    sourceArtifactId: string;
+  const viewerArtifactsRef = useRef<SuperAgentArtifact[]>(viewerArtifacts);
+  viewerArtifactsRef.current = viewerArtifacts;
+  const [inlineLightbox, setInlineLightbox] = useState<{
     artifactId: string;
-    options: GamePublishChooseOptions;
-    reachedDestination?: boolean;
+    siblings: SuperAgentArtifact[];
   } | null>(null);
+  useEffect(() => {
+    setInlineLightbox(null);
+  }, [chatId, active]);
+  const [pendingDeployArtifactId, setPendingDeployArtifactId] = useState<string | null>(null);
   const [pendingCodeFile, setPendingCodeFile] = useState<{ artifactId: string; filePath: string; seq: number } | null>(null);
   const handledRequestedGameRef = useRef<string | null>(null);
 
@@ -482,20 +846,55 @@ export function SuperAgentWorkspace({
     presentedById: {},
   });
   const prevBusyRef = useRef(false);
+  const viewedPresentations = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (!active || !activeChat || activeChat.id !== chatId) return;
+    const explicitIds = presentedAssetIds(activeChat);
+    const latest = activeChat.artifacts.find(artifact => artifact.id === activeChat.activeArtifactId);
+    if (!latest?.assetPresentationAt || !explicitIds.has(latest.id)) return;
+    const key = `motion.super-agent.viewed-presentation.${activeChat.id}`;
+    const receipt = `${latest.id}:${latest.assetPresentationAt}`;
+    let seen = viewedPresentations.current.get(key);
+    try { seen ??= sessionStorage.getItem(key) ?? undefined; } catch { /* In-memory tracking remains available. */ }
+    if (seen === receipt) return;
+    viewedPresentations.current.set(key, receipt);
+    try { sessionStorage.setItem(key, receipt); } catch { /* Storage can be disabled. */ }
+    setOpenTabIds(current => current.includes(latest.id) ? current : [...current, latest.id]);
+    setActiveTabId(latest.id);
+    setViewerOpen(true);
+  }, [active, activeChat, chatId]);
 
   const currentViewerArtifact = useMemo(
     () => (activeTabId !== NEW_VIEWER_TAB_ID ? viewerArtifacts.find(item => item.id === activeTabId) ?? null : null),
     [activeTabId, viewerArtifacts],
   );
+  const hasOpenGameTab = useMemo(
+    () => openTabIds.some(id => viewerArtifacts.find(item => item.id === id)?.kind === 'game-project'),
+    [openTabIds, viewerArtifacts],
+  );
+  const viewerStudioMode: 'default' | 'game' =
+    requestedMode === 'game'
+    || activeChat?.intent === 'game'
+    || currentViewerArtifact?.kind === 'game-project'
+    || hasOpenGameTab
+      ? 'game'
+      : 'default';
   const isStageViewerActive = Boolean(
     viewerOpen
-    && currentViewerArtifact
     && (
-      currentViewerArtifact.kind === 'game-project'
-      || currentViewerArtifact.kind === 'design-project'
-      || currentViewerArtifact.kind === 'motion-project'
-      || currentViewerArtifact.kind === 'motion-export'
-      || currentViewerArtifact.kind === 'asset-video'
+      viewerStudioMode === 'game'
+      || (
+        currentViewerArtifact
+        && (
+          currentViewerArtifact.kind === 'game-project'
+          || currentViewerArtifact.kind === 'design-project'
+          || currentViewerArtifact.kind === 'motion-project'
+          || currentViewerArtifact.kind === 'motion-export'
+          || currentViewerArtifact.kind === 'asset-video'
+          || currentViewerArtifact.kind === 'asset-3d'
+        )
+      )
     ),
   );
 
@@ -505,7 +904,7 @@ export function SuperAgentWorkspace({
     && containerWidth > 0
     && containerWidth < (isStageViewerActive ? COMPACT_STAGE_THREE_PANE_WIDTH : COMPACT_THREE_PANE_WIDTH)
   );
-  const sidebarDocked = !sidebarAsDrawer && sidebarOpen;
+  const sidebarDocked = !usesGlobalSidebar && !sidebarAsDrawer && sidebarOpen;
   sidebarDockedRef.current = sidebarDocked;
 
   const prevSidebarAsDrawerRef = useRef(sidebarAsDrawer);
@@ -579,7 +978,7 @@ export function SuperAgentWorkspace({
     const defaultChangedByUser = prevKey !== null && nextKey !== prevKey;
     lastDefaultKeyRef.current = nextKey;
 
-    if (def && agents.some(item => item.id === def.agent)) {
+    if (def && agents.some(item => item.id === def.agent && item.installed && item.auth !== 'signed-out')) {
       const canAdopt = defaultChangedByUser
         || (!userPickedEngineRef.current && (prevKey === null || !activeChat || activeChat.messages.length === 0));
       const busy = activeChat?.state === 'running' || activeChat?.state === 'waiting';
@@ -594,7 +993,8 @@ export function SuperAgentWorkspace({
       }
     }
     if (userPickedEngineRef.current || activeChat) return;
-    const preferred = pickPreferredLocalAgent(agents, null);
+    // Pick right away so a manual send never uses the initial engine; re-pick once the launching app is known.
+    const preferred = pickDefaultAgent(agents, null, launchHostAgent ?? null)?.agent;
     if (preferred) {
       engineInitialized.current = true;
       setSelection(prev => (
@@ -607,7 +1007,7 @@ export function SuperAgentWorkspace({
             }
       ));
     }
-  }, [agentDir, agents, activeChat]);
+  }, [agentDir, agents, activeChat, launchHostAgent]);
 
   const refreshResources = useCallback(() => {
     void fetchWorkspaceResources({ limit: 48 })
@@ -615,77 +1015,65 @@ export function SuperAgentWorkspace({
       .catch(() => { /* keep previous counts */ });
   }, []);
 
+  const refreshGlobalConversations = agentTasks?.refresh;
+  const setGlobalViewedChat = agentTasks?.setViewedChat;
+
   const refreshConversations = useCallback(() => {
-    if (!hasLoadedListRef.current) setLoadingList(true);
+    if (refreshGlobalConversations) {
+      refreshGlobalConversations();
+      return;
+    }
+    if (!hasLoadedListRef.current) setLocalLoadingList(true);
     void listSuperAgentChats()
       .then(result => {
         hasLoadedListRef.current = true;
-        setConversations(Array.isArray(result?.conversations) ? result.conversations : []);
+        setLocalConversations(Array.isArray(result?.conversations) ? result.conversations : []);
+        setLocalExternalTasks(Array.isArray(result?.externalTasks) ? result.externalTasks : []);
       })
       .catch(() => { /* non-blocking sidebar refresh */ })
-      .finally(() => setLoadingList(false));
-  }, []);
+      .finally(() => setLocalLoadingList(false));
+  }, [refreshGlobalConversations]);
 
-  const backgroundTasks = conversations.filter(item => item.id !== chatId && isTaskInProgress(item));
-  const hasBackgroundTask = backgroundTasks.length > 0;
-  const getBackgroundTaskIds = useEffectEvent(() => backgroundTasks.map(item => item.id));
-
-  useEffect(() => {
-    if (!active || !hasBackgroundTask) return;
-    let cancelled = false;
-    let timer = window.setTimeout(refreshBackgroundTasks, 2000);
-
-    async function refreshBackgroundTasks() {
-      const outcomes = await Promise.allSettled(getBackgroundTaskIds().map(id => getSuperAgentChat(id, { fresh: true })));
-      if (cancelled) return;
-      const latestById = new Map<string, SuperAgentChat>();
-      for (const outcome of outcomes) {
-        if (outcome.status === 'fulfilled' && outcome.value?.conversation) {
-          const chat = outcome.value.conversation;
-          latestById.set(chat.id, chat);
-        }
-      }
-      setConversations(previous => {
-        const next = previous.map(item => {
-          const latest = latestById.get(item.id);
-          return isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
-            ? summarizeSuperAgentChat(latest)
-            : item;
-        });
-        return next.some((item, index) => item !== previous[index]) ? next : previous;
-      });
-      timer = window.setTimeout(refreshBackgroundTasks, 2000);
-    }
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [active, chatId, hasBackgroundTask]);
+  useBackgroundTasksPolling(conversations, chatId, setConversations, !usesGlobalSidebar && active);
 
   useEffect(() => {
     if (!runtimesDir) return;
-    const online = runtimesDir.runtimes.filter(item => item.status === 'online');
+    // Use the merged view so the local machine's runnable Agents match the Agent directory.
+    const online = availableRuntimes.filter(item => item.status === 'online');
     if (!online.length) return;
     const busy = activeChat?.state === 'running' || activeChat?.state === 'waiting';
     if (busy) return;
 
-    const currentValid = selection.runtimeId && online.some(item => item.id === selection.runtimeId);
-    if (currentValid) return;
+    // A manual pick stays; otherwise the saved default, then the launching app's Agent.
+    const engineFor = (runtime: AgentRuntimeInfo) => effectiveEngineForRuntime(
+      runtime, selection.engine, agents, agentDir?.default ?? null, launchHostAgent ?? null, userPickedEngineRef.current,
+    );
+
+    const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
+    if (current) {
+      // A Bridge or hosted runtime chosen before the launching app was known still follows it for a new conversation.
+      if (current.kind === 'local-direct' || activeChat || launchHostAgent === undefined) return;
+      // The Agent-directory pick may be a local Agent this runtime cannot run; fall back to one it can.
+      const corrected = engineFor(current);
+      if (corrected && corrected !== selection.engine) {
+        setSelection({ runtimeId: current.id, engine: corrected, model: 'default', reasoning: 'default' });
+      }
+      return;
+    }
 
     const preferred =
       (runtimesDir.defaultRuntimeId && online.find(item => item.id === runtimesDir.defaultRuntimeId))
       ?? (!runtimesDir.localDirectAvailable ? online.find(item => item.runnableAgentIds.length > 0) ?? online[0] : undefined);
     if (!preferred) return;
 
-    const firstEngine = preferred.runnableAgentIds[0] ?? preferred.agents[0]?.id ?? selection.engine;
+    const firstEngine = engineFor(preferred) ?? selection.engine;
     setSelection({
       runtimeId: preferred.id,
       engine: firstEngine,
       model: 'default',
       reasoning: 'default',
     });
-  }, [runtimesDir, activeChat, selection.runtimeId, selection.engine]);
+  }, [runtimesDir, availableRuntimes, activeChat, selection.runtimeId, selection.engine, launchHostAgent, agentDir, agents]);
 
   useEffect(() => {
     if (!active) {
@@ -705,11 +1093,23 @@ export function SuperAgentWorkspace({
     }
   }, [active, refreshConversations, refreshResources, refreshAgents, refreshRuntimes]);
 
-  // Apply chat snapshot and sync tabs / agent choices
-  const applyChatSnapshot = useCallback((next: SuperAgentChat, isInitialLoad = false) => {
+  // Apply chat snapshot and sync tabs / agent choices. `presentation` carries what the player closed
+  // while a trial's persistence was still in flight, so this snapshot does not undo that dismissal.
+  const upsertGlobalConversation = agentTasks?.upsertConversation;
+
+  const applyChatSnapshot = useCallback((
+    next: SuperAgentChat,
+    isInitialLoad = false,
+    presentation?: { closedTabIds?: ReadonlySet<string>; closedViewerIds?: ReadonlySet<string> },
+  ) => {
+    if (!isInitialLoad && routedChatIdRef.current && next.id !== routedChatIdRef.current) return;
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
-    setConversations(prev => upsertSummary(prev, next));
+    if (upsertGlobalConversation) {
+      upsertGlobalConversation(next);
+    } else {
+      setConversations(prev => upsertChatSummary(prev, next));
+    }
     setPermissionMode(next.permissionMode);
 
     if (isInitialLoad && next.messages.length > 0) {
@@ -740,11 +1140,16 @@ export function SuperAgentWorkspace({
     const switchedBetweenChats = prev.chatId !== null && prev.chatId !== next.id;
 
     if (switchedBetweenChats) {
+      releasePreviewWebTabs(previewArtifactsRef.current);
+      for (const prevId of prev.artifactIds) {
+        closeGamePublishIfActive(prevId);
+      }
       previewArtifactIdsRef.current.clear();
       setPreviewArtifacts([]);
     }
 
     if (chatSwitched) {
+      setAutomaticallyOpenedMotionId(null);
       lastArtifactStateRef.current = {
         chatId: next.id,
         activeId,
@@ -762,12 +1167,17 @@ export function SuperAgentWorkspace({
         : allIds.at(-1) ?? localIds.at(-1) ?? NEW_VIEWER_TAB_ID;
       setActiveTabId(current => (!switchedBetweenChats && previewArtifactIdsRef.current.has(current) ? current : initialActive));
     } else if (sig !== prev.sig || activeId !== prev.activeId) {
-      const newIds = allIds.filter(id => !prev.artifactIds.includes(id));
+      // A tab the player closed mid-persistence is not a new tab to add.
+      const newIds = allIds.filter(id => !prev.artifactIds.includes(id) && !presentation?.closedTabIds?.has(id));
       const activePresentedAt = activeId ? presentedById[activeId] : undefined;
       const prevActivePresentedAt = activeId ? (prev.presentedById[activeId] ?? 0) : 0;
       const activeRePresented = activePresentedAt !== undefined && activePresentedAt > prevActivePresentedAt;
       const activeChanged = Boolean(activeId && activeId !== prev.activeId);
-      const shouldPresent = Boolean(activeId) && (
+      const activeArtifact = artifacts.find(item => item.id === activeId);
+      const dismissalRespected = Boolean(
+        activeId && (presentation?.closedTabIds?.has(activeId) || presentation?.closedViewerIds?.has(activeId)),
+      );
+      const shouldPresent = !dismissalRespected && activeArtifact && !isMediaArtifact(activeArtifact.kind) && activeArtifact.kind !== 'workspace-file' && (
         activeRePresented
         || activeChanged
         || (activeId ? newIds.includes(activeId) : false)
@@ -791,6 +1201,9 @@ export function SuperAgentWorkspace({
         return merged;
       });
       if (shouldPresent && activeId) {
+        setAutomaticallyOpenedMotionId(
+          activeArtifact.kind === 'motion-project' && (activeRePresented || newIds.includes(activeId)) ? activeId : null,
+        );
         setActiveTabId(activeId);
         setViewerOpen(true);
       } else if (replaced.size) {
@@ -803,49 +1216,62 @@ export function SuperAgentWorkspace({
       refreshResources();
     }
     prevBusyRef.current = busy;
-  }, [refreshResources]);
+  }, [refreshResources, setConversations, upsertGlobalConversation]);
 
-  // Load selected chat & subscribe to SSE when active
+  const backgroundActiveChatId = !active && activeChat && (activeChat.state === 'running' || activeChat.state === 'waiting')
+    ? activeChat.id
+    : null;
+  const subscribedChatId = active ? chatId : backgroundActiveChatId;
+
+  // Load selected chat & keep SSE alive while active or while a task is running in the background
   useEffect(() => {
-    if (!active) return;
-    if (!chatId) {
+    if (!active && !subscribedChatId) return;
+    if (active && !subscribedChatId) {
       setActiveChat(null);
       setLoadingChat(false);
       setLoadFailed(false);
       if (lastArtifactStateRef.current.chatId !== null) {
-        setOpenTabIds([]);
-        setActiveTabId(NEW_VIEWER_TAB_ID);
-        lastArtifactStateRef.current = { chatId: null, sig: '', artifactIds: [], presentedById: {} };
+        resetViewerState(lastArtifactStateRef.current.artifactIds);
       }
       return;
     }
+    if (!subscribedChatId) return;
 
     let cancelled = false;
-    const cached = chatRetry === 0 ? peekCachedSuperAgentChat(chatId) : undefined;
-    if (cached) {
-      applyChatSnapshot(cached, true);
-      setLoadingChat(false);
-    } else {
-      setLoadingChat(true);
+    const targetId = subscribedChatId;
+    let lastSnapshotAt = 0;
+    const acceptSnapshot = (snapshot: SuperAgentChat, initial = false) => {
+      if (cancelled || snapshot.id !== targetId || snapshot.updatedAt < lastSnapshotAt) return;
+      lastSnapshotAt = snapshot.updatedAt;
+      applyChatSnapshot(snapshot, initial);
+    };
+    if (active) {
+      const cached = chatRetry === 0 ? peekCachedSuperAgentChat(targetId) : undefined;
+      if (cached) {
+        acceptSnapshot(cached, true);
+        setLoadingChat(false);
+      } else {
+        setLoadingChat(true);
+      }
+      setLoadFailed(false);
+      void getSuperAgentChat(targetId, { fresh: true })
+        .then(result => {
+          if (result.conversation !== cached) acceptSnapshot(result.conversation, true);
+        })
+        .catch(() => {
+          if (!cancelled && !cached) setLoadFailed(true);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingChat(false);
+        });
     }
-    setLoadFailed(false);
-    void getSuperAgentChat(chatId)
-      .then(result => {
-        if (!cancelled && result.conversation !== cached) applyChatSnapshot(result.conversation, true);
-      })
-      .catch(() => {
-        if (!cancelled && !cached) setLoadFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingChat(false);
-      });
 
     let resyncTimer: number | null = null;
     const resyncChat = () => {
       if (cancelled) return;
-      void getSuperAgentChat(chatId)
+      void getSuperAgentChat(targetId, { fresh: true })
         .then(result => {
-          if (!cancelled) applyChatSnapshot(result.conversation, false);
+          acceptSnapshot(result.conversation);
         })
         .catch(() => { /* keep last known state while offline */ });
     };
@@ -857,20 +1283,20 @@ export function SuperAgentWorkspace({
       }, 1500);
     };
     const onVisibilityChange = () => {
-      if (!document.hidden && prevBusyRef.current) {
+      if (!document.hidden) {
         resyncChat();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     const unsubscribe = subscribeSuperAgentChat(
-      chatId,
+      targetId,
       next => {
         if (resyncTimer !== null) {
           window.clearTimeout(resyncTimer);
           resyncTimer = null;
         }
-        if (!cancelled) applyChatSnapshot(next, false);
+        acceptSnapshot(next);
       },
       scheduleResync,
     );
@@ -881,7 +1307,7 @@ export function SuperAgentWorkspace({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       unsubscribe();
     };
-  }, [active, chatId, chatRetry, applyChatSnapshot]);
+  }, [active, subscribedChatId, chatRetry, applyChatSnapshot, resetViewerState]);
 
   useEffect(() => {
     if (viewerOpen || (activeChat?.artifacts.length ?? 0) > 0) {
@@ -895,9 +1321,15 @@ export function SuperAgentWorkspace({
     if (!payload) return;
     const seq = ++handoffSeqRef.current;
     if (payload.existingChatId) {
-      if (payload.autoSend && payload.existingChatId === chatId) {
-        setPendingAutoSends(current => [...current, { id: seq, payload }]);
+      // A publish panel opened outside its conversation (a standalone preview): go there first.
+      if (payload.existingChatId !== chatId) {
+        if (payload.openExistingChat) {
+          holdSuperAgentHandoff(payload);
+          onChatIdChange(payload.existingChatId);
+        }
+        return;
       }
+      if (payload.autoSend) setPendingAutoSends(current => [...current, { id: seq, payload }]);
       return;
     }
     const mergedAttachments = (() => {
@@ -967,7 +1399,7 @@ export function SuperAgentWorkspace({
     window.history.replaceState(window.history.state, '', withoutSuperAgentPromptLink(window.location.href));
     // A prompt link always starts a new chat: leave any routed conversation first
     // so its in-flight load is cancelled and cannot reclaim the composer.
-    if (chatId) onChatIdChange(null, true);
+    if (chatId) onChatIdChange(null, true, link.mode ?? null);
     queueSuperAgentHandoff(link);
   }, [active, chatId, onChatIdChange]);
   useEffect(() => {
@@ -1007,21 +1439,15 @@ export function SuperAgentWorkspace({
   }, [activeChat, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange]);
 
   const handleCreateConversation = () => {
+    resetViewerState((activeChat?.artifacts ?? []).filter(item => item.kind === 'game-project').map(item => item.id));
     setActiveChat(null);
     setPermissionMode(savedPermissionMode());
-    previewArtifactIdsRef.current.clear();
-    setPreviewArtifacts([]);
     setLoadingChat(false);
     setLoadFailed(false);
     setAttachments([]);
-    setOpenTabIds([]);
-    setActiveTabId(NEW_VIEWER_TAB_ID);
-    setViewerOpen(false);
-    setViewerExpanded(false);
-    lastArtifactStateRef.current = { chatId: null, sig: '', artifactIds: [], presentedById: {} };
-    setDraftSeed({ id: ++handoffSeqRef.current, text: '' });
-    if (chatId !== null || requestedMode) {
-      onChatIdChange(null);
+    setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game' });
+    if (chatId !== null || requestedMode !== 'game') {
+      onChatIdChange(null, false, 'game');
     }
     if (sidebarAsDrawer) setSidebarOpen(false);
   };
@@ -1029,7 +1455,7 @@ export function SuperAgentWorkspace({
   const handleTogglePin = async (id: string, pinned: boolean) => {
     try {
       const updated = await updateSuperAgentChat(id, { pinned });
-      setConversations(prev => upsertSummary(prev, updated.conversation));
+      setConversations(prev => upsertChatSummary(prev, updated.conversation));
       if (activeChat?.id === id) setActiveChat(updated.conversation);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not update conversation'));
@@ -1039,7 +1465,7 @@ export function SuperAgentWorkspace({
   const handleRename = async (id: string, title: string) => {
     try {
       const updated = await updateSuperAgentChat(id, { title });
-      setConversations(prev => upsertSummary(prev, updated.conversation));
+      setConversations(prev => upsertChatSummary(prev, updated.conversation));
       if (activeChat?.id === id) setActiveChat(updated.conversation);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not rename conversation'));
@@ -1049,16 +1475,22 @@ export function SuperAgentWorkspace({
   const handleDelete = async (id: string) => {
     try {
       if (activeChat?.id === id) {
+        releasePreviewWebTabs(previewArtifactsRef.current);
         for (const item of activeChat.artifacts) {
           if (item.kind === 'web') {
             void closeSuperAgentBrowserTab(id, safeBrowserTabId(item.id));
           }
+          if (item.kind === 'game-project') {
+            closeGamePublishIfActive(item.id);
+          }
         }
       }
       await deleteSuperAgentChat(id);
+      unbindGamePublishChatIfActive(id);
       setConversations(prev => prev.filter(item => item.id !== id));
       if (chatId === id) {
-        onChatIdChange(null, true);
+        setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game' });
+        onChatIdChange(null, true, 'game');
       }
       showToast(t('Conversation deleted'), 'info', 'feedback');
     } catch (error) {
@@ -1092,8 +1524,12 @@ export function SuperAgentWorkspace({
       followUpBehavior?: SuperAgentFollowUpMode;
       /** Reuse a caller-owned requestId so retries of the same logical send are deduplicated by the gateway. */
       requestId?: string;
+      /** Told which conversation the message goes to (the running one, or the one created for it), before it is sent. */
+      onTargetChat?: (chatId: string) => void;
       /** Leave the composer's draft attachments untouched (system-initiated sends such as account resume). */
       keepDraftAttachments?: boolean;
+      /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
+      engine?: SuperAgentEngine;
     },
   ): Promise<boolean> => {
     setSending(true);
@@ -1111,13 +1547,18 @@ export function SuperAgentWorkspace({
         ...(meta?.mode ? { mode: meta.mode } : {}),
         ...(meta?.workingDir ? { workingDir: meta.workingDir } : {}),
         ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
-        engine: selection.engine,
-        model: selection.model,
-        reasoning: selection.reasoning,
+        engine: meta?.engine ?? selection.engine,
+        model: meta?.engine && meta.engine !== selection.engine ? 'default' : selection.model,
+        reasoning: meta?.engine && meta.engine !== selection.engine ? 'default' : selection.reasoning,
         permissionMode,
         attachments: outgoingAttachments,
       };
+      if (meta?.engine && meta.engine !== selection.engine) {
+        userPickedEngineRef.current = true;
+        setSelection(prev => ({ ...prev, engine: meta.engine!, model: 'default', reasoning: 'default' }));
+      }
       if (activeChat?.state === 'running' && !(activeChat.approvals?.length)) {
+        meta?.onTargetChat?.(activeChat.id);
         const effectiveBehavior = meta?.followUpBehavior ?? followUpBehavior;
         if (effectiveBehavior === 'queue') {
           const result = await enqueueSuperAgentMessage(activeChat.id, turnPayload);
@@ -1143,6 +1584,7 @@ export function SuperAgentWorkspace({
             }
           : undefined,
       );
+      meta?.onTargetChat?.(target.id);
       const result = await startSuperAgentTurn(target.id, turnPayload);
       applyChatSnapshot(result.conversation, false);
       if (!meta?.keepDraftAttachments) setAttachments([]);
@@ -1251,101 +1693,226 @@ export function SuperAgentWorkspace({
   };
 
   const handleOpenArtifactId = async (requestedId: string) => {
+    previewNavigationSeqRef.current += 1;
     const artifactId = chatArtifacts.replaced.get(requestedId) ?? requestedId;
+    setAutomaticallyOpenedMotionId(null);
     setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
     setActiveTabId(artifactId);
     setViewerOpen(true);
     if (activeChat && activeChat.activeArtifactId !== artifactId && !previewArtifactIdsRef.current.has(artifactId)) {
       void updateSuperAgentChat(activeChat.id, { activeArtifactId: artifactId })
         .then(res => {
-          if (res?.conversation) setActiveChat(res.conversation);
+          if (res?.conversation && routedChatIdRef.current === res.conversation.id) {
+            setActiveChat(current => current?.id === res.conversation.id && current.updatedAt <= res.conversation.updatedAt ? res.conversation : current);
+          }
         })
         .catch(() => { /* local tab already focused */ });
     }
   };
 
-  const openLocalPreviewArtifact = useCallback((artifact: SuperAgentArtifact) => {
+  const openModelCatalogItem = async (action: { query?: string } | { id: string }) => {
+    const conversation = await ensureChatCreated();
+    const endpoint = 'id' in action ? 'acquire' : 'open';
+    const { artifact } = await motionApi<{ artifact: SuperAgentArtifact }>(`/model-catalog/${endpoint}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId: conversation.id, ...action }),
+    });
+    if (routedChatIdRef.current !== conversation.id) return;
+    setActiveChat(current => current?.id === conversation.id ? {
+      ...current, activeArtifactId: artifact.id,
+      artifacts: [...current.artifacts.filter(item => item.id !== artifact.id), artifact],
+    } : current);
+    setOpenTabIds(ids => ids.includes(artifact.id) ? ids : [...ids, artifact.id]);
+    setActiveTabId(artifact.id);
+    setViewerOpen(true);
+  };
+
+  const previewNavigationSeqRef = useRef(0);
+
+  const registerLocalPreviewArtifact = useCallback((artifact: SuperAgentArtifact) => {
     previewArtifactIdsRef.current.add(artifact.id);
     setPreviewArtifacts(prev => {
       const next = prev.filter(entry => entry.id !== artifact.id);
       next.push(artifact);
       return next;
     });
+  }, []);
+
+  const openMediaArtifactInLightbox = useCallback((artifact: SuperAgentArtifact, pool?: readonly SuperAgentArtifact[]) => {
+    const source = pool ?? viewerArtifactsRef.current;
+    const isAudio = artifact.kind === 'asset-audio';
+    const seen = new Set<string>();
+    const siblings: SuperAgentArtifact[] = [];
+    for (const item of source) {
+      if (seen.has(item.id)) continue;
+      const sameGroup = isAudio
+        ? item.kind === 'asset-audio'
+        : (item.kind === 'asset-image' || item.kind === 'asset-3d' || item.kind === 'asset-video');
+      if (!sameGroup) continue;
+      seen.add(item.id);
+      siblings.push(item);
+    }
+    if (!seen.has(artifact.id)) {
+      siblings.unshift(artifact);
+    }
+    setInlineLightbox({ artifactId: artifact.id, siblings });
+  }, []);
+
+  const openLocalPreviewArtifact = useCallback((artifact: SuperAgentArtifact) => {
+    previewNavigationSeqRef.current += 1;
+    registerLocalPreviewArtifact(artifact);
     setOpenTabIds(prev => (prev.includes(artifact.id) ? prev : [...prev, artifact.id]));
     setActiveTabId(artifact.id);
     setViewerOpen(true);
-  }, []);
+  }, [registerLocalPreviewArtifact]);
 
-  const resolveInternalArtifactRouteId = useCallback((rawTarget: string): string | null => {
-    const trimmed = rawTarget.trim();
-    const gameMatch = trimmed.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\//i);
-    if (gameMatch) {
-      let decoded = gameMatch[1];
-      try { decoded = decodeURIComponent(decoded); } catch { /* keep raw */ }
-      const existing = viewerArtifacts.find(
-        item => item.kind === 'game-project' && (item.projectId === decoded || item.id === `game:${decoded}`),
-      );
-      if (existing) return existing.id;
+  const openLibraryAssetByRef = useCallback(async (assetId: string, versionId: string, canonicalUrl: string) => {
+    const seq = ++previewNavigationSeqRef.current;
+    const now = Date.now();
+    const presentResolved = (resolved: SuperAgentArtifact) => {
+      registerLocalPreviewArtifact(resolved);
+      openMediaArtifactInLightbox(resolved, [...viewerArtifactsRef.current, resolved]);
+    };
+    try {
+      const response = await assetRequest<{ asset?: LibraryAsset }>({ action: 'get', assetId });
+      if (previewNavigationSeqRef.current !== seq) return;
+      const asset = response?.asset;
+      if (asset?.modality) {
+        const version = asset.versions?.find(entry => entry.id === versionId)
+          ?? asset.versions?.find(entry => entry.id === asset.currentVersionId);
+        presentResolved({
+          id: `asset:${assetId}:${versionId}`,
+          kind: assetKindForModality[asset.modality],
+          title: asset.name || asset.modality,
+          subtitle: version?.model || version?.source || asset.modality,
+          assetId,
+          versionId,
+          url: canonicalUrl,
+          downloadUrl: `${canonicalUrl}?download=1`,
+          ...(version?.mimeType ? { mimeType: version.mimeType } : {}),
+          createdAt: now,
+          updatedAt: now,
+          presentedAt: now,
+        });
+        return;
+      }
+    } catch {
+      if (previewNavigationSeqRef.current !== seq) return;
+      // Fall back to lightweight HEAD MIME probing below when asset metadata lookup fails.
     }
-    const designMatch = trimmed.match(/^\/(?:motion-api|api)\/design\/raw\/([^/?#]+)\//i);
-    if (designMatch) {
-      let decoded = designMatch[1];
-      try { decoded = decodeURIComponent(decoded); } catch { /* keep raw */ }
-      const existing = viewerArtifacts.find(
-        item => item.kind === 'design-project' && (item.projectId === decoded || item.id === `design:${decoded}`),
-      );
-      if (existing) return existing.id;
-    }
-    const directMatch = viewerArtifacts.find(item => {
-      if (!item.url) return false;
-      const cleanItemUrl = item.url.split(/[?#]/)[0];
-      const cleanTarget = trimmed.split(/[?#]/)[0];
-      return Boolean(cleanItemUrl && cleanItemUrl === cleanTarget);
-    });
-    return directMatch?.id ?? null;
-  }, [viewerArtifacts]);
 
-  const handleOpenFilePath = useCallback((rawPath: string, label?: string) => {
+    const catalogMatch = resourcesCatalog?.items.find(item => item.kind === 'asset' && item.id === assetId);
+    if (catalogMatch?.modality) {
+      if (previewNavigationSeqRef.current !== seq) return;
+      presentResolved({
+        id: `asset:${assetId}:${versionId}`,
+        kind: assetKindForModality[catalogMatch.modality],
+        title: catalogMatch.title,
+        subtitle: catalogMatch.subtitle || catalogMatch.modality,
+        assetId,
+        versionId,
+        url: canonicalUrl,
+        downloadUrl: `${canonicalUrl}?download=1`,
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+      return;
+    }
+
+    try {
+      const head = await fetch(canonicalUrl, { method: 'HEAD' });
+      if (previewNavigationSeqRef.current !== seq) return;
+      const contentType = head.ok ? head.headers.get('content-type') : null;
+      const inferredKind = artifactKindFromContentType(contentType);
+      if (inferredKind) {
+        presentResolved({
+          id: `asset:${assetId}:${versionId}`,
+          kind: inferredKind,
+          title: inferredKind === 'asset-3d' ? t('3D') : inferredKind === 'asset-audio' ? t('Audio') : inferredKind === 'asset-video' ? t('Video') : t('Image'),
+          assetId,
+          versionId,
+          url: canonicalUrl,
+          downloadUrl: `${canonicalUrl}?download=1`,
+          ...(contentType ? { mimeType: contentType.split(';')[0]?.trim() } : {}),
+          createdAt: now,
+          updatedAt: now,
+          presentedAt: now,
+        });
+        return;
+      }
+    } catch {
+      // Fall through to toast below instead of opening a raw binary stream inside WebBrowser.
+    }
+
+    if (previewNavigationSeqRef.current !== seq) return;
+    showToast(t('Could not preview resource'), 'error', 'feedback');
+  }, [openMediaArtifactInLightbox, registerLocalPreviewArtifact, resourcesCatalog?.items, showToast, t]);
+
+  const handleOpenFilePath = useCallback((rawPath: string, label?: string, rootKey?: string) => {
     const trimmed = rawPath.trim().replace(/^file:\/\//i, '');
     const hashIdx = trimmed.indexOf('#');
     const cleanPath = (hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed).trim();
     if (!cleanPath) return;
 
-    const routedArtifactId = resolveInternalArtifactRouteId(cleanPath);
-    if (routedArtifactId) {
-      void handleOpenArtifactId(routedArtifactId);
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const routed = resolveInternalArtifactRoute(cleanPath, viewerArtifacts, currentOrigin);
+    if (routed?.kind === 'artifact') {
+      const resolvedId = chatArtifacts.replaced.get(routed.artifactId) ?? routed.artifactId;
+      const target = viewerArtifacts.find(item => item.id === resolvedId);
+      if (target && isMediaArtifact(target.kind)) {
+        openMediaArtifactInLightbox(target, viewerArtifacts);
+        return;
+      }
+      void handleOpenArtifactId(routed.artifactId);
       return;
     }
+    if (routed?.kind === 'library-asset') {
+      void openLibraryAssetByRef(routed.assetId, routed.versionId, routed.canonicalUrl);
+      return;
+    }
+    if (routed?.kind === 'workspace-file') {
+      rawPath = routed.path;
+      rootKey = routed.rootKey ?? rootKey;
+    }
+    const targetPath = routed?.kind === 'workspace-file' ? routed.path : cleanPath;
 
+    const id = rootKey ? `file:ref:${rootKey}:${targetPath}` : `file:ref:${targetPath}`;
     const existing = viewerArtifacts.find(item =>
-      item.kind === 'workspace-file' && (item.filePath === cleanPath || item.id === `file:ref:${cleanPath}`),
+      item.kind === 'workspace-file' && !item.animation && (!rootKey || rootKey === item.rootKey) && (item.filePath === targetPath || item.id === id),
     );
     if (existing) {
       void handleOpenArtifactId(existing.id);
       return;
     }
 
-    const baseName = cleanPath.split(/[\\/]/).filter(Boolean).pop() || cleanPath;
+    const baseName = targetPath.split(/[\\/]/).filter(Boolean).pop() || targetPath;
     const displayTitle = label?.trim() || baseName;
-    const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(cleanPath);
+    const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(targetPath);
     const now = Date.now();
     openLocalPreviewArtifact({
-      id: `file:ref:${cleanPath}`,
+      id,
       kind: 'workspace-file',
       title: displayTitle,
-      subtitle: cleanPath,
-      filePath: cleanPath,
+      subtitle: targetPath,
+      filePath: targetPath,
+      rootKey,
       ...(isMarkdown ? { mimeType: 'text/markdown' } : {}),
       createdAt: now,
       updatedAt: now,
       presentedAt: now,
     });
-  }, [viewerArtifacts, openLocalPreviewArtifact, resolveInternalArtifactRouteId]);
+  }, [chatArtifacts.replaced, viewerArtifacts, openLocalPreviewArtifact, openLibraryAssetByRef, openMediaArtifactInLightbox]);
 
   const handleOpenChangedFile = (file: SuperAgentFileOperation) => {
-    const inspectable = activeChat?.artifacts.filter(
-      a => a.kind === 'game-project' || a.kind === 'design-project' || a.kind === 'motion-project',
-    ) ?? [];
+    if (detectGameAssetPreview(file.path)) {
+      handleOpenFilePath(file.path, undefined, file.artifactId);
+      return;
+    }
+    const isInspectable = (a: SuperAgentArtifact) =>
+      a.kind === 'game-project' || a.kind === 'design-project' || a.kind === 'motion-project';
+    const chatInspectable = activeChat?.artifacts.filter(isInspectable) ?? [];
+    const inspectable = chatInspectable.length > 0 ? chatInspectable : viewerArtifacts.filter(isInspectable);
     const targetId =
       (file.artifactId && inspectable.some(a => a.id === file.artifactId) ? file.artifactId : undefined)
       ?? inspectable.find(a => a.id === activeChat?.activeArtifactId)?.id
@@ -1359,24 +1926,59 @@ export function SuperAgentWorkspace({
   };
 
   const handleOpenWebUrl = async (url: string) => {
-    const routedArtifactId = resolveInternalArtifactRouteId(url);
-    if (routedArtifactId) {
-      await handleOpenArtifactId(routedArtifactId);
+    const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const routed = resolveInternalArtifactRoute(url, viewerArtifacts, currentOrigin);
+    if (routed?.kind === 'artifact') {
+      const resolvedId = chatArtifacts.replaced.get(routed.artifactId) ?? routed.artifactId;
+      const target = viewerArtifacts.find(item => item.id === resolvedId);
+      if (target && isMediaArtifact(target.kind)) {
+        openMediaArtifactInLightbox(target, viewerArtifacts);
+        return;
+      }
+      void handleOpenArtifactId(routed.artifactId);
       return;
     }
-    try {
-      const resolvedUrl = url.startsWith('/') && typeof window !== 'undefined'
-        ? `${window.location.origin}${url}`
-        : url;
-      const target = await ensureChatCreated();
-      const res = await updateSuperAgentChat(target.id, {
-        addArtifact: { kind: 'web', url: resolvedUrl },
-      });
-      applyChatSnapshot(res.conversation, false);
-      setViewerOpen(true);
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : t('Could not open web page'));
+    if (routed?.kind === 'workspace-file') {
+      handleOpenFilePath(routed.path, undefined, routed.rootKey);
+      return;
     }
+    if (routed?.kind === 'library-asset') {
+      await openLibraryAssetByRef(routed.assetId, routed.versionId, routed.canonicalUrl);
+      return;
+    }
+    const trimmed = url.trim();
+    const resolvedUrl = trimmed.startsWith('/') && typeof window !== 'undefined'
+      ? `${window.location.origin}${trimmed}`
+      : trimmed;
+    let parsed: URL;
+    try {
+      parsed = new URL(resolvedUrl);
+    } catch {
+      showToast(t('Could not open web page'));
+      return;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      showToast(t('Could not open web page'));
+      return;
+    }
+    const normalizedUrl = parsed.href;
+    const existing = viewerArtifacts.find(item => item.kind === 'web' && item.url === normalizedUrl);
+    if (existing) {
+      void handleOpenArtifactId(existing.id);
+      return;
+    }
+    const now = Date.now();
+    const searchTitle = parsed.pathname === '/search' ? parsed.searchParams.get('q')?.trim() : '';
+    openLocalPreviewArtifact({
+      id: `web:${now}-${Math.random().toString(36).slice(2, 7)}`,
+      kind: 'web',
+      title: searchTitle || parsed.hostname || normalizedUrl,
+      subtitle: normalizedUrl,
+      url: normalizedUrl,
+      createdAt: now,
+      updatedAt: now,
+      presentedAt: now,
+    });
   };
 
   const handleOpenResource = async (item: SuperAgentResourceAttachment) => {
@@ -1389,7 +1991,7 @@ export function SuperAgentWorkspace({
       return;
     }
     if (item.kind === 'browser-annotation') {
-      if (item.annotation?.artifactId && activeChat?.artifacts.some(a => a.id === item.annotation!.artifactId)) {
+      if (item.annotation?.artifactId && viewerArtifacts.some(a => a.id === item.annotation!.artifactId)) {
         void handleOpenArtifactId(item.annotation.artifactId);
         return;
       }
@@ -1399,6 +2001,10 @@ export function SuperAgentWorkspace({
       }
     }
     if (item.kind === 'file' && item.artifactId && item.filePath) {
+      if (detectGameAssetPreview(item.filePath) && item.rootKey !== 'upload') {
+        handleOpenFilePath(item.filePath, item.title, item.rootKey);
+        return;
+      }
       const projectArtifact = viewerArtifacts.find(a => a.id === item.artifactId);
       if (
         projectArtifact
@@ -1459,27 +2065,8 @@ export function SuperAgentWorkspace({
       };
     };
 
-    if (patch.kind === 'workspace-file') {
-      if (viewerArtifacts.some(a => a.id === patchId)) {
-        void handleOpenArtifactId(patchId);
-        return;
-      }
-      openLocalPreviewArtifact(buildLocalArtifact());
-      return;
-    }
-
-    if (activeChat) {
-      if (viewerArtifacts.some(a => a.id === patchId)) {
-        void handleOpenArtifactId(patchId);
-        return;
-      }
-      try {
-        const res = await updateSuperAgentChat(activeChat.id, { addArtifact: patch });
-        applyChatSnapshot(res.conversation, false);
-        setViewerOpen(true);
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : t('Could not preview resource'));
-      }
+    if (viewerArtifacts.some(a => a.id === patchId)) {
+      void handleOpenArtifactId(patchId);
       return;
     }
 
@@ -1520,8 +2107,52 @@ export function SuperAgentWorkspace({
     showToast(t('Attached "{title}" to prompt', { title: attachment.title }), 'info', 'feedback');
   };
 
-  const handlePlayGame = useCallback(async (game: GameCard) => {
+  const playingGameId = useMemo(() => {
+    if (!viewerOpen || activeTabId === NEW_VIEWER_TAB_ID) return null;
+    const current = viewerArtifacts.find(item => item.id === activeTabId);
+    if (!current || current.kind !== 'game-project') return null;
+    if (current.projectId) return current.projectId;
+    return current.id.startsWith('game:') ? current.id.slice('game:'.length) : null;
+  }, [viewerOpen, activeTabId, viewerArtifacts]);
+
+  const gameFeed = useGameFeedController({
+    enabled: active && viewerStudioMode === 'game',
+    currentGameId: playingGameId,
+  });
+  const {
+    syncExternalGame,
+    updateGameRecord,
+    pickSurpriseGame,
+    goNext: goNextFeedGame,
+    goPrevious: goPreviousFeedGame,
+  } = gameFeed;
+
+  const [activeLeaderboardOrigin, setActiveLeaderboardOrigin] = useState<{
+    gameId: string;
+    id: LeaderboardOrigin['id'];
+    data: LeaderboardOrigin['data'];
+  } | null>(null);
+
+  const playRequestSeqRef = useRef(0);
+  // Plays whose chat persistence is still in flight. A close the player makes meanwhile is recorded here
+  // so the resolving snapshot neither re-adds the tab nor reopens the viewer.
+  const pendingTrialRef = useRef(new Map<string, PendingTrialPresentation>());
+
+  const handlePlayGame = useCallback(async (game: GameCard, options?: { skipFeedSync?: boolean; leaderboardOrigin?: LeaderboardOrigin }) => {
+    const reqSeq = ++playRequestSeqRef.current;
+    ArtifactBrowserPane.preload?.();
     playedGamesRef.current.set(game.id, game);
+    if (!activeChat) {
+      setRequestedMineGame(game.source === 'mine' ? game : null);
+    }
+    if (options?.leaderboardOrigin) {
+      setActiveLeaderboardOrigin({ gameId: game.id, ...options.leaderboardOrigin });
+    } else if (!options?.skipFeedSync) {
+      setActiveLeaderboardOrigin(null);
+    }
+    if (!options?.skipFeedSync) {
+      syncExternalGame(game);
+    }
     const displayTitle = localizedGameTitle(game, locale);
     const patch = toGameArtifact(game, displayTitle);
     const artifactId = patch.id || `game:${game.id}`;
@@ -1546,17 +2177,90 @@ export function SuperAgentWorkspace({
     };
 
     if (activeChat) {
+      const targetChatId = activeChat.id;
+      const wasPersisted = activeChat.artifacts.some(item => item.id === fullArtifact.id);
+      const wasOpen = openTabIds.includes(fullArtifact.id);
+      const prevActiveTabId = activeTabId;
+      const wasViewerOpen = viewerOpen;
+      // Register the optimistic open for every play attempt, including replays of an already-persisted
+      // game: the server bumps `presentedAt` and sets `activeArtifactId` on both, so the resolving snapshot
+      // re-presents the artifact either way and must still respect a close the player made meanwhile.
+      pendingTrialRef.current.set(fullArtifact.id, { seq: reqSeq, closedTab: false, closedViewer: false });
+      // Open the trial viewer optimistically so slow chat persistence never delays iframe mount.
+      if (!wasPersisted) {
+        previewArtifactIdsRef.current.add(fullArtifact.id);
+        setPreviewArtifacts(prev => {
+          const next = prev.filter(item => item.id !== fullArtifact.id);
+          next.push(fullArtifact);
+          return next;
+        });
+      }
+      setOpenTabIds(prev => (prev.includes(fullArtifact.id) ? prev : [...prev, fullArtifact.id]));
+      setActiveTabId(fullArtifact.id);
+      setViewerOpen(true);
+      if (narrow) setViewerExpanded(true);
       try {
-        const res = await updateSuperAgentChat(activeChat.id, { addArtifact: patch });
-        applyChatSnapshot(res.conversation, false);
-        setViewerOpen(true);
+        const res = await updateSuperAgentChat(targetChatId, { addArtifact: patch });
+        // The server set the added artifact active, so this snapshot would present it again. Keep a close
+        // the player made while the PATCH ran, and a newer play or feed switch that took over meanwhile:
+        // this response still merges into the chat, but must not take the tab or the viewer back.
+        const pending = takePendingTrial(pendingTrialRef.current, fullArtifact.id, reqSeq);
+        // Drop stale responses if the user navigated to Home or another chat while persistence ran.
+        if (routedChatIdRef.current !== targetChatId) {
+          return artifactId;
+        }
+        const stale = playRequestSeqRef.current !== reqSeq;
+        // A newer play of this same game registered its own optimistic open: that attempt owns the preview
+        // entry and the tab, so this older response must not drop them.
+        const supersededByPlay = pendingTrialRef.current.has(fullArtifact.id);
+        if (!wasPersisted && !supersededByPlay) {
+          previewArtifactIdsRef.current.delete(fullArtifact.id);
+          setPreviewArtifacts(prev => prev.filter(item => item.id !== fullArtifact.id));
+        }
+        // A superseded response is stale even when the player closed nothing: the newer play or feed switch
+        // already chose what to present, so presenting this artifact again would switch away from it.
+        const closedTab = pending?.closedTab === true || (stale && !supersededByPlay);
+        const closedViewer = pending?.closedViewer === true || stale;
+        applyChatSnapshot(res.conversation, false, closedTab || closedViewer
+          ? {
+              ...(closedTab ? { closedTabIds: new Set([fullArtifact.id]) } : {}),
+              ...(closedViewer ? { closedViewerIds: new Set([fullArtifact.id]) } : {}),
+            }
+          : undefined);
+        if (!stale && !closedTab && !closedViewer) {
+          setViewerOpen(true);
+        }
         return artifactId;
       } catch (error) {
+        takePendingTrial(pendingTrialRef.current, fullArtifact.id, reqSeq);
+        // A newer play of this same game owns the preview entry and the tab now: leave both alone.
+        const supersededByPlay = pendingTrialRef.current.has(fullArtifact.id);
+        // A newer play, feed switch or close owns what is on screen, so only this attempt's orphaned local
+        // preview is rolled back; its tab, active tab and viewer belong to the newer presentation.
+        const stale = playRequestSeqRef.current !== reqSeq;
+        if (
+          routedChatIdRef.current === targetChatId
+          && !wasPersisted
+          && !supersededByPlay
+          && previewArtifactIdsRef.current.has(fullArtifact.id)
+        ) {
+          previewArtifactIdsRef.current.delete(fullArtifact.id);
+          setPreviewArtifacts(prev => prev.filter(item => item.id !== fullArtifact.id));
+          if (!wasOpen) {
+            setOpenTabIds(prev => prev.filter(id => id !== fullArtifact.id));
+            if (!stale && activeTabIdRef.current === fullArtifact.id) {
+              setActiveTabId(prevActiveTabId);
+              if (!wasViewerOpen) setViewerOpen(false);
+            }
+          }
+        }
+        reportGameAction('play', 'failure', game);
         showToast(error instanceof Error ? error.message : t('Could not preview resource'));
         return null;
       }
     }
 
+    previewArtifactIdsRef.current.add(fullArtifact.id);
     setPreviewArtifacts(prev => {
       const next = prev.filter(item => item.id !== fullArtifact.id);
       next.push(fullArtifact);
@@ -1565,8 +2269,285 @@ export function SuperAgentWorkspace({
     setOpenTabIds(prev => (prev.includes(fullArtifact.id) ? prev : [...prev, fullArtifact.id]));
     setActiveTabId(fullArtifact.id);
     setViewerOpen(true);
+    if (narrow) setViewerExpanded(true);
     return fullArtifact.id;
-  }, [activeChat, activeTabId, applyChatSnapshot, locale, previewArtifacts, showToast, t, viewerOpen]);
+  }, [activeChat, activeTabId, applyChatSnapshot, locale, narrow, openTabIds, previewArtifacts, showToast, syncExternalGame, t, viewerOpen]);
+
+  const handleSwitchFeedGame = useCallback(async (game: GameCard) => {
+    playRequestSeqRef.current += 1;
+    setActiveLeaderboardOrigin(null);
+    setRequestedMineGame(game.source === 'mine' ? game : null);
+    playedGamesRef.current.set(game.id, game);
+    if (game.source !== 'community') {
+      void gameApi.play(game.id).then(updateGameRecord).catch(() => {});
+    }
+    const displayTitle = localizedGameTitle(game, locale);
+    const patch = toGameArtifact(game, displayTitle);
+    const artifactId = patch.id || `game:${game.id}`;
+    const now = Date.now();
+    const fullArtifact: SuperAgentArtifact = {
+      id: artifactId,
+      kind: 'game-project',
+      title: patch.title || displayTitle,
+      subtitle: patch.subtitle,
+      playableAd: patch.playableAd,
+      ...(patch.projectId ? { projectId: patch.projectId } : {}),
+      scenario: patch.scenario,
+      revision: patch.revision,
+      url: patch.url,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const replacingTabId =
+      activeTabId.startsWith('game:') && previewArtifacts.some(item => item.id === activeTabId)
+        ? activeTabId
+        : null;
+    // The switch replaces that trial's tab, so drop its local preview bookkeeping. A play still persisting for
+    // it resolves as superseded and must not restore the tab the player moved away from.
+    if (replacingTabId && replacingTabId !== fullArtifact.id) {
+      previewArtifactIdsRef.current.delete(replacingTabId);
+    }
+    previewArtifactIdsRef.current.add(fullArtifact.id);
+    setPreviewArtifacts(prev => [
+      ...prev.filter(item => item.id !== replacingTabId && item.id !== fullArtifact.id),
+      fullArtifact,
+    ]);
+    setOpenTabIds(prev => {
+      if (replacingTabId) {
+        const mapped = prev
+          .filter(id => id === replacingTabId || id !== fullArtifact.id)
+          .map(id => (id === replacingTabId ? fullArtifact.id : id));
+        return mapped.includes(fullArtifact.id) ? mapped : [...mapped, fullArtifact.id];
+      }
+      return prev.includes(fullArtifact.id) ? prev : [...prev, fullArtifact.id];
+    });
+    setActiveTabId(fullArtifact.id);
+    setViewerOpen(true);
+    if (narrow) setViewerExpanded(true);
+  }, [activeTabId, locale, narrow, previewArtifacts, updateGameRecord]);
+
+  const handleSurpriseMe = useCallback(() => {
+    ArtifactBrowserPane.preload?.();
+    const next = pickSurpriseGame(playingGameId);
+    if (next) {
+      reportGameClick('game_market', 'surprise_me', next);
+      void handleSwitchFeedGame(next);
+    }
+  }, [handleSwitchFeedGame, pickSurpriseGame, playingGameId]);
+
+  // Play while you wait: the build keeps running on the server while the player tries community games.
+  const runStartedAtRef = useRef(new Map<string, number>());
+  const [buildStartedAt, setBuildStartedAt] = useState<number | null>(null);
+  useEffect(() => {
+    const chatKey = activeChat?.id;
+    if (!chatKey) {
+      setBuildStartedAt(null);
+      return;
+    }
+    const started = runStartedAtRef.current;
+    if (activeChatRunning) {
+      // Count from when this turn began on the server (as the chat's own timer does), so a reload
+      // or a late arrival does not restart the wait from zero.
+      const turnStart = activeChat?.turnActivity?.startedAt
+        ?? activeChat?.messages.findLast(message => message.role === 'user')?.createdAt;
+      if (!started.has(chatKey)) started.set(chatKey, turnStart ?? Date.now());
+      else if (turnStart && turnStart < started.get(chatKey)!) started.set(chatKey, turnStart);
+      setBuildStartedAt(started.get(chatKey) ?? null);
+    } else {
+      started.delete(chatKey);
+      setBuildStartedAt(null);
+    }
+  }, [activeChat?.id, activeChatRunning, activeChat?.turnActivity?.startedAt, activeChat?.messages]);
+
+  // The build the player left is shared with the app-level notice (buildWaitStore), so it survives
+  // route changes and reloads. Inside its own chat this workspace renders the same app-wide bar, so it can
+  // hide it while the built game itself is on screen.
+  const buildWait = useBuildWait();
+
+  const handlePlayWhileBuilding = useCallback((artifact: SuperAgentArtifact, intent: 'play' | 'follow' = 'play') => {
+    if (!activeChat) return;
+    if (intent === 'follow') {
+      // Notifications were turned on: keep tracking this build so its end is announced even if the player leaves.
+      if (buildWait?.chatId === activeChat.id && buildWait.artifactId === artifact.id) return;
+      writeBuildWait({
+        chatId: activeChat.id,
+        artifactId: artifact.id,
+        title: buildWaitTitleFrom(artifact) ?? t('Your game'),
+        startedAt: buildStartedAt,
+        phase: 'building',
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    const ownId = artifact.projectId ?? null;
+    const current = gameFeed.currentGame;
+    const next = current && current.id !== ownId && current.source !== 'mine'
+      ? current
+      : pickSurpriseGame(ownId);
+    if (!next || next.id === ownId) {
+      showToast(t('No community games to play right now'), 'info', 'feedback');
+      return;
+    }
+    writeBuildWait({
+      chatId: activeChat.id,
+      artifactId: artifact.id,
+      title: buildWaitTitleFrom(artifact) ?? t('Your game'),
+      startedAt: buildStartedAt,
+      phase: 'building',
+      playedWhileWaiting: true,
+      updatedAt: Date.now(),
+    });
+    showToast(t('Your game keeps building. Swipe up or down to switch games — we’ll call you back when it’s ready.'), 'info', 'feedback');
+    // Play on the game templates page; the app-wide bar under the navigation brings the player back.
+    if (onPlayCommunityGame) {
+      // Leave the building chat on screen-only terms (the run keeps going on the server), so the game
+      // opens as a fresh preview on the templates page instead of being added to this chat.
+      resetViewerState(activeChat.artifacts.filter(item => item.kind === 'game-project').map(item => item.id));
+      setActiveChat(null);
+      onPlayCommunityGame(next.id);
+    } else {
+      void handleSwitchFeedGame(next);
+    }
+  }, [activeChat, buildStartedAt, buildWait, gameFeed.currentGame, handleSwitchFeedGame, onPlayCommunityGame, pickSurpriseGame, resetViewerState, showToast, t]);
+
+  const returnToBuiltGame = useCallback((element: 'back_to_build' | 'play_built_game') => {
+    if (!buildWait) return;
+    reportGameClick('game_build_wait', element);
+    const builtId = buildWait.artifactId;
+    setOpenTabIds(prev => (prev.includes(builtId) ? prev : [...prev, builtId]));
+    setActiveTabId(builtId);
+    setViewerOpen(true);
+    // Still building: keep tracking it, so leaving again brings the strip back and its end is announced.
+    if (buildWait.phase !== 'building') writeBuildWait(null);
+  }, [buildWait]);
+
+  // The agent names the game while it builds (its first title is the prompt): keep the followed name current.
+  const buildWaitArtifactTitle = buildWait && activeChat?.id === buildWait.chatId
+    ? buildWaitTitleFrom(activeChat.artifacts.find(item => item.id === buildWait.artifactId))
+    : null;
+  useEffect(() => {
+    if (!buildWait || buildWait.phase !== 'building' || !buildWaitArtifactTitle) return;
+    if (buildWaitArtifactTitle !== buildWait.title) updateBuildWait({ title: buildWaitArtifactTitle });
+  }, [buildWait, buildWaitArtifactTitle]);
+
+  // This chat's run ended: mark the build finished at once (the app-level notice also polls).
+  useEffect(() => {
+    if (!buildWait || buildWait.phase !== 'building') return;
+    if (activeChat?.id !== buildWait.chatId || activeChatRunning) return;
+    const artifact = activeChat.artifacts.find(item => item.id === buildWait.artifactId);
+    const phase = finishedBuildPhase(activeChat.state, artifact);
+    const title = buildWaitTitleFrom(artifact);
+    if (active && viewerOpen && activeTabId === buildWait.artifactId) {
+      // The build finished on screen. Only a hidden page (another browser tab) still needs the system notification.
+      if (!buildWait.notified) {
+        notifyBuildFinishedInBackground(phase === 'stopped' ? t('Your game stopped building') : t('Your game is ready'), title ?? buildWait.title);
+      }
+      writeBuildWait(null);
+      return;
+    }
+    // Phase and final name land together, so the app-level notification already uses the final name.
+    updateBuildWait(title ? { phase, title } : { phase });
+  }, [active, activeChat, activeChatRunning, activeTabId, buildWait, t, viewerOpen]);
+
+  // Arriving from the app-level notice: open the built game once its chat is on screen.
+  useEffect(() => {
+    if (!buildWait?.focusRequested || activeChat?.id !== buildWait.chatId) return;
+    if (!activeChat.artifacts.some(item => item.id === buildWait.artifactId)) return;
+    const builtId = buildWait.artifactId;
+    setOpenTabIds(prev => (prev.includes(builtId) ? prev : [...prev, builtId]));
+    setActiveTabId(builtId);
+    setViewerOpen(true);
+    if (buildWait.phase === 'building') updateBuildWait({ focusRequested: false });
+    else writeBuildWait(null);
+  }, [activeChat, buildWait]);
+
+  // Hidden only while the built game itself is on screen.
+  // Only the on-screen workspace owns the strip; a kept-alive one in the background leaves it to the app-level notice.
+  const showBuildWaitBanner = Boolean(
+    active
+    && buildWait
+    && activeChat?.id === buildWait.chatId
+    && !(viewerOpen && activeTabId === buildWait.artifactId),
+  );
+
+  const remixInFlightRef = useRef(false);
+  const remixedCopyIdRef = useRef<string | null>(null);
+
+  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides): Promise<GameCard | null> => {
+    if (game.multiplayer || isExternalEmbedRemixBlocked(game.id) || remixInFlightRef.current) return null;
+    remixInFlightRef.current = true;
+    try {
+      const remixState = getRemixState();
+      const template = remixTemplateFor(game.id);
+      const savedPick = remixState.selections[game.id];
+      const effectiveSelection = overrides
+        ? {
+            skinId: overrides.skinId ?? ORIGINAL_SKIN_ID,
+            params: overrides.params ?? {},
+            ...(overrides.hero ?? savedPick?.hero ? { hero: overrides.hero ?? savedPick?.hero } : {}),
+          }
+        : savedPick;
+      const persistedPayload = effectiveSelection
+        ? buildRemixStateInput(template, effectiveSelection, { aiThemes: remixState.aiThemes })
+        : undefined;
+      const remixPayload: GameRemixOverrides = {
+        ...(persistedPayload?.skinId ? { skinId: persistedPayload.skinId } : {}),
+        ...(persistedPayload?.params && Object.keys(persistedPayload.params).length ? { params: persistedPayload.params } : {}),
+        ...(typeof persistedPayload?.hero === 'string' ? { hero: persistedPayload.hero } : {}),
+        ...(typeof persistedPayload?.heroAsset === 'string' ? { heroAsset: persistedPayload.heroAsset } : {}),
+        ...(persistedPayload?.assets ? { assets: persistedPayload.assets } : {}),
+        ...(overrides ?? {}),
+      };
+      const created = await gameApi.remix(game.id, { ready: true, ...remixPayload });
+      const hero = (typeof remixPayload.hero === 'string' ? remixPayload.hero : undefined) ?? created.game.remixState?.hero;
+      recordGameCopy(created.game.id, {
+        templateId: game.id,
+        skinId: created.game.remixState?.skinId ?? remixPayload.skinId ?? ORIGINAL_SKIN_ID,
+        params: created.game.remixState?.params ?? remixPayload.params ?? {},
+        ...(hero ? { hero } : {}),
+      });
+      reportGameCreate('remix', { game: created.game, handoff: 'super_agent' }, { source: game });
+      const previousCopyId = remixedCopyIdRef.current;
+      remixedCopyIdRef.current = created.game.id;
+      setLatestRemixedGame(created.game);
+      updateGameRecord(created.game);
+      // Attach the playable copy so the next prompt edits it in place instead of starting a new game.
+      const copyAttachment = toGameResourceAttachment(created.game, localizedGameTitle(created.game, locale));
+      // Reserve a slot so the copy is never trimmed by the 30-attachment cap.
+      setAttachments(prev => [
+        ...prev.filter(att => !(att.kind === 'game-project' && (att.id === previousCopyId || att.id === created.game.id))).slice(0, 29),
+        copyAttachment,
+      ]);
+      showToast(t('Remixed into your games: {title}', { title: localizedGameTitle(created.game, locale) }), 'info', 'feedback');
+      await handlePlayGame(created.game);
+      return created.game;
+    } catch (error) {
+      reportGameCreate('remix', { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, { source: game });
+      showToast(t('Could not remix template'), 'error');
+      return null;
+    } finally {
+      remixInFlightRef.current = false;
+    }
+  }, [handlePlayGame, locale, showToast, t, updateGameRecord]);
+
+  // A ready-made edit request about one game: that game is attached whatever the draft currently holds.
+  const handleSendGamePrompt = (artifact: SuperAgentArtifact, prompt: string) => {
+    const id = artifact.projectId || artifact.id.replace(/^game:/, '');
+    const game = playedGamesRef.current.get(id) ?? null;
+    const att = game ? toGameResourceAttachment(game, localizedGameTitle(game, locale)) : artifactToResourceAttachment(artifact);
+    // A hand-off of this copy belongs to the conversation the request goes to; if it is never sent, it is cleared.
+    const handOff = getRemixState().agentEdits[id];
+    const ownsHandOff = Boolean(handOff && !handOff.finishedAt && !handOff.chatId);
+    return handleSend(prompt, {
+      ...(att ? { overrideAttachments: [att], keepDraftAttachments: true } : {}),
+      followUpBehavior: 'queue',
+      ...(ownsHandOff ? { onTargetChat: (chatId: string) => claimAgentEdit(id, chatId) } : {}),
+    }).then(sent => {
+      if (ownsHandOff && !sent) clearAgentEdit(id);
+      return sent;
+    });
+  };
 
   const handleDeployGame = useCallback(async (game: GameCard) => {
     const openedArtifactId = await handlePlayGame(game);
@@ -1574,79 +2555,6 @@ export function SuperAgentWorkspace({
       setPendingDeployArtifactId(openedArtifactId);
     }
   }, [handlePlayGame]);
-
-  const continueDouyinPublish = useCallback((sourceArtifactId: string, artifactId: string, targetChatId: string | null, options: GamePublishChooseOptions) => {
-    const session = gamePublishSessionFor(sourceArtifactId);
-    if (!session?.open || session.view !== 'list') return;
-    const { gameId, gameTitle, orientation, link, linkToo } = session;
-    if (artifactId !== sourceArtifactId) gamePublishActions.close(sourceArtifactId);
-    gamePublishActions.open({ artifactId, chatId: targetChatId, gameId, gameTitle, orientation, link });
-    gamePublishActions.setLinkToo(artifactId, linkToo);
-    if (targetChatId) {
-      setOpenTabIds(ids => ids.includes(artifactId) ? ids : [...ids, artifactId]);
-      setActiveTabId(artifactId);
-      setViewerOpen(true);
-    }
-    gamePublishActions.choose(artifactId, 'douyin-minigame', options);
-  }, []);
-
-  const handleChooseDouyin = async (sourceArtifactId: string, options: GamePublishChooseOptions) => {
-    const session = gamePublishSessionFor(sourceArtifactId);
-    if (!session?.open || session.view !== 'list') return;
-    const sourceChatId = chatId;
-    const sourceTabId = activeTabId;
-    const lookup = ++publishLookupRef.current;
-    pendingDouyinPublishRef.current = null;
-    const stillCurrent = () => lookup === publishLookupRef.current
-      && routedChatIdRef.current === sourceChatId
-      && activeTabIdRef.current === sourceTabId
-      && gamePublishSessionFor(sourceArtifactId)?.open
-      && gamePublishSessionFor(sourceArtifactId)?.view === 'list';
-    try {
-      const { conversations: linked } = await listSuperAgentChats(session.gameId);
-      if (!stillCurrent()) return;
-      if (!linked.length) {
-        continueDouyinPublish(sourceArtifactId, sourceArtifactId, null, options);
-        return;
-      }
-      const { conversation } = await getSuperAgentChat(linked[0].id, { fresh: true });
-      if (!stillCurrent()) return;
-      const artifact = conversation.artifacts.find(item => item.kind === 'game-project' && item.projectId === session.gameId);
-      if (!artifact) {
-        continueDouyinPublish(sourceArtifactId, sourceArtifactId, null, options);
-        return;
-      }
-      if (conversation.id === sourceChatId && activeChat?.id === conversation.id) {
-        continueDouyinPublish(sourceArtifactId, artifact.id, conversation.id, options);
-        return;
-      }
-      pendingDouyinPublishRef.current = { sourceChatId, chatId: conversation.id, sourceArtifactId, artifactId: artifact.id, options };
-      onChatIdChange(conversation.id);
-    } catch {
-      if (!stillCurrent()) return;
-      pendingDouyinPublishRef.current = null;
-      continueDouyinPublish(sourceArtifactId, sourceArtifactId, null, options);
-      showToast(t('Could not load the game’s conversation. Continue in the publish panel.'), 'error');
-    }
-  };
-
-  useEffect(() => {
-    if (!active) {
-      publishLookupRef.current += 1;
-      pendingDouyinPublishRef.current = null;
-      return;
-    }
-    const pending = pendingDouyinPublishRef.current;
-    if (!pending) return;
-    if (chatId !== pending.chatId) {
-      if (pending.reachedDestination || chatId !== pending.sourceChatId) pendingDouyinPublishRef.current = null;
-      return;
-    }
-    pending.reachedDestination = true;
-    if (activeChat?.id !== pending.chatId) return;
-    pendingDouyinPublishRef.current = null;
-    continueDouyinPublish(pending.sourceArtifactId, pending.artifactId, pending.chatId, pending.options);
-  }, [active, chatId, activeChat?.id, continueDouyinPublish]);
 
   const handleResumeAfterAccount = async (card: SuperAgentActionCard, { plan, key }: { plan?: string; key: string }) => {
     // One stable requestId per card instance: a retry after a lost response replays instead of enqueueing twice.
@@ -1657,11 +2565,22 @@ export function SuperAgentWorkspace({
     }
     const publish = card.kind === 'web_publish_sign_in';
     const topUp = card.kind === 'top_up';
+    const concurrency = card.kind === 'concurrency_limit';
+    const tierUpgrade = card.kind === 'upgrade_tier';
+    const billing = card.kind === 'billing_attention';
     const target = publish
       ? [card.targetKind, card.targetId].filter(Boolean).join(' ')
       : '';
     const continued = await handleSend(
-      t(publish ? 'Signed in — please publish again.' : topUp ? 'Balance topped up — please continue.' : 'Signed in — please continue.'),
+      t(publish
+        ? 'Signed in — please publish again.'
+        : topUp
+          ? 'Balance topped up — please continue.'
+          : concurrency || tierUpgrade
+            ? 'Plan upgraded — please continue.'
+            : billing
+              ? 'Billing updated — please continue.'
+              : 'Signed in — please continue.'),
       {
         requestId,
         hiddenInstructions: publish
@@ -1670,8 +2589,14 @@ export function SuperAgentWorkspace({
             + ', calling the same publish tool with the same target and arguments. Do not regenerate, rebuild or edit the content first; publish it as it is now and share the resulting link. Do not ask the user to reply again.'
           : topUp
             ? 'The user just topped up their OpenDesign balance or upgraded their plan. Re-check account status if needed and retry the media generation that was blocked by low balance in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
-            : 'The user just signed in to OpenDesign' + (plan ? ` (plan: ${plan})` : '')
-              + '. Retry the media generation that was blocked by sign-in or plan in the previous turn, with the same brief and settings. Do not ask the user to reply again.',
+            : concurrency
+              ? 'The user just upgraded their OpenDesign plan for higher concurrency. Re-check account status if needed and retry the media generation or build task that was blocked by concurrency limit in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
+              : tierUpgrade
+                ? 'The user just upgraded their OpenDesign plan to unlock the requested model or capability. Re-check account status if needed and retry the generation that was blocked by plan tier limits in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
+                : billing
+                  ? 'The user just resolved their OpenDesign billing issue. Re-check account status if needed and retry the task that was paused by billing attention in the previous turn, with the same brief and settings. Do not ask the user to reply again.'
+                  : 'The user just signed in to OpenDesign' + (plan ? ` (plan: ${plan})` : '')
+                    + '. Retry the media generation that was blocked by sign-in or plan in the previous turn, with the same brief and settings. Do not ask the user to reply again.',
         followUpBehavior: 'queue',
         overrideAttachments: [],
         keepDraftAttachments: true,
@@ -1712,12 +2637,13 @@ export function SuperAgentWorkspace({
     }
   }, [onOpenAccountSettings, onOpenModelSettings, onOpenProviderSettings]);
 
-  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact) => {
+  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides): Promise<GameCard | null | void> => {
     if (isMultiplayerGameArtifact(artifact)) return;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length) : '');
+    if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
     let game: GameCard | null =
       (gameId ? playedGamesRef.current.get(gameId) ?? null : null)
-      ?? (gameId ? [...communityGames, ...bundledGames].find(item => item.id === gameId) ?? null : null);
+      ?? (gameId ? getExternalPlayableGameById(gameId) ?? [...communityGames, ...bundledGames].find(item => item.id === gameId) ?? null : null);
 
     if (!game && gameId) {
       try {
@@ -1730,7 +2656,13 @@ export function SuperAgentWorkspace({
     }
 
     if (game?.multiplayer) return;
+    if (game && isExternalEmbedRemixBlocked(game.id)) return;
     if (game && game.source !== 'mine') {
+      // The remix panel's "make it mine" passes the theme and numbers: that copies the template at once.
+      // A plain 做同款 (no overrides) stages the template in the composer, like every other entry.
+      if (!game.external && overrides) {
+        return handleRemixGame(game, overrides);
+      }
       const displayTitle = localizedGameTitle(game, locale);
       setGameTemplateSeed({ id: ++handoffSeqRef.current, game });
       showToast(t('Remix · {title}', { title: displayTitle }), 'info', 'feedback');
@@ -1747,21 +2679,125 @@ export function SuperAgentWorkspace({
         : [...prev, att].slice(0, 30),
     );
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
-  }, [locale, showToast, t]);
+  }, [handleRemixGame, locale, showToast, t]);
+
+  const externalMirrorGame = useMemo(() => {
+    if (chatId || !requestedMineGame || requestedMineGame.source !== 'mine') return null;
+    const isListedMirror = externalTasks.some(item => item.studio === 'game' && item.projectId === requestedMineGame.id);
+    return isListedMirror || Boolean(requestedMineGame.mcpOrigin) ? requestedMineGame : null;
+  }, [chatId, externalTasks, requestedMineGame]);
+
+  const handleDismissExternalTaskLocal = useCallback(async (studio: 'game', projectId: string) => {
+    try {
+      if (agentTasks) {
+        await agentTasks.dismissExternalTask(studio, projectId);
+      } else {
+        await dismissExternalSuperAgentTask(studio, projectId);
+        setLocalExternalTasks(prev => prev.filter(item => !(item.studio === studio && item.projectId === projectId)));
+      }
+      if (requestedMineGame?.id === projectId) setRequestedMineGame(null);
+      showToast(t('Hidden from Tasks. Still available in Library.'), 'info', 'feedback');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : t('Could not hide external game'), 'error', 'feedback');
+    }
+  }, [agentTasks, requestedMineGame?.id, showToast, t]);
+
+  const handleTakeOverExternalGame = useCallback(async (game: GameCard) => {
+    if (takingOverExternalGame) return;
+    setTakingOverExternalGame(true);
+    try {
+      // Reuse an existing linked conversation if another tab or earlier click already took over this game.
+      const existing = await listSuperAgentChats(game.id).catch(() => ({ conversations: [], externalTasks: [] }));
+      if (existing.conversations.length > 0) {
+        setRequestedMineGame(null);
+        onChatIdChange(existing.conversations[0].id);
+        return;
+      }
+
+      const displayTitle = localizedGameTitle(game, locale);
+      const artifactPatch = toGameArtifact(game, displayTitle);
+      const res = await createSuperAgentChat({
+        title: displayTitle,
+        intent: 'game',
+        initialArtifact: artifactPatch,
+        externalHandoff: {
+          studio: 'game',
+          projectId: game.id,
+          title: displayTitle,
+          ...(game.mcpOrigin ? { origin: game.mcpOrigin } : {}),
+          handedOffAt: Date.now(),
+        },
+        runtimeId: selection.runtimeId,
+        engine: selection.engine,
+        model: selection.model === 'default' ? undefined : selection.model,
+        permissionMode,
+      });
+      const created = res.conversation;
+      setRequestedMineGame(null);
+      if (!agentTasks) {
+        setLocalExternalTasks(prev => prev.filter(item => !(item.studio === 'game' && item.projectId === game.id)));
+      }
+      applyChatSnapshot(created, true);
+      const gameAttachment = toGameResourceAttachment(game, displayTitle);
+      setAttachments([gameAttachment]);
+      setViewerOpen(true);
+      onChatIdChange(created.id);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : t('Could not start local thread'), 'error', 'feedback');
+    } finally {
+      setTakingOverExternalGame(false);
+    }
+  }, [
+    agentTasks,
+    applyChatSnapshot,
+    locale,
+    onChatIdChange,
+    permissionMode,
+    selection.engine,
+    selection.model,
+    selection.runtimeId,
+    showToast,
+    t,
+    takingOverExternalGame,
+  ]);
+
+  useEffect(() => {
+    if (chatId || homeVisit) {
+      setRequestedMineGame(null);
+    }
+  }, [chatId, homeVisit]);
 
   useEffect(() => {
     if (!active || !requestedGameId) {
-      if (!requestedGameId) handledRequestedGameRef.current = null;
+      if (!requestedGameId) {
+        handledRequestedGameRef.current = null;
+        setRequestedMineGame(null);
+      }
       return;
     }
     if (handledRequestedGameRef.current === requestedGameId) return;
     handledRequestedGameRef.current = requestedGameId;
 
     let cancelled = false;
-    const staticMatch = [...communityGames, ...bundledGames].find(item => item.id === requestedGameId);
+    const staticMatch =
+      getExternalPlayableGameById(requestedGameId)
+      ?? [...communityGames, ...bundledGames].find(item => item.id === requestedGameId);
     if (staticMatch) {
       void handlePlayGame(staticMatch);
       return;
+    }
+
+    if (requestedGameId.startsWith('ext-')) {
+      void fetchExternalPlayableCatalog()
+        .then(() => {
+          if (cancelled) return;
+          const externalMatch = getExternalPlayableGameById(requestedGameId);
+          if (externalMatch) void handlePlayGame(externalMatch);
+        })
+        .catch(() => { /* ignore if external feed is unavailable */ });
+      return () => {
+        cancelled = true;
+      };
     }
 
     void gameApi.catalog()
@@ -1779,27 +2815,44 @@ export function SuperAgentWorkspace({
     };
   }, [active, requestedGameId, handlePlayGame]);
 
-  const playingGameId = useMemo(() => {
-    if (!viewerOpen || activeTabId === NEW_VIEWER_TAB_ID) return null;
-    const current = viewerArtifacts.find(item => item.id === activeTabId);
-    if (!current || current.kind !== 'game-project') return null;
-    if (current.projectId) return current.projectId;
-    return current.id.startsWith('game:') ? current.id.slice('game:'.length) : null;
-  }, [viewerOpen, activeTabId, viewerArtifacts]);
+  const closeViewer = useCallback(() => {
+    playRequestSeqRef.current += 1;
+    // A play still persisting must not reopen the pane the player just closed.
+    for (const pending of pendingTrialRef.current.values()) pending.closedViewer = true;
+    setPendingDeployArtifactId(null);
+    setViewerExpanded(false);
+    setViewerOpen(false);
+    setAutomaticallyOpenedMotionId(null);
+  }, []);
+
+  useEffect(() => {
+    if (active && browseGameTemplates) closeViewer();
+  }, [active, browseGameTemplates, closeViewer]);
 
   const handleCloseTab = (tabId: string) => {
+    if (automaticallyOpenedMotionId === tabId) setAutomaticallyOpenedMotionId(null);
     const target = viewerArtifacts.find(item => item.id === tabId);
-    if (target?.kind === 'web' && activeChat?.id) {
-      void closeSuperAgentBrowserTab(activeChat.id, safeBrowserTabId(tabId));
+    const isLocalPreview = previewArtifactIdsRef.current.has(tabId);
+    // Closing a trial that is still being persisted is a deliberate dismissal of that artifact.
+    const pendingTrial = pendingTrialRef.current.get(tabId);
+    if (pendingTrial) pendingTrial.closedTab = true;
+    if (target?.kind === 'web') {
+      void closeSuperAgentBrowserTab(
+        isLocalPreview ? null : (activeChat?.id ?? null),
+        safeBrowserTabId(tabId),
+        previewBrowserSessionIdRef.current,
+      );
     }
+    closeGamePublishIfActive(tabId);
     previewArtifactIdsRef.current.delete(tabId);
     setPreviewArtifacts(prev => prev.filter(item => item.id !== tabId));
     setOpenTabIds(prev => {
       const next = prev.filter(id => id !== tabId);
-      if (activeTabId === tabId) {
+      const closingActive = activeTabId === tabId;
+      if (closingActive) {
         setActiveTabId(next.at(-1) ?? NEW_VIEWER_TAB_ID);
       }
-      if (next.length === 0 && (target?.kind === 'game-project' || !activeChat)) {
+      if (next.length === 0 && closingActive && (target?.kind === 'game-project' || !activeChat)) {
         setViewerOpen(false);
       }
       return next;
@@ -1873,12 +2926,26 @@ export function SuperAgentWorkspace({
     const { payload } = pendingAutoSend;
     const existingChatId = payload.existingChatId;
     if (!existingChatId && !agentsLoaded) return;
+    // The default-Agent and runtime effects may have just queued a new engine in this same commit
+    // (including the fallback for a Bridge or hosted runtime that cannot run the pick); send once it lands.
+    const targetRuntime = availableRuntimes.find(item => item.id === (selection.runtimeId ?? LOCAL_DIRECT_RUNTIME_ID));
+    const desiredEngine = !activeChat && launchHostAgent !== undefined && targetRuntime
+      ? targetRuntime.kind === 'local-direct'
+        ? userPickedEngineRef.current ? undefined
+          : defaultEngineForRuntime(targetRuntime, agents, agentDir?.default ?? null, launchHostAgent)
+        : targetRuntime.status === 'online'
+          ? effectiveEngineForRuntime(targetRuntime, selection.engine, agents, agentDir?.default ?? null, launchHostAgent, userPickedEngineRef.current)
+          : undefined
+      : undefined;
+    const awaitingDefaultEngine = Boolean(desiredEngine && desiredEngine !== selection.engine);
     const needsAgentSync = !existingChatId && agentStatus.ready && Boolean(
-      !lastDefaultKeyRef.current
-      && !userPickedEngineRef.current
-      && agentDir
-      && ((agentDir.default && agents.some(item => item.id === agentDir.default!.agent))
-        || (!activeChat && agents.some(item => item.installed && item.auth !== 'signed-out'))),
+      (!lastDefaultKeyRef.current
+        && !userPickedEngineRef.current
+        && agentDir
+        && ((agentDir.default && agents.some(item => item.id === agentDir.default!.agent))
+          || (!activeChat && agents.some(item => item.installed && item.auth !== 'signed-out'))))
+      || (launchHostAgent === undefined && !userPickedEngineRef.current && !activeChat)
+      || awaitingDefaultEngine,
     );
     const needsRuntimeSync = !existingChatId && agentStatus.ready && Boolean(
       runtimesDir
@@ -1887,6 +2954,8 @@ export function SuperAgentWorkspace({
       && runtimesDir.runtimes.some(item => item.status === 'online'),
     );
     if (needsAgentSync || needsRuntimeSync) return;
+    // The routed conversation is still loading: wait for it instead of dropping the task.
+    if (existingChatId && chatId === existingChatId && activeChat?.id !== existingChatId) return;
     if (dispatchedHandoffIdsRef.current.has(pendingAutoSend.id)) return;
     dispatchedHandoffIdsRef.current.add(pendingAutoSend.id);
     setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
@@ -2004,6 +3073,8 @@ export function SuperAgentWorkspace({
     runtimesDir,
     agentStatus.ready,
     activeChat,
+    launchHostAgent,
+    availableRuntimes,
     selection.runtimeId,
     selection.engine,
     selection.model,
@@ -2232,23 +3303,44 @@ export function SuperAgentWorkspace({
     }
   }, [conversations]);
 
-  const taskResultRead = useReadTaskResults(
-    active && !loadingChat && !loadFailed && activeChat?.id === chatId
-      ? activeChat
-      : null,
-  );
+  const viewedChatForRead = active && !loadingChat && !loadFailed && activeChat?.id === chatId
+    ? activeChat
+    : null;
+  const localTaskResultRead = useReadTaskResults(usesGlobalSidebar ? null : viewedChatForRead);
+  const taskResultRead = agentTasks ? agentTasks.taskResultRead : localTaskResultRead;
 
-  const sidebarNode = (
+  useEffect(() => {
+    if (!setGlobalViewedChat) return;
+    setGlobalViewedChat(viewedChatForRead);
+    return () => setGlobalViewedChat(null);
+  }, [setGlobalViewedChat, viewedChatForRead]);
+
+  const sidebarNode = usesGlobalSidebar ? null : (
     <ConversationSidebar
       conversations={conversations}
+      externalTasks={externalTasks}
       taskResultRead={taskResultRead}
       activeId={chatId}
+      activeExternalGameId={externalMirrorGame?.id ?? null}
       loading={loadingList}
       agentStatus={agentStatus}
       onSelect={id => {
+        setRequestedMineGame(null);
         onChatIdChange(id);
         if (sidebarAsDrawer) setSidebarOpen(false);
       }}
+      onSelectExternalGame={projectId => {
+        if (onOpenGameStudio) {
+          onOpenGameStudio(projectId);
+        } else {
+          void gameApi.catalog().then(res => {
+            const found = res.games?.find(item => item.id === projectId);
+            if (found) void handlePlayGame(found);
+          }).catch(() => {});
+        }
+        if (sidebarAsDrawer) setSidebarOpen(false);
+      }}
+      onDismissExternalTask={handleDismissExternalTaskLocal}
       onPrefetch={handlePrefetchChat}
       onCreate={handleCreateConversation}
       onTogglePin={(id, pinned) => void handleTogglePin(id, pinned)}
@@ -2275,14 +3367,14 @@ export function SuperAgentWorkspace({
     >
       <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
 
-      {!sidebarAsDrawer && sidebarOpen && (
+      {!usesGlobalSidebar && !sidebarAsDrawer && sidebarOpen && (
         <div className="om-sa-sidebar-slot">
           {sidebarNode}
         </div>
       )}
 
       {/* Release the modal focus and pointer handling as soon as the drawer closes. */}
-      {sidebarAsDrawer && sidebarOpen && (
+      {!usesGlobalSidebar && sidebarAsDrawer && sidebarOpen && (
         <Dialog.Root open onOpenChange={setSidebarOpen}>
           <Dialog.Portal>
             <Dialog.Backdrop className="om-sa-dialog-backdrop" />
@@ -2293,9 +3385,9 @@ export function SuperAgentWorkspace({
         </Dialog.Root>
       )}
 
-      {!(viewerOpen && viewerExpanded) && (
-        <div className="om-sa-center-slot">
+        <div className="om-sa-center-slot" style={viewerOpen && viewerExpanded ? { display: 'none' } : undefined}>
           <ConversationStream
+            catalogComposerRef={catalogComposerRef}
             active={active}
             chat={presentedChat}
             homeVisit={homeVisit}
@@ -2303,11 +3395,20 @@ export function SuperAgentWorkspace({
             activeArtifacts={viewerArtifacts}
             requestedMode={requestedMode}
             requestedDesignModule={requestedDesignModule}
+            browseGameTemplates={browseGameTemplates}
+            isGameStudioRoute={isGameStudioRoute}
+            pricingInWorkspaceHeader={pricingInWorkspaceHeader}
             playingGameId={playingGameId}
+            externalMirrorGame={externalMirrorGame}
+            takingOverExternalGame={takingOverExternalGame}
+            onTakeOverExternalGame={game => void handleTakeOverExternalGame(game)}
+            onOpenExternalMirrorPreview={() => {
+              if (externalMirrorGame) void handlePlayGame(externalMirrorGame);
+            }}
             loading={loadingChat}
             loadFailed={loadFailed}
             sending={sending}
-            sidebarOpen={!sidebarAsDrawer && sidebarOpen}
+            sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={viewerOpen}
             activeViewerArtifactId={viewerOpen ? (activeViewerArtifact?.id ?? null) : null}
             counts={resourcesCatalog?.counts ?? null}
@@ -2318,21 +3419,36 @@ export function SuperAgentWorkspace({
             agentsLoaded={agentsLoaded}
             runtimes={availableRuntimes}
             localDirectAvailable={runtimesDir?.localDirectAvailable ?? true}
+            launchHostAgent={launchHostAgent ?? null}
+            onHostPromptCopied={copied => showToast(
+              t(copied ? 'Prompt copied. Paste it into {host} to continue.' : 'Could not copy the prompt', { host: hostAppLabel(launchHostAgent) ?? '' }),
+              copied ? 'info' : 'error',
+              'feedback',
+            )}
             selection={selection}
             permissionMode={permissionMode}
             followUpBehavior={followUpBehavior}
             onBack={onBack}
-            onChangeRequestedMode={onChangeRequestedMode}
-            onPlayGame={game => void handlePlayGame(game)}
+            onChangeRequestedMode={mode => {
+              setDraftSeed(null);
+              onChangeRequestedMode?.(mode);
+            }}
+            onPlayGame={(game, leaderboardOrigin) => void handlePlayGame(game, leaderboardOrigin ? { leaderboardOrigin } : undefined)}
             onDeployGame={game => void handleDeployGame(game)}
+            onRemixGame={handleRemixGame}
+            onSendGamePrompt={handleSendGamePrompt}
+            latestRemixedGame={latestRemixedGame}
+            onSurpriseMe={handleSurpriseMe}
+            onPreloadGameFeed={() => { ArtifactBrowserPane.preload?.(); }}
             onRetryLoad={() => setChatRetry(value => value + 1)}
             onOpenSidebar={() => setSidebarOpen(true)}
             onToggleViewer={() => {
-              setViewerOpen(open => {
-                const next = !open;
-                if (!next) setViewerExpanded(false);
-                return next;
-              });
+              if (viewerOpen) {
+                closeViewer();
+              } else {
+                setAutomaticallyOpenedMotionId(null);
+                setViewerOpen(true);
+              }
             }}
             onRenameChat={title => (activeChat ? handleRename(activeChat.id, title) : undefined)}
             onChangeSelection={next => {
@@ -2373,7 +3489,6 @@ export function SuperAgentWorkspace({
             onError={message => showToast(message)}
           />
         </div>
-      )}
 
       {viewerOpen && !viewerExpanded && !narrow && (
         <div
@@ -2458,12 +3573,17 @@ export function SuperAgentWorkspace({
           <Suspense fallback={<RouteSurfaceFallback compact />}>
             <ArtifactBrowserPane
               active={active}
+              studioMode={viewerStudioMode}
               chatId={activeChat?.id ?? null}
-              chatRunning={activeChat?.state === 'running' || activeChat?.state === 'waiting'}
+              previewBrowserSessionId={previewBrowserSessionIdRef.current}
+              localPreviewArtifactIds={localPreviewArtifactIds}
+              chatRunning={activeChatRunning}
+              gameEdit={gameEdit}
               workingDir={activeChat?.workingDir}
               artifacts={viewerArtifacts}
               openTabIds={openTabIds}
               activeTabId={activeTabId}
+              collapseMotionProjectListOnOpen={activeTabId === automaticallyOpenedMotionId}
               expanded={viewerExpanded}
               workspaceItems={resourcesCatalog?.items ?? []}
               onSelectTab={id => void handleOpenArtifactId(id)}
@@ -2472,21 +3592,24 @@ export function SuperAgentWorkspace({
               onOpenWebUrl={url => void handleOpenWebUrl(url)}
               onOpenFilePath={handleOpenFilePath}
               onOpenArtifact={id => void handleOpenArtifactId(id)}
+              onModelCatalogAction={openModelCatalogItem}
+              onAskAgentToDownload={loadingChat || activeChat?.approvals?.length || activeChat?.id !== chatId ? undefined : (id, prompt) => {
+                if (id !== routedChatIdRef.current) return;
+                if (viewerExpanded) flushSync(() => setViewerExpanded(false));
+                catalogComposerRef.current?.(id, prompt);
+              }}
               onOpenResource={item => void handleOpenResource(item)}
               onToggleExpand={() => setViewerExpanded(v => !v)}
-              onClosePane={() => {
-                setPendingDeployArtifactId(null);
-                setViewerExpanded(false);
-                setViewerOpen(false);
-              }}
+              onClosePane={closeViewer}
               onAttachArtifact={handleAttachArtifact}
-              onUseGameInAgent={artifact => void handleUseGameInAgent(artifact)}
-              onChooseDouyin={(artifactId, options) => void handleChooseDouyin(artifactId, options)}
+              onUseGameInAgent={(artifact, overrides) => handleUseGameInAgent(artifact, overrides)}
+              onSendGamePrompt={handleSendGamePrompt}
               pendingDeployArtifactId={pendingDeployArtifactId}
               onConsumeDeployRequest={() => setPendingDeployArtifactId(null)}
               pendingCodeFile={pendingCodeFile}
               onConsumePendingCodeFile={() => setPendingCodeFile(null)}
               onOpenAccountSettings={onOpenAccountSettings}
+              onOpenActionCardSettings={handleOpenActionCardSettings}
               onAttachBrowserAnnotation={handleAttachBrowserAnnotation}
               onNotify={(msg, tone) => showToast(msg, tone === 'error' ? 'error' : 'info', 'feedback')}
               onOpenInDesignStudio={onOpenDesignProject}
@@ -2494,9 +3617,65 @@ export function SuperAgentWorkspace({
               onOpenInGameStudio={onOpenGameStudio}
               onOpenInAssets={onOpenAsset}
               onOpenInBrandKit={onOpenBrandKit}
+              gameFeed={viewerStudioMode === 'game' ? {
+                currentGame: gameFeed.currentGame,
+                nextGame: gameFeed.nextGame,
+                nextGames: gameFeed.nextGames,
+                previousGame: gameFeed.previousGame,
+                canGoPrevious: gameFeed.canGoPrevious,
+                totalPoolCount: gameFeed.totalPoolCount,
+                transitionDirection: gameFeed.transitionDirection,
+                cycledNotice: gameFeed.cycledNotice,
+                onNextGame: () => {
+                  const next = goNextFeedGame();
+                  if (next) void handleSwitchFeedGame(next);
+                },
+                onPreviousGame: () => {
+                  const prev = goPreviousFeedGame();
+                  if (prev) void handleSwitchFeedGame(prev);
+                },
+                onSurpriseMe: handleSurpriseMe,
+                onGameUpdated: updateGameRecord,
+                leaderboardOrigin: activeLeaderboardOrigin && activeLeaderboardOrigin.gameId === gameFeed.currentGame?.id
+                  ? { id: activeLeaderboardOrigin.id, data: activeLeaderboardOrigin.data }
+                  : null,
+              } : undefined}
+              buildStartedAt={buildStartedAt}
+              // Only a build running in this chat can be followed; a standalone preview has no chat to come back to.
+              onPlayWhileBuilding={viewerStudioMode === 'game' && activeChat ? handlePlayWhileBuilding : undefined}
             />
           </Suspense>
         </div>
+      )}
+      {showBuildWaitBanner && buildWait && (
+        <GameBuildWaitBanner
+          phase={buildWait.phase}
+          title={buildWait.title}
+          startedAt={buildWait.startedAt}
+          onBack={() => returnToBuiltGame(buildWait.phase === 'building' ? 'back_to_build' : 'play_built_game')}
+          onDismiss={() => {
+            reportGameClick('game_build_wait', 'dismiss_build_notice');
+            writeBuildWait(null);
+          }}
+        />
+      )}
+
+      {inlineLightbox && (
+        <Suspense fallback={null}>
+          <LazySupportingAssetLightbox
+            artifact={
+              inlineLightbox.siblings.find(item => item.id === inlineLightbox.artifactId)
+              ?? viewerArtifacts.find(item => item.id === inlineLightbox.artifactId)
+              ?? null
+            }
+            siblings={inlineLightbox.siblings}
+            onSelectSibling={id => setInlineLightbox(prev => (prev ? { ...prev, artifactId: id } : null))}
+            onClose={() => setInlineLightbox(null)}
+            onOpenArtifactId={id => void handleOpenArtifactId(id)}
+            onNotify={(msg, tone) => showToast(msg, tone === 'error' ? 'error' : 'info', 'feedback')}
+            onOpenInAssets={onOpenAsset}
+          />
+        </Suspense>
       )}
 
       <Dialog.Root open={feedbackOpen} onOpenChange={setFeedbackOpen}>

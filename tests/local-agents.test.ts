@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveAgent } from '../gateway/agents.ts';
@@ -206,6 +206,21 @@ test('extractAcpModels prefers configOptions, derives per-model reasoning and di
   assert.deepEqual(vibe, [{ id: 'devstral-2', label: 'Devstral 2', source: 'cli', reasoning: ['off', 'high'] }]);
 });
 
+test('DeepSeek ACP discovery preserves separate routes for the same display model', () => {
+  const options = [{
+    id: 'model', category: 'model', options: [
+      { group: 'DeepSeek API', options: [{ value: '["deepseek-official","deepseek-flash"]', name: 'DeepSeek Flash' }] },
+      { group: 'DeepSeek Account', options: [{ value: '["deepseek-account","deepseek-flash"]', name: 'DeepSeek Flash' }] },
+      { value: '["bad/provider","deepseek-flash"]', name: 'Invalid route' },
+    ],
+  }];
+  assert.deepEqual(extractAcpModels(options, undefined, true), [
+    { id: 'deepseek-official/deepseek-flash', label: 'DeepSeek Flash (deepseek-official)', source: 'cli' },
+    { id: 'deepseek-account/deepseek-flash', label: 'DeepSeek Flash (deepseek-account)', source: 'cli' },
+  ]);
+  assert.deepEqual(extractAcpModels(options, undefined), []);
+});
+
 test('Agent defaults persist outside the checkout and selected model reaches the scoped terminal command', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'motion-agent-test-')); t.after(() => rm(root, { recursive: true, force: true }));
   let signedIn = true, launches = 0;
@@ -273,6 +288,7 @@ test('ACP discovery lists session models, denies client operations, handles asyn
   const dshResult = await discoverAcp(process.execPath, [dshScript], { isolateDeepSeek: true, catalogGraceMs: 100 });
   assert.deepEqual(dshResult.models.map(m => m.id), ['deepseek-v4', 'deepseek-r2']);
 
+  await mkdir(path.join(root, 'node_modules/agent'), { recursive: true }); await writeFile(path.join(root, 'node_modules/agent/cli.js'), '');
   const shim = path.join(root, 'agent.cmd'); await writeFile(shim, '"%dp0%\\node_modules\\agent\\cli.js" %*');
   assert.deepEqual(await agentInvocation(shim, ['--version']), { bin: process.execPath, args: [path.join(root, 'node_modules/agent/cli.js'), '--version'] });
 });

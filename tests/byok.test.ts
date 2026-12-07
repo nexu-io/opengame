@@ -1,5 +1,6 @@
 // Keep Cloud contract cases in the maintained BYOK entry for both CI and npm test.
 import './cloud-native-media.cases.ts';
+import './reference-upload.cases.ts';
 import test from 'node:test';
 import { mediaBytes } from './media-fixtures.ts';
 import assert from 'node:assert/strict';
@@ -43,7 +44,7 @@ test('public media tool reads guides, generates fal media once and binds job que
   const queued = await api.call('openmotion_media_use', args);
   assert.equal(queued.job.state, 'queued');
   assert.equal((await api.call('openmotion_media_use', args)).job.id, queued.job.id);
-  await assert.rejects(api.call('openmotion_media_use', { ...args, prompt: 'different' }), /Idempotency/);
+  await assert.rejects(api.call('openmotion_media_use', { ...args, prompt: 'different' }), /REQUEST_ID_CONFLICT/);
   const completed = await finish(store, queued.job.id); assert.equal(completed.state, 'completed', completed.error); assert.equal(submissions, 1);
   const result = await api.call('openmotion_media_use', { action: 'status', projectId: store.projectId, jobId: queued.job.id });
   assert.deepEqual(await readFile(path.join(store.projectDirectory, result.job.assets[0].path)), png);
@@ -144,10 +145,14 @@ test('custom Cloud origins reject credentials, private IPs, paths and non-HTTPS 
 
 for (const [model, category, field, parameters] of [
   ['fal-ai/elevenlabs/tts/eleven-v3', 'text-to-speech', 'text', { voice: 'narrator' }],
+  ['fal-ai/kokoro/british-english', 'text-to-speech', 'prompt', { voice: 'bf_emma' }],
+  ['fal-ai/kokoro-82m', 'text-to-speech', 'prompt', { voice: 'af_heart' }],
   ['fal-ai/elevenlabs/music', 'text-to-audio', 'prompt', { music_length_ms: 10000 }],
   ['fal-ai/elevenlabs/sound-effects/v2', 'text-to-audio', 'text', { duration_seconds: 2, loop: true }],
   ['elevenlabs/sound-effects/v3', 'text-to-audio', 'text', { duration_seconds: 2, loop: true }],
   ['fal-ai/elevenlabs/sound-effects/v3', 'text-to-audio', 'text', { duration_seconds: 2, loop: true }],
+  ['fal-ai/elevenlabs/sound-effects/v4', 'text-to-audio', 'text', { duration_seconds: 3 }],
+  ['fal-ai/cassetteai/sound-effects-generator', 'sound-effects', 'prompt', { duration: 4 }],
 ] as const) test(`fal discovers and runs ${model} with its native audio input`, () => fixture(async store => {
   const api = service(store), gateway = gatewayFor(store); gateway.options.detect = async () => []; gateway.options.pollMs = 1;
   gateway.options.download = async () => audio;
@@ -166,7 +171,7 @@ for (const [model, category, field, parameters] of [
   await gateway.configureProvider('fal', { apiKey: 'audio-fixture' });
   const found = await api.call('openmotion_media_use', { action: 'models', provider: 'fal', modality: 'audio', refresh: true });
   const selected = found.catalogs[0].models.find((m: any) => m.modelId === model);
-  assert.equal(selected.mode, category);
+  assert.equal(selected.mode, category === 'sound-effects' ? 'text-to-audio' : category);
   const args = { action: 'generate', provider: 'fal', projectId: store.projectId, requestId: 'audio-once', model, modality: 'audio', prompt: 'audio brief', parameters };
   const queued = await api.call('openmotion_media_use', args);
   const completed = await finish(store, queued.job.id);

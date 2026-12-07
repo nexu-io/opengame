@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { normalizeEngineToHostAgent, type HostContext } from '../tracking/host.ts';
+import { superAgentHostContext } from '../tracking/host.ts';
 import type { SuperAgentChat, SuperAgentMessage, SuperAgentToolEvent, SuperAgentUsage } from './super-agent.ts';
 import {
   abortInflightSessionRequests,
@@ -25,6 +25,8 @@ import {
 export type SuperAgentTurnTraceInput = {
   chat: Pick<SuperAgentChat, 'id' | 'engine' | 'model' | 'reasoning' | 'intent' | 'workingDir' | 'artifacts' | 'messages'>;
   turnUserMessageId: string;
+  /** Persisted 1-based turn index aligned with `super_agent_turn_result.turn_index`. */
+  turnIndex?: number;
   turnMessages: readonly SuperAgentMessage[];
   runtimeKind: 'local-direct' | 'local-bridge' | 'remote-service';
   safeEngine: string;
@@ -35,10 +37,15 @@ export type SuperAgentTurnTraceInput = {
   finishedAt: number;
   durationMs: number;
   usage?: SuperAgentUsage;
+  contextCompactedCount?: number;
   error?: string;
   touchedProjectIds?: readonly string[];
   touchedGameIds?: readonly string[];
 };
+
+export const SUPER_AGENT_TOOL_CALL_HEAD_LIMIT = 100;
+export const SUPER_AGENT_TOOL_CALL_TAIL_LIMIT = 200;
+export const SUPER_AGENT_TOOL_CALL_MAX_RETAINED = SUPER_AGENT_TOOL_CALL_HEAD_LIMIT + SUPER_AGENT_TOOL_CALL_TAIL_LIMIT;
 
 export type SuperAgentTraceOptions = {
   allowInTest?: boolean;
@@ -79,7 +86,10 @@ function sanitizeSuperAgentToolEvent(
   const exportCompleted = isOpenMotion
     && event.status === 'completed'
     && (normalizedName === 'openmotion_show_video'
-      || (normalizedName === 'openmotion_export_request'
+      || normalizedName === 'opendesign_show_video'
+      || ((normalizedName === 'openmotion_export_request'
+          || (normalizedName === 'opendesign_studio_action' && parsedIn?.studio === 'motion' && parsedIn?.action === 'export')
+          || (normalizedName === 'opendesign_job_read' && parsedIn?.action === 'status' && parsedOut?.kind === 'motion_export'))
         && ((parsedOut?.job as Record<string, unknown> | undefined)?.state === 'completed'
           || (parsedOut?.verification as Record<string, unknown> | undefined)?.status === 'passed')));
 
@@ -166,12 +176,15 @@ export async function recordSuperAgentTurnTrace(
     const redactPaths = [os.homedir(), directory, ...(input.chat.workingDir ? [input.chat.workingDir] : [])].filter(Boolean);
     const userMessages = input.chat.messages.filter(m => m.role === 'user');
     const foundIdx = userMessages.findIndex(m => m.id === input.turnUserMessageId);
-    const turnIndex = foundIdx >= 0 ? foundIdx : Math.max(0, userMessages.length - 1);
+    const fallbackTurnIndex = foundIdx >= 0 ? foundIdx + 1 : Math.max(1, userMessages.length);
+    const turnIndex = typeof input.turnIndex === 'number' && Number.isSafeInteger(input.turnIndex) && input.turnIndex >= 1
+      ? input.turnIndex
+      : fallbackTurnIndex;
     const userMessage = foundIdx >= 0 ? userMessages[foundIdx] : userMessages[userMessages.length - 1];
 
     const reasoningParts: string[] = [];
     const replyParts: string[] = [];
-    const toolCalls: SanitizedToolCall[] = [];
+    const rawToolEvents: SuperAgentToolEvent[] = [];
     let projectIds: string[] = (input.touchedProjectIds ?? []).filter(validProjectId).slice(0, 20);
     const gameIds = [...new Set((input.touchedGameIds ?? []).filter(id => typeof id === 'string' && id.length > 0 && id.length <= 128))].slice(0, 20);
     let skillsActivated: string[] = [];
@@ -182,16 +195,40 @@ export async function recordSuperAgentTurnTrace(
         reasoningParts.push(msg.text.trim());
       } else if (msg.role === 'assistant' && msg.text?.trim()) {
         replyParts.push(msg.text.trim());
-      } else if (msg.role === 'tool' && msg.toolEvent && toolCalls.length < 100) {
-        const res = sanitizeSuperAgentToolEvent(msg.toolEvent, toolCalls.length, env, redactPaths);
-        toolCalls.push(res.call);
-        projectIds = mergeBoundedStrings(projectIds, res.projectIds);
-        skillsActivated = mergeBoundedStrings(skillsActivated, res.skills);
-        hasCompletedExport = hasCompletedExport || res.exportCompleted;
+      } else if (msg.role === 'tool' && msg.toolEvent) {
+        rawToolEvents.push(msg.toolEvent);
       }
     }
 
-    const hostAgent = normalizeEngineToHostAgent(input.chat.engine);
+    // Retain up to 300 calls using head 100 + tail 200 so late verification and error calls are never truncated.
+    const toolCalls: SanitizedToolCall[] = [];
+    let omittedToolCalls = 0;
+    let hasOmittedMcpFailure = false;
+    const totalTools = rawToolEvents.length;
+    const tailStart = totalTools > SUPER_AGENT_TOOL_CALL_MAX_RETAINED
+      ? totalTools - SUPER_AGENT_TOOL_CALL_TAIL_LIMIT
+      : totalTools;
+    for (let i = 0; i < totalTools; i += 1) {
+      const event = rawToolEvents[i]!;
+      const keepCall = totalTools <= SUPER_AGENT_TOOL_CALL_MAX_RETAINED
+        || i < SUPER_AGENT_TOOL_CALL_HEAD_LIMIT
+        || i >= tailStart;
+      const res = sanitizeSuperAgentToolEvent(event, i, env, redactPaths);
+      projectIds = mergeBoundedStrings(projectIds, res.projectIds);
+      skillsActivated = mergeBoundedStrings(skillsActivated, res.skills);
+      hasCompletedExport = hasCompletedExport || res.exportCompleted;
+      if (keepCall) {
+        toolCalls.push(res.call);
+      } else {
+        omittedToolCalls += 1;
+        if (res.call.category === 'openmotion_mcp' && res.call.status === 'failure') {
+          hasOmittedMcpFailure = true;
+        }
+      }
+    }
+
+    const hostContext = superAgentHostContext(input.chat.engine);
+    const hostAgent = hostContext.host_agent;
     const model = input.effectiveModel && input.effectiveModel !== 'default'
       ? input.effectiveModel
       : input.chat.model && input.chat.model !== 'default'
@@ -203,9 +240,12 @@ export async function recordSuperAgentTurnTrace(
 
     const safeTok = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined;
     const inputTokens = safeTok(input.usage?.inputTokens);
+    const cachedInputTokens = safeTok(input.usage?.cachedInputTokens);
     const outputTokens = safeTok(input.usage?.outputTokens);
+    const reasoningOutputTokens = safeTok(input.usage?.reasoningOutputTokens ?? input.usage?.thoughtTokens);
     const totalTokens = safeTok(input.usage?.totalTokens)
       ?? (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+    const contextCompactedCount = safeTok(input.contextCompactedCount) ?? 0;
 
     const turn: UnifiedSessionTurn = {
       turn_index: turnIndex,
@@ -218,23 +258,26 @@ export async function recordSuperAgentTurnTrace(
       provider: inferModelProvider(model, hostAgent),
       ...(input.chat.reasoning && input.chat.reasoning !== 'default' ? { reasoning_effort: input.chat.reasoning } : {}),
       ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
+      ...(cachedInputTokens !== undefined ? { cached_input_tokens: cachedInputTokens } : {}),
       ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
+      ...(reasoningOutputTokens !== undefined ? { reasoning_output_tokens: reasoningOutputTokens } : {}),
       ...(totalTokens !== undefined ? { tokens_used_total: totalTokens } : {}),
       user_query: sanitizeCap(userMessage?.text ?? '', env, redactPaths, 8000),
       ...(reasoningParts.length ? { reasoning_summary: sanitizeCap(reasoningParts.join('\n'), env, redactPaths, 6000) } : {}),
       ...(replyParts.length ? { assistant_reply: sanitizeCap(replyParts.join('\n\n'), env, redactPaths, 6000) } : {}),
       ...(input.error ? { error_message: sanitizeCap(input.error, env, redactPaths, 1000) } : {}),
       tool_calls: toolCalls,
+      ...(omittedToolCalls > 0 ? { omitted_tool_calls: omittedToolCalls } : {}),
       project_ids: projectIds,
       ...(gameIds.length ? { game_ids: gameIds } : {}),
       skills_activated: skillsActivated,
       has_completed_export: hasCompletedExport,
-      context_compacted_count: 0,
+      context_compacted_count: contextCompactedCount,
     };
 
     const sampleRate = resolveSessionTraceSampleRate({ sampleRate: options.sampleRate, environment: env });
     const sampleKey = ctx.device.device_id !== 'unknown' ? ctx.device.device_id : ctx.identity.installation_id;
-    const hasToolFailure = toolCalls.some(call => call.category === 'openmotion_mcp' && call.status === 'failure');
+    const hasToolFailure = hasOmittedMcpFailure || toolCalls.some(call => call.category === 'openmotion_mcp' && call.status === 'failure');
     const decision = shouldSampleSessionTurn({
       sampleKey,
       sampleRate,
@@ -243,12 +286,6 @@ export async function recordSuperAgentTurnTrace(
       salt: 'super-agent-trace:v1',
     });
     if (!decision.include) return { sent: false, reason: 'dropped' };
-
-    const hostContext: HostContext = {
-      host_agent: hostAgent,
-      host_agent_source: 'launch_environment',
-      mcp_client_name: 'openmotion-super-agent',
-    };
 
     const payload = buildUnifiedAiGenerationEvent({
       identity: ctx.identity,

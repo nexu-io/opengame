@@ -1,9 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import {
   describeSuperAgentApproval,
   gameValidationPassed,
+  matchesSuperAgentMonetizationError,
+  normalizeOpenMotionToolName,
+  resolveCanonicalGameToolAction,
   type SuperAgentActionCard,
   type SuperAgentApproval,
   type SuperAgentArtifact,
@@ -11,6 +15,7 @@ import {
   type SuperAgentFeedbackReason,
   type SuperAgentFeedbackScene,
   type SuperAgentFileOperation,
+  type SuperAgentLiveMediaJob,
   type SuperAgentMessage,
   type SuperAgentPromptSegment,
   type SuperAgentResourceAttachment,
@@ -19,33 +24,44 @@ import {
   type SuperAgentTurnFeedback,
   type SuperAgentTurnFeedbackAction,
   type SuperAgentTurnFeedbackRating,
+  SUPER_AGENT_TURN_TIMEOUT_MS,
 } from '../../../shared/super-agent';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
-import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
-import { ArtifactDeliverableCard, SupportingAssetRow } from './ArtifactDeliverableCard';
+import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
+import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
+import { presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { SimpleMarkdown } from './SimpleMarkdown';
+import { PreviewLink, PreviewLinkContext } from './PreviewLink';
+import { taptapStoreImages } from './gamePublish/taptapStoreImages';
+import { InlineTuningCard } from './InlineTuningCard';
+import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
 
 type TurnGroup = {
   id: string;
   user?: SuperAgentMessage;
   workItems: SuperAgentMessage[];
+  commentaryItems: SuperAgentMessage[];
   timelineEntries: SuperAgentMessage[];
   assistantItems: SuperAgentMessage[];
   changedFiles: SuperAgentFileOperation[];
   artifacts: SuperAgentArtifact[];
   actionCards: SuperAgentActionCard[];
+  tuningCards: SuperAgentTuningCard[];
   hasRunning: boolean;
   hasFailure: boolean;
   durationMs?: number;
@@ -92,12 +108,20 @@ function isWorkItem(message: SuperAgentMessage): boolean {
 }
 
 function isFailedGameValidation(event?: SuperAgentToolEvent): boolean {
-  return Boolean(event && event.status !== 'running'
-    && (event.validationPassed ?? gameValidationPassed(event.tool, event.outputPreview)) === false);
+  if (!event || event.status === 'running') return false;
+  if (event.validation !== undefined) return event.validation.passed === false;
+  const parsedArgs = parseToolInputArgs(event.inputPreview);
+  return (event.validationPassed ?? gameValidationPassed(event.tool, event.outputPreview, parsedArgs)) === false;
+}
+
+function toolHealKey(event?: SuperAgentToolEvent): string {
+  if (!event) return '';
+  if (event.healKey) return event.healKey;
+  return normalizeOpenMotionToolName(event.tool ?? '');
 }
 
 function resolveLiveTurnStatusText(
-  t: (key: string, vars?: Record<string, string | number>) => string,
+  t: Translate,
   options: { chat: SuperAgentChat | null; sending?: boolean; engineLabel?: string },
 ): string {
   if (options.sending && options.chat?.state !== 'running' && options.chat?.state !== 'waiting') {
@@ -107,9 +131,15 @@ function resolveLiveTurnStatusText(
   const phase = activity?.phase ?? 'thinking';
   const targetLabel = activity?.label || options.engineLabel || 'Super Agent';
   if (phase === 'connecting') return t('Connecting to {agent}…', { agent: targetLabel });
-  if (phase === 'tool') return t(activity?.label || 'Running {tool}…', { tool: activity?.activeToolName || 'tool' });
-  if (phase === 'streaming') return t('Writing response…');
   if (phase === 'waiting_approval') return t('Waiting for approval…');
+  if (phase === 'streaming') return t('Writing response…');
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
+    job => job.state === 'running' || job.state === 'queued',
+  );
+  if (activeMediaJob) {
+    return `${formatLiveMediaStageLabel(t, activeMediaJob)} · ${activeMediaJob.title}`;
+  }
+  if (phase === 'tool') return t(activity?.label || 'Running {tool}…', { tool: activity?.activeToolName || 'tool' });
   return t('Thinking…');
 }
 
@@ -169,11 +199,12 @@ function collectTurnFiles(workItems: SuperAgentMessage[]): SuperAgentFileOperati
   return [...byPath.values()];
 }
 
-function groupMessagesIntoTurns(chat: SuperAgentChat): TurnGroup[] {
-  const artifactsById = new Map(chat.artifacts.map(a => [a.id, a]));
+function splitMessagesIntoRawTurns(
+  messages: readonly SuperAgentMessage[] | undefined,
+): { user?: SuperAgentMessage; rest: SuperAgentMessage[] }[] {
+  if (!messages?.length) return [];
   const rawTurns: { user?: SuperAgentMessage; rest: SuperAgentMessage[] }[] = [];
-
-  for (const msg of chat.messages) {
+  for (const msg of messages) {
     if (msg.role === 'user') {
       rawTurns.push({ user: msg, rest: [] });
     } else {
@@ -181,13 +212,23 @@ function groupMessagesIntoTurns(chat: SuperAgentChat): TurnGroup[] {
       rawTurns[rawTurns.length - 1].rest.push(msg);
     }
   }
+  return rawTurns;
+}
+
+/** Shared turn count derived from ExecutionTimeline's exact turn-grouping rule. */
+export function countConversationTurns(messages: readonly SuperAgentMessage[] | undefined): number {
+  return splitMessagesIntoRawTurns(messages).length;
+}
+
+function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): TurnGroup[] {
+  const artifactsById = new Map(chat.artifacts.map(a => [a.id, a]));
+  const rawTurns = splitMessagesIntoRawTurns(chat.messages);
 
   const claimedArtifactIds = new Set<string>();
-  const chatIsRunning = chat.state === 'running' || chat.state === 'waiting';
   return rawTurns.map((group, idx) => {
-    const isCurrentRunningTurn = chatIsRunning && idx === rawTurns.length - 1;
+    const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
     const workItems = group.rest.filter(isWorkItem);
-    const allAssistant = group.rest.filter(m => m.role === 'assistant');
+    const allAssistant = group.rest.filter(m => m.role === 'assistant' && (m.text.trim() || !m.artifactIds?.length));
 
     let lastWorkIdx = -1;
     for (let i = group.rest.length - 1; i >= 0; i -= 1) {
@@ -197,18 +238,28 @@ function groupMessagesIntoTurns(chat: SuperAgentChat): TurnGroup[] {
       }
     }
 
+    const explicitFinals = allAssistant.filter(m => m.phase === 'final_answer');
     let assistantItems: SuperAgentMessage[];
     let foldedAssistantIds: Set<string>;
-    if (lastWorkIdx === -1) {
-      assistantItems = allAssistant;
-      foldedAssistantIds = new Set();
+    if (explicitFinals.length > 0) {
+      assistantItems = explicitFinals;
+      const finalIds = new Set(explicitFinals.map(m => m.id));
+      foldedAssistantIds = new Set(allAssistant.filter(m => !finalIds.has(m.id)).map(m => m.id));
+    } else if (isCurrentRunningTurn) {
+      // While the turn is still active and no explicit final_answer has arrived,
+      // keep every assistant reply inside timelineEntries so WorkLogSection renders
+      // commentary and tool milestones in true chronological order without jumping.
+      assistantItems = [];
+      foldedAssistantIds = new Set(allAssistant.map(m => m.id));
     } else {
-      const trailingAssistant = group.rest.slice(lastWorkIdx + 1).filter(m => m.role === 'assistant');
+      const trailingAssistant = group.rest
+        .slice(lastWorkIdx + 1)
+        .filter(m => m.role === 'assistant' && m.phase !== 'commentary' && (m.text.trim() || !m.artifactIds?.length));
       if (trailingAssistant.length > 0) {
         assistantItems = trailingAssistant;
         const trailingIds = new Set(trailingAssistant.map(m => m.id));
         foldedAssistantIds = new Set(allAssistant.filter(m => !trailingIds.has(m.id)).map(m => m.id));
-      } else if (!isCurrentRunningTurn && allAssistant.length > 0) {
+      } else if (allAssistant.length > 0) {
         const fallbackFinal = allAssistant[allAssistant.length - 1];
         assistantItems = [fallbackFinal];
         foldedAssistantIds = new Set(allAssistant.slice(0, -1).map(m => m.id));
@@ -218,6 +269,9 @@ function groupMessagesIntoTurns(chat: SuperAgentChat): TurnGroup[] {
       }
     }
 
+    const commentaryItems = allAssistant.filter(
+      m => foldedAssistantIds.has(m.id) && Boolean(m.text.trim()),
+    );
     const timelineEntries = group.rest.filter(
       m => isWorkItem(m) || (m.role === 'assistant' && foldedAssistantIds.has(m.id) && Boolean(m.text.trim())),
     );
@@ -248,11 +302,18 @@ function groupMessagesIntoTurns(chat: SuperAgentChat): TurnGroup[] {
       .map(id => artifactsById.get(id))
       .filter((a): a is SuperAgentArtifact => Boolean(a));
     const actionCardsByKey = new Map<string, SuperAgentActionCard>();
+    const tuningCardsByGame = new Map<string, SuperAgentTuningCard>();
     for (const item of workItems) {
       const card = item.toolEvent?.actionCard;
-      if (!card) continue;
-      actionCardsByKey.set(`${card.kind}:${card.targetId ?? ''}`, card);
+      if (card) {
+        actionCardsByKey.set(`${card.kind}:${card.targetId ?? ''}`, card);
+      }
+      const tuning = item.toolEvent?.tuningCard;
+      if (tuning) {
+        tuningCardsByGame.set(tuning.gameId, tuning);
+      }
     }
+    const tuningCards = [...tuningCardsByGame.values()];
     const rawActionCards = [...actionCardsByKey.values()];
     // When a turn already surfaces an in-place publish sign-in card, suppress redundant generic sign_in cards from the same turn.
     const hasWebPublishSignIn = rawActionCards.some(card => card.kind === 'web_publish_sign_in');
@@ -271,13 +332,12 @@ function groupMessagesIntoTurns(chat: SuperAgentChat): TurnGroup[] {
       const failedValidation = isFailedGameValidation(ev);
       const failed = ev.status === 'failed' || failedValidation;
       if (!failed) return false;
-      const normalizedTool = (ev.tool ?? '').replace(/^mcp_+openmotion_+/, '');
-      if (normalizedTool) {
+      const curHealKey = toolHealKey(ev);
+      if (curHealKey) {
         const recoveredLater = workItems.slice(wi + 1).some(later => {
           const lev = later.toolEvent;
           if (!lev) return false;
-          const lTool = (lev.tool ?? '').replace(/^mcp_+openmotion_+/, '');
-          return lTool === normalizedTool && lev.status === 'completed' && !isFailedGameValidation(lev);
+          return toolHealKey(lev) === curHealKey && lev.status === 'completed' && !isFailedGameValidation(lev);
         });
         if (recoveredLater) return false;
       }
@@ -310,11 +370,13 @@ function groupMessagesIntoTurns(chat: SuperAgentChat): TurnGroup[] {
       id: turnId,
       user: group.user,
       workItems,
+      commentaryItems,
       timelineEntries,
       assistantItems,
       changedFiles,
       artifacts,
       actionCards,
+      tuningCards,
       hasRunning,
       hasFailure: hasUnrecoveredFailure,
       durationMs,
@@ -366,8 +428,8 @@ function normalizeInternalJargon(text: string, t: Translate): string {
       idx % 2 === 1
         ? segment
         : segment
-            .replace(/([\u4e00-\u9fff])\s+OpenMotion\s*(?:游戏工作流|游戏技能|工作流)/gi, `$1${replacement}`)
-            .replace(/OpenMotion\s*(?:游戏工作流|游戏技能|工作流)/gi, replacement)
+            .replace(/([\u4e00-\u9fff])\s+OpenMotion\s*(?:的)?(?:游戏制作流程|游戏工作流|游戏技能|工作流)/gi, `$1${replacement}`)
+            .replace(/OpenMotion\s*(?:的)?(?:游戏制作流程|游戏工作流|游戏技能|工作流)/gi, replacement)
             .replace(/\bOpenMotion Game (?:Skill|Workflow)\b/gi, replacement)
             .replace(/\bopenmotion-game\b/gi, replacement)
     ))
@@ -397,7 +459,30 @@ function stripRedundantDeliverableInlineLinks(text: string, deliverables: SuperA
   );
 }
 
-function formatConsumerChatError(rawError: string, t: Translate): { summary: string; detail?: string } {
+function stripRedundantMotionEditorLinks(text: string, deliverables: SuperAgentArtifact[]): string {
+  const projects = deliverables.filter(artifact => artifact.kind === 'motion-project' && artifact.projectId);
+  if (!projects.length || !text.includes('](')) return text;
+
+  const origin = window.location.origin;
+  return text.replace(
+    /(```[\s\S]*?```)|^[ \t]*\[[^\]\r\n]+\]\((?:<([^>\r\n]+)>|([^\s)]+))\)[ \t]*\r?$/gm,
+    (full, codeBlock: string | undefined, angleHref: string | undefined, href: string) => {
+      if (codeBlock) return full;
+      let url: URL;
+      try { url = new URL(angleHref ?? href, origin); } catch { return full; }
+      if (url.origin !== origin) return full;
+      const projectId = editorProjectIdFromPath(url.pathname);
+      if (!projectId || (url.hash && url.hash !== `#project/${projectId}`)) return full;
+      if ([...url.searchParams.keys()].some(key => key !== 'session' && key !== 'embed')) return full;
+      const sessionId = url.searchParams.get('session');
+      return projects.some(project => project.projectId === projectId && (!sessionId || project.sessionId === sessionId))
+        ? ''
+        : full;
+    },
+  );
+}
+
+export function formatConsumerChatError(rawError: string, t: Translate): { summary: string; detail?: string } {
   const trimmed = rawError.trim();
   if (/thread\s+[0-9a-f-]+\s+already has an active writer/i.test(trimmed)) {
     return {
@@ -409,6 +494,21 @@ function formatConsumerChatError(rawError: string, t: Translate): { summary: str
     return {
       summary: t('Connection to the local Agent service was interrupted. Check your Agent status and click Continue.'),
       detail: trimmed,
+    };
+  }
+  if (/^Agent session was interrupted\.?\s*Send a message to continue\.?$/i.test(trimmed)) {
+    return {
+      summary: t('Agent session was interrupted. Send a message to continue.'),
+    };
+  }
+  if (/^Agent interrupted the turn before finishing\.?\s*Click Continue to resume\.?$/i.test(trimmed)) {
+    return {
+      summary: t('Agent interrupted the turn before finishing. Click Continue to resume.'),
+    };
+  }
+  if (/^Server restarted while the Agent was running\.?\s*Click Continue to resume from where it left off\.?$/i.test(trimmed)) {
+    return {
+      summary: t('Server restarted while the Agent was running. Click Continue to resume from where it left off.'),
     };
   }
   return { summary: trimmed };
@@ -489,16 +589,33 @@ function isAgentMemoryShellCommand(event?: SuperAgentToolEvent): boolean {
 }
 
 function workflowGuideDetail(event: SuperAgentToolEvent, t: Translate): string | undefined {
-  const tool = (event.tool ?? '').replace(/^mcp_+openmotion_+/, '');
-  if (tool !== 'openmotion_read_workflow' || !event.inputPreview || event.status === 'failed') {
+  const tool = normalizeOpenMotionToolName(event.tool ?? '');
+  const isLegacyWorkflow = tool === 'openmotion_read_workflow';
+  const isKernelWorkflow = tool === 'opendesign_catalog';
+  if ((!isLegacyWorkflow && !isKernelWorkflow) || !event.inputPreview || event.status === 'failed') {
     return sanitizeUserHomePath(event.summary);
   }
 
   const args = parseToolInputArgs(event.inputPreview);
   if (!args) return sanitizeUserHomePath(event.summary);
 
-  const workflow = args.workflow ?? 'production';
-  const section = args.section ?? 'start';
+  let workflow: unknown;
+  let section: unknown;
+  if (isLegacyWorkflow) {
+    workflow = args.workflow ?? 'production';
+    section = args.section ?? 'start';
+  } else {
+    if (args.kind !== 'workflows' || (args.action !== undefined && args.action !== 'get') || typeof args.id !== 'string') {
+      return sanitizeUserHomePath(event.summary);
+    }
+    const cleanId = args.id
+      .replace(/^(?:opendesign|openmotion):\/\/workflow\//, '')
+      .replace(/^skills\/opendesign\/references\//, '')
+      .replace(/\.md$/i, '');
+    const parts = cleanId.split('/');
+    workflow = parts[0];
+    section = parts[1] ?? 'start';
+  }
   if (typeof workflow !== 'string' || typeof section !== 'string') return sanitizeUserHomePath(event.summary);
   if (workflow === 'game' && Object.hasOwn(gameGuideSections, section)) return t(gameGuideSections[section]);
   if (workflow === 'media') {
@@ -546,10 +663,25 @@ function isReadOnlyPrepTool(
   if (!options.includeRunning && event.status === 'running') return false;
   if (!options.includeFailed && (event.status === 'failed' || isFailedGameValidation(event))) return false;
   if (isAgentMemoryShellCommand(event)) return true;
-
-  const tool = (event.tool ?? '').replace(/^mcp_+openmotion_+/, '');
   if (
-    tool === 'openmotion_read_workflow'
+    event.readOnly === true
+    && event.progressKey !== 'job:status'
+    && event.progressKey !== 'job:wait_all'
+    && event.progressKey !== 'job_read:status'
+    && event.progressKey !== 'job_read:wait_all'
+    && !event.progressKey?.startsWith('verify:')
+  ) {
+    return true;
+  }
+
+  const tool = normalizeOpenMotionToolName(event.tool ?? '');
+  if (
+    tool === 'opendesign_discover'
+    || tool === 'opendesign_catalog'
+    || tool === 'opendesign_project_read'
+    || tool === 'opendesign_file_read'
+    || tool === 'opendesign_asset_read'
+    || tool === 'openmotion_read_workflow'
     || tool === 'openmotion_capability_discover'
     || tool === 'openmotion_asset_models'
     || tool === 'openmotion_game_get'
@@ -581,11 +713,25 @@ function isReadOnlyPrepTool(
     // Deliberately exclude "status" because media generation polling waits up to 55s and delivers artifacts.
     return action === 'list' || action === 'get' || action === 'read';
   }
-  if (tool === 'openmotion_job_manage') {
+  if (tool === 'openmotion_job_manage' || tool === 'opendesign_job_read') {
     return action === 'list';
   }
   if (tool === 'openmotion_game_wechat') {
     return action === 'status';
+  }
+  if (tool === 'opendesign_publish') {
+    return (args?.target === 'wechat_minigame' && action === 'status')
+      || (args?.target === 'cloud_web' && (action === 'deploy_status' || action === 'status' || action === 'list'));
+  }
+  if (tool === 'opendesign_studio_action') {
+    const params = args?.params && typeof args.params === 'object' && !Array.isArray(args.params)
+      ? args.params as Record<string, unknown>
+      : {};
+    const sub = typeof params.subAction === 'string' ? params.subAction : typeof params.action === 'string' ? params.action : '';
+    return action === 'open_in'
+      || (action === 'trailer' && sub === 'status')
+      || (action === 'tune' && (sub === 'get' || event.operation === 'tune:get'))
+      || (action === 'comments' && sub === 'list');
   }
   return event.category === 'file_read';
 }
@@ -598,11 +744,17 @@ function presentProgressiveToolStatus(
   if (event && isReadOnlyPrepTool(event, { includeRunning: true, includeFailed: true })) {
     return t('Preparing workflow guides & environment…');
   }
-  const normalized = toolName.replace(/^mcp_+openmotion_+/, '');
+  const normalized = normalizeOpenMotionToolName(toolName);
   const args = parseToolInputArgs(event?.inputPreview);
   const action = typeof args?.action === 'string' ? args.action : '';
+  const studio = typeof args?.studio === 'string' ? args.studio : (event?.domain ?? '');
   if (
-    normalized === 'openmotion_read_workflow'
+    normalized === 'opendesign_discover'
+    || normalized === 'opendesign_catalog'
+    || normalized === 'opendesign_project_read'
+    || normalized === 'opendesign_file_read'
+    || normalized === 'opendesign_asset_read'
+    || normalized === 'openmotion_read_workflow'
     || normalized === 'openmotion_capability_discover'
     || normalized === 'openmotion_asset_models'
     || normalized === 'openmotion_game_get'
@@ -618,40 +770,76 @@ function presentProgressiveToolStatus(
   ) {
     return t('Preparing workflow guides & environment…');
   }
+
+  const gameAction = resolveCanonicalGameToolAction(normalized, args ?? {})
+    ?? (event?.domain === 'game' && event.progressKey === 'project_write:create' ? 'create'
+      : event?.domain === 'game' && event.progressKey === 'file_write:write' ? 'write_files'
+      : event?.progressKey === 'verify:validate' ? 'validate'
+      : event?.progressKey === 'verify:simulate' ? 'simulate'
+      : event?.progressKey === 'verify:playtest' ? 'playtest'
+      : event?.progressKey === 'studio_action:capture_cover' ? 'capture_cover'
+      : event?.domain === 'game' && (event.progressKey === 'project_write:update_meta' || event.progressKey === 'project_write:set_status') ? 'update_meta'
+      : event?.progressKey === 'publish:local_market' ? 'publish'
+      : undefined);
+
+  if (gameAction) {
+    switch (gameAction) {
+      case 'create':
+      case 'duplicate':
+        return t('Creating game project…');
+      case 'write_files':
+        return t('Writing game source files…');
+      case 'validate':
+        return t('Validating game build…');
+      case 'simulate':
+        return t('Simulating game logic…');
+      case 'playtest':
+        return t('Playtesting game…');
+      case 'capture_cover':
+        return t('Capturing game cover…');
+      case 'update_meta':
+      case 'set_status':
+      case 'tune':
+        return t('Updating game details…');
+      case 'publish':
+      case 'wechat':
+        return t('Publishing game…');
+      case 'get':
+      case 'list':
+      case 'read_file':
+        return t('Preparing workflow guides & environment…');
+      default:
+        break;
+    }
+  }
+
   switch (normalized) {
-    case 'openmotion_game_create':
-      return t('Creating game project…');
-    case 'openmotion_game_write_files':
-      return t('Writing game source files…');
-    case 'openmotion_game_validate':
-      return t('Validating game build…');
-    case 'openmotion_game_simulate':
-      return t('Simulating game logic…');
-    case 'openmotion_game_playtest':
-      return t('Playtesting game…');
-    case 'openmotion_game_capture_cover':
-      return t('Capturing game cover…');
-    case 'openmotion_game_update_meta':
-    case 'openmotion_game_set_status':
-      return t('Updating game details…');
-    case 'openmotion_game_publish':
-      return t('Publishing game…');
-    case 'openmotion_capability_run':
-      return t('Generating media assets…');
     case 'openmotion_media_use':
       if (action === 'generate') return t('Generating media assets…');
       return t('Preparing workflow guides & environment…');
     case 'openmotion_assets_use':
     case 'openmotion_assets':
       if (action === 'generate') return t('Generating media assets…');
-      if (action === 'status') return t('Waiting for media generation…');
+      if (action === 'status' || action === 'wait_all') return t('Waiting for media generation…');
       if (action === 'list' || action === 'get' || action === 'read') {
         return t('Preparing workflow guides & environment…');
       }
       return t('Working on your request…');
     case 'openmotion_job_manage':
-      if (action === 'status' || action === 'resume') return t('Waiting for media generation…');
-      if (action === 'list') return t('Preparing workflow guides & environment…');
+    case 'opendesign_job_read':
+    case 'opendesign_job_write':
+      if (
+        action === 'status'
+        || action === 'wait_all'
+        || action === 'resume'
+        || event?.progressKey === 'job_read:status'
+        || event?.progressKey === 'job_read:wait_all'
+      ) {
+        return t('Waiting for media generation…');
+      }
+      if (action === 'list' || event?.progressKey === 'job_read:list') {
+        return t('Preparing workflow guides & environment…');
+      }
       return t('Working on your request…');
     case 'openmotion_design_project':
       if (action === 'create') return t('Creating design project…');
@@ -668,6 +856,27 @@ function presentProgressiveToolStatus(
       return t('Updating Motion composition…');
     case 'openmotion_export_request':
       return t('Exporting video…');
+    case 'opendesign_project_write':
+      if (studio === 'design' && (action === 'create' || event?.operation === 'create')) return t('Creating design project…');
+      if (studio === 'motion' && (action === 'create' || event?.operation === 'create')) return t('Creating Motion project…');
+      return t('Working on your request…');
+    case 'opendesign_file_write':
+      if (studio === 'design') return t('Updating design source…');
+      if (studio === 'motion') return t('Updating Motion composition…');
+      return t('Working on your request…');
+    case 'opendesign_studio_action':
+      if (studio === 'motion' && (action === 'export' || event?.progressKey === 'studio_action:export')) {
+        return t('Exporting video…');
+      }
+      return t('Working on your request…');
+    case 'opendesign_publish':
+      if (args?.target === 'cloud_web' || event?.progressKey === 'publish:cloud_web') {
+        return studio === 'game' ? t('Publishing game…') : t('Publishing…');
+      }
+      if (args?.target === 'local_market' || args?.target === 'wechat_minigame') {
+        return t('Publishing game…');
+      }
+      return t('Working on your request…');
     default:
       return t('Working on your request…');
   }
@@ -699,6 +908,42 @@ function resolveConsumerLiveActivity(
   const runningTools = turn.workItems
     .map(item => (item.role === 'tool' ? item.toolEvent : undefined))
     .filter((ev): ev is SuperAgentToolEvent => Boolean(ev && ev.status === 'running'));
+  const isMediaGenerationTool = (ev: SuperAgentToolEvent): boolean => {
+    const tool = normalizeOpenMotionToolName(ev.tool ?? '');
+    return tool === 'opendesign_capability_run'
+      || tool === 'opendesign_job_read'
+      || tool === 'opendesign_job_write'
+      || tool === 'openmotion_capability_run'
+      || tool === 'openmotion_media_use'
+      || tool === 'openmotion_assets'
+      || tool === 'openmotion_assets_use'
+      || tool === 'openmotion_job_manage'
+      || tool === 'opendesign_capability_run'
+      || tool === 'opendesign_job_read'
+      || tool === 'opendesign_job_write';
+  };
+  const runningNonMediaSubstantive = [...runningTools].reverse().find(
+    ev => !isReadOnlyPrepTool(ev, { includeRunning: true, includeFailed: true }) && !isMediaGenerationTool(ev),
+  );
+  if (runningNonMediaSubstantive) {
+    return {
+      icon: 'loader-4-line',
+      spinning: true,
+      text: presentProgressiveToolStatus(t, runningNonMediaSubstantive.tool, runningNonMediaSubstantive),
+    };
+  }
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
+    job => job.state === 'running' || job.state === 'queued',
+  );
+  if (activeMediaJob) {
+    const stageLabel = formatLiveMediaStageLabel(t, activeMediaJob);
+    const title = activeMediaJob.title?.trim();
+    return {
+      icon: 'loader-4-line',
+      spinning: true,
+      text: title ? `${stageLabel} · ${title}` : stageLabel,
+    };
+  }
   if (runningTools.length > 0) {
     const runningSubstantive = [...runningTools].reverse().find(
       ev => !isReadOnlyPrepTool(ev, { includeRunning: true, includeFailed: true }),
@@ -903,9 +1148,6 @@ function ProgressNoteStepRow({
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
-      <span className="om-sa-progress-note-dot" aria-hidden="true">
-        <RemixIcon name="chat-1-line" size={13} />
-      </span>
       <div className="om-sa-progress-note-body">
         <SimpleMarkdown
           content={cleaned}
@@ -1010,7 +1252,9 @@ function ReasoningStepRow({
       <span className="om-sa-reasoning-icon" data-streaming={isStreaming || undefined}>
         <RemixIcon name={isStreaming ? 'loader-4-line' : 'sparkling-line'} size={14} />
       </span>
-      <span className="om-sa-reasoning-label">{durationLabel}</span>
+      <span className={isStreaming ? 'om-sa-reasoning-label om-sa-shimmer-text' : 'om-sa-reasoning-label'}>
+        {durationLabel}
+      </span>
       {!isStreaming && message.text && (
         <span className="om-sa-tool-summary">{message.text.slice(0, 120)}</span>
       )}
@@ -1067,6 +1311,8 @@ function WorkLogSection({
   engineLabel,
   activity,
   onOpenArtifactId,
+  onNotify,
+  onOpenInAssets,
   onCopyText,
   onOpenWebUrl,
   onOpenFilePath,
@@ -1081,6 +1327,8 @@ function WorkLogSection({
   engineLabel?: string;
   activity?: SuperAgentChat['turnActivity'];
   onOpenArtifactId: (artifactId: string) => void;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void;
+  onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onCopyText?: (text: string) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -1108,8 +1356,9 @@ function WorkLogSection({
 
   const expanded = userToggled ?? shouldAutoExpand;
   const showInlineLive = isActiveTurn && !hasPendingApproval && !hideInlineStatus;
+  const liveMediaJobs = isActiveTurn ? (effectiveActivity?.liveMediaJobs ?? []) : [];
 
-  if (!turn.workItems.length && !showInlineLive) return null;
+  if (!turn.workItems.length && !turn.commentaryItems.length && !showInlineLive && !liveMediaJobs.length) return null;
 
   const toolCount = turn.workItems.filter(m => m.role === 'tool').length;
   const stepCount = turn.workItems.length;
@@ -1149,14 +1398,15 @@ function WorkLogSection({
   const showConsumerLiveDigest = isConsumerCreativeTurn
     && !expanded
     && isActiveTurn
-    && showInlineLive
-    && turn.assistantItems.length === 0;
+    && turn.assistantItems.length === 0
+    && (showInlineLive || turn.commentaryItems.length > 0);
+
+  type DigestMilestone = { id: string; label: string; artifactId?: string };
+  type ChronologicalDigestBlock =
+    | { kind: 'commentary'; message: SuperAgentMessage }
+    | { kind: 'milestones'; id: string; items: DigestMilestone[]; showPrepCompleted: boolean };
 
   const consumerDigest = showConsumerLiveDigest ? (() => {
-    const progressNotes = turn.timelineEntries.filter(
-      entry => entry.role === 'assistant' && Boolean(entry.text.trim()),
-    );
-    const latestNote = progressNotes[progressNotes.length - 1];
     const lastArtifactEntryById = new Map<string, string>();
     for (const entry of turn.workItems) {
       if (entry.toolEvent?.artifactId) {
@@ -1164,31 +1414,54 @@ function WorkLogSection({
       }
     }
 
-    const milestoneByLabel = new Map<string, { id: string; label: string; artifactId?: string }>();
-    let completedPrepCount = 0;
-    for (const entry of turn.workItems) {
+    const blocks: ChronologicalDigestBlock[] = [];
+    let segMilestones = new Map<string, DigestMilestone>();
+    let segPrepCount = 0;
+    let segFirstId = '';
+
+    const flushToolSegment = () => {
+      const items = [...segMilestones.values()].slice(-3);
+      const showPrepCompleted = items.length === 0 && segPrepCount >= 2;
+      if (items.length > 0 || showPrepCompleted) {
+        blocks.push({
+          kind: 'milestones',
+          id: segFirstId || `seg-${blocks.length}`,
+          items,
+          showPrepCompleted,
+        });
+      }
+      segMilestones = new Map();
+      segPrepCount = 0;
+      segFirstId = '';
+    };
+
+    for (const entry of turn.timelineEntries) {
+      if (entry.role === 'assistant' && entry.text.trim()) {
+        flushToolSegment();
+        blocks.push({ kind: 'commentary', message: entry });
+        continue;
+      }
       if (entry.role !== 'tool' || !entry.toolEvent) continue;
       const ev = entry.toolEvent;
       if (ev.status !== 'completed' || isFailedGameValidation(ev)) continue;
+      if (!segFirstId) segFirstId = entry.id;
       if (isReadOnlyPrepTool(ev)) {
-        completedPrepCount += 1;
+        segPrepCount += 1;
         continue;
       }
       const label = t(ev.label || entry.text);
       const artifactId = ev.artifactId && lastArtifactEntryById.get(ev.artifactId) === entry.id
         ? ev.artifactId
         : undefined;
-      milestoneByLabel.delete(label);
-      milestoneByLabel.set(label, { id: entry.id, label, artifactId });
+      segMilestones.delete(label);
+      segMilestones.set(label, { id: entry.id, label, artifactId });
     }
-    const recentMilestones = [...milestoneByLabel.values()].slice(-3);
-    const liveActivity = resolveConsumerLiveActivity(t, { chat, turn, sending, engineLabel });
-    return {
-      latestNote,
-      recentMilestones,
-      showPrepCompleted: recentMilestones.length === 0 && completedPrepCount >= 2,
-      liveActivity,
-    };
+    flushToolSegment();
+
+    const liveActivity = showInlineLive
+      ? resolveConsumerLiveActivity(t, { chat, turn, sending, engineLabel })
+      : null;
+    return { blocks, liveActivity };
   })() : null;
 
   return (
@@ -1221,61 +1494,80 @@ function WorkLogSection({
       </Button>
       {consumerDigest && (
         <div className="om-sa-live-digest">
-          {consumerDigest.latestNote && (
-            <ProgressNoteStepRow
-              message={consumerDigest.latestNote}
-              onCopyText={onCopyText}
-              onOpenWebUrl={onOpenWebUrl}
-              onOpenFilePath={onOpenFilePath}
-            />
+          {consumerDigest.blocks.map(block => {
+            if (block.kind === 'commentary') {
+              const msg = block.message;
+              return (
+                <article
+                  key={msg.id}
+                  className="om-sa-message om-sa-live-commentary-item"
+                  data-role="assistant"
+                  data-commentary="live"
+                  data-streaming={msg.status === 'streaming' ? 'true' : undefined}
+                >
+                  <div className="om-sa-message-body">
+                    <div className="om-sa-assistant-content">
+                      <SimpleMarkdown
+                        content={normalizeInternalJargon(msg.text.trim(), t)}
+                        onCopyCode={onCopyText}
+                        onOpenWebUrl={onOpenWebUrl}
+                        onOpenFilePath={onOpenFilePath}
+                      />
+                    </div>
+                  </div>
+                </article>
+              );
+            }
+            if (planTotal > 0) return null;
+            return (
+              <div key={block.id} className="om-sa-live-milestone-group">
+                {block.items.map(milestone => (
+                  <div key={milestone.id} className="om-sa-live-milestone-row">
+                    <span className="om-sa-live-milestone-icon" aria-hidden="true">
+                      <RemixIcon name="check-line" size={14} />
+                    </span>
+                    <span className="om-sa-live-milestone-label">{milestone.label}</span>
+                    {milestone.artifactId && (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-sa-tool-view-btn"
+                        onClick={() => onOpenArtifactId(milestone.artifactId!)}
+                      >
+                        <span>{t('View in Viewer')}</span>
+                        <RemixIcon name="arrow-right-up-line" size={13} />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+                {block.showPrepCompleted && (
+                  <div className="om-sa-live-milestone-row" data-kind="prep">
+                    <span className="om-sa-live-milestone-icon" aria-hidden="true">
+                      <RemixIcon name="book-open-line" size={14} />
+                    </span>
+                    <span className="om-sa-live-milestone-label">
+                      {t('Reviewed workflow guides & project context')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {planTotal > 0 && <LivePlanCard plan={chat.turnActivity?.plan} />}
+          {consumerDigest.liveActivity && (
+            <div className="om-sa-live-reply-phase" role="status" aria-live="polite">
+              <span
+                className="om-sa-live-reply-icon"
+                data-spinning={consumerDigest.liveActivity.spinning || undefined}
+                aria-hidden="true"
+              >
+                <RemixIcon name={consumerDigest.liveActivity.icon} size={14} />
+              </span>
+              <span className="om-sa-live-status-label om-sa-shimmer-text">
+                {consumerDigest.liveActivity.text}
+              </span>
+            </div>
           )}
-          {planTotal > 0 ? (
-            <LivePlanCard plan={chat.turnActivity?.plan} />
-          ) : (
-            <>
-              {consumerDigest.recentMilestones.map(milestone => (
-                <div key={milestone.id} className="om-sa-live-milestone-row">
-                  <span className="om-sa-live-milestone-icon" aria-hidden="true">
-                    <RemixIcon name="check-line" size={14} />
-                  </span>
-                  <span className="om-sa-live-milestone-label">{milestone.label}</span>
-                  {milestone.artifactId && (
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-sa-tool-view-btn"
-                      onClick={() => onOpenArtifactId(milestone.artifactId!)}
-                    >
-                      <span>{t('View in Viewer')}</span>
-                      <RemixIcon name="arrow-right-up-line" size={13} />
-                    </Button>
-                  )}
-                </div>
-              ))}
-              {consumerDigest.showPrepCompleted && (
-                <div className="om-sa-live-milestone-row" data-kind="prep">
-                  <span className="om-sa-live-milestone-icon" aria-hidden="true">
-                    <RemixIcon name="book-open-line" size={14} />
-                  </span>
-                  <span className="om-sa-live-milestone-label">
-                    {t('Reviewed workflow guides & project context')}
-                  </span>
-                </div>
-              )}
-            </>
-          )}
-          <div className="om-sa-live-reply-phase" role="status" aria-live="polite">
-            <span
-              className="om-sa-live-reply-icon"
-              data-spinning={consumerDigest.liveActivity.spinning || undefined}
-              aria-hidden="true"
-            >
-              <RemixIcon name={consumerDigest.liveActivity.icon} size={14} />
-            </span>
-            <span className="om-sa-live-status-label om-sa-shimmer-text">
-              {consumerDigest.liveActivity.text}
-            </span>
-          </div>
         </div>
       )}
       {expanded && (
@@ -1292,13 +1584,12 @@ function WorkLogSection({
                 lastArtifactEntryById.set(ev.artifactId, cur.id);
               }
               if (ev && ev.status === 'failed' && !isFailedGameValidation(ev)) {
-                const curTool = (ev.tool ?? '').replace(/^mcp_+openmotion_+/, '');
+                const curHealKey = toolHealKey(ev);
                 const laterEntries = entries.slice(i + 1);
-                const healedSameTool = Boolean(curTool) && laterEntries.some(later => {
+                const healedSameTool = Boolean(curHealKey) && laterEntries.some(later => {
                   const lev = later.toolEvent;
                   if (!lev) return false;
-                  const lTool = (lev.tool ?? '').replace(/^mcp_+openmotion_+/, '');
-                  return lTool === curTool && lev.status === 'completed' && !isFailedGameValidation(lev);
+                  return toolHealKey(lev) === curHealKey && lev.status === 'completed' && !isFailedGameValidation(lev);
                 });
                 const hasLaterProgress = laterEntries.some(later =>
                   (later.role === 'tool' && later.toolEvent?.status === 'completed' && !isFailedGameValidation(later.toolEvent))
@@ -1396,6 +1687,15 @@ function WorkLogSection({
           )}
           {showInlineLive && <LivePlanCard plan={chat.turnActivity?.plan} />}
         </div>
+      )}
+      {liveMediaJobs.length > 0 && (
+        <LiveMediaShelf
+          jobs={liveMediaJobs}
+          artifacts={chat.artifacts}
+          onOpenArtifactId={onOpenArtifactId}
+          onNotify={onNotify}
+          onOpenInAssets={onOpenInAssets}
+        />
       )}
     </div>
   );
@@ -1923,6 +2223,11 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  agentRecovery,
+  onSignInAgent,
+  onSwitchAgent,
+  onRetryTurn,
+  renderTurnFooter,
 }: {
   chat: SuperAgentChat;
   busy: boolean;
@@ -1950,6 +2255,12 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
+  agentRecovery?: SuperAgentAuthRecovery;
+  onSignInAgent?: () => void;
+  onSwitchAgent?: (engineId: string) => void;
+  onRetryTurn?: () => void;
+  renderTurnFooter?: (turnIndex: number, isLastTurn: boolean) => ReactNode;
 }) {
   const { t, locale } = useI18n();
   const [localTurnFeedback, setLocalTurnFeedback] = useState<Record<string, SuperAgentTurnFeedback | null>>({});
@@ -2074,8 +2385,19 @@ export function ExecutionTimeline({
       }
     }
   };
-  const turns = useMemo(() => groupMessagesIntoTurns(chat), [chat]);
+  const isChatActive = busy || sending;
+  const turns = useMemo(() => groupMessagesIntoTurns(chat, isChatActive), [chat, isChatActive]);
+  const latestTuningCardId = useMemo(() => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const cards = turns[i]!.tuningCards;
+      if (cards.length > 0) return cards[cards.length - 1]!.id;
+    }
+    return null;
+  }, [turns]);
+  const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
+  const lastTurnActionCards = lastTurn?.actionCards ?? [];
+  const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showInterruptedCard = !busy && !sending && !chat.error && (
     chat.state === 'cancelled'
     || (chat.state === 'idle' && Boolean(lastTurn) && lastTurn.workItems.length > 0 && lastTurn.assistantItems.length === 0 && lastTurn.artifacts.length === 0)
@@ -2090,10 +2412,11 @@ export function ExecutionTimeline({
   ].filter(Boolean).join(' · ');
 
   return (
+    <PreviewLinkContext.Provider value={{ chatId: chat.id, onNotify }}>
     <div className="om-sa-message-list">
       {turns.map((turn, idx) => {
         const isLastTurn = idx === turns.length - 1;
-        const isActiveTurn = (busy || sending) && isLastTurn;
+        const isActiveTurn = isChatActive && isLastTurn;
         const combinedAssistantText = turn.assistantItems.map(m => m.text).filter(Boolean).join('\n\n');
 
         return (
@@ -2172,15 +2495,22 @@ export function ExecutionTimeline({
               engineLabel={engineLabel}
               activity={isActiveTurn ? chat.turnActivity : undefined}
               onOpenArtifactId={onOpenArtifactId}
+              onNotify={onNotify}
+              onOpenInAssets={onOpenInAssets}
               onCopyText={onCopyText}
               onOpenWebUrl={onOpenWebUrl}
               onOpenFilePath={onOpenFilePath}
             />
 
             {(() => {
-              const deliverableArtifacts = !isActiveTurn
-                ? turn.artifacts.filter(artifact => artifact.kind !== 'workspace-file')
-                : [];
+              const storeImages = taptapStoreImages(turn.workItems, turn.artifacts);
+              const otherArtifacts = storeImages
+                ? turn.artifacts.filter(artifact => artifact.kind !== 'asset-image')
+                : turn.artifacts;
+              const presentations = otherArtifacts.filter(artifact => explicitIds.has(artifact.id));
+              const deliverableArtifacts = isActiveTurn ? [] : [...otherArtifacts.filter(artifact =>
+                (artifact.kind !== 'workspace-file' || Boolean(artifact.downloadUrl)) && !explicitIds.has(artifact.id),
+              ), ...(storeImages ?? [])];
               const isConsumerCreativeTurn = Boolean(chat.intent && chat.intent !== 'coding');
               const primaryKinds = new Set<SuperAgentArtifact['kind']>([
                 'game-project',
@@ -2192,6 +2522,7 @@ export function ExecutionTimeline({
                 'asset-image',
                 'asset-audio',
                 'asset-video',
+                'asset-3d',
               ]);
               const primaryArtifacts = deliverableArtifacts.filter(artifact => primaryKinds.has(artifact.kind));
               const hasPrimaryProject = primaryArtifacts.length > 0;
@@ -2206,6 +2537,7 @@ export function ExecutionTimeline({
               const supportingAssets = hasPrimaryProject
                 ? deliverableArtifacts.filter(artifact => supportingKinds.has(artifact.kind))
                 : [];
+              const heroPreviewGallery = heroDeliverables.filter(isLightboxMediaArtifact);
               const useHeroSingleLayout =
                 heroDeliverables.length === 1
                 && (
@@ -2240,6 +2572,7 @@ export function ExecutionTimeline({
                         <ArtifactDeliverableCard
                           key={artifact.id}
                           artifact={artifact}
+                          previewGallery={heroPreviewGallery}
                           chatId={chat.id}
                           layout={useHeroSingleLayout ? 'hero' : 'default'}
                           isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
@@ -2257,22 +2590,12 @@ export function ExecutionTimeline({
                   )}
 
                   {supportingAssets.length > 0 && (
-                    <div className="om-sa-supporting-assets" role="region" aria-label={t('Supporting assets ({count})', { count: supportingAssets.length })}>
-                      <div className="om-sa-supporting-head">
-                        <span>{t('Supporting assets ({count})', { count: supportingAssets.length })}</span>
-                      </div>
-                      <div className="om-sa-supporting-list">
-                        {supportingAssets.map(asset => (
-                          <SupportingAssetRow
-                            key={asset.id}
-                            artifact={asset}
-                            onOpenArtifactId={onOpenArtifactId}
-                            onNotify={onNotify}
-                            onOpenInAssets={onOpenInAssets}
-                          />
-                        ))}
-                      </div>
-                    </div>
+                    <SupportingAssetsSection
+                      assets={supportingAssets}
+                      onOpenArtifactId={onOpenArtifactId}
+                      onNotify={onNotify}
+                      onOpenInAssets={onOpenInAssets}
+                    />
                   )}
                 </div>
               ) : null;
@@ -2280,9 +2603,12 @@ export function ExecutionTimeline({
               return (
                 <>
                   {turn.assistantItems.map(msg => {
-                    const cleanedContent = deliverableArtifacts.length > 0
-                      ? normalizeInternalJargon(stripRedundantDeliverableInlineLinks(msg.text, deliverableArtifacts), t)
-                      : normalizeInternalJargon(msg.text, t);
+                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
+                      msg.text, [...deliverableArtifacts, ...presentations],
+                    );
+                    const cleanedContent = normalizeInternalJargon(
+                      stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
+                    );
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">
@@ -2299,9 +2625,9 @@ export function ExecutionTimeline({
                     );
                   })}
 
-                  {isLastTurn && turn.actionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0) && (
+                  {isLastTurn && lastTurnActionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0) && (
                     <div className="om-sa-action-cards">
-                      {turn.actionCards.map(card => (
+                      {lastTurnActionCards.map(card => (
                         <TurnActionCard
                           key={card.id}
                           card={card}
@@ -2311,6 +2637,40 @@ export function ExecutionTimeline({
                           onOpenSettings={onOpenActionCardSettings}
                         />
                       ))}
+                    </div>
+                  )}
+
+                  {turn.tuningCards.length > 0 && (
+                    <div className="om-sa-tuning-cards">
+                      {turn.tuningCards.map(card => (
+                        <InlineTuningCard
+                          key={card.id}
+                          card={card}
+                          isLatest={card.id === latestTuningCardId}
+                          onOpenArtifactId={onOpenArtifactId}
+                          onNotify={onNotify}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {presentations.length > 0 && (
+                    <div className="om-sa-presented-assets">
+                      {presentations.map(artifact => {
+                        const name = artifact.filePath?.split(/[\\/]/).pop() || artifact.title;
+                        const label = [name, artifact.animation].filter(Boolean).join(' · ');
+                        return (
+                          <PreviewLink
+                            key={artifact.id}
+                            artifact={artifact}
+                            label={`${t('Open in Viewer')}: ${label}`}
+                            current={activeViewerArtifactId === artifact.id}
+                            onOpen={() => onOpenArtifactId(artifact.id)}
+                          >
+                            {label}
+                          </PreviewLink>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -2477,6 +2837,7 @@ export function ExecutionTimeline({
                 </>
               );
             })()}
+            {renderTurnFooter?.(idx, isLastTurn)}
           </div>
         );
       })}
@@ -2495,7 +2856,29 @@ export function ExecutionTimeline({
             : null
       )}
 
-      {chat.error && (() => {
+      {chat.error && chat.errorCode === 'AUTH_ERROR' && (
+        <AgentAuthErrorCard
+          recovery={agentRecovery ?? { agentLabel: engineLabel || chat.engine, alternatives: [] }}
+          rawError={chat.error}
+          disabled={continueDisabled || busy || sending}
+          switchDisabled={busy || sending}
+          onSignIn={onSignInAgent}
+          onSwitch={onSwitchAgent}
+          onRetry={onRetryTurn}
+          onCopyText={onCopyText}
+        />
+      )}
+
+      {chat.error && chat.errorCode === 'TIMEOUT' && chat.turnLimitReached && (
+        <TurnTimeoutCard
+          chat={chat}
+          rawError={chat.error}
+          disabled={continueDisabled || busy || sending}
+          onContinue={onContinue}
+        />
+      )}
+
+      {chat.error && chat.errorCode !== 'AUTH_ERROR' && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const formattedErr = formatConsumerChatError(chat.error, t);
         return (
           <div className="om-sa-error-card" role="alert">
@@ -2557,22 +2940,89 @@ export function ExecutionTimeline({
         />
       ))}
     </div>
+    </PreviewLinkContext.Provider>
   );
 }
 
-function actionCardMeta(kind: SuperAgentActionCard['kind']): {
+function isMonetizationActionCard(card: SuperAgentActionCard): boolean {
+  return card.kind === 'sign_in'
+    || card.kind === 'upgrade_free'
+    || card.kind === 'upgrade_go'
+    || card.kind === 'upgrade_tier'
+    || card.kind === 'top_up'
+    || card.kind === 'concurrency_limit'
+    || card.kind === 'billing_attention'
+    || card.kind === 'web_publish_sign_in';
+}
+
+function formatPlanDisplayName(plan?: string): string {
+  const clean = plan?.trim();
+  if (!clean) return 'Plus';
+  const lower = clean.toLowerCase();
+  if (lower === 'plus') return 'Plus';
+  if (lower === 'pro') return 'Pro';
+  if (lower === 'max') return 'Max';
+  if (lower === 'go') return 'Go';
+  if (lower === 'free') return 'Free';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+function shouldSuppressPausedCardForMonetization(chat: SuperAgentChat, cards: SuperAgentActionCard[]): boolean {
+  if (!chat.error || !cards.some(isMonetizationActionCard)) return false;
+  if (chat.errorCode === 'TIMEOUT' || chat.errorCode === 'SPAWN_FAILED' || chat.errorCode === 'PROCESS_EXITED') {
+    return false;
+  }
+  if (chat.errorCode === 'RATE_LIMITED' && cards.some(c => c.kind === 'concurrency_limit')) {
+    return true;
+  }
+  return matchesSuperAgentMonetizationError(chat.error, cards);
+}
+
+function actionCardMeta(card: SuperAgentActionCard): {
   icon: string;
   title: string;
   description: string;
+  descriptionParams?: Record<string, string | number>;
   cta: string;
+  tag?: string;
 } {
-  switch (kind) {
+  switch (card.kind) {
+    case 'concurrency_limit':
+      return {
+        icon: 'stack-line',
+        title: 'Concurrency limit reached',
+        description: card.activeCount != null && card.limitCount != null
+          ? 'You have {active} of {limit} concurrent tasks running. Wait for a task to finish or upgrade for higher concurrency.'
+          : 'Your current plan reached its concurrent task limit. Wait a moment or upgrade for more parallel builds.',
+        ...(card.activeCount != null && card.limitCount != null
+          ? { descriptionParams: { active: card.activeCount, limit: card.limitCount } }
+          : {}),
+        cta: 'Upgrade plan',
+        tag: 'Parallel Builds',
+      };
+    case 'upgrade_tier':
+      return {
+        icon: 'flashlight-line',
+        title: 'Upgrade plan for this model',
+        description: "Your current plan does not include this model or capability. Upgrade to a higher tier and I'll continue automatically.",
+        cta: 'Upgrade plan',
+        tag: card.currentPlan?.toLowerCase() === 'pro' ? 'Pro → Max' : 'Plus → Pro',
+      };
+    case 'billing_attention':
+      return {
+        icon: 'error-warning-line',
+        title: 'Billing needs attention',
+        description: "Your OpenDesign subscription payment couldn't be processed. Update your payment method and I'll continue automatically.",
+        cta: 'Update payment',
+        tag: 'Payment due',
+      };
     case 'top_up':
       return {
         icon: 'error-warning-line',
         title: 'Top up OpenDesign balance',
         description: "Your OpenDesign balance is too low to generate media. Top up your credits and I'll continue automatically.",
         cta: 'Top up credits',
+        tag: 'Credits required',
       };
     case 'configure_key':
     default:
@@ -2590,7 +3040,10 @@ function actionCardHookId(kind: SuperAgentActionCard['kind']) {
     case 'sign_in': return 'studio_generate' as const;
     case 'upgrade_free':
     case 'upgrade_go': return 'studio_free_gate' as const;
+    case 'upgrade_tier': return 'failure_card_tier_upgrade' as const;
     case 'top_up': return 'failure_card_topup' as const;
+    case 'concurrency_limit': return 'failure_card_concurrency' as const;
+    case 'billing_attention': return 'failure_card_billing_attention' as const;
     case 'web_publish_sign_in': return 'game_publish_signin' as const;
     default: return null;
   }
@@ -2612,27 +3065,162 @@ function TurnActionCard({
   if (card.kind === 'sign_in' || card.kind === 'upgrade_free' || card.kind === 'upgrade_go' || card.kind === 'web_publish_sign_in') {
     return <AccountHandoffCard card={card} handoffKey={handoffKey} onResume={onResume} onOpenSettings={onOpenSettings} />;
   }
-  return <GateActionCard card={card} handoffKey={handoffKey} onTrigger={onTrigger} onResume={onResume} />;
+  return <GateActionCard card={card} handoffKey={handoffKey} onTrigger={onTrigger} onResume={onResume} onOpenSettings={onOpenSettings} />;
 }
 
-function GateActionCard({
+export type SuperAgentAuthRecovery = {
+  agentLabel: string;
+  /** Terminal command that signs the Agent in, e.g. `codex login`. */
+  loginCommand?: string;
+  /** Agent-specific sign-in hint when it has no login command (e.g. "Run /login in the Agent"). */
+  loginHint?: string;
+  /** Other Agents on this machine that are installed and not signed out. */
+  alternatives: { id: string; label: string }[];
+};
+
+function AgentAuthErrorCard({
+  recovery,
+  rawError,
+  disabled,
+  switchDisabled,
+  onSignIn,
+  onSwitch,
+  onRetry,
+  onCopyText,
+}: {
+  recovery: SuperAgentAuthRecovery;
+  rawError: string;
+  disabled?: boolean;
+  switchDisabled?: boolean;
+  onSignIn?: () => void;
+  onSwitch?: (engineId: string) => void;
+  onRetry?: () => void;
+  onCopyText: (text: string) => void;
+}) {
+  const { t } = useI18n();
+  const agent = recovery.agentLabel;
+  const alternatives = recovery.alternatives.slice(0, 3);
+  return (
+    <div className="om-sa-error-card om-sa-recovery-card" role="alert" data-recovery="auth">
+      <span className="om-sa-error-icon" aria-hidden="true">
+        <RemixIcon name="lock-line" size={18} />
+      </span>
+      <div className="om-sa-error-copy">
+        <strong>{t('{agent} is not signed in', { agent })}</strong>
+        <p className="om-muted" title={rawError}>
+          {t('This turn stopped because {agent} on this computer is not signed in or its sign-in expired. Sign in and retry, or switch to another Agent that is ready.', { agent })}
+        </p>
+        {recovery.loginCommand ? (
+          <div className="om-sa-recovery-command">
+            <span className="om-muted">{t('Run in a terminal:')}</span>
+            <code>{recovery.loginCommand}</code>
+            <IconButton
+              variant="plain"
+              className="om-sa-recovery-copy"
+              aria-label={t('Copy command')}
+              title={t('Copy command')}
+              onClick={() => onCopyText(recovery.loginCommand!)}
+              icon={<RemixIcon name="file-copy-line" size={14} />}
+            />
+          </div>
+        ) : recovery.loginHint ? (
+          <p className="om-muted">{t(recovery.loginHint)}</p>
+        ) : null}
+        <div className="om-sa-recovery-actions">
+          {onSignIn && (
+            <Button variant="plain" className="om-sa-continue-btn" data-primary onClick={onSignIn}>
+              <RemixIcon name="terminal-box-line" size={14} />
+              <span>{t('Sign in to {agent}', { agent })}</span>
+            </Button>
+          )}
+          {onRetry && (
+            <Button variant="plain" className="om-sa-continue-btn" disabled={disabled} onClick={onRetry}>
+              <RemixIcon name="refresh-line" size={14} />
+              <span>{t('Retry')}</span>
+            </Button>
+          )}
+          {onSwitch && alternatives.map(item => (
+            <Button
+              key={item.id}
+              variant="plain"
+              className="om-sa-continue-btn"
+              data-switch-engine={item.id}
+              disabled={switchDisabled}
+              onClick={() => onSwitch(item.id)}
+            >
+              <RemixIcon name="repeat-line" size={14} />
+              <span>{t('Use {agent} instead', { agent: item.label })}</span>
+            </Button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TurnTimeoutCard({
+  chat,
+  rawError,
+  disabled,
+  onContinue,
+}: {
+  chat: SuperAgentChat;
+  rawError: string;
+  disabled?: boolean;
+  onContinue?: () => void;
+}) {
+  const { t } = useI18n();
+  const minutes = Math.round(SUPER_AGENT_TURN_TIMEOUT_MS / 60_000);
+  const lastUserId = [...chat.messages].reverse().find(message => message.role === 'user')?.id;
+  const changedCount = lastUserId ? chat.turnChangedFiles?.[lastUserId]?.length ?? 0 : 0;
+  return (
+    <div className="om-sa-error-card om-sa-recovery-card" role="alert" data-recovery="timeout">
+      <span className="om-sa-error-icon" aria-hidden="true">
+        <RemixIcon name="time-line" size={18} />
+      </span>
+      <div className="om-sa-error-copy">
+        <strong>{t('This turn reached the {minutes}-minute limit', { minutes })}</strong>
+        <p className="om-muted" title={rawError}>
+          {changedCount > 0
+            ? t('Work so far is saved ({count} files changed). Continue picks up in the same session instead of starting over.', { count: changedCount })
+            : t('Work so far is saved. Continue picks up in the same session instead of starting over.')}
+        </p>
+      </div>
+      {onContinue && (
+        <Button
+          variant="plain"
+          className="om-sa-continue-btn"
+          data-primary
+          disabled={disabled}
+          onClick={onContinue}
+        >
+          <RemixIcon name="play-fill" size={14} />
+          <span>{t('Continue')}</span>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function GateActionCard({
   card,
   handoffKey,
   onTrigger,
   onResume,
+  onOpenSettings,
 }: {
   card: SuperAgentActionCard;
   handoffKey?: string;
   onTrigger?: (card: SuperAgentActionCard) => void;
   onResume?: AccountHandoffResume;
+  onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const descriptionId = useId();
-  const meta = actionCardMeta(card.kind);
+  const meta = actionCardMeta(card);
   const hookId = actionCardHookId(card.kind);
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const markCheckoutReturn = useCheckoutReturnRefresh('creative_studio', hookId ?? 'studio_free_gate');
   const reportedRef = useRef(false);
 
   useEffect(() => {
@@ -2645,8 +3233,17 @@ function GateActionCard({
     });
   }, [hookId, entryId, campaign]);
 
-  const isDirectUpgrade = card.kind === 'upgrade_free' || card.kind === 'upgrade_go';
   const isTopUp = card.kind === 'top_up';
+  const isConcurrency = card.kind === 'concurrency_limit';
+  const isTierUpgrade = card.kind === 'upgrade_tier';
+  const isBillingAttention = card.kind === 'billing_attention';
+  const { account } = useAccountSummary({ eager: isTopUp });
+  const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
+    ? formatBalance(account.balance)
+    : null;
+  const quotaPercent = isTopUp && account?.state === 'signed-in'
+    ? quotaShare(account.quota)
+    : null;
 
   function handleTrigger() {
     if (hookId) {
@@ -2670,54 +3267,348 @@ function GateActionCard({
       setEntryId(newCampaignEntryId());
       return;
     }
+    if (isConcurrency) {
+      const clickedId = entryId;
+      openConcurrencyGate({
+        reason: 'concurrency_limit',
+        pageName: 'creative_studio',
+        studioId: 'game',
+        entryId: clickedId,
+        hookId: hookId ?? 'failure_card_concurrency',
+        ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
+        ...(card.limitCount != null ? { limitCount: card.limitCount } : {}),
+        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      });
+      setEntryId(newCampaignEntryId());
+      return;
+    }
+    if (isTierUpgrade) {
+      const clickedId = entryId;
+      openBalanceGate({
+        reason: 'plan_not_included',
+        pageName: 'creative_studio',
+        studioId: 'game',
+        entryId: clickedId,
+        hookId: hookId ?? 'failure_card_tier_upgrade',
+        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      });
+      setEntryId(newCampaignEntryId());
+      return;
+    }
+    if (isBillingAttention) {
+      const clickedId = entryId;
+      openBalanceGate({
+        reason: 'billing_past_due',
+        pageName: 'creative_studio',
+        studioId: 'game',
+        entryId: clickedId,
+        hookId: hookId ?? 'failure_card_billing_attention',
+        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      });
+      setEntryId(newCampaignEntryId());
+      return;
+    }
     onTrigger?.(card);
+  }
+
+  function handleFocusRunningTasks() {
+    if (hookId) {
+      reportEntitlementGateClick(
+        'creative_studio',
+        'view_running_tasks',
+        hookId,
+        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+    }
+    const runningItem = document.querySelector<HTMLElement>('.om-app-sidebar .om-sa-chat-item, .om-app-sidebar [data-state="running"]');
+    if (runningItem) {
+      runningItem.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      runningItem.focus?.();
+    }
+  }
+
+  function handleViewBilling() {
+    if (hookId) {
+      reportEntitlementGateClick(
+        'creative_studio',
+        'view_billing',
+        hookId,
+        { studio_id: 'game', entry_id: entryId, ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}) },
+      );
+    }
+    if (onOpenSettings) {
+      onOpenSettings(card, 'account');
+      return;
+    }
+    openBalanceGate({
+      reason: 'billing_past_due',
+      pageName: 'creative_studio',
+      studioId: 'game',
+      entryId,
+      hookId: hookId ?? 'failure_card_billing_attention',
+      ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+    });
+  }
+
+  const ctaLabel = (isConcurrency || isTierUpgrade) && campaign ? t('Upgrade · 50% OFF') : t(meta.cta);
+
+  if (isTopUp) {
+    return (
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name={meta.icon} size={15} />
+            </span>
+            <strong>{t(meta.title)}</strong>
+          </div>
+          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
+        </div>
+
+        <div className="om-sa-action-card-body om-sa-action-card-copy">
+          <p id={descriptionId}>{t(meta.description)}</p>
+          <div className="om-sa-action-card-kv-list">
+            {balanceText && (
+              <div className="om-sa-action-card-kv">
+                <span>{t('Current balance')}</span>
+                <strong data-tone="warn">{balanceText}</strong>
+              </div>
+            )}
+            {quotaPercent !== null && (
+              <div className="om-sa-action-card-kv">
+                <span>{t('Weekly quota')}</span>
+                <strong>{`${Math.round(quotaPercent * 100)}%`}</strong>
+              </div>
+            )}
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current progress')}</span>
+              <strong>{t('Saved — continues automatically after top-up')}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="om-sa-action-card-foot">
+          <div className="om-sa-action-card-actions">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              onClick={handleTrigger}
+            >
+              {campaign ? t('Upgrade · 50% OFF') : t('More plans')}
+            </Button>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              aria-describedby={descriptionId}
+              onClick={handleTrigger}
+            >
+              <span>{t(meta.cta)}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isConcurrency) {
+    return (
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name={meta.icon} size={15} />
+            </span>
+            <strong>{t(meta.title)}</strong>
+          </div>
+          {meta.tag && <span className="om-sa-action-card-tag">{t(meta.tag)}</span>}
+        </div>
+
+        <div className="om-sa-action-card-body om-sa-action-card-copy">
+          <p id={descriptionId}>{t(meta.description, meta.descriptionParams)}</p>
+          <div className="om-sa-action-card-kv-list">
+            {card.activeCount != null && card.limitCount != null && (
+              <div className="om-sa-action-card-kv">
+                <span>{t('Active tasks')}</span>
+                <strong data-tone="warn">{`${card.activeCount} / ${card.limitCount}`}</strong>
+              </div>
+            )}
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current progress')}</span>
+              <strong>{t('Saved — continues automatically after upgrade')}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="om-sa-action-card-foot">
+          <div className="om-sa-action-card-actions">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              onClick={handleFocusRunningTasks}
+            >
+              {t('View running tasks')}
+            </Button>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              aria-describedby={descriptionId}
+              onClick={handleTrigger}
+            >
+              <span>{ctaLabel}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isTierUpgrade) {
+    const planDisplay = formatPlanDisplayName(card.currentPlan);
+    const requiredTier = card.currentPlan?.toLowerCase() === 'pro' ? 'Max' : t('Pro or above');
+    return (
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M13.2 2.8 5.6 12.2a.9.9 0 0 0 .7 1.45H11v7.55l7.4-9.4a.9.9 0 0 0-.7-1.45H13.2V2.8Z" />
+              </svg>
+            </span>
+            <strong>{t(meta.title)}</strong>
+          </div>
+          <span className="om-sa-action-card-tag">{campaign ? t('50% OFF') : meta.tag}</span>
+        </div>
+
+        <div className="om-sa-action-card-body om-sa-action-card-copy">
+          <p id={descriptionId}>{t(meta.description)}</p>
+          <div className="om-sa-action-card-kv-list">
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current plan')}</span>
+              <strong>{planDisplay}</strong>
+            </div>
+            <div className="om-sa-action-card-kv">
+              <span>{t('Required plan')}</span>
+              <strong>{requiredTier}</strong>
+            </div>
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current progress')}</span>
+              <strong>{t('Saved — continues automatically after upgrade')}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="om-sa-action-card-foot">
+          <div className="om-sa-action-card-actions">
+            {onOpenSettings && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-action-card-ghost om-sa-action-card-btn"
+                onClick={() => onOpenSettings(card, 'api_key')}
+              >
+                {t('Use my own API key')}
+              </Button>
+            )}
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              aria-describedby={descriptionId}
+              onClick={handleTrigger}
+            >
+              <span>{ctaLabel}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isBillingAttention) {
+    return (
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name={meta.icon} size={15} />
+            </span>
+            <strong>{t(meta.title)}</strong>
+          </div>
+          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
+        </div>
+
+        <div className="om-sa-action-card-body om-sa-action-card-copy">
+          <p id={descriptionId}>{t(meta.description)}</p>
+          <div className="om-sa-action-card-kv-list">
+            <div className="om-sa-action-card-kv">
+              <span>{t('Billing status')}</span>
+              <strong data-tone="warn">{t('Payment method required')}</strong>
+            </div>
+            <div className="om-sa-action-card-kv">
+              <span>{t('Current progress')}</span>
+              <strong>{t('Saved — continues automatically once resolved')}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="om-sa-action-card-foot">
+          <div className="om-sa-action-card-actions">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              onClick={handleViewBilling}
+            >
+              {t('View billing')}
+            </Button>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-deliverable-btn om-sa-action-card-btn"
+              data-primary
+              aria-describedby={descriptionId}
+              onClick={handleTrigger}
+            >
+              <span>{t(meta.cta)}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="om-sa-action-card" data-kind={card.kind} role="group" aria-label={t(meta.title)}>
-      <span className="om-sa-action-card-icon" aria-hidden="true">
-        <RemixIcon name={meta.icon} size={18} />
-      </span>
-      <div className="om-sa-action-card-copy">
-        <strong>{t(meta.title)}</strong>
-        <p id={descriptionId}>{t(meta.description)}</p>
+      <div className="om-sa-action-card-main om-sa-action-card-copy">
+        <div className="om-sa-action-card-title">
+          <span className="om-sa-action-card-icon" aria-hidden="true">
+            <RemixIcon name={meta.icon} size={15} />
+          </span>
+          <strong>{t(meta.title)}</strong>
+        </div>
+        <p id={descriptionId}>{t(meta.description, meta.descriptionParams)}</p>
       </div>
-      {isDirectUpgrade ? (
-        <a
-          className="om-sa-deliverable-btn om-sa-action-card-btn"
-          data-primary
-          href={campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' })}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-describedby={descriptionId}
-          onClick={() => {
-            const clickedId = entryId;
-            markCheckoutReturn(clickedId);
-            if (hookId) {
-              reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, {
-                studio_id: 'game',
-                entry_id: clickedId,
-                ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
-              });
-            }
-            window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
-          }}
-        >
-          <span>{campaign ? t('Upgrade · 50% OFF') : t(meta.cta)}</span>
-          <RemixIcon name="external-link-line" size={14} />
-        </a>
-      ) : (isTopUp || onTrigger) && (
-        <Button
-          variant="plain"
-          type="button"
-          className="om-sa-deliverable-btn om-sa-action-card-btn"
-          data-primary
-          aria-describedby={descriptionId}
-          onClick={handleTrigger}
-        >
-          <span>{t(meta.cta)}</span>
-          <RemixIcon name="arrow-right-line" size={14} />
-        </Button>
+
+      {onTrigger && (
+        <div className="om-sa-action-card-actions">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-sa-deliverable-btn om-sa-action-card-btn"
+            data-primary
+            aria-describedby={descriptionId}
+            onClick={handleTrigger}
+          >
+            <span>{t(meta.cta)}</span>
+          </Button>
+        </div>
       )}
     </div>
   );
