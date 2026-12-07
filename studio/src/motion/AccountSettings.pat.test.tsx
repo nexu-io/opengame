@@ -32,13 +32,13 @@ afterEach(() => {
 function makeIntegration(patEnabled: boolean) {
   return buildCloudIntegrationInfo({
     product: 'opengame',
-    publicOrigin: 'https://opengame-cloud.powerformer.net',
+    publicOrigin: 'https://app.example.test',
     version: '1.0.0',
     authMode: 'oidc',
     oauth2Enabled: true,
     patEnabled,
-    authorizationServerUrl: 'https://opengame-cloud.powerformer.net',
-    resourceMetadataUrl: 'https://opengame-cloud.powerformer.net/.well-known/oauth-protected-resource',
+    authorizationServerUrl: 'https://app.example.test',
+    resourceMetadataUrl: 'https://app.example.test/.well-known/oauth-protected-resource',
     tools: [],
   });
 }
