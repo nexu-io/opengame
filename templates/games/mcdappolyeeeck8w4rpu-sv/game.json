@@ -3,7 +3,7 @@
   "title": "Dreamy Backroom",
   "description": "Dreamy-backroom is a React/Three.js interactive 3D vignette: a pastel foggy room with floating glowing koi and stacks of CRT monitors. Users orbit/zoom the camera and drag koi or CRT stacks via pointer/touch. CRT screens use animated custom shaders for clouds, ocean waves, and sunset effects with scanlines. Scene uses soft pink/purple lighting, fog, shadows, and minimal UI; it is an atmospheric sandbox rather than a game with goals.",
   "genre": "casual",
-  "style": "minimal",
+  "style": "3d",
   "setting": null,
   "multiplayer": false,
   "maxPlayers": 1,
@@ -21,7 +21,9 @@
   "tagIds": [
     "platform-wechat",
     "platform-douyin",
-    "genre-casual"
+    "genre-casual",
+    "format-3d",
+    "format-portrait"
   ],
   "i18n": {
     "zh-CN": {

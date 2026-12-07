@@ -21,7 +21,9 @@
   "tagIds": [
     "platform-wechat",
     "platform-douyin",
-    "genre-arcade"
+    "genre-arcade",
+    "format-3d",
+    "format-landscape"
   ],
   "i18n": {
     "zh-CN": {

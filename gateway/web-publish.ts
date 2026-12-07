@@ -520,6 +520,15 @@ export class WebPublishService {
     return stateFilePath(this.dataDirectory, kind, targetId);
   }
 
+  private shouldInjectWebSdk(
+    target: Pick<WebPublishTarget, 'kind'> & Partial<Pick<WebPublishTarget, 'sourcePath' | 'virtualEntryHtml'>>,
+  ): boolean {
+    if (target.kind !== 'game' || target.virtualEntryHtml !== undefined) return false;
+    if (!target.sourcePath) return false;
+    const wrapperRoot = `${path.join(this.dataDirectory, 'web-publish-cache', 'games')}${path.sep}`;
+    return !path.resolve(target.sourcePath).startsWith(wrapperRoot);
+  }
+
   private lockFile(kind: WebPublishTargetKind, targetId: string): string {
     return path.join(this.storeRoot, `${storageKey(kind, targetId)}.lock`);
   }
@@ -768,6 +777,7 @@ export class WebPublishService {
         targetId: target.id,
         sourcePath: target.sourcePath ?? '',
         entryPath: targetEntry,
+        injectWebSdk: this.shouldInjectWebSdk(target),
         ...(target.virtualEntryHtml !== undefined ? { virtualEntryHtml: target.virtualEntryHtml } : {}),
       }).catch(() => null);
     }
@@ -844,6 +854,7 @@ export class WebPublishService {
       targetId: target.id,
       sourcePath: target.sourcePath,
       entryPath: filePath,
+      injectWebSdk: this.shouldInjectWebSdk(target),
     });
 
     const contentMatches =

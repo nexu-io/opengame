@@ -171,7 +171,7 @@ const gameStudioSpec: StudioSpec = {
       readOnly: false,
       schemaMode: 'on_demand',
       inputSchema: obj({
-        format: { enum: ['playable', 'douyin_minigame', 'taptap', 'zip'] },
+        format: { enum: ['playable', 'douyin_minigame', 'taptap', 'playgama', 'openpaas', 'zip'] },
         network: { enum: ['douyin_playable', 'tencent_playable', 'mraid', 'applovin', 'google', 'unity', 'meta', 'tiktok', 'mintegral', 'moloco', 'liftoff'] },
         ios: { type: 'string', maxLength: 500 },
         android: { type: 'string', maxLength: 500 },
@@ -180,6 +180,9 @@ const gameStudioSpec: StudioSpec = {
         ctaText: { type: 'string', maxLength: 80 },
         startLevel: { type: 'integer', minimum: 1, maximum: 50 },
         mode: { type: 'string', maxLength: 40 },
+        rewardedUnitId: { type: 'string', maxLength: 200 },
+        interstitialUnitId: { type: 'string', maxLength: 200 },
+        bannerUnitId: { type: 'string', maxLength: 200 },
         outputPath: { type: 'string', maxLength: 400 },
       }, ['format']),
       responseEnvelope: 'json',

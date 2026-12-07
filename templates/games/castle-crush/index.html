@@ -51,7 +51,9 @@ function release(e,cancel=false){if(pointer!==e.pointerId)return;pointer=null;if
 canvas.addEventListener('pointerup',e=>release(e));canvas.addEventListener('pointercancel',e=>release(e,true));
 window.addEventListener('blur',()=>{pointer=null;cancelInput();last=0;});
 document.addEventListener('visibilitychange',()=>{pointer=null;cancelInput();last=0;});
-window.__omGame={state:()=>({phase,score,elapsed,...details()}),start,restart};
+const omPhase=()=>phase==='won'?'win':phase==='lost'?'loss':phase;
+const omState=()=>{const d=details();const p=d.stone?{x:d.stone.x,z:d.stone.y}:{x:72,z:525};return{phase:omPhase(),running:phase==='playing',tick:Math.round(elapsed*60),score,elapsed,selfId:'player-1',players:{'player-1':{connected:true,x:p.x,z:p.z}},...d};};
+window.__omGame={getState:omState,state:omState,getStats:()=>({tick:Math.round(elapsed*60),score,phase:omPhase()}),start,restart};
 
 let level=0,shots=3,bodies,stone=null,aim=null,settle=0,transition=0,destroyed=0,debris=[],trail=[];
 const sling={x:72,y:525},ground=684;

@@ -3,7 +3,7 @@
   "title": "Galaxy Map Explorer",
   "description": "3D Galaxy Creator is a full-screen React/Three.js sandbox where users build a small galaxy by selecting emoji tools and clicking the scene. Tools create planets, stars, humans, asteroids, and black holes; objects animate with rotation/motion, humans orbit nearby planets, and stars/black holes glow. UI overlays show title, Galaxy Score, selector buttons, and instructions. Drag rotates the camera, scroll zooms, taps vibrate, and score updates via Seaverse leaderboard.",
   "genre": "casual",
-  "style": "minimal",
+  "style": "3d",
   "setting": null,
   "multiplayer": false,
   "maxPlayers": 1,
@@ -21,7 +21,9 @@
   "tagIds": [
     "platform-wechat",
     "platform-douyin",
-    "genre-casual"
+    "genre-casual",
+    "format-3d",
+    "format-portrait"
   ],
   "i18n": {
     "zh-CN": {

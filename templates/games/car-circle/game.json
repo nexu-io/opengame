@@ -22,7 +22,9 @@
     "platform-wechat",
     "platform-douyin",
     "genre-racing",
-    "mechanic-action-arcade"
+    "mechanic-action-arcade",
+    "format-2d",
+    "format-portrait"
   ],
   "i18n": {
     "zh-CN": {

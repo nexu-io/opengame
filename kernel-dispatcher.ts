@@ -9,6 +9,7 @@ import type { HostContext } from './tracking/host.ts';
 import type { McpCallerSurface } from './tracking/tool-fields.ts';
 import { buildProviderBillingHandoff, type McpChannel } from './gateway/media-use.ts';
 import { dispatchGameTool, gameProjectsFor } from './game-projects.ts';
+import { GAME_CHANNEL_EXPORT_FORMATS } from './gateway/playable-exporter.ts';
 import { designProjectsFor, dispatchDesignTool } from './design-projects.ts';
 import { DesignDeployService } from './gateway/design-deploy.ts';
 import { assetManage, capabilityDiscover, capabilityRun, jobManage } from './gateway/capability-center.ts';
@@ -1068,13 +1069,14 @@ export async function dispatchKernelTool(
         if (action === 'export') {
           if (!args.projectId) throw new ToolInputError('projectId is required for game export', 'projectId', 'missing');
           const safeParams = rejectControlParams(params, 'opendesign_studio_action(studio=game, action=export)');
-          if (safeParams.format !== undefined && !['playable', 'douyin_minigame', 'taptap', 'zip'].includes(String(safeParams.format))) {
+          const supportedFormats = [...GAME_CHANNEL_EXPORT_FORMATS];
+          if (safeParams.format !== undefined && !(GAME_CHANNEL_EXPORT_FORMATS as readonly string[]).includes(String(safeParams.format))) {
             throw schemaRecoveryError(
-              `Unsupported export format "${String(safeParams.format)}". Use playable, douyin_minigame, taptap, or zip.`,
+              `Unsupported export format "${String(safeParams.format)}". Use ${supportedFormats.join(', ')}.`,
               'INVALID_ARGUMENT',
               {
                 expectedSchema: opSpec.inputSchema,
-                availableActions: ['playable', 'douyin_minigame', 'taptap', 'zip'],
+                availableActions: supportedFormats,
                 retrySafe: true,
               },
             );
@@ -1094,7 +1096,7 @@ export async function dispatchKernelTool(
                   code,
                   {
                     expectedSchema: opSpec.inputSchema,
-                    availableActions: ['playable', 'douyin_minigame', 'taptap', 'zip'],
+                    availableActions: supportedFormats,
                     retrySafe: true,
                   },
                 );

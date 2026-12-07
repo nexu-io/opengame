@@ -8,6 +8,7 @@
  */
 
 import type { ExternalMcpOrigin } from './external-mcp-origin.ts';
+import type { GameAdsManifest } from '../packages/opengame-sdk/src/modules/ads/types.ts';
 
 export const gameGenres = ['shooter', 'platformer', 'story', 'casual', 'racing', 'horror', 'strategy'] as const;
 export const gameStyles = ['pixel', 'minimal', 'ascii', 'voxel', 'anime', '3d'] as const;
@@ -107,6 +108,8 @@ export type GameCard = {
   mcpOrigin?: ExternalMcpOrigin;
   /** Persisted quick-remix look, numbers, hero, and drawn-theme asset overrides saved on this copy. */
   remixState?: GameRemixState;
+  /** Optional public ad placements manifest declared in game.json (channel-agnostic; never stores real ad unit IDs). */
+  ads?: GameAdsManifest;
   createdAt: string;
   updatedAt: string;
 };

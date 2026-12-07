@@ -10,6 +10,7 @@ import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
 import type { GameRemixSpec, GameRemixState } from '../shared/game-contract.ts';
 import { injectGameRemixStateHtml, normalizePersistedRemixState } from '../shared/game-remix-inject.ts';
+import { injectWebFallbackSdkHtml } from '../shared/game-sdk/web-fallback-script.ts';
 import type { WebPublishOptimizationSummary, WebPublishTargetKind } from '../shared/web-publish.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary } from './asset-library.ts';
@@ -206,6 +207,7 @@ type LocalGameMetadata = {
   title?: string;
   description?: string;
   cover?: string;
+  playableAd?: boolean;
   remix?: GameRemixSpec;
   remixState?: GameRemixState;
 };
@@ -224,6 +226,7 @@ async function readLocalGameMetadata(sourcePath: string): Promise<LocalGameMetad
       title: typeof parsed.title === 'string' ? parsed.title : undefined,
       description: typeof parsed.description === 'string' ? parsed.description : undefined,
       cover: typeof parsed.cover === 'string' ? parsed.cover : undefined,
+      ...(parsed.playableAd === true ? { playableAd: true } : {}),
       ...(remix ? { remix } : {}),
       ...(remixState ? { remixState } : {}),
     };
@@ -330,6 +333,8 @@ export function clearPublishBundleCache(): void {
   bundleCache.clear();
 }
 
+const GAME_NON_SOURCE_DIR_RE = /^(?:trailer|design|exports|publish|wechat-minigame|openpaas-minigame|assets\/playtests|assets-raw)(?:\/|$)/i;
+
 async function computeSourceStatSignature(
   sourcePath: string,
   kind: WebPublishTargetKind,
@@ -353,7 +358,7 @@ async function computeSourceStatSignature(
         continue;
       }
       const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (kind === 'game' && /^(?:trailer|design|exports|publish|wechat-minigame|assets\/playtests|assets-raw)(?:\/|$)/i.test(relPosix)) {
+      if (kind === 'game' && GAME_NON_SOURCE_DIR_RE.test(relPosix)) {
         continue;
       }
       const info = await lstat(path.join(resolvedRoot, relPosix));
@@ -378,6 +383,7 @@ async function collectSourceFiles(
   sourcePath: string,
   entryPath: string,
   kind: WebPublishTargetKind,
+  maxBytes = MAX_PUBLISH_BYTES,
 ): Promise<Array<{ path: string; data: Buffer }>> {
   const resolvedRoot = path.resolve(sourcePath);
   const rootInfo = await lstat(resolvedRoot).catch(() => null);
@@ -392,8 +398,9 @@ async function collectSourceFiles(
     if (!/\.html?$/i.test(resolvedRoot)) {
       throw new Error('INVALID_ARGUMENT: Single-file web publishing requires an .html or .htm file');
     }
-    if (rootInfo.size > MAX_PUBLISH_BYTES) {
-      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_BYTES / (1024 * 1024)} MiB limit`);
+    const singleFileLimit = Math.max(MAX_PUBLISH_BYTES, maxBytes);
+    if (rootInfo.size > singleFileLimit) {
+      throw new Error(`INVALID_ARGUMENT: Publication exceeds ${Math.round(singleFileLimit / (1024 * 1024))} MiB limit`);
     }
     return [{ path: entryPath, data: await readFile(resolvedRoot) }];
   }
@@ -415,7 +422,7 @@ async function collectSourceFiles(
         continue;
       }
       const relPosix = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (kind === 'game' && /^(?:game\.json$|(?:trailer|design|exports|publish|wechat-minigame|assets\/playtests|assets-raw)(?:\/|$))/i.test(relPosix)) {
+      if (kind === 'game' && (relPosix.toLowerCase() === 'game.json' || GAME_NON_SOURCE_DIR_RE.test(relPosix))) {
         continue;
       }
       const absPath = path.join(resolvedRoot, relPosix);
@@ -434,9 +441,12 @@ async function collectSourceFiles(
         throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_FILES} files limit`);
       }
       totalBytes += info.size;
-      const collectLimit = kind === 'game' || /\.glb$/i.test(relPosix) ? MAX_RAW_COLLECT_BYTES : MAX_PUBLISH_BYTES;
-      if (totalBytes > Math.max(collectLimit, results.some(f => /\.glb$/i.test(f.path)) ? MAX_RAW_COLLECT_BYTES : MAX_PUBLISH_BYTES)) {
-        throw new Error(`INVALID_ARGUMENT: Publication exceeds ${MAX_PUBLISH_BYTES / (1024 * 1024)} MiB limit`);
+      const rawCollectLimit = Math.max(MAX_RAW_COLLECT_BYTES, maxBytes);
+      const baseLimit = Math.max(MAX_PUBLISH_BYTES, maxBytes);
+      const collectLimit = kind === 'game' || /\.glb$/i.test(relPosix) ? rawCollectLimit : baseLimit;
+      const effectiveLimit = Math.max(collectLimit, results.some(f => /\.glb$/i.test(f.path)) ? rawCollectLimit : baseLimit);
+      if (totalBytes > effectiveLimit) {
+        throw new Error(`INVALID_ARGUMENT: Publication exceeds ${Math.round(effectiveLimit / (1024 * 1024))} MiB limit`);
       }
       results.push({ path: relPosix, data: await readFile(absPath) });
     }
@@ -517,12 +527,23 @@ export async function buildPublishBundle(input: {
   title?: string;
   description?: string;
   coverImage?: string;
+  /** Inject the default silent Web Fallback SDK (`OpenDesignGameSDK`) into non-playableAd game bundles. Defaults to `false`. */
+  injectWebSdk?: boolean;
+  /** Inject Open Graph / Twitter Card share metadata into game entry HTML. Defaults to `true`. */
+  includeSocialMeta?: boolean;
 }): Promise<PublishBundle> {
   const maxBytes = input.maxBytes ?? MAX_PUBLISH_BYTES;
   const product = currentProductId();
+  const includeSocialMeta = input.includeSocialMeta !== false;
   const gameMeta: LocalGameMetadata = input.kind === 'game' && input.virtualEntryHtml === undefined
     ? await readLocalGameMetadata(input.sourcePath)
     : {};
+  const shouldInjectWebSdk = (
+    input.injectWebSdk === true
+    && input.kind === 'game'
+    && input.virtualEntryHtml === undefined
+    && !gameMeta.playableAd
+  );
   const shouldUseCache = input.kind === 'game' && input.virtualEntryHtml === undefined && Boolean(input.sourcePath);
   const statSig = shouldUseCache ? await computeSourceStatSignature(input.sourcePath, input.kind).catch(() => null) : null;
   const cacheKey = shouldUseCache && statSig
@@ -536,6 +557,9 @@ export async function buildPublishBundle(input: {
         input.title ?? '',
         input.description ?? '',
         input.coverImage ?? '',
+        includeSocialMeta,
+        shouldInjectWebSdk,
+        gameMeta.playableAd ?? false,
         gameMeta.remixState ?? null,
         process.env.CWEBP_PATH ?? '',
         process.env.HYPERFRAMES_FFMPEG_PATH ?? '',
@@ -553,7 +577,7 @@ export async function buildPublishBundle(input: {
 
   const rawFiles = input.virtualEntryHtml !== undefined
     ? [{ path: input.entryPath, data: Buffer.from(input.virtualEntryHtml, 'utf8') }]
-    : await collectSourceFiles(input.sourcePath, input.entryPath, input.kind);
+    : await collectSourceFiles(input.sourcePath, input.entryPath, input.kind, maxBytes);
 
   let assetLibrary: AssetLibrary | null = null;
   const getAssetLibrary = () => {
@@ -611,8 +635,9 @@ export async function buildPublishBundle(input: {
     if (!deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= MAX_PUBLISH_FILES || totalBytes > maxBytes)) {
       throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${maxBytes / (1024 * 1024)} MiB limit`);
     }
-    if (deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= MAX_RAW_GAME_FILES || totalBytes > MAX_RAW_COLLECT_BYTES)) {
-      throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${MAX_RAW_COLLECT_BYTES / (1024 * 1024)} MiB raw limit`);
+    const rawCollectLimit = Math.max(MAX_RAW_COLLECT_BYTES, maxBytes);
+    if (deferGameBudgetCheck && (rawFiles.length + bundledAssets.size >= MAX_RAW_GAME_FILES || totalBytes > rawCollectLimit)) {
+      throw new Error(`INVALID_ARGUMENT: Bundled publication exceeds ${Math.round(rawCollectLimit / (1024 * 1024))} MiB raw limit`);
     }
 
     let targetPath = `_shared-assets/${assetId}-${versionId}${safeExt}`;
@@ -761,30 +786,33 @@ export async function buildPublishBundle(input: {
     }
   }
 
-  if (input.kind === 'game') {
-
-    // Open Graph and Twitter Card unfurlers require absolute HTTPS image URLs.
-    // Relative local cover paths have no stable public origin at bundle time, so fall back to the default card image.
-    const resolveCoverOgImage = (): string => {
-      for (const rawCandidate of [gameMeta.cover, input.coverImage]) {
-        const httpsUrl = normalizeSafeOgImage(rawCandidate);
-        if (httpsUrl) return httpsUrl;
-      }
-      return DEFAULT_SOCIAL_IMAGE_URL;
-    };
-
-    const ogImage = resolveCoverOgImage();
+  if (input.kind === 'game' && (includeSocialMeta || shouldInjectWebSdk)) {
     const entryIdx = finalFiles.findIndex(item => item.file === input.entryPath);
     if (entryIdx >= 0) {
       const prevEntry = finalFiles[entryIdx];
-      const nextHtml = injectGameShareMetadata(prevEntry.data.toString('utf8'), {
-        title: gameMeta.title || input.title,
-        fallbackTitle: input.targetId,
-        description: gameMeta.description || input.description,
-        ogImage,
-        product,
-      });
-      const nextEntryBuf = Buffer.from(nextHtml, 'utf8');
+      let nextEntryBuf = prevEntry.data;
+      if (includeSocialMeta) {
+        // Open Graph and Twitter Card unfurlers require absolute HTTPS image URLs.
+        // Relative local cover paths have no stable public origin at bundle time, so fall back to the default card image.
+        const resolveCoverOgImage = (): string => {
+          for (const rawCandidate of [gameMeta.cover, input.coverImage]) {
+            const httpsUrl = normalizeSafeOgImage(rawCandidate);
+            if (httpsUrl) return httpsUrl;
+          }
+          return DEFAULT_SOCIAL_IMAGE_URL;
+        };
+        const nextHtml = injectGameShareMetadata(nextEntryBuf.toString('utf8'), {
+          title: gameMeta.title || input.title,
+          fallbackTitle: input.targetId,
+          description: gameMeta.description || input.description,
+          ogImage: resolveCoverOgImage(),
+          product,
+        });
+        nextEntryBuf = Buffer.from(nextHtml, 'utf8');
+      }
+      if (shouldInjectWebSdk) {
+        nextEntryBuf = injectWebFallbackSdkHtml(nextEntryBuf, { gameId: input.targetId });
+      }
       const delta = nextEntryBuf.length - prevEntry.data.length;
       if (delta !== 0 && totalBytes + delta <= maxBytes) {
         finalFiles = finalFiles.map((item, idx) => (idx === entryIdx ? { file: item.file, data: nextEntryBuf } : item));

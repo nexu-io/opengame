@@ -21,7 +21,9 @@
   "tagIds": [
     "platform-wechat",
     "platform-douyin",
-    "genre-casual"
+    "genre-casual",
+    "format-2d",
+    "format-portrait"
   ],
   "i18n": {
     "zh-CN": {

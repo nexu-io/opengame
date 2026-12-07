@@ -68,6 +68,11 @@ export const mcpScenarios = [animeOpeningScenario, {
   tools: ['openmotion_game_get', 'openmotion_game_validate', 'openmotion_game_simulate', 'openmotion_game_playtest'],
   prompt: 'Read my explicit game id with openmotion_game_get and follow openmotion://workflow/game/start. Run openmotion_game_validate, then openmotion_game_simulate for reference and idle routes with bounded ticks. Require a reference win and terminal idle loss. Use openmotion_game_playtest for automatic joining, player count, phase and movement evidence. Report missing Chrome or loopback permission and unresolved assertions. Do not infer human gameplay acceptance or publish from automated results.',
 }, {
+  id: 'game-openpaas-export', icon: 'download-2-line', title: 'Export a game for SUD OpenPaaS',
+  description: 'Port a local browser game into openpaas-minigame/ for Runtime 3, pass its smoke test, and package a PinK-ready zip with optional ad unit IDs via opendesign_studio_action (action="export", format="openpaas"). Signing, upload, and review stay manual in PinK and the OpenPaaS console.',
+  tools: ['openmotion_game_get', 'openmotion_game_write_files'],
+  prompt: 'Read my game with openmotion_game_get and follow openmotion://workflow/game/openpaas. Write the CommonJS Runtime 3 port strictly under openpaas-minigame/ using openmotion_game_write_files so the browser game stays untouched, run node openpaas-minigame/mock-sud-test.js, record port-report.json with exact file byte sizes, then export the PinK-ready zip using opendesign_studio_action(studio="game", projectId="<id>", action="export", params={ format: "openpaas" }). Leave ad unit IDs blank for ad-free gameplay testing or pass rewardedUnitId, interstitialUnitId, and bannerUnitId (no spaces). Report any failing checks; signing and submission stay manual in PinK.',
+}, {
   id: 'search-recovery', icon: 'search-line', title: 'Create without a matching template',
   description: 'In Template library, add a video link, choose a local video, or describe what you want. Copy the request and send it in your connected Agent. Local videos are saved to Assets and open in the same OpenMotion workspace.',
   tools: ['openmotion_create_project', 'openmotion_edit_project', 'openmotion_open_preview'],

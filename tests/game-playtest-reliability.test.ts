@@ -1134,8 +1134,9 @@ test('__omGame legacy .state() fallback works in readGameHookState, startGameBro
     async evaluate(fn: Function) {
       return runInNewContext(`(${fn.toString()})()`, { window: legacyWindow });
     },
-    async waitForFunction(fn: Function, _opts: unknown, tick: number | null) {
-      assert.equal(runInNewContext(`(${fn.toString()})(${JSON.stringify(tick)})`, { window: legacyWindow }), true);
+    async waitForFunction(fn: Function, _opts: unknown, ...args: unknown[]) {
+      const serialized = args.map(arg => JSON.stringify(arg)).join(', ');
+      assert.equal(runInNewContext(`(${fn.toString()})(${serialized})`, { window: legacyWindow }), true);
     },
     keyboard: { async press() {} },
     mouse: { async click() {} },

@@ -190,7 +190,7 @@ test('2D searches keep free source links, verify single original PNGs and scope 
   await assert.rejects(searchModels('forest', '4d'), /Choose 2d or 3d/);
   const [first, second, three] = await Promise.all([searchModels('forest', '2d'), searchModels('forest', '2d'), searchModels('forest')]);
   assert.deepEqual(first, second);
-  assert.deepEqual(three.models, []);
+  assert.deepEqual(three.models.map(row => row.id), ['opengame-kits:nature/alpine_pine']);
   assert.deepEqual(first.models.map(row => [row.id, row.downloadable]), [[id, true], [archive.id, false], [kenney.id, false], [itch.id, false]]);
   assert.equal(first.models[0].author, detail.author);
   assert.equal(first.models[0].dimension, '2d');
@@ -322,9 +322,15 @@ test('built-in opengame-kits props browse offline, serve PNG previews, and acqui
   });
   try {
     const kitsRes = await (await local(`${origin}/motion-api/model-catalog/search?q=opengame-kits`)).json();
-    assert.equal(kitsRes.models.length, 20);
+    assert.equal(kitsRes.models.length, 24);
+    assert.equal(typeof kitsRes.nextCursor, 'string');
+    const moreKits = await (await local(`${origin}/motion-api/model-catalog/search?q=opengame-kits&cursor=${encodeURIComponent(kitsRes.nextCursor)}`)).json();
+    const models = [...kitsRes.models, ...moreKits.models];
+    assert.equal(moreKits.nextCursor, null);
+    assert.equal(models.length, 42);
+    assert.equal(new Set(models.map(model => model.id)).size, models.length);
     assert.equal(remoteCalls, 0);
-    assert.ok(kitsRes.models.every((m: any) => m.provider === 'opengame-kits' && m.downloadable === true && m.license === 'Apache-2.0'));
+    assert.ok(models.every(model => model.provider === 'opengame-kits' && model.downloadable === true && model.license === 'Apache-2.0'));
 
     // Offline resilience: keyword search still returns matching built-in kits when remote catalog fails.
     const fighterRes = await (await local(`${origin}/motion-api/model-catalog/search?q=starfighter`)).json();
@@ -352,6 +358,15 @@ test('built-in opengame-kits props browse offline, serve PNG previews, and acqui
 
     // Acquiring a built-in kit writes a verified GLB, semantic provenance, AND registers a publish-safe AssetLibrary mediaUrl.
     const chat = await chats.create();
+    const droneRes = await (await local(`${origin}/motion-api/model-catalog/search?q=quadcopter`)).json();
+    const drone = droneRes.models[0];
+    assert.equal(drone.id, 'opengame-kits:characters/scout_drone');
+    const dronePreview = await local(`${origin}${drone.thumbnailUrl}`);
+    assert.equal(dronePreview.status, 200);
+    assert.equal(dronePreview.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await dronePreview.arrayBuffer()).subarray(0, 4), Buffer.from([137, 80, 78, 71]));
+    const acquiredDrone = await chats.acquireModel(chat.id, drone.id);
+    assert.deepEqual(acquiredDrone.movableNodes, ['rotor_1', 'rotor_2', 'rotor_3', 'rotor_4']);
     const acquired: any = await chats.acquireModel(chat.id, 'opengame-kits:towers/arcane_tower');
     const { artifact } = acquired;
     assert.equal(artifact.kind, 'workspace-file');
