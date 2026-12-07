@@ -167,11 +167,13 @@ export const listCloudModels = createCloudModelReader();
 /**
  * Fetches Pilot's global model catalog (`GET /v1/models`) without sending any Authorization header or
  * static `PILOT_TICKET`. Pilot serves the same global catalog to all internal callers, so directory reads
- * do not need a per-user AMR grant.
+ * do not need a per-user AMR grant. Each address gets its own timeout so a hung replica fails over to
+ * subsequent healthy replicas; only caller cancellation stops failover immediately.
  */
 export async function publicPilotModelSource(
-  signal: AbortSignal,
+  callerSignal: AbortSignal,
   env: NodeJS.ProcessEnv = process.env,
+  perAddressTimeoutMs = DEFAULT_MODEL_LIST_TIMEOUT_MS,
 ): Promise<{ models: unknown }> {
   const addresses = pilotAddresses(env);
   if (!addresses.length) {
@@ -179,12 +181,16 @@ export async function publicPilotModelSource(
   }
   let lastError: Error | undefined;
   for (const address of addresses) {
+    if (callerSignal.aborted) {
+      throw callerSignal.reason instanceof Error ? callerSignal.reason : new Error(String(callerSignal.reason ?? 'Aborted'));
+    }
     const base = address.replace(/\/+$/, '');
+    const addressSignal = AbortSignal.any([callerSignal, AbortSignal.timeout(perAddressTimeoutMs)]);
     try {
       const response = await fetch(`${base}/v1/models`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
-        signal,
+        signal: addressSignal,
       });
       if (!response.ok) {
         const authRejected = response.status === 401 || response.status === 403;
@@ -197,7 +203,7 @@ export async function publicPilotModelSource(
       const payload = (await response.json()) as { models?: unknown };
       return { models: payload?.models };
     } catch (error) {
-      if (signal.aborted) {
+      if (callerSignal.aborted) {
         throw error instanceof Error ? error : new Error(String(error));
       }
       lastError = error instanceof Error ? error : new Error(String(error));
@@ -207,8 +213,8 @@ export async function publicPilotModelSource(
 }
 
 /**
- * Reads Pilot's global unauthenticated `/v1/models` catalog with cold-start retry and last-good cache fallback.
- * Returns null only when Pilot has not answered yet and no cached catalog exists.
+ * Reads Pilot's global unauthenticated `/v1/models` catalog with per-address failover, cold-start retry,
+ * and last-good cache fallback. Returns null only when Pilot has not answered yet and no cached catalog exists.
  */
 export async function listPublicCloudModels(options: {
   source?: ModelListSource;
@@ -217,19 +223,24 @@ export async function listPublicCloudModels(options: {
   env?: NodeJS.ProcessEnv;
 } = {}): Promise<CloudModel[] | null> {
   const env = options.env ?? process.env;
-  const source = options.source ?? (signal => publicPilotModelSource(signal, env));
+  const addresses = pilotAddresses(env);
   const timeoutMs = options.timeoutMs ?? DEFAULT_MODEL_LIST_TIMEOUT_MS;
   const retryOnColdStart = options.retryOnColdStart ?? true;
 
-  if (!options.source && !pilotAddresses(env).length) {
+  if (!options.source && !addresses.length) {
     return null;
   }
+
+  const perAddressTimeoutMs = Math.max(1, Math.floor(timeoutMs / Math.max(1, addresses.length)));
+  const source: ModelListSource = options.source ?? (signal => publicPilotModelSource(signal, env, perAddressTimeoutMs));
 
   const key = options.source ? '__custom__' : catalogCacheKey(env);
   const readCache = () => (cachedCatalog && cachedCatalog.key === key ? cachedCatalog.models : null);
 
   const attempt = async () => {
-    const response = await source(AbortSignal.timeout(timeoutMs));
+    // Allow each replica its own timeout slice inside `publicPilotModelSource` without aborting healthy failover.
+    const overallBudgetMs = options.source ? timeoutMs : perAddressTimeoutMs * Math.max(1, addresses.length) + 250;
+    const response = await source(AbortSignal.timeout(overallBudgetMs));
     const normalized = normalizeModelList(response?.models);
     if (key) {
       cachedCatalog = { key, models: normalized };

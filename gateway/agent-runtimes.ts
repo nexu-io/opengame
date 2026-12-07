@@ -35,7 +35,6 @@ import {
 } from './agent-service-adapter.ts';
 import type { PilotAccess } from './cloud/pilot/authorization.ts';
 import {
-  CloudTurnError,
   cloudRuntimeDirectory,
   getCachedCloudModels,
   listCloudModels,
@@ -356,9 +355,8 @@ export class AgentRuntimeRegistry {
           try {
             models = seedCloudModelCache(await withPilotGrant(pilotAccess, listGrantedCloudModels));
           } catch (error) {
-            if (error instanceof CloudTurnError && (error.status === 401 || error.status === 403)) {
-              throw error;
-            }
+            // Read-only model catalog degrades to cached/offline directory rather than dead-ending
+            // page load with a 401/503; turn execution enforces strict AMR session auth.
             console.warn(
               '[agent-runtimes] Cloud model list fallback unavailable; degrading cleanly:',
               error instanceof Error ? error.message : error,

@@ -226,7 +226,43 @@ describe('public cloud model catalog and fallback', () => {
     }
   });
 
-  it('falls back to a Pilot grant if an older Pilot still requires auth on /v1/models, and degrades transient 503 to cache', async () => {
+  it('fails over to a healthy Pilot replica when an earlier PILOT_URLS address hangs until its per-address timeout', async () => {
+    resetCloudModelCacheForTest();
+    const hungSockets = new Set<import('node:net').Socket>();
+    const hungServer = createServer((_req, res) => {
+      if (res.socket) hungSockets.add(res.socket);
+      // Intentionally never respond so the per-address timeout trips.
+    });
+    const healthyServer = createServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [SONNET] }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await Promise.all([
+      new Promise<void>(resolve => hungServer.listen(0, '127.0.0.1', resolve)),
+      new Promise<void>(resolve => healthyServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    const hungPort = (hungServer.address() as AddressInfo).port;
+    const healthyPort = (healthyServer.address() as AddressInfo).port;
+    const env = {
+      PILOT_URLS: `http://127.0.0.1:${hungPort},http://127.0.0.1:${healthyPort}`,
+    };
+    try {
+      const models = await quiet(() => listPublicCloudModels({ env, timeoutMs: 200, retryOnColdStart: false }));
+      assert.deepEqual(models?.map(m => m.id), ['claude-sonnet-5.5']);
+    } finally {
+      resetCloudModelCacheForTest();
+      for (const socket of hungSockets) socket.destroy();
+      await Promise.all([
+        new Promise<void>(resolve => hungServer.close(() => resolve())),
+        new Promise<void>(resolve => healthyServer.close(() => resolve())),
+      ]);
+    }
+  });
+
+  it('falls back to a Pilot grant if an older Pilot still requires auth on /v1/models, and degrades grant 503/401 cleanly', async () => {
     resetCloudModelCacheForTest();
     const saved = { ...process.env };
     const tempDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-models-fallback-'));
@@ -249,12 +285,12 @@ describe('public cloud model catalog and fallback', () => {
     delete process.env.PILOT_TICKET;
     delete process.env.PILOT_TICKET_FILE;
     let grantOpens = 0;
-    let failGrants = false;
+    let grantFailure: CloudTurnError | null = null;
     const pilotAccess: PilotAccess = {
       sessionKey: 'test',
       async open() {
         grantOpens += 1;
-        if (failGrants) throw new CloudTurnError(503, 'PILOT_AUTH_UNAVAILABLE', 'AMR slow');
+        if (grantFailure) throw grantFailure;
         const { createPilotClient } = await import('../gateway/cloud/pilot/client.ts');
         const client = createPilotClient(process.env, { getTicket: async () => 'granted-ticket' })!;
         return {
@@ -275,14 +311,27 @@ describe('public cloud model catalog and fallback', () => {
       assert.equal(first.runtimes[0]?.status, 'online');
       assert.equal(first.runtimes[0]?.agents[0]?.models[0]?.id, 'vela/claude-haiku-5.5');
 
-      // Subsequent transient AMR 503 degrades cleanly to the seeded cache instead of throwing 503.
-      failGrants = true;
-      const degraded = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
-      assert.equal(degraded.runtimes[0]?.status, 'online');
-      assert.equal(degraded.runtimes[0]?.agents[0]?.models[0]?.id, 'vela/claude-haiku-5.5');
+      // With seeded cache still present, public read failure falls back to the seeded catalog without minting a grant.
+      const cached = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
+      assert.equal(grantOpens, 1);
+      assert.equal(cached.runtimes[0]?.status, 'online');
+
+      // Cold cache + transient AMR 503 enters withPilotGrant's catch and degrades to an offline directory (not 503).
+      resetCloudModelCacheForTest();
+      grantFailure = new CloudTurnError(503, 'PILOT_AUTH_UNAVAILABLE', 'AMR slow');
+      const degraded503 = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
+      assert.equal(grantOpens, 2);
+      assert.equal(degraded503.runtimes[0]?.status, 'offline');
+
+      // Cold cache + lost AMR identity (401) also degrades cleanly on the read-only directory path.
+      grantFailure = new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Sign in again');
+      const degraded401 = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
+      assert.equal(grantOpens, 3);
+      assert.equal(degraded401.runtimes[0]?.status, 'offline');
 
       // Once Pilot upgrades to serve public /v1/models, directory succeeds with zero additional grants.
       requireAuth = false;
+      grantFailure = null;
       const grantsBefore = grantOpens;
       const publicDir = await registry.directory('https://app.example.test', pilotAccess);
       assert.equal(grantOpens, grantsBefore);

@@ -46,7 +46,7 @@ import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
-import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
   fetchExternalPlayableCatalog,
@@ -627,6 +627,7 @@ export function SuperAgentWorkspace({
   const cloud = useCloudDisklessMode();
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloudGuest = useIsKnownCloudGuest();
+  const cloudAccountEpoch = useCloudAccountEpoch();
   const { toasts, showToast, dismissToast } = useToast();
   const { data: agentDir, refresh: refreshAgents } = useLocalAgents();
   const { data: runtimesDir, error: runtimesError, loading: runtimesLoading, refresh: refreshRuntimes } = useAgentRuntimes();
@@ -1137,6 +1138,16 @@ export function SuperAgentWorkspace({
     }));
   }, [isCloudOnly, activeChat?.threadId, hasOnlineRunnableRuntime, selection.runtimeId, selection.engine]);
 
+  // Reset saved cloud model preference whenever the hosted account changes in place (A -> out -> B).
+  const lastCloudModelEpochRef = useRef(cloudAccountEpoch);
+  useEffect(() => {
+    if (lastCloudModelEpochRef.current === cloudAccountEpoch) return;
+    lastCloudModelEpochRef.current = cloudAccountEpoch;
+    lastCloudModelRequestedRef.current = false;
+    userPickedEngineRef.current = false;
+    setLastCloudModel(undefined);
+  }, [cloudAccountEpoch]);
+
   // Read the user's last cloud pick once the cloud runtime is available, whatever conversation is open (OPEND-6233).
   const pilotOnline = availableRuntimes.some(item => item.id === PILOT_RUNTIME_ID && item.status === 'online');
   useEffect(() => {
@@ -1148,9 +1159,16 @@ export function SuperAgentWorkspace({
     }
     if (lastCloudModelRequestedRef.current) return;
     lastCloudModelRequestedRef.current = true;
+    let active = true;
     // A pick made while this loads wins over the stored value; an empty draft picks up a late value.
-    void loadLastCloudModel().then(value => setLastCloudModel(current => (current === undefined || current === null ? value : current)));
-  }, [pilotOnline, cloudGuest]);
+    void loadLastCloudModel().then(value => {
+      if (!active) return;
+      setLastCloudModel(current => (current === undefined || current === null ? value : current));
+    });
+    return () => {
+      active = false;
+    };
+  }, [pilotOnline, cloudGuest, cloudAccountEpoch]);
 
   useEffect(() => {
     if (!runtimesDir) return;
