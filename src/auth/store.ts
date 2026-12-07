@@ -310,6 +310,7 @@ export interface AuthStore {
     expiresAt: Date | null;
   }): Promise<PatRecord>;
   findActivePatByHash(tokenHash: string): Promise<PatRecord | null>;
+  findActivePatById(tokenId: string): Promise<PatRecord | null>;
   listPats(workspaceId: string, userId?: string): Promise<PatRecord[]>;
   touchPat(tokenId: string): Promise<void>;
   revokePat(workspaceId: string, tokenId: string, userId?: string): Promise<boolean>;
@@ -792,6 +793,13 @@ export class InMemoryAuthStore implements AuthStore {
       }
     }
     return null;
+  }
+
+  async findActivePatById(tokenId: string): Promise<PatRecord | null> {
+    const p = this.pats.get(tokenId);
+    if (!p || p.revokedAt) return null;
+    if (p.expiresAt && p.expiresAt.getTime() <= Date.now()) return null;
+    return p;
   }
 
   async listPats(workspaceId: string, userId?: string): Promise<PatRecord[]> {
@@ -1564,6 +1572,25 @@ export function createPgAuthStore(db: Database): AuthStore {
         .where(
           and(
             eq(personalAccessTokens.tokenHash, tokenHash),
+            isNull(personalAccessTokens.revokedAt),
+            or(
+              isNull(personalAccessTokens.expiresAt),
+              gt(personalAccessTokens.expiresAt, now),
+            ),
+          ),
+        )
+        .limit(1);
+      return row ?? null;
+    },
+
+    async findActivePatById(tokenId) {
+      const now = new Date();
+      const [row] = await db
+        .select()
+        .from(personalAccessTokens)
+        .where(
+          and(
+            eq(personalAccessTokens.id, tokenId),
             isNull(personalAccessTokens.revokedAt),
             or(
               isNull(personalAccessTokens.expiresAt),

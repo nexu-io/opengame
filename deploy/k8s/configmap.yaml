@@ -61,6 +61,10 @@ data:
   OPENDESIGN_ONE_TAP_INTERNAL_URL: "http://amr-api.nexu.svc.cluster.local:18080"
   OPENDESIGN_ASR_URL: ""
   OPENDESIGN_BILLING_SYNC_ENABLED: "true"
+  # Declarative feature gates (all fail-closed by default; explicitly opt in per lane/environment)
+  PAT_AUTH_ENABLED: "false"
+  APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: "false"
+  APP_GAME_ARCHIVE_IMPORT_ENABLED: "false"
   ALLOW_DOH_FAKEIP_FALLBACK: "false"
 
   # Worker concurrency, history coalescing & CAS GC tuning (7-day Mark-and-Sweep grace)

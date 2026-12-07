@@ -156,7 +156,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       workspaceId: auth.workspaceId,
       authMode: deps.config.AUTH_MODE,
       oauth2Enabled: true,
-      patEnabled: true,
+      patEnabled: deps.config.PAT_AUTH_ENABLED,
       authorizationServerUrl: oauthCfg.issuer,
       resourceMetadataUrl: oauthCfg.resourceMetadataUrl,
       tools: cloudPhase1Tools(deps.config.APP_PUBLIC_ORIGIN, Boolean(deps.config.APP_DATA_DIR)).map(tool => ({ name: tool.name, description: tool.description })),

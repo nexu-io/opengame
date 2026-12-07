@@ -745,6 +745,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
     APP_PRODUCT: 'openmotion',
     APP_PUBLIC_ORIGIN: 'https://motion.example.test',
     AUTH_MODE: 'dev',
+    PAT_AUTH_ENABLED: 'true',
     DEV_PAT: 'om_pat_devlocal_123456789012345678901234',
     OIDC_ISSUER: 'https://idp.example.test',
     OIDC_CLIENT_ID: 'openmotion-cloud-client',

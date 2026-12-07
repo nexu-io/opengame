@@ -185,7 +185,14 @@ import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } fr
 import { preparePilotAttachments, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
-import { configuredPilotSkills, createPilotSessions, pilotMcpUrl, type PilotSessions } from './cloud/pilot/sessions.ts';
+import {
+  configuredPilotSkills,
+  createPilotSessions,
+  isEvalSkillOverrideAllowed,
+  pilotMcpUrl,
+  VALID_PILOT_SKILLS_VERSION,
+  type PilotSessions,
+} from './cloud/pilot/sessions.ts';
 import { AgentConnectionClosedError, AssetAgentRpc, codexAppServerArgs } from './asset-chat.ts';
 import { AssetLibrary, assetHash, atomicAssetJson } from './asset-library.ts';
 import { resolveAssetPresentation, type AssetPresentationSource } from './asset-presentation.ts';
@@ -2868,9 +2875,26 @@ export class SuperAgentConversations {
     engine?: SuperAgentEngine;
     model?: string;
     permissionMode?: SuperAgentPermissionMode;
+    /** Optional candidate Prism Skills version for non-production evaluation runs. */
+    pilotSkillsVersion?: string;
     /** Creating again with the same request ID returns the conversation it created (OPEND-6092). */
     requestId?: string;
   } = {}): Promise<SuperAgentChat> {
+    let evalSkillsVersion: string | undefined;
+    if (input.pilotSkillsVersion !== undefined && input.pilotSkillsVersion !== null) {
+      if (!isEvalSkillOverrideAllowed()) {
+        throw new CloudTurnError(
+          403,
+          'EVAL_SKILL_OVERRIDE_DISABLED',
+          'Candidate Pilot Skills overrides are disabled on this server.',
+        );
+      }
+      const trimmed = typeof input.pilotSkillsVersion === 'string' ? input.pilotSkillsVersion.trim() : '';
+      if (!trimmed || !VALID_PILOT_SKILLS_VERSION.test(trimmed)) {
+        throw new CloudTurnError(400, 'INVALID_PILOT_SKILLS_VERSION', 'Invalid pilotSkillsVersion.');
+      }
+      evalSkillsVersion = trimmed;
+    }
     if (input.requestId !== undefined) {
       if (!isClientRequestId(input.requestId)) throw new Error('Invalid requestId');
       const id = uuidForRequest('og-chat', input.requestId);
@@ -2881,7 +2905,7 @@ export class SuperAgentConversations {
           return await this.readChat(id, false);
         } catch (error) {
           if ((error as Error).message !== 'CONVERSATION_NOT_FOUND') throw error;
-          return this.createChat(input, id);
+          return this.createChat(input, id, evalSkillsVersion);
         }
       })();
       this.creatingChats.set(id, created);
@@ -2891,10 +2915,14 @@ export class SuperAgentConversations {
         this.creatingChats.delete(id);
       }
     }
-    return this.createChat(input, randomUUID());
+    return this.createChat(input, randomUUID(), evalSkillsVersion);
   }
 
-  private async createChat(input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>, id: string): Promise<SuperAgentChat> {
+  private async createChat(
+    input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
+    id: string,
+    evalSkillsVersion?: string,
+  ): Promise<SuperAgentChat> {
     const now = Date.now();
     const runtimeId =
       typeof input.runtimeId === 'string'
@@ -2935,6 +2963,7 @@ export class SuperAgentConversations {
       artifacts: [],
       approvals: [],
       ...(externalHandoff ? { externalHandoff } : {}),
+      ...(evalSkillsVersion ? { remote: { evalSkillsVersion } } : {}),
     };
     if (input.initialArtifact?.kind) {
       const stored = upsertChatArtifact(chat, buildValidatedArtifact(input.initialArtifact, now), true);

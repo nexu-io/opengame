@@ -808,6 +808,8 @@ export type SuperAgentRemoteState = {
   activeInput?: SuperAgentPilotInput;
   /** The last session event shown in the conversation; the next turn reads events after it. */
   cursor?: { sessionId: string; value: string };
+  /** Optional candidate Prism Skills package version pinned for non-production evaluation runs. */
+  evalSkillsVersion?: string;
 };
 
 /**

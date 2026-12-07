@@ -61,6 +61,7 @@ import type { GameAdsManifest } from './packages/opengame-sdk/src/modules/ads/ty
 import { attachmentDisposition } from './shared/http-header.ts';
 import { HostedGameTemplates, type HostedTemplateLoadStatus } from './shared/hosted-game-templates.ts';
 import { lfsPointer } from './shared/repository-template-catalog.ts';
+import { readProjectZip } from './shared/project-zip.ts';
 import { zip } from './scripts/zip.mjs';
 import { classifyOriginalRemakeReport } from './shared/game-audit-summary.ts';
 import { auditOriginalRemake, renderAuditMarkdown } from './scripts/audit-original-remake.mjs';
@@ -2641,6 +2642,196 @@ export class GameProjects {
       return { game: await readGalleryCard(dir, id, 'mine', undefined, () => game.shelfProjectId), agentInstruction: instruction(game, { ...brief, prompt: rawPrompt }) };
     });
   }); }
+  /**
+   * Imports a playable single-player game archive (.zip) into the caller's workspace (and Shelf in cloud mode),
+   * enabling iterative evaluation and editing of frozen game snapshots without overwriting foreign IDs.
+   */
+  async importArchive(
+    zipBytes: Buffer,
+    options: { requestId?: string; title?: string } = {},
+  ): Promise<GameCreated> {
+    return this.mutate(async () => {
+      if (!Buffer.isBuffer(zipBytes) || zipBytes.length === 0) {
+        throw new GameError('A non-empty ZIP archive is required', 400);
+      }
+      const requestId = options.requestId?.trim() || undefined;
+      if (requestId !== undefined && !isClientRequestId(requestId)) {
+        throw new GameError('Invalid requestId', 400);
+      }
+      const requestedTitle = options.title?.trim() || undefined;
+      if (requestedTitle && requestedTitle.length > 200) {
+        throw new GameError('Invalid metadata title (1–200 characters)', 400);
+      }
+
+      const maxArchiveBytes = 64 * 1024 * 1024;
+      let rawEntries: Map<string, Buffer>;
+      try {
+        rawEntries = readProjectZip(zipBytes, maxArchiveBytes);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Invalid ZIP archive';
+        const tooLarge = message.startsWith('PROJECT_ARCHIVE_TOO_LARGE');
+        throw new GameError(message, tooLarge ? 413 : 400);
+      }
+
+      const exportedLauncherNames = new Set([
+        'serve.mjs',
+        'start-mac.command',
+        'start-windows.bat',
+        'play-readme.txt',
+      ]);
+      const cleaned = new Map<string, Buffer>();
+      for (const [name, data] of rawEntries) {
+        if (name.split('/').some(part => part === '__MACOSX' || part === '.DS_Store')) continue;
+        cleaned.set(name, data);
+      }
+      let prefix = '';
+      if (!cleaned.has('index.html')) {
+        const roots = new Set([...cleaned.keys()].map(name => name.split('/')[0]).filter(Boolean));
+        if (roots.size === 1) {
+          const candidate = `${[...roots][0]}/`;
+          if ([...cleaned.keys()].every(name => name.startsWith(candidate))) {
+            prefix = candidate;
+          }
+        }
+      }
+      const unpacked = new Map<string, Buffer>();
+      for (const [name, data] of cleaned) {
+        const rel = prefix ? name.slice(prefix.length) : name;
+        if (!rel) continue;
+        if (!rel.includes('/') && exportedLauncherNames.has(rel.toLowerCase())) continue;
+        unpacked.set(rel, data);
+      }
+      if (!unpacked.has('index.html')) {
+        throw new GameError('Game archive must contain index.html at the project root', 400);
+      }
+
+      let archiveMeta: Record<string, unknown> = {};
+      const rawGameJson = unpacked.get('game.json');
+      if (rawGameJson) {
+        try {
+          const parsed = JSON.parse(rawGameJson.toString('utf8'));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            archiveMeta = parsed as Record<string, unknown>;
+          }
+        } catch {
+          throw new GameError('Archived game.json is not valid JSON', 400);
+        }
+      }
+      if (archiveMeta.multiplayer === true) {
+        assertSinglePlayerAuthoring(true);
+      }
+
+      const playableFiles = new Map<string, Buffer>();
+      for (const [rel, data] of unpacked) {
+        if (rel === 'game.json') continue;
+        const safeRel = cleanGamePath(rel);
+        if (!exportableGamePath(safeRel)) continue;
+        playableFiles.set(safeRel, data);
+      }
+      if (!playableFiles.has('index.html')) {
+        throw new GameError('Game archive must contain a playable index.html', 400);
+      }
+
+      const archiveDigest = createHash('sha256').update(zipBytes).digest('hex');
+      const id = requestId ? uuidForRequest('og-game', requestId) : randomUUID();
+      const shelf = this.shelfClient;
+      const key = requestId || shelf ? receiptKey(requestId ?? id) : undefined;
+      const fingerprint = requestDigest(['import-archive', archiveDigest, requestedTitle ?? null]);
+      const replay = await this.replayGame(key, fingerprint);
+      if (replay) return replay;
+
+      const fallbackFolderTitle = prefix ? prefix.slice(0, -1) : '';
+      const resolvedTitle = (
+        requestedTitle
+        || (typeof archiveMeta.title === 'string' && archiveMeta.title.trim())
+        || fallbackFolderTitle
+        || 'Imported game'
+      ).slice(0, 200);
+      const description = (
+        (typeof archiveMeta.description === 'string' && archiveMeta.description.trim())
+        || resolvedTitle
+      ).slice(0, 2000);
+      const genre: GameGenre = typeof archiveMeta.genre === 'string' && (gameGenres as readonly string[]).includes(archiveMeta.genre)
+        ? (archiveMeta.genre as GameGenre)
+        : 'casual';
+      const style: GameStyle | null = typeof archiveMeta.style === 'string' && (gameStyles as readonly string[]).includes(archiveMeta.style)
+        ? (archiveMeta.style as GameStyle)
+        : null;
+      const setting: GameSetting | null = typeof archiveMeta.setting === 'string' && (gameSettings as readonly string[]).includes(archiveMeta.setting)
+        ? (archiveMeta.setting as GameSetting)
+        : null;
+      const orientation: 'landscape' | 'portrait' = archiveMeta.orientation === 'portrait' ? 'portrait' : 'landscape';
+      const playableAd = archiveMeta.playableAd === true;
+      const controls = typeof archiveMeta.controls === 'string' ? archiveMeta.controls.slice(0, 500) : '';
+      const coverCandidate = typeof archiveMeta.cover === 'string' && archiveMeta.cover.trim()
+        ? cleanGamePath(archiveMeta.cover.trim())
+        : ['cover.webp', 'assets/cover.webp', 'assets/cover.png', 'cover.png'].find(candidate => playableFiles.has(candidate)) ?? null;
+      const cover = coverCandidate && playableFiles.has(coverCandidate) ? coverCandidate : null;
+      const now = new Date().toISOString();
+      const rawPrompt = formatGameBriefPrompt(description, { orientation, playableAd });
+      const game: StoredGame = {
+        ...(requestId ? { createRequest: fingerprint } : {}),
+        rawPrompt,
+        orientation,
+        ...(playableAd ? { playableAd: true } : {}),
+        id,
+        title: resolvedTitle,
+        ...(requestedTitle ? { metadataEdited: true, titleCustomized: true } : {}),
+        description,
+        genre,
+        style,
+        setting,
+        multiplayer: false,
+        maxPlayers: 1,
+        status: 'ready',
+        cover,
+        playUrl: `/api/games/${id}/play/index.html`,
+        plays: 0,
+        likes: 0,
+        dislikes: 0,
+        reaction: 0,
+        favorite: false,
+        source: 'mine',
+        remixOf: null,
+        controls,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const shelfRequestId = shelf ? shelfProjectRequestId(this.shelfOwnerKey, id) : undefined;
+      const sortedFiles = [...playableFiles.entries()]
+        .sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+        .map(([filePath, body]) => ({ path: filePath, body }));
+
+      return this.commitGame(key, { fingerprint, gameId: id, shelfRequestId }, async (dir, intent) => {
+        if (shelf && intent.shelfRequestId) {
+          const project = await shelf
+            .createProject({ requestId: intent.shelfRequestId, title: game.title, files: sortedFiles })
+            .catch(error => { throw shelfError(error); });
+          bindCreatedProject(game, key!, project);
+        } else {
+          for (const file of sortedFiles) {
+            const target = path.join(dir, file.path);
+            await mkdir(path.dirname(target), { recursive: true });
+            await writeFile(target, file.body);
+          }
+        }
+        const { reaction: _reaction, favorite: _favorite, ...stored } = game;
+        await saveJson(path.join(dir, 'game.json'), stored);
+        return {
+          game: await readGalleryCard(dir, id, 'mine', undefined, () => game.shelfProjectId),
+          agentInstruction: instruction(game, {
+            prompt: rawPrompt,
+            genre,
+            style,
+            setting,
+            multiplayer: false,
+            orientation,
+            playableAd,
+          }),
+        };
+      });
+    });
+  }
   private async starterFiles(brief: Pick<GameBrief, 'multiplayer' | 'style' | 'genre'>) {
     // Multiplayer briefs with no genre ("play with friends") or a shooter/3D brief get the co-op room kit; other multiplayer
     // genres keep the room-ready starter until a matching kit exists. arcade-2d is single-player only.
@@ -5646,6 +5837,42 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
   try {
     const service = gameProjectsFor(workspace, runtimeRoot), parts = url.pathname.slice(prefix.length).split('/').filter(Boolean).map(decodeURIComponent);
     if (runtimeEnv.deploymentMode() === 'local' && await gameCommunityHttp(req, res, parts, workspace, input)) return true;
+    if (parts.length === 1 && parts[0] === 'import' && req.method === 'POST') {
+      if (runtimeEnv.deploymentMode() !== 'local' && !runtimeEnv.bool('gameArchiveImportEnabled', false)) {
+        return json(403, {
+          code: 'GAME_ARCHIVE_IMPORT_DISABLED',
+          error: 'Game archive import is disabled on this server.',
+        });
+      }
+      const maxArchiveBytes = 64 * 1024 * 1024;
+      const contentType = (req.headers['content-type'] ?? '').toLowerCase();
+      let zipBytes: Buffer;
+      let requestId = url.searchParams.get('requestId') ?? (typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : undefined);
+      let title = url.searchParams.get('title') ?? undefined;
+      if (contentType.includes('application/json')) {
+        const body = await input(req, Math.ceil(maxArchiveBytes * 1.4));
+        const rawB64 = typeof body?.archiveBase64 === 'string' ? body.archiveBase64.trim() : '';
+        if (!rawB64) return json(400, { error: 'archiveBase64 is required when importing JSON' });
+        zipBytes = Buffer.from(rawB64, 'base64');
+        if (zipBytes.length > maxArchiveBytes) return json(413, { error: 'Game archive exceeds 64 MB limit' });
+        if (typeof body?.requestId === 'string') requestId = body.requestId;
+        if (typeof body?.title === 'string') title = body.title;
+      } else {
+        let size = 0;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.length;
+          if (size > maxArchiveBytes) return json(413, { error: 'Game archive exceeds 64 MB limit' });
+          chunks.push(buf);
+        }
+        zipBytes = Buffer.concat(chunks);
+      }
+      const imported = await service.importArchive(zipBytes, { requestId, title });
+      await service.markStudioOrigin(imported.game.id);
+      const handoff = await service.handoff(imported.game.id);
+      return json(201, { ...imported, handoff });
+    }
     if (parts.length === 1 && parts[0] === 'random-trial' && req.method === 'POST') {
       const request = await input(req, 256 * 1024);
       if (!isGameTrialRequest(request)) return json(400, { error: 'Invalid trial request' });

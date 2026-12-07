@@ -383,6 +383,7 @@ export interface AuthRoutesDeps extends AuthMiddlewareDeps {
   oauth21?: OAuth21Config;
   cloudTracking?: CloudTrackingHandle;
   onBrowserLogout?: (sessionKey: string) => Promise<void>;
+  onPatRevoked?: (tokenId: string) => Promise<void>;
 }
 
 const AUTH_ATTR_COOKIE_NAME = 'om_auth_attr';
@@ -2419,12 +2420,18 @@ function renderAuthPopupCallbackResponse(options: {
   // -------------------------------------------------------------------------
 
   app.get('/motion-api/tokens', authMiddleware, async (c) => {
+    if (!deps.config.PAT_AUTH_ENABLED) {
+      return c.json({ code: 'PAT_AUTH_DISABLED', error: 'Personal access tokens are disabled on this server.' }, 403);
+    }
     const auth = getAuthContext(c);
     const tokens = await listPats(deps.store, auth);
     return c.json({ tokens });
   });
 
   app.post('/motion-api/tokens', authMiddleware, async (c) => {
+    if (!deps.config.PAT_AUTH_ENABLED) {
+      return c.json({ code: 'PAT_AUTH_DISABLED', error: 'Personal access tokens are disabled on this server.' }, 403);
+    }
     const auth = getAuthContext(c);
     // Restrict PAT minting to browser sessions or dev bypass (prevent PAT-minting-PAT privilege loops).
     if (auth.authMethod !== 'session_cookie' && auth.authMethod !== 'dev_bypass') {
@@ -2458,6 +2465,9 @@ function renderAuthPopupCallbackResponse(options: {
   });
 
   app.delete('/motion-api/tokens/:id', authMiddleware, async (c) => {
+    if (!deps.config.PAT_AUTH_ENABLED) {
+      return c.json({ code: 'PAT_AUTH_DISABLED', error: 'Personal access tokens are disabled on this server.' }, 403);
+    }
     const auth = getAuthContext(c);
     if (auth.authMethod !== 'session_cookie' && auth.authMethod !== 'dev_bypass') {
       return c.json(
@@ -2472,6 +2482,9 @@ function renderAuthPopupCallbackResponse(options: {
     const revoked = await revokePat(deps.store, auth, tokenId);
     if (!revoked) {
       return c.json({ code: 'NOT_FOUND', error: 'Token not found or already revoked' }, 404);
+    }
+    if (deps.onPatRevoked) {
+      await deps.onPatRevoked(tokenId).catch(() => {});
     }
     return c.json({ ok: true, id: tokenId });
   });

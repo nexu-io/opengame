@@ -45,6 +45,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
     WORKER_ROLE: 'api',
     APP_PUBLIC_ORIGIN: 'https://motion.example.test',
     AUTH_MODE: 'oidc',
+    PAT_AUTH_ENABLED: 'true',
     OIDC_ISSUER: 'https://idp.example.test',
     OIDC_CLIENT_ID: 'openmotion-cloud-client',
     OIDC_CLIENT_SECRET: 'ephemeral-test-client-secret',

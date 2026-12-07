@@ -235,6 +235,7 @@ function makeMcpConfig(overrides: Record<string, string | undefined> = {}): AppC
     WORKER_ROLE: 'api',
     APP_PUBLIC_ORIGIN: 'https://motion.example.test',
     AUTH_MODE: 'oidc',
+    PAT_AUTH_ENABLED: 'true',
     OIDC_ISSUER: 'https://idp.example.test',
     OIDC_CLIENT_ID: 'openmotion-cloud',
     SESSION_SECRET: '0'.repeat(32),

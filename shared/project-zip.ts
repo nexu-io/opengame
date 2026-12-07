@@ -3,9 +3,12 @@ import { PROJECT_ARCHIVE_LIMITS as limits } from './project-archive.ts';
 import { unsafePortableSegment } from './project-name.ts';
 
 /** Inspect central and local records before accepting bytes; never extract paths with a shell. */
-export function readProjectZip(data: Buffer): Map<string, Buffer> {
+export function readProjectZip(data: Buffer, maxBytes: number = limits.bytes): Map<string, Buffer> {
   const fail = () => { throw new Error('INVALID_PROJECT_ARCHIVE: Invalid or unsupported ZIP'); };
-  if (data.length > limits.bytes || data.length < 22) return fail();
+  if (data.length > maxBytes) {
+    throw new Error(`PROJECT_ARCHIVE_TOO_LARGE: Archive exceeds ${Math.round(maxBytes / (1024 * 1024))} MB`);
+  }
+  if (data.length < 22) return fail();
   let end = data.length - 22;
   for (; end >= Math.max(0, data.length - 65557); end--) {
     if (data.readUInt32LE(end) === 0x06054b50 && end + 22 + data.readUInt16LE(end + 20) === data.length) break;
@@ -36,7 +39,9 @@ export function readProjectZip(data: Buffer): Map<string, Buffer> {
     if (!(flags & 8) && (data.readUInt32LE(local + 14) !== crc || data.readUInt32LE(local + 18) !== compressed || data.readUInt32LE(local + 22) !== bytes)) return fail();
     ranges.push([local, payload + compressed]);
     expanded += bytes;
-    if (expanded > limits.bytes) throw new Error('PROJECT_ARCHIVE_TOO_LARGE: Expanded content exceeds 500 MB');
+    if (expanded > maxBytes) {
+      throw new Error(`PROJECT_ARCHIVE_TOO_LARGE: Expanded content exceeds ${Math.round(maxBytes / (1024 * 1024))} MB`);
+    }
     const packed = data.subarray(payload, payload + compressed);
     const unpacked = method === 0 ? packed : inflateRawSync(packed, { maxOutputLength: Math.max(1, bytes) });
     if (unpacked.length !== bytes || crc32(unpacked) !== crc || name.endsWith('/') && bytes !== 0) return fail();

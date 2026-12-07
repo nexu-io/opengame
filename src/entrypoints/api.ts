@@ -104,10 +104,16 @@ import {
   type AmrPilotSession,
 } from '../auth/amr-pilot-auth.ts';
 import {
+  amrPilotPatCacheKey,
+  amrPilotPatSessionKey,
   amrPilotSessionCacheKey,
+  DEFAULT_PAT_AMR_PILOT_TTL_SEC,
   hasActiveBrowserSessionToken,
+  isMutatingMethod,
   parseCookies,
+  PAT_PILOT_SESSION_PREFIX,
 } from '../auth/session.ts';
+import { intersectScopesWithRole } from '../auth/store.ts';
 import { resolveOptionalTrackingAuth } from '../auth/middleware.ts';
 import { createPilotTurnTokenIssuer, type PilotTurnTokenIssuer } from '../auth/pilot-turn-grants.ts';
 import {
@@ -520,6 +526,55 @@ export function amrPilotSession(
     },
   };
 }
+
+/**
+ * The AMR identity of a Personal Access Token (`pat:<tokenId>`) owned by a real workspace member.
+ * Verifies on every read that PAT auth is enabled, the PAT is unrevoked and unexpired, belongs to an active
+ * workspace editor/admin/owner, and carries both `projects:write` and `mcp:tools` effective scopes.
+ * Resolves the user's real AMR Pilot identity (`oidcSub`) through `AmrPilotAuthClient`, aligns the Pilot
+ * workspace to the active PAT workspace's `externalWorkspaceId`, and caches the identity so plan tiers,
+ * model entitlements, and credit limits behave identically to an interactive browser session.
+ */
+export function amrPilotPatSession(
+  tokenId: string,
+  authCache: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>,
+  authStore: Pick<AuthStore, 'findActivePatById' | 'findMembership'>,
+  amrPilotAuth?: Pick<AmrPilotAuthClient, 'resolveIdentity'>,
+  options?: { patAuthEnabled?: boolean },
+): AmrPilotSession {
+  return {
+    key: amrPilotPatSessionKey(tokenId),
+    async readIdentity() {
+      if (options?.patAuthEnabled === false) return null;
+      const pat = await authStore.findActivePatById(tokenId);
+      if (!pat) return null;
+      const membership = await authStore.findMembership(pat.workspaceId, pat.userId);
+      if (!membership || !hasMinRole(membership, 'editor')) return null;
+      const effectiveScopes = intersectScopesWithRole(pat.scopes, membership.role);
+      const scopeCtx = { scopes: effectiveScopes };
+      if (!hasScope(scopeCtx, 'projects:write') || !hasScope(scopeCtx, 'mcp:tools')) {
+        return null;
+      }
+      const cacheKey = amrPilotPatCacheKey(tokenId);
+      const raw = await authCache.get(cacheKey);
+      if (raw) return amrPilotIdentitySchema.parse(JSON.parse(raw));
+      if (!amrPilotAuth) return 'unknown';
+      try {
+        const resolved = await amrPilotAuth.resolveIdentity(membership.user.oidcSub);
+        const aligned = membership.workspace.externalWorkspaceId
+          ? { ...resolved, workspace: membership.workspace.externalWorkspaceId }
+          : resolved;
+        if (authCache.set) {
+          await authCache.set(cacheKey, JSON.stringify(aligned), DEFAULT_PAT_AMR_PILOT_TTL_SEC).catch(() => {});
+        }
+        return aligned;
+      } catch (error) {
+        if (isCloudError(error) && error.status === 403) return null;
+        throw error;
+      }
+    },
+  };
+}
 /**
  * The asset library of the running api app. The bridge is a process singleton loaded on first use, so the app
  * binds its library here when it is created and the bridge reaches it through this indirection.
@@ -540,18 +595,30 @@ export function isCloudBridgeEnabled(config: Pick<AppConfig, 'APP_DATA_DIR'>): b
 export function loadCloudBridge(config: Pick<AppConfig,
   | 'APP_DATA_DIR' | 'APP_PUBLIC_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'OPENDESIGN_API_URL' | 'OPENGAME_INTERNAL_API_TOKEN'
   | 'SESSION_SECRET' | 'DEV_PAT' | 'AUTH_MODE' | 'PILOT_TURN_TIMEOUT_MINUTES'
->, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'>): Promise<CloudBridge> {
+> & Partial<Pick<AppConfig, 'PAT_AUTH_ENABLED'>>, authStore?: AuthStore, authCache?: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>): Promise<CloudBridge> {
   cloudBridge ??= (async () => {
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
     const pilotTurnTokens = authStore && createPilotTurnTokenIssuer(authStore, config);
+    const amrPilotAuth = amrPilotAuthFromConfig(config);
     return bridgeModule.createCloudBridge({
       dataDir: config.APP_DATA_DIR ?? '',
       publicOrigin: config.APP_PUBLIC_ORIGIN,
-      amrPilotAuth: amrPilotAuthFromConfig(config),
+      amrPilotAuth,
       ...(pilotTurnTokens ? { pilotTurnTokens } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
-        ? { pilotSession: (sessionKey: string) => amrPilotSession(sessionKey, authCache, authStore) }
+        ? {
+            pilotSession: (sessionKey: string) =>
+              sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)
+                ? amrPilotPatSession(
+                    sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length),
+                    authCache,
+                    authStore,
+                    amrPilotAuth,
+                    { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) },
+                  )
+                : amrPilotSession(sessionKey, authCache, authStore),
+          }
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
       library: {
@@ -3056,6 +3123,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
         await (await cloudBridge).stopPilotSession(sessionKey);
       }
     },
+    onPatRevoked: async tokenId => {
+      await authCache.del(amrPilotPatCacheKey(tokenId)).catch(() => {});
+      if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
+        await (await cloudBridge).stopPilotSession(amrPilotPatSessionKey(tokenId));
+      }
+    },
   }));
 
   // -------------------------------------------------------------------------
@@ -3147,7 +3220,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ...(auth ? { workspaceId: auth.workspaceId } : {}),
       authMode: config.AUTH_MODE,
       oauth2Enabled: true,
-      patEnabled: true,
+      patEnabled: config.PAT_AUTH_ENABLED,
       authorizationServerUrl: oauth21.issuer,
       resourceMetadataUrl: oauth21.resourceMetadataUrl,
       tools: cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(wechatPublish), isCloudBridgeEnabled(config)).map(tool => ({ name: tool.name, description: tool.description })),
@@ -3590,17 +3663,57 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //     with one data directory per workspace and user. Without a data disk they return 503.
   // -------------------------------------------------------------------------
 
+  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(config);
+  const publicOriginForBridge = (() => {
+    try {
+      return new URL(config.APP_PUBLIC_ORIGIN).origin;
+    } catch {
+      return undefined;
+    }
+  })();
+
   const toCloudBridge = async (c: Context<AuthEnv>) => {
     const bindings = c.env as Partial<HttpBindings> | undefined;
     if (!cloudBridgeEnabled || !bindings?.incoming || !bindings.outgoing) {
       return c.json({ code: 'CLOUD_BRIDGE_UNAVAILABLE', error: 'Games and conversations are not available on this server.' }, 503);
     }
     const auth = getAuthContext(c);
-    const bridge = await loadCloudBridge(config, authStore);
+    const bridge = await loadCloudBridge(config, authStore, authCache);
+    if (((auth.authMethod === 'pat' && config.PAT_AUTH_ENABLED) || auth.authMethod === 'dev_bypass') && publicOriginForBridge) {
+      // Verified non-cookie bearer requests are immune to browser CSRF; normalize Origin and strip Sec-Fetch-Site
+      // so headless API callers (including CLI/test tools sending custom headers) satisfy server.ts's cookie write guard.
+      bindings.incoming.headers.origin = publicOriginForBridge;
+      delete bindings.incoming.headers['sec-fetch-site'];
+    }
     const sessionKey = auth.authMethod === 'session_cookie' ? c.get('sessionTokenHash') : undefined;
-    const session = config.OPENGAME_INTERNAL_API_TOKEN && sessionKey ? amrPilotSession(sessionKey, authCache, authStore) : undefined;
+    const canUsePatPilot =
+      config.PAT_AUTH_ENABLED
+      && auth.authMethod === 'pat'
+      && Boolean(auth.tokenId)
+      && hasMinRole(auth, 'editor')
+      && hasScope(auth, 'projects:write')
+      && hasScope(auth, 'mcp:tools');
+    const session = config.OPENGAME_INTERNAL_API_TOKEN
+      ? sessionKey
+        ? amrPilotSession(sessionKey, authCache, authStore)
+        : canUsePatPilot
+          ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
+          : undefined
+      : undefined;
     await bridge.handleRequest(bindings.incoming, bindings.outgoing, { workspaceId: auth.workspaceId, userId: auth.userId }, session);
     return RESPONSE_ALREADY_SENT;
+  };
+  const guardedCloudBridge = async (c: Context<AuthEnv>) => {
+    const auth = getAuthContext(c);
+    const write = isMutatingMethod(c.req.method);
+    const requiredScope = write ? 'projects:write' : 'projects:read';
+    if (!hasScope(auth, requiredScope)) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: `Missing required scope: ${requiredScope}` }, 403);
+    }
+    if (write && (!hasMinRole(auth, 'editor') || (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable'))) {
+      return c.json({ code: 'FORBIDDEN', error: 'Editor access in a writable workspace is required.' }, 403);
+    }
+    return toCloudBridge(c);
   };
   const writeBridgeArtifact = async (c: Context<AuthEnv>) => {
     const auth = getAuthContext(c);
@@ -3651,7 +3764,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   });
   app.route('/cloud-api/games', gallery);
   app.route('/motion-api/games', gallery);
-  for (const route of CLOUD_BRIDGE_ROUTES) app.all(route, authMiddleware, toCloudBridge);
+  for (const route of CLOUD_BRIDGE_ROUTES) app.all(route, authMiddleware, guardedCloudBridge);
 
   for (const prefix of ['/cloud-api', '/motion-api']) {
     app.get(`${prefix}/model-catalog/kit-preview/:category/:name`, authMiddleware, requireScope('assets:read'), toCloudBridge);

@@ -75,6 +75,17 @@ export function amrPilotSessionCacheKey(tokenHash: string): string {
   return `om:amr:pilot-identity:${tokenHash}`;
 }
 
+export const PAT_PILOT_SESSION_PREFIX = 'pat:';
+export const DEFAULT_PAT_AMR_PILOT_TTL_SEC = 15 * 60;
+
+export function amrPilotPatSessionKey(tokenId: string): string {
+  return `${PAT_PILOT_SESSION_PREFIX}${tokenId}`;
+}
+
+export function amrPilotPatCacheKey(tokenId: string): string {
+  return `om:amr:pilot-identity:pat:${tokenId}`;
+}
+
 /** AMR Motion session proof stored for a browser session; required to mint a billing handoff ticket. */
 export function oneTapSessionProofCacheKey(tokenHash: string): string {
   return `om:amr:session-proof:${tokenHash}`;

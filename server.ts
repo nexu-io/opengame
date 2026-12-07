@@ -1061,6 +1061,25 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     if (motionRequest && url.pathname.startsWith('/api/super-agent')) {
       const superAgent = superAgentConversations(store, context.tracking);
       const superAgentRuntime = () => superAgentRuntimeFor(store, context, originUrl, pilotAccess);
+      if (url.pathname === '/api/super-agent/capabilities' && req.method === 'GET') {
+        const {
+          CLOUD_PILOT_ENABLED_STUDIOS,
+          configuredPilotSkills,
+          isEvalSkillOverrideAllowed,
+          isGameArchiveImportEnabled,
+        } = await import('./gateway/cloud/pilot/sessions.ts');
+        const mode = deploymentMode();
+        return json(res, 200, {
+          deploymentMode: mode,
+          studios: mode === 'cloud' ? [...CLOUD_PILOT_ENABLED_STUDIOS] : ['game', 'design', 'motion', 'media'],
+          features: {
+            gameArchiveImport: mode === 'local' ? true : isGameArchiveImportEnabled(),
+            gameArchiveExport: true,
+            candidateSkillsOverride: isEvalSkillOverrideAllowed(),
+          },
+          defaultSkillsVersion: configuredPilotSkills()?.version ?? null,
+        });
+      }
       if (url.pathname === '/api/super-agent/resources' && req.method === 'GET') {
         const modality = url.searchParams.get('modality');
         const groupBy = url.searchParams.get('groupBy');
@@ -1262,7 +1281,16 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         }
         if (req.method === 'POST') {
           const data = req.headers['content-type']?.includes('application/json') ? await input(req, 64 * 1024) : {};
-          return json(res, 200, { conversation: await superAgent.create(data) });
+          try {
+            return json(res, 200, { conversation: await superAgent.create(data) });
+          } catch (error) {
+            const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : undefined;
+            const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : undefined;
+            if (status && status >= 400 && status <= 599) {
+              return json(res, status, { ...(code ? { code } : {}), error: (error as Error).message });
+            }
+            throw error;
+          }
         }
       }
       const saExternalDismiss = url.pathname.match(/^\/api\/super-agent\/external-tasks\/(game)\/([^/]+)\/dismiss$/);

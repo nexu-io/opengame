@@ -142,6 +142,9 @@ const rawConfigSchema = z.object({
   OPENDESIGN_BILLING_SYNC_ENABLED: booleanEnv.default(true),
   // Persistent data disk for workspace conversations and games; unset keeps those routes disabled (503).
   APP_DATA_DIR: optionalNonEmptyString,
+  PAT_AUTH_ENABLED: booleanEnv.default(false),
+  APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
+  APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC
@@ -183,6 +186,8 @@ function cloudInput(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     PREVIEW_PUBLIC_ORIGIN: env.PREVIEW_PUBLIC_ORIGIN || env.APP_GAME_PREVIEW_ORIGIN,
     PORT: runtime.raw('port'),
     APP_DATA_DIR: runtime.get('dataDir'),
+    APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: runtime.raw('pilotAllowEvalSkillOverride'),
+    APP_GAME_ARCHIVE_IMPORT_ENABLED: runtime.raw('gameArchiveImportEnabled'),
     APP_TRACERT_SPM_A: runtime.get('tracertSpmA'),
     APP_TRACERT_ENDPOINT: runtime.get('tracertEndpoint'),
   };

@@ -46,6 +46,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
     WORKER_ROLE: 'api',
     APP_PUBLIC_ORIGIN: PUBLIC_ORIGIN,
     AUTH_MODE: 'oidc',
+    PAT_AUTH_ENABLED: 'true',
     OIDC_ISSUER: 'https://amr-api.open-design.ai/oauth',
     OIDC_CLIENT_ID: 'openmotion-cloud-client',
     OIDC_CLIENT_SECRET: 'ephemeral-test-client-secret',

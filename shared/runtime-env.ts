@@ -68,6 +68,8 @@ export const ENV = {
   // OpenGame's game Skills package in Prism, given to new cloud Agent sessions
   pilotSkillsResourceId: 'APP_PILOT_SKILLS_RESOURCE_ID',
   pilotSkillsVersion: 'APP_PILOT_SKILLS_VERSION',
+  pilotAllowEvalSkillOverride: 'APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE',
+  gameArchiveImportEnabled: 'APP_GAME_ARCHIVE_IMPORT_ENABLED',
 
   // Optional service-to-service storage for cloud Remix projects.
   shelfUrl: 'APP_SHELF_URL',

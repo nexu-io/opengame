@@ -188,7 +188,7 @@ test('cloud routes play the selected publication, copy it to Shelf once and play
   const previewOrigin = 'https://preview.example.test';
   const apiConfig = parseConfig({
     NODE_ENV: 'test', APP_PUBLIC_ORIGIN: origin, PREVIEW_PUBLIC_ORIGIN: previewOrigin, APP_DATA_DIR: root,
-    AUTH_MODE: 'oidc', OIDC_ISSUER: 'https://idp.example.test', OIDC_CLIENT_ID: 'test', OIDC_CLIENT_SECRET: 'test',
+    AUTH_MODE: 'oidc', PAT_AUTH_ENABLED: 'true', OIDC_ISSUER: 'https://idp.example.test', OIDC_CLIENT_ID: 'test', OIDC_CLIENT_SECRET: 'test',
     SESSION_SECRET: randomUUID(), MODEL_GATEWAY_MODE: 'mock', LOG_LEVEL: 'error',
     DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost',
   });

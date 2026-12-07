@@ -53,10 +53,41 @@ export type PilotSkills = SessionSkillsConfig;
 /** The Prism resource of OpenGame's Skills package, unless `APP_PILOT_SKILLS_RESOURCE_ID` names another. */
 export const DEFAULT_PILOT_SKILLS_RESOURCE_ID = '01306d95-1eac-45cd-a2f4-35759cd20c0d';
 
+/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/server.ts` + `instructions.ts`). */
+export const CLOUD_PILOT_ENABLED_STUDIOS = ['game'] as const;
+
+export const VALID_PILOT_SKILLS_VERSION = /^[A-Za-z0-9._+-]{1,128}$/;
+
+/** True only when the deployment explicitly enables candidate Skills version overrides for strategy evaluations. */
+export function isEvalSkillOverrideAllowed(env: RuntimeEnv = runtimeEnv): boolean {
+  return env.bool('pilotAllowEvalSkillOverride', false);
+}
+
+/** True only when the deployment explicitly enables headless ZIP archive import in cloud mode. */
+export function isGameArchiveImportEnabled(env: RuntimeEnv = runtimeEnv): boolean {
+  return env.bool('gameArchiveImportEnabled', false);
+}
+
 /** The configured Skills package; none without a pinned `APP_PILOT_SKILLS_VERSION`. */
 export function configuredPilotSkills(env: RuntimeEnv = runtimeEnv): PilotSkills | undefined {
   const version = env.get('pilotSkillsVersion');
   return version ? { resourceId: env.get('pilotSkillsResourceId') ?? DEFAULT_PILOT_SKILLS_RESOURCE_ID, version } : undefined;
+}
+
+/** Resolves the effective Skills package for a conversation, applying a per-chat candidate version only when allowed. */
+export function effectivePilotSkills(
+  base: PilotSkills | undefined,
+  chat: Pick<SuperAgentChat, 'remote'>,
+  env: RuntimeEnv = runtimeEnv,
+): PilotSkills | undefined {
+  const override = chat.remote?.evalSkillsVersion;
+  if (override && VALID_PILOT_SKILLS_VERSION.test(override) && isEvalSkillOverrideAllowed(env)) {
+    return {
+      resourceId: base?.resourceId ?? env.get('pilotSkillsResourceId') ?? DEFAULT_PILOT_SKILLS_RESOURCE_ID,
+      version: override,
+    };
+  }
+  return base;
 }
 
 /** OpenGame's cloud MCP endpoint at the public origin; none without a valid public origin. */
@@ -242,13 +273,14 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     const client = requireClient();
     const model = sessionModel(chat);
     const instructions = buildPilotInstructions(game);
+    const skills = effectivePilotSkills(deps.skills, chat);
     const previous = chat.remote?.session;
     const resend = reason === 'retry'
       && previous?.pendingRequestId !== undefined
       && sameGame(previous, game)
       && previous.modelProvider === model.provider
       && previous.modelId === model.id
-      && currentSetup(previous, deps.skills);
+      && currentSetup(previous, skills);
     let seq = resend ? previous.seq : (previous?.seq ?? 0) + 1;
     const timeout = AbortSignal.timeout(deadlineMs);
     const signal = turn.abortController?.signal;
@@ -264,7 +296,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         modelProvider: model.provider,
         modelId: model.id,
         instructionsVersion: PILOT_INSTRUCTIONS_VERSION,
-        ...(deps.skills ? { skillsVersion: deps.skills.version } : {}),
+        ...(skills ? { skillsVersion: skills.version } : {}),
         pendingRequestId: requestId,
       };
       // Record the request before calling Pilot, so a lost answer is retried with the same ID.
@@ -274,7 +306,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       try {
         deadline.throwIfAborted();
         const { sessionId } = await client
-          .createSession(sessionConfig(model, instructions, game, deps.skills, deps.mcpUrl), requestId)
+          .createSession(sessionConfig(model, instructions, game, skills, deps.mcpUrl), requestId)
           .execute(deadline);
         if (game?.shelfProjectId) await verifyProject(client, sessionId, game.shelfProjectId, deadline);
         delete record.pendingRequestId;
@@ -287,7 +319,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           reason,
           model: `${model.provider}/${model.id}`,
           gameId: game?.gameId ?? null,
-          skillsVersion: deps.skills?.version ?? null,
+          skillsVersion: skills?.version ?? null,
         });
         return { sessionId, fresh: true, ...(game ? { game } : {}) };
       } catch (error) {
@@ -345,8 +377,9 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       const client = requireClient();
       const { chat } = turn;
       const game = await turnGame(turn);
+      const skills = effectivePilotSkills(deps.skills, chat);
       const current = chat.remote?.session;
-      if (chat.threadId && current && !current.pendingRequestId && sameGame(current, game) && currentSetup(current, deps.skills)) {
+      if (chat.threadId && current && !current.pendingRequestId && sameGame(current, game) && currentSetup(current, skills)) {
         if (game?.shelfProjectId) {
           const timeout = AbortSignal.timeout(deadlineMs);
           const signal = turn.abortController?.signal;
@@ -371,7 +404,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           ? 'retry'
           : !sameGame(current, game)
             ? 'game-changed'
-            : !currentSetup(current, deps.skills) ? 'upgraded' : 'restarted';
+            : !currentSetup(current, skills) ? 'upgraded' : 'restarted';
       return create(turn, game, reason);
     },
 
