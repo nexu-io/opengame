@@ -166,6 +166,16 @@ describe('Cloud guest zero-401 / zero-404 gating and sign-in transition', () => 
       if (pathname === '/motion-api/models/catalog') {
         return respond({ provider: 'opendesign', mode: 'opendesign', defaults: {}, models: [] });
       }
+      if (pathname === '/cloud-api/agent-runtimes') {
+        return respond({
+          deploymentMode: 'cloud',
+          publicOrigin: 'https://game.example.test',
+          localDirectAvailable: false,
+          runtimes: [{ id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', agents: [], runnableAgentIds: ['pilot'] }],
+          tokens: [],
+          defaultRuntimeId: 'service:pilot',
+        });
+      }
       if (pathname === '/connect/integration') return respond(publicIntegration);
       if (pathname === '/auth/one-tap/challenge' || pathname === '/motion-api/capabilities') {
         return respond({ error: 'Not found' }, 404);
@@ -199,9 +209,6 @@ describe('Cloud guest zero-401 / zero-404 gating and sign-in transition', () => 
           items: [],
           generatedAt: Date.now(),
         });
-      }
-      if (pathname === '/cloud-api/agent-runtimes') {
-        return respond({ runtimes: [{ id: 'pilot', kind: 'hosted-pilot', status: 'online', agents: [] }], defaultRuntimeId: 'pilot' });
       }
       if (pathname === '/cloud-api/settings/agents') {
         return respond({ agents: [{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }], default: null });
@@ -256,7 +263,8 @@ describe('Cloud guest zero-401 / zero-404 gating and sign-in transition', () => 
     expect(requestedUrls).not.toContain('/cloud-api/super-agent/chats');
     expect(requestedUrls).not.toContain('/cloud-api/super-agent/resources?limit=48');
     expect(requestedUrls).not.toContain('/cloud-api/super-agent/preferences');
-    expect(requestedUrls).not.toContain('/cloud-api/agent-runtimes');
+    expect(requestedUrls).toContain('/cloud-api/agent-runtimes');
+    expect(probe.dataset.runtimeCount).toBe('1');
     expect(requestedUrls).not.toContain('/cloud-api/settings/agents');
     expect(requestedUrls).not.toContain('/motion-api/account/integration');
     expect(requestedUrls).not.toContain('/motion-api/integration');
@@ -321,6 +329,7 @@ describe('Cloud guest zero-401 / zero-404 gating and sign-in transition', () => 
       const pathname = new URL(url, location.origin).pathname;
       requestedUrls.push(pathname);
       if (pathname === '/connect/integration') return Response.json(publicIntegration);
+      if (pathname === '/cloud-api/agent-runtimes') return Response.json({ runtimes: [] });
       if (!signedIn) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
       if (pathname === '/motion-api/account/summary') {
         return Response.json({
@@ -353,7 +362,7 @@ describe('Cloud guest zero-401 / zero-404 gating and sign-in transition', () => 
       );
     });
     await flushUi(50);
-    expect(requestedUrls).toEqual(['/connect/integration']);
+    expect([...new Set(requestedUrls)].sort()).toEqual(['/cloud-api/agent-runtimes', '/connect/integration']);
 
     signedIn = true;
     await act(async () => {

@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
+import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
@@ -369,6 +369,8 @@ export function ConversationStream({
   agents,
   agentsLoaded = true,
   runtimes,
+  runtimesLoading = false,
+  onRefreshRuntimes,
   localDirectAvailable = true,
   launchHostAgent = null,
   onHostPromptCopied,
@@ -459,6 +461,8 @@ export function ConversationStream({
   agents: LocalAgent[];
   agentsLoaded?: boolean;
   runtimes?: AgentRuntimeInfo[];
+  runtimesLoading?: boolean;
+  onRefreshRuntimes?: () => void;
   localDirectAvailable?: boolean;
   /** The app (host_agent bucket) whose MCP call opened this page, when known. */
   launchHostAgent?: string | null;
@@ -919,9 +923,9 @@ export function ConversationStream({
     && localDirectAvailable && (!activeRuntime || activeRuntime.kind === 'local-direct');
   const hasDraft = Boolean(text.trim()) || hasInlineMentions || hasBrowserAnnotation || hasGameStudioBrief;
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
-  const canSubmit = hasDraft && !waitingForBriefRuntime && !sending && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
-  // Cloud guests have no runnable Agent until they sign in: the send button starts the sign-in instead of sitting disabled.
-  const signInToSend = cloudGuest && !editingQueuedId && runnableEngines.length === 0;
+  // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
+  const signInToSend = cloudGuest && !editingQueuedId;
+  const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   async function startSignInToSend() {
     const hookId = 'studio_generate';
@@ -958,7 +962,15 @@ export function ConversationStream({
   const codingConversation = activeMode?.id === 'coding' || chat?.intent === 'coding';
 
   const engineChoices = useMemo(() => {
-    if (activeRuntime?.kind === 'remote-service') {
+    if (activeRuntime?.kind === 'remote-service' || cloud) {
+      if (effectiveAgents.length === 0) {
+        return [{
+          id: PILOT_AGENT_ID as SuperAgentEngine,
+          label: t('Cloud models'),
+          agent: undefined as LocalAgent | undefined,
+          ready: false,
+        }];
+      }
       return effectiveAgents.map(agent => ({
         id: agent.id as SuperAgentEngine,
         label: agent.label,
@@ -982,7 +994,7 @@ export function ConversationStream({
       agent: agent as LocalAgent | undefined,
       ready: Boolean(runtimeOnline && agent.installed && agent.auth !== 'signed-out'),
     }));
-  }, [activeRuntime?.kind, effectiveAgents, runtimeOnline, selection.engine]);
+  }, [activeRuntime?.kind, cloud, effectiveAgents, runtimeOnline, selection.engine, t]);
 
   const browsingChoice = engineChoices.find(item => item.id === browsingEngine) ?? engineChoices[0];
 
@@ -2275,6 +2287,8 @@ export function ConversationStream({
                 activeRuntime={activeRuntime}
                 runtimes={runtimes}
                 runtimeOnline={runtimeOnline}
+                runtimesLoading={runtimesLoading}
+                onRefreshRuntimes={onRefreshRuntimes}
                 engineChoices={engineChoices}
                 noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
                 browsingEngine={browsingEngine}
@@ -3123,6 +3137,10 @@ export function ConversationStream({
             onChange={handleComposerSnapshotChange}
             onTriggerChange={handleComposerTriggerChange}
             onSubmit={oppositeMeta => {
+              if (signInToSend) {
+                if (!startingSignIn) void startSignInToSend();
+                return;
+              }
               const oppositeBehavior =
                 oppositeMeta && isRunning && !editingQueuedId
                   ? (followUpBehavior === 'queue' ? 'steer' : 'queue')
@@ -3229,6 +3247,8 @@ export function ConversationStream({
                 activeRuntime={activeRuntime}
                 runtimes={runtimes}
                 runtimeOnline={runtimeOnline}
+                runtimesLoading={runtimesLoading}
+                onRefreshRuntimes={onRefreshRuntimes}
                 engineChoices={engineChoices}
                 noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
                 browsingEngine={browsingEngine}

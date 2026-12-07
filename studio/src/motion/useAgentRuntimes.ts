@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentRuntimeDirectory,
   AgentRuntimeInfo,
@@ -7,8 +7,10 @@ import type {
   CustomAgentServiceInput,
 } from '../../../shared/agent-runtimes';
 import type { LocalAgent } from '../../../shared/local-agents';
-import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { gatewayRequest } from './gatewayClient';
+
+const TRANSIENT_RETRY_DELAY_MS = 1_500;
 
 let pendingRuntimesView = false;
 let inflightRuntimes: Promise<AgentRuntimeDirectory | null> | null = null;
@@ -50,48 +52,65 @@ export function useAgentRuntimes() {
   const cloudGuest = useIsKnownCloudGuest();
   const [data, setData] = useState<AgentRuntimeDirectory | null>(null);
   const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const hasDataRef = useRef(false);
+  const refresh = useCallback(() => {
+    inflightRuntimes = null;
+    setRevision(value => value + 1);
+  }, []);
 
   useEffect(() => {
-    if (cloudGuest) {
-      inflightRuntimes = null;
-      setData(null);
-      setError(false);
-      return;
-    }
     let active = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     setError(false);
-    void loadAgentRuntimes()
-      .then(value => {
-        if (!active) return;
-        setData(value);
-        if (!value) setError(false);
-      })
-      .catch(() => {
-        if (active) setError(true);
-      });
+    setLoading(true);
+
+    const runFetch = (allowRetry: boolean) => {
+      void loadAgentRuntimes()
+        .then(value => {
+          if (!active) return;
+          if (value) {
+            hasDataRef.current = true;
+            setData(value);
+          }
+          setError(false);
+          setLoading(false);
+        })
+        .catch(() => {
+          if (!active) return;
+          if (allowRetry) {
+            inflightRuntimes = null;
+            retryTimer = setTimeout(() => {
+              if (active) runFetch(false);
+            }, TRANSIENT_RETRY_DELAY_MS);
+            return;
+          }
+          if (!hasDataRef.current) setError(true);
+          setLoading(false);
+        });
+    };
+
+    runFetch(true);
     return () => {
       active = false;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
   }, [cloudGuest, revision]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onAccountChanged = () => {
-      if (!isKnownCloudGuest()) refresh();
-    };
     window.addEventListener('motion:runtimes-changed', refresh);
     window.addEventListener('motion:agents-changed', refresh);
-    window.addEventListener('motion:account-changed', onAccountChanged);
+    window.addEventListener('motion:account-changed', refresh);
     return () => {
       window.removeEventListener('motion:runtimes-changed', refresh);
       window.removeEventListener('motion:agents-changed', refresh);
-      window.removeEventListener('motion:account-changed', onAccountChanged);
+      window.removeEventListener('motion:account-changed', refresh);
     };
   }, [refresh]);
 
-  return { data, error, refresh };
+  return { data, error, loading, refresh };
 }
 
 export async function createBridgeToken(label?: string): Promise<BridgeSetupBundle> {

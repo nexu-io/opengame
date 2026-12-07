@@ -47,6 +47,7 @@ export function setCachedAutoMultimodalGeneration(enabled: boolean): void {
  * when none is saved, or when the read fails or takes longer than `timeoutMs`, so the caller uses Pilot's default.
  */
 export async function loadLastCloudModel(timeoutMs = 3_000): Promise<string | null> {
+  if (isKnownCloudGuest()) return null;
   try {
     const result = await getSuperAgentPreferences(AbortSignal.timeout(timeoutMs));
     const value = result?.preferences?.cloudModel;

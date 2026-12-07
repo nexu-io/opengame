@@ -149,6 +149,8 @@ export function AgentModelPicker({
   activeRuntime,
   runtimes,
   runtimeOnline,
+  runtimesLoading = false,
+  onRefreshRuntimes,
   engineChoices,
   noRunnableAgent = false,
   browsingEngine,
@@ -171,6 +173,8 @@ export function AgentModelPicker({
   activeRuntime: AgentRuntimeInfo | undefined;
   runtimes?: AgentRuntimeInfo[];
   runtimeOnline: boolean;
+  runtimesLoading?: boolean;
+  onRefreshRuntimes?: () => void;
   engineChoices: EngineChoice[];
   /** Nothing can run here: show a neutral placeholder instead of an uninstalled Agent. */
   noRunnableAgent?: boolean;
@@ -217,9 +221,14 @@ export function AgentModelPicker({
   // The cloud offers one runtime with one Agent, so only its models are shown (OPEND-5964).
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || !externalAgentSetup;
-  const activeProviderRef = { id: activeAgent?.icon ?? selection.engine, custom: false };
+  const cloudHasResolvedModel = Boolean(selectedModelMeta || (selection.model && selection.model !== 'default'));
+  const activeProviderRef = { id: activeAgent?.icon ?? (cloud ? 'cloud' : selection.engine), custom: false };
   const triggerPrimaryLabel = selectedModelMeta?.label
-    ?? (selection.model !== 'default' ? selection.model : activeAgent?.label ?? selection.engine);
+    ?? (selection.model !== 'default'
+      ? selection.model
+      : cloud
+        ? (runtimesLoading ? t('Loading cloud models…') : t('Cloud models'))
+        : (activeAgent?.label ?? selection.engine));
   const triggerSecondaryLabel = activeReasoningMatched
     ? formatReasoningLabel(activeReasoningMatched, t)
     : cloud
@@ -393,6 +402,10 @@ export function AgentModelPicker({
         >
           {noRunnableAgent ? (
             <span className="om-sa-model-avatar" aria-hidden="true"><RemixIcon name="plug-line" size={14} /></span>
+          ) : cloud && !cloudHasResolvedModel ? (
+            <span className="om-sa-model-avatar" data-engine={selection.engine} aria-hidden="true">
+              <RemixIcon name={runtimesLoading ? 'loader-4-line' : 'cloud-line'} size={14} className={runtimesLoading ? 'om-sa-spin' : undefined} />
+            </span>
           ) : <span className="om-sa-model-avatar" data-engine={selection.engine} aria-hidden="true">
             {selection.model !== 'default' ? (
               <ModelAvatar name={triggerPrimaryLabel} modelId={selection.model} provider={activeProviderRef} preferMark />
@@ -647,29 +660,47 @@ export function AgentModelPicker({
               return (
                 <div className="om-sa-model-list" role="listbox" aria-label={choice.label}>
                   {!choice.ready ? (
-                    <div className="om-sa-model-unavailable">
-                      <p className="om-muted">
-                        {!externalAgentSetup || (cloud && !runtimeOnline)
-                          ? t('Cloud models are temporarily unavailable.')
-                          : !runtimeOnline
-                          ? t('This runtime is currently offline.')
-                          : !choice.agent?.installed
-                            ? t('Not installed')
-                            : t('Sign-in required')}
-                      </p>
-                      {externalAgentSetup && <Button
-                        variant="plain"
-                        type="button"
-                        className="om-sa-model-empty-cta"
-                        onClick={() => {
-                          onOpenChange(false);
-                          (!runtimeOnline && onOpenRuntimeSettings ? onOpenRuntimeSettings : onOpenAgentSettings)();
-                        }}
-                      >
-                        <RemixIcon name="plug-line" size={13} />
-                        <span>{t('Connect Agent')}</span>
-                      </Button>}
-                    </div>
+                    cloud && runtimesLoading ? (
+                      <div className="om-sa-model-loading">
+                        <Skeleton style={{ width: '100%', height: 32 }} />
+                        <Skeleton style={{ width: '82%', height: 32 }} />
+                      </div>
+                    ) : (
+                      <div className="om-sa-model-unavailable">
+                        <p className="om-muted">
+                          {!externalAgentSetup || (cloud && !runtimeOnline)
+                            ? t('Cloud models are temporarily unavailable.')
+                            : !runtimeOnline
+                            ? t('This runtime is currently offline.')
+                            : !choice.agent?.installed
+                              ? t('Not installed')
+                              : t('Sign-in required')}
+                        </p>
+                        {cloud && onRefreshRuntimes && (
+                          <Button
+                            variant="plain"
+                            type="button"
+                            className="om-sa-model-empty-cta"
+                            onClick={() => onRefreshRuntimes()}
+                          >
+                            <RemixIcon name="refresh-line" size={13} />
+                            <span>{t('Retry')}</span>
+                          </Button>
+                        )}
+                        {externalAgentSetup && <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-model-empty-cta"
+                          onClick={() => {
+                            onOpenChange(false);
+                            (!runtimeOnline && onOpenRuntimeSettings ? onOpenRuntimeSettings : onOpenAgentSettings)();
+                          }}
+                        >
+                          <RemixIcon name="plug-line" size={13} />
+                          <span>{t('Connect Agent')}</span>
+                        </Button>}
+                      </div>
+                    )
                   ) : (
                     <>
                       {mediaToolsExpected && !agentSupportsOpenMotionTools(choice.agent ?? { id: choice.id }) && (

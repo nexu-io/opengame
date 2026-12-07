@@ -17,17 +17,26 @@ const choices = [
   { id: 'gemini', label: 'Gemini CLI', agent: agent('gemini', 'Gemini CLI'), ready: true },
 ];
 
-async function mount(props: { offline?: boolean; mediaToolsExpected?: boolean; onChangeSelection?: (next: unknown) => void }) {
+async function mount(props: {
+  offline?: boolean;
+  mediaToolsExpected?: boolean;
+  runtimesLoading?: boolean;
+  onRefreshRuntimes?: () => void;
+  selection?: { runtimeId?: string; engine: string; model: string; reasoning: string };
+  onChangeSelection?: (next: unknown) => void;
+}) {
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
       <AgentModelPicker
         open
         onOpenChange={() => {}}
-        selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
-        activeAgent={choices[0].agent}
+        selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
+        activeAgent={props.selection ? undefined : choices[0].agent}
         activeRuntime={undefined}
         runtimeOnline={!props.offline}
+        runtimesLoading={props.runtimesLoading}
+        onRefreshRuntimes={props.onRefreshRuntimes}
         engineChoices={props.offline ? choices.map(choice => ({ ...choice, ready: false })) : choices}
         browsingEngine="pi"
         inspectingEngine={null}
@@ -55,10 +64,38 @@ it('hides the media hint when the conversation runs without media tools', async 
   expect(document.querySelector('[data-agent-capability="no-media-tools"]')).toBeNull();
 });
 
-it('shows cloud model availability while Pilot is unavailable without offering a local connection', async () => {
+it('shows cloud model availability while Pilot is unavailable without offering a local connection or leaking antigravity', async () => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);
-  await mount({ offline: true });
+  const onRefreshRuntimes = vi.fn();
+  await mount({
+    offline: true,
+    onRefreshRuntimes,
+    selection: { engine: 'antigravity', model: 'default', reasoning: 'default' },
+  });
+  const trigger = document.querySelector('.om-sa-model-trigger');
+  expect(trigger?.textContent).toContain('Cloud models');
+  expect(trigger?.textContent).not.toContain('antigravity');
   expect(document.body.textContent).toContain('Cloud models are temporarily unavailable.');
   expect(document.body.textContent).not.toMatch(/Connect Agent|Connected Computers|Manage Local Agents/);
+
+  const retryButton = document.querySelector<HTMLButtonElement>('.om-sa-model-empty-cta');
+  expect(retryButton?.textContent).toContain('Retry');
+  await act(async () => retryButton!.click());
+  expect(onRefreshRuntimes).toHaveBeenCalledTimes(1);
+});
+
+it('shows a loading state in cloud mode instead of unavailable or antigravity while runtimes are still loading', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  await mount({
+    offline: true,
+    runtimesLoading: true,
+    selection: { engine: 'antigravity', model: 'default', reasoning: 'default' },
+  });
+  const trigger = document.querySelector('.om-sa-model-trigger');
+  expect(trigger?.textContent).toContain('Loading cloud models…');
+  expect(trigger?.textContent).not.toContain('antigravity');
+  expect(document.body.textContent).not.toContain('Cloud models are temporarily unavailable.');
+  expect(document.querySelector('.om-sa-model-loading')).toBeTruthy();
 });

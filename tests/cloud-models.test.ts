@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   CloudTurnError,
   cloudModelAcceptsImages,
   createCloudModelReader,
+  listPublicCloudModels,
   normalizeModelList,
+  resetCloudModelCacheForTest,
   resolveCloudTurnModel,
   splitModelValue,
   type CloudModel,
 } from '../gateway/cloud/pilot/models.ts';
-import { cloudRuntimeDirectory } from '../gateway/agent-runtimes.ts';
+import { AgentRuntimeRegistry, cloudRuntimeDirectory } from '../gateway/agent-runtimes.ts';
+import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 
 const HAIKU = { provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku 5.5', default: true };
@@ -174,5 +182,116 @@ describe('cloud model image input', () => {
     assert.equal(await cloudModelAcceptsImages(client, 'vela/claude-sonnet-5.5'), false);
     assert.equal(await cloudModelAcceptsImages(client, 'vela/missing'), false);
     assert.equal(await cloudModelAcceptsImages(client, 'not-a-model-value'), false);
+  });
+});
+
+describe('public cloud model catalog and fallback', () => {
+  it('reads Pilot /v1/models without Authorization, retries once on cold-start failure, and caches the last good list', async () => {
+    resetCloudModelCacheForTest();
+    let calls = 0;
+    const authHeaders: Array<string | undefined> = [];
+    let mode: 'fail-once' | 'ok' | 'down' = 'fail-once';
+    const server = createServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        calls += 1;
+        authHeaders.push(req.headers.authorization);
+        if (mode === 'fail-once' && calls === 1) {
+          res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":"starting"}');
+          return;
+        }
+        if (mode === 'down') {
+          res.writeHead(503, { 'content-type': 'application/json' }).end('{"error":"down"}');
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU, SONNET] }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const env = { PILOT_URLS: `http://127.0.0.1:${port}`, PILOT_TICKET: 'must-never-be-sent' };
+    try {
+      const initial = await quiet(() => listPublicCloudModels({ env }));
+      assert.equal(calls, 2, 'cold-start transient 503 retries once');
+      assert.deepEqual(initial?.map(m => m.id), ['claude-haiku-5.5', 'claude-sonnet-5.5']);
+      assert.deepEqual(authHeaders, [undefined, undefined], 'public /v1/models never sends Authorization or PILOT_TICKET');
+
+      mode = 'down';
+      const fallback = await quiet(() => listPublicCloudModels({ env }));
+      assert.deepEqual(fallback?.map(m => m.id), ['claude-haiku-5.5', 'claude-sonnet-5.5'], 'falls back to cached catalog');
+    } finally {
+      resetCloudModelCacheForTest();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('falls back to a Pilot grant if an older Pilot still requires auth on /v1/models, and degrades transient 503 to cache', async () => {
+    resetCloudModelCacheForTest();
+    const saved = { ...process.env };
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-models-fallback-'));
+    let requireAuth = true;
+    const server = createServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/v1/models') {
+        if (requireAuth && req.headers.authorization !== 'Bearer granted-ticket') {
+          res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"unauthorized"}');
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU] }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${port}`;
+    delete process.env.PILOT_TICKET;
+    delete process.env.PILOT_TICKET_FILE;
+    let grantOpens = 0;
+    let failGrants = false;
+    const pilotAccess: PilotAccess = {
+      sessionKey: 'test',
+      async open() {
+        grantOpens += 1;
+        if (failGrants) throw new CloudTurnError(503, 'PILOT_AUTH_UNAVAILABLE', 'AMR slow');
+        const { createPilotClient } = await import('../gateway/cloud/pilot/client.ts');
+        const client = createPilotClient(process.env, { getTicket: async () => 'granted-ticket' })!;
+        return {
+          client,
+          grant: { id: 'g-1', token: 'granted-ticket', actor: 'a', workspace: 'w', expires: '9999-01-01T00:00:00Z' },
+          revoke: async () => {},
+          release: () => {},
+        };
+      },
+      adopt: async () => { throw new Error('unused'); },
+      discard: async () => {},
+    };
+    try {
+      const registry = new AgentRuntimeRegistry(tempDir);
+      // Old Pilot (401 on public /v1/models) -> transparently falls back to grant and seeds cache.
+      const first = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
+      assert.equal(grantOpens, 1);
+      assert.equal(first.runtimes[0]?.status, 'online');
+      assert.equal(first.runtimes[0]?.agents[0]?.models[0]?.id, 'vela/claude-haiku-5.5');
+
+      // Subsequent transient AMR 503 degrades cleanly to the seeded cache instead of throwing 503.
+      failGrants = true;
+      const degraded = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
+      assert.equal(degraded.runtimes[0]?.status, 'online');
+      assert.equal(degraded.runtimes[0]?.agents[0]?.models[0]?.id, 'vela/claude-haiku-5.5');
+
+      // Once Pilot upgrades to serve public /v1/models, directory succeeds with zero additional grants.
+      requireAuth = false;
+      const grantsBefore = grantOpens;
+      const publicDir = await registry.directory('https://app.example.test', pilotAccess);
+      assert.equal(grantOpens, grantsBefore);
+      assert.equal(publicDir.runtimes[0]?.status, 'online');
+    } finally {
+      process.env = saved;
+      resetCloudModelCacheForTest();
+      await rm(tempDir, { recursive: true, force: true });
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 });

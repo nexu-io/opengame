@@ -9,7 +9,12 @@
  * internal routing name and is never shown to users.
  */
 import type { PilotClient } from '@powerformer-internal/pilot-sdk';
-import { pilotClient } from './client.ts';
+import {
+  PILOT_AGENT_ID,
+  PILOT_RUNTIME_ID,
+  type AgentRuntimeDirectory,
+} from '../../../shared/agent-runtimes.ts';
+import { pilotAddresses, pilotClient } from './client.ts';
 
 export type CloudModel = {
   /** `<provider>/<id>`, the value stored on the conversation. */
@@ -22,10 +27,87 @@ export type CloudModel = {
 
 export type ModelListSource = (signal: AbortSignal) => Promise<{ models: unknown }>;
 
+export const DEFAULT_MODEL_LIST_TIMEOUT_MS = 5_000;
+
 const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 const MAX_MODEL_ID = 300;
 const MAX_LABEL = 120;
 const MAX_MODELS = 200;
+
+class PublicModelFetchError extends Error {
+  readonly retryable: boolean;
+  constructor(message: string, retryable: boolean) {
+    super(message);
+    this.name = 'PublicModelFetchError';
+    this.retryable = retryable;
+  }
+}
+
+let cachedCatalog: { key: string; models: CloudModel[] } | null = null;
+
+function catalogCacheKey(env: NodeJS.ProcessEnv = process.env): string {
+  return pilotAddresses(env).join(',');
+}
+
+/** Saves a non-empty cloud model list into the process-wide fallback cache for the active Pilot configuration. */
+export function seedCloudModelCache(models: CloudModel[], env: NodeJS.ProcessEnv = process.env): CloudModel[] {
+  const key = catalogCacheKey(env);
+  if (key && models.length > 0) {
+    cachedCatalog = { key, models };
+  }
+  return models;
+}
+
+/** Returns the last known cloud model list for the active Pilot configuration, or null if none was fetched yet. */
+export function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[] | null {
+  const key = catalogCacheKey(env);
+  if (!key || !cachedCatalog || cachedCatalog.key !== key) return null;
+  return cachedCatalog.models;
+}
+
+/** Clears the process-wide cloud model cache (for tests). */
+export function resetCloudModelCacheForTest(): void {
+  cachedCatalog = null;
+}
+
+/**
+ * The cloud deployment offers exactly one runtime, Pilot, with one Agent whose models are the cloud models.
+ * Local machines, bridges and user-configured services are not listed (their code stays for local builds).
+ * `models === null` means the list could not be obtained; Pilot is then reported offline.
+ */
+export function cloudRuntimeDirectory(models: CloudModel[] | null, publicOrigin: string): AgentRuntimeDirectory {
+  const online = Boolean(models?.length);
+  return {
+    deploymentMode: 'cloud',
+    publicOrigin,
+    localDirectAvailable: false,
+    runtimes: [{
+      id: PILOT_RUNTIME_ID,
+      kind: 'remote-service',
+      name: 'Cloud',
+      status: online ? 'online' : 'offline',
+      ...(online ? {} : { error: 'Cloud models are temporarily unavailable' }),
+      agents: [{
+        id: PILOT_AGENT_ID,
+        label: 'Cloud',
+        bin: PILOT_AGENT_ID,
+        icon: 'cloud',
+        website: '',
+        installed: true,
+        auth: 'signed-in',
+        models: (models ?? []).map(model => ({
+          id: model.value,
+          label: model.label,
+          source: 'cli' as const,
+          ...(model.isDefault ? { default: true } : {}),
+        })),
+      }],
+      runnableAgentIds: online ? [PILOT_AGENT_ID] : [],
+    }],
+    tokens: [],
+    defaultRuntimeId: PILOT_RUNTIME_ID,
+  };
+}
 
 /** Splits a stored `<provider>/<id>` value. The provider never contains `/`; the model id may. */
 export function splitModelValue(value: string): { provider: string; id: string } | null {
@@ -64,7 +146,10 @@ export function normalizeModelList(raw: unknown): CloudModel[] {
  * Creates a reader that asks Pilot on every call and keeps only the last successful result, returned
  * when Pilot fails or is slower than `timeoutMs`. Returns null when there is neither.
  */
-export function createCloudModelReader(source: ModelListSource = pilotModelSource, timeoutMs = 3_000): () => Promise<CloudModel[] | null> {
+export function createCloudModelReader(
+  source: ModelListSource = pilotModelSource,
+  timeoutMs = DEFAULT_MODEL_LIST_TIMEOUT_MS,
+): () => Promise<CloudModel[] | null> {
   let lastResult: CloudModel[] | null = null;
   return async () => {
     try {
@@ -76,15 +161,112 @@ export function createCloudModelReader(source: ModelListSource = pilotModelSourc
   };
 }
 
-/** The process-wide reader used by the runtime directory and the first-message check. */
+/** The process-wide reader used when Pilot authenticates via a static ticket (dev fallback without AMR auth). */
 export const listCloudModels = createCloudModelReader();
 
-// Scoped reads do not share a cached model list across AMR identities.
+/**
+ * Fetches Pilot's global model catalog (`GET /v1/models`) without sending any Authorization header or
+ * static `PILOT_TICKET`. Pilot serves the same global catalog to all internal callers, so directory reads
+ * do not need a per-user AMR grant.
+ */
+export async function publicPilotModelSource(
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ models: unknown }> {
+  const addresses = pilotAddresses(env);
+  if (!addresses.length) {
+    throw new PublicModelFetchError('Pilot is not configured (set PILOT_URLS)', false);
+  }
+  let lastError: Error | undefined;
+  for (const address of addresses) {
+    const base = address.replace(/\/+$/, '');
+    try {
+      const response = await fetch(`${base}/v1/models`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      if (!response.ok) {
+        const authRejected = response.status === 401 || response.status === 403;
+        lastError = new PublicModelFetchError(
+          `Pilot /v1/models returned HTTP ${response.status}`,
+          !authRejected && response.status >= 500,
+        );
+        continue;
+      }
+      const payload = (await response.json()) as { models?: unknown };
+      return { models: payload?.models };
+    } catch (error) {
+      if (signal.aborted) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+      lastError = error instanceof Error ? error : new Error(String(error));
+    }
+  }
+  throw lastError ?? new PublicModelFetchError('Pilot /v1/models failed', true);
+}
+
+/**
+ * Reads Pilot's global unauthenticated `/v1/models` catalog with cold-start retry and last-good cache fallback.
+ * Returns null only when Pilot has not answered yet and no cached catalog exists.
+ */
+export async function listPublicCloudModels(options: {
+  source?: ModelListSource;
+  timeoutMs?: number;
+  retryOnColdStart?: boolean;
+  env?: NodeJS.ProcessEnv;
+} = {}): Promise<CloudModel[] | null> {
+  const env = options.env ?? process.env;
+  const source = options.source ?? (signal => publicPilotModelSource(signal, env));
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MODEL_LIST_TIMEOUT_MS;
+  const retryOnColdStart = options.retryOnColdStart ?? true;
+
+  if (!options.source && !pilotAddresses(env).length) {
+    return null;
+  }
+
+  const key = options.source ? '__custom__' : catalogCacheKey(env);
+  const readCache = () => (cachedCatalog && cachedCatalog.key === key ? cachedCatalog.models : null);
+
+  const attempt = async () => {
+    const response = await source(AbortSignal.timeout(timeoutMs));
+    const normalized = normalizeModelList(response?.models);
+    if (key) {
+      cachedCatalog = { key, models: normalized };
+    }
+    return normalized;
+  };
+
+  try {
+    return await attempt();
+  } catch (error) {
+    const retryable = !(error instanceof PublicModelFetchError) || error.retryable;
+    if (retryOnColdStart && retryable && !readCache()) {
+      try {
+        return await attempt();
+      } catch (retryError) {
+        console.warn('[cloud-models] Public Pilot model list unavailable after retry; using cached result:', retryError instanceof Error ? retryError.message : retryError);
+        return readCache();
+      }
+    }
+    console.warn('[cloud-models] Public Pilot model list unavailable; using cached result:', error instanceof Error ? error.message : error);
+    return readCache();
+  }
+}
+
+/** Best-effort startup warmup so the first user or guest page load hits a populated fallback cache. */
+export async function warmCloudModels(env: NodeJS.ProcessEnv = process.env): Promise<CloudModel[] | null> {
+  if (!pilotAddresses(env).length) return null;
+  return listPublicCloudModels({ env, retryOnColdStart: false });
+}
+
 export async function listGrantedCloudModels(client: PilotClient, signal?: AbortSignal): Promise<CloudModel[]> {
-  const deadline = AbortSignal.timeout(3_000);
+  const deadline = AbortSignal.timeout(DEFAULT_MODEL_LIST_TIMEOUT_MS);
   try {
     const response = await client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline);
-    return normalizeModelList(response.models);
+    const models = normalizeModelList(response.models);
+    if (models.length > 0) seedCloudModelCache(models);
+    return models;
   } catch {
     throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
   }
@@ -97,7 +279,7 @@ export async function listGrantedCloudModels(client: PilotClient, signal?: Abort
 export async function cloudModelAcceptsImages(client: Pick<PilotClient, 'listModels'>, value: string, signal?: AbortSignal): Promise<boolean> {
   const model = splitModelValue(value);
   if (!model) return false;
-  const deadline = AbortSignal.timeout(3_000);
+  const deadline = AbortSignal.timeout(DEFAULT_MODEL_LIST_TIMEOUT_MS);
   const { models } = await client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline);
   return models.some(item => item.provider === model.provider && item.id === model.id && Boolean(item.inputModalities?.includes('image')));
 }

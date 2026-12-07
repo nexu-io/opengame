@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
-import { LOCAL_DIRECT_RUNTIME_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
+import { LOCAL_DIRECT_RUNTIME_ID, PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { hostAppLabel, pickDefaultAgent } from '../../../shared/host-default-agent';
 import { defaultEngineForRuntime, effectiveEngineForRuntime, preferredCloudModel } from './runtimeDefaultEngine';
 import type { AgentChoice, LocalAgent } from '../../../shared/local-agents';
@@ -47,6 +47,7 @@ import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAg
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
   fetchExternalPlayableCatalog,
   getExternalPlayableGameById,
@@ -624,10 +625,12 @@ export function SuperAgentWorkspace({
   syncsRequestedGameUrlRef.current = Boolean(isGameStudioRoute || requestedGameId);
   const handledRequestedGameRef = useRef<string | null>(null);
   const cloud = useCloudDisklessMode();
+  const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloudGuest = useIsKnownCloudGuest();
   const { toasts, showToast, dismissToast } = useToast();
   const { data: agentDir, refresh: refreshAgents } = useLocalAgents();
-  const { data: runtimesDir, error: runtimesError, refresh: refreshRuntimes } = useAgentRuntimes();
+  const { data: runtimesDir, error: runtimesError, loading: runtimesLoading, refresh: refreshRuntimes } = useAgentRuntimes();
+  const isCloudOnly = cloud || !externalAgentSetup || runtimesDir?.deploymentMode === 'cloud';
   const launchHostAgent = useLaunchHostAgent();
   const agents = agentDir?.agents ?? [];
 
@@ -643,6 +646,29 @@ export function SuperAgentWorkspace({
           : rt,
       );
     }
+    if (isCloudOnly && agents.length === 0) {
+      return [
+        {
+          id: PILOT_RUNTIME_ID,
+          kind: 'remote-service',
+          name: 'Cloud',
+          status: 'offline',
+          agents: [
+            {
+              id: PILOT_AGENT_ID,
+              label: 'Cloud',
+              bin: PILOT_AGENT_ID,
+              icon: 'cloud',
+              website: '',
+              installed: true,
+              auth: 'signed-in',
+              models: [],
+            },
+          ],
+          runnableAgentIds: [],
+        },
+      ];
+    }
     return [
       {
         id: LOCAL_DIRECT_RUNTIME_ID,
@@ -653,7 +679,7 @@ export function SuperAgentWorkspace({
         runnableAgentIds: agents.filter(a => a.installed && a.auth !== 'signed-out').map(a => a.id),
       },
     ];
-  }, [runtimesDir, agents]);
+  }, [runtimesDir, agents, isCloudOnly]);
 
   const agentTasks = useOptionalAgentTasks();
   const usesGlobalSidebar = Boolean(agentTasks);
@@ -714,11 +740,11 @@ export function SuperAgentWorkspace({
   const pendingAutoSend = pendingAutoSends[0];
   const dispatchedHandoffIdsRef = useRef<Set<number>>(new Set());
 
-  const [selection, setSelection] = useState<AgentSelection>({
-    engine: 'antigravity',
-    model: 'default',
-    reasoning: 'default',
-  });
+  const [selection, setSelection] = useState<AgentSelection>(() =>
+    isCloudOnly
+      ? { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'default', reasoning: 'default' }
+      : { engine: 'antigravity', model: 'default', reasoning: 'default' },
+  );
   const userPickedEngineRef = useRef(false);
   // The cloud model the user last picked: undefined while loading, null when there is none (OPEND-6233).
   const [lastCloudModel, setLastCloudModel] = useState<string | null | undefined>(undefined);
@@ -1095,14 +1121,36 @@ export function SuperAgentWorkspace({
 
   useBackgroundTasksPolling(conversations, chatId, setConversations, !usesGlobalSidebar && active);
 
+  // Never leave a local engine (such as antigravity) selected in cloud-only mode while no runtime is ready.
+  const hasOnlineRunnableRuntime = availableRuntimes.some(
+    item => item.status === 'online' && item.runnableAgentIds.length > 0,
+  );
+  useEffect(() => {
+    if (!isCloudOnly || activeChat?.threadId || hasOnlineRunnableRuntime) return;
+    if (selection.runtimeId === PILOT_RUNTIME_ID && selection.engine === PILOT_AGENT_ID) return;
+    setSelection(previous => ({
+      ...previous,
+      runtimeId: PILOT_RUNTIME_ID,
+      engine: PILOT_AGENT_ID,
+      model: previous.runtimeId === PILOT_RUNTIME_ID ? previous.model : 'default',
+      reasoning: 'default',
+    }));
+  }, [isCloudOnly, activeChat?.threadId, hasOnlineRunnableRuntime, selection.runtimeId, selection.engine]);
+
   // Read the user's last cloud pick once the cloud runtime is available, whatever conversation is open (OPEND-6233).
   const pilotOnline = availableRuntimes.some(item => item.id === PILOT_RUNTIME_ID && item.status === 'online');
   useEffect(() => {
-    if (!pilotOnline || lastCloudModelRequestedRef.current) return;
+    if (!pilotOnline) return;
+    if (cloudGuest) {
+      // Cloud guests have no workspace preferences; unblock Pilot's default model immediately.
+      setLastCloudModel(current => (current === undefined ? null : current));
+      return;
+    }
+    if (lastCloudModelRequestedRef.current) return;
     lastCloudModelRequestedRef.current = true;
     // A pick made while this loads wins over the stored value; an empty draft picks up a late value.
-    void loadLastCloudModel().then(value => setLastCloudModel(current => (current === undefined ? value : current)));
-  }, [pilotOnline]);
+    void loadLastCloudModel().then(value => setLastCloudModel(current => (current === undefined || current === null ? value : current)));
+  }, [pilotOnline, cloudGuest]);
 
   useEffect(() => {
     if (!runtimesDir) return;
@@ -3018,6 +3066,19 @@ export function SuperAgentWorkspace({
   }, [onOpenAgentSettings]);
 
   const agentStatus = useMemo(() => {
+    if (isCloudOnly) {
+      if (runtimesLoading && !runtimesDir) {
+        return { label: t('Cloud models'), detail: t('Loading cloud models…'), ready: false, count: 0, loading: true };
+      }
+      const pilotRuntime = availableRuntimes.find(rt => rt.id === PILOT_RUNTIME_ID);
+      const readyAgents = pilotRuntime && pilotRuntime.status === 'online'
+        ? pilotRuntime.agents.filter(item => item.installed && item.auth !== 'signed-out')
+        : [];
+      const modelCount = readyAgents.reduce((total, agent) => total + agent.models.length, 0);
+      return modelCount > 0
+        ? { label: t('Cloud models'), detail: t('{count} models available', { count: modelCount }), ready: true, count: readyAgents.length, loading: false }
+        : { label: t('Cloud models'), detail: t('Cloud models are temporarily unavailable.'), ready: false, count: 0, loading: false };
+    }
     if (!agentsLoaded) {
       return { label: t('Local Agents'), detail: t('Checking Agent runtimes…'), ready: false, count: 0, loading: true };
     }
@@ -3579,7 +3640,9 @@ export function SuperAgentWorkspace({
             agents={agents}
             agentsLoaded={agentsLoaded}
             runtimes={availableRuntimes}
-            localDirectAvailable={runtimesDir?.localDirectAvailable ?? true}
+            runtimesLoading={runtimesLoading}
+            onRefreshRuntimes={refreshRuntimes}
+            localDirectAvailable={isCloudOnly ? false : (runtimesDir?.localDirectAvailable ?? true)}
             launchHostAgent={launchHostAgent ?? null}
             onHostPromptCopied={copied => showToast(
               t(copied ? 'Prompt copied. Paste it into {host} to continue.' : 'Could not copy the prompt', { host: hostAppLabel(launchHostAgent) ?? '' }),

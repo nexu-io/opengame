@@ -269,7 +269,8 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       ['GET', '/motion-api/project/status?view=summary'],
       ['GET', '/cloud-api/super-agent/chats'],
       ['GET', '/cloud-api/super-agent/resources?limit=48'],
-      ['GET', '/cloud-api/agent-runtimes'],
+      ['PUT', '/cloud-api/agent-runtimes/default'],
+      ['GET', '/cloud-api/agent-runtimes/bridge/script'],
       ['GET', '/cloud-api/settings/agents'],
       ['POST', '/motion-api/diagnostics/events'],
       ['POST', '/motion-api/phase1/call'],
@@ -277,14 +278,22 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     ] as const) {
       const res = await app.request(url, {
         method,
-        ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: '{}' } : {}),
+        ...(method === 'POST' || method === 'PUT' ? { headers: { 'content-type': 'application/json' }, body: '{}' } : {}),
       });
       assert.equal(res.status, 401, `expected 401 for unauthenticated ${method} ${url}`);
     }
 
-    // Expired/revoked om_session cookies degrade cleanly to guest read on public model catalog/status,
-    // while explicit invalid Bearer headers remain strictly 401.
-    for (const url of ['/motion-api/models/catalog', '/motion-api/models/status']) {
+    // Expired/revoked om_session cookies degrade cleanly to guest read on public model catalog/status and
+    // public cloud runtime directory, while explicit invalid Bearer headers remain strictly 401.
+    for (const url of [
+      '/motion-api/models/catalog',
+      '/motion-api/models/status',
+      '/cloud-api/agent-runtimes',
+      '/motion-api/agent-runtimes',
+    ]) {
+      const guestRes = await app.request(url);
+      assert.equal(guestRes.status, 200, `expected guest 200 for ${url}`);
+
       const expiredCookieRes = await app.request(url, {
         headers: { cookie: `${SESSION_COOKIE_NAME}=expired-session-token` },
       });

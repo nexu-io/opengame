@@ -6,8 +6,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
+import type { AgentRuntimeInfo } from '../../../shared/agent-runtimes';
+import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import type { GameCard } from '../../../shared/game-contract';
-import { ConversationStream } from './ConversationStream';
+import { ConversationStream, type AgentSelection } from './ConversationStream';
 
 const cloudState = vi.hoisted(() => ({ guest: true }));
 vi.mock('../utils/cloudRuntime', async importOriginal => ({
@@ -54,7 +56,11 @@ const template = (id: string, title: string): GameCard => ({
   createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
 });
 
-function render(promptText?: string, gameTemplate?: GameCard) {
+function render(
+  promptText?: string,
+  gameTemplate?: GameCard,
+  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection },
+) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
   act(() => {
@@ -76,7 +82,8 @@ function render(promptText?: string, gameTemplate?: GameCard) {
           {...(promptText !== undefined ? { draftSeed: { id, text: promptText } } : {})}
           {...(gameTemplate ? { gameTemplateSeed: { id, game: gameTemplate } } : {})}
           agents={[]}
-          selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+          {...(overrides?.runtimes ? { runtimes: overrides.runtimes } : {})}
+          selection={overrides?.selection ?? { engine: 'codex', model: 'default', reasoning: 'default' }}
           permissionMode="auto"
           onRetryLoad={vi.fn()}
           onOpenSidebar={vi.fn()}
@@ -164,4 +171,42 @@ it('keeps the plain disabled send for a signed-in visitor without a runnable Age
   expect(button.getAttribute('aria-label')).toBe('Send');
   expect(button.title).toBe('');
   expect(startAccountLogin).not.toHaveBeenCalled();
+});
+
+it('shows cloud models to a cloud guest while still triggering sign-in on send button click', async () => {
+  const cloudRuntime: AgentRuntimeInfo = {
+    id: PILOT_RUNTIME_ID,
+    kind: 'remote-service',
+    name: 'Cloud',
+    status: 'online',
+    agents: [{
+      id: PILOT_AGENT_ID,
+      label: 'Cloud',
+      bin: PILOT_AGENT_ID,
+      icon: 'cloud',
+      website: '',
+      installed: true,
+      auth: 'signed-in',
+      models: [{ id: 'vela/claude-haiku-5.5', label: 'Claude Haiku 5.5', source: 'cli', default: true }],
+    }],
+    runnableAgentIds: [PILOT_AGENT_ID],
+  };
+  const { onSend } = render('Build a space shooter', undefined, {
+    runtimes: [cloudRuntime],
+    selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
+  });
+  await flush();
+
+  expect(container!.textContent).toContain('Claude Haiku 5.5');
+  expect(container!.textContent).not.toContain('antigravity');
+
+  const button = sendButton()!;
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute('aria-label')).toBe('Sign in to send');
+
+  await act(async () => { button.click(); });
+  await flush();
+
+  expect(startAccountLogin).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
 });

@@ -165,6 +165,13 @@ import {
 import { ShelfGameSource } from '../services/shelf-game-source.ts';
 import { createExternalGameTool, type CreateOwnedGame, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
+import {
+  cloudRuntimeDirectory,
+  getCachedCloudModels,
+  listCloudModels,
+  listPublicCloudModels,
+  seedCloudModelCache,
+} from '../../gateway/cloud/pilot/models.ts';
 import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
 import { PREVIEW_BRIDGE_ASSET_RE, PREVIEW_BRIDGE_PATH } from '../studio/engine/preview-bridge.ts';
 import { BROWSER_EXPORT_VENDOR_PATH } from '../studio/routes/preview.ts';
@@ -3764,6 +3771,22 @@ export function createApiApp(deps: CreateApiAppDeps): {
   });
   app.route('/cloud-api/games', gallery);
   app.route('/motion-api/games', gallery);
+  const publicAgentRuntimes = async (c: Context<AuthEnv>) => {
+    if (c.get('auth')) return guardedCloudBridge(c);
+    c.header('Cache-Control', 'private, no-store');
+    let models = await listPublicCloudModels();
+    if (!models?.length) {
+      if (!bridgeAmrPilotAuth && (process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim())) {
+        models = await listCloudModels();
+        if (models?.length) seedCloudModelCache(models);
+      } else {
+        models = getCachedCloudModels();
+      }
+    }
+    return c.json(cloudRuntimeDirectory(models, publicOriginForBridge ?? config.APP_PUBLIC_ORIGIN));
+  };
+  app.get('/cloud-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
+  app.get('/motion-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
   for (const route of CLOUD_BRIDGE_ROUTES) app.all(route, authMiddleware, guardedCloudBridge);
 
   for (const prefix of ['/cloud-api', '/motion-api']) {
