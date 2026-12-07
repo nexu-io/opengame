@@ -344,7 +344,9 @@ export class GameError extends Error {
   }
 }
 
-const LINUX_SANDBOX_ERROR_RE = /no usable sandbox|suid sandbox|zygote|sandbox_host_linux|running as root without --no-sandbox|namespace/i;
+// Chrome refuses to start as root without --no-sandbox, but with `pipe: true` that refusal can
+// surface only as a closed DevTools target, so an opaque launch abort must remain sandbox-suspicious.
+const LINUX_SANDBOX_ERROR_RE = /no usable sandbox|suid sandbox|zygote|sandbox_host_linux|running as root without --no-sandbox|namespace|target closed|target\.setdiscovertargets|failed to launch the browser process/i;
 
 export const GAME_BROWSER_BASE_ARGS = [
   '--mute-audio',

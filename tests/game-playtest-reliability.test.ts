@@ -125,6 +125,28 @@ test('launchGameBrowser retries Linux sandbox errors with --no-sandbox and maps 
   assert.equal(macCalls.length, 1);
 });
 
+test('launchGameBrowser retries Linux launches that fail with an opaque closed-target error', async () => {
+  const calls: string[][] = [];
+  const fakeBrowser = { close: async () => {} } as any;
+  const browser = await launchGameBrowser(
+    {
+      async launch(options) {
+        calls.push(options.args as string[]);
+        if (calls.length === 1) throw new Error('Protocol error (Target.setDiscoverTargets): Target closed');
+        return fakeBrowser;
+      },
+    },
+    { executablePath: '/usr/bin/chromium', userDataDir: '/tmp/profile' },
+    'linux',
+  );
+  assert.equal(browser, fakeBrowser);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].includes('--disable-dev-shm-usage'));
+  assert.ok(!calls[0].includes('--no-sandbox'));
+  assert.ok(calls[1].includes('--no-sandbox'));
+  assert.ok(calls[1].includes('--disable-setuid-sandbox'));
+});
+
 test('GameProjects browser slot queue serializes concurrent runs and rejects overflow/timeout with GAME_BROWSER_BUSY', async () => {
   await withWorkspace(async (service) => {
     service.browserQueueMaxWaiting = 1;
