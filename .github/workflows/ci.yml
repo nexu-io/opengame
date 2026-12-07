@@ -416,9 +416,9 @@ jobs:
             tests/webmcp.test.ts tests/preview-handoff.test.ts tests/adapters.test.ts tests/template-delivery.test.ts tests/library-install.test.mjs \
             tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
             tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-remix-roundtrip.test.ts tests/game-remix-persist.test.ts \
-            tests/cloud-game-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-attachments.test.ts \
+            tests/cloud-game-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
             tests/cloud-game-tools.test.ts tests/external-game-projects.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts \
-            tests/cloud/mcp-http.test.ts tests/cloud/mcp-handbook.test.ts \
+            tests/cloud/mcp-http.test.ts tests/cloud/mcp-handbook.test.ts tests/cloud/cloud-eval-harness.test.ts \
             tests/cloud/prism-pinned-cache.test.ts \
             tests/inline-video.test.ts tests/extension-boundary.test.ts tests/connections.test.ts tests/readme-resources.test.ts \
             tests/motion-design-remix.test.ts tests/motion-package.test.ts tests/account-quota.test.ts tests/explore-preview.test.ts \
