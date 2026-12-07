@@ -23,14 +23,12 @@ import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { Select } from '../components/ui/Select';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import { isStreamableHttpTransport } from '../../../shared/integration';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useMountEffect } from '../hooks/useMountEffect';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { useIntegrationInfo } from './useIntegrationInfo';
 import { useSubscriptionOpener } from './useSubscriptionOpener';
 import { gatewayRequest } from './gatewayClient';
 import { GITHUB_REPOSITORY } from './githubRepository';
@@ -92,6 +90,7 @@ export interface CloudAccountSummary extends AccountSummary {
   authMode?: 'oidc' | 'dev';
   authMethod?: 'session_cookie' | 'pat' | 'oauth_bearer' | 'oidc_jwt' | 'dev_bypass';
   upgradeHandoffEnabled?: boolean;
+  patAuthEnabled?: boolean;
   activeWorkspace?: CloudWorkspaceSummary | null;
   workspaces?: CloudWorkspaceSummary[];
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
@@ -107,6 +106,7 @@ interface CloudSummaryApiResponse {
   authMode?: 'oidc' | 'dev';
   authMethod?: CloudAccountSummary['authMethod'];
   upgradeHandoffEnabled?: boolean;
+  patAuthEnabled?: boolean;
   consoleUrl?: string;
   user?: {
     id?: string;
@@ -164,6 +164,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
       authMode: raw.authMode,
       authMethod: raw.authMethod,
       upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
+      patAuthEnabled: Boolean(raw.patAuthEnabled),
       activeWorkspace: raw.activeWorkspace,
       workspaces: raw.workspaces,
       modelGateway: raw.modelGateway,
@@ -189,6 +190,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
     authMode: raw.authMode ?? 'oidc',
     authMethod: raw.authMethod,
     upgradeHandoffEnabled: raw.upgradeHandoffEnabled,
+    patAuthEnabled: Boolean(raw.patAuthEnabled),
     activeWorkspace: raw.activeWorkspace ?? null,
     workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
     mediaEntitlement: raw.billing?.mediaEntitlement,
@@ -831,18 +833,11 @@ export function AccountSettings({ subscription = false, openProviders }: { subsc
           </div>
           <Button variant="ghost" className="om-button h-auto" onClick={openProviders}>{t('Model providers')}<RemixIcon name="arrow-right-line" size={15} /></Button>
         </section>
-        {cloud && signedIn && <CloudPatSection accountKey={accountKey} showToast={toast.showToast} />}
+        {cloud && signedIn && Boolean(account?.patAuthEnabled) && <WorkspaceTokens key={accountKey} showToast={toast.showToast} />}
       </>}
     </>}
     <StudioToastViewport {...toast} />
   </div>;
-}
-
-function CloudPatSection({ accountKey, showToast }: { accountKey: string; showToast: ShowToast }) {
-  const { info } = useIntegrationInfo();
-  const patEnabled = isStreamableHttpTransport(info?.transport) && info.transport.auth.pat;
-  if (!patEnabled) return null;
-  return <WorkspaceTokens key={accountKey} showToast={showToast} />;
 }
 
 function WorkspaceTokens({ showToast }: { showToast: ShowToast }) {

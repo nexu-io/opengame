@@ -49,6 +49,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         authMode: auth.authMode,
         authMethod: auth.authMethod,
         upgradeHandoffEnabled: Boolean(deps.upgradeHandoffEnabled),
+        patAuthEnabled: Boolean(deps.config.PAT_AUTH_ENABLED),
         consoleUrl,
         user: {
           id: auth.userId,

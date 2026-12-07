@@ -352,6 +352,15 @@ test('API app enforces PAT_AUTH_ENABLED declarative gate, integration discovery,
     };
     assert.equal(mcpDisabledBody.authGuidance?.patSettingsUrl, undefined);
 
+    const summaryDisabled = await disabled.app.request(`${PUBLIC_ORIGIN}/motion-api/account/summary`, {
+      headers: { Cookie: `om_session=${ownerBrowser.token}` },
+    });
+    assert.equal(summaryDisabled.status, 200);
+    assert.equal(
+      ((await summaryDisabled.json()) as { patAuthEnabled?: boolean }).patAuthEnabled,
+      false,
+    );
+
     for (const endpoint of ['/connect/integration', '/motion-api/account/integration']) {
       const resp = await disabled.app.request(`${PUBLIC_ORIGIN}${endpoint}`, {
         headers: { Cookie: `om_session=${ownerBrowser.token}` },
@@ -369,6 +378,15 @@ test('API app enforces PAT_AUTH_ENABLED declarative gate, integration discovery,
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+      const summaryEnabled = await fetch(`${base}/motion-api/account/summary`, {
+        headers: { Cookie: `om_session=${ownerBrowser.token}` },
+      });
+      assert.equal(summaryEnabled.status, 200);
+      assert.equal(
+        ((await summaryEnabled.json()) as { patAuthEnabled?: boolean }).patAuthEnabled,
+        true,
+      );
 
       for (const endpoint of ['/connect/integration', '/motion-api/account/integration']) {
         const resp = await fetch(`${base}${endpoint}`, {

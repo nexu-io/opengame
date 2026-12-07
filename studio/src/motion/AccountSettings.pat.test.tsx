@@ -2,11 +2,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { buildCloudIntegrationInfo } from '../../../shared/integration';
 import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { AccountSettings, resetAccountSummaryCacheForTest, type PersonalAccessTokenRecord } from './AccountSettings';
-import { clearIntegrationInfoCache } from './useIntegrationInfo';
 
 const hooks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
@@ -22,35 +20,20 @@ afterEach(() => {
   root = undefined;
   document.body.innerHTML = '';
   setCachedCloudDisklessMode(null);
-  clearIntegrationInfoCache();
   resetAccountSummaryCacheForTest();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
-function makeIntegration(patEnabled: boolean) {
-  return buildCloudIntegrationInfo({
-    product: 'opengame',
-    publicOrigin: 'https://app.example.test',
-    version: '1.0.0',
-    authMode: 'oidc',
-    oauth2Enabled: true,
-    patEnabled,
-    authorizationServerUrl: 'https://app.example.test',
-    resourceMetadataUrl: 'https://app.example.test/.well-known/oauth-protected-resource',
-    tools: [],
-  });
-}
-
-it('hides #account-tokens and skips /motion-api/tokens calls when transport.auth.pat is false', async () => {
+it('hides #account-tokens and skips /motion-api/tokens calls when patAuthEnabled is false', async () => {
   setCachedCloudDisklessMode(true);
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeIntegration(false))));
   hooks.request.mockImplementation(async (endpoint: string) => {
     if (endpoint.startsWith('account/summary')) {
       return {
         authenticated: true,
         authMode: 'oidc',
+        patAuthEnabled: false,
         consoleUrl: 'https://open-design.ai/cloud',
         user: { id: 'u-1', email: 'eval@example.test', displayName: 'Eval User' },
         billing: { plan: 'max', balanceUsd: 100 },
@@ -74,9 +57,8 @@ it('hides #account-tokens and skips /motion-api/tokens calls when transport.auth
   expect(hooks.request.mock.calls.some(([ep]) => String(ep).startsWith('tokens'))).toBe(false);
 });
 
-it('renders #account-tokens when transport.auth.pat is true and supports create (90d default), copy-once banner, and revoke', async () => {
+it('renders #account-tokens when patAuthEnabled is true and supports create (90d default), copy-once banner, and revoke', async () => {
   setCachedCloudDisklessMode(true);
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeIntegration(true))));
   const copySpy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
 
   let storedTokens: PersonalAccessTokenRecord[] = [];
@@ -85,6 +67,7 @@ it('renders #account-tokens when transport.auth.pat is true and supports create 
       return {
         authenticated: true,
         authMode: 'oidc',
+        patAuthEnabled: true,
         consoleUrl: 'https://open-design.ai/cloud',
         user: { id: 'u-1', email: 'eval@example.test', displayName: 'Eval User' },
         activeWorkspace: { id: 'ws-1', slug: 'eval', name: 'Eval WS', role: 'owner' },
