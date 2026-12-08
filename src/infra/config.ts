@@ -64,6 +64,8 @@ const rawConfigSchema = z.object({
   PREVIEW_TOKEN_TTL_SEC: z.coerce.number().int().positive().default(900),
   PORT: z.coerce.number().int().min(1).max(65535).default(4173),
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
+  WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
+  METRICS_AUTH_TOKEN: optionalNonEmptyString,
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   WORKER_ROLE: z.enum(['api', 'media', 'render']).default('api'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),

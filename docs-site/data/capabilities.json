@@ -8,7 +8,7 @@
     "packageName": "@opengame/sdk",
     "repo": "nexu-io/opengame",
     "repoUrl": "https://github.com/nexu-io/opengame",
-    "version": "0.1.0",
+    "version": "0.0.1",
     "updatedAt": "2026-12-06"
   },
   "statuses": {
@@ -112,7 +112,7 @@
       "example": "const sdk = window.OpenDesignGameSDK;\nawait sdk?.init?.();\n\n// Signal once after the first interactive frame renders;\n// await ready() when you need to wait for Playgama game_ready delivery.\nawait sdk?.lifecycle?.firstFrameReady?.();\nawait sdk?.lifecycle?.ready?.();\n\nsdk?.lifecycle?.onSuspend?.(() => game.pauseLoop());\nsdk?.lifecycle?.onResume?.(() => game.resumeLoop());\n\nfunction onStartRound() {\n  void sdk?.lifecycle?.gameplayStart?.();\n}\n\nfunction onPauseOrGameOver() {\n  void sdk?.lifecycle?.gameplayStop?.();\n}",
       "tips": [
         "Playgama 的 firstFrameReady()、ready()、gameplayStart()、gameplayStop() 均返回 Promise，且由 ready() 发送 game_ready；SUD/通用桥接为同步 void，统一 await 或 void 即可兼容。",
-        "版本字段差异：SUD/通用桥接暴露 sdk.sdkVersion（当前为 \"0.1.0\"），Playgama 导出桥接未设置 sdkVersion（可读取 sdk.provider === \"playgama\"）。",
+        "版本字段差异：SUD/通用桥接暴露 sdk.sdkVersion（当前为 \"0.0.1\"），Playgama 导出桥接未设置 sdkVersion（可读取 sdk.provider === \"playgama\"）。",
         "gameplayStart() 与 gameplayStop() 需成对出现，避免玩家在主菜单或结算页仍被平台判为游玩中。",
         "首帧渲染完成后再调用 firstFrameReady()，避免出现黑屏闪烁。"
       ]
@@ -336,7 +336,7 @@
       "iconMono": true,
       "monogram": "SD",
       "capabilities": {
-        "lifecycle": { "state": "supported", "note": "同步 void 生命周期（含 onSuspend/onResume），暴露 sdkVersion=\"0.1.0\"，纯 2D 游戏自动通过 WebGL 上屏。" },
+        "lifecycle": { "state": "supported", "note": "同步 void 生命周期（含 onSuspend/onResume），暴露 sdkVersion=\"0.0.1\"，纯 2D 游戏自动通过 WebGL 上屏。" },
         "ads": { "state": "blocked", "note": "激励、插屏与横幅（支持 position 与 width）均已随导出包生成；iOS 测试端广告拉起正等待平台侧配置。" },
         "storage": { "state": "supported", "note": "自动对接宿主同步存储（隔离命名空间），异常时安全降级。" },
         "device": { "state": "supported", "note": "支持震动、胶囊安全区及高分屏物理像素自动归一化。" },
@@ -935,7 +935,7 @@
       "date": "2026-12-05",
       "tag": "发布",
       "tone": "accent",
-      "title": "发布统一接口 window.OpenDesignGameSDK（v0.1.0）",
+      "title": "发布统一接口 window.OpenDesignGameSDK（v0.0.1）",
       "summary": "整合生命周期、广告变现、存档存储、设备安全区、宿主状态、社交分享与排行提示能力模块。"
     }
   ]

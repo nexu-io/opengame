@@ -169,7 +169,14 @@ interface ParsedGenerationInput {
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
-const DEFAULT_MAX_POLL_MS = 15 * 60_000;
+export const CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS: Readonly<Record<AssetModality, number>> = {
+  image: 15 * 60_000,
+  audio: 15 * 60_000,
+  video: 30 * 60_000,
+};
+export function resolveCloudMediaPollTimeoutMs(modality: AssetModality): number {
+  return CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS[modality];
+}
 const MAX_TRANSIENT_POLL_ERRORS = 5;
 
 function parseLocation(raw: unknown): LibraryFileLocation | undefined {
@@ -368,7 +375,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-gen-${jobId}-${claimToken}`);
   const abortController = new AbortController();
   const pollIntervalMs = deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const maxPollMs = deps.maxPollMs ?? DEFAULT_MAX_POLL_MS;
 
   let unsubscribeCancel: (() => Promise<void>) | null = null;
   let claimedJob: typeof jobs.$inferSelect | null = null;
@@ -556,6 +562,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }
 
     // 3. Poll injected PlatformModelGateway port until terminal outcome.
+    const maxPollMs = deps.maxPollMs ?? resolveCloudMediaPollTimeoutMs(spec.modality);
     const pollDeadline = Date.now() + maxPollMs;
     let pollResult: GatewayTaskPollResult | null = null;
     let transientErrors = 0;

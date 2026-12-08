@@ -21,6 +21,10 @@ spec:
         app.kubernetes.io/name: openmotion-worker-render
         app.kubernetes.io/component: worker-render
         app.kubernetes.io/part-of: openmotion
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: openmotion-worker-render
       automountServiceAccountToken: false
@@ -37,6 +41,10 @@ spec:
         - name: worker-render
           image: ghcr.io/nexu-io/openmotion-worker-render:latest
           imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -59,6 +67,18 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: LOG_LEVEL
+            - name: BIND_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: BIND_HOST
+                  optional: true
+            - name: WORKER_METRICS_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: WORKER_METRICS_PORT
+                  optional: true
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

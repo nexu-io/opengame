@@ -272,6 +272,33 @@ export const sourceUpdateCheckSources = ['cdn_manifest', 'git_ls_remote', 'cache
 export type SourceUpdateCheckSource = (typeof sourceUpdateCheckSources)[number];
 export const sourceUpdateFetchSources = ['origin', 'origin_retry', 'cdn_bundle', 'mirror', 'none'] as const;
 export type SourceUpdateFetchSource = (typeof sourceUpdateFetchSources)[number];
+export const mcpOAuthStages = ['register', 'authorize_prompt', 'authorize_consent', 'token_exchange'] as const;
+export type McpOAuthStage = (typeof mcpOAuthStages)[number];
+export const mcpOAuthGrantTypes = ['authorization_code', 'refresh_token', 'other'] as const;
+export type McpOAuthGrantType = (typeof mcpOAuthGrantTypes)[number];
+export const mcpOAuthErrorCodes = [
+  'rate_limited',
+  'invalid_client_metadata',
+  'invalid_request',
+  'access_denied',
+  'invalid_client',
+  'invalid_grant',
+  'unsupported_grant_type',
+  'temporarily_unavailable',
+  'other',
+] as const;
+export type McpOAuthErrorCode = (typeof mcpOAuthErrorCodes)[number];
+export const mcpAuthMethods = ['oauth_bearer', 'pat', 'oidc_jwt', 'pilot_turn', 'dev_bypass', 'other'] as const;
+export type McpAuthMethod = (typeof mcpAuthMethods)[number];
+export const mcpPublishApprovalStages = ['requested', 'viewed', 'decided'] as const;
+export type McpPublishApprovalStage = (typeof mcpPublishApprovalStages)[number];
+export const mcpPublishApprovalTargets = ['game', 'motion', 'design', 'other'] as const;
+export type McpPublishApprovalTarget = (typeof mcpPublishApprovalTargets)[number];
+export const mcpPublishApprovalActions = ['publish', 'resume', 'new_link', 'stop', 'deploy', 'unpublish', 'other'] as const;
+export type McpPublishApprovalAction = (typeof mcpPublishApprovalActions)[number];
+export const mcpPublishApprovalDecisions = ['pending', 'approved', 'declined', 'expired_or_conflict'] as const;
+export type McpPublishApprovalDecision = (typeof mcpPublishApprovalDecisions)[number];
+
 export const sourceUpdateBuildSources = ['prebuilt_cdn', 'local_build', 'none'] as const;
 export type SourceUpdateBuildSource = (typeof sourceUpdateBuildSources)[number];
 
@@ -292,6 +319,30 @@ export const omEvents = {
   mcp_tool_started: { producers: ['mcp', 'worker'], fields: { ...tool, game_id: game.game_id }, required: ['tool_name', 'call_id', 'accepted'] },
   mcp_tool_finished: { producers: ['mcp', 'worker'], fields: { ...tool, game_id: game.game_id, game_status: game.game_status, outcome, duration_ms: 'integer', ...toolFailureDimensions, replayed: 'boolean' },
     required: ['tool_name', 'call_id', 'accepted', 'outcome', 'duration_ms'] },
+  mcp_oauth_result: { producers: ['api'], fields: {
+    stage: mcpOAuthStages,
+    outcome: ['success', 'denied', 'failure'],
+    grant_type: mcpOAuthGrantTypes,
+    login_required: 'boolean',
+    error_code: mcpOAuthErrorCodes,
+    http_status: { min: 100, max: 599, integer: true },
+  }, required: ['stage', 'outcome'] },
+  mcp_initialize_result: { producers: ['mcp'], fields: {
+    caller_surface: mcpCallerSurfaces,
+    auth_method: mcpAuthMethods,
+    protocol_mode: ['streamable_http', 'modern'],
+    supports_mcp_apps_ui: 'boolean',
+    outcome: ['success', 'failure'],
+    http_status: { min: 100, max: 599, integer: true },
+  }, required: ['caller_surface', 'auth_method', 'protocol_mode', 'supports_mcp_apps_ui', 'outcome'] },
+  mcp_publish_approval_result: { producers: ['mcp', 'api'], fields: {
+    stage: mcpPublishApprovalStages,
+    publish_target: mcpPublishApprovalTargets,
+    action: mcpPublishApprovalActions,
+    decision: mcpPublishApprovalDecisions,
+    caller_surface: mcpCallerSurfaces,
+    project_id: 'code',
+  }, required: ['stage', 'publish_target', 'action', 'decision'] },
   project_create_result: { producers: ['mcp'], fields: { ...business, creation_route: ['natural_language', 'template', 'reference_video', 'existing_project'], effect_status: ['applied', 'not_applied', 'unknown'], template_id: 'slug', reference_video_id: 'slug' }, required: ['outcome'] },
   project_open_result: { producers: ['mcp'], fields: { ...business, opened_by_host_status: ['unknown', 'opened', 'not_opened'] }, required: ['outcome'] },
   project_edit_result: { producers: ['mcp'], fields: { ...business, changed_file_count: 'integer' }, required: ['outcome'] },

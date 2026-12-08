@@ -26,6 +26,7 @@ import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { McpCallerSurface, MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import type { MediaJobSubmissionContext } from '../routes/models.ts';
+import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
 import {
   hasMinRole,
   hasScope,
@@ -325,6 +326,7 @@ export class McpToolDispatcher {
     ctx: McpDispatchContext,
   ): Promise<McpToolCallResponse> {
     const startedAt = Date.now();
+    const startNs = process.hrtime.bigint();
     const callId = randomUUID();
     const name = publicToolName(rawToolName);
     const argsObj =
@@ -338,9 +340,16 @@ export class McpToolDispatcher {
     const hostContext = ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined;
 
     const emitToolFinished = (
-      outcome: 'success' | 'failure',
+      outcome: 'success' | 'failure' | 'partial',
       extra?: { replayed?: boolean; error?: unknown; result?: unknown },
     ): void => {
+      if (!ctx.skipMcpToolTracking) {
+        recordMcpToolCall({
+          tool: name,
+          outcome: outcome === 'failure' ? 'error' : 'ok',
+          durationSeconds: elapsedSecondsSince(startNs),
+        });
+      }
       if (!this.cloudTracking || ctx.skipMcpToolTracking) return;
       this.cloudTracking.trackMcpToolFinished({
         canonicalToolName: legacyToolName(name),
@@ -417,9 +426,13 @@ export class McpToolDispatcher {
           const publication = this.ports.gamePublication;
           const approval = await requireCloudPublishApproval(this.ports.publishApprovals, this.config.APP_PUBLIC_ORIGIN, ctx.auth,
             'game', project, argsObj.action as 'publish' | 'resume' | 'stop', argsObj.versionId as string | undefined, argsObj.approvalId,
-            publication ? () => publication.approvalSelection(ctx.auth, project, argsObj.action as 'publish' | 'resume' | 'stop') : undefined);
+            publication ? () => publication.approvalSelection(ctx.auth, project, argsObj.action as 'publish' | 'resume' | 'stop') : undefined,
+            { cloudTracking: this.cloudTracking, callerSurface, hostContext });
           const pending = publishApprovalMcpResult(approval.required, undefined);
-          if (pending && 'content' in pending) return pending as McpToolCallResponse;
+          if (pending && 'content' in pending) {
+            emitToolFinished('partial', { result: pending.structuredContent });
+            return pending as McpToolCallResponse;
+          }
           expectedPublication = approval.expectedPublication;
         }
         const result = await call(ctx.auth, definition.name, argsObj, expectedPublication);
@@ -566,7 +579,10 @@ export class McpToolDispatcher {
 
       const result = await this.dispatchDomainTool(name, argsObj, ctx);
       const approval = publishApprovalMcpResult(result, undefined);
-      if (approval && 'content' in approval) return approval as McpToolCallResponse;
+      if (approval && 'content' in approval) {
+        emitToolFinished('partial', { result: approval.structuredContent });
+        return approval as McpToolCallResponse;
+      }
 
       // Update Redis-backed session selection binding if projectId & sessionId were returned.
       if (
@@ -971,9 +987,12 @@ export class McpToolDispatcher {
         const publication = input.targetKind === 'motion' ? this.ports.motionPublication : this.ports.gamePublication;
         if (!publication) throw new CloudError('SERVICE_UNAVAILABLE', 'Publication is unavailable.');
         const revision = input.command === 'publish' ? input.revision : undefined;
+        const callerSurface: McpCallerSurface =
+          auth.authMethod === 'pilot_turn' ? 'studio_super_agent' : 'external_mcp';
         const approval = await requireCloudPublishApproval(this.ports.publishApprovals, this.config.APP_PUBLIC_ORIGIN, auth,
           input.targetKind, input.targetId, mode, revision, input.approvalId,
-          () => publication.approvalSelection(auth, input.targetId, mode));
+          () => publication.approvalSelection(auth, input.targetId, mode),
+          { cloudTracking: this.cloudTracking, callerSurface, hostContext });
         if (approval.required) return approval.required;
         return publication.change(auth, input.targetId, mode, approval.expectedRevision, approval.expectedPublication);
       }

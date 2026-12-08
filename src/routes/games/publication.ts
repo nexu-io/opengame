@@ -5,6 +5,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { ShelfError } from '@powerformer-internal/shelf-sdk';
 import { withGameRequestHeaders } from '../../../gateway/cloud/shelf/request-context.ts';
 import { getAuthContext, type AuthEnv } from '../../auth/middleware.ts';
+import type { CloudTrackingHandle } from '../../cloud-tracking.ts';
 import { CloudError } from '../../contracts/errors.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
 import { getMimeType } from '../../studio/etag.ts';
@@ -84,7 +85,7 @@ export function gameFileRoutes(service: GameWebPublishService, auth?: Middleware
 
 export function webPublicationRoutes(
   service: GameWebPublishService | MotionWebPublishService, auth: MiddlewareHandler<AuthEnv>,
-  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game' },
+  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game'; cloudTracking?: Pick<CloudTrackingHandle, 'trackMcpPublishApproval'> },
 ) {
   const router = publicationRouter();
   router.use('/:id', gameRequestContext, auth);
@@ -107,7 +108,8 @@ export function webPublicationRoutes(
     let expectedPublication: string | undefined;
     if (gate && !isCloudPublishBrowserActor(actor, c.req.header('Authorization'))) {
       const approval = await requireCloudPublishApproval(gate.approvals, gate.origin, actor, gate.kind, id, mode, body.revision, body.approvalId,
-        () => service.approvalSelection(actor, id, mode));
+        () => service.approvalSelection(actor, id, mode),
+        gate.cloudTracking ? { cloudTracking: gate.cloudTracking } : undefined);
       if (approval.required) return c.json(approval.required, 409, { 'Cache-Control': 'no-store' });
       expectedPublication = approval.expectedPublication;
       expectedRevision = approval.expectedRevision;
@@ -120,7 +122,8 @@ export function webPublicationRoutes(
     let expectedPublication: string | undefined;
     if (gate && !isCloudPublishBrowserActor(actor, c.req.header('Authorization'))) {
       const approval = await requireCloudPublishApproval(gate.approvals, gate.origin, actor, gate.kind, id, 'stop', undefined, c.req.header('X-Publish-Approval-Id'),
-        () => service.approvalSelection(actor, id, 'stop'));
+        () => service.approvalSelection(actor, id, 'stop'),
+        gate.cloudTracking ? { cloudTracking: gate.cloudTracking } : undefined);
       if (approval.required) return c.json(approval.required, 409, { 'Cache-Control': 'no-store' });
       expectedPublication = approval.expectedPublication;
     }

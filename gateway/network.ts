@@ -442,7 +442,13 @@ export async function resolvePublicAddresses(
   return addresses;
 }
 
-export async function publicProviderFetch(raw: Parameters<Fetcher>[0], init: RequestInit = {}, idleTimeoutMs = 60_000, maxBytes = MAX_MEDIA_BYTES): Promise<Response> {
+export async function publicProviderFetch(
+  raw: Parameters<Fetcher>[0],
+  init: RequestInit = {},
+  idleTimeoutMs = 60_000,
+  maxBytes = MAX_MEDIA_BYTES,
+  onResponseHeaders?: (status: number) => void,
+): Promise<Response> {
   const url = new URL(String(raw)); providerOrigin(url.origin);
   const lookupSignal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
   const addresses = await resolvePublicAddresses(url.hostname.replace(/^\[|\]$/g, ''), lookupSignal, 'Provider points to a non-public address');
@@ -452,6 +458,7 @@ export async function publicProviderFetch(raw: Parameters<Fetcher>[0], init: Req
         if ((options as { all?: boolean }).all) (done as Function)(null, addresses);
         else done(null, addresses[0].address, addresses[0].family);
       } }, res => {
+      onResponseHeaders?.(res.statusCode ?? 502);
       const chunks: Buffer[] = []; let size = 0;
       res.on('data', (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) res.destroy(new Error(`Provider response exceeds ${maxBytes / 1024 / 1024} MB`)); else chunks.push(chunk); });
       res.on('error', reject);

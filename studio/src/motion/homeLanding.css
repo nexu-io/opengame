@@ -62,6 +62,51 @@
 @media (max-width: 1280px) { .om-explore .om-home-templates .om-explore-grid-preview, .om-explore .om-home-templates .om-explore-feed { --feed-columns: 4; } }
 @media (max-width: 900px) { .om-explore .om-home-templates .om-explore-grid-preview, .om-explore .om-home-templates .om-explore-feed { --feed-columns: 2; } }
 .om-home-game-cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.om-home-game-preview-video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.om-home-game-card { position: relative; }
+.om-home-game-badge-hot {
+  background: color-mix(in srgb, var(--motion-brand) 16%, var(--motion-inset));
+  color: var(--motion-text);
+  font-weight: var(--motion-weight-medium);
+}
+.om-home-game-play-cue {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  inset: 0 auto auto 0;
+  align-items: center;
+  gap: var(--motion-space-6);
+  padding: var(--motion-space-6) var(--motion-space-10);
+  border-radius: var(--motion-radius-full);
+  color: var(--motion-on-brand);
+  background: linear-gradient(110deg, var(--motion-brand), var(--motion-neutral-n0));
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-semibold);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .om-home-game-play-cue { display: inline-flex; }
+  .om-home-game-card:has(.om-gallery-cover:hover) { z-index: 2; }
+  .om-home-game-card:has(.om-gallery-cover:hover) > .om-home-game-play-cue { opacity: 1; }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .om-home-game-card:has(.om-gallery-cover:hover) > .om-home-game-play-cue {
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
+  }
+  .om-home-game-card:has(.om-gallery-cover:hover) > .om-home-game-play-cue[data-following] {
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-out), translate 100ms var(--motion-ease-out);
+  }
+}
 /* Each home template shelf fits one screen: two rows of whichever column count the grid container allows. */
 @container (max-width: 900px) { .om-home-templates .om-studio-template-grid > :nth-child(n+5) { display: none; } }
 @container (max-width: 420px) { .om-home-templates .om-studio-template-grid > :nth-child(n+3) { display: none; } }
