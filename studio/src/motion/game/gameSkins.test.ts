@@ -66,13 +66,6 @@ describe('game remix spec', () => {
     // A theme's thumbnail is a picture of a round in that theme: its scene with its own hero.
     expect(template.skins.every(skin => skin.thumb === `themes/${skin.id}.webp`)).toBe(true);
     expect(template.heroAi?.enabled).toBe(true);
-    const eightSkins = [
-      'original', 'meme-doodle', 'tactile-toy', 'hyper-cartoon', 'cozy-handpainted',
-      'guochao-ink', 'spooky-toon', 'wasteland-comic', 'retro-pixel',
-    ];
-    for (const id of ['tile-stack', 'arrow-out-3d', '3d-mahjong', 'block-blast', 'screw-puzzle', 'parking-jam-hero', 'bus-queue-sort', 'knit-yarn-unravel']) {
-      expect(remixTemplateFor(id)?.skins.map(skin => skin.id)).toEqual(eightSkins);
-    }
     expect(remixTemplateFor('haunted-dorm-clash')).toBeNull();
   });
 

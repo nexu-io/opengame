@@ -8,7 +8,7 @@
   "multiplayer": false,
   "maxPlayers": 1,
   "status": "published",
-  "cover": "https://r.open-design.ai/files/f1f607ffa2f0df89a312054a6b598160ec43bebffdbef14bf44a97528a0d22ca",
+  "cover": "cover.webp",
   "entry": "index.html",
   "controls": "Click, drag, or swipe to move the paddle and follow the in-game prompts.",
   "plays": 0,
