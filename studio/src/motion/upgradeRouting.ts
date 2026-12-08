@@ -35,8 +35,8 @@ export function upgradeDestination(): UpgradeDestination {
  * does: the system browser that holds the OpenDesign session, with a one-time account intent when available.
  * `hookId` becomes `od_entry_source`.
  */
-export async function openPlansDialogWith(attribution: PlansAttribution) {
-  const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>('settings/account/subscription', 'POST', attribution);
+export async function openPlansDialogWith(attribution: PlansAttribution, destination: 'subscription' | 'recharge' = 'subscription') {
+  const { url, opened } = await gatewayRequest<{ url: string; opened: boolean }>(`settings/account/${destination}`, 'POST', attribution);
   if (opened) return;
   // Through the host (system browser in the desktop app, a new tab otherwise); never navigate the editor itself.
   await openExternalUrl(url);

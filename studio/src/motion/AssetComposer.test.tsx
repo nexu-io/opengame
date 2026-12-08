@@ -8,6 +8,8 @@ import { loadReportingTransport } from './reporting';
 import { validProperties, uuid } from '../../../tracking/core';
 import { studioEvents } from '../../../tracking/events';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
+import { ImageMegaMenu } from './ImageMegaMenu';
+import { mediaEditorDestination } from './studioDestinations';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import { defaultCapabilities, type CapabilityDefinition } from '../../../shared/capability-registry';
 const { generate, loadGateway, gatewayRequest, chrome, translate } = vi.hoisted(() => ({
@@ -2530,4 +2532,109 @@ it('restores video task ratio into structured values so attaching a first frame 
     parameters: expect.objectContaining({ duration: 8 }),
   }));
   expect(generate.mock.calls[0][0].parameters).not.toHaveProperty('ratio');
+});
+
+const signupImageOffer = {
+  enabled: true,
+  defaultImageModelId: 'public_model_sunburst',
+  models: [{
+    publicModelId: 'public_model_sunburst',
+    modelId: 'gpt-image-2.6-sunburst',
+    requestKind: 'image_generations',
+    parameters: { quality: { defaultValue: 'medium', allowedValues: ['low', 'medium'] } },
+  }],
+} as const;
+
+it('offers one signup CTA for a guest using account image generation and preserves the prompt', async () => {
+  const { accountGpt } = featureModels();
+  const catalog = { models: [accountGpt], status: { routes: {}, providers: [
+    { id: 'account', label: 'OpenDesign', available: false },
+    { id: 'opendesign', label: 'OpenDesign Cloud', available: false, configured: false },
+  ] } };
+  gatewayRequest.mockImplementation(async (route: string) => route === 'settings/account/signup-grant-usage'
+    ? signupImageOffer : { state: 'signed-out' });
+  await act(async () => root.render(<AssetComposer {...props}
+    draft={{ modality: 'image', prompt: 'A summer poster', references: [] }}
+    studio={{
+      catalog: { catalog, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image', accountGpt.id),
+    }} />));
+  const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  expect(submit.textContent).toContain('Sign in for free images');
+  expect(container.querySelector('[data-generation-offer="sign_in"]')).toBeNull();
+  await act(async () => submit.click());
+  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', expect.objectContaining({ hookId: 'studio_generate' }));
+  expect(container.querySelector('textarea')?.value).toBe('A summer poster');
+  expect(generate).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['0.03', false, false],
+  ['0.005', true, false],
+  ['0.005', true, true],
+  ['0', false, false],
+] as const)('uses signup balance %s (warning %s, locked quality click %s) for badges and Pricing', async (balanceUsd, warning, clickLockedQuality) => {
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const { accountGpt } = featureModels();
+  const baseModel = { ...accountGpt, nativeOptions: { quality: { values: ['high', 'low', 'medium'], default: 'low' } } };
+  const model = { ...baseModel, generationOptions: generationOptions(baseModel) };
+  const exhausted = balanceUsd === '0';
+  const signupGrantUsage = { ...signupImageOffer, status: exhausted ? 'exhausted' : 'active', balanceUsd, expiresAt: '2035-01-01T00:00:00Z' };
+  gatewayRequest.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: balanceUsd, signupGrantUsage });
+  generate.mockResolvedValue({ job: { id: 'signup-grant-job' } });
+  const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+  const catalog = { models: [model], status: { routes: {}, providers: [{
+    id: 'account', label: 'OpenDesign', available: true, mediaEntitlement: 'not-included' as const,
+    entitledModelIds: exhausted ? [] : [accountGpt.id],
+  }] } };
+  await act(async () => root.render(<AssetComposer {...props}
+    draft={{ modality: 'image', prompt: 'A poster paid with the signup grant', references: [] }}
+    studio={{
+      catalog: { catalog, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image', accountGpt.id),
+    }} />));
+  expect(Boolean(container.querySelector('[data-testid="trial-low-upgrade-bar"]'))).toBe(warning);
+  expect(Boolean(container.querySelector('[data-testid="picker-free-badge"]'))).toBe(!exhausted);
+  if (clickLockedQuality) {
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    const qualityTrigger = document.querySelector<HTMLButtonElement>('.om-generation-popover button[aria-label="Quality"]')!;
+    await act(async () => qualityTrigger.click());
+    const highOption = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option =>
+      option.textContent?.trim().startsWith('high'))!;
+    expect(highOption.textContent).toContain('View plans');
+    await act(async () => highOption.click());
+  } else {
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+  }
+  if (exhausted || clickLockedQuality) {
+    expect(windowOpen).toHaveBeenCalledWith(expect.stringContaining('open-design.ai/pricing/'), '_blank', 'noopener,noreferrer');
+    expect(generate).not.toHaveBeenCalled();
+    expect(container.querySelector('textarea')?.value).toBe('A poster paid with the signup grant');
+  } else {
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ model: accountGpt.id, parameters: expect.objectContaining({ quality: 'medium' }) }));
+    expect(windowOpen).not.toHaveBeenCalled();
+  }
+  windowOpen.mockRestore();
+});
+
+it('marks only configured guest image models and leaves the offer hidden when it is disabled', async () => {
+  const { accountGpt, flash } = featureModels();
+  const catalog = { models: [accountGpt, flash], status: { routes: {}, providers: [
+    { id: 'account', label: 'OpenDesign', available: false },
+    { id: 'opendesign', label: 'OpenDesign Cloud', available: false },
+  ] } };
+  gatewayRequest.mockImplementation(async (route: string) => route === 'settings/account/signup-grant-usage'
+    ? signupImageOffer : { state: 'signed-out' });
+  await act(async () => root.render(<ImageMegaMenu catalog={catalog} destination={null} onNavigate={vi.fn()} />));
+  expect(container.querySelector('[data-testid="image-mega-login-banner"]')).toBeTruthy();
+  const badges = [...container.querySelectorAll('[data-tone="free"]')];
+  expect(badges).toHaveLength(1);
+  expect(badges[0].closest('button')?.textContent).toContain('Sunburst');
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  gatewayRequest.mockImplementation(async (route: string) => route === 'settings/account/signup-grant-usage'
+    ? { ...signupImageOffer, enabled: false } : { state: 'signed-out' });
+  await act(async () => root.render(<ImageMegaMenu catalog={catalog} destination={null} onNavigate={vi.fn()} />));
+  expect(container.querySelector('[data-testid="image-mega-login-banner"]')).toBeNull();
+  expect(container.querySelector('[data-tone="free"]')).toBeNull();
 });

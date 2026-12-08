@@ -151,10 +151,123 @@
   inset-block-end: 0;
   z-index: 1;
   flex: none;
+  display: grid;
+  gap: var(--motion-space-8);
   margin-block-start: auto;
   padding-block-start: var(--motion-space-8);
   padding-block-end: var(--motion-space-4);
   background: var(--motion-bg);
+}
+:root[data-motion-ui][data-motion-studio] .om-trial-low-upgrade {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-4) var(--motion-space-8);
+  width: 100%;
+  min-height: 38px;
+  padding: var(--motion-space-8) var(--motion-space-14);
+  border: 1px solid transparent;
+  border-radius: var(--motion-radius-lg);
+  background:
+    linear-gradient(var(--motion-bg), var(--motion-bg)) padding-box,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--motion-brand) 10%, transparent) 0%,
+      color-mix(in srgb, var(--motion-brand) 22%, transparent) 55%,
+      color-mix(in srgb, var(--motion-brand) 42%, transparent) 100%
+    ) border-box;
+  box-shadow:
+    inset 0 -1px 18px color-mix(in srgb, var(--motion-brand) 20%, transparent),
+    inset 0 0 6px color-mix(in srgb, var(--motion-brand) 14%, transparent);
+  color: var(--motion-text);
+  font-size: var(--motion-text-sm);
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+  transition: box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    background var(--motion-duration-fast) var(--motion-ease-out);
+}
+:root[data-motion-ui][data-motion-studio] .om-trial-low-upgrade:hover {
+  background:
+    linear-gradient(var(--motion-bg), var(--motion-bg)) padding-box,
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--motion-brand) 16%, transparent) 0%,
+      color-mix(in srgb, var(--motion-brand) 34%, transparent) 55%,
+      color-mix(in srgb, var(--motion-brand) 58%, transparent) 100%
+    ) border-box;
+  box-shadow:
+    inset 0 -1px 22px color-mix(in srgb, var(--motion-brand) 28%, transparent),
+    inset 0 0 8px color-mix(in srgb, var(--motion-brand) 20%, transparent);
+  color: var(--motion-strong);
+}
+:root[data-motion-ui][data-motion-studio] .om-trial-low-upgrade:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--motion-brand) 78%, transparent);
+  outline-offset: 2px;
+}
+.om-trial-low-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+  min-width: 0;
+}
+.om-trial-low-icon {
+  flex: none;
+  color: color-mix(in srgb, var(--motion-brand) 82%, var(--motion-strong));
+}
+.om-trial-low-copy {
+  color: var(--motion-strong);
+  font-weight: var(--motion-weight-medium);
+  overflow-wrap: break-word;
+}
+.om-trial-low-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  flex: none;
+  margin-inline-start: auto;
+  color: color-mix(in srgb, var(--motion-brand) 82%, var(--motion-strong));
+  font-weight: var(--motion-weight-semibold);
+  white-space: nowrap;
+}
+.om-trial-low-arrow {
+  flex: none;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+:root[data-motion-ui][data-motion-studio] .om-trial-low-upgrade:hover .om-trial-low-arrow {
+  transform: translateX(2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion-ui][data-motion-studio] .om-trial-low-upgrade,
+  .om-trial-low-arrow {
+    transition: none;
+  }
+}
+:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta {
+  background: var(--motion-neutral-n0);
+  color: var(--motion-neutral-n11);
+  border-color: var(--motion-neutral-n0);
+  font-weight: var(--motion-weight-semibold);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+  cursor: pointer;
+}
+:root[data-motion-ui][data-motion-studio][data-theme='paper'] .om-creation-submit-button.om-creation-login-cta {
+  border-color: var(--motion-border-strong);
+}
+:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta:hover:not(:disabled) {
+  background: var(--motion-neutral-n3);
+  border-color: var(--motion-neutral-n3);
+  color: var(--motion-neutral-n11);
+}
+:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta:enabled > svg:first-child {
+  color: var(--motion-neutral-n11);
+}
+:root[data-motion-ui][data-motion-studio] .om-creation-submit-button.om-creation-login-cta:disabled {
+  opacity: 0.7;
+  cursor: progress;
 }
 .om-asset-references .om-badge { max-width: 100%; }
 .om-asset-references .om-badge > span { overflow: hidden; text-overflow: ellipsis; }

@@ -33,6 +33,7 @@ import { GITHUB_REPOSITORY } from './githubRepository';
 import { trackMotion } from './tracking';
 import { WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, preloadSidebarFlyoutMenus, type AppNavigationProps } from './AppSidebar';
+import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
 import { SourceUpdateNotice } from './SourceUpdateNotice';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
@@ -813,6 +814,17 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               />
             )}
             <div className="motion-workspace">
+      {!hostChrome && (
+        <div
+          className="om-app-floating-login-bonus"
+          data-has-top-bar={(homeLandscape || showTopHeader || bfBannerVisible) || undefined}
+        >
+          <SidebarLoginBonusCard
+            trackingPage={navTrackingPage}
+            openAccount={() => openSettings('account')}
+          />
+        </div>
+      )}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
         <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />

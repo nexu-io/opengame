@@ -685,6 +685,7 @@ export function RouteViewport({
               mcp={mcpPage}
               providerId={page.provider}
               onProviderChange={provider => navigatePage({ provider })}
+              onOpenImageStudio={model => openStudio(mediaEditorDestination('text-to-image', model))}
             />
           </SettingsSurfaceBoundary>
         )

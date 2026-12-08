@@ -1,14 +1,23 @@
-import { useId, useState, type ReactNode } from 'react';
+import { defaultSignupGrantImageModel, signupGrantImageModel } from '../../../shared/signup-grant';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { defaultCapabilities, findCapability, listCapabilitiesForChannel, type CapabilityDefinition } from '../../../shared/capability-registry';
 import type { Model } from '../../../shared/gateway';
+import type { AccountSummary } from '../../../shared/provider-directory';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary } from './AccountSettings';
 import { capabilityScene, sceneDestination, studioScenes, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
+import type { CreativePage } from './exploreTracking';
+import { gatewayRequest } from './gatewayClient';
 import { MEGA_MENU_DEMO_POSTERS } from './routingMeta';
 import { editImageScene, generationMenuModels, imageModelBadge, imageScene, type ModelFamily } from './imageMenuModels';
+import { newTrackingId } from './reporting';
 import { ModelAvatar } from './settingsPrimitives';
+import { trackMotion } from './tracking';
 import type { useMediaCatalog } from './useMediaCatalog';
+import { notifyProvidersChanged } from './useProviderDirectory';
 import lunarStill from './scene-art/lunar-shot-still.webp';
 import sofaCutout from './scene-art/sofa-cutout.webp';
 import speakerRoom from './scene-art/speaker-room.webp';
@@ -41,14 +50,26 @@ function MenuBadge({ label }: { label: string }) {
 }
 
 /** Model entries list every model once; ones without a configured provider still open and ask for setup on the page. */
-export function ModelMenuColumn({ families, onOpen }: { families: ModelFamily[]; onOpen: (model: Model) => void }) {
+export function ModelMenuColumn({ families, onOpen, freeAfterSignInKeys, hideNewBadge = false }: {
+  families: ModelFamily[];
+  onOpen: (model: Model) => void;
+  freeAfterSignInKeys?: ReadonlySet<string>;
+  hideNewBadge?: boolean;
+}) {
   const { t } = useI18n();
   const items = families.length > 0 ? families.map(family => {
-    const badge = imageModelBadge(family.representative);
+    const rawBadge = imageModelBadge(family.representative);
+    const badge = hideNewBadge && rawBadge === 'New' ? null : rawBadge;
+    const showFreeBadge = Boolean(freeAfterSignInKeys?.has(family.key));
     return <Button key={family.key} variant="plain" className="om-nav-item om-media-mega-row" data-ready={family.ready || undefined} onClick={() => onOpen(family.representative)}>
       <ModelAvatar name={family.label} modelId={family.representative.modelId} provider={{ id: family.representative.provider, custom: family.representative.source === 'custom' }} />
       <span className="om-media-mega-label">{family.label}</span>
-      {badge && <MenuBadge label={badge} />}
+      {(badge || showFreeBadge) && (
+        <span className="om-image-menu-badges">
+          {badge && <MenuBadge label={badge} />}
+          {showFreeBadge && <span className="om-image-menu-badge" data-tone="free">{t('Free after sign-in')}</span>}
+        </span>
+      )}
     </Button>;
   }) : [<p key="empty" className="om-muted om-media-mega-empty">{t('No models yet. Add a provider to see its models.')}</p>];
   return <MegaMenuColumn title={t('Models')} items={items} />;
@@ -80,18 +101,70 @@ function capabilityTargetScene(cap: CapabilityDefinition): StudioScene {
   return studioScenes.find(scene => scene.id === cap.id) ?? capabilityScene(cap);
 }
 
-export function ImageMegaMenu({ catalog, destination, onNavigate }: {
+export function ImageMegaMenu({ catalog, destination, onNavigate, trackingPage = 'explore', openAccount }: {
   catalog?: ReturnType<typeof useMediaCatalog>['catalog'];
   destination: StudioDestination | null;
   onNavigate: (destination: StudioDestination) => void;
+  trackingPage?: CreativePage;
+  openAccount?: () => void;
 }) {
   const { t } = useI18n();
+  const { account } = useAccountSummary();
+  const [signingIn, setSigningIn] = useState(false);
+  const guest = account?.state === 'signed-out' || account?.state === 'authorizing';
+  const offer = useSignupGrantOffer(guest);
+  const showSignedOutBonus = Boolean(defaultSignupGrantImageModel(offer));
   const capabilities = catalog?.capabilities ?? defaultCapabilities;
-  const rows = generationMenuModels(catalog?.models ?? [], catalog?.status.providers ?? [], imageScene);
+  const rows = useMemo(
+    () => generationMenuModels(catalog?.models ?? [], catalog?.status.providers ?? [], imageScene),
+    [catalog?.models, catalog?.status.providers],
+  );
+  const freeAfterSignInKeys = new Set(rows.filter(family => family.variants.some(model =>
+    (model.provider === 'account' || model.provider === 'opendesign') && signupGrantImageModel(offer, model.modelId),
+  )).map(family => family.key));
   const pinned = catalog?.models.find(model => model.id === destination?.model);
   // Non-feature image scenes keep a compatible pinned model; feature scenes open without a pin so OpenDesign defaults apply.
   const openScene = (scene: StudioScene) => onNavigate(sceneDestination(scene, destination, pinned && supportsScene(pinned, scene) ? pinned.id : null));
   const openFeature = (scene: StudioScene) => onNavigate(sceneDestination(scene, destination, null));
+
+  async function handleLoginBannerClick() {
+    if (account?.state === 'authorizing') {
+      if (account.authorizationUrl && !account.syncing) {
+        window.open(account.authorizationUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        openAccount?.();
+      }
+      return;
+    }
+    const entryId = newTrackingId();
+    void trackMotion('ui_click', {
+      page_name: trackingPage,
+      area: 'header',
+      element: 'start_sign_in',
+      hook_id: 'header_signin',
+      entry_id: entryId,
+      interaction_method: 'pointer',
+    });
+    setSigningIn(true);
+    try {
+      const started = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', {
+        hookId: 'header_signin',
+        entryId,
+      });
+      notifyProvidersChanged();
+      window.dispatchEvent(new Event('motion:account-changed'));
+      if (started?.authorizationUrl && started.browserOpened === false) {
+        window.open(started.authorizationUrl, '_blank', 'noopener,noreferrer');
+      }
+      if (started?.errorCode && started.state !== 'authorizing' && started.state !== 'signed-in') {
+        openAccount?.();
+      }
+    } catch {
+      openAccount?.();
+    } finally {
+      setSigningIn(false);
+    }
+  }
 
   const upscaleCap = findCapability('upscale-4k', capabilities);
   const upscaleLive = Boolean(upscaleCap && upscaleCap.status === 'live' && upscaleCap.channels.gui);
@@ -146,7 +219,29 @@ export function ImageMegaMenu({ catalog, destination, onNavigate }: {
           <MenuBadge label="Soon" />
         </Button>),
       ]} />
-      <ModelMenuColumn families={rows} onOpen={model => onNavigate(sceneDestination(imageScene, destination, model.id))} />
+      <ModelMenuColumn
+        families={rows}
+        freeAfterSignInKeys={freeAfterSignInKeys}
+        hideNewBadge
+        onOpen={model => onNavigate(sceneDestination(imageScene, destination, model.id))}
+      />
     </div>
+    {showSignedOutBonus && (
+      <div className="om-image-mega-bonus" data-testid="image-mega-login-banner">
+        <div className="om-image-mega-bonus-text">
+          <span className="om-image-mega-bonus-title">{t('Sign in for free images')}</span>
+        </div>
+        <Button
+          variant="plain"
+          type="button"
+          className="om-image-mega-bonus-cta"
+          disabled={signingIn || (account?.state === 'authorizing' && account.syncing)}
+          onClick={() => void handleLoginBannerClick()}
+        >
+          <span>{t(signingIn ? 'Signing in…' : 'Go to sign in')}</span>
+          <RemixIcon name="arrow-right-line" size={13} className="om-image-mega-bonus-arrow" />
+        </Button>
+      </div>
+    )}
   </div>;
 }

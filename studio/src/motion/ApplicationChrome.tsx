@@ -1,3 +1,6 @@
+import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
+import { StartEntry } from './StartEntry';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -13,7 +16,6 @@ import { send } from './reporting';
 import { repositorySupportLinks } from './githubRepository';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
-import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
 import { notifyProvidersChanged } from './useProviderDirectory';
@@ -51,6 +53,8 @@ export function ApplicationAccountMenu({
   const desktopApp = isDesktopApp();
   const { account, refresh } = useAccountSummary();
   const theme = useStudioThemePreference();
+  const guestOffer = useSignupGrantOffer(account?.state === 'signed-out' || account?.state === 'authorizing');
+  const hasSignupOffer = Boolean(defaultSignupGrantImageModel(guestOffer));
   const accountState = account?.state, previousState = useRef<string | undefined>(undefined);
   // A header sign-in finishes in the browser: announce it here, since Settings > Account is not open to do so.
   useEffect(() => {
@@ -126,7 +130,7 @@ export function ApplicationAccountMenu({
   );
 
   if (variant === 'sidebar') {
-    if (trackingPage && account && account.state !== 'signed-in') {
+    if (!hasSignupOffer && trackingPage && account && account.state !== 'signed-in') {
       return (
         <div className="om-app-sidebar-auth-row">
           <div className="om-app-sidebar-start-wrap">
@@ -154,6 +158,35 @@ export function ApplicationAccountMenu({
             {menuBody}
           </Menu>
         </div>
+      );
+    }
+    if (!signedIn) {
+      return (
+        <Menu
+          tooltip={t('Account menu')}
+          modal={false}
+          side="top"
+          align="start"
+          aria-label={t('Account menu')}
+          className="om-account-menu om-selection-panel om-menu-panel"
+          trigger={
+            <Button
+              variant="plain"
+              type="button"
+              className="om-nav-item om-account-trigger om-app-sidebar-guest-btn"
+              aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined}
+              aria-label={t('Account menu')}
+              onPointerEnter={() => preloadWorkspacePage('settings')}
+              onFocus={() => preloadWorkspacePage('settings')}
+            >
+              <span className="om-avatar" aria-hidden="true">
+                {avatarGlyph}
+              </span>
+            </Button>
+          }
+        >
+          {menuBody}
+        </Menu>
       );
     }
 
@@ -190,9 +223,10 @@ export function ApplicationAccountMenu({
     );
   }
 
-  // Not signed in: the avatar becomes the sign-in call to action. While the account loads the avatar stays, so it never flashes.
-  if (trackingPage && account && account.state !== 'signed-in') return <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />;
-  return <Menu tooltip={t('Account menu')} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || undefined}>{avatarGlyph}</span></Button>}>
+  if (!hasSignupOffer && trackingPage && account && !signedIn) {
+    return <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />;
+  }
+  return <Menu tooltip={t('Account menu')} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className={signedIn ? 'om-nav-item om-account-trigger' : 'om-nav-item om-account-trigger om-app-sidebar-guest-btn'} aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || undefined}>{avatarGlyph}</span></Button>}>
       {menuBody}
     </Menu>;
 }

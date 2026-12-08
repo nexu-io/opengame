@@ -1,3 +1,4 @@
+import { defaultSignupGrantImageModel, type SignupGrantUsage } from '../../../shared/signup-grant';
 import { capabilitySupportsModel, findCapability, type CapabilityDefinition } from '../../../shared/capability-registry';
 import { isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
@@ -19,6 +20,7 @@ export function creationModels(
   destination?: StudioDestination,
   referenceCount = 0,
   templateModelId?: string,
+  signupGrant?: SignupGrantUsage,
 ) {
   const providers = gateway?.status.providers ?? [];
   const scene = destination?.scene;
@@ -43,6 +45,7 @@ export function creationModels(
   // When nothing takes every reference, keep the list so the page can explain the limit instead of offering setup.
   const fitting = referenceCount >= 2 && modality === 'image' ? listed.filter(model => modelReferenceLimit(model) >= referenceCount) : listed;
   const compatible = fitting.length ? fitting : listed;
+  const freeImageScene = scene?.id === 'text-to-image';
   const available = compatible.filter(model => isModelRunnableOnProvider(model, providers));
   const pinned = modelId ? compatible.find(model => model.id === modelId) : undefined;
   const capRecommended = activeCap && (activeCap.executor.kind === 'prompt-preset' || activeCap.executor.kind === 'dedicated-model')
@@ -51,8 +54,11 @@ export function creationModels(
   const recommendedId = capRecommended ?? (feature ? imageFeatures[feature].recommended : videoFeature ? videoFeatures[videoFeature].recommended : undefined);
   const recommended = (models: typeof listed) => recommendedId ? models.find(model => model.modelId === recommendedId) : undefined;
   const accountPreviews = accountPrompt ? compatible.filter(model => model.provider === 'account') : [];
+  const imageDefault = freeImageScene ? defaultSignupGrantImageModel(signupGrant) : undefined;
+  const trialDefault = imageDefault && available.find(model => model.provider === 'account'
+    && (model.modelId === imageDefault.modelId || model.modelId === imageDefault.publicModelId));
   const preferred = pinned ?? (modelId && !featureScene ? undefined
-    : available.find(model => model.modelId === templateModelId) ?? recommended(available)
+    : available.find(model => model.modelId === templateModelId) ?? trialDefault ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? accountPreviews.find(model => model.modelId === templateModelId) ?? recommended(accountPreviews) ?? accountPreviews[0]
       ?? (scene ? recommended(compatible) ?? compatible[0] : undefined));

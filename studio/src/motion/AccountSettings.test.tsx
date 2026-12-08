@@ -172,7 +172,7 @@ it('explains that account models still work when the plan and balance cannot be 
 
 it('asks the local service to open the subscription page in the system browser, and opens it itself only as a fallback', async () => {
   const page = await open({ state: 'signed-in', user: { email: 'ada@example.test' }, plan: 'plus', balance: '12.00' }, 'en', 'subscription');
-  const manage = page.querySelector<HTMLButtonElement>('.om-settings-section button.om-button')!;
+  const manage = page.querySelector<HTMLButtonElement>('.om-settings-section > button.om-button')!;
   expect(manage.textContent).toBe('Manage subscription');
   expect(page.querySelector('.om-settings-section a')).toBeNull();
   const popup = vi.spyOn(window, 'open').mockReturnValue(null);
@@ -323,7 +323,7 @@ it('offers Free and Go accounts an upgrade through the registered entry source, 
     expect([...guide.querySelectorAll('li')].map(item => item.textContent)).toEqual([
       'Go Max annual from $100/mo', 'Claude / GPT up to 20% off',
     ]);
-    const manage = page.querySelector('.om-settings-section .om-button');
+    const manage = page.querySelector('.om-settings-section > .om-button');
     if (plan === 'go') expect(manage?.textContent).toBe('Manage subscription');
     else expect(manage).toBeNull();
     expect(page.querySelector('.om-account-summary')).toBeNull();
@@ -461,4 +461,22 @@ it('clears remembered template attribution on sign-out and cross-account identit
   } finally {
     clearActiveTemplateAttribution();
   }
+});
+
+it('uses the registration grant for the free action and sends top-up to recharge', async () => {
+  const page = await open({ state: 'signed-in', plan: 'free', balance: '5.00' }, 'en', 'subscription');
+  expect(page.querySelector('[data-testid="subscription-login-bonus-cta"]')).toBeNull();
+  hooks.account = {
+    ...hooks.account,
+    signupGrantUsage: {
+      enabled: true, status: 'active', balanceUsd: '0.085', expiresAt: '2035-01-01T00:00:00Z',
+      defaultImageModelId: 'public_model_flare',
+      models: [{ requestKind: 'image_generations', publicModelId: 'public_model_flare', modelId: 'gpt-image-2.6-flare' }],
+    },
+  };
+  hooks.request.mockImplementation(async (route: string) => route === 'settings/account/recharge' ? { opened: true } : hooks.account);
+  await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+  expect(page.querySelector('[data-testid="subscription-login-bonus-cta"]')).toBeTruthy();
+  await act(async () => page.querySelector<HTMLButtonElement>('[data-testid="subscription-topup-btn"]')!.click());
+  expect(hooks.request).toHaveBeenCalledWith('settings/account/recharge', 'POST', expect.objectContaining({ hookId: 'settings_subscription' }));
 });

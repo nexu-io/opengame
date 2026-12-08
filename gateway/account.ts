@@ -1,3 +1,4 @@
+import { parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantUsage } from '../shared/signup-grant.ts';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmod, copyFile, mkdir, open, rename, rm, stat } from 'node:fs/promises';
@@ -462,14 +463,14 @@ const withBuiltinAudio = (models: DirectoryModel[]): DirectoryModel[] => {
 /**
  * Console billing attribution shared by Settings subscription links. Uses the 4D `od_*` protocol with no `utm_*` params.
  */
-function consoleAttributionParams(entryId: string, attribution?: AccountAttribution): Record<string, string> {
+function consoleAttributionParams(entryId: string, attribution?: AccountAttribution, billing: 'plan' | 'recharge' = 'plan'): Record<string, string> {
   const hookId = validHookId(attribution?.hookId) ?? 'settings_subscription';
   const studioId = validPlacementStudioId(attribution?.studioId) ?? 'settings';
   const modality = validModality(attribution?.modality) ?? 'all';
   const gameId = validGameId(attribution?.gameId);
   const templateId = validTemplateId(attribution?.templateId);
   return {
-    billing: 'plan',
+    billing,
     od_origin: currentProductId(),
     od_entry_source: hookId,
     od_entry_id: attributedEntryId(entryId),
@@ -495,7 +496,7 @@ export class OpenDesignAccount {
   private connectorProblem?: ConnectorProblem;
   private attempt?: AccountAttempt;
   // Retain the last verified plan internally through transient billing failures to detect upgrades on recovery.
-  private billing?: { plan: string; balance: string | null; keyId?: string };
+  private billing?: { plan: string; balance: string | null; keyId?: string; signupGrantUsage?: SignupGrantUsage };
   private quota?: { value: NonNullable<AccountSummary['quota']>; keyId?: string };
   private billingRequestId = 0;
   private billingModelRefresh?: Promise<unknown>;
@@ -921,13 +922,22 @@ export class OpenDesignAccount {
     const browser = this.attempt?.stages.find(entry => entry.startsWith('browser_open_result:'))?.split(':')[1];
     const syncing = this.syncing || this.attempt?.stages.includes('device_authorization_result:success');
     return { state: this.connecting ? 'authorizing' : rejected ? 'reauth-required' : signedIn ? 'signed-in' : 'signed-out',
-      ...(signedIn ? { user: { name: profile?.user?.name, email: profile?.user?.email }, ...(rejected || this.billingUnavailable || this.billing?.keyId !== profile!.controlKeyId ? {} : { plan: this.billing!.plan, balance: this.billing!.balance }), billingUnavailable: this.billingUnavailable, ...(this.billingError ? { billingError: { ...this.billingError } } : {}) } : {}),
+      ...(signedIn ? { user: { name: profile?.user?.name, email: profile?.user?.email }, ...(rejected || this.billingUnavailable || this.billing?.keyId !== profile!.controlKeyId ? {} : { plan: this.billing!.plan, balance: this.billing!.balance, ...(this.billing!.signupGrantUsage ? { signupGrantUsage: this.billing!.signupGrantUsage } : {}) }), billingUnavailable: this.billingUnavailable, ...(this.billingError ? { billingError: { ...this.billingError } } : {}) } : {}),
       ...(signedIn && !rejected && this.quota?.keyId === profile!.controlKeyId ? { quota: { ...this.quota!.value } } : {}),
       ...(this.connecting ? { signInEntryId: this.clock?.entryId, ...(syncing ? { syncing: true } : { authorizationUrl: this.authorizationUrl, userCode: this.userCode }), ...(browser ? { browserOpened: browser === 'success' } : {}) } : {}),
       ...(this.attempt ? { attempt: { ...this.attempt, stages: [...this.attempt.stages] } } : {}),
       error: this.error, errorCode: this.errorCode, consoleUrl,
       // An explicit connector path is used as is, so installing into the private directory would not help it.
       ...(!this.connecting && this.errorCode === 'connector_unavailable' && !this.explicitBinary() ? { connectorInstall: { command: manualInstallCommand(connectorRuntime(this.directory)) } } : {}) };
+  }
+  async signupGrantOffer() {
+    try {
+      const response = await (this.options.fetcher ?? fetch)(productionApi + '/api/v1/media/signup-grant-usage', {
+        headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(5_000),
+      });
+      if (response.ok) return parseSignupGrantOffer(await response.json()) ?? null;
+    } catch { /* A public offer outage does not affect sign-in or existing entitlements. */ }
+    return null;
   }
   private async billingSummary(profile: Profile) {
     // Other connector environments retain their own endpoint and credential handling.
@@ -995,7 +1005,7 @@ export class OpenDesignAccount {
       const nextNorm = plan.trim().toLowerCase();
       let session = await this.sessionRecord();
       if (!isCurrent()) return;
-      this.billing = { plan, balance, keyId: profile.controlKeyId };
+      this.billing = { plan, balance, keyId: profile.controlKeyId, signupGrantUsage: parseSignupGrantUsage(data.signupGrantUsage) };
       this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
       if (session.id) {
         const sid = session.id;
@@ -1378,9 +1388,9 @@ export class OpenDesignAccount {
    * Opens the subscription page in the system browser, the one the connector used for sign-in, so its OpenDesign session
    * carries over. A one-time account intent makes the page confirm it is the account signed in here before any purchase.
    */
-  async openSubscription(launch: (url: string) => Promise<void> = openSystemBrowser, attribution?: AccountAttribution) {
+  async openSubscription(launch: (url: string) => Promise<void> = openSystemBrowser, attribution?: AccountAttribution, billing: 'plan' | 'recharge' = 'plan') {
     const entryId = validEntryId(attribution?.entryId) ?? randomUUID();
-    const target = '/dashboard?' + new URLSearchParams(consoleAttributionParams(entryId, attribution));
+    const target = '/dashboard?' + new URLSearchParams(consoleAttributionParams(entryId, attribution, billing));
     let url = consoleUrl + target;
     const profile = await this.profile();
     if (signedInProfile(profile) && profile!.apiUrl?.replace(/\/$/, '') === productionApi && await this.identity()) {

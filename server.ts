@@ -1778,6 +1778,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       if (url.pathname === '/api/settings/default-model' && req.method === 'PUT') {
         const body = await input(req); await setDefaultModel(gateway, body.kind, body.model); return json(res, 200, { ok: true });
       }
+      if (url.pathname === '/api/settings/account/signup-grant-usage' && req.method === 'GET') return json(res, 200, await gateway.account.signupGrantOffer());
       if (url.pathname === '/api/settings/account' && req.method === 'GET') return json(res, 200, await gateway.account.summary(url.searchParams.get('refresh') === 'true'));
       if (url.pathname === '/api/settings/account/login' && req.method === 'POST') {
         const attribution = await accountAttribution(req);
@@ -1800,7 +1801,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       }
       if (url.pathname === '/api/settings/account/cancel' && req.method === 'POST') return json(res, 200, await gateway.account.cancel());
       if (url.pathname === '/api/settings/account/logout' && req.method === 'POST') return json(res, 200, await gateway.account.logout());
-      if (url.pathname === '/api/settings/account/subscription' && req.method === 'POST') {
+      if ((url.pathname === '/api/settings/account/subscription' || url.pathname === '/api/settings/account/recharge') && req.method === 'POST') {
         const attribution = await accountAttribution(req);
         return json(res, 200, await gateway.account.openSubscription(undefined, {
           hookId: attribution.hookId,
@@ -1810,7 +1811,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           entryFrom: attribution.entryFrom,
           gameId: attribution.gameId,
           templateId: attribution.templateId,
-        }));
+        }, url.pathname.endsWith('/recharge') ? 'recharge' : 'plan'));
       }
       return json(res, 404, { error: 'Settings endpoint not found' });
     }

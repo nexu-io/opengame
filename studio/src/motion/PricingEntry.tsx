@@ -1,3 +1,5 @@
+import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { useId, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
@@ -27,6 +29,10 @@ export function PricingEntry({
   const campaign = useBlackFridayActive();
   // Signed in (any plan) the entry reads Upgrade; signed out, or while the account loads, it reads Pricing.
   const { account } = useAccountSummary();
+  const offer = useSignupGrantOffer(layout === 'sidebar' && (account?.state === 'signed-out' || account?.state === 'authorizing'));
+  if (defaultSignupGrantImageModel(offer)) {
+    return null;
+  }
   const label = t(account?.state === 'signed-in' ? 'Upgrade' : 'Pricing');
   const aria = campaign ? t('Pricing · Black Friday up to 50% off').replace(/^Pricing/, label) : label;
 

@@ -1,3 +1,4 @@
+import { activeSignupGrant, signupGrantImageModel } from '../shared/signup-grant.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, link, lstat, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -1086,15 +1087,20 @@ export class ModelGateway {
     const entitledAccountModelIds = account.state === 'signed-in' && effectiveAccountMedia.mediaEntitlement === 'not-included'
       ? await this.account.entitledLiveMediaModelIds(fallbackNotIncludedPlan ?? effectiveAccountMedia.plan)
       : [];
+    const signupGrant = account.state === 'signed-in' && !account.billingUnavailable
+      ? activeSignupGrant(account.signupGrantUsage) : undefined;
+    const modelIdsWithGrant = models.filter(model => model.provider === 'account' && model.modality === 'image'
+      && signupGrantImageModel(signupGrant, model.modelId)).map(model => model.id);
+    const effectiveEntitledModelIds = [...new Set([...entitledAccountModelIds, ...modelIdsWithGrant])];
     providers.push({
       id: 'account', label: registeredProvider('account')!.label,
       enabled: account.state === 'signed-in', configured: account.state === 'signed-in', available: account.state === 'signed-in',
       credentialSource: 'account', verification: 'unverified',
       ...effectiveAccountMedia,
-      ...(entitledAccountModelIds.length ? { entitledModelIds: entitledAccountModelIds } : {}),
+      ...(effectiveEntitledModelIds.length ? { entitledModelIds: effectiveEntitledModelIds } : {}),
     });
     const autoCodexAllowed = canAutoRouteCodex(config, options.host);
-    const entitledAccountModelSet = new Set(entitledAccountModelIds);
+    const entitledAccountModelSet = new Set(effectiveEntitledModelIds);
     const defaultImageRank = (model: Model) => {
       if (model.provider === 'account') {
         const confirmed = effectiveAccountMedia.mediaEntitlement === 'included'
