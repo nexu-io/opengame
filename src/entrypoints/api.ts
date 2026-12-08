@@ -476,7 +476,7 @@ interface CloudBridge {
   importGameProp(owner: CloudDataOwner, gameId: string, catalogId: unknown, palette?: unknown): Promise<Record<string, unknown>>;
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
-  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession): Promise<void>;
+  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession, trackingUserId?: string): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /** True while the Pilot turn the token names is still running for that chat and game; 503 while shutting down. */
   isPilotTurnActive(claims: PilotTurnClaims): Promise<boolean>;
@@ -508,6 +508,9 @@ interface CloudBridgeModule {
     library?: {
       index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
       versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
+    };
+    tracking?: Pick<CloudTrackingHandle, 'isEnabled' | 'trackSuperAgentEvent'> & {
+      resolveUserId?: (owner: { workspaceId: string; userId: string }) => Promise<string | null | undefined>;
     };
   }): Promise<CloudBridge>;
 }
@@ -608,6 +611,8 @@ export function amrPilotPatSession(
 let cloudLibraryIndexer: AssetLibraryService | undefined;
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
+/** Cloud telemetry handle bound by `createApiApp` for per-owner Super Agent events emitted from the bridge. */
+let cloudBridgeTracking: CloudTrackingHandle | undefined;
 
 
 /**
@@ -664,6 +669,20 @@ export function loadCloudBridge(config: Pick<AppConfig,
           }
         : {}),
       motionCatalog: motionAttachmentCatalog(() => cloudMotionCatalog),
+      tracking: {
+        isEnabled: () => cloudBridgeTracking?.isEnabled() ?? false,
+        ...(authStore
+          ? {
+              resolveUserId: async (owner) => {
+                const membership = await authStore.findMembership(owner.workspaceId, owner.userId);
+                return membership?.user.appUserId ?? owner.userId;
+              },
+            }
+          : {}),
+        trackSuperAgentEvent: (params) => {
+          cloudBridgeTracking?.trackSuperAgentEvent(params);
+        },
+      },
       library: {
         index: async (workspaceId, input) => cloudLibraryIndexer?.indexShelfFiles({ workspaceId, ...input }),
         versionFile: async (workspaceId, assetId, versionId) => {
@@ -2614,6 +2633,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     ...(config.APP_TRACERT_ENDPOINT ? { APP_TRACERT_ENDPOINT: config.APP_TRACERT_ENDPOINT } : {}),
   };
   const cloudTracking = createCloudTracking(VERSION, effectiveTrackingEnv, deps.trackingOptions);
+  cloudBridgeTracking = cloudTracking;
 
   const assetNames = new AssetNamesService({ db, files });
   const workRounds = new WorkRoundsService(db, { cloudTracking });
@@ -3820,7 +3840,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
           : undefined
       : undefined;
-    await bridge.handleRequest(bindings.incoming, bindings.outgoing, { workspaceId: auth.workspaceId, userId: auth.userId }, session);
+    await bridge.handleRequest(
+      bindings.incoming,
+      bindings.outgoing,
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      session,
+      auth.appUserId ?? auth.userId,
+    );
     return RESPONSE_ALREADY_SENT;
   };
   const guardedCloudBridge = async (c: Context<AuthEnv>) => {
