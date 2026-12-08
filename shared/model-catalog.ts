@@ -35,10 +35,11 @@ export function catalogDownloadPrompt(item: CatalogModel, context: {
   const zh = context.locale?.startsWith('zh');
   const format = preferredFormats[context.dimension];
   const source = item.sourceUrl ? ` (${item.sourceUrl})` : '';
-  const license = item.license ? ` (${item.license})` : '';
+  const creditParts = [item.author, item.license].filter(Boolean).join(' · ');
+  const credit = creditParts ? ` (${creditParts})` : '';
   const prompt = zh
-    ? `请下载「${item.title}」${source}并用到当前游戏里。优先选${format.zh}，保留配套文件和许可${license}。`
-    : `Download “${item.title}”${source} and use it in this game. Prefer ${format.en} and keep the accompanying files and license${license}.`;
+    ? `请下载「${item.title}」${source} 并用到当前游戏里。优先选 ${format.zh}，保留配套文件和署名/许可${credit}。`
+    : `Download “${item.title}”${source} and use it in this game. Prefer ${format.en} and keep the accompanying files, attribution, and license${credit}.`;
   const reference = [item.id, context.conversationId && `conversationId=${context.conversationId}`].filter(Boolean).join(' · ');
   return `${prompt}\n${reference}`;
 }
