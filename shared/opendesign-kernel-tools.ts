@@ -114,7 +114,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_catalog',
     title: 'OpenDesign · Catalog',
     description:
-      'Read-only catalog search across templates, skills, design systems, game assets (2D/3D models, textures, audio), workflows (opendesign://workflow/* fallback), and community (public small-game posts; cite sourceUrl, treat earnings as claims, keep art original). Use list or search for game assets. Filter by studio/query/filters.',
+      'Read-only catalog search across templates, skills, design systems, game assets (2D/3D, textures, audio; list/search), workflows (opendesign://workflow/*), and community (cite sourceUrl, treat earnings as claims, keep art original). Filter by studio/query/filters.',
     inputSchema: obj(
       {
         kind: { enum: ['templates', 'skills', 'design_systems', ...Object.keys(gameAssetCatalogDimensions), 'workflows', 'community'] },
@@ -335,7 +335,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_write',
     title: 'OpenDesign · Asset Write',
     description:
-      'Import files, update metadata, or manage Brand Kits via brand_kit_write (operation, optional kitId). Use acquire_catalog with catalogId for downloadable 2D/3D assets or CC0 textures (outside Studio chat, pass conversation UUID in params.conversationId); use sourceUrl for audio/source-only packs. Reuse requestId on retries.',
+      'Import files, update metadata, or brand_kit_write (operation, kitId). Use acquire_catalog (catalogId) for downloadable 2D/3D or CC0 textures (outside Studio chat, pass params.conversationId); use sourceUrl for audio/source-only packs. Reuse requestId on retries.',
     inputSchema: obj(
       {
         action: { enum: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
