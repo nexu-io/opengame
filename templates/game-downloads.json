@@ -1,111 +1,15 @@
 {
   "schemaVersion": 1,
   "games": {
-    "3ix3eq7jt7nfxngibmkhvh-sv": {
-      "sha256": "ae457a2b0bbb8d3e65540ad24351b42b4902dcf1521948b4c316bd8ef89967a5",
-      "bytes": 3486771,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/ae457a2b0bbb8d3e65540ad24351b42b4902dcf1521948b4c316bd8ef89967a5"
-    },
-    "5kaolpdcut8zl3w7rwgywl-sv": {
-      "sha256": "292fed0f326f8c1c587adf2594058bfd4e9ef03e40a247560be0013c8cef0c23",
-      "bytes": 2745373,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/292fed0f326f8c1c587adf2594058bfd4e9ef03e40a247560be0013c8cef0c23"
-    },
-    "76fjrforkhd0a4cl5nio3u-sv": {
-      "sha256": "3425bd109736dcd752dbceba7dff1c62ebfc18de0fbd5e8b994883cb377fad9e",
-      "bytes": 3119299,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/3425bd109736dcd752dbceba7dff1c62ebfc18de0fbd5e8b994883cb377fad9e"
-    },
-    "air-hockey-2pg": {
-      "sha256": "807071e4b8b2b311a9236e268bae2e405d497872616f58f647bd79f5a8c04f07",
-      "bytes": 2794845,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/807071e4b8b2b311a9236e268bae2e405d497872616f58f647bd79f5a8c04f07"
-    },
     "arrow-pop-clear": {
       "sha256": "624f1090e5bd24556525f87fce7846f0af5b3bcde096905dca608079b7c5bab8",
       "bytes": 11996187
-    },
-    "arrow-shift": {
-      "sha256": "c57a00b37e73c07c5bfdb3c8e1725896448cb0e91414401a8bab92265a2eba4b",
-      "bytes": 4208131,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/c57a00b37e73c07c5bfdb3c8e1725896448cb0e91414401a8bab92265a2eba4b"
-    },
-    "b2wi5bsrgeusgdtgsx171o-sv": {
-      "sha256": "2839911a1982edc5382dc630a5d39c777c904089893d772bc8b9a6336a63d53e",
-      "bytes": 3158033,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/2839911a1982edc5382dc630a5d39c777c904089893d772bc8b9a6336a63d53e"
-    },
-    "beardie-craft-survival": {
-      "sha256": "8dab7936d366dd732393c3b2312db2078922a4222679c89be8a21a415f734172",
-      "bytes": 27776887,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/8dab7936d366dd732393c3b2312db2078922a4222679c89be8a21a415f734172"
-    },
-    "blumgi-rocket": {
-      "sha256": "10d1821308e47296ea25a268379b454b251acfc41341ff7612e521413ae0b659",
-      "bytes": 17265635,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/10d1821308e47296ea25a268379b454b251acfc41341ff7612e521413ae0b659"
-    },
-    "bullet-bros": {
-      "sha256": "95bd7e45a638fc89dc7bfe142bc75d46d7b8b0a0c99d563c4d961f903c4608bc",
-      "bytes": 30304580,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/95bd7e45a638fc89dc7bfe142bc75d46d7b8b0a0c99d563c4d961f903c4608bc"
-    },
-    "candy-blocks": {
-      "sha256": "32e7963a627fb4983962a476f2744325b9c4b6bdabc9e6e37ae024aa13b8e13d",
-      "bytes": 2733955,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/32e7963a627fb4983962a476f2744325b9c4b6bdabc9e6e37ae024aa13b8e13d"
-    },
-    "car-circle": {
-      "sha256": "d0390aa7682075ad57fdc2a356b71410a8574a9d727bb7f461a9a9c21dc9e991",
-      "bytes": 500043,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/d0390aa7682075ad57fdc2a356b71410a8574a9d727bb7f461a9a9c21dc9e991"
-    },
-    "circle-word": {
-      "sha256": "055668c4d79ea5c367b41c5f528dfad1622db05ace23cc02f809ed0eaf6ace0b",
-      "bytes": 3745496,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/055668c4d79ea5c367b41c5f528dfad1622db05ace23cc02f809ed0eaf6ace0b"
-    },
-    "d83adcicdqbc73c7oqc0-sv": {
-      "sha256": "fb11c55ac1c982be476d23907783312ce4a3effb5393b7d10e78e109a0471096",
-      "bytes": 1894160,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/fb11c55ac1c982be476d23907783312ce4a3effb5393b7d10e78e109a0471096"
-    },
-    "d8amh2qjv5nc73bhhs7g-sv": {
-      "sha256": "9e45a864257eac5ec662bba0c8a627ce0aca262215edf3322e37a9ab7f14b491",
-      "bytes": 483806,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/9e45a864257eac5ec662bba0c8a627ce0aca262215edf3322e37a9ab7f14b491"
-    },
-    "d8aonkqjv5nc73bhj46g-sv": {
-      "sha256": "489b26538faa3c4ea5633badb671d6bba8d89c40dd3681c6e6b451e4306bec78",
-      "bytes": 4255452,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/489b26538faa3c4ea5633badb671d6bba8d89c40dd3681c6e6b451e4306bec78"
     },
     "d8clo3vilsvc739fvhc0-sv": {
       "sha256": "8c9592a952589e12daa6c9eb64033e7bf03c6ec6b98f8e2611144f1ddf1c90ff",
       "bytes": 1342652,
       "format": "html",
       "url": "https://r.open-design.ai/files/8c9592a952589e12daa6c9eb64033e7bf03c6ec6b98f8e2611144f1ddf1c90ff"
-    },
-    "d8ej6hn8t37c738e34og-sv": {
-      "sha256": "a273550f4f337746721eb4426d6bf643ed7846fc2b0dd10952804543902c8c4f",
-      "bytes": 2780824,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/a273550f4f337746721eb4426d6bf643ed7846fc2b0dd10952804543902c8c4f"
     },
     "d8foe067vcbs73ernvc0-sv": {
       "sha256": "3f2a4d94e41c2a6e14d813ca4579b9a62458963f886838a67413414d9a80a6cf",
@@ -119,71 +23,17 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/4ac463ffbe6dd02c2f163fc8d1c5a8293ea6f1e2cf19997c88fab018f6bfa73c"
     },
-    "d8hgksu6kl9c73fdmlrg-sv": {
-      "sha256": "735eae9cd008164f922e52c88f23bb06b3fb1f183de0b4e8bba9faf014d46045",
-      "bytes": 683025,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/735eae9cd008164f922e52c88f23bb06b3fb1f183de0b4e8bba9faf014d46045"
-    },
-    "d8i0gq4ce6kc739mbsv0-sv": {
-      "sha256": "c729f655096997aca16fb16fcad127778bb8991d1b7711ea027ca0c9a1ec6a79",
-      "bytes": 475361,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/c729f655096997aca16fb16fcad127778bb8991d1b7711ea027ca0c9a1ec6a79"
-    },
     "d8id9s4ce6kc739mh1mg-sv": {
       "sha256": "87b4c6dc25fd0391c0413eca6e3901aaa7c3576774b1ed3986e9b99393b34805",
       "bytes": 551492,
       "format": "html",
       "url": "https://r.open-design.ai/files/87b4c6dc25fd0391c0413eca6e3901aaa7c3576774b1ed3986e9b99393b34805"
     },
-    "d8j7u62bk06c73dbl0ig-sv": {
-      "sha256": "2530fc2e964689a7e238412975a3fe4506555c4eb5d1dc072484afa09e0d4f73",
-      "bytes": 2588151,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/2530fc2e964689a7e238412975a3fe4506555c4eb5d1dc072484afa09e0d4f73"
-    },
-    "d8kdki4ce6kc739nd08g-sv": {
-      "sha256": "d91940cb7fc94e3dd4c6e0c5cf1648b8cd3df7da1aa7b118da313b9c82b52232",
-      "bytes": 586403,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/d91940cb7fc94e3dd4c6e0c5cf1648b8cd3df7da1aa7b118da313b9c82b52232"
-    },
-    "d8kuh17f32ec73ek1qug-sv": {
-      "sha256": "0fc0e212814f80aee7665dd184d3716c82591888a4bff111960d432851067008",
-      "bytes": 1008432,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/0fc0e212814f80aee7665dd184d3716c82591888a4bff111960d432851067008"
-    },
     "d8ldj7itpo7c73ecq7j0-sv": {
       "sha256": "71d7ff00d1bf2852a340757b363e8f1ec7e0eda40205c2bca6a26cfe007b1f0f",
       "bytes": 1113835,
       "format": "html",
       "url": "https://r.open-design.ai/files/71d7ff00d1bf2852a340757b363e8f1ec7e0eda40205c2bca6a26cfe007b1f0f"
-    },
-    "d8lfcg2tpo7c73ecref0-sv": {
-      "sha256": "e173f27e505befddb7389e014340160a0fc0fc5737840bdcd94caddfda32efe4",
-      "bytes": 1878783,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/e173f27e505befddb7389e014340160a0fc0fc5737840bdcd94caddfda32efe4"
-    },
-    "d8lt05itpo7c73ed24e0-sv": {
-      "sha256": "ccd8261e943ac72e57a490e727bc92f532eea9c22143fec8ca1887c669d5ce03",
-      "bytes": 514325,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/ccd8261e943ac72e57a490e727bc92f532eea9c22143fec8ca1887c669d5ce03"
-    },
-    "d8m4iuff32ec73ekmfj0-sv": {
-      "sha256": "f11bc9b8489912e5eda45a21e177bffe68d7eee01e634bbe345c1f449ada1b92",
-      "bytes": 1245732,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/f11bc9b8489912e5eda45a21e177bffe68d7eee01e634bbe345c1f449ada1b92"
-    },
-    "d8m8ja7f32ec73ekocmg-sv": {
-      "sha256": "655fa003135484587887d8b2ced25980a84c98f38b15320dbf4f73b9c4b3ff5b",
-      "bytes": 484399,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/655fa003135484587887d8b2ced25980a84c98f38b15320dbf4f73b9c4b3ff5b"
     },
     "d8mnfi81cgvc738udncg-sv": {
       "sha256": "deacbb589536c473d6471923c166d2ae4508796e7bd8fa8433199e3bdd834060",
@@ -203,109 +53,9 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/5a846d76383a051314780825708fab4eacb7b3a601a5bccba91b5a498d7d303d"
     },
-    "d8ohrc6pdqmc73cvp23g-sv": {
-      "sha256": "a369590561defb4403b11fcc10656be9e38bd5f18a6472b4b07d018274839767",
-      "bytes": 635089,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/a369590561defb4403b11fcc10656be9e38bd5f18a6472b4b07d018274839767"
-    },
-    "dead-again-dtq": {
-      "sha256": "898aac57f83ce3f5f48790d880fe52c5f76aef12a4a3547d33a23c513c127fa7",
-      "bytes": 3822528,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/898aac57f83ce3f5f48790d880fe52c5f76aef12a4a3547d33a23c513c127fa7"
-    },
-    "dirtnap-sandbox": {
-      "sha256": "209179c3d82a795a01e38550037db667d858c09248799fa24a251c79b67084ff",
-      "bytes": 2554703,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/209179c3d82a795a01e38550037db667d858c09248799fa24a251c79b67084ff"
-    },
-    "diva-hair-salon": {
-      "sha256": "14b3274d55dffd7734c7df2d5c5c3e99c0f0ab077a6b8d28dbb165c968d8172e",
-      "bytes": 7690970,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/14b3274d55dffd7734c7df2d5c5c3e99c0f0ab077a6b8d28dbb165c968d8172e"
-    },
-    "doomsday-zombie-rush": {
-      "sha256": "d145b56570b7432dbe073e9dba17d55097a77fc405a528522ae094f69fbb5be1",
-      "bytes": 31469824
-    },
-    "draw-to-smash-logic-puzzle": {
-      "sha256": "d89504edb5d5e1b7c744fb12f1a5fe68f67ffa18a9410fa495d6d3572d2f0c4e",
-      "bytes": 2863889,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/d89504edb5d5e1b7c744fb12f1a5fe68f67ffa18a9410fa495d6d3572d2f0c4e"
-    },
-    "dreadhead-parkour": {
-      "sha256": "a9288e773632266797a9deb1710fa24bebd1451659f613e5c4a171f19c3ec4af",
-      "bytes": 26117007,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/a9288e773632266797a9deb1710fa24bebd1451659f613e5c4a171f19c3ec4af"
-    },
-    "drive-mad": {
-      "sha256": "4e76e661590eef14d1ff6e2eeb286633436b3fd304ba657b72e351ba84533bab",
-      "bytes": 7253432,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/4e76e661590eef14d1ff6e2eeb286633436b3fd304ba657b72e351ba84533bab"
-    },
-    "duxwt7laadhl7jcdqtb0bu-sv": {
-      "sha256": "c87c90d33d3b6f2db4b2cd9a5b00f1eb2bbf1949c81390414808de169619b03c",
-      "bytes": 3250386,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/c87c90d33d3b6f2db4b2cd9a5b00f1eb2bbf1949c81390414808de169619b03c"
-    },
-    "edyzxgmtr24p8ltnry1dog-sv": {
-      "sha256": "57ab918cc8ab0d5fda194c44f6b9ebc7c6d21b16b0d8ba6710d468afe5092d29",
-      "bytes": 2565233,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/57ab918cc8ab0d5fda194c44f6b9ebc7c6d21b16b0d8ba6710d468afe5092d29"
-    },
-    "fake-or-break-sg": {
-      "sha256": "e774540a9466cd342eb60f3c739c5ad33f58dce4d3d617625684eb24b2fea3d9",
-      "bytes": 7427826,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/e774540a9466cd342eb60f3c739c5ad33f58dce4d3d617625684eb24b2fea3d9"
-    },
-    "flip-bros": {
-      "sha256": "e68ef57d60e9f92808ccb4526b13b838e5268eb691ba5cf8273c677e3c575cd7",
-      "bytes": 25985462,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/e68ef57d60e9f92808ccb4526b13b838e5268eb691ba5cf8273c677e3c575cd7"
-    },
-    "fy03mqzzl6wg3ynp85vkkf-sv": {
-      "sha256": "ba23052cdb98bc6c85e6512e568e9558286d7dad9d27c9d8a78958458b9975f4",
-      "bytes": 3229372,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/ba23052cdb98bc6c85e6512e568e9558286d7dad9d27c9d8a78958458b9975f4"
-    },
     "gold-miner": {
       "sha256": "96f7f100db489638fe93d44697e8976aed683f1272ba3b2881494a397804531d",
       "bytes": 6013083
-    },
-    "golf": {
-      "sha256": "d6e9604e508eef5d2e9f85be72f210ea992dd2e83fce742aa0826e7a3b19e17c",
-      "bytes": 3006342,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/d6e9604e508eef5d2e9f85be72f210ea992dd2e83fce742aa0826e7a3b19e17c"
-    },
-    "gun-duel": {
-      "sha256": "23651fa6fe59868fc409165350f466026ae5d0a647799a2f59d933fc3189960b",
-      "bytes": 4064785,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/23651fa6fe59868fc409165350f466026ae5d0a647799a2f59d933fc3189960b"
-    },
-    "happy-filled-glass": {
-      "sha256": "74b999d6f8f826f6419ec431736ed9f302dedde17bb0df3b80aa6233e99c08b6",
-      "bytes": 4585251,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/74b999d6f8f826f6419ec431736ed9f302dedde17bb0df3b80aa6233e99c08b6"
-    },
-    "head-soccer": {
-      "sha256": "8948a093c5b377fd9f106eef98f88e277373d4f3d142321cba4390ba05d73efc",
-      "bytes": 7120349,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/8948a093c5b377fd9f106eef98f88e277373d4f3d142321cba4390ba05d73efc"
     },
     "hide-ball-brain-teaser": {
       "sha256": "e069b516fdf872b09490fb0690f6d9ca28b25b829817efc485a6b0aa1c88655f",
@@ -336,10 +86,6 @@
       "bytes": 3017480,
       "format": "html",
       "url": "https://r.open-design.ai/files/520f8491729d4ec22ed2092a4cc66a5d51a8ccc75fe5d80b9796e54f63c26917"
-    },
-    "kazehane": {
-      "sha256": "03a9011ed3d072d6919a95c7f2eb66d8ad1bd588bfe4f3cd1a77385dd48c9b73",
-      "bytes": 7516773
     },
     "knife-hit-2pg": {
       "sha256": "57190799f5c07460738832a5c506284108a71254c0bcdc695a36df18ab6c8fda",
@@ -529,10 +275,6 @@
       "sha256": "0e91235b12ca419afe26d4e1c6498379d3799db009cbdb8178cfb0d9dc27af51",
       "bytes": 3758287
     },
-    "shanghai-vice": {
-      "sha256": "0bb7c752aa91c765a7d14a078a11c41ed7b33e060963a89dbfdb0d2ea9f42538",
-      "bytes": 24256982
-    },
     "smash-room": {
       "sha256": "9e7bf78100959ddc6e16acad2d02f597eda34354227e698129611d86b50ed1ba",
       "bytes": 7538798,
@@ -575,59 +317,15 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/438ab913d5990885d5bb51f4644899a034a22d0db5eabd0229c600d1b69b034b"
     },
-    "tribal-jungle-run": {
-      "sha256": "8182ba854419d0bf4a11f926a85a0053b915ae2bdf1d566811d5b0b0076955f7",
-      "bytes": 7479817
-    },
     "truck-slam": {
       "sha256": "ccca76a2667e96ae70ad47708db1a1f3b45feef5cd3ad18e6baf6d1f944e69fb",
       "bytes": 5256358,
       "format": "html",
       "url": "https://r.open-design.ai/files/ccca76a2667e96ae70ad47708db1a1f3b45feef5cd3ad18e6baf6d1f944e69fb"
     },
-    "turbo-hero-run": {
-      "sha256": "2921275a0aa05ab602826b98fa24c4f174270edb8965c568fa88ff21920ee933",
-      "bytes": 12860870
-    },
-    "two-player-party": {
-      "sha256": "610c4f3c4f850ca2b9682b4b262e7cffa49429c75734f19a0f05f213697966ef",
-      "bytes": 3589010
-    },
-    "ultimate-stress-box": {
-      "sha256": "8be3ec4d5c6ced9eb76810b4f91f0e64280f0e8a0c4cdae4962942f2e003fec3",
-      "bytes": 3394157
-    },
-    "unbolt-escape-jam": {
-      "sha256": "66fc28ea25283a7cbdccfb3610018b5c058f7f175e3941277e76c0fcf5df6960",
-      "bytes": 2637259
-    },
-    "unbolt-screw-51": {
-      "sha256": "b93c09a68b0d8adccb8f252da8a1a1e0b07d877499c712e3c93362e35ba135d6",
-      "bytes": 3010218
-    },
-    "vice-beach-golf-club": {
-      "sha256": "ee83c8ddf2a3655d855d04c46121a4f73642b2579c7d63a9dc50526691ace52f",
-      "bytes": 1878709
-    },
     "vice-beach-motor-club": {
       "sha256": "49c64c08bc170304a55c29c555cf7bae410fffbc4f071a49644df9dfb5c498a8",
       "bytes": 836374
-    },
-    "video-jigsaw": {
-      "sha256": "2d2da86ee3a4d34eb2778333bec8f67da70aff8eeac41d5cd51f633f5ce41afe",
-      "bytes": 8663778
-    },
-    "village-defense": {
-      "sha256": "a7ba23fcf9473b1bd1affd0d2921840279a67f22903359de65103992ca1cedfe",
-      "bytes": 9368000
-    },
-    "village-guard-td": {
-      "sha256": "a7b4d1da8c8ae6222b94f10e3ce45c10979cb55f7b6007b07b5d4b80103a5bbc",
-      "bytes": 5078449
-    },
-    "vita-mahjong-pairs": {
-      "sha256": "d21bab63e38aaced22be38889c2524262216a7bc06c959e406e3c983f641c1ed",
-      "bytes": 8905669
     },
     "w5birndowuflk1h7jcdrjc-sv": {
       "sha256": "4e17c833505863066c6e7ad496f7eca79e41dddf17a9ffde2cd0ae564af4d87d",
@@ -641,43 +339,11 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/a1032305d665fcbf5f01b178791ba146e95bf5a2bce11b03a6fa41c524f3d6db"
     },
-    "water-sort-puzzle": {
-      "sha256": "12f6419ec4c929a0e866c5f1a57de1cfb1337e3e8568f9328bc922e26330ed6b",
-      "bytes": 7562235
-    },
-    "watermelon-merge-3d": {
-      "sha256": "37d8c489b0db902aa738ae52ef854907b784192262e2a9c32f15a0c209c6890c",
-      "bytes": 8360468
-    },
-    "whack-a-mole-2d": {
-      "sha256": "13553bab92e9ba98be06bdcfb18f967a39af0e995b8e2997b1c234c4f1af92cc",
-      "bytes": 5905512
-    },
     "wheel-master": {
       "sha256": "2935cbb7b50bd4390fea7169acb979c4856dcc94281b67c245135273fdb67543",
       "bytes": 33439530,
       "format": "html",
       "url": "https://r.open-design.ai/files/2935cbb7b50bd4390fea7169acb979c4856dcc94281b67c245135273fdb67543"
-    },
-    "wild-brain-meme": {
-      "sha256": "45d94252a41527d0a3728de6d15a0b1086d77de13f4881fb3baf5ac5dd1938b4",
-      "bytes": 13585599
-    },
-    "winter-skydive-3d": {
-      "sha256": "9589745832b66278bc682f95bbd5de015593c077fcadfe785a9b84d8559ddfde",
-      "bytes": 6416014
-    },
-    "wooden-puzzle-pack": {
-      "sha256": "c35611bba78a8dafa293a97f017da06cdc72fdfce131be30a4bcd92761497da0",
-      "bytes": 6406198
-    },
-    "word-card-sort": {
-      "sha256": "e11140cfcec2cd859255b9d91b481d9b2026a2b1dbab988e40deffd42cf1403f",
-      "bytes": 7736986
-    },
-    "word-tower-defense": {
-      "sha256": "66b0c6d07d86b6750c64c14baa9bcae667010ecd68b490b322705cf1c9fe93bc",
-      "bytes": 8041203
     },
     "ws-e4eb4c78-1943-46e2-8b66-e83458e1d2ca-sv": {
       "sha256": "42c73611061beac35996902435e7ba94f30f6e895197c98c80ec6cae2b436639",
@@ -690,14 +356,6 @@
       "bytes": 3753967,
       "format": "html",
       "url": "https://r.open-design.ai/files/c2a8a6dd260da8632fb8e515e241c3842188dc239b824d7daf10b654e978861e"
-    },
-    "xiangqi-endgame-pro": {
-      "sha256": "07126dc3a650591d21bb949caaaeed89e830e594a9b25c24aa78930741b755d4",
-      "bytes": 4442782
-    },
-    "yarn-sort-color": {
-      "sha256": "936a22d3e913966a10c973d1f1fe8753c602e3ff8d9e494c076d38e44810494e",
-      "bytes": 7878256
     },
     "yarnglen": {
       "sha256": "ab54b4127a24cd0ef8adbfd70a045ae56d24f44966bba313143c2856a8d77782",
@@ -716,14 +374,6 @@
       "bytes": 3104012,
       "format": "html",
       "url": "https://r.open-design.ai/files/ce451dcff816806e674e4b6aae7769b18688bb6a816dfe553ef3e5010c9297c4"
-    },
-    "zombie-siege-3d": {
-      "sha256": "ac47ebd97989ecad1ab2bf82f654289fea9dcc6685feb3969ba67e11437ba891",
-      "bytes": 21812218
-    },
-    "zuma-marble-blast": {
-      "sha256": "9e7340ad6778a3ff03964783a6be81b1554dcbf0a889b0e1b7d466d1f2d5fb4e",
-      "bytes": 9391876
     }
   }
 }
