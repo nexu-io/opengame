@@ -214,6 +214,12 @@ const CURSOR_TTL_MS = 30 * 60_000;
 const MAX_STATELESS_CURSOR_LEN = 6144;
 const MAX_INFLATED_CURSOR_BYTES = 256 * 1024;
 const MAX_LOCAL_CURSOR_OFFSET = 10_000;
+let defaultCursorSecret: string | undefined;
+
+/** Configure the process-wide secret for signed stateless catalog cursors across REST and MCP entry points. */
+export function configureModelCatalogCursorSecret(secret: string | undefined) {
+  defaultCursorSecret = secret?.trim() || undefined;
+}
 
 function cursorKeyHash(key: string): string {
   return createHash('sha256').update(key).digest('base64url').slice(0, 16);
@@ -484,7 +490,7 @@ export async function searchModels(input: unknown, dimensionInput?: unknown, cur
   const query = catalogQuery(input);
   const dimension = catalogDimension(dimensionInput);
   const locale = typeof localeInput === 'string' && localeInput.trim() ? localeInput.trim().slice(0, 32) : undefined;
-  const cursorSecret = options?.cursorSecret?.trim() || undefined;
+  const cursorSecret = (options && 'cursorSecret' in options ? options.cursorSecret : defaultCursorSecret)?.trim() || undefined;
   const localOnly = (dimension === '3d' && kitOnlyQuery.test(query)) || dimension === 'audio';
   const key = JSON.stringify([dimension, query, locale ?? '']);
   let continuation: Continuation | undefined;

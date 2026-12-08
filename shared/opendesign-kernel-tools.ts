@@ -126,7 +126,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         category: { type: 'string', maxLength: 80, description: 'Motion template category or game gallery genre filter, for example genre:puzzle.' },
         referencePath: relPath,
         limit: { type: 'integer', minimum: 1, maximum: 200 },
-        cursor: { type: 'string', maxLength: 2000 },
+        cursor: { type: 'string', maxLength: 8192 },
         filters: { type: 'object', properties: communityFeedFilterProperties, additionalProperties: false },
       },
       ['kind', 'action'],

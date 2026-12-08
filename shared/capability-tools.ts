@@ -21,7 +21,7 @@ const workspacePath = { type: 'string', minLength: 1, maxLength: 2048 };
 const catalogId = { type: 'string', minLength: 1, maxLength: 256 };
 const catalogQuery = { type: 'string', maxLength: 200 };
 const catalogDimension = { enum: ['2d', '3d', 'texture', 'audio'] };
-const catalogCursor = { type: 'string', minLength: 36, maxLength: 36, description: 'Pass the previous nextCursor with the same query and dimension. A null nextCursor ends the results.' };
+const catalogCursor = { type: 'string', minLength: 1, maxLength: 8192, description: 'Pass the previous nextCursor with the same query and dimension. A null nextCursor ends the results.' };
 
 export const capabilityDiscoverActions = ['list', 'describe', 'quote', 'providers', 'models'] as const;
 export const capabilityRunActions = ['run'] as const;

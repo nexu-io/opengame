@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { resetModelCatalogCacheForTests, searchModels } from '../gateway/model-catalog.ts';
+import { configureModelCatalogCursorSecret, resetModelCatalogCacheForTests, searchModels } from '../gateway/model-catalog.ts';
 import { GAME_ASSETS_RESOURCE_ID } from '../shared/prism-game-assets.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { handler } from '../server.ts';
@@ -157,3 +157,62 @@ test('signed remote catalog cursors work across replicas and reject tampering or
   await assert.rejects(searchModels('other', '3d', first.nextCursor, undefined, { cursorSecret: secret }), /cursor/);
   await assert.rejects(searchModels('replica', '2d', first.nextCursor, undefined, { cursorSecret: secret }), /cursor/);
 });
+
+test('MCP openmotion_asset_manage accepts stateless v1l and signed v1s cursors across replicas', t => fixture(async store => {
+  const local = globalThis.fetch;
+  const gateway = mcpHttpFor(store);
+  const server = createServer((req, res) => { void handler(req, res, store, { runtimeRoot: pluginRoot }); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    if (url.pathname.includes(GAME_ASSETS_RESOURCE_ID)) return new Response(null, { status: 503 });
+    const providers = url.searchParams.get('providers')!.split(',');
+    const offset = Number(url.searchParams.get('offset'));
+    const limit = Number(url.searchParams.get('limit'));
+    const sources = ['polyhaven', 'opengameart'].filter(p => providers.includes(p));
+    const rows = sources.map(p => Array.from({ length: p === 'polyhaven' ? 35 : 5 }, (_, i) => model(`mcp-${i}`, p)).slice(offset, offset + limit));
+    return Response.json({ results: rows.flat().slice(0, limit), providers: sources.map((p, i) => ({ provider: p, status: 'ok', count: rows[i].length, total: p === 'polyhaven' ? 35 : 5 })) });
+  });
+  configureModelCatalogCursorSecret('mcp-cloud-session-secret-with-32-plus-bytes');
+  try {
+    const { token } = await gateway.tokenStore.create('read', 'read', `${origin}/mcp`);
+    const callSearch = async (args: Record<string, unknown>) => {
+      const res = await (await local(`${origin}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'openmotion_asset_manage', arguments: { action: 'search_models', ...args } } }),
+      })).json();
+      assert.equal(res.error, undefined, JSON.stringify(res.error));
+      assert.notEqual(res.result?.isError, true, JSON.stringify(res.result));
+      return res.result.structuredContent as { models: { id: string }[]; nextCursor: string | null };
+    };
+
+    // 1. Local built-in kits (`v1l.` cursor > 36 chars) across cleared replica cache.
+    resetModelCatalogCacheForTests();
+    const kits1 = await callSearch({ query: 'opengame-kits', dimension: '3d' });
+    assert.equal(kits1.models.length, 24);
+    assert.ok(kits1.nextCursor?.startsWith('v1l.'));
+    assert.ok((kits1.nextCursor?.length ?? 0) > 36);
+    resetModelCatalogCacheForTests();
+    const kits2 = await callSearch({ query: 'opengame-kits', dimension: '3d', cursor: kits1.nextCursor });
+    assert.ok(kits2.models.length > 0);
+    const allKits = [...kits1.models, ...kits2.models];
+    assert.equal(new Set(allKits.map(item => item.id)).size, allKits.length);
+
+    // 2. Signed remote search (`v1s.` cursor) across cleared replica cache using configured process secret.
+    resetModelCatalogCacheForTests();
+    const remote1 = await callSearch({ query: 'mcp-replica', dimension: '3d' });
+    assert.equal(remote1.models.length, 24);
+    assert.ok(remote1.nextCursor?.startsWith('v1s.'));
+    resetModelCatalogCacheForTests();
+    const remote2 = await callSearch({ query: 'mcp-replica', dimension: '3d', cursor: remote1.nextCursor });
+    assert.equal(remote2.models.length, 16);
+    assert.equal(remote2.nextCursor, null);
+    assert.equal(new Set([...remote1.models, ...remote2.models].map(item => item.id)).size, 40);
+  } finally {
+    configureModelCatalogCursorSecret(undefined);
+    await gateway.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}, false));

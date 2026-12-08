@@ -19,6 +19,7 @@ export {
   CatalogUnavailableError,
   catalogDimension,
   catalogQuery,
+  configureModelCatalogCursorSecret,
   getBuiltInKitMeta,
   readBuiltInKitPreview,
   resetModelCatalogCacheForTests,

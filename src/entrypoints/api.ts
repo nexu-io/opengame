@@ -3,7 +3,7 @@ import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type 
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
 import { RedisPublishApprovalStore } from '../services/publish-approval.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
-import { CatalogUnavailableError, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
+import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -4082,6 +4082,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       globalLimit: CATALOG_SEARCH_GLOBAL_LIMIT_PER_MIN,
     });
 
+  const catalogCursorSecret = config.SESSION_SECRET?.trim() || config.DEV_PAT?.trim() || undefined;
+  configureModelCatalogCursorSecret(catalogCursorSecret);
+
   for (const prefix of ['/cloud-api', '/motion-api']) {
     // Catalog reads use shared assets and do not need a workspace or the data disk.
     app.get(`${prefix}/model-catalog/search`, async c => {
@@ -4098,9 +4101,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       inFlightCatalogSearches.set(clientIp, activeForClient + 1);
       const { q, dimension, cursor, locale } = c.req.query();
       c.header('Cache-Control', 'no-store');
-      const cursorSecret = config.SESSION_SECRET?.trim() || config.DEV_PAT?.trim() || undefined;
       try {
-        return c.json(await searchModels(q, dimension, cursor, locale, { cursorSecret }));
+        return c.json(await searchModels(q, dimension, cursor, locale, { cursorSecret: catalogCursorSecret }));
       } catch (error) {
         if (error instanceof ToolInputError) return c.json({ error: error.message }, 400);
         if (error instanceof CatalogUnavailableError) return c.json({ error: error.message }, 503);
