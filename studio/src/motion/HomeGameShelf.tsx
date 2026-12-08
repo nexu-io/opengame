@@ -3,8 +3,10 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { GameCard } from '../../../shared/game-contract';
 import { gameBadge, gameTag, gameTagLabel } from '../../../shared/game-tags';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { useI18n } from '../i18n/I18n';
+import { ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
+import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { Skeleton } from '../components/ui/Skeleton';
+import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { RemixIcon } from '../icons/RemixIcons';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { ExploreShelf } from './ExploreShelf';
@@ -19,14 +21,16 @@ import {
   isTopEarningGame,
   styleLabels,
 } from './game/gameCatalog';
-import { LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
+import { buildGameLeaderboards, LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
+import { clearCommunityTabRequest } from './game/gameCommunityFeedData';
+import leaderboardTrophy from './game/art/leaderboard-trophy.webp';
 import { bundledMarketTrendsSnapshot, detectDefaultTrendRegion, type MarketTrendRegion } from './game/gameMarketTrends';
 import { gamePreviewUrl } from './game/gamePreviewUrl';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { send, slugField } from './reporting';
 import './homeLanding.css';
 
-/** One screen on home: two rows of the four-column grid (CSS trims to two rows on narrower grids). */
+/** One screen on home: three rows of the four-column 4:3 card grid (with left-side 2x2 leaderboard on All). */
 const PAGE = 8;
 const HOT_COMMUNITY_VIEWS_THRESHOLD = 300_000;
 const MAX_HOT_BADGES = 4;
@@ -228,17 +232,197 @@ function prefersReducedMotion(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+const LEADERBOARD_TABS = [
+  { id: 'money', label: 'Money-making games' },
+  { id: 'play', label: 'For players' },
+  { id: 'make', label: 'For creators' },
+] as const;
+const LEADERBOARD_LIMIT = 9;
+const LOADING_PODIUM_CARDS = [0, 1, 2];
+const LOADING_RANK_ROWS = [3, 4, 5, 6, 7, 8];
+
+function markPortraitCover(img: HTMLImageElement | null) {
+  if (!img || !img.complete || img.naturalWidth === 0) return;
+  if (img.naturalHeight > img.naturalWidth) img.setAttribute('data-portrait', 'true');
+  else img.removeAttribute('data-portrait');
+}
+
+function HomeGameLeaderboardCard({
+  catalog,
+  onOpenGame,
+  onOpenAll,
+}: {
+  catalog: GameCard[] | null;
+  onOpenGame: (id: string) => void;
+  onOpenAll: () => void;
+}) {
+  const { t, locale } = useI18n();
+
+  useEffect(() => {
+    void ensureLocaleNamespaces(locale, ['game']);
+  }, [locale]);
+
+  const gamesByTab = useMemo(() => {
+    if (!catalog) return null;
+    const boards = buildGameLeaderboards(catalog);
+    const gamesOn = (id: 'monetize' | 'social') =>
+      (boards.find(board => board.id === id)?.entries ?? []).slice(0, LEADERBOARD_LIMIT).map(entry => entry.game);
+    const templates = catalog
+      .filter(game => game.source === 'template' && isMarketGame(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { money: gamesOn('monetize'), play: gamesOn('social'), make: templates.slice(0, LEADERBOARD_LIMIT) };
+  }, [catalog]);
+
+  const playLabel = t('Play', undefined, 'game');
+  const viewAll = t('View all');
+
+  return (
+    <section aria-labelledby="home-game-leaderboards" className="om-home-game-board">
+      <div className="om-home-game-board-surface" aria-hidden="true" />
+      <img className="om-home-game-board-trophy" src={leaderboardTrophy} alt="" aria-hidden="true" decoding="async" />
+      <Tabs defaultValue="money" className="om-home-game-board-tabs">
+        <header className="om-home-game-board-heading">
+          <h3 id="home-game-leaderboards">{t('Game leaderboards')}</h3>
+        </header>
+        <div className="om-home-game-board-subbar">
+          <TabsList className="om-home-game-board-tablist" aria-labelledby="home-game-leaderboards">
+            {LEADERBOARD_TABS.map(tab => (
+              <Tab key={tab.id} value={tab.id} className="om-home-game-board-tab">
+                {t(tab.label)}
+              </Tab>
+            ))}
+          </TabsList>
+        </div>
+
+        {LEADERBOARD_TABS.map(tab => {
+          const games = gamesByTab?.[tab.id];
+          const topThree = games ? games.slice(0, 3) : null;
+          const rest = games ? games.slice(3) : null;
+          return (
+            <TabPanel key={tab.id} value={tab.id} className="om-home-game-board-panel" aria-busy={!games}>
+              {games?.length === 0 && <p className="om-muted">{t('No games yet')}</p>}
+              <div className="om-home-game-board-body">
+                <div className="om-home-board-podium-grid" role="list">
+                  {topThree ? topThree.map((game, index) => {
+                    const rank = index + 1;
+                    const poster = coverUrl(game);
+                    return (
+                      <div key={game.id} role="listitem" className="om-home-board-podium-item">
+                        <Button
+                          type="button"
+                          variant="plain"
+                          className="om-home-board-podium-card"
+                          data-rank={rank}
+                          data-game-id={game.id}
+                          onClick={() => onOpenGame(game.id)}
+                        >
+                          <span className="om-home-board-podium-media">
+                            {poster ? (
+                              <img
+                                ref={markPortraitCover}
+                                src={poster}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                onLoad={event => markPortraitCover(event.currentTarget)}
+                              />
+                            ) : <CoverPlaceholder className="om-home-board-podium-placeholder" />}
+                          </span>
+                          <span className="om-home-board-podium-scrim" aria-hidden="true" />
+                          <span className="om-home-board-podium-ribbon" role="img" data-rank={rank} aria-label={t('Rank {rank}', { rank })}>
+                            <span aria-hidden="true">TOP</span>
+                            <span aria-hidden="true">{rank}</span>
+                          </span>
+                          <span className="om-home-board-podium-cta" aria-hidden="true">{playLabel}</span>
+                          <span className="om-home-board-podium-caption">
+                            <strong className="om-home-board-podium-title">{localizedGameTitle(game, locale)}</strong>
+                            <span className="om-home-board-podium-chip">{t(genreLabels[game.genre])}</span>
+                          </span>
+                        </Button>
+                      </div>
+                    );
+                  }) : LOADING_PODIUM_CARDS.map(index => (
+                    <div key={index} role="listitem" className="om-home-board-podium-item">
+                      <CoverPlaceholder className="om-home-board-podium-skeleton-cover" />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="om-home-board-rank-list" role="list">
+                  {rest ? rest.map((game, offset) => {
+                    const rank = offset + 4;
+                    const poster = coverUrl(game);
+                    return (
+                      <div key={game.id} role="listitem" className="om-home-board-rank-item">
+                        <Button
+                          type="button"
+                          variant="plain"
+                          className="om-home-board-rank-row"
+                          data-rank={rank}
+                          data-game-id={game.id}
+                          onClick={() => onOpenGame(game.id)}
+                        >
+                          <span className="om-home-board-rank-num" role="img" data-rank={rank} aria-label={t('Rank {rank}', { rank })}>
+                            <span aria-hidden="true">{rank}</span>
+                          </span>
+                          <span className="om-home-board-rank-thumb">
+                            {poster ? <img src={poster} alt="" loading="lazy" decoding="async" /> : <CoverPlaceholder className="om-home-board-rank-placeholder" />}
+                          </span>
+                          <span className="om-home-board-rank-info">
+                            <strong className="om-home-board-rank-title">{localizedGameTitle(game, locale)}</strong>
+                            <span className="om-home-board-rank-chip">{t(genreLabels[game.genre])}</span>
+                          </span>
+                          <span className="om-home-board-rank-cta">{playLabel}</span>
+                        </Button>
+                      </div>
+                    );
+                  }) : LOADING_RANK_ROWS.map(index => (
+                    <div key={index} role="listitem" className="om-home-board-rank-item om-home-board-rank-skeleton">
+                      <Skeleton className="om-home-board-rank-skeleton-num" />
+                      <CoverPlaceholder className="om-home-board-rank-thumb" />
+                      <span className="om-home-board-rank-info">
+                        <Skeleton className="om-home-board-rank-skeleton-title" />
+                        <Skeleton className="om-home-board-rank-skeleton-chip" />
+                      </span>
+                      <Skeleton className="om-home-board-rank-skeleton-cta" />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="om-home-board-fade">
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-home-board-view-all"
+                    aria-label={viewAll + ' · ' + t('Game leaderboards')}
+                    onClick={() => {
+                      clearCommunityTabRequest();
+                      send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
+                      onOpenAll();
+                    }}
+                  >
+                    <span>{viewAll}</span>
+                    <RemixIcon name="arrow-right-s-line" size={16} aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            </TabPanel>
+          );
+        })}
+      </Tabs>
+    </section>
+  );
+}
+
 function HomeGameCard({
   game,
   index,
   locale,
-  tags,
   onOpen,
 }: {
   game: GameCard;
   index: number;
   locale: string;
-  tags: readonly HomeGameTag[];
   onOpen: () => void;
 }) {
   const { t } = useI18n();
@@ -296,7 +480,7 @@ function HomeGameCard({
         <Button
           variant="plain"
           className="motion-gallery-card-cover om-gallery-cover"
-          style={{ aspectRatio: '16 / 10' }}
+          style={{ aspectRatio: '4 / 3' }}
           aria-label={localizedGameTitle(game, locale)}
           onPointerEnter={event => {
             followPointer(event);
@@ -317,7 +501,14 @@ function HomeGameCard({
             onOpen();
           }}
         >
-          <img src={coverUrl(game)!} alt="" loading="lazy" className="om-home-game-cover" />
+          <img
+            src={coverUrl(game)!}
+            alt=""
+            loading="lazy"
+            className="om-home-game-cover"
+            ref={markPortraitCover}
+            onLoad={event => markPortraitCover(event.currentTarget)}
+          />
           {hoverPreviewActive && previewSrc && (
             <AssetHoverVideo src={previewSrc} className="om-home-game-preview-video" />
           )}
@@ -331,30 +522,19 @@ function HomeGameCard({
         <RemixIcon name="gamepad-line" size={15} />
         {t('Play now', undefined, 'Explore game')}
       </span>
-      <div className="om-motion-template-tags">
-        {tags.map(tag => (
-          <span
-            key={tag.key}
-            className={tag.tone === 'hot' ? 'om-badge om-home-game-badge-hot' : 'om-badge'}
-          >
-            {tag.label}
-          </span>
-        ))}
-      </div>
     </article>
   );
 }
 
 /**
  * Game templates on home, in the same shelf as Motion templates: title + "All templates",
- * fine-grained genre chips, a count, and a four-column grid sorted by popularity with hover video previews.
+ * fine-grained genre chips, a count, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
  */
 export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: string) => void; onOpenAll: () => void }) {
   const { t, locale, formatNumber } = useI18n();
   const [catalog, setCatalog] = useState<GameCard[] | null>(null);
   const [category, setCategory] = useState<HomeGameCategoryId>('all');
-  const [limit, setLimit] = useState(PAGE);
-  void setLimit;
+  const limit = PAGE;
   useEffect(() => {
     let active = true;
     const fallback = getCachedCloudDisklessMode() ? communityGames : [...communityGames, ...bundledGames];
@@ -378,7 +558,7 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
     () => (catalog ?? []).filter(game => isMarketGame(game) && coverUrl(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id)),
     [catalog],
   );
-  const { ordered: games, hotBadgeIds } = useMemo(() => sortHomeGames(eligible, region), [eligible, region]);
+  const { ordered: games } = useMemo(() => sortHomeGames(eligible, region), [eligible, region]);
   const categories = useMemo(
     () => buildHomeGameCategories(games, locale, t),
     [games, locale, t],
@@ -387,13 +567,17 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
     if (category === 'all') return games;
     return games.filter(game => resolveGameGenreId(game) === category);
   }, [games, category]);
+  const showLeaderboard = category === 'all';
 
   return <ExploreShelf<HomeGameCategoryId> title="Game templates" categoriesLabel="Game genres" categories={categories} selected={category}
     renderCategory={value => value === 'all' && catalog ? <>{t('All')}<span className="om-filter-pill-count" aria-hidden="true">{formatNumber(games.length)}</span></> : undefined}
-    onCategory={next => { setCategory(next); setLimit(PAGE); send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'category_select', filter_group: 'uses', ...slugField('filter_value', next) }); }}
+    onCategory={next => { setCategory(next); send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'category_select', filter_group: 'uses', ...slugField('filter_value', next) }); }}
     action="All templates" onOpen={() => { send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' }); onOpenAll(); }}>
     {catalog && <span className="sr-only" role="status">{t('{count} games', { count: matches.length })}</span>}
-    <div className="om-studio-template-grid">
+    <div className="om-studio-template-grid om-home-game-grid" data-with-leaderboard={showLeaderboard ? 'true' : undefined}>
+      {showLeaderboard && (
+        <HomeGameLeaderboardCard catalog={catalog} onOpenGame={onOpenGame} onOpenAll={onOpenAll} />
+      )}
       {!catalog && Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}
       {matches.slice(0, limit).map((game, index) => (
         <HomeGameCard
@@ -401,7 +585,6 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
           game={game}
           index={index}
           locale={locale}
-          tags={buildHomeGameTags(game, locale, hotBadgeIds, t)}
           onOpen={() => onOpenGame(game.id)}
         />
       ))}

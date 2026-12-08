@@ -2398,7 +2398,7 @@ it('shows neutral game cover placeholders until the catalog loads', async () => 
   await waitForMount(shelf, 'game shelf');
   // Home's game shelf: neutral placeholders and no covers until the catalog answers.
   expect(shelf()!.querySelectorAll('.om-studio-template-grid > [aria-hidden="true"]').length).toBeGreaterThan(0);
-  expect(shelf()!.querySelector('.om-gallery-cover, img')).toBeNull();
+  expect(shelf()!.querySelector('.om-gallery-cover, img:not(.om-home-game-board-trophy)')).toBeNull();
 
   await act(async () => resolveCatalog(Response.json({ games: [{ ...monetizedGame, genre: 'platformer', cover: '/confirmed-cover.webp' }] })));
   await waitForMount(() => shelf()!.querySelector('.om-gallery-cover img'), 'covers');

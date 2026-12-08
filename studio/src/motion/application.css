@@ -1139,7 +1139,6 @@
     animation: none;
   }
 }
-
 /* Desktop updater prompt: non-intrusive floating banner, release notes modal, and mandatory update gate */
 .om-desktop-update-banner {
   position: fixed;
@@ -1310,3 +1309,5 @@
   border-radius: var(--motion-radius-full);
   background: var(--motion-accent);
 }
+/* The account menu's Upgrade row, for plans below the top tier. */
+.om-account-upgrade .om-menu-label { color: var(--motion-accent); font-weight: var(--motion-weight-medium); }

@@ -53,6 +53,14 @@ import {
   type ComposerSnapshot,
 } from './ComposerPromptEditor';
 import {
+  getStudioPromptStarters,
+  getStudioRandomInspirations,
+  pickNextRandomInspiration,
+  resolvePromptStarterStudio,
+  type StudioPromptStarter,
+} from './studioPromptStarters';
+import guideHandUrl from '../motion/game/art/guide-hand.webp';
+import {
   communityRemixPrompt,
   composeBrief,
   coverUrl,
@@ -963,6 +971,63 @@ export function ConversationStream({
   const approvalKey = pendingApprovals.map(item => item.id).join(',');
   const busy = chat?.state === 'running' || chat?.state === 'waiting';
   const isRunning = chat?.state === 'running' && !hasPendingApproval;
+  const starterStudio = resolvePromptStarterStudio(activeMode?.id, modeOptions.audioType);
+  const promptStarters = useMemo(
+    () => (starterStudio ? getStudioPromptStarters(starterStudio, locale) : []),
+    [starterStudio, locale],
+  );
+  const randomInspirations = useMemo(
+    () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale) : []),
+    [starterStudio, locale],
+  );
+  const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(-1);
+  const [starterHandDismissed, setStarterHandDismissed] = useState(false);
+  const [selectedStarterId, setSelectedStarterId] = useState<string | null>(null);
+  const lastRandomPromptRef = useRef<string | null>(null);
+  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId && !modeOptions.gameTemplate;
+  useEffect(() => {
+    setStarterPlaceholderIndex(-1);
+    setSelectedStarterId(null);
+    lastRandomPromptRef.current = null;
+  }, [starterStudio]);
+  useEffect(() => {
+    if (!active || !showPromptStarters || starterHandDismissed) return;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setStarterHandDismissed(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setStarterHandDismissed(true), 5200);
+    return () => window.clearTimeout(timer);
+  }, [active, showPromptStarters, starterHandDismissed]);
+  useEffect(() => {
+    if (!active || !showPromptStarters || randomInspirations.length <= 1) return;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+    const timer = window.setInterval(() => {
+      setStarterPlaceholderIndex(prev => (prev + 1) % randomInspirations.length);
+    }, 7000);
+    return () => window.clearInterval(timer);
+  }, [active, showPromptStarters, randomInspirations.length]);
+  const applyStarterPrompt = useCallback((starter: StudioPromptStarter) => {
+    if (sending || scaffoldingGame || submittingRef.current) return;
+    setStarterHandDismissed(true);
+    setSelectedStarterId(starter.id);
+    setText(starter.prompt);
+    composerRef.current?.setPlainText(starter.prompt);
+    composerRef.current?.focus();
+  }, [sending, scaffoldingGame]);
+  const handlePickRandomStarter = useCallback(() => {
+    if (sending || scaffoldingGame || submittingRef.current) return;
+    const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
+    if (!picked) return;
+    setStarterHandDismissed(true);
+    setSelectedStarterId(null);
+    lastRandomPromptRef.current = picked;
+    setText(picked);
+    composerRef.current?.setPlainText(picked);
+    composerRef.current?.focus();
+  }, [randomInspirations, text, sending, scaffoldingGame]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -3351,6 +3416,10 @@ export function ConversationStream({
                   }
                 }
               }
+              if (showPromptStarters && starterPlaceholderIndex >= 0 && randomInspirations.length > 0) {
+                return randomInspirations[starterPlaceholderIndex % randomInspirations.length]
+                  ?? getModeComposerPlaceholder(activeMode, modeOptions, t);
+              }
               return getModeComposerPlaceholder(activeMode, modeOptions, t);
             })()}
             disabled={loading || hasPendingApproval}
@@ -3422,6 +3491,19 @@ export function ConversationStream({
                 }}
                 icon={<RemixIcon name={uploading ? 'loader-4-line' : 'add-line'} size={18} />}
               />
+
+              {!chat && promptStarters.length > 0 && (
+                <Button
+                  type="button"
+                  variant="plain"
+                  className="om-sa-inspire-btn"
+                  disabled={loading || sending || scaffoldingGame || hasPendingApproval}
+                  onClick={handlePickRandomStarter}
+                >
+                  <RemixIcon name="sparkling-line" size={14} />
+                  <span>{t('Random inspiration')}</span>
+                </Button>
+              )}
 
               {active && activeMode && !gameConversation && activeMode.id !== 'design' && (
                 <span className="om-sa-active-mode-pill" data-mode={activeMode.id}>
@@ -3612,6 +3694,38 @@ export function ConversationStream({
             </div>
           </div>
         </div>
+        {showPromptStarters && promptStarters.length > 0 && (
+          <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')}>
+            {promptStarters.slice(0, 4).map((starter, index) => (
+              <Button
+                key={starter.id}
+                type="button"
+                variant="plain"
+                className="om-sa-prompt-starter-card"
+                data-active={selectedStarterId === starter.id && text.trim() === starter.prompt.trim() ? 'true' : undefined}
+                onClick={() => applyStarterPrompt(starter)}
+              >
+                <img
+                  className="om-sa-prompt-starter-thumb"
+                  src={starter.coverUrl}
+                  alt=""
+                  width={40}
+                  height={40}
+                  decoding="async"
+                />
+                <span className="om-sa-prompt-starter-copy">
+                  <strong className="om-sa-prompt-starter-title">{starter.label}</strong>
+                  <span className="om-sa-prompt-starter-hint">{starter.hint}</span>
+                </span>
+                {index === 0 && !starterHandDismissed && (
+                  <span className="om-sa-starter-guide-hand" aria-hidden="true">
+                    <img src={guideHandUrl} alt="" />
+                  </span>
+                )}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>, composerHost)}
     </section>
   );
