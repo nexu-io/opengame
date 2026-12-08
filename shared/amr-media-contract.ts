@@ -1,18 +1,18 @@
-import type { MediaModelLimits } from './gateway.ts';
+import type { MediaModelLimits, Modality } from './gateway.ts';
 
 /**
  * TRANSITIONAL AMR MEDIA CONTRACT REGISTRY (PRE-SDK CONSOLIDATION LAYER)
  *
- * Verified against `core/amr` `origin/main` (`5bfe024ec`, 2026-12-08) and live OpenDesign catalog.
+ * Verified against `core/amr` `origin/main` (`399146791`, 2026-12-08) and live OpenDesign catalog.
  *
  * Architectural boundary — **ADR 0005 native catalog only (OPEND-5839 `expand=schema` retired)**:
  *   - Image and video capabilities (`edits`, `max_input_images`, `profiles`, `sizes`, `quality`,
- *     `durations`, `resolutions`, `ratios`, `audio`) come directly from `GET /api/v1/media/models`
+ *     `parameters`, `durations`, `resolutions`, `ratios`, `audio`, `supported_output_formats`,
+ *     `supports_watermark`, `supports_return_last_frame`) come directly from `GET /api/v1/media/models`
  *     (ADR 0005), which is backed by the exact same AMR catalog table enforced by
  *     `services/api/src/media/generation.ts` and `video.ts`.
  *   - Audio, 3D, and World models return `capabilities: {}` under ADR 0005, and a small number of
- *     video/image constraints (`audio_locked_on`, first-frame adaptive ratio, measured image edit
- *     reference caps) are not exposed in ADR 0005 `capabilities`.
+ *     legacy video/image/music constraints are not exposed in older ADR 0005 `capabilities`.
  *   - ALL transitional per-model rules live in this single frozen registry so nothing leaks across
  *     the codebase and retiring this layer when the official multimodal SDK lands is a clean swap:
  *       1. Verified speech voices (`byteplus-tts-2` `*_uranus_bigtts`, `elevenlabs-v3` premade).
@@ -21,10 +21,20 @@ import type { MediaModelLimits } from './gateway.ts';
  *       4. Spatial (3D / World) contracts: display labels, executable operations, prompt limits,
  *          browser-safe mesh face-count bounds (`hy-3d-3.6`), discoverable parameters, and
  *          declarative post-processing preflight requirements.
+ *       5. Fixed-shape image fallbacks (`gpt-image-2.6-*`, `seedream-5.x`) and music duration
+ *          bounds (`elevenlabs-music*`), always yielding (`server-wins`) when AMR publishes
+ *          `profiles` or `capabilities.parameters`.
+ *       6. Client-safe parser & fail-fast validator for AMR's native ADR 0005 `capabilities.parameters`
+ *          (image) and extended video capability flags (intersecting formats with what OpenGame's
+ *          local media decoder supports and gating unimplemented `asset`-upload parameters).
  *
- * Maintenance / SDK retirement:
- *   - If you change parsed catalog output here, also bump `ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION`
- *     (`gateway/account.ts`) and `CLOUD_CATALOG_SCHEMA_VERSION` (`gateway/service.ts`).
+ * Transition onboarding playbook (zero AMR edits required):
+ *   - New standard image/video model or newly opened scalar parameter in ADR 0005 `capabilities`:
+ *     0 code changes needed here (`server-wins` + `parseAmrNativeParameters` handles discovery/validation).
+ *   - New TTS voice / Audio / 3D / World model: add one frozen entry to this file, add a case in
+ *     `tests/amr-media-contract.cases.ts`, and if persisted catalog fields change, bump
+ *     `ACCOUNT_MEDIA_CATALOG_SCHEMA_VERSION` (`gateway/account.ts`) and `CLOUD_CATALOG_SCHEMA_VERSION`
+ *     (`gateway/service.ts`).
  *   - Once R&D delivers the official multimodal SDK, retire this file alongside the legacy AMR
  *     transport in `gateway/opendesign*.ts` and `gateway/account.ts`.
  */
@@ -354,4 +364,439 @@ export function applyAmrSpatialRowPatch(rawRow: unknown): unknown {
     ...(!hasOps ? { operations: [...fallback.operations] } : {}),
     ...(nextLimits ? { limits: nextLimits } : {}),
   };
+}
+
+// ── 6. Transitional Fixed-Shape Image & Music Duration Fallbacks ─────────────
+// Consolidated from `shared/generation-options.ts` so every AMR per-model rule
+// stays in this single file and always yields (`server-wins`) to live ADR 0005
+// `profiles` and `capabilities.parameters`.
+
+export type AmrFixedImageFallback = {
+  readonly kind: 'quality_only' | 'size_only';
+  readonly fallbackSizes?: readonly string[];
+  readonly defaultSize?: string;
+  readonly fallbackBackgroundValues?: readonly string[];
+  readonly unsupportedGeometryKeys: readonly string[];
+};
+
+const GPT_IMAGE_26_FALLBACK: AmrFixedImageFallback = Object.freeze({
+  kind: 'quality_only',
+  fallbackBackgroundValues: Object.freeze(['transparent']),
+  unsupportedGeometryKeys: Object.freeze(['output', 'aspect_ratio', 'resolution', 'size', 'image_size', 'ratio']),
+});
+
+export const AMR_FIXED_IMAGE_FALLBACKS: Readonly<Record<string, AmrFixedImageFallback>> = Object.freeze({
+  'seedream-5.0-flash': Object.freeze({
+    kind: 'size_only',
+    fallbackSizes: Object.freeze(['1K', '1.5K', '2K']),
+    defaultSize: '1K',
+    unsupportedGeometryKeys: Object.freeze(['output', 'aspect_ratio', 'resolution', 'background', 'image_size', 'ratio']),
+  }),
+  'seedream-5.5': Object.freeze({
+    kind: 'size_only',
+    fallbackSizes: Object.freeze(['1K', '2K']),
+    defaultSize: '1K',
+    unsupportedGeometryKeys: Object.freeze(['output', 'aspect_ratio', 'resolution', 'background', 'image_size', 'ratio']),
+  }),
+});
+
+export function getAmrFixedImageFallback(modelId: unknown): AmrFixedImageFallback | undefined {
+  if (typeof modelId !== 'string') return undefined;
+  if (/^gpt-image-2\.6-/.test(modelId)) return GPT_IMAGE_26_FALLBACK;
+  if (Object.hasOwn(AMR_FIXED_IMAGE_FALLBACKS, modelId)) return AMR_FIXED_IMAGE_FALLBACKS[modelId];
+  return undefined;
+}
+
+export type AmrAudioMusicDurationBounds = {
+  readonly minSeconds: number;
+  readonly maxSeconds: number;
+  readonly minMs: number;
+  readonly maxMs: number;
+};
+
+const ELEVENLABS_MUSIC_DURATION_BOUNDS: AmrAudioMusicDurationBounds = Object.freeze({
+  minSeconds: 3,
+  maxSeconds: 300,
+  minMs: 3_000,
+  maxMs: 300_000,
+});
+
+export function getAmrAudioMusicDurationBounds(modelId: unknown): AmrAudioMusicDurationBounds | undefined {
+  if (typeof modelId !== 'string') return undefined;
+  if (/^elevenlabs-music/i.test(modelId)) return ELEVENLABS_MUSIC_DURATION_BOUNDS;
+  return undefined;
+}
+
+// ── 7. ADR 0005 Native Parameter Parser & Client-Safe Fail-Fast Validator ────
+// Mirrors AMR `origin/main` `ImageParameterSpec` (`capabilities.parameters`) and
+// video extended capability flags (`supported_output_formats`, `supports_watermark`,
+// `supports_return_last_frame`) while enforcing local decoder/upload guardrails.
+
+/** Image output formats supported by `gateway/network.ts` `mediaType()` magic-byte decoder (`svg` excluded). */
+export const AMR_CLIENT_SUPPORTED_IMAGE_OUTPUT_FORMATS = Object.freeze(['png', 'jpeg', 'webp', 'gif'] as const);
+
+/** Video output formats universally playable in Electron/Chromium Studio preview (`mov` excluded). */
+export const AMR_CLIENT_SUPPORTED_VIDEO_OUTPUT_FORMATS = Object.freeze(['mp4'] as const);
+
+export type AmrImageOperation = 'image_generations' | 'image_edits';
+
+export type AmrNativeParameter = {
+  readonly key: string;
+  readonly type: 'enum' | 'integer' | 'number' | 'boolean' | 'string';
+  readonly values?: readonly string[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly default?: string | number | boolean;
+  readonly operations?: readonly AmrImageOperation[];
+  readonly requiresFormat?: readonly string[];
+  readonly disallowedFormatsWhen?: Readonly<Record<string, readonly string[]>>;
+};
+
+const RESERVED_IMAGE_PARAMETER_KEYS = new Set([
+  'model',
+  'prompt',
+  'images',
+  'size',
+  'output',
+  'aspect_ratio',
+  'resolution',
+  'quality',
+]);
+
+const SAFE_NATIVE_PARAM_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
+
+type RawImageParameterSpec = {
+  type: 'enum' | 'integer' | 'number' | 'boolean' | 'asset' | 'string';
+  values?: string[];
+  min?: number;
+  max?: number;
+  default?: string | number | boolean;
+  operations?: AmrImageOperation[];
+  requiresFormat?: string[];
+  disallowedFormatsWhen?: Record<string, string[]>;
+};
+
+function parseRawImageParameterSpec(raw: unknown): RawImageParameterSpec | undefined {
+  if (!isRecord(raw)) return undefined;
+  const type = raw.type;
+  if (
+    type !== 'enum'
+    && type !== 'integer'
+    && type !== 'number'
+    && type !== 'boolean'
+    && type !== 'asset'
+    && type !== 'string'
+  ) {
+    return undefined;
+  }
+  const values = Array.isArray(raw.values)
+    ? [...new Set(raw.values.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()))]
+    : undefined;
+  const min = typeof raw.min === 'number' && Number.isFinite(raw.min) ? raw.min : undefined;
+  const max = typeof raw.max === 'number' && Number.isFinite(raw.max) ? raw.max : undefined;
+  const defaultValue = typeof raw.default === 'string' || typeof raw.default === 'number' || typeof raw.default === 'boolean'
+    ? raw.default
+    : undefined;
+  const operations = Array.isArray(raw.operations)
+    ? [...new Set(raw.operations.filter((op): op is AmrImageOperation => op === 'image_generations' || op === 'image_edits'))]
+    : undefined;
+  const requiresFormat = Array.isArray(raw.requires_format)
+    ? [...new Set(raw.requires_format.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map(f => f.trim().toLowerCase()))]
+    : undefined;
+  let disallowedFormatsWhen: Record<string, string[]> | undefined;
+  if (isRecord(raw.disallowed_formats_when)) {
+    const parsed: Record<string, string[]> = {};
+    for (const [valKey, list] of Object.entries(raw.disallowed_formats_when)) {
+      if (!Array.isArray(list)) continue;
+      const formats = [...new Set(list.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map(f => f.trim().toLowerCase()))];
+      if (formats.length) parsed[valKey] = formats;
+    }
+    if (Object.keys(parsed).length > 0) disallowedFormatsWhen = parsed;
+  }
+  return {
+    type,
+    ...(values?.length ? { values } : {}),
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...(defaultValue !== undefined ? { default: defaultValue } : {}),
+    ...(operations?.length ? { operations } : {}),
+    ...(requiresFormat?.length ? { requiresFormat } : {}),
+    ...(disallowedFormatsWhen ? { disallowedFormatsWhen } : {}),
+  };
+}
+
+function getRawImageParameterMap(nativeOptions: Record<string, unknown> | undefined): Record<string, RawImageParameterSpec> | undefined {
+  if (!isRecord(nativeOptions) || !isRecord(nativeOptions.parameters)) return undefined;
+  const out: Record<string, RawImageParameterSpec> = {};
+  for (const [key, rawSpec] of Object.entries(nativeOptions.parameters)) {
+    if (!SAFE_NATIVE_PARAM_KEY_PATTERN.test(key) || RESERVED_IMAGE_PARAMETER_KEYS.has(key)) continue;
+    const spec = parseRawImageParameterSpec(rawSpec);
+    if (spec) out[key] = spec;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function imageOperationFor(isEdit: boolean): AmrImageOperation {
+  return isEdit ? 'image_edits' : 'image_generations';
+}
+
+function supportedImageFormatsForSpec(spec: RawImageParameterSpec | undefined): string[] | undefined {
+  if (!spec?.values?.length) return undefined;
+  const supportedSet = new Set<string>(AMR_CLIENT_SUPPORTED_IMAGE_OUTPUT_FORMATS);
+  return spec.values.filter(value => supportedSet.has(value.toLowerCase()));
+}
+
+/** True when AMR explicitly declared `key` in `capabilities.parameters` for the active image operation. */
+export function hasDeclaredAmrNativeParameter(
+  nativeOptions: Record<string, unknown> | undefined,
+  key: string,
+  isEdit = false,
+): boolean {
+  const map = getRawImageParameterMap(nativeOptions);
+  if (!map || !Object.hasOwn(map, key)) return false;
+  const spec = map[key];
+  if (spec.type === 'asset') return false;
+  const op = imageOperationFor(isEdit);
+  return !spec.operations || spec.operations.includes(op);
+}
+
+/** Server-published `background` choices from AMR `capabilities.parameters.background`, when present for the active operation. */
+export function getAmrPublishedBackgroundValues(
+  nativeOptions: Record<string, unknown> | undefined,
+  isEdit = false,
+): string[] | undefined {
+  const map = getRawImageParameterMap(nativeOptions);
+  const spec = map && Object.hasOwn(map, 'background') ? map.background : undefined;
+  if (!spec || spec.type !== 'enum' || !spec.values?.length) return undefined;
+  const op = imageOperationFor(isEdit);
+  if (spec.operations && !spec.operations.includes(op)) return undefined;
+  return [...spec.values];
+}
+
+/**
+ * Extract client-executable native parameters published directly by AMR ADR 0005 `GET /api/v1/media/models`:
+ *   - Image: `capabilities.parameters` (filtering out `asset`-upload params and unsupported output formats such as `svg`).
+ *   - Video: extended capability flags (`supported_output_formats` intersected with `mp4`, `supports_watermark`, `supports_return_last_frame`).
+ */
+export function parseAmrNativeParameters(
+  modality: Modality,
+  nativeOptions: Record<string, unknown> | undefined,
+  options?: { isEdit?: boolean },
+): AmrNativeParameter[] {
+  if (!isRecord(nativeOptions)) return [];
+
+  if (modality === 'image') {
+    const map = getRawImageParameterMap(nativeOptions);
+    if (!map) return [];
+    const filterOp = options?.isEdit !== undefined ? imageOperationFor(options.isEdit) : undefined;
+    const supportedImageSet = new Set<string>(AMR_CLIENT_SUPPORTED_IMAGE_OUTPUT_FORMATS);
+    const modelSupportedFormats = supportedImageFormatsForSpec(map.output_format);
+    const allowedFormatSet = modelSupportedFormats
+      ? new Set(modelSupportedFormats.map(f => f.toLowerCase()))
+      : supportedImageSet;
+
+    const params: AmrNativeParameter[] = [];
+    for (const [key, spec] of Object.entries(map)) {
+      if (spec.type === 'asset') continue;
+      if (filterOp && spec.operations && !spec.operations.includes(filterOp)) continue;
+
+      let values = spec.values;
+      let defaultValue = spec.default;
+      if (key === 'output_format' && spec.type === 'enum' && values) {
+        values = values.filter(v => supportedImageSet.has(v.toLowerCase()));
+        if (!values.length) continue;
+        if (typeof defaultValue === 'string' && !values.includes(defaultValue)) defaultValue = undefined;
+      }
+      if (spec.type === 'enum' && !values?.length) continue;
+
+      let requiresFormat = spec.requiresFormat;
+      if (requiresFormat?.length) {
+        requiresFormat = requiresFormat.filter(fmt => allowedFormatSet.has(fmt));
+        if (!requiresFormat.length) continue;
+      }
+
+      let disallowedFormatsWhen: Record<string, string[]> | undefined;
+      if (spec.disallowedFormatsWhen) {
+        const filtered: Record<string, string[]> = {};
+        for (const [valKey, formats] of Object.entries(spec.disallowedFormatsWhen)) {
+          const kept = formats.filter(fmt => allowedFormatSet.has(fmt));
+          if (kept.length) filtered[valKey] = kept;
+        }
+        if (Object.keys(filtered).length > 0) disallowedFormatsWhen = filtered;
+      }
+
+      params.push({
+        key,
+        type: spec.type,
+        ...(values ? { values: [...values] } : {}),
+        ...(spec.min !== undefined ? { min: spec.min } : {}),
+        ...(spec.max !== undefined ? { max: spec.max } : {}),
+        ...(defaultValue !== undefined ? { default: defaultValue } : {}),
+        ...(spec.operations ? { operations: [...spec.operations] } : {}),
+        ...(requiresFormat ? { requiresFormat: [...requiresFormat] } : {}),
+        ...(disallowedFormatsWhen ? { disallowedFormatsWhen } : {}),
+      });
+    }
+    return params;
+  }
+
+  if (modality === 'video') {
+    const params: AmrNativeParameter[] = [];
+    if (Array.isArray(nativeOptions.supported_output_formats)) {
+      const supportedVideoSet = new Set<string>(AMR_CLIENT_SUPPORTED_VIDEO_OUTPUT_FORMATS);
+      const formats = [...new Set(
+        nativeOptions.supported_output_formats
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map(v => v.trim().toLowerCase())
+          .filter(v => supportedVideoSet.has(v)),
+      )];
+      if (formats.length) {
+        params.push({ key: 'output_format', type: 'enum', values: formats });
+      }
+    }
+    if (nativeOptions.supports_watermark === true) {
+      params.push({ key: 'watermark', type: 'boolean' });
+    }
+    if (nativeOptions.supports_return_last_frame === true) {
+      params.push({ key: 'return_last_frame', type: 'boolean' });
+    }
+    return params;
+  }
+
+  return [];
+}
+
+/**
+ * Fail-fast local validation for caller-supplied AMR native parameters declared in ADR 0005 `capabilities`.
+ * Unknown parameters not declared in `capabilities` are passed through untouched for forward compatibility.
+ */
+export function validateAmrNativeParameters(
+  modelId: string,
+  modality: Modality,
+  nativeOptions: Record<string, unknown> | undefined,
+  parameters: Record<string, unknown>,
+  isEdit = false,
+): void {
+  if (!isRecord(nativeOptions)) return;
+
+  if (modality === 'image') {
+    const map = getRawImageParameterMap(nativeOptions);
+    if (!map) return;
+    const op = imageOperationFor(isEdit);
+    const supportedImageSet = new Set<string>(AMR_CLIENT_SUPPORTED_IMAGE_OUTPUT_FORMATS);
+    const effectiveFormatRaw = typeof parameters.output_format === 'string'
+      ? parameters.output_format.trim().toLowerCase()
+      : typeof map.output_format?.default === 'string'
+        ? map.output_format.default.trim().toLowerCase()
+        : undefined;
+
+    for (const [key, spec] of Object.entries(map)) {
+      const value = parameters[key];
+      if (value === undefined) continue;
+
+      if (spec.type === 'asset') {
+        throw new Error(`Model ${modelId} parameter "${key}" requires an AMR asset upload that is not yet supported by this client.`);
+      }
+      if (spec.operations && !spec.operations.includes(op)) {
+        throw new Error(`Parameter "${key}" is only supported for ${spec.operations.join(', ')} on ${modelId}.`);
+      }
+
+      if (key === 'output_format') {
+        if (typeof value !== 'string' || !value.trim()) {
+          throw new Error(`Invalid output_format for ${modelId}: expected a non-empty string.`);
+        }
+        const normalized = value.trim().toLowerCase();
+        const allowedForClient = supportedImageFormatsForSpec(spec) ?? [...AMR_CLIENT_SUPPORTED_IMAGE_OUTPUT_FORMATS];
+        if (!supportedImageSet.has(normalized)) {
+          throw new Error(`Unsupported image output_format "${value}" for ${modelId}: this client supports ${allowedForClient.join(', ')} only.`);
+        }
+        if (spec.values && !spec.values.some(v => v.toLowerCase() === normalized)) {
+          throw new Error(`Invalid output_format "${value}" for ${modelId} (allowed: ${allowedForClient.join(', ')}).`);
+        }
+        continue;
+      }
+
+      if (spec.type === 'enum') {
+        if (typeof value !== 'string' || (spec.values && !spec.values.includes(value))) {
+          throw new Error(`Invalid ${key} for ${modelId}${spec.values ? ` (allowed: ${spec.values.join(', ')})` : ''}.`);
+        }
+      } else if (spec.type === 'boolean') {
+        if (typeof value !== 'boolean') {
+          throw new Error(`Invalid ${key} for ${modelId}: expected boolean.`);
+        }
+      } else if (spec.type === 'string') {
+        if (typeof value !== 'string') {
+          throw new Error(`Invalid ${key} for ${modelId}: expected string.`);
+        }
+      } else if (spec.type === 'integer' || spec.type === 'number') {
+        const validType = typeof value === 'number' && Number.isFinite(value)
+          && (spec.type !== 'integer' || Number.isInteger(value));
+        const inBounds = validType
+          && (spec.min === undefined || value >= spec.min)
+          && (spec.max === undefined || value <= spec.max);
+        if (!inBounds) {
+          const range = spec.min !== undefined && spec.max !== undefined
+            ? ` between ${spec.min} and ${spec.max}`
+            : spec.min !== undefined
+              ? ` >= ${spec.min}`
+              : spec.max !== undefined
+                ? ` <= ${spec.max}`
+                : '';
+          throw new Error(`Invalid ${key} for ${modelId}: expected ${spec.type}${range}.`);
+        }
+      }
+
+      if (spec.requiresFormat?.length) {
+        if (!effectiveFormatRaw || !spec.requiresFormat.includes(effectiveFormatRaw)) {
+          throw new Error(`Parameter "${key}" on ${modelId} requires output_format=${spec.requiresFormat.join('|')}.`);
+        }
+      }
+
+      if (spec.disallowedFormatsWhen && typeof value === 'string' && Object.hasOwn(spec.disallowedFormatsWhen, value)) {
+        const disallowed = spec.disallowedFormatsWhen[value];
+        if (effectiveFormatRaw && disallowed.includes(effectiveFormatRaw)) {
+          throw new Error(`Parameter "${key}=${value}" is not compatible with output_format="${effectiveFormatRaw}" on ${modelId}.`);
+        }
+      }
+    }
+    return;
+  }
+
+  if (modality === 'video') {
+    if (parameters.output_format !== undefined) {
+      if (typeof parameters.output_format !== 'string' || !parameters.output_format.trim()) {
+        throw new Error(`Invalid output_format for ${modelId}: expected a non-empty string.`);
+      }
+      const normalized = parameters.output_format.trim().toLowerCase();
+      const supportedVideoSet = new Set<string>(AMR_CLIENT_SUPPORTED_VIDEO_OUTPUT_FORMATS);
+      if (Array.isArray(nativeOptions.supported_output_formats)) {
+        const serverFormats = nativeOptions.supported_output_formats
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map(v => v.trim().toLowerCase());
+        const clientAllowed = serverFormats.filter(v => supportedVideoSet.has(v));
+        if (!supportedVideoSet.has(normalized)) {
+          throw new Error(`Unsupported video output_format "${parameters.output_format}" for ${modelId}: this client supports ${(clientAllowed.length ? clientAllowed : [...AMR_CLIENT_SUPPORTED_VIDEO_OUTPUT_FORMATS]).join(', ')} only.`);
+        }
+        if (serverFormats.length && !serverFormats.includes(normalized)) {
+          throw new Error(`Invalid output_format "${parameters.output_format}" for ${modelId} (allowed: ${clientAllowed.join(', ')}).`);
+        }
+      }
+    }
+    if (parameters.watermark !== undefined) {
+      if (nativeOptions.supports_watermark === false) {
+        throw new Error(`Model ${modelId} does not support parameters.watermark.`);
+      }
+      if (typeof parameters.watermark !== 'boolean') {
+        throw new Error(`Invalid watermark for ${modelId}: expected boolean.`);
+      }
+    }
+    if (parameters.return_last_frame !== undefined) {
+      if (nativeOptions.supports_return_last_frame === false) {
+        throw new Error(`Model ${modelId} does not support parameters.return_last_frame.`);
+      }
+      if (typeof parameters.return_last_frame !== 'boolean') {
+        throw new Error(`Invalid return_last_frame for ${modelId}: expected boolean.`);
+      }
+    }
+  }
 }

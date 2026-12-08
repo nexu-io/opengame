@@ -342,7 +342,7 @@ function selectAutoModelForRequest(
       const merged = buildCapabilityParameters(cap, capOptions, { ...videoPresetParams, ...explicitParams });
       const resolved = resolveGenerationParameters(candidateModel, merged, hasInputImage);
       validateGenerationOptions(candidateModel, resolved, hasInputImage, candidateModel.generationOptions);
-      assertOpenDesignMediaRequestParameters(candidateModel, resolved, effectivePrompt);
+      assertOpenDesignMediaRequestParameters(candidateModel, resolved, effectivePrompt, hasInputImage);
       if (candidateModel.provider === 'opendesign' && hasInputImage && resolved.images !== undefined) {
         return false;
       }
@@ -1983,7 +1983,7 @@ export async function capabilityRun(
         return resolved;
       });
       withOptionsInvalidCode(() => {
-        assertOpenDesignMediaRequestParameters(resolvedModel, resolvedParameters, effectivePrompt);
+        assertOpenDesignMediaRequestParameters(resolvedModel, resolvedParameters, effectivePrompt, references.length > 0);
       });
       if (resolvedModel.provider === 'opendesign' && references.length > 0 && resolvedParameters.images !== undefined) {
         throw new Error('Choose pinned references or parameters.images for Cloud input');
@@ -2092,7 +2092,7 @@ export async function capabilityRun(
       const resolvedParameters = withOptionsInvalidCode(() => {
         const resolved = resolveGenerationParameters(resolvedModel, rawParams, rawRefs.length > 0);
         validateGenerationOptions(resolvedModel, resolved, rawRefs.length > 0, resolvedModel.generationOptions);
-        assertOpenDesignMediaRequestParameters(resolvedModel, resolved, args.prompt);
+        assertOpenDesignMediaRequestParameters(resolvedModel, resolved, args.prompt, rawRefs.length > 0);
         return resolved;
       });
       const referenceLimit = modelReferenceLimit(resolvedModel);

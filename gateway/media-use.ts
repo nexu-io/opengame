@@ -8,6 +8,7 @@ import type { GenerateInput, GenerationJob, GatewayStatus, Modality, ProviderSta
 import { cleanBillingUrl, type MonetizationModality } from '../shared/product-identity.ts';
 import type { ProviderSetupEntry } from '../shared/workspace-url.ts';
 import { isMediaProvider, registeredProvider } from '../shared/provider-registry.ts';
+import { parseAmrNativeParameters } from '../shared/amr-media-contract.ts';
 import { canAutoRouteCodex } from './connections.ts';
 import { gatewayFor, type CodexCircuitState, type ModelGateway } from './service.ts';
 import { readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
@@ -605,6 +606,23 @@ export function compactModelForDiscovery(model: any): Record<string, unknown> {
         ...(compactFields?.length ? { fields: compactFields } : {}),
       }
     : undefined;
+  const compactFieldKeys = new Set<string>(compactFields?.map((field: any) => String(field.key)) ?? []);
+  const compactNativeParameters = model.provider === 'account' || model.provider === 'opendesign'
+    ? parseAmrNativeParameters(model.modality, model.nativeOptions)
+        .filter(param => !compactFieldKeys.has(param.key) || Boolean(param.requiresFormat?.length || param.disallowedFormatsWhen))
+        .map(param => ({
+          key: param.key,
+          type: param.type,
+          ...(param.values?.length ? { values: param.values.slice(0, DISCOVERY_CHOICES_CAP) } : {}),
+          ...(param.values && param.values.length > DISCOVERY_CHOICES_CAP ? { valuesTotal: param.values.length } : {}),
+          ...(param.min !== undefined ? { min: param.min } : {}),
+          ...(param.max !== undefined ? { max: param.max } : {}),
+          ...(param.default !== undefined ? { default: param.default } : {}),
+          ...(param.operations?.length ? { operations: param.operations } : {}),
+          ...(param.requiresFormat?.length ? { requiresFormat: param.requiresFormat } : {}),
+          ...(param.disallowedFormatsWhen ? { disallowedFormatsWhen: param.disallowedFormatsWhen } : {}),
+        }))
+    : [];
   return {
     id: model.id,
     provider: model.provider,
@@ -621,6 +639,7 @@ export function compactModelForDiscovery(model: any): Record<string, unknown> {
     ...(model.limits ? { limits: model.limits } : {}),
     ...(model.defaults && Object.keys(model.defaults).length ? { defaults: model.defaults } : {}),
     ...(compactGenerationOptions ? { generationOptions: compactGenerationOptions } : {}),
+    ...(compactNativeParameters.length ? { nativeParameters: compactNativeParameters } : {}),
   };
 }
 

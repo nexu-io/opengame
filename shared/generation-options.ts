@@ -3,9 +3,14 @@ import { isSfxModel, isSpeechModel } from './audio-kind.ts';
 import { isGatewayProvider } from './provider-registry.ts';
 import {
   AMR_VERIFIED_SPEECH_VOICES,
+  getAmrAudioMusicDurationBounds,
+  getAmrFixedImageFallback,
+  getAmrPublishedBackgroundValues,
   getAmrVerifiedSpeechVoices,
   getAmrVideoAudioFallback,
+  hasDeclaredAmrNativeParameter,
   isAmrFirstFrameRatioModel,
+  validateAmrNativeParameters,
 } from './amr-media-contract.ts';
 import type { ParameterTier, StandardParameterKey } from '../packages/multimodal-models/src/schema.ts';
 import {
@@ -218,11 +223,9 @@ function openDesignImageSizeError(
     }
   }
   if (!publishedSizes && !opProfiles) {
-    if (model.modelId === 'seedream-5.0-flash' && !['1K', '1.5K', '2K'].includes(size)) {
-      return `Size ${size} is not supported for ${model.id}. Supported sizes: 1K, 1.5K, 2K.`;
-    }
-    if (model.modelId === 'seedream-5.5' && !['1K', '2K'].includes(size)) {
-      return `Size ${size} is not supported for ${model.id}. Supported sizes: 1K, 2K.`;
+    const fixed = getAmrFixedImageFallback(model.modelId);
+    if (fixed?.kind === 'size_only' && fixed.fallbackSizes?.length && !fixed.fallbackSizes.includes(size)) {
+      return `Size ${size} is not supported for ${model.id}. Supported sizes: ${fixed.fallbackSizes.join(', ')}.`;
     }
   }
   return undefined;
@@ -244,45 +247,56 @@ function hasMultiRatioProfiles(imageProfiles: PublishedImageProfiles | undefined
   return Boolean(imageProfiles && new Set(imageProfiles.profiles.map(p => p.aspect_ratio)).size > 1);
 }
 
-function seedreamSizes(model: Model): { values: string[]; default: string } {
+function fixedImageSizes(model: Model): { values: string[]; default: string } {
   const published = publishedStrings(model.nativeOptions?.sizes);
   if (published) return { values: published.values, default: published.default ?? published.values[0] };
-  const values = model.modelId === 'seedream-5.0-flash' ? ['1K', '1.5K', '2K'] : ['1K', '2K'];
-  return { values, default: '1K' };
+  const fixed = getAmrFixedImageFallback(model.modelId);
+  const values = fixed?.fallbackSizes?.length ? [...fixed.fallbackSizes] : ['1K', '2K'];
+  return { values, default: fixed?.defaultSize ?? values[0] };
+}
+
+function backgroundOptionChoices(values: readonly string[]): { value: string; label: string }[] {
+  return values.map(value => ({
+    value,
+    label: value ? value[0].toUpperCase() + value.slice(1) : value,
+  }));
 }
 
 /** Reject unsupported geometry/output fields on fixed-shape OpenDesign image models BEFORE any profile
  * auto-completion or pair-required checks so callers never receive contradictory error messages.
- * Defers to live catalogue `profiles` once the backend publishes multi-ratio output profiles for a model. */
+ * Defers to live catalogue `profiles` and `capabilities.parameters` (`server-wins`) once published. */
 function assertUnsupportedFixedOpenDesignImageParameters(
   model: Model,
   resolved: Record<string, unknown>,
   imageProfiles: PublishedImageProfiles | undefined,
   opProfiles: PublishedImageProfiles | undefined,
+  isEdit = false,
 ): boolean {
   if (!isOpenDesignMedia(model) || model.modality !== 'image' || hasMultiRatioProfiles(imageProfiles)) return false;
-  if (/^gpt-image-2\.6-/.test(model.modelId)) {
-    const unsupported = ['output', 'aspect_ratio', 'resolution', 'size', 'image_size', 'ratio'].filter(key => resolved[key] !== undefined);
+  const fixed = getAmrFixedImageFallback(model.modelId);
+  if (!fixed) return false;
+  const unsupported = fixed.unsupportedGeometryKeys.filter(
+    key => resolved[key] !== undefined && !hasDeclaredAmrNativeParameter(model.nativeOptions, key, isEdit),
+  );
+  if (fixed.kind === 'quality_only') {
     if (unsupported.length) {
       const published = publishedStrings(model.nativeOptions?.quality);
       const qualities = sortQualityValues(published?.values ?? [...qualityChoiceOrder]).join('|');
-      throw new Error(`Model ${model.id} does not support ${unsupported.join(', ')}. Supported parameters: quality (${qualities}) and optional background ("transparent").`);
+      const bgValues = getAmrPublishedBackgroundValues(model.nativeOptions, isEdit) ?? fixed.fallbackBackgroundValues ?? ['transparent'];
+      const bgHint = bgValues.map(v => `"${v}"`).join('|');
+      throw new Error(`Model ${model.id} does not support ${unsupported.join(', ')}. Supported parameters: quality (${qualities}) and optional background (${bgHint}).`);
     }
     return true;
   }
-  if (model.modelId === 'seedream-5.0-flash' || model.modelId === 'seedream-5.5') {
-    const unsupported = ['output', 'aspect_ratio', 'resolution', 'background', 'image_size', 'ratio'].filter(key => resolved[key] !== undefined);
-    if (unsupported.length) {
-      const sizes = seedreamSizes(model).values.join('|');
-      throw new Error(`Model ${model.id} does not support ${unsupported.join(', ')}. Supported parameters: size (${sizes}).`);
-    }
-    if (resolved.size !== undefined) {
-      const sizeError = openDesignImageSizeError(model, resolved.size, opProfiles);
-      if (sizeError) throw new Error(sizeError);
-    }
-    return true;
+  if (unsupported.length) {
+    const sizes = fixedImageSizes(model).values.join('|');
+    throw new Error(`Model ${model.id} does not support ${unsupported.join(', ')}. Supported parameters: size (${sizes}).`);
   }
-  return false;
+  if (resolved.size !== undefined) {
+    const sizeError = openDesignImageSizeError(model, resolved.size, opProfiles);
+    if (sizeError) throw new Error(sizeError);
+  }
+  return true;
 }
 
 /** Fail-fast check for unsupported geometry/output fields and legacy size aliases on OpenDesign image models before queueing remote jobs. */
@@ -291,9 +305,10 @@ function assertOpenDesignImageParameters(
   resolved: Record<string, unknown>,
   imageProfiles: PublishedImageProfiles | undefined,
   opProfiles: PublishedImageProfiles | undefined,
+  isEdit = false,
 ) {
   if (!isOpenDesignMedia(model) || model.modality !== 'image') return;
-  if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opProfiles)) return;
+  if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opProfiles, isEdit)) return;
   if (resolved.output !== undefined) {
     const out = resolved.output;
     const extraKeys = isRecord(out) ? Object.keys(out).filter(key => key !== 'aspect_ratio' && key !== 'resolution') : [];
@@ -359,9 +374,9 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
     if (resolved.size !== undefined && parameters.size === undefined && openDesignImageSizeError(model, resolved.size, opImageProfiles)) {
       delete resolved.size;
     }
-    // Validate fixed-shape models (gpt-image-2.6-*, seedream-5.0-flash, seedream-5.5) first so unsupported
+    // Validate fixed-shape models (`shared/amr-media-contract.ts`) first so unsupported
     // aspect_ratio/resolution/size inputs never fall through to contradictory pair-required or profile-completion errors.
-    if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opImageProfiles)) {
+    if (assertUnsupportedFixedOpenDesignImageParameters(model, resolved, imageProfiles, opImageProfiles, isEdit)) {
       return resolved;
     }
     if (resolved.size !== undefined && resolved.output !== undefined) throw new Error('Cannot combine size with output.');
@@ -495,23 +510,22 @@ function sortQualityValues(values: string[]): string[] {
   });
 }
 
-/** Transitional fallback for fixed-shape OpenDesign image models whose native ADR 0005 catalog omits
- * transparent background or multi-ratio profiles. GPT Image 2.6 ignores sizes and ratios; Seedream rejects
- * any ratio but 1:1, so neither shows one. `background` offers only "transparent", the value background removal sends. */
-function openDesignImageFields(model: Model): GenerationOption[] | undefined {
-  if (/^gpt-image-2\.6-/.test(model.modelId)) {
+/** Transitional fallback for fixed-shape OpenDesign image models whose legacy ADR 0005 catalog omits
+ * multi-ratio profiles or native `capabilities.parameters` (`shared/amr-media-contract.ts`). */
+function openDesignImageFields(model: Model, isEdit = false): GenerationOption[] | undefined {
+  const fixed = getAmrFixedImageFallback(model.modelId);
+  if (!fixed) return undefined;
+  if (fixed.kind === 'quality_only') {
     const published = publishedStrings(model.nativeOptions?.quality);
     const values = sortQualityValues(published?.values ?? [...qualityChoiceOrder]);
+    const bgValues = getAmrPublishedBackgroundValues(model.nativeOptions, isEdit) ?? fixed.fallbackBackgroundValues ?? ['transparent'];
     return [
       choice('quality', 'Quality', values, published?.default ?? 'low'),
-      { ...choice('background', 'Background', []), choices: [{ value: 'transparent', label: 'Transparent' }] },
+      { ...choice('background', 'Background', []), choices: backgroundOptionChoices(bgValues) },
     ];
   }
-  if (model.modelId === 'seedream-5.0-flash' || model.modelId === 'seedream-5.5') {
-    const sizes = seedreamSizes(model);
-    return [choice('size', 'Resolution', sizes.values, sizes.default)];
-  }
-  return undefined;
+  const sizes = fixedImageSizes(model);
+  return [choice('size', 'Resolution', sizes.values, sizes.default)];
 }
 
 /** Exact endpoint profiles, checked 2026-11-15. Sources: docs/generation-options.md.
@@ -562,7 +576,7 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
   ];
   const publishedForFixed = isOpenDesignMedia(model) && model.modality === 'image' ? publishedImageProfiles(model, hasInputImage) : undefined;
   const fixedImageFields = isOpenDesignMedia(model) && model.modality === 'image' && !hasMultiRatioProfiles(publishedForFixed)
-    ? openDesignImageFields(model)
+    ? openDesignImageFields(model, hasInputImage)
     : undefined;
   if (fixedImageFields) fields = fixedImageFields;
   // Cloud and account image models publish output profile pairs (`profiles`), legacy `sizes`, and optional `quality`.
@@ -583,9 +597,11 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
     }
     const quality = publishedStrings(model.nativeOptions?.quality);
     if (quality) imageFields.push(choice('quality', 'Quality', sortQualityValues(quality.values), quality.default));
-    // GPT Image 2.6 supports background="transparent" (not published in ADR 0005 `capabilities`).
-    if (/^gpt-image-2\.6-/.test(model.modelId)) {
-      imageFields.push({ ...choice('background', 'Background', []), choices: [{ value: 'transparent', label: 'Transparent' }] });
+    // Quality-only image families (e.g. GPT Image 2.6) expose background; server-published values always win.
+    const fixedFallback = getAmrFixedImageFallback(model.modelId);
+    if (fixedFallback?.fallbackBackgroundValues?.length) {
+      const bgValues = getAmrPublishedBackgroundValues(model.nativeOptions, hasInputImage) ?? fixedFallback.fallbackBackgroundValues;
+      imageFields.push({ ...choice('background', 'Background', []), choices: backgroundOptionChoices(bgValues) });
     }
     if (imageFields.length) fields = imageFields;
   }
@@ -614,9 +630,9 @@ export function generationOptions(model: Model, hasInputImage = false): Generati
   // Both account (`--duration`) and Cloud API (`duration` -> `music_length_ms`) accept whole-second music durations.
   // Dedicated sound-effects models (e.g. elevenlabs-sound-v3) use /audio/sound-effects with duration_seconds/loop/prompt_influence instead.
   if (isOpenDesignMedia(model) && model.modality === 'audio' && !isSpeechModel(model) && !isSfxModel(model)) {
-    const isElevenLabsMusic = /^elevenlabs-music/i.test(model.modelId);
-    fields = [isElevenLabsMusic
-      ? number('duration', 'Duration (seconds)', undefined, 3, 300)
+    const musicBounds = getAmrAudioMusicDurationBounds(model.modelId);
+    fields = [musicBounds
+      ? number('duration', 'Duration (seconds)', undefined, musicBounds.minSeconds, musicBounds.maxSeconds)
       : number('duration', 'Duration (seconds)', undefined, 1)];
   }
   // OpenAI-compatible audio endpoints (`compatibleProvider` in gateway/service.ts) require a non-empty `voice` for all audio models.
@@ -688,7 +704,10 @@ export function validateGenerationOptions(
   }
   const imageProfiles = publishedImageProfiles(model, isEdit);
   const opImageProfiles = exactOperationImageProfiles(model, isEdit);
-  assertOpenDesignImageParameters(model, parameters, imageProfiles, opImageProfiles);
+  assertOpenDesignImageParameters(model, parameters, imageProfiles, opImageProfiles, isEdit);
+  if (isOpenDesignMedia(model)) {
+    validateAmrNativeParameters(model.id, model.modality, model.nativeOptions, parameters, isEdit);
+  }
   if (imageProfiles && typeof parameters.aspect_ratio === 'string' && typeof parameters.resolution === 'string') {
     if (!imageProfiles.profiles.some(p => p.aspect_ratio === parameters.aspect_ratio && p.resolution === parameters.resolution)) {
       const availableForRatio = [...new Set(imageProfiles.profiles.filter(p => p.aspect_ratio === parameters.aspect_ratio).map(p => p.resolution))].join(', ');
@@ -702,8 +721,10 @@ export function assertOpenDesignMediaRequestParameters(
   model: Model,
   resolvedParameters: Record<string, unknown>,
   prompt: string,
+  hasInputImage = false,
 ): void {
   if (!isOpenDesignMedia(model)) return;
+  const isEdit = hasInputImage || (Array.isArray(resolvedParameters.images) && resolvedParameters.images.length > 0);
   const audio = model.modality === 'audio';
   const speech = audio && isSpeechModel(model);
   const music = audio && !speech;
@@ -750,8 +771,9 @@ export function assertOpenDesignMediaRequestParameters(
       if (typeof ms !== 'number' || !Number.isInteger(ms) || ms <= 0) {
         throw new Error('Invalid Music length: music_length_ms (expected positive integer milliseconds).');
       }
-      if (/^elevenlabs-music/i.test(model.modelId) && (ms < 3_000 || ms > 300_000)) {
-        throw new Error('Invalid Music length: music_length_ms (expected integer milliseconds between 3000 and 300000).');
+      const musicBounds = getAmrAudioMusicDurationBounds(model.modelId);
+      if (musicBounds && (ms < musicBounds.minMs || ms > musicBounds.maxMs)) {
+        throw new Error(`Invalid Music length: music_length_ms (expected integer milliseconds between ${musicBounds.minMs} and ${musicBounds.maxMs}).`);
       }
     }
   }
@@ -800,4 +822,5 @@ export function assertOpenDesignMediaRequestParameters(
       }
     }
   }
+  validateAmrNativeParameters(model.id, model.modality, model.nativeOptions, resolvedParameters, isEdit);
 }

@@ -1990,7 +1990,7 @@ export class OpenDesignAccount {
     if (job.providerOrigin !== await this.identity() || (await this.summary()).state !== 'signed-in') throw new Error(jobMessages.accountChangedBeforeSubmit);
     if ((reference || references.length) && kind !== 'image' && kind !== 'video') throw invalidLocalParam(new Error('Account reference images are supported for image editing and video first frames only'));
     try {
-      assertOpenDesignMediaRequestParameters(job.model, params, job.prompt);
+      assertOpenDesignMediaRequestParameters(job.model, params, job.prompt, Boolean(reference || references.length > 0));
     } catch (error) {
       throw invalidLocalParam(error);
     }

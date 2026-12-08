@@ -1620,7 +1620,7 @@ export class ModelGateway {
         try {
           resolvedParameters = resolveGenerationParameters(model, params, referenceCount > 0);
           validateGenerationOptions(model, resolvedParameters, referenceCount > 0, model.generationOptions);
-          assertOpenDesignMediaRequestParameters(model, resolvedParameters, input.prompt);
+          assertOpenDesignMediaRequestParameters(model, resolvedParameters, input.prompt, referenceCount > 0);
         } catch (error) {
           rejection = { reason: 'OPTIONS_INVALID', category: 'client_validation' };
           if (error instanceof Error && !('code' in error && (error as { code?: unknown }).code)) {
