@@ -57,7 +57,7 @@ export const OPENPAAS_PROFILE: WxLikeProfile = {
   ads: {
     unitParamKey: 'adUnitId',
     noFillCodes: [1004, -22001],
-    reuseInterstitial: true,
+    reuseInterstitial: false,
   },
   storage: { apiStyle: 'positional' },
   haptics: { supportsTypeOption: true },

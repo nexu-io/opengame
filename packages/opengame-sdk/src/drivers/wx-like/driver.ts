@@ -17,6 +17,7 @@ import type {
 } from '../../core/driver.ts';
 import type { SdkResult } from '../../core/types.ts';
 import { createMiniGameAdAdapter, type MiniGameHostApi } from '../../modules/ads/adapters/minigame.ts';
+import { createOpenPaaSAdAdapter, type OpenPaaSHostApi } from '../../modules/ads/adapters/openpaas.ts';
 import type { CapsuleMenuRect, DeviceViewportInfo, HapticStyle, SafeAreaInsets } from '../../modules/device.ts';
 import type { SharePayload } from '../../modules/share.ts';
 import type { ModalOptions, ToastOptions } from '../../modules/ui.ts';
@@ -122,13 +123,14 @@ function buildStorageCapability(
       }
     },
     remove(fullKey: string): SdkResult {
+      if (typeof raw.removeStorageSync !== 'function') {
+        return { ok: false, provider, code: 'STORAGE_REMOVE_UNSUPPORTED' };
+      }
       try {
-        if (typeof raw.removeStorageSync === 'function') {
-          if (isObjectStyle) {
-            (raw.removeStorageSync as (opts: { key: string }) => void)({ key: fullKey });
-          } else {
-            (raw.removeStorageSync as (key: string) => void)(fullKey);
-          }
+        if (isObjectStyle) {
+          (raw.removeStorageSync as (opts: { key: string }) => void)({ key: fullKey });
+        } else {
+          (raw.removeStorageSync as (key: string) => void)(fullKey);
         }
         return { ok: true, provider };
       } catch (err) {
@@ -140,11 +142,14 @@ function buildStorageCapability(
         };
       }
     },
-    listKeys(): string[] {
-      if (typeof raw.getStorageInfoSync !== 'function') return [];
-      const info = (raw.getStorageInfoSync as () => { keys?: unknown } | undefined)();
-      return Array.isArray(info?.keys) ? info.keys.filter((k): k is string => typeof k === 'string') : [];
-    },
+    ...(typeof raw.getStorageInfoSync === 'function'
+      ? {
+          listKeys(): string[] {
+            const info = (raw.getStorageInfoSync as () => { keys?: unknown } | undefined)();
+            return Array.isArray(info?.keys) ? info.keys.filter((k): k is string => typeof k === 'string') : [];
+          },
+        }
+      : {}),
   };
 }
 
@@ -569,6 +574,18 @@ export function createWxLikeDriver(
     ui: buildUiCapability(profile, rawHost),
     engagement: buildEngagementCapability(profile, rawHost),
     createAdAdapter(options: DriverAdAdapterOptions = {}) {
+      if (profile.id === 'openpaas') {
+        return createOpenPaaSAdAdapter({
+          hostApi: rawHost as OpenPaaSHostApi,
+          globalScope: scope,
+          units: options.units,
+          defaultRewardedUnitId: options.defaultRewardedUnitId,
+          defaultInterstitialUnitId: options.defaultInterstitialUnitId,
+          defaultBannerUnitId: options.defaultBannerUnitId,
+          errorCooldownMs: options.noFillCooldownMs,
+          now: options.now,
+        });
+      }
       const platform: 'wechat' | 'douyin' | 'auto' =
         profile.id === 'douyin' ? 'douyin' : profile.id === 'wechat' ? 'wechat' : 'auto';
       const baseAdapter = createMiniGameAdAdapter({
@@ -579,6 +596,8 @@ export function createWxLikeDriver(
         defaultInterstitialUnitId: options.defaultInterstitialUnitId,
         defaultBannerUnitId: options.defaultBannerUnitId,
         multiton: profile.ads.supportsMultiton,
+        noFillCodes: profile.ads.noFillCodes,
+        reuseInterstitial: profile.ads.reuseInterstitial,
         noFillCooldownMs: options.noFillCooldownMs,
         now: options.now,
       });

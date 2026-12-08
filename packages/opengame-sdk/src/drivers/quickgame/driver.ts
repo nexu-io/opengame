@@ -142,15 +142,24 @@ export function createQuickGameDriver(
             }
           },
           remove(fullKey: string): SdkResult {
+            if (typeof rawHost.removeStorageSync !== 'function') {
+              return { ok: false, provider, code: 'STORAGE_REMOVE_UNSUPPORTED' };
+            }
             try {
-              if (typeof rawHost.removeStorageSync === 'function') {
-                (rawHost.removeStorageSync as (k: string) => void)(fullKey);
-              }
+              (rawHost.removeStorageSync as (k: string) => void)(fullKey);
               return { ok: true, provider };
             } catch (err) {
               return { ok: false, provider, code: 'STORAGE_WRITE_FAILED', message: err instanceof Error ? err.message : String(err) };
             }
           },
+          ...(typeof rawHost.getStorageInfoSync === 'function'
+            ? {
+                listKeys(): string[] {
+                  const info = (rawHost.getStorageInfoSync as () => { keys?: unknown } | undefined)();
+                  return Array.isArray(info?.keys) ? info.keys.filter((k): k is string => typeof k === 'string') : [];
+                },
+              }
+            : {}),
         }
       : undefined;
 

@@ -207,20 +207,25 @@ export function createStorageModule(options: StorageModuleOptions = {}): SdkModu
         },
 
         async clear(): Promise<SdkResult> {
-          memory.clear();
           if (driverStorage) {
+            if (!driverStorage.listKeys) {
+              return { ok: false, provider, code: 'STORAGE_CLEAR_UNSUPPORTED' };
+            }
             try {
-              const keys = driverStorage.listKeys ? await driverStorage.listKeys() : [];
+              const keys = await driverStorage.listKeys();
               for (const k of keys) {
                 if (typeof k === 'string' && k.startsWith(prefix)) {
-                  await driverStorage.remove(k);
+                  const res = await driverStorage.remove(k);
+                  if (!res.ok) return res;
                 }
               }
+              memory.clear();
               return { ok: true, provider };
             } catch (err) {
               return { ok: false, provider, code: 'STORAGE_WRITE_FAILED', message: err instanceof Error ? err.message : String(err) };
             }
           }
+          memory.clear();
           if (webStorage) {
             try {
               const toRemove: string[] = [];

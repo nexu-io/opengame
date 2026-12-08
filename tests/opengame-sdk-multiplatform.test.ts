@@ -424,3 +424,174 @@ test('Built dist artifacts (ESM, CJS, UMD, CLI) run cleanly end-to-end', async (
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('OpenPaaS driver routes ad flights through single-use SUD adapter and maps -22001 to unavailable', async () => {
+  let createdCount = 0;
+  let destroyedCount = 0;
+  let nextMode: 'rewarded' | 'nofill' = 'rewarded';
+  let fakeNow = 100_000;
+
+  const sud = {
+    getContainerInfo: () => ({ containerWidth: 390, containerHeight: 844, pixelRatio: 2 }),
+    createRewardedVideoAd: () => {
+      createdCount += 1;
+      let loadCb: (() => void) | undefined;
+      let closeCb: ((res?: { isEnded?: boolean }) => void) | undefined;
+      let errCb: ((err?: { errCode?: number; errMsg?: string }) => void) | undefined;
+      return {
+        onLoad: (cb: () => void) => { loadCb = cb; },
+        onClose: (cb: (res?: { isEnded?: boolean }) => void) => { closeCb = cb; },
+        onError: (cb: (err?: { errCode?: number; errMsg?: string }) => void) => { errCb = cb; },
+        load: () => {
+          queueMicrotask(() => {
+            if (nextMode === 'nofill') {
+              errCb?.({ errCode: -22001, errMsg: 'no ad available' });
+            } else {
+              loadCb?.();
+            }
+          });
+          return Promise.resolve();
+        },
+        show: () => {
+          setTimeout(() => closeCb?.({ isEnded: true }), 0);
+          return Promise.resolve();
+        },
+        destroy: () => { destroyedCount += 1; },
+      };
+    },
+  };
+
+  const bridge = installMiniGameBridge({
+    globalScope: { sud },
+    adUnits: {
+      units: { revive: 'sud-unit-1' },
+      noFillCooldownMs: 5_000,
+      now: () => fakeNow,
+    },
+  });
+
+  const first = await bridge.ads.showRewarded('revive');
+  assert.equal(first.status, 'rewarded');
+  assert.equal(first.provider, 'openpaas');
+  assert.equal(createdCount, 1);
+  assert.equal(destroyedCount, 1);
+
+  // Advance past OpenPaaS 10s minLoadIntervalMs and verify a second flight creates & destroys a fresh instance
+  fakeNow += 15_000;
+  const second = await bridge.ads.showRewarded('revive');
+  assert.equal(second.status, 'rewarded');
+  assert.equal(createdCount, 2);
+  assert.equal(destroyedCount, 2);
+
+  // SUD -22001 no-fill must surface as unavailable (not error)
+  fakeNow += 15_000;
+  nextMode = 'nofill';
+  const noFill = await bridge.ads.showRewarded('revive');
+  assert.equal(noFill.status, 'unavailable');
+  assert.equal(noFill.provider, 'openpaas');
+  assert.equal(destroyedCount, 3);
+
+  bridge.dispose();
+});
+
+test('Wx-like driver honours profile noFillCodes (120002) and single-use reuseInterstitial=false on Douyin', async () => {
+  let interstitialCreated = 0;
+  let interstitialDestroyed = 0;
+  let rewardNoFill = false;
+
+  const tt = {
+    getSystemInfoSync: () => ({ windowWidth: 375, windowHeight: 667 }),
+    createRewardedVideoAd: () => {
+      let errCb: ((err?: { errCode?: number }) => void) | undefined;
+      return {
+        onClose: () => {},
+        onError: (cb: (err?: { errCode?: number }) => void) => { errCb = cb; },
+        load: () => Promise.resolve(),
+        show: () => {
+          if (rewardNoFill) {
+            errCb?.({ errCode: 120002 });
+            return Promise.reject({ errCode: 120002 });
+          }
+          return Promise.resolve();
+        },
+      };
+    },
+    createInterstitialAd: () => {
+      interstitialCreated += 1;
+      let closeCb: (() => void) | undefined;
+      return {
+        onClose: (cb: () => void) => { closeCb = cb; },
+        onError: () => {},
+        load: () => Promise.resolve(),
+        show: () => {
+          setTimeout(() => closeCb?.(), 0);
+          return Promise.resolve();
+        },
+        destroy: () => { interstitialDestroyed += 1; },
+      };
+    },
+  };
+
+  const bridge = installMiniGameBridge({
+    globalScope: { tt },
+    ads: { defaultInterstitialIntervalSec: 0 },
+    adUnits: { units: { revive: 'tt-r-1', pause_int: 'tt-i-1' }, noFillCooldownMs: 0 },
+  });
+
+  const i1 = await bridge.ads.showInterstitial('pause_int');
+  assert.equal(i1.status, 'completed');
+  assert.equal(interstitialCreated, 1);
+  assert.equal(interstitialDestroyed, 1);
+
+  const i2 = await bridge.ads.showInterstitial('pause_int');
+  assert.equal(i2.status, 'completed');
+  assert.equal(interstitialCreated, 2);
+  assert.equal(interstitialDestroyed, 2);
+
+  rewardNoFill = true;
+  const r = await bridge.ads.showRewarded('revive');
+  assert.equal(r.status, 'unavailable');
+  assert.equal(r.code, '120002');
+  bridge.dispose();
+});
+
+test('QuickGame storage enumerates keys on clear() and reports explicit failures when host lacks remove/listKeys', async () => {
+  const store = new Map<string, string>([['other:keep', '1']]);
+  const fullQg = {
+    getSystemInfoSync: () => ({ brand: 'oppo', windowWidth: 360, windowHeight: 640 }),
+    getStorageSync: (k: string) => store.get(k) ?? '',
+    setStorageSync: (k: string, v: string) => { store.set(k, v); },
+    removeStorageSync: (k: string) => { store.delete(k); },
+    getStorageInfoSync: () => ({ keys: [...store.keys()] }),
+  };
+
+  const bridgeFull = installStandardGameBridge({ globalScope: { qg: fullQg } });
+  await bridgeFull.storage.set('progress', '7');
+  assert.equal(await bridgeFull.storage.get('progress'), '7');
+
+  const cleared = await bridgeFull.storage.clear();
+  assert.equal(cleared.ok, true);
+  assert.equal(await bridgeFull.storage.get('progress'), null);
+  assert.equal(store.get('other:keep'), '1', 'clear() preserves non-namespaced keys');
+  bridgeFull.dispose();
+
+  // Host without getStorageInfoSync or removeStorageSync must not lie about success
+  const limitedStore = new Map<string, string>();
+  const limitedQg = {
+    getSystemInfoSync: () => ({ brand: 'vivo', windowWidth: 360, windowHeight: 640 }),
+    getStorageSync: (k: string) => limitedStore.get(k) ?? '',
+    setStorageSync: (k: string, v: string) => { limitedStore.set(k, v); },
+  };
+  const bridgeLimited = installStandardGameBridge({ globalScope: { qg: limitedQg } });
+  await bridgeLimited.storage.set('progress', '7');
+
+  const removeRes = await bridgeLimited.storage.remove('progress');
+  assert.equal(removeRes.ok, false);
+  assert.equal(removeRes.code, 'STORAGE_REMOVE_UNSUPPORTED');
+
+  const clearRes = await bridgeLimited.storage.clear();
+  assert.equal(clearRes.ok, false);
+  assert.equal(clearRes.code, 'STORAGE_CLEAR_UNSUPPORTED');
+  assert.equal(await bridgeLimited.storage.get('progress'), '7');
+  bridgeLimited.dispose();
+});
