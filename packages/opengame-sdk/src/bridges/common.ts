@@ -573,17 +573,33 @@ export function buildStandaloneAudioGuardSnippet(): string {
 `;
 }
 
+export interface StandardSdkAnalyticsOptions {
+  transport?: 'noop' | 'tracert' | 'playgama' | 'minigame' | 'mock';
+  enabled?: boolean;
+  gameId?: string;
+  publicationId?: string;
+  publishVersion?: string;
+  channel?: string;
+  endpoint?: string;
+  spmA?: number;
+  environment?: 'prod' | 'test';
+  captureRuntimeErrors?: boolean;
+  exposeTestHook?: boolean;
+}
+
 export interface StandardSdkModulesOptions {
   /** Custom storage key prefix (defaults to `'og:'`). */
   namespace?: string;
   /** When true, keep pre-installed module objects on the SDK global instead of overwriting them. */
   preserveExisting?: boolean;
+  /** Optional channel-scoped analytics transport and attribution settings. */
+  analytics?: StandardSdkAnalyticsOptions;
 }
 
 /**
- * Generates an ES5-compatible IIFE helper that attaches `@opengame/sdk` standard modules
+ * Generates an ES5-compatible IIFE helper that attaches `@opendesignai/game-sdk` standard modules
  * (`env`, `sdkVersion`, `capabilities`, `has`, `onEvent`, `lifecycle`, `storage`, `device`,
- * `share`, `ui`, `engagement`) onto `root.OpenDesignGameSDK` without overwriting an existing `ads` module.
+ * `share`, `ui`, `engagement`, `analytics`) onto `root.OpenDesignGameSDK` without overwriting an existing `ads` module.
  */
 export function buildStandardSdkModulesSnippet(
   hostPlatform: 'openpaas' | 'playgama' | 'wechat' | 'douyin' | 'web',
@@ -593,6 +609,20 @@ export function buildStandardSdkModulesSnippet(
   const rawNamespace = typeof options.namespace === 'string' ? options.namespace.trim() : '';
   const storagePrefixJson = safeJson(rawNamespace || 'og:');
   const preserveExisting = options.preserveExisting === true;
+  const analyticsCfg = options.analytics && typeof options.analytics === 'object' ? options.analytics : {};
+  const analyticsConfigJson = safeJson({
+    transport: analyticsCfg.transport || 'noop',
+    enabled: analyticsCfg.enabled !== false,
+    gameId: typeof analyticsCfg.gameId === 'string' && analyticsCfg.gameId.trim() ? analyticsCfg.gameId.trim().slice(0, 128) : '',
+    publicationId: typeof analyticsCfg.publicationId === 'string' && analyticsCfg.publicationId.trim() ? analyticsCfg.publicationId.trim().slice(0, 128) : '',
+    publishVersion: typeof analyticsCfg.publishVersion === 'string' && analyticsCfg.publishVersion.trim() ? analyticsCfg.publishVersion.trim().slice(0, 64) : '',
+    channel: typeof analyticsCfg.channel === 'string' && analyticsCfg.channel.trim() ? analyticsCfg.channel.trim().slice(0, 32) : hostPlatform,
+    endpoint: typeof analyticsCfg.endpoint === 'string' ? analyticsCfg.endpoint.trim() : '',
+    spmA: typeof analyticsCfg.spmA === 'number' && Number.isFinite(analyticsCfg.spmA) && analyticsCfg.spmA > 0 ? Math.floor(analyticsCfg.spmA) : 0,
+    environment: analyticsCfg.environment === 'test' ? 'test' : 'prod',
+    captureRuntimeErrors: analyticsCfg.captureRuntimeErrors === true,
+    exposeTestHook: analyticsCfg.exposeTestHook === true,
+  });
   return `
   (function installStandardSdk(targetHost) {
     var HOST = ${hostJson};
@@ -686,6 +716,21 @@ export function buildStandardSdkModulesSnippet(
         if (!gameplayActive) return;
         gameplayActive = false;
         emitSdk('core', 'gameplayStop', {});
+      },
+      levelStart: function (opts) {
+        emitSdk('core', 'levelStart', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelComplete: function (opts) {
+        emitSdk('core', 'levelComplete', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelFail: function (opts) {
+        emitSdk('core', 'levelFail', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelPause: function (opts) {
+        emitSdk('core', 'levelPause', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelResume: function (opts) {
+        emitSdk('core', 'levelResume', opts && opts.level !== undefined ? { level: opts.level } : {});
       },
       onSuspend: function (fn) {
         if (typeof fn !== 'function') return function () {};
@@ -1155,7 +1200,465 @@ export function buildStandardSdkModulesSnippet(
     };
 
     ${buildReadOrInitSdkGlobalSnippet('targetHost', 'bridge')}
-    var KNOWN_MODULES = ['ads', 'storage', 'device', 'share', 'ui', 'engagement'];
+    // ---- analytics (ES5 lightweight 3-layer collector, zero hardcoded URLs) ----
+    var aCfg = ${analyticsConfigJson};
+    var aMode = aCfg.transport || 'noop';
+    if (aMode === 'tracert' && (!aCfg.endpoint || !(aCfg.spmA > 0))) aMode = 'noop';
+    var aEnabled = aCfg.enabled !== false;
+    try {
+      var dntNav = targetHost.navigator;
+      var dntVal = (dntNav && (dntNav.doNotTrack || dntNav.msDoNotTrack)) || targetHost.doNotTrack;
+      if (dntVal === '1' || dntVal === 'yes' || dntVal === 1) aEnabled = false;
+    } catch (_) {}
+    var aCircuitTripped = false;
+    var aQueue = [];
+    var aMockEvents = [];
+    var aTimer = null;
+    var aPreparingUrgent = false;
+    var aBootAt = Date.now();
+    var aActiveSince = aEnabled ? aBootAt : null;
+    var aPendingPlayMs = 0;
+    var aSessionSeq = 0;
+    var aSummarySeq = 0;
+    var aRoundIndex = 0;
+    var aRoundStartAt = 0;
+    var aRuntimeErrors = 0;
+    var aDeltaUsage = Object.create(null);
+    var aCumUsage = Object.create(null);
+    var aDeltaTotal = 0;
+    var aDeltaErrors = 0;
+    var aDeltaUnavailable = 0;
+    var aCumTotal = 0;
+    var aCumErrors = 0;
+    var aDegradedStorage = storageProvider === 'memory';
+    var A_EVENT_RE = /^[a-z][a-z0-9_]{0,47}$/;
+    var A_FORBIDDEN = {
+      value: 1, savevalue: 1, save_value: 1, savedata: 1, save_data: 1,
+      title: 1, text: 1, content: 1, message: 1, url: 1, query: 1,
+      adunitid: 1, ad_unit_id: 1, blockid: 1, block_id: 1, zoneid: 1, zone_id: 1,
+      appid: 1, app_id: 1, stack: 1, email: 1, phone: 1, token: 1, cookie: 1,
+      password: 1, secret: 1, ownermemberid: 1, owner_member_id: 1, workspaceid: 1, workspace_id: 1, filepath: 1, file_path: 1,
+      product: 1, game_id: 1, publication_id: 1, publish_version: 1, channel: 1, sdk_version: 1, viewport_bucket: 1, locale: 1
+    };
+    var A_PG_SKIP = {
+      game_first_frame: 1, game_ready: 1, game_round_start: 1, game_round_end: 1,
+      level_start: 1, level_complete: 1, level_fail: 1, level_pause: 1, level_resume: 1
+    };
+    function aUuid() {
+      try {
+        if (targetHost.crypto && typeof targetHost.crypto.randomUUID === 'function') return targetHost.crypto.randomUUID();
+      } catch (_) {}
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+        var r = (Math.random() * 16) | 0;
+        return (c === 'x' ? r : (r & 3) | 8).toString(16);
+      });
+    }
+    function aUtf8Len(str) {
+      var b = 0;
+      for (var i = 0; i < str.length; i += 1) {
+        var c = str.charCodeAt(i);
+        if (c < 128) b += 1;
+        else if (c < 2048) b += 2;
+        else if (c >= 55296 && c <= 56319 && i + 1 < str.length) { b += 4; i += 1; }
+        else b += 3;
+      }
+      return b;
+    }
+    function aResolveAid() {
+      var safeId = (aCfg.gameId || 'default').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 64) || 'default';
+      var k = 'og:aid:' + safeId;
+      try {
+        if (webStorage) {
+          var ex = webStorage.getItem(k);
+          if (ex && ex.length >= 16 && ex.length <= 64) return ex;
+          var gen = aUuid();
+          webStorage.setItem(k, gen);
+          return gen;
+        }
+      } catch (_) {}
+      return aUuid();
+    }
+    var aAid = null;
+    function aGetAid() {
+      if (aAid === null) {
+        aAid = (aEnabled && aMode !== 'noop') ? aResolveAid() : aUuid();
+      }
+      return aAid;
+    }
+    var aSid = aUuid();
+    function aViewportBucket() {
+      var vw = targetHost.innerWidth > 0 ? targetHost.innerWidth : 0;
+      var vh = targetHost.innerHeight > 0 ? targetHost.innerHeight : 0;
+      if (vw > 0 && vh > 0 && Math.min(vw, vh) <= 820) return vh >= vw ? 'mobile_portrait' : 'mobile_landscape';
+      return 'desktop';
+    }
+    function aLocale() {
+      try {
+        var lang = targetHost.navigator && targetHost.navigator.language ? String(targetHost.navigator.language).slice(0, 2).toLowerCase() : 'en';
+        return /^[a-z]{2}$/.test(lang) ? lang : 'en';
+      } catch (_) { return 'en'; }
+    }
+    var aBaseProps = {
+      product: 'opengame_runtime',
+      channel: aCfg.channel || HOST,
+      sdk_version: '0.1.0-next.0',
+      viewport_bucket: aViewportBucket(),
+      locale: aLocale()
+    };
+    if (aCfg.gameId) aBaseProps.game_id = aCfg.gameId;
+    if (aCfg.publicationId) aBaseProps.publication_id = aCfg.publicationId;
+    if (aCfg.publishVersion) aBaseProps.publish_version = aCfg.publishVersion;
+
+    function aSanitizeProps(raw) {
+      var out = {};
+      if (!raw || typeof raw !== 'object') return out;
+      var ks = Object.keys(raw);
+      var cnt = 0;
+      for (var i = 0; i < ks.length && cnt < 16; i += 1) {
+        var k = String(ks[i]).trim();
+        if (!k || k.length > 64 || A_FORBIDDEN[k.toLowerCase()]) continue;
+        var v = raw[ks[i]];
+        if (typeof v === 'string') { out[k] = v.length > 128 ? v.slice(0, 128) : v; cnt += 1; }
+        else if (typeof v === 'number' && Number.isFinite(v)) { out[k] = v; cnt += 1; }
+        else if (typeof v === 'boolean') { out[k] = v; cnt += 1; }
+      }
+      return out;
+    }
+    function aCanCallExternal() {
+      if (aCircuitTripped) return false;
+      if (bridge.platform && typeof bridge.platform.isExternalCallsSupported === 'function') {
+        try { if (!bridge.platform.isExternalCallsSupported()) return false; } catch (_) { return false; }
+      }
+      if (targetHost.bridge && targetHost.bridge.platform && targetHost.bridge.platform.isExternalCallsSupported === false) {
+        return false;
+      }
+      return true;
+    }
+    function aRecordUsage(mod, method, outcome, details) {
+      if (!aEnabled) return;
+      var key = String(mod || 'unknown').slice(0, 24) + '.' + String(method || 'unknown').slice(0, 32);
+      var out = outcome || 'success';
+      function bump(map) {
+        var b = map[key];
+        if (!b) { b = { count: 0, okCount: 0, failCount: 0, unavailableCount: 0 }; map[key] = b; }
+        b.count += 1;
+        if (out === 'success') b.okCount += 1;
+        else if (out === 'unavailable') b.unavailableCount += 1;
+        else if (out === 'failure') b.failCount += 1;
+      }
+      bump(aDeltaUsage);
+      bump(aCumUsage);
+      aDeltaTotal += 1;
+      aCumTotal += 1;
+      if (out === 'failure') { aDeltaErrors += 1; aCumErrors += 1; }
+      else if (out === 'unavailable') { aDeltaUnavailable += 1; }
+      if (details && details.degradedToMemory) aDegradedStorage = true;
+      if (mod !== 'ads' && (out === 'failure' || out === 'unavailable')) {
+        var ep = { sdk_module: String(mod).slice(0, 24), sdk_method: String(method).slice(0, 32), outcome: out };
+        if (details && details.provider) ep.provider = String(details.provider).slice(0, 24);
+        if (details && details.errorCode) ep.error_code = String(details.errorCode).slice(0, 48);
+        if (details && typeof details.durationMs === 'number' && Number.isFinite(details.durationMs)) ep.duration_ms = Math.max(0, Math.round(details.durationMs));
+        if (details && details.degradedToMemory) ep.degraded_to_memory = true;
+        aEnqueue('sdk_api_error', 'sdk_error', ep);
+      }
+    }
+    function aPostTracertChunk(envs, urgent, allowSplit) {
+      if (!aCanCallExternal() || !envs.length) return Promise.resolve();
+      var body = JSON.stringify({ schema_version: 1, spmA: aCfg.spmA, batch: envs });
+      if (urgent && targetHost.navigator && typeof targetHost.navigator.sendBeacon === 'function') {
+        try {
+          var blobPayload = typeof targetHost.Blob === 'function'
+            ? new targetHost.Blob([body], { type: 'text/plain;charset=UTF-8' })
+            : body;
+          if (targetHost.navigator.sendBeacon(aCfg.endpoint, blobPayload)) return Promise.resolve();
+        } catch (_) {}
+      }
+      if (typeof targetHost.fetch !== 'function') return Promise.resolve();
+      var init = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: body, credentials: 'omit' };
+      if (urgent) init.keepalive = true;
+      return Promise.resolve().then(function () { return targetHost.fetch(aCfg.endpoint, init); }).then(function (res) {
+        if (!res) return;
+        if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 405) {
+          aCircuitTripped = true;
+          return;
+        }
+        if (res.status === 413 && allowSplit && envs.length > 1) {
+          var mid = Math.floor(envs.length / 2);
+          return aPostTracertChunk(envs.slice(0, mid), urgent, true).then(function () {
+            return aPostTracertChunk(envs.slice(mid), urgent, true);
+          });
+        }
+      }, function () {});
+    }
+    function aSendBatch(batch, urgent) {
+      if (!batch.length || aMode === 'noop') return Promise.resolve();
+      if (aMode === 'mock') {
+        for (var mi = 0; mi < batch.length; mi += 1) {
+          if (aMockEvents.length >= 200) aMockEvents.shift();
+          aMockEvents.push(batch[mi]);
+        }
+        return Promise.resolve();
+      }
+      if (aMode === 'playgama') {
+        var pgb = targetHost.bridge;
+        var pga = pgb && pgb.analytics;
+        if (pga && typeof pga.send === 'function') {
+          for (var pi = 0; pi < batch.length; pi += 1) {
+            if (A_PG_SKIP[batch[pi].event]) continue;
+            try { pga.send(batch[pi].event, Object.assign({}, batch[pi].properties)); } catch (_) {}
+          }
+        }
+        return Promise.resolve();
+      }
+      if (aMode === 'minigame') {
+        if (hostMini) {
+          var fn = typeof hostMini.reportAnalytics === 'function' ? hostMini.reportAnalytics : (typeof hostMini.reportEvent === 'function' ? hostMini.reportEvent : null);
+          if (fn) {
+            for (var gi = 0; gi < batch.length; gi += 1) {
+              try { fn.call(hostMini, batch[gi].event, Object.assign({}, batch[gi].properties)); } catch (_) {}
+            }
+          }
+        }
+        return Promise.resolve();
+      }
+      if (aMode === 'tracert') {
+        if (!aCanCallExternal()) return Promise.resolve();
+        var wrapperBytes = aUtf8Len(JSON.stringify({ schema_version: 1, spmA: aCfg.spmA, batch: [] }));
+        var chunks = [];
+        var cur = [];
+        var curBytes = wrapperBytes;
+        for (var ti = 0; ti < batch.length; ti += 1) {
+          var it = batch[ti];
+          var env = {
+            schema_version: 1,
+            type: 'capture',
+            id: it.id,
+            occurred_at: it.occurredAt,
+            identity: { anonymous_id: aGetAid(), user_id: null, session_id: aSid },
+            context: { environment: aCfg.environment || 'prod', sdk: { name: 'opengame-sdk', version: '0.1.0-next.0', behavior_version: '1' } },
+            event: it.event,
+            event_version: 1,
+            properties: it.properties
+          };
+          var itemBytes = aUtf8Len(JSON.stringify(env));
+          if (itemBytes > 16384) continue;
+          var sep = cur.length > 0 ? 1 : 0;
+          if (cur.length > 0 && (cur.length >= 100 || curBytes + sep + itemBytes > 49152)) {
+            chunks.push(cur);
+            cur = [];
+            curBytes = wrapperBytes;
+          }
+          if (curBytes + itemBytes <= 49152) {
+            cur.push(env);
+            curBytes += (cur.length > 1 ? 1 : 0) + itemBytes;
+          }
+        }
+        if (cur.length > 0) chunks.push(cur);
+        var p = Promise.resolve();
+        for (var ci = 0; ci < chunks.length; ci += 1) {
+          (function (chunk) {
+            p = p.then(function () { return aPostTracertChunk(chunk, urgent, true); });
+          })(chunks[ci]);
+        }
+        return p;
+      }
+      return Promise.resolve();
+    }
+    function aEnqueueDeltaSummaries() {
+      if (aActiveSince !== null) {
+        var nowTs = Date.now();
+        if (nowTs > aActiveSince) aPendingPlayMs += (nowTs - aActiveSince);
+        aActiveSince = null;
+      }
+      if (aPendingPlayMs > 0) {
+        aSessionSeq += 1;
+        var dur = Math.max(0, Math.round(aPendingPlayMs));
+        aPendingPlayMs = 0;
+        aEnqueue('game_session_end', 'funnel', { session_seq: aSessionSeq, play_duration_ms: dur });
+      }
+      if (aDeltaTotal > 0) {
+        aSummarySeq += 1;
+        var mks = Object.keys(aDeltaUsage).sort(function (a, b) { return aDeltaUsage[b].count - aDeltaUsage[a].count; });
+        var parts = [];
+        var len = 0;
+        for (var i = 0; i < mks.length; i += 1) {
+          var tok = mks[i] + ':' + aDeltaUsage[mks[i]].count;
+          if (len + (parts.length ? 1 : 0) + tok.length > 120) break;
+          parts.push(tok);
+          len += (parts.length > 1 ? 1 : 0) + tok.length;
+        }
+        var sp = {
+          summary_seq: aSummarySeq,
+          total_calls: aDeltaTotal,
+          error_calls: aDeltaErrors,
+          unavailable_calls: aDeltaUnavailable,
+          unique_methods: mks.length,
+          degraded_storage: aDegradedStorage
+        };
+        if (parts.length) sp.top_methods = parts.join(',');
+        aDeltaUsage = Object.create(null);
+        aDeltaTotal = 0;
+        aDeltaErrors = 0;
+        aDeltaUnavailable = 0;
+        aEnqueue('sdk_usage_summary', 'sdk_summary', sp);
+      }
+    }
+    function aFlush(opts) {
+      var urgent = Boolean(opts && opts.urgent);
+      if (aTimer !== null) { clearTimeout(aTimer); aTimer = null; }
+      if (!aEnabled) { aQueue.length = 0; return Promise.resolve(); }
+      if (urgent) {
+        aPreparingUrgent = true;
+        try { aEnqueueDeltaSummaries(); } finally { aPreparingUrgent = false; }
+      }
+      if (!aQueue.length) return Promise.resolve();
+      var batch = aQueue.splice(0, aQueue.length);
+      return aSendBatch(batch, urgent);
+    }
+    function aEnqueue(name, source, extra) {
+      if (!aEnabled) return;
+      var props = Object.assign({}, extra || {}, aBaseProps);
+      var rec = { id: aUuid(), occurredAt: new Date().toISOString(), event: name, source: source, properties: props };
+      if (aQueue.length >= 80) aQueue.shift();
+      aQueue.push(rec);
+      if (aPreparingUrgent) return;
+      if (aMode === 'mock' || aMode === 'playgama' || aMode === 'minigame') {
+        void aFlush({ urgent: false });
+      } else if (aQueue.length >= 10) {
+        void aFlush({ urgent: false });
+      } else if (aTimer === null) {
+        aTimer = setTimeout(function () { aTimer = null; void aFlush({ urgent: false }); }, 12000);
+      }
+    }
+    function aOnHide() { void aFlush({ urgent: true }); }
+    function aOnShow() { if (aEnabled && aActiveSince === null) aActiveSince = Date.now(); }
+
+    sdkEventListeners.add(function (ev) {
+      if (!ev || typeof ev !== 'object') return;
+      var pl = ev.payload || {};
+      if (ev.module === 'core') {
+        if (ev.type === 'firstFrameReady') { aRecordUsage('lifecycle', 'firstFrameReady', 'success'); aEnqueue('game_first_frame', 'funnel', { load_ms: Math.max(0, Date.now() - aBootAt) }); }
+        else if (ev.type === 'ready') { aRecordUsage('lifecycle', 'ready', 'success'); aEnqueue('game_ready', 'funnel', { ready_ms: Math.max(0, Date.now() - aBootAt) }); }
+        else if (ev.type === 'gameplayStart') { aRecordUsage('lifecycle', 'gameplayStart', 'success'); aRoundIndex += 1; aRoundStartAt = Date.now(); aEnqueue('game_round_start', 'funnel', { round_index: aRoundIndex }); }
+        else if (ev.type === 'gameplayStop') { aRecordUsage('lifecycle', 'gameplayStop', 'success'); var rd = aRoundStartAt ? Math.max(0, Date.now() - aRoundStartAt) : 0; aRoundStartAt = 0; aEnqueue('game_round_end', 'funnel', { round_index: aRoundIndex, round_duration_ms: rd }); }
+        else if (ev.type === 'levelStart' || ev.type === 'levelComplete' || ev.type === 'levelFail' || ev.type === 'levelPause' || ev.type === 'levelResume') {
+          var lm = { levelStart: 'level_start', levelComplete: 'level_complete', levelFail: 'level_fail', levelPause: 'level_pause', levelResume: 'level_resume' };
+          aRecordUsage('lifecycle', ev.type, 'success');
+          aEnqueue(lm[ev.type], 'funnel', pl.level !== undefined ? aSanitizeProps({ level: pl.level }) : {});
+        }
+        else if (ev.type === 'hostHide') { aOnHide(); }
+        else if (ev.type === 'hostShow') { aOnShow(); }
+      } else if (ev.module === 'storage') {
+        aRecordUsage('storage', ev.type, 'success', { provider: pl.provider, degradedToMemory: pl.provider === 'memory' });
+      } else if (ev.module === 'device' || ev.module === 'share' || ev.module === 'ui' || ev.module === 'engagement') {
+        aRecordUsage(ev.module, ev.type, 'success', { provider: pl.provider });
+      }
+    });
+    if (bridge.ads && typeof bridge.ads.onEvent === 'function') {
+      try {
+        bridge.ads.onEvent(function (ae) {
+          if (!ae || typeof ae !== 'object') return;
+          var place = typeof ae.placement === 'string' && ae.placement.trim() ? ae.placement.trim().slice(0, 64) : 'default';
+          var kind = typeof ae.kind === 'string' && ae.kind.trim() ? ae.kind.trim().slice(0, 24) : 'rewarded';
+          if (ae.type === 'button_shown') {
+            aRecordUsage('ads', 'trackButtonShown', 'success');
+            aEnqueue('ad_button_shown', 'funnel', { placement: place, ad_kind: kind });
+          } else if (ae.type === 'rewarded' || ae.type === 'completed' || ae.type === 'dismissed' || ae.type === 'unavailable' || ae.type === 'cooldown' || ae.type === 'busy' || ae.type === 'error') {
+            var mth = kind === 'interstitial' ? 'showInterstitial' : (kind === 'banner' ? 'showBanner' : 'showRewarded');
+            var oc = (ae.type === 'rewarded' || ae.type === 'completed') ? 'success' : (ae.type === 'error' ? 'failure' : ae.type);
+            aRecordUsage('ads', mth, oc);
+            var rp = { placement: place, ad_kind: kind, status: ae.type, rewarded: ae.type === 'rewarded' || ae.rewarded === true };
+            if (typeof ae.code === 'string' && ae.code) rp.error_code = ae.code.slice(0, 48);
+            if (bridge.ads && bridge.ads.provider) rp.provider = String(bridge.ads.provider).slice(0, 24);
+            aEnqueue('ad_result', 'funnel', rp);
+          }
+        });
+      } catch (_) {}
+    }
+    if (hasDom && targetHost.document && typeof targetHost.document.addEventListener === 'function') {
+      targetHost.document.addEventListener('visibilitychange', function () {
+        if (targetHost.document.hidden === true || targetHost.document.visibilityState === 'hidden') aOnHide();
+        else aOnShow();
+      });
+    }
+    if (typeof targetHost.addEventListener === 'function') {
+      targetHost.addEventListener('pagehide', aOnHide);
+      if (aCfg.captureRuntimeErrors) {
+        targetHost.addEventListener('error', function (e) {
+          if (aRuntimeErrors >= 5) return;
+          aRuntimeErrors += 1;
+          var t = (e && e.error && e.error.name && /^[A-Za-z0-9_]{1,40}$/.test(String(e.error.name))) ? String(e.error.name) : 'RuntimeError';
+          aEnqueue('game_runtime_error', 'sdk_error', { error_type: t, source: 'window_error' });
+        });
+        targetHost.addEventListener('unhandledrejection', function (e) {
+          if (aRuntimeErrors >= 5) return;
+          aRuntimeErrors += 1;
+          var t = (e && e.reason && e.reason.name && /^[A-Za-z0-9_]{1,40}$/.test(String(e.reason.name))) ? String(e.reason.name) : 'RuntimeError';
+          aEnqueue('game_runtime_error', 'sdk_error', { error_type: t, source: 'unhandled_rejection' });
+        });
+      }
+    }
+    aEnqueue('game_boot', 'funnel', {});
+    aEnqueue('game_session_start', 'funnel', {});
+
+    var analyticsApi = {
+      get provider() { return aMode; },
+      track: function (eventName, properties) {
+        try {
+          if (!aEnabled || typeof eventName !== 'string') return;
+          var clean = eventName.trim();
+          if (!A_EVENT_RE.test(clean) || clean.indexOf('sdk_') === 0 || clean.indexOf('__') === 0) return;
+          aEnqueue(clean, 'custom', aSanitizeProps(properties));
+        } catch (_) {}
+      },
+      flush: function (opts) { return aFlush(opts); },
+      setEnabled: function (next) {
+        var nextEnabled = Boolean(next);
+        if (nextEnabled === aEnabled) return;
+        aEnabled = nextEnabled;
+        if (!aEnabled) {
+          if (aTimer !== null) { clearTimeout(aTimer); aTimer = null; }
+          aQueue.length = 0;
+          aDeltaUsage = Object.create(null);
+          aDeltaTotal = 0;
+          aDeltaErrors = 0;
+          aDeltaUnavailable = 0;
+          aPendingPlayMs = 0;
+          aActiveSince = null;
+        } else {
+          aActiveSince = Date.now();
+        }
+      },
+      isEnabled: function () { return aEnabled; },
+      recordApiUsage: aRecordUsage
+    };
+    if (aMode === 'mock' && aCfg.exposeTestHook) {
+      targetHost.__OM_ANALYTICS_TEST__ = {
+        getEvents: function () {
+          return aMockEvents.concat(aQueue).map(function (item) {
+            return Object.assign({}, item, { properties: Object.assign({}, item.properties) });
+          });
+        },
+        getSdkSummary: function () {
+          var methods = {};
+          var ks = Object.keys(aCumUsage);
+          for (var i = 0; i < ks.length; i += 1) methods[ks[i]] = Object.assign({}, aCumUsage[ks[i]]);
+          return { methods: methods, totalCalls: aCumTotal, errorCalls: aCumErrors, degradedStorage: aDegradedStorage };
+        },
+        reset: function () {
+          aMockEvents.length = 0;
+          aQueue.length = 0;
+          aDeltaUsage = Object.create(null);
+          aCumUsage = Object.create(null);
+          aDeltaTotal = 0; aDeltaErrors = 0; aDeltaUnavailable = 0;
+          aCumTotal = 0; aCumErrors = 0;
+          aPendingPlayMs = 0; aActiveSince = Date.now();
+          aSummarySeq = 0; aSessionSeq = 0; aRoundIndex = 0; aRoundStartAt = 0; aRuntimeErrors = 0;
+        }
+      };
+    }
+
+    var KNOWN_MODULES = ['ads', 'storage', 'device', 'share', 'ui', 'engagement', 'analytics'];
     function hasInstalledModule(name) {
       return typeof name === 'string'
         && KNOWN_MODULES.indexOf(name) !== -1
@@ -1203,6 +1706,7 @@ export function buildStandardSdkModulesSnippet(
     if (!preserveExisting || !(bridge.share && typeof bridge.share === 'object')) bridge.share = shareApi;
     if (!preserveExisting || !(bridge.ui && typeof bridge.ui === 'object')) bridge.ui = uiApi;
     if (!preserveExisting || !(bridge.engagement && typeof bridge.engagement === 'object')) bridge.engagement = engagementApi;
+    if (!preserveExisting || !(bridge.analytics && typeof bridge.analytics === 'object')) bridge.analytics = analyticsApi;
     ${buildInstallSdkGlobalsSnippet('targetHost', 'bridge')}
   })(root);
 `;

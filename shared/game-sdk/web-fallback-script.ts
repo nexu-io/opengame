@@ -24,9 +24,23 @@ import {
 } from '../../packages/opengame-sdk/src/bridges/common.ts';
 import { GAME_SDK_CONFIG } from './config.ts';
 
+export interface WebFallbackAnalyticsOptions {
+  enabled?: boolean;
+  endpoint?: string;
+  spmA?: number;
+  environment?: 'prod' | 'test';
+  captureRuntimeErrors?: boolean;
+}
+
 export interface WebFallbackSdkOptions {
   gameId?: string;
+  publicationId?: string;
+  publishVersion?: string;
+  channel?: string;
   namespace?: string;
+  analytics?: WebFallbackAnalyticsOptions;
+  isExternalCallsSupported?: boolean;
+  isExternalLinksAllowed?: boolean;
 }
 
 const FALLBACK_MARKER_ATTR = 'data-om-game-sdk-fallback';
@@ -64,9 +78,31 @@ export function buildWebFallbackSdkScript(options: WebFallbackSdkOptions = {}): 
   const audioGuardSnippet = buildStandaloneAudioGuardSnippet();
   const readExistingSnippet = buildReadOrInitSdkGlobalSnippet('root', 'existing');
   const installGlobalsSnippet = buildInstallSdkGlobalsSnippet('root', 'existing');
+  const hasTracertConfig = Boolean(
+    options.analytics
+    && typeof options.analytics.endpoint === 'string'
+    && options.analytics.endpoint.trim().length > 0
+    && typeof options.analytics.spmA === 'number'
+    && Number.isFinite(options.analytics.spmA)
+    && options.analytics.spmA > 0,
+  );
+  const externalCallsSupported = options.isExternalCallsSupported !== false;
+  const externalLinksAllowed = options.isExternalLinksAllowed !== false;
   const standardModulesSnippet = buildStandardSdkModulesSnippet('web', {
     namespace,
     preserveExisting: true,
+    analytics: {
+      transport: hasTracertConfig ? 'tracert' : 'noop',
+      enabled: options.analytics?.enabled !== false,
+      gameId: options.gameId,
+      publicationId: options.publicationId,
+      publishVersion: options.publishVersion,
+      channel: options.channel ?? 'web_publish',
+      endpoint: options.analytics?.endpoint,
+      spmA: options.analytics?.spmA,
+      environment: options.analytics?.environment ?? 'prod',
+      captureRuntimeErrors: options.analytics?.captureRuntimeErrors === true,
+    },
   });
   const primaryNameJson = safeJson(GAME_SDK_CONFIG.globalName);
 
@@ -163,6 +199,8 @@ ${audioGuardSnippet}
     language: readLanguage,
     isAudioEnabled: isAudioEnabledNow,
     isPaused: function () { return visibilityHidden; },
+    isExternalCallsSupported: function () { return ${externalCallsSupported ? 'true' : 'false'}; },
+    isExternalLinksAllowed: function () { return ${externalLinksAllowed ? 'true' : 'false'}; },
     onAudioChange: function (listener) {
       if (typeof listener !== 'function') return function () {};
       audioListeners.add(listener);

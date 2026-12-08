@@ -64,17 +64,25 @@ export function buildGameAdsMockScript(options: PreviewAdsMockOptions = {}): str
   const placementsJson = safeInlineJson(options.placements ?? []);
   const storagePrefix = resolvePreviewStoragePrefix(options.gameId);
   const storagePrefixJson = safeInlineJson(storagePrefix);
-  const readExistingSnippet = buildReadOrInitSdkGlobalSnippet('window', 'existingBridge');
-  const installGlobalsSnippet = buildInstallSdkGlobalsSnippet('window', 'existingBridge');
+  const readExistingSnippet = buildReadOrInitSdkGlobalSnippet('root', 'existingBridge');
+  const installGlobalsSnippet = buildInstallSdkGlobalsSnippet('root', 'existingBridge');
   const standardModulesSnippet = buildStandardSdkModulesSnippet('web', {
     namespace: storagePrefix,
     preserveExisting: true,
+    analytics: {
+      transport: 'mock',
+      gameId: options.gameId,
+      channel: 'preview',
+      environment: 'test',
+      exposeTestHook: true,
+    },
   });
 
   return `<script data-om-game-ads-mock="1">
 (function(){
-  if (window.__omGameAdsMockInstalled) return;
-  window.__omGameAdsMockInstalled = true;
+  var root = typeof globalThis !== 'undefined' ? globalThis : window;
+  if (root.__omGameAdsMockInstalled) return;
+  root.__omGameAdsMockInstalled = true;
 
   var VALID_MODES = { interactive: 1, rewarded: 1, dismissed: 1, unavailable: 1, error: 1 };
   var PLACEMENTS = ${placementsJson};
@@ -646,6 +654,8 @@ export function buildGameAdsMockScript(options: PreviewAdsMockOptions = {}): str
     language: readLanguage,
     isAudioEnabled: effectiveAudioEnabled,
     isPaused: effectivePaused,
+    isExternalCallsSupported: function() { return false; },
+    isExternalLinksAllowed: function() { return false; },
     onAudioChange: function(listener) {
       if (typeof listener !== 'function') return function() {};
       audioListeners.add(listener);
@@ -735,6 +745,9 @@ export function buildGameAdsMockScript(options: PreviewAdsMockOptions = {}): str
       readyReported = false;
       gameplayActive = false;
       lastLoadingProgress = -1;
+      if (root.__OM_ANALYTICS_TEST__ && typeof root.__OM_ANALYTICS_TEST__.reset === 'function') {
+        try { root.__OM_ANALYTICS_TEST__.reset(); } catch (_) {}
+      }
     }
   };
 
@@ -856,7 +869,6 @@ export function buildGameAdsMockScript(options: PreviewAdsMockOptions = {}): str
     }
   }
   ${installGlobalsSnippet}
-  var root = window;
 ${standardModulesSnippet}
 })();
 </script>`;

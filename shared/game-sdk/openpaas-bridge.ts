@@ -864,6 +864,8 @@ ${audioGuard}
     language: readPlatformLanguage,
     isAudioEnabled: isPlatformAudioEnabled,
     isPaused: isPlatformPaused,
+    isExternalCallsSupported: function () { return false; },
+    isExternalLinksAllowed: function () { return false; },
     onAudioChange: function (listener) {
       if (typeof listener !== 'function') return function () {};
       audioListeners.add(listener);
