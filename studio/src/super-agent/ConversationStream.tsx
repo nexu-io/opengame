@@ -3500,14 +3500,17 @@ export function ConversationStream({
                     activeRuntime={activeRuntime}
                     runtimes={runtimes}
                     runtimeOnline={runtimeOnline}
+                    runtimesLoading={runtimesLoading}
+                    onRefreshRuntimes={onRefreshRuntimes}
                     engineChoices={engineChoices}
-                    noRunnableAgent={agentsLoaded && runnableEngines.length === 0}
+                    noRunnableAgent={!cloud && agentsLoaded && runnableEngines.length === 0}
                     browsingEngine={browsingEngine}
                     inspectingEngine={inspectingEngine}
                     onBrowseEngine={setBrowsingEngine}
                     onChangeSelection={onChangeSelection}
                     onOpenRuntimeSettings={onOpenRuntimeSettings}
                     onOpenAgentSettings={onOpenAgentSettings}
+                    modelLocked={activeRuntime?.id === PILOT_RUNTIME_ID && Boolean(chat?.threadId)}
                     mediaToolsExpected={!codingConversation}
                   />
                 </span>
