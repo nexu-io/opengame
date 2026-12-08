@@ -6,7 +6,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { motionApi } from '../motion/useWorkspace';
-import { catalogDownloadPrompt, type CatalogDimension, type CatalogModel } from '../../../shared/model-catalog';
+import { catalogDownloadPrompt, catalogUseInGamePrompt, type CatalogDimension, type CatalogModel } from '../../../shared/model-catalog';
 import './modelCatalog.css';
 
 export type { CatalogDimension };
@@ -124,7 +124,7 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
   onDimension: (dimension: CatalogDimension) => void;
   onQuery: (query: string) => void;
   reloadKey: number;
-  acquire: (id: string) => Promise<void>;
+  acquire: (id: string) => Promise<{ filePath?: string } | void>;
   notify?: Notify;
 }) {
   const { t, locale } = useI18n();
@@ -274,14 +274,19 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
     else onQuery(next);
   }
 
-  async function add(id: string) {
-    setAdding(id);
-    try { await acquire(id); }
+  async function add(model: CatalogModel) {
+    setAdding(model.id);
+    let acquired;
+    try { acquired = await acquire(model.id); }
     catch {
-      setFailedImports(ids => new Set(ids).add(id));
+      setFailedImports(ids => new Set(ids).add(model.id));
       notify?.(t('Could not add asset'), 'error');
+      return;
     }
     finally { setAdding(null); }
+    if (conversationId) {
+      onAskAgent?.(conversationId, catalogUseInGamePrompt(model, { filePath: acquired?.filePath, locale }));
+    }
   }
 
   const category = browseQueries.find(([, term]) => query === term);
@@ -333,11 +338,11 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
           {' · '}{model.license || t('License not specified')}
         </div>
         <div className="om-model-actions">
-          {model.downloadable && <Button type="button" size="sm" variant="ghost" loading={adding === model.id} disabled={adding !== null} onClick={() => void add(model.id)}>{t('Add to workspace')}</Button>}
+          {model.downloadable && <Button type="button" size="sm" variant="ghost" loading={adding === model.id} disabled={adding !== null} onClick={() => void add(model)}>{t('Add to workspace')}</Button>}
           {(!model.downloadable || failedImports.has(model.id)) && <Button type="button" variant="ghost" size="sm" disabled={!conversationId || !onAskAgent}
             onClick={() => {
-              if (conversationId) onAskAgent?.(conversationId, catalogDownloadPrompt({ ...model, sourceUrl: officialPage(model)?.href }, { dimension, conversationId, locale }));
-            }}>{t('Ask Agent to download')}</Button>}
+              if (conversationId) onAskAgent?.(conversationId, catalogDownloadPrompt({ ...model, sourceUrl: officialPage(model) ? model.sourceUrl : undefined }, { dimension, conversationId, locale }));
+            }}>{t('Use in chat')}</Button>}
         </div>
         </div>
       </li>)}<CatalogPlaceholders count={results === 'loading' ? 6 : appendCount} /></ul>}

@@ -1,5 +1,6 @@
 {
   "zh-CN": {
+    "Use in chat": "带入对话使用",
     "Textures": "贴图",
     "Featured textures": "精选无缝贴图",
     "Featured audio": "精选游戏音效",
@@ -24,6 +25,7 @@
     "Could not play audio preview": "音频试听加载失败"
   },
   "ja": {
+    "Use in chat": "チャットで使う",
     "Textures": "テクスチャ",
     "Featured textures": "おすすめテクスチャ",
     "Featured audio": "おすすめ効果音",
@@ -48,6 +50,7 @@
     "Could not play audio preview": "音声プレビューを再生できませんでした"
   },
   "ko": {
+    "Use in chat": "채팅에서 사용",
     "Textures": "텍스처",
     "Featured textures": "추천 텍스처",
     "Featured audio": "추천 효과음",
@@ -72,6 +75,7 @@
     "Could not play audio preview": "오디오 미리듣기를 재생할 수 없습니다"
   },
   "de": {
+    "Use in chat": "Im Chat verwenden",
     "Textures": "Texturen",
     "Featured textures": "Ausgewählte Texturen",
     "Featured audio": "Ausgewählte Sounds",
@@ -96,6 +100,7 @@
     "Could not play audio preview": "Audiovorschau konnte nicht abgespielt werden"
   },
   "fr": {
+    "Use in chat": "Utiliser dans le chat",
     "Textures": "Textures",
     "Featured textures": "Textures à découvrir",
     "Featured audio": "Sons à découvrir",
@@ -120,6 +125,7 @@
     "Could not play audio preview": "Impossible de lire l’aperçu audio"
   },
   "ru": {
+    "Use in chat": "Использовать в чате",
     "Textures": "Текстуры",
     "Featured textures": "Подборка текстур",
     "Featured audio": "Подборка звуков",
@@ -144,6 +150,7 @@
     "Could not play audio preview": "Не удалось воспроизвести аудио"
   },
   "es": {
+    "Use in chat": "Usar en el chat",
     "Textures": "Texturas",
     "Featured textures": "Texturas destacadas",
     "Featured audio": "Audio destacado",
@@ -168,6 +175,7 @@
     "Could not play audio preview": "No se pudo reproducir la vista previa de audio"
   },
   "pt-BR": {
+    "Use in chat": "Usar no chat",
     "Textures": "Texturas",
     "Featured textures": "Texturas em destaque",
     "Featured audio": "Áudios em destaque",
@@ -192,6 +200,7 @@
     "Could not play audio preview": "Não foi possível reproduzir a prévia de áudio"
   },
   "it": {
+    "Use in chat": "Usa in chat",
     "Textures": "Texture",
     "Featured textures": "Texture in evidenza",
     "Featured audio": "Audio in evidenza",
@@ -216,6 +225,7 @@
     "Could not play audio preview": "Impossibile riprodurre l’anteprima audio"
   },
   "tr": {
+    "Use in chat": "Sohbette kullan",
     "Textures": "Dokular",
     "Featured textures": "Öne çıkan dokular",
     "Featured audio": "Öne çıkan sesler",
