@@ -38,6 +38,10 @@ import { createAuthRoutes, InMemoryAuthCache, InMemoryAuthStore } from '../../sr
 import { publishApprovalRoutes } from '../../src/routes/publish-approval.ts';
 import { publicPreviewRoutes, webPublicationRoutes } from '../../src/routes/games/publication.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
+import { cloudDataKey } from '../../shared/cloud-data-dir.ts';
+import type { GamePublication, GamePublicationStore } from '../../src/services/game-publication-store.ts';
+import { MotionWebPublishService } from '../../src/services/motion-web-publish.ts';
+import type { MotionShareStorage } from '../../src/services/motion-share-storage.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -2598,6 +2602,8 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     const gameId = crypto.randomUUID();
     const gameShareSlug = crypto.randomUUID();
     const motionShareSlug = crypto.randomUUID();
+    const motionUuidShareSlug = crypto.randomUUID();
+    const motionProjectUuid = crypto.randomUUID();
     const missingSlug = crypto.randomUUID();
 
     // P1-1: external MCP opendesign_file_write returning post-refresh lifecycle status
@@ -2663,23 +2669,85 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
         tracker,
       ),
     );
+    const ownerWorkspaceId = crypto.randomUUID();
+    const ownerUserId = crypto.randomUUID();
+    const builtInMotionKey = `${cloudDataKey({ workspaceId: ownerWorkspaceId, userId: ownerUserId })}/project`;
+    const now = new Date();
+    const motionRows: GamePublication[] = [
+      {
+        id: crypto.randomUUID(),
+        targetKind: 'motion',
+        gameId: builtInMotionKey,
+        title: 'Built-in Motion',
+        workspaceId: ownerWorkspaceId,
+        ownerId: ownerUserId,
+        shelfProjectId: null,
+        webSdkFallback: null,
+        slug: motionShareSlug,
+        status: 'published',
+        frozenRevision: 'rev-builtin-motion',
+        version: 1,
+        fileCount: 1,
+        totalBytes: 36,
+        publishedAt: now,
+        updatedAt: now,
+      },
+      {
+        id: crypto.randomUUID(),
+        targetKind: 'motion',
+        gameId: motionProjectUuid,
+        title: 'Managed Motion',
+        workspaceId: ownerWorkspaceId,
+        ownerId: ownerUserId,
+        shelfProjectId: null,
+        webSdkFallback: null,
+        slug: motionUuidShareSlug,
+        status: 'published',
+        frozenRevision: 'rev-uuid-motion',
+        version: 1,
+        fileCount: 1,
+        totalBytes: 36,
+        publishedAt: now,
+        updatedAt: now,
+      },
+    ];
+    const motionStore: GamePublicationStore = {
+      async byGame(id) {
+        return motionRows.find((row) => row.gameId === id) ?? null;
+      },
+      async bySlug(slug) {
+        return motionRows.find((row) => row.slug === slug) ?? null;
+      },
+      async mutate() {
+        throw new Error('mutate not used in read-only share test');
+      },
+    };
+    const motionStorage = {
+      async read(revision: string, name: string) {
+        if (name === 'index.html' && (revision === 'rev-builtin-motion' || revision === 'rev-uuid-motion')) {
+          return Buffer.from('<!doctype html><title>Motion</title>');
+        }
+        throw new CloudError('NOT_FOUND', 'Motion preview file was not found.');
+      },
+    } as unknown as MotionShareStorage;
+    const motionService = new MotionWebPublishService({
+      origin: shareOrigin,
+      store: motionStore,
+      storage: motionStorage,
+      async source() {
+        throw new Error('source not used in public share read');
+      },
+    });
+    // Directly verify MotionWebPublishService.readShareWithMeta strips owner prefixes for built-in projects
+    // while preserving managed project UUIDs.
+    const builtInMeta = await motionService.readShareWithMeta(motionShareSlug, 'index.html');
+    assert.equal(builtInMeta.projectId, 'project');
+    const managedMeta = await motionService.readShareWithMeta(motionUuidShareSlug, 'index.html');
+    assert.equal(managedMeta.projectId, motionProjectUuid);
+
     const motionShareApp = new Hono().route(
       '/share/motion',
-      publicPreviewRoutes(
-        'motion',
-        {
-          origin: shareOrigin,
-          async readShare(slug, name) {
-            return (await this.readShareWithMeta!(slug, name)).data;
-          },
-          async readShareWithMeta(slug, name) {
-            if (slug !== motionShareSlug || name !== 'index.html') throw new CloudError('NOT_FOUND', 'Motion share not found.');
-            return { data: Buffer.from('<!doctype html><title>Motion</title>'), projectId: 'project' };
-          },
-        },
-        appOrigin,
-        tracker,
-      ),
+      publicPreviewRoutes('motion', motionService, appOrigin, tracker),
     );
 
     const gameIndexRes = await gameShareApp.request(`${shareOrigin}/share/game/${gameShareSlug}/index.html`);
@@ -2693,6 +2761,8 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(missingRes.status, 404);
     const motionIndexRes = await motionShareApp.request(`${shareOrigin}/share/motion/${motionShareSlug}/index.html`);
     assert.equal(motionIndexRes.status, 200);
+    const motionUuidIndexRes = await motionShareApp.request(`${shareOrigin}/share/motion/${motionUuidShareSlug}/index.html`);
+    assert.equal(motionUuidIndexRes.status, 200);
 
     await tracker.flush({ timeoutMs: 3000 });
     await tracker.shutdown({ timeoutMs: 3000 });
@@ -2715,10 +2785,11 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
 
     const phViews = sinks.posthogEvents.filter((ev) => ev.event === 'web_share_view');
     const trViews = sinks.tracertEvents.filter((ev) => ev.event === 'web_share_view');
-    assert.equal(phViews.length, 2);
-    assert.equal(trViews.length, 2);
+    assert.equal(phViews.length, 3);
+    assert.equal(trViews.length, 3);
     assert.equal(phViews[0]?.uuid, trViews[0]?.id);
     assert.equal(phViews[1]?.uuid, trViews[1]?.id);
+    assert.equal(phViews[2]?.uuid, trViews[2]?.id);
     assert.equal(phViews[0]?.properties.publish_target, 'game');
     assert.equal(phViews[0]?.properties.share_id, gameShareSlug);
     assert.equal(phViews[0]?.properties.project_id, gameId);
@@ -2729,5 +2800,10 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(phViews[1]?.properties.publish_target, 'motion');
     assert.equal(phViews[1]?.properties.share_id, motionShareSlug);
     assert.equal(phViews[1]?.properties.project_id, 'project');
+    assert.ok(!JSON.stringify(phViews[1]).includes(ownerWorkspaceId));
+    assert.ok(!JSON.stringify(phViews[1]).includes(ownerUserId));
+    assert.equal(phViews[2]?.properties.publish_target, 'motion');
+    assert.equal(phViews[2]?.properties.share_id, motionUuidShareSlug);
+    assert.equal(phViews[2]?.properties.project_id, motionProjectUuid);
   });
 });
