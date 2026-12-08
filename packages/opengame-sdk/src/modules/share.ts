@@ -1,7 +1,7 @@
 /**
  * Cross-platform social sharing module (`GameBridge.share`).
- * Maps to `sud.shareAppMessage({ query })` on SUD OpenPaaS, `wx/tt.shareAppMessage` on
- * Mini Games, and `navigator.share` / clipboard copy fallback on Web.
+ * Delegates platform-native sharing to `ctx.driver?.share` and falls back to
+ * `navigator.share` or clipboard copy on Web.
  */
 import type { SdkModule, SdkModuleContext, SdkResult } from '../core/types.ts';
 
@@ -30,13 +30,7 @@ export function createShareModule(): SdkModule<'share', GameBridgeShare> {
     setup(ctx: SdkModuleContext) {
       const host = ctx.host;
       const provider = ctx.env.host;
-
-      function miniHostApi(): Record<string, unknown> | null {
-        if (ctx.env.host === 'openpaas' && isObject(host.sud)) return host.sud;
-        if (ctx.env.host === 'douyin' && isObject(host.tt)) return host.tt;
-        if (ctx.env.host === 'wechat' && isObject(host.wx)) return host.wx;
-        return null;
-      }
+      const driverShare = ctx.driver?.share ?? null;
 
       const api: GameBridgeShare = {
         get provider() {
@@ -44,8 +38,7 @@ export function createShareModule(): SdkModule<'share', GameBridgeShare> {
         },
 
         canShare(): boolean {
-          const mini = miniHostApi();
-          if (mini && typeof mini.shareAppMessage === 'function') return true;
+          if (driverShare?.canShare()) return true;
           const nav = host.navigator;
           if (isObject(nav)) {
             if (typeof nav.share === 'function') return true;
@@ -55,43 +48,12 @@ export function createShareModule(): SdkModule<'share', GameBridgeShare> {
         },
 
         async share(payload: SharePayload = {}): Promise<SdkResult<{ method?: 'native' | 'web_share' | 'clipboard' }>> {
-          const mini = miniHostApi();
-          if (mini && typeof mini.shareAppMessage === 'function') {
-            if (ctx.env.host === 'openpaas') {
-              return new Promise((resolve) => {
-                let settled = false;
-                const finish = (res: SdkResult<{ method?: 'native' }>) => {
-                  if (settled) return;
-                  settled = true;
-                  resolve(res);
-                };
-                try {
-                  (mini.shareAppMessage as (opts: Record<string, unknown>) => void)({
-                    ...(payload.query ? { query: payload.query } : {}),
-                    success: () => {
-                      ctx.emit('share', 'completed', { provider, method: 'native' });
-                      finish({ ok: true, provider, data: { method: 'native' } });
-                    },
-                    fail: (err?: { errMsg?: string }) => {
-                      finish({ ok: false, provider, code: 'SHARE_FAILED', message: err?.errMsg });
-                    },
-                  });
-                } catch (err) {
-                  finish({ ok: false, provider, code: 'SHARE_FAILED', message: err instanceof Error ? err.message : String(err) });
-                }
-              });
+          if (driverShare?.canShare()) {
+            const res = await driverShare.share(payload);
+            if (res.ok) {
+              ctx.emit('share', 'completed', { provider, method: res.data?.method ?? 'native' });
             }
-            try {
-              (mini.shareAppMessage as (opts: Record<string, unknown>) => void)({
-                ...(payload.title ? { title: payload.title } : {}),
-                ...(payload.query ? { query: payload.query } : {}),
-                ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
-              });
-              ctx.emit('share', 'completed', { provider, method: 'native' });
-              return { ok: true, provider, data: { method: 'native' } };
-            } catch (err) {
-              return { ok: false, provider, code: 'SHARE_FAILED', message: err instanceof Error ? err.message : String(err) };
-            }
+            return res;
           }
 
           const nav = host.navigator;

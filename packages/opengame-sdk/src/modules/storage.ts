@@ -1,8 +1,9 @@
 /**
  * Cross-platform persistence module (`GameBridge.storage`).
- * Supports SUD OpenPaaS (`sud.*StorageSync`), WeChat/Douyin (`wx/tt.*StorageSync`),
- * preinstalled Playgama/mock bridge storage, Web `localStorage` (quota-safe), and an
- * automatic in-memory fallback.
+ * Delegates platform-native persistence to `ctx.driver?.storage` (supporting WeChat, Douyin,
+ * QQ, Kuaishou, Bilibili, Xiaohongshu, Alipay `{ key }` style, Baidu, SUD OpenPaaS, and
+ * QuickGame hosts), preserves preinstalled Playgama/mock bridge storage, and falls back
+ * safely to Web `localStorage` (quota-safe) or in-memory storage.
  */
 import { GAME_SDK_ALL_GLOBAL_NAMES } from '../core/config.ts';
 import type { SdkModule, SdkModuleContext, SdkResult } from '../core/types.ts';
@@ -85,13 +86,6 @@ function findPreinstalledBridgeStorage(host: Record<string, unknown>): GameBridg
   return null;
 }
 
-interface MiniGameStorageHost {
-  getStorageSync?(key: string): unknown;
-  setStorageSync?(key: string, data: string): void;
-  removeStorageSync?(key: string): void;
-  getStorageInfoSync?(): { keys?: string[] };
-}
-
 export function createStorageModule(options: StorageModuleOptions = {}): SdkModule<'storage', GameBridgeStorage> {
   const prefix = (options.namespace ?? 'og:').trim() || 'og:';
 
@@ -106,30 +100,23 @@ export function createStorageModule(options: StorageModuleOptions = {}): SdkModu
         }
       }
       const memory = new Map<string, string>();
-
-      // Resolve host backend once per setup.
       const host = ctx.host;
-      let provider = 'memory';
-      let miniHost: MiniGameStorageHost | null = null;
+      const driverStorage = ctx.driver?.storage ?? null;
+
+      let provider = driverStorage ? driverStorage.provider : 'memory';
       let webStorage: Storage | null = null;
 
-      if (ctx.env.host === 'openpaas' || ctx.env.host === 'wechat' || ctx.env.host === 'douyin') {
-        const key = ctx.env.host === 'openpaas' ? 'sud' : ctx.env.host === 'douyin' ? 'tt' : 'wx';
-        const candidate = host[key];
-        if (isObject(candidate) && typeof candidate.getStorageSync === 'function' && typeof candidate.setStorageSync === 'function') {
-          miniHost = candidate as MiniGameStorageHost;
-          provider = ctx.env.host;
-        }
-      }
-
-      if (!miniHost && isObject(host.localStorage)) {
+      if (!driverStorage) {
         try {
-          const candidate = host.localStorage as unknown as Storage;
-          const probeKey = `${prefix}__probe__`;
-          candidate.setItem(probeKey, '1');
-          candidate.removeItem(probeKey);
-          webStorage = candidate;
-          provider = 'web';
+          const rawLocalStorage = host.localStorage;
+          if (isObject(rawLocalStorage)) {
+            const candidate = rawLocalStorage as unknown as Storage;
+            const probeKey = `${prefix}__probe__`;
+            candidate.setItem(probeKey, '1');
+            candidate.removeItem(probeKey);
+            webStorage = candidate;
+            provider = 'web';
+          }
         } catch {
           webStorage = null;
         }
@@ -149,9 +136,9 @@ export function createStorageModule(options: StorageModuleOptions = {}): SdkModu
         async get(key: string): Promise<string | null> {
           const clean = cleanKey(key);
           if (!clean) return null;
-          if (miniHost) {
+          if (driverStorage) {
             try {
-              const val = miniHost.getStorageSync?.(`${prefix}${clean}`);
+              const val = await driverStorage.get(`${prefix}${clean}`);
               if (typeof val === 'string' && val.length > 0) return val;
               if (val === '' && memory.has(clean)) return '';
               return null;
@@ -175,11 +162,11 @@ export function createStorageModule(options: StorageModuleOptions = {}): SdkModu
             return { ok: false, provider, code: 'INVALID_ARGUMENT' };
           }
           memory.set(clean, value);
-          if (miniHost) {
+          if (driverStorage) {
             try {
-              miniHost.setStorageSync?.(`${prefix}${clean}`, value);
-              ctx.emit('storage', 'set', { key: clean, provider });
-              return { ok: true, provider };
+              const res = await driverStorage.set(`${prefix}${clean}`, value);
+              if (res.ok) ctx.emit('storage', 'set', { key: clean, provider });
+              return res;
             } catch (err) {
               return { ok: false, provider, code: 'STORAGE_WRITE_FAILED', message: err instanceof Error ? err.message : String(err) };
             }
@@ -201,10 +188,9 @@ export function createStorageModule(options: StorageModuleOptions = {}): SdkModu
           const clean = cleanKey(key);
           if (!clean) return { ok: false, provider, code: 'INVALID_ARGUMENT' };
           memory.delete(clean);
-          if (miniHost) {
+          if (driverStorage) {
             try {
-              miniHost.removeStorageSync?.(`${prefix}${clean}`);
-              return { ok: true, provider };
+              return await driverStorage.remove(`${prefix}${clean}`);
             } catch (err) {
               return { ok: false, provider, code: 'STORAGE_WRITE_FAILED', message: err instanceof Error ? err.message : String(err) };
             }
@@ -221,21 +207,25 @@ export function createStorageModule(options: StorageModuleOptions = {}): SdkModu
         },
 
         async clear(): Promise<SdkResult> {
-          memory.clear();
-          if (miniHost) {
+          if (driverStorage) {
+            if (!driverStorage.listKeys) {
+              return { ok: false, provider, code: 'STORAGE_CLEAR_UNSUPPORTED' };
+            }
             try {
-              const info = miniHost.getStorageInfoSync?.();
-              const keys = Array.isArray(info?.keys) ? info.keys : [];
+              const keys = await driverStorage.listKeys();
               for (const k of keys) {
                 if (typeof k === 'string' && k.startsWith(prefix)) {
-                  miniHost.removeStorageSync?.(k);
+                  const res = await driverStorage.remove(k);
+                  if (!res.ok) return res;
                 }
               }
+              memory.clear();
               return { ok: true, provider };
             } catch (err) {
               return { ok: false, provider, code: 'STORAGE_WRITE_FAILED', message: err instanceof Error ? err.message : String(err) };
             }
           }
+          memory.clear();
           if (webStorage) {
             try {
               const toRemove: string[] = [];

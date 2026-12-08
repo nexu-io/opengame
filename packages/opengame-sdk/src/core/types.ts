@@ -3,13 +3,27 @@
  * Zero Node or DOM dependencies; safe in pure-JS MiniGame / Runtime 3 hosts and browsers.
  */
 
-export type SdkHostPlatform =
+import type { PlatformDriver } from './driver.ts';
+
+export type KnownHostPlatform =
   | 'web'
   | 'openpaas'
   | 'playgama'
   | 'wechat'
   | 'douyin'
+  | 'qq'
+  | 'kuaishou'
+  | 'bilibili'
+  | 'xiaohongshu'
+  | 'alipay'
+  | 'baidu'
+  | 'oppo'
+  | 'vivo'
+  | 'xiaomi'
+  | 'huawei'
   | 'unknown';
+
+export type SdkHostPlatform = KnownHostPlatform | (string & {});
 
 export type SdkRuntimeMode = 'preview' | 'production';
 
@@ -70,6 +84,7 @@ export interface SdkAbortControllerLike {
 export interface SdkModuleContext {
   readonly env: SdkEnvironment;
   readonly host: Record<string, unknown>;
+  readonly driver: PlatformDriver | null;
   readonly now: () => number;
   readonly audio: SdkAudioService;
   createAbortController(): SdkAbortControllerLike;

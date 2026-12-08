@@ -1,7 +1,7 @@
 /**
  * Native & lightweight fallback UI dialogs/toasts (`GameBridge.ui`).
- * Maps to `sud.showToast / showModal` on SUD OpenPaaS, `wx/tt.showToast / showModal` on
- * Mini Games, and safe opaque DOM overlays on Web (never blocks non-DOM environments).
+ * Delegates platform-native toasts/modals to `ctx.driver?.ui` and falls back to
+ * safe opaque DOM overlays on Web (never blocks non-DOM environments).
  */
 import type { SdkModule, SdkModuleContext, SdkResult } from '../core/types.ts';
 
@@ -36,18 +36,12 @@ export function createUiModule(): SdkModule<'ui', GameBridgeUi> {
     setup(ctx: SdkModuleContext) {
       const host = ctx.host;
       const provider = ctx.env.host;
+      const driverUi = ctx.driver?.ui ?? null;
       const activeNodes = new Set<{ remove?(): void }>();
       const activeTimers = new Set<ReturnType<typeof setTimeout>>();
       let disposed = false;
       /** Resolvers for open DOM modals so `dispose()` can settle their pending promises. */
       const pendingModalSettle = new Set<() => void>();
-
-      function miniHostApi(): Record<string, unknown> | null {
-        if (ctx.env.host === 'openpaas' && isObject(host.sud)) return host.sud;
-        if (ctx.env.host === 'douyin' && isObject(host.tt)) return host.tt;
-        if (ctx.env.host === 'wechat' && isObject(host.wx)) return host.wx;
-        return null;
-      }
 
       const api: GameBridgeUi = {
         get provider() {
@@ -57,22 +51,13 @@ export function createUiModule(): SdkModule<'ui', GameBridgeUi> {
         async showToast(options: ToastOptions): Promise<SdkResult> {
           const title = typeof options?.title === 'string' ? options.title.trim() : '';
           if (!title) return { ok: false, provider, code: 'INVALID_ARGUMENT' };
-          const duration = Math.max(500, Math.min(8000, Math.round(options.durationMs ?? 2000)));
+          const durationMs = Math.max(500, Math.min(8000, Math.round(options.durationMs ?? 2000)));
           const icon = options.icon ?? 'none';
 
-          const mini = miniHostApi();
-          if (mini && typeof mini.showToast === 'function') {
-            try {
-              (mini.showToast as (opts: Record<string, unknown>) => void)({
-                title,
-                icon,
-                duration,
-              });
-              ctx.emit('ui', 'toast', { title, provider });
-              return { ok: true, provider };
-            } catch (err) {
-              return { ok: false, provider, code: 'UI_FAILED', message: err instanceof Error ? err.message : String(err) };
-            }
+          if (driverUi?.showToast) {
+            const res = await driverUi.showToast({ title, icon, durationMs });
+            if (res.ok) ctx.emit('ui', 'toast', { title, provider });
+            return res;
           }
 
           if (ctx.env.hasDom && isObject(host.document)) {
@@ -89,7 +74,7 @@ export function createUiModule(): SdkModule<'ui', GameBridgeUi> {
                 activeTimers.delete(timer);
                 activeNodes.delete(toast);
                 try { toast.remove(); } catch { /* ignore */ }
-              }, duration);
+              }, durationMs);
               activeTimers.add(timer);
               ctx.emit('ui', 'toast', { title, provider });
               return { ok: true, provider };
@@ -101,7 +86,6 @@ export function createUiModule(): SdkModule<'ui', GameBridgeUi> {
         },
 
         async showModal(options: ModalOptions): Promise<SdkResult<{ confirmed: boolean }>> {
-          // A disposed bridge must never create dialogs or leave promises hanging.
           if (disposed) return { ok: false, provider, code: 'UI_DISPOSED', data: { confirmed: false } };
           const title = typeof options?.title === 'string' ? options.title.trim() : '';
           const content = typeof options?.content === 'string' ? options.content.trim() : '';
@@ -110,25 +94,8 @@ export function createUiModule(): SdkModule<'ui', GameBridgeUi> {
           const cancelText = options.cancelText?.trim() || 'Cancel';
           const showCancel = options.showCancel !== false;
 
-          const mini = miniHostApi();
-          if (mini && typeof mini.showModal === 'function') {
-            return new Promise((resolve) => {
-              let settled = false;
-              const finish = (res: SdkResult<{ confirmed: boolean }>) => { if (!settled) { settled = true; resolve(res); } };
-              try {
-                (mini.showModal as (opts: Record<string, unknown>) => void)({
-                  title,
-                  content,
-                  confirmText,
-                  cancelText,
-                  showCancel,
-                  success: (res?: { confirm?: boolean }) => finish({ ok: true, provider, data: { confirmed: res?.confirm === true } }),
-                  fail: (err?: { errMsg?: string }) => finish({ ok: false, provider, code: 'UI_FAILED', message: err?.errMsg, data: { confirmed: false } }),
-                });
-              } catch (err) {
-                finish({ ok: false, provider, code: 'UI_FAILED', message: err instanceof Error ? err.message : String(err), data: { confirmed: false } });
-              }
-            });
+          if (driverUi?.showModal) {
+            return driverUi.showModal({ title, content, confirmText, cancelText, showCancel });
           }
 
           if (ctx.env.hasDom && isObject(host.document)) {

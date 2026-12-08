@@ -80,7 +80,11 @@ export interface MiniGameAdAdapterOptions {
   defaultBannerUnitId?: string;
   /** Pass `multiton: true` when creating rewarded video instances (WeChat base lib >= 2.8.0). */
   multiton?: boolean;
-  /** Cooldown window in ms after `errCode 1004` (no fill). Defaults to 30,000 ms. */
+  /** Error codes treated as no-fill / unavailable (triggers backoff cooldown). Defaults to `[1004]`. */
+  noFillCodes?: readonly number[];
+  /** Whether interstitial instances may be reused across flights. Set `false` on single-use hosts (e.g. Douyin). Defaults to `true`. */
+  reuseInterstitial?: boolean;
+  /** Cooldown window in ms after a no-fill error. Defaults to 30,000 ms. */
   noFillCooldownMs?: number;
   /** Explicit host Mini Game API object (`wx` or `tt`) for tests or custom bootstraps. */
   hostApi?: MiniGameHostApi | null;
@@ -120,14 +124,14 @@ function extractErrCode(err: unknown): number | undefined {
   if (!err || typeof err !== 'object') return undefined;
   const record = err as Record<string, unknown>;
   if (typeof record.errCode === 'number' && Number.isFinite(record.errCode)) return record.errCode;
-  if (typeof record.errCode === 'string' && /^\d+$/.test(record.errCode)) return Number(record.errCode);
+  if (typeof record.errCode === 'string' && /^-?\d+$/.test(record.errCode)) return Number(record.errCode);
   if (typeof record.code === 'number' && Number.isFinite(record.code)) return record.code;
-  if (typeof record.code === 'string' && /^\d+$/.test(record.code)) return Number(record.code);
+  if (typeof record.code === 'string' && /^-?\d+$/.test(record.code)) return Number(record.code);
   return undefined;
 }
 
-function isNoFillError(err: unknown, errCode: number | undefined): boolean {
-  if (errCode === 1004) return true;
+function isNoFillError(err: unknown, errCode: number | undefined, noFillCodeSet?: ReadonlySet<number>): boolean {
+  if (errCode !== undefined && (noFillCodeSet ? noFillCodeSet.has(errCode) : errCode === 1004)) return true;
   if (err && typeof err === 'object') {
     const msg = String((err as Record<string, unknown>).errMsg ?? (err as Record<string, unknown>).message ?? '');
     if (/no\s*suitable\s*ad|no\s*fill|1004/i.test(msg)) return true;
@@ -164,7 +168,13 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
   const { provider, api } = resolveHost(options);
   const now = options.now ?? Date.now;
   const noFillCooldownMs = Math.max(0, options.noFillCooldownMs ?? DEFAULT_MINIGAME_NO_FILL_COOLDOWN_MS);
+  const noFillCodeSet = new Set<number>(
+    options.noFillCodes && options.noFillCodes.length > 0 ? options.noFillCodes : [1004],
+  );
+  const reuseInterstitial = options.reuseInterstitial !== false;
   const units = options.units ?? {};
+
+  const isNoFill = (err: unknown, errCode: number | undefined): boolean => isNoFillError(err, errCode, noFillCodeSet);
 
   const rewardedPool = new Map<string, RewardedPoolEntry>();
   const interstitialPool = new Map<string, InterstitialPoolEntry>();
@@ -232,7 +242,7 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
       },
       onErrorHandler: (err?: MiniGameErrorEvent) => {
         const errCode = extractErrCode(err);
-        const noFill = isNoFillError(err, errCode);
+        const noFill = isNoFill(err, errCode);
         if (noFill) markNoFillBackoff(adUnitId);
         if (entry.phase === 'awaiting_stale_close') {
           entry.phase = 'idle';
@@ -264,6 +274,19 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
     return entry;
   };
 
+  const disposeInterstitialEntry = (entry: InterstitialPoolEntry): void => {
+    if (interstitialPool.get(entry.adUnitId) === entry) {
+      interstitialPool.delete(entry.adUnitId);
+    }
+    try {
+      entry.instance.offClose?.(entry.onCloseHandler);
+      entry.instance.offError?.(entry.onErrorHandler);
+      entry.instance.destroy?.();
+    } catch {
+      // Best-effort cleanup.
+    }
+  };
+
   const getOrCreateInterstitial = (adUnitId: string): InterstitialPoolEntry | null => {
     const existing = interstitialPool.get(adUnitId);
     if (existing) return existing;
@@ -278,6 +301,7 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
       onCloseHandler: () => {
         if (entry.phase === 'awaiting_stale_close') {
           entry.phase = 'idle';
+          if (!reuseInterstitial) disposeInterstitialEntry(entry);
           return;
         }
         if (entry.phase !== 'showing') return;
@@ -289,10 +313,11 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
       },
       onErrorHandler: (err?: MiniGameErrorEvent) => {
         const errCode = extractErrCode(err);
-        const noFill = isNoFillError(err, errCode);
+        const noFill = isNoFill(err, errCode);
         if (noFill) markNoFillBackoff(adUnitId);
         if (entry.phase === 'awaiting_stale_close') {
           entry.phase = 'idle';
+          if (!reuseInterstitial) disposeInterstitialEntry(entry);
           return;
         }
         if (entry.phase === 'loading' && !noFill) {
@@ -363,7 +388,7 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
 
       const handleFailure = (err: unknown): void => {
         const errCode = extractErrCode(err);
-        const noFill = isNoFillError(err, errCode);
+        const noFill = isNoFill(err, errCode);
         if (noFill) markNoFillBackoff(adUnitId);
         settle({
           ok: false,
@@ -389,7 +414,7 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
         .then(onShown, (firstErr: unknown) => {
           if (settled || ctx.signal.aborted) return;
           const firstCode = extractErrCode(firstErr);
-          if (isNoFillError(firstErr, firstCode) || typeof entry.instance.load !== 'function') {
+          if (isNoFill(firstErr, firstCode) || typeof entry.instance.load !== 'function') {
             handleFailure(firstErr);
             return;
           }
@@ -452,7 +477,11 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
       if (!entry) {
         return { ok: false, rewarded: false, status: 'unavailable', provider, code: 'SDK_UNAVAILABLE' };
       }
-      return showWithSingleLoadRetry(adUnitId, entry, ctx);
+      const result = await showWithSingleLoadRetry(adUnitId, entry, ctx);
+      if (!reuseInterstitial && entry.phase === 'idle') {
+        disposeInterstitialEntry(entry);
+      }
+      return result;
     },
     async showBanner(placement: string, bannerOptions?: BannerOptions): Promise<AdResult> {
       const adUnitId = resolveUnitId(placement, 'banner');
@@ -478,7 +507,7 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
         });
         const onErrorHandler = (err?: MiniGameErrorEvent): void => {
           const errCode = extractErrCode(err);
-          if (isNoFillError(err, errCode)) markNoFillBackoff(adUnitId);
+          if (isNoFill(err, errCode)) markNoFillBackoff(adUnitId);
         };
         instance.onError?.(onErrorHandler);
         entry = { adUnitId, instance, onErrorHandler };
@@ -489,7 +518,7 @@ export function createMiniGameAdAdapter(options: MiniGameAdAdapterOptions = {}):
         return { ok: true, rewarded: false, status: 'completed', provider };
       } catch (err) {
         const errCode = extractErrCode(err);
-        const noFill = isNoFillError(err, errCode);
+        const noFill = isNoFill(err, errCode);
         if (noFill) markNoFillBackoff(adUnitId);
         return {
           ok: false,

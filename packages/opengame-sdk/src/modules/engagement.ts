@@ -1,7 +1,7 @@
 /**
  * Cross-platform engagement & score submission module (`GameBridge.engagement`).
- * Maps to `wx.setUserCloudStorage` on WeChat Mini Games and structured event bus
- * reporting on OpenPaaS, Playgama, Douyin, and Web.
+ * Delegates platform-native score persistence to `ctx.driver?.engagement` and emits
+ * structured SDK events across all platforms.
  */
 import type { SdkModule, SdkModuleContext, SdkResult } from '../core/types.ts';
 
@@ -11,17 +11,13 @@ export interface GameBridgeEngagement {
   celebrate(): void;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object';
-}
-
 export function createEngagementModule(): SdkModule<'engagement', GameBridgeEngagement> {
   return {
     name: 'engagement',
     version: '1.0.0',
     setup(ctx: SdkModuleContext) {
-      const host = ctx.host;
       const provider = ctx.env.host;
+      const driverEngagement = ctx.driver?.engagement ?? null;
 
       const api: GameBridgeEngagement = {
         get provider() {
@@ -34,23 +30,10 @@ export function createEngagementModule(): SdkModule<'engagement', GameBridgeEnga
           }
           const score = Math.floor(rawScore);
 
-          if (ctx.env.host === 'wechat' && isObject(host.wx) && typeof host.wx.setUserCloudStorage === 'function') {
-            return new Promise((resolve) => {
-              let settled = false;
-              const finish = (res: SdkResult<{ score: number }>) => { if (!settled) { settled = true; resolve(res); } };
-              try {
-                (host.wx as Record<string, (opts: Record<string, unknown>) => void>).setUserCloudStorage({
-                  KVDataList: [{ key: 'score', value: String(score) }],
-                  success: () => {
-                    ctx.emit('engagement', 'score_submitted', { score, provider });
-                    finish({ ok: true, provider, data: { score } });
-                  },
-                  fail: (err?: { errMsg?: string }) => finish({ ok: false, provider, code: 'SCORE_SUBMIT_FAILED', message: err?.errMsg }),
-                });
-              } catch (err) {
-                finish({ ok: false, provider, code: 'SCORE_SUBMIT_FAILED', message: err instanceof Error ? err.message : String(err) });
-              }
-            });
+          if (driverEngagement?.submitScore) {
+            const res = await driverEngagement.submitScore(score);
+            if (res.ok) ctx.emit('engagement', 'score_submitted', { score, provider });
+            return res;
           }
 
           ctx.emit('engagement', 'score_submitted', { score, provider });

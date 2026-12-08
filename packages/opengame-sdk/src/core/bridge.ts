@@ -6,7 +6,10 @@
  */
 import { createSdkAbortController } from './abort.ts';
 import { GAME_SDK_ALL_GLOBAL_NAMES, GAME_SDK_CONFIG } from './config.ts';
+import { resolvePlatformDriver, type PlatformDetector } from './detector.ts';
+import type { PlatformDriver } from './driver.ts';
 import { detectSdkEnvironment } from './env.ts';
+import { collectGlobalScopes, readGlobalProp, resolvePrimaryScope, writeGlobalPropAll } from './global-scope.ts';
 import type {
   GameBridgeCore,
   GameBridgeLifecycle,
@@ -21,11 +24,13 @@ import type {
   SdkRuntimeMode,
 } from './types.ts';
 
-export const OPENGAME_SDK_VERSION = '0.0.1';
+export const OPENGAME_SDK_VERSION = '0.1.0-next.1';
 
 export interface CreateGameBridgeOptions {
   mode?: SdkRuntimeMode;
   host?: SdkHostPlatform;
+  driver?: PlatformDriver | null;
+  detectors?: readonly PlatformDetector[];
   globalScope?: Record<string, unknown>;
   now?: () => number;
 }
@@ -40,11 +45,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object';
 }
 
-function createAudioService(scope: Record<string, unknown>): SdkAudioService & { releaseAll(): void } {
+function createAudioService(explicitScope?: Record<string, unknown>): SdkAudioService & { releaseAll(): void } {
   const localSources = new Map<string, Array<HostAudioCtrl | null>>();
 
   function hostCtrl(): HostAudioCtrl | null {
-    const candidate = scope.__OM_AUDIO_GUARD_CTRL__;
+    const candidate = readGlobalProp('__OM_AUDIO_GUARD_CTRL__', explicitScope);
     if (!isObject(candidate)) return null;
     if (typeof candidate.acquireMute !== 'function' || typeof candidate.releaseMute !== 'function') {
       return null;
@@ -116,14 +121,17 @@ function createAudioService(scope: Record<string, unknown>): SdkAudioService & {
 }
 
 export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBridgeCore {
-  const scope = options.globalScope ?? (globalThis as unknown as Record<string, unknown>);
+  const scope = resolvePrimaryScope(options.globalScope);
   const now = options.now ?? (() => Date.now());
   const env: SdkEnvironment = detectSdkEnvironment({
     mode: options.mode,
-    host: options.host,
-    globalScope: scope,
+    host: options.host ?? options.driver?.id,
+    globalScope: options.globalScope,
+    detectors: options.detectors,
   });
-  const audio = createAudioService(scope);
+  const driver: PlatformDriver | null =
+    options.driver !== undefined ? options.driver : resolvePlatformDriver(env.host, options.globalScope);
+  const audio = createAudioService(options.globalScope);
 
   type LifecycleListener = (event: LifecycleEventName) => void | boolean | Promise<void | boolean>;
   const eventListeners = new Set<(event: SdkEvent) => void>();
@@ -206,44 +214,22 @@ export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBri
     try { pauseHandler?.onResume?.(); } catch { /* ignore */ }
   }
 
-  // Bind host-native suspend/resume & audio interruption hooks automatically.
+  // Bind host-native suspend/resume & audio interruption hooks via active PlatformDriver.
   function bindHostLifecycle(): void {
-    if (env.host === 'openpaas' || env.host === 'wechat' || env.host === 'douyin') {
-      const hostKey = env.host === 'openpaas' ? 'sud' : env.host === 'douyin' ? 'tt' : 'wx';
-      const api = scope[hostKey];
-      if (isObject(api)) {
-        const onHide = () => triggerSuspend('hostHide');
-        const onShow = () => triggerResume('hostShow');
-        const onIntBegin = () => {
-          audio.acquireMute('host_interrupt');
-          triggerSuspend('audioInterruptBegin');
-        };
-        const onIntEnd = () => {
-          audio.releaseMute('host_interrupt');
-          triggerResume('audioInterruptEnd');
-        };
-        if (typeof api.onHide === 'function') {
-          api.onHide(onHide);
-          if (typeof api.offHide === 'function') hostCleanups.push(() => (api.offHide as (fn: () => void) => void)(onHide));
-        }
-        if (typeof api.onShow === 'function') {
-          api.onShow(onShow);
-          if (typeof api.offShow === 'function') hostCleanups.push(() => (api.offShow as (fn: () => void) => void)(onShow));
-        }
-        if (typeof api.onAudioInterruptionBegin === 'function') {
-          api.onAudioInterruptionBegin(onIntBegin);
-          if (typeof api.offAudioInterruptionBegin === 'function') {
-            hostCleanups.push(() => (api.offAudioInterruptionBegin as (fn: () => void) => void)(onIntBegin));
-          }
-        }
-        if (typeof api.onAudioInterruptionEnd === 'function') {
-          api.onAudioInterruptionEnd(onIntEnd);
-          if (typeof api.offAudioInterruptionEnd === 'function') {
-            hostCleanups.push(() => (api.offAudioInterruptionEnd as (fn: () => void) => void)(onIntEnd));
-          }
-        }
-      }
-    }
+    if (!driver?.lifecycle?.bindHostEvents) return;
+    const cleanup = driver.lifecycle.bindHostEvents({
+      onHide: () => triggerSuspend('hostHide'),
+      onShow: () => triggerResume('hostShow'),
+      onAudioInterruptBegin: () => {
+        audio.acquireMute('host_interrupt');
+        triggerSuspend('audioInterruptBegin');
+      },
+      onAudioInterruptEnd: () => {
+        audio.releaseMute('host_interrupt');
+        triggerResume('audioInterruptEnd');
+      },
+    });
+    if (typeof cleanup === 'function') hostCleanups.push(cleanup);
   }
   bindHostLifecycle();
 
@@ -295,6 +281,7 @@ export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBri
   const ctx: SdkModuleContext = {
     env,
     host: scope,
+    driver,
     now,
     audio,
     createAbortController: createSdkAbortController,
@@ -359,6 +346,7 @@ export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBri
         try { cleanup(); } catch { /* ignore */ }
       }
       hostCleanups.length = 0;
+      try { driver?.dispose?.(); } catch { /* ignore */ }
       audio.releaseAll();
       eventListeners.clear();
       lifecycleListeners.clear();
@@ -379,24 +367,27 @@ export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBri
  */
 export function installGameBridge<T extends GameBridgeCore>(
   bridge: T,
-  globalScope: Record<string, unknown> = globalThis as unknown as Record<string, unknown>,
+  globalScope?: Record<string, unknown>,
   globalName: string = GAME_SDK_CONFIG.globalName,
 ): T {
   const names = [globalName, ...GAME_SDK_ALL_GLOBAL_NAMES].filter(
     (name, idx, arr) => Boolean(name) && arr.indexOf(name) === idx,
   );
+  const scopes = collectGlobalScopes(globalScope);
   for (const name of names) {
-    const existing = isObject(globalScope[name]) ? globalScope[name] : null;
-    if (existing && existing !== (bridge as unknown)) {
-      for (const key of Object.keys(existing)) {
-        if (!(key in bridge)) {
-          (bridge as Record<string, unknown>)[key] = existing[key];
+    for (const scope of scopes) {
+      const existing = isObject(scope[name]) ? scope[name] : null;
+      if (existing && existing !== (bridge as unknown)) {
+        for (const key of Object.keys(existing)) {
+          if (!(key in bridge)) {
+            (bridge as Record<string, unknown>)[key] = existing[key];
+          }
         }
       }
     }
   }
   for (const name of names) {
-    globalScope[name] = bridge;
+    writeGlobalPropAll(name, bridge, globalScope);
   }
   return bridge;
 }

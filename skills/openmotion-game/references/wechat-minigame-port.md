@@ -2,9 +2,7 @@
 
 ## Publish coordination & Studio panel
 
-In desktop OpenDesign Studio, the right-hand **Publish → WeChat Mini Game** panel runs a three-step wizard (**Config → Port → Preview & upload**). It saves the key in `~/.config/opendesign-wechat/`, checks the IP allowlist, runs background porting and displays the preview QR and upload controls.
-
-On OpenGame Server, the panel follows the signed-in owner's publish state alongside the conversation. Select the key in the panel. The server encrypts it in the owner's workspace and uses its own egress IP for the allowlist check. Preview and upload read a pinned revision of the game.
+In OpenDesign Studio, the right-hand **Publish → WeChat Mini Game** panel runs a self-contained 3-step wizard (**Config → Port → Preview & upload**): it handles AppID entry, selecting the local `.key` file (saved directly to `~/.config/opendesign-wechat/`, never entering chat), IP allowlist verification, silent background porting, preview QR display, and uploading.
 
 When a user asks in chat or via an external MCP host to publish, check progress, troubleshoot a port, or prepare review copy, coordinate from live local-service state instead of guessing UI widgets. Never tell the user to look for a button or QR code under chat messages.
 
@@ -23,7 +21,7 @@ Use the tools exposed by your active MCP connection:
 
 - **Read live state and follow `status.guidance`.** Start with `action:"status"`. Every action returns the latest progress plus `guidance` (`nextStep`, `owner`, `nextToolAction`, `requiresUserAuthorization`, `workspaceRelativePaths`, `summary`). Report a step done only when `steps` marks it `done`. Use `set_appid` to store an AppID; `confirm` accepts only the 6 console milestones (`account`, `testers`, `category`, `review`, `filing`, `release`).
 - **One step per message.** Explain where the user is, where to go (WeChat Console link or Studio's right-hand **Publish → WeChat Mini Game** panel), numbered clicks, expected output, and one concise line on why. Then wait.
-- **Who does what.** Only the user, in the Mini Program console (`https://mp.weixin.qq.com/`, Mini Program console rather than Official Account console): register, copy AppID, download the upload key, edit the IP allowlist, add testers, add the service category, submit for review, complete filing, and release. Studio's right-hand Publish panel saves the `.key` file directly to the publishing service and displays the preview QR. The Agent reads status, runs checks/porting/preview/authorized upload, and drafts review copy.
+- **Who does what.** Only the user, in the Mini Program console (`https://mp.weixin.qq.com/`, Mini Program console rather than Official Account console): register, copy AppID, download the upload key, edit the IP allowlist, add testers, add the service category, submit for review, complete filing, and release. Studio's right-hand Publish panel saves the `.key` file locally and displays the preview QR. The Agent reads status, runs checks/porting/preview/authorized upload, and drafts review copy.
 - **Never ask for, read, or print the upload key.** Never inspect a local `.key` path the user mentions or ask them to paste PEM content. If they share key text or a key path in chat, tell them not to send keys in conversation and direct them to select the `.key` file in Studio's right-hand **Publish → WeChat Mini Game** panel (in an external MCP host, open the game in Studio first).
 - **Quote WeChat, do not paraphrase results.** Report exact returned values (egress IP, version, timestamp, or error text) and concrete next actions. When a user asks for the project directory, report `workspaceRelativePaths` relative to the OpenDesign workspace data directory rather than any temporary chat work folder.
 
@@ -61,7 +59,7 @@ Write the ported text files into the game under `wechat-minigame/` using your ac
 - `wechat-minigame/game.js` — the game code (boot + main loop).
 - `wechat-minigame/images/`, `wechat-minigame/audio/` … — compressed asset files, and subpackage folders when the assets exceed the main-package budget (see Package size).
 - `wechat-minigame/game.json` — `{"deviceOrientation":"portrait"}` (or `"landscape"` for a landscape game).
-- `wechat-minigame/project.config.json` — `{"appid":"touristappid","compileType":"game","projectname":"<ascii-slug>","setting":{"es6":true,"minified":true}}`. The publishing service supplies the real AppID at upload time.
+- `wechat-minigame/project.config.json` — `{"appid":"touristappid","compileType":"game","projectname":"<ascii-slug>","setting":{"es6":true,"minified":true}}`. The local service supplies the real AppID at upload time.
 - `wechat-minigame/mock-wx-test.js` — the Node smoke test below (excluded from upload).
 - `wechat-minigame/port-report.json` — written last, only after the smoke test passes (excluded from upload).
 
@@ -84,7 +82,7 @@ The local service measures the main package without declared subpackage roots, `
 - **Input:** `wx.onTouchStart` (and `wx.onTouchEnd` / `wx.onTouchMove` when the game needs them). Map keyboard controls to on-canvas touch controls.
 - **Size:** `wx.getSystemInfoSync()` windowWidth / windowHeight and pixelRatio; scale the canvas by pixelRatio.
 - **Safe area:** read `wx.getMenuButtonBoundingClientRect()` and keep the HUD below the capsule button in the top-right corner.
-- **Storage:** `wx.getStorageSync` / `wx.setStorageSync` for best score and settings (same keys as the web game).
+- **Storage:** `wx.getStorageSync` / `wx.setStorageSync` for best score and settings (same keys as the web game). If the game integrates cross-platform `OpenDesignGameSDK` ads/storage/device hooks, you may bundle `@opendesignai/game-sdk` (or its single-file `dist/umd/opengame-sdk.min.js`), which detects `wx` and mounts onto `GameGlobal.OpenDesignGameSDK`.
 - **Audio:** `wx.createWebAudioContext()` when available; stay silent when it is not.
 - **Images:** `wx.createImage()` with files under `wechat-minigame/images/` (or a subpackage folder), compressed as in Package size; draw simple shapes in code instead of shipping them as images.
 - **Same game:** keep rules, numbers, colors, copy and win/lose/restart exactly as in the web game.

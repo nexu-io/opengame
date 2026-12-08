@@ -88,6 +88,11 @@ const TRACKED_ALIAS_ROOTS = new Set<string>([
   'my',
   'qq',
   'ks',
+  'bl',
+  'xhs',
+  'swan',
+  'qg',
+  'hbs',
   'Adsgram',
   'PokiSDK',
   'CrazyGames',
@@ -120,6 +125,11 @@ const DIRECT_PLATFORM_CALLS: ReadonlyArray<{ chain: readonly string[]; label: st
   { chain: ['my', 'createRewardedAd'], label: 'my.createRewardedAd' },
   { chain: ['qq', 'createRewardedVideoAd'], label: 'qq.createRewardedVideoAd' },
   { chain: ['ks', 'createRewardedVideoAd'], label: 'ks.createRewardedVideoAd' },
+  { chain: ['bl', 'createRewardedVideoAd'], label: 'bl.createRewardedVideoAd' },
+  { chain: ['xhs', 'createRewardedVideoAd'], label: 'xhs.createRewardedVideoAd' },
+  { chain: ['swan', 'createRewardedVideoAd'], label: 'swan.createRewardedVideoAd' },
+  { chain: ['qg', 'createRewardedVideoAd'], label: 'qg.createRewardedVideoAd' },
+  { chain: ['hbs', 'createRewardedVideoAd'], label: 'hbs.createRewardedVideoAd' },
   { chain: ['Adsgram', 'init'], label: 'Adsgram.init' },
   { chain: ['PokiSDK', 'rewardedBreak'], label: 'PokiSDK.rewardedBreak' },
   { chain: ['PokiSDK', 'commercialBreak'], label: 'PokiSDK.commercialBreak' },
@@ -179,9 +189,27 @@ function readPropertyName(node: AstNode): string | null {
   return null;
 }
 
+const SDK_PACKAGE_SPECIFIERS = ['@opendesignai/game-sdk', '@opengame/sdk'] as const;
+
+const SDK_IMPORTED_FACTORY_NAMES = new Set<string>([
+  'getOrCreateGameBridge',
+  'findInstalledGameBridge',
+  'installStandardGameBridge',
+  'createStandardGameBridge',
+  'installMiniGameBridge',
+  'createGameBridge',
+]);
+
+const SDK_IMPORTED_SINGLETON_NAMES = new Set<string>(['sdk']);
+
+function isSdkPackageSpecifier(specifier: string): boolean {
+  return SDK_PACKAGE_SPECIFIERS.some((pkg) => specifier === pkg || specifier.startsWith(`${pkg}/`));
+}
+
 function extractCalleeChain(
   rawCallee: AstNode | undefined,
   getters?: ReadonlyMap<string, readonly string[]>,
+  factoryGetters?: ReadonlySet<string>,
 ): string[] | null {
   const callee = unwrapChain(rawCallee);
   if (!callee) return null;
@@ -191,15 +219,17 @@ function extractCalleeChain(
   if (callee.type === 'CallExpression' && getters && getters.size > 0) {
     const args = callee.arguments as AstNode[] | undefined;
     const inner = unwrapChain(callee.callee as AstNode | undefined);
-    if ((!args || args.length === 0) && inner?.type === 'Identifier' && typeof inner.name === 'string') {
+    if (inner?.type === 'Identifier' && typeof inner.name === 'string') {
       const target = getters.get(inner.name);
-      if (target) return [...target];
+      if (target && ((!args || args.length === 0) || factoryGetters?.has(inner.name))) {
+        return [...target];
+      }
     }
   }
   if (callee.type === 'MemberExpression') {
     const prop = readPropertyName(callee);
     if (!prop) return null;
-    const prefix = extractCalleeChain(callee.object as AstNode | undefined, getters);
+    const prefix = extractCalleeChain(callee.object as AstNode | undefined, getters, factoryGetters);
     if (!prefix) return null;
     return [...prefix, prop];
   }
@@ -207,7 +237,10 @@ function extractCalleeChain(
 }
 
 function stripGlobalPrefix(chain: readonly string[]): readonly string[] {
-  if (chain.length > 1 && (chain[0] === 'window' || chain[0] === 'globalThis' || chain[0] === 'self')) {
+  if (
+    chain.length > 1
+    && (chain[0] === 'window' || chain[0] === 'globalThis' || chain[0] === 'self' || chain[0] === 'GameGlobal')
+  ) {
     return chain.slice(1);
   }
   return chain;
@@ -216,13 +249,14 @@ function stripGlobalPrefix(chain: readonly string[]): readonly string[] {
 function extractAliasSourceChain(
   rawNode: AstNode | undefined,
   getters?: ReadonlyMap<string, readonly string[]>,
+  factoryGetters?: ReadonlySet<string>,
 ): readonly string[] | null {
   let node = unwrapChain(rawNode);
   while (node && node.type === 'LogicalExpression' && (node.operator === '??' || node.operator === '||')) {
     node = unwrapChain(node.left as AstNode | undefined);
   }
   if (!node) return null;
-  const chain = extractCalleeChain(node, getters);
+  const chain = extractCalleeChain(node, getters, factoryGetters);
   return chain ? stripGlobalPrefix(chain) : null;
 }
 
@@ -253,10 +287,30 @@ function extractZeroArgSdkGetterChain(fnNode: AstNode | undefined): readonly str
   return chain;
 }
 
-function collectSdkGetters(ast: AstNode): Map<string, readonly string[]> {
+function collectSdkGetters(ast: AstNode): {
+  getters: Map<string, readonly string[]>;
+  factoryGetters: Set<string>;
+} {
   const getters = new Map<string, readonly string[]>();
+  const factoryGetters = new Set<string>();
   walkAst(ast, [], (node) => {
-    if (node.type === 'FunctionDeclaration') {
+    if (node.type === 'ImportDeclaration') {
+      const source = node.source as AstNode | undefined;
+      if (source?.type === 'Literal' && typeof source.value === 'string' && isSdkPackageSpecifier(source.value)) {
+        const specifiers = (node.specifiers as AstNode[] | undefined) ?? [];
+        for (const spec of specifiers) {
+          if (spec.type !== 'ImportSpecifier') continue;
+          const imported = spec.imported as AstNode | undefined;
+          const local = spec.local as AstNode | undefined;
+          const importedName = imported?.type === 'Identifier' && typeof imported.name === 'string' ? imported.name : null;
+          const localName = local?.type === 'Identifier' && typeof local.name === 'string' ? local.name : null;
+          if (importedName && localName && SDK_IMPORTED_FACTORY_NAMES.has(importedName)) {
+            getters.set(localName, [SDK_GLOBAL_NAME]);
+            factoryGetters.add(localName);
+          }
+        }
+      }
+    } else if (node.type === 'FunctionDeclaration') {
       const id = node.id as AstNode | undefined;
       if (id?.type === 'Identifier' && typeof id.name === 'string') {
         const chain = extractZeroArgSdkGetterChain(node);
@@ -270,7 +324,7 @@ function collectSdkGetters(ast: AstNode): Map<string, readonly string[]> {
       }
     }
   });
-  return getters;
+  return { getters, factoryGetters };
 }
 
 function resolveAliasedChain(
@@ -328,16 +382,36 @@ function bindPatternAliases(
 function collectTrackedAliases(
   ast: AstNode,
   getters?: ReadonlyMap<string, readonly string[]>,
+  factoryGetters?: ReadonlySet<string>,
 ): Map<string, readonly string[]> {
   const rawAliases = new Map<string, readonly string[]>();
   walkAst(ast, [], (node) => {
-    if (node.type === 'VariableDeclarator') {
-      const sourceChain = extractAliasSourceChain(node.init as AstNode | undefined, getters);
+    if (node.type === 'ImportDeclaration') {
+      const source = node.source as AstNode | undefined;
+      if (source?.type === 'Literal' && typeof source.value === 'string' && isSdkPackageSpecifier(source.value)) {
+        const specifiers = (node.specifiers as AstNode[] | undefined) ?? [];
+        for (const spec of specifiers) {
+          const local = spec.local as AstNode | undefined;
+          const localName = local?.type === 'Identifier' && typeof local.name === 'string' ? local.name : null;
+          if (!localName) continue;
+          if (spec.type === 'ImportDefaultSpecifier') {
+            rawAliases.set(localName, [SDK_GLOBAL_NAME]);
+          } else if (spec.type === 'ImportSpecifier') {
+            const imported = spec.imported as AstNode | undefined;
+            const importedName = imported?.type === 'Identifier' && typeof imported.name === 'string' ? imported.name : null;
+            if (importedName && SDK_IMPORTED_SINGLETON_NAMES.has(importedName)) {
+              rawAliases.set(localName, [SDK_GLOBAL_NAME]);
+            }
+          }
+        }
+      }
+    } else if (node.type === 'VariableDeclarator') {
+      const sourceChain = extractAliasSourceChain(node.init as AstNode | undefined, getters, factoryGetters);
       if (sourceChain) {
         bindPatternAliases(node.id as AstNode | undefined, sourceChain, rawAliases);
       }
     } else if (node.type === 'AssignmentExpression' && node.operator === '=') {
-      const sourceChain = extractAliasSourceChain(node.right as AstNode | undefined, getters);
+      const sourceChain = extractAliasSourceChain(node.right as AstNode | undefined, getters, factoryGetters);
       if (sourceChain) {
         bindPatternAliases(node.left as AstNode | undefined, sourceChain, rawAliases);
       }
@@ -994,12 +1068,31 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
   const scanSource = (filePath: string, source: string, lineOffset = 0): void => {
     const ast = parseProgram(source);
     if (!ast) return;
-    const getters = collectSdkGetters(ast);
-    const aliases = collectTrackedAliases(ast, getters);
+    const { getters, factoryGetters } = collectSdkGetters(ast);
+    const aliases = collectTrackedAliases(ast, getters, factoryGetters);
+
+    const engineBinders = new Set<string>();
+    walkAst(ast, [], (node) => {
+      if (node.type !== 'ImportDeclaration') return;
+      const source = node.source as AstNode | undefined;
+      if (source?.type !== 'Literal' || typeof source.value !== 'string' || !isSdkPackageSpecifier(source.value)) {
+        return;
+      }
+      for (const spec of (node.specifiers as AstNode[] | undefined) ?? []) {
+        if (spec.type !== 'ImportSpecifier') continue;
+        const imported = spec.imported as AstNode | undefined;
+        const local = spec.local as AstNode | undefined;
+        const importedName = imported?.type === 'Identifier' && typeof imported.name === 'string' ? imported.name : null;
+        const localName = local?.type === 'Identifier' && typeof local.name === 'string' ? local.name : null;
+        if (localName && (importedName === 'bindCocosEngine' || importedName === 'bindLayaEngine')) {
+          engineBinders.add(localName);
+        }
+      }
+    });
 
     walkAst(ast, [], (node, ancestors) => {
       if (node.type === 'MemberExpression') {
-        const rawMember = extractCalleeChain(node, getters);
+        const rawMember = extractCalleeChain(node, getters, factoryGetters);
         if (rawMember) {
           const memberChain = resolveAliasedChain(rawMember, aliases);
           if (memberChain.length >= 2 && SDK_GLOBAL_NAMES.has(memberChain[0]) && memberChain[1] === 'storage') {
@@ -1009,8 +1102,13 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
         return;
       }
       if (node.type !== 'CallExpression') return;
-      const rawChain = extractCalleeChain(node.callee as AstNode | undefined, getters);
+      const rawChain = extractCalleeChain(node.callee as AstNode | undefined, getters, factoryGetters);
       if (!rawChain) return;
+      if (rawChain.length === 1 && engineBinders.has(rawChain[0])) {
+        hasAudioChange = true;
+        hasPauseChange = true;
+        return;
+      }
       const chain = resolveAliasedChain(rawChain, aliases);
       const line = (node.loc?.start.line ?? 1) + lineOffset;
 

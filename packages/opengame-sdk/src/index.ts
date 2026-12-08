@@ -7,6 +7,14 @@ export * from './core/index.ts';
 export * from './modules/ads/index.ts';
 export * from './bridges/index.ts';
 export {
+  findInstalledGameBridge,
+  getOrCreateGameBridge,
+  sdk,
+  type GameBridgePlatformHooks,
+  type GetOrCreateGameBridgeOptions,
+  type StandardGameBridge,
+} from './facade.ts';
+export {
   createStorageModule,
   type GameBridgeStorage,
   type StorageModuleOptions,
@@ -34,6 +42,28 @@ export {
   createEngagementModule,
   type GameBridgeEngagement,
 } from './modules/engagement.ts';
+export {
+  ALIPAY_PROFILE,
+  BAIDU_PROFILE,
+  BILIBILI_PROFILE,
+  BUILTIN_WX_LIKE_PROFILES,
+  DOUYIN_PROFILE,
+  KUAISHOU_PROFILE,
+  OPENPAAS_PROFILE,
+  QQ_PROFILE,
+  WECHAT_PROFILE,
+  XIAOHONGSHU_PROFILE,
+  findWxLikeProfile,
+  type WxLikeProfile,
+} from './drivers/wx-like/profiles.ts';
+export { createWxLikeDriver } from './drivers/wx-like/driver.ts';
+export {
+  QUICKGAME_VENDOR_PROFILES,
+  createQuickGameDriver,
+  detectQuickGameHost,
+  type QuickGameVendor,
+  type QuickGameVendorProfile,
+} from './drivers/quickgame/driver.ts';
 
 import { createGameBridge, installGameBridge, type CreateGameBridgeOptions } from './core/bridge.ts';
 import { createAdsModule, type AdsModuleOptions } from './modules/ads/module.ts';
@@ -61,7 +91,7 @@ export function createStandardGameBridge(options: CreateFullGameBridgeOptions = 
 
 /**
  * Creates and installs the standard 6-module SDK onto `globalScope[GAME_SDK_CONFIG.globalName]`
- * (default `OpenDesignGameSDK`) and mirrors compatibility aliases.
+ * (default `OpenDesignGameSDK`) and mirrors compatibility aliases across `globalThis`, `GameGlobal`, and `window`.
  */
 export function installStandardGameBridge(options: CreateFullGameBridgeOptions = {}) {
   const bridge = createStandardGameBridge(options);
