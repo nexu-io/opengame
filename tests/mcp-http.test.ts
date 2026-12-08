@@ -12,6 +12,83 @@ import { fixture } from './fixtures.ts';
 import { superAgentConversations } from '../gateway/super-agent.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 
+test('HTTP and MCP game reads stay within their local workspace', () => fixture(async storeA => fixture(async storeB => {
+  const workspaces = await Promise.all([storeA, storeB].map(async (store, index) => {
+    const service = gameProjectsFor(store.directory);
+    const label = index === 0 ? 'Workspace A' : 'Workspace B';
+    const { game } = await service.create({
+      prompt: label, multiplayer: false, genre: 'casual', style: 'minimal', setting: 'modern',
+    });
+    await writeFile(path.join(store.directory, 'games', game.id, 'ownership.txt'), label);
+    return { store, game, label };
+  }));
+  const [a, b] = workspaces;
+  const running = await startServer(a.store, 0, { editor: false });
+  const origin = `http://127.0.0.1:${(running.server.address() as { port: number }).port}`;
+  const url = origin + MCP_HTTP_PATH;
+  const version = '2026-07-28';
+  try {
+    const { token } = await mcpHttpFor(a.store).tokenStore.create('Ownership test', 'read', url);
+    let id = 0;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${token}`,
+          'Mcp-Protocol-Version': version,
+          'Mcp-Method': 'tools/call',
+          'Mcp-Name': name,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: {
+          name, arguments: { studio: 'game', ...args }, _meta: {
+            [PROTOCOL_VERSION_META_KEY]: version,
+            [CLIENT_INFO_META_KEY]: { name: 'Read ownership test', version: '1.0.0' },
+            [CLIENT_CAPABILITIES_META_KEY]: {},
+          },
+        } }),
+      });
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      assert.ok(payload.result, name);
+      return payload.result;
+    };
+
+    const visible = await call('opendesign_project_read', { action: 'list' });
+    assert.equal(visible.isError, undefined);
+    assert.deepEqual(visible.structuredContent.games.filter((game: { source: string }) => game.source === 'mine')
+      .map((game: { id: string }) => game.id), [a.game.id]);
+    const catalog = await fetch(`${origin}/api/games`);
+    assert.equal(catalog.status, 200);
+    assert.deepEqual((await catalog.json()).games.filter((game: { source: string }) => game.source === 'mine')
+      .map((game: { id: string }) => game.id), [a.game.id]);
+    assert.equal((await gameProjectsFor(b.store.directory).read(b.game.id, 'ownership.txt')).content, b.label);
+    for (const [tool, args] of [
+      ['opendesign_project_read', { action: 'get' }],
+      ['opendesign_file_read', {}],
+      ['opendesign_file_read', { path: 'ownership.txt' }],
+    ] as const) {
+      const own = await call(tool, { ...args, projectId: a.game.id });
+      assert.equal(Boolean(own.isError), false, tool);
+      if ('path' in args) assert.equal(own.structuredContent.content, a.label);
+      const foreign = await call(tool, { ...args, projectId: b.game.id });
+      assert.equal(foreign.isError, true, tool);
+      assert.ok(!JSON.stringify(foreign).includes(b.label), tool);
+    }
+
+    for (const suffix of ['', '/files', '/play/ownership.txt', '/load-status', '/preview-url']) {
+      const own = await fetch(`${origin}/api/games/${a.game.id}${suffix}`);
+      assert.equal(own.status, 200, suffix);
+      await own.body?.cancel();
+      const foreign = await fetch(`${origin}/api/games/${b.game.id}${suffix}`);
+      assert.equal(foreign.status, 404, suffix);
+    }
+  } finally {
+    await running.close();
+  }
+})));
+
 test('present_asset enforces MCP write scope and reuses the HTTP deliverable with Studio offline', () => fixture(async store => {
   const context = { runtimeRoot: pluginRoot };
   const server = createServer((req, res) => { void handler(req, res, store, context); });
@@ -55,7 +132,8 @@ test('Streamable HTTP /mcp supports initialize, tools/list, tools/call, scoped t
   fixture(async store => {
     const previousKernel = process.env.OPENDESIGN_MCP_KERNEL;
     delete process.env.OPENDESIGN_MCP_KERNEL;
-    const running = await startServer(store, 0, { editor: false });
+    const editorToken = 'local-editor-fixture';
+    const running = await startServer(store, 0, { editor: false, editorToken });
     const port = (running.server.address() as { port: number }).port;
     const origin = `http://127.0.0.1:${port}`;
     const mcpUrl = `${origin}${MCP_HTTP_PATH}`;
@@ -270,7 +348,7 @@ test('Streamable HTTP /mcp supports initialize, tools/list, tools/call, scoped t
 
         const revokeRes = await fetch(`${origin}${MCP_TOKENS_API}/${readTokenBundle.summary.id}`, {
           method: 'DELETE',
-          headers: { Origin: origin },
+          headers: { Origin: origin, Authorization: `Bearer ${editorToken}` },
         });
         assert.equal(revokeRes.status, 200);
 

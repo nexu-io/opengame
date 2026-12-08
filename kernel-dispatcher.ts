@@ -38,6 +38,7 @@ export type KernelDispatchOptions = {
   mcpChannel?: McpChannel;
   callerSurface?: McpCallerSurface;
   attributeEntry?: boolean;
+  requireGameSelfTests?: boolean;
   emitUpgradeLinkResult?: boolean;
   /** Optional injectable capability executor override for isolated dryRun/billing tests. */
   capabilityRunExecutor?: typeof capabilityRun;
@@ -99,6 +100,7 @@ const FLAT_VERIFY_FIELDS = [
   'room',
   'movementThreshold',
   'expectedPhase',
+  'requireSelfTests',
   'waitForReadyMs',
   'query',
   'containerAudit',
@@ -890,6 +892,7 @@ export async function dispatchKernelTool(
               },
               store.directory,
               phase1.runtimeRoot,
+              { requireSelfTests: options.requireGameSelfTests },
             );
             return { ...(res as Record<string, unknown>), studio: 'game', filePolicy: spec.filePolicy };
           });

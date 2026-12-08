@@ -278,7 +278,14 @@ export function GameRemixHost({
   // Once the player has changed something, the remix frame stays for this game, so going back to the
   // defaults is one more live change instead of a restart.
   const [engagedFor, setEngagedFor] = useState<string | null>(null);
-  useEffect(() => { setCompare('mine'); setMakeState('idle'); setResumed(false); setCleared(null); }, [gameId]);
+  const [panelOpen, setPanelOpen] = useState(true);
+  useEffect(() => { setCompare('mine'); setMakeState('idle'); setResumed(false); setCleared(null); setPanelOpen(true); }, [gameId]);
+  useEffect(() => {
+    if (remix.panelOpenRequest?.gameId === gameId) setPanelOpen(true);
+  }, [gameId, remix.panelOpenRequest]);
+  useEffect(() => {
+    if ((pendingHere && !signedIn) || resumed) setPanelOpen(true);
+  }, [pendingHere, resumed, signedIn]);
   useEffect(() => { setCleared(null); }, [selection?.skinId, compare]);
 
   const shownRef = useRef<string | null>(null);
@@ -442,18 +449,23 @@ export function GameRemixHost({
     void runMakeMine();
   };
 
+  const showPanel = !handedToAgent && (!inFeed || panelOpen);
+  const reskinToggle = inFeed && template && !handedToAgent
+    ? { open: panelOpen, onToggle: () => setPanelOpen(open => !open) }
+    : undefined;
+
   return (
     <div ref={setLayoutEl} className="om-remix-layout" data-testid="game-remix-layout" data-mode={mode}>
       <div ref={stageRef} className="om-remix-stage" data-skinned={(remixFrame && !inFeed) || undefined} data-orientation={template?.orientation ?? orientation ?? 'landscape'}>
         {/* Always wrapped, so the feed stage is not remounted when the remix picture takes over. */}
         {frameNode && !inFeed ? frameNode : (
-          <GameStageOverrideContext.Provider value={inFeed ? { stage: frameNode, onRemix: handleMakeMine, railTarget: stacked ? null : railSlot } : null}>{children}</GameStageOverrideContext.Provider>
+          <GameStageOverrideContext.Provider value={inFeed ? { stage: frameNode, railTarget: stacked ? null : railSlot, reskin: reskinToggle } : null}>{children}</GameStageOverrideContext.Provider>
         )}
         {mode === 'copy' && template && !handedToAgent && !annotating && (
           <span className="om-remix-stage-tag" data-testid="remix-stage-tag">{t(compare === 'original' ? 'Original version' : 'My version')}</span>
         )}
       </div>
-      {!handedToAgent && (
+      {showPanel && (
         <GameRemixPanel
           mode={mode}
           game={templateGame ?? null}

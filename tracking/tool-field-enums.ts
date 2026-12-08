@@ -318,7 +318,7 @@ export const invalidFields = [
   'actions', 'actions[]', 'actions[].type', 'actions[].key', 'actions[].event', 'actions[].x', 'actions[].y',
   'actions[].selector', 'actions[].button', 'actions[].ms', 'actions[].label', 'actions[].count',
   'actions[].intervalMs', 'actions[].repeat', 'actions[].action',
-  'clients', 'durationMs', 'movementThreshold', 'expectedPhase',
+  'clients', 'durationMs', 'movementThreshold', 'expectedPhase', 'requireSelfTests',
   'scripts', 'scripts[]', 'scripts[][]',
   'scripts[][].type', 'scripts[][].key', 'scripts[][].event', 'scripts[][].x', 'scripts[][].y',
   'scripts[][].selector', 'scripts[][].button', 'scripts[][].ms', 'scripts[][].label', 'scripts[][].count',
@@ -334,7 +334,7 @@ export const invalidFields = [
   'skillId',
   // OpenDesign Kernel v2 input fields (kept in sync with shared/opendesign-kernel-tools.ts via unit test)
   'studio', 'kind', 'verifier', 'surface', 'kitId', 'catalogId', 'dimension', 'command', 'length',
-  'params', 'params.subAction', 'params.delayMs', 'params.waitForReadyMs', 'params.expectedRevision',
+  'params', 'params.subAction', 'params.delayMs', 'params.waitForReadyMs', 'params.requireSelfTests', 'params.expectedRevision',
   'params.expectedVersionId', 'params.versionId', 'params.commentId', 'params.expectedCommentRevision',
   'params.text', 'params.status', 'params.anchor', 'params.format', 'params.outputPath', 'params.actions',
   'params.actions[]', 'params.actions[].type', 'params.actions[].key', 'params.actions[].event',

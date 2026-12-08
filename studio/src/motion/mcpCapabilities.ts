@@ -157,7 +157,7 @@ export const mcpScenarios = [animeOpeningScenario, {
   tools: ['openmotion_design_project'],
   prompt: 'Inspect my Design Studio deck with openmotion_design_project action=get and export it with openmotion_design_project action=export format=pptx (or format=pdf). Return the saved output path.',
 }, {
-  id: 'image-remove-background', icon: 'scissors-cut-line', title: 'Remove image background',
+  id: 'image-remove-background', icon: 'remove-background-line', title: 'Remove image background',
   description: 'Isolate a subject from 1 reference image onto a transparent PNG background using OpenDesign GPT Image 2.6 (Cloud API key or Plus+ account).',
   tools: ['openmotion_media_use', 'openmotion_assets_use', 'openmotion_open_preview'],
   prompt: `Remove the background from my image asset. First call openmotion_media_use action=inspect to check for an available OpenDesign Cloud API key or Plus+ account image editing model that supports transparent backgrounds (prefer ${imageFeatures['remove-background'].recommended}). If neither is ready, call openmotion_open_preview with target=providers so I can configure OpenDesign and tell you when ready. Confirm the 1 reference image version (at most ${imageFeatures['remove-background'].maxReferences} reference, up to 30 MiB) via openmotion_assets_use, then submit once with openmotion_assets_use action=generate using parameters=${JSON.stringify(imageFeatures['remove-background'].parameters)} and prompt: "${imageFeaturePrompt('remove-background', '')}". Track the same jobId; if an account download is interrupted, recover with openmotion_assets_use action=resume rather than regenerating.`,

@@ -1,3 +1,4 @@
+import { externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 import { brandKitToolArguments } from './brand-kit-tool.ts';
 
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
@@ -132,7 +133,7 @@ export const jobManageTool = {
       additionalProperties: true,
     })),
   },
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
 };
 
 export const assetManageTool = {
@@ -203,7 +204,7 @@ export const assetManageTool = {
       },
     ],
   },
-  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  annotations: externalDestructiveActionAnnotations,
 };
 
 export const capabilityMetaTools = [

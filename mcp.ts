@@ -139,13 +139,16 @@ const serverIcons = (['light', 'dark'] as const).map(theme => ({
   mimeType: 'image/svg+xml', sizes: ['any'], theme,
 }));
 
+export type McpScopedTool = { name: string; annotations?: { readOnlyHint?: boolean } };
+
 export type McpRpcOptions = {
   transport?: 'stdio' | 'http';
   callerSurface?: McpCallerSurface;
   previewOrigin?: string;
   stateless?: boolean;
   kernelMode?: 'legacy' | 'v2';
-  authorizeToolCall?: (tool: { name: string; annotations?: { readOnlyHint?: boolean } }, args: unknown) => void;
+  canListTool?: (tool: McpScopedTool) => boolean;
+  authorizeToolCall?: (tool: McpScopedTool, args: unknown) => void;
   callPhase1?: (payload: { name: string; arguments: any; trackingHost: HostContext; trackingContext?: string; channel?: 'mcp_stdio' | 'mcp_http'; callerSurface?: McpCallerSurface }) => Promise<any>;
   autoUpdate?: (context: { repoRoot: string; dataDirectory: string; restartBackend: boolean }) => Promise<SourceUpdateCheckResult | SourceUpdateApplyResult>;
 };
@@ -453,7 +456,10 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
     }
     catch (error) { return { jsonrpc: '2.0', id: message.id, error: { code: -32602, message: (error as Error).message } }; }
   }
-  if (message.method === 'tools/list') return result({ tools: v2Tools ?? effectiveRegistry.tools });
+  if (message.method === 'tools/list') {
+    const tools = v2Tools ?? effectiveRegistry.tools;
+    return result({ tools: options?.canListTool ? tools.filter(options.canListTool) : tools });
+  }
   if (message.method === 'tools/call') {
     try {
       if (!managed) {
@@ -468,8 +474,10 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
       if (isV2 && isKernelToolName(rawName)) {
         const exposed = v2Tools!.find(tool => tool.name === rawName);
         if (!exposed) throw new Error('MCP_TOOL_NOT_EXPOSED: ' + String(rawName));
-        const actionAnnotations = kernelToolAnnotations(rawName, message.params?.arguments);
-        options?.authorizeToolCall?.(actionAnnotations ? { ...exposed, annotations: actionAnnotations } : exposed, message.params?.arguments ?? {});
+        const rawInput = normalizeGameKernelArgs(rawName, message.params?.arguments ?? {});
+        const input = normalizeToolInput(exposed.inputSchema, rawInput);
+        const actionAnnotations = kernelToolAnnotations(rawName, input);
+        options?.authorizeToolCall?.(actionAnnotations ? { ...exposed, annotations: actionAnnotations } : exposed, input);
 
         if (rawName === OPENDESIGN_TEMPLATE_APP_NAME && clientState?.presentation) {
           validateInput(exposed.inputSchema, message.params.arguments ?? {});
@@ -484,10 +492,7 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
         }
 
         const isFinalVideo = rawName === opendesignShowVideoTool.name;
-        const definition = getKernelTool(rawName)!;
-        const rawInput = normalizeGameKernelArgs(rawName, message.params.arguments ?? {});
-        const input = normalizeToolInput(definition.inputSchema, rawInput);
-        validateInput(definition.inputSchema, input);
+        validateInput(exposed.inputSchema, input);
         const args = (input && typeof input === 'object' && !Array.isArray(input) ? { ...input } : input) as Record<string, any>;
 
         const transportName = isFinalVideo ? 'openmotion_get_project' : rawName;
@@ -585,10 +590,12 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
       const name = publicToolName(rawName);
       const exposed = effectiveRegistry.tools.find(tool => tool.name === name);
       if (!exposed) throw new Error('MCP_TOOL_NOT_EXPOSED: ' + String(rawName));
-      const actionAnnotations = name === 'openmotion_asset_manage' && message.params?.arguments?.action === 'search_models'
+      const rawInput = message.params?.arguments ?? {};
+      const input = normalizeToolInput(exposed.inputSchema, rawInput);
+      const actionAnnotations = name === 'openmotion_asset_manage' && (input as { action?: unknown })?.action === 'search_models'
         ? { readOnlyHint: true, openWorldHint: true }
-        : gameToolAnnotations(name, message.params?.arguments);
-      options?.authorizeToolCall?.(actionAnnotations ? { ...exposed, annotations: actionAnnotations } : exposed, message.params?.arguments ?? {});
+        : gameToolAnnotations(name, input);
+      options?.authorizeToolCall?.(actionAnnotations ? { ...exposed, annotations: actionAnnotations } : exposed, input);
       if (name === templatePresentationName && clientState?.presentation) {
         validateInput(exposed.inputSchema, message.params.arguments ?? {});
         const value = showTemplateRecommendations(clientState.presentation, message.params.arguments);
@@ -603,8 +610,6 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
         const internalName = legacyToolName(name);
         const finalVideo = name === finalVideoTool.name;
         const definition = finalVideo ? finalVideoTool : phase1Tools.find(tool => tool.name === publicToolName(name))!;
-        const rawInput = message.params.arguments ?? {};
-        const input = normalizeToolInput(definition.inputSchema, rawInput);
         validateInput(definition.inputSchema, input);
         const args = input && typeof input === 'object' && !Array.isArray(input) ? { ...input } : input;
         if (!options?.stateless && internalName === 'motion_open_preview' && args.target !== 'explore' && args.target !== 'templates' && args.target !== 'providers' && !args.projectId && !args.sessionId && args.action !== 'record_review') args.sessionId = selections.get(store)?.sessionId;

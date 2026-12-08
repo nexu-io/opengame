@@ -368,6 +368,18 @@ test('OpenDesign single top-level Skill references serve Kernel v2 workflow reso
   const wechatDoc = JSON.parse((await readWorkflowResource('opendesign://workflow/game/wechat', '/unused')).text);
   assert.doesNotMatch(wechatDoc.content, /Choose the \.key file under your message|panel on the right only shows the steps|QR code is shown under this message/i);
   assert.match(wechatDoc.content, /opendesign_publish\(target="wechat_minigame"/);
+  // Xiaohongshu workflow Step 4 adaptation steps must use Kernel v2 tools with no raw openmotion_game_* calls.
+  const xhsDoc = JSON.parse((await readWorkflowResource('opendesign://workflow/game/xiaohongshu', '/unused')).text);
+  assert.equal(xhsDoc.documentId, 'skills/openmotion-game/references/xiaohongshu-minitool-publish.md');
+  assert.equal(xhsDoc.toolSurface, 'opendesign_v2');
+  const xhsWorkflowIdx = xhsDoc.content.indexOf('## Agent adaptation & submission prep workflow');
+  assert.ok(xhsWorkflowIdx >= 0, 'expected Agent adaptation workflow section in xiaohongshu-minitool-publish.md');
+  const xhsAdaptationSection = xhsDoc.content.slice(xhsWorkflowIdx);
+  assert.match(xhsAdaptationSection, /opendesign_verify\(studio="game", verifier="validate"\)/);
+  assert.match(xhsAdaptationSection, /opendesign_verify\(studio="game", verifier="playtest"\)/);
+  assert.match(xhsAdaptationSection, /opendesign_project_write\(action="set_status", studio="game", status="ready"\)/);
+  assert.doesNotMatch(xhsAdaptationSection, /\bopenmotion_game_[a-z_]+\b/);
+  assert.doesNotMatch(xhsAdaptationSection, /\bopenmotion_[a-z_]+\b/);
   const legacyGame = JSON.parse((await readWorkflowResource('openmotion://workflow/game/start', '/unused')).text);
   assert.equal(legacyGame.documentId, 'skills/openmotion-game/SKILL.md');
   assert.equal(legacyGame.toolSurface, undefined);

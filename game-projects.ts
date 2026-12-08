@@ -18,6 +18,7 @@ import { assetHttp } from './gateway/asset-http.ts';
 import { gameCommunityHttp, isCommunityFeedUnavailable, loadCommunityFeed } from './gateway/game-community.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { buildPublishBundle } from './gateway/web-publish-bundle.ts';
+import type { GamePublishBundleMode } from './gateway/game-publish-bundler.ts';
 import { loadGameRemixPreload } from './gateway/game-remix-preload.ts';
 import { buildChannelExportPackage, GAME_CHANNEL_EXPORT_FORMATS, type ChannelExportOptions, type ChannelExportPackage, type GameChannelExportFormat } from './gateway/playable-exporter.ts';
 import { readCachedWebPublishShareStats } from './gateway/web-publish.ts';
@@ -47,7 +48,7 @@ import { lfsPointer } from './shared/repository-template-catalog.ts';
 import { zip } from './scripts/zip.mjs';
 import { auditOriginalRemake, renderAuditMarkdown } from './scripts/audit-original-remake.mjs';
 import { escapeHtml } from './shared/scenario-content.ts';
-import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameCreated, type GameEditableKind, type GameGenre, type GameHandoff, type GameRemixAssetOverride, type GameRemixOptions, type GameRemixState, type GameRemixStateInput, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
+import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameSelfTestInstructions, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameCreated, type GameEditableKind, type GameGenre, type GameHandoff, type GameRemixAssetOverride, type GameRemixOptions, type GameRemixState, type GameRemixStateInput, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
 import { injectGameRemixStateHtml, normalizePersistedRemixState } from './shared/game-remix-inject.ts';
 import { sanitizeExternalMcpOrigin, type ExternalMcpOrigin } from './shared/external-mcp-origin.ts';
 import { isGameCatalogListId, normalizePlaytestActions, normalizePlaytestScripts, PLAYTEST_VALID_ACTION_EXAMPLE } from './shared/game-tools.ts';
@@ -69,16 +70,18 @@ import {
   type ExternalPlayableCatalog,
   type ExternalPlayableProvider,
 } from './shared/external-playable-feed.ts';
+import { resolveRemoteFeedUrl } from './shared/remote-feed.ts';
 import {
   DEFAULT_EXTERNAL_PLAYABLE_FEED_URL,
   DEFAULT_MARKET_TRENDS_FEED_URL,
   DEFAULT_TREND_BOARD_FEED_URL,
   emptyProductTrendBoardCatalog,
   isValidMarketTrendsFeedPayload,
-  normalizeSafePublicHttpsUrl,
   parseProductTrendBoardCatalog,
   type ProductTrendBoardCatalog,
 } from './shared/trend-board-feed.ts';
+
+export { resolveRemoteFeedUrl };
 
 const templatesRoot = fileURLToPath(new URL('./templates/games/', import.meta.url));
 const kitsRoot = fileURLToPath(new URL('./templates/game-kits/', import.meta.url));
@@ -90,8 +93,6 @@ const LOCAL_FEED_TTL_MS = 30 * 1000;
 // short window so requests never re-wait on the 5 s fetch timeout while the remote stays down.
 const REMOTE_FEED_FAILURE_TTL_MS = 60 * 1000;
 const REMOTE_FEED_MAX_BYTES = 1024 * 1024;
-const REMOTE_FEED_OFF_VALUES = new Set(['off', 'local', 'none', '0', 'false']);
-const TRUTHY_FLAG_VALUES = new Set(['1', 'true', 'yes', 'on']);
 const EXTERNAL_COVER_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const EXTERNAL_COVER_FAILURE_TTL_MS = 60 * 1000;
 const EXTERNAL_COVER_FETCH_TIMEOUT_MS = 3500;
@@ -101,35 +102,6 @@ const EXTERNAL_COVER_ALLOWED_MIMES = new Set(['image/webp', 'image/avif', 'image
 const externalCoverCache = new Map<string, { data: Buffer; contentType: string; expiresAt: number }>();
 const externalCoverFailures = new Map<string, number>();
 const externalCoverInflight = new Map<string, Promise<{ data: Buffer; contentType: string } | null>>();
-
-function isAutomatedTestRuntime(): boolean {
-  return Boolean(
-    process.env.NODE_TEST_CONTEXT
-    || process.env.VITEST
-    || process.execArgv.includes('--test'),
-  );
-}
-
-/**
- * Resolve a hosted feed URL from its env override or the default R2 CDN URL.
- * Automated tests default to local-only snapshots unless the env var is explicitly configured,
- * and operators can force local-only mode with `OPENGAME_FEEDS_OFFLINE=1` or `<ENV>=off`.
- */
-export function resolveRemoteFeedUrl(envVarName: string, defaultUrl: string): string {
-  const offlineFlag = process.env.OPENGAME_FEEDS_OFFLINE?.trim().toLowerCase() ?? '';
-  if (TRUTHY_FLAG_VALUES.has(offlineFlag)) {
-    return '';
-  }
-  const explicit = process.env[envVarName]?.trim();
-  if (explicit) {
-    if (REMOTE_FEED_OFF_VALUES.has(explicit.toLowerCase())) return '';
-    return normalizeSafePublicHttpsUrl(explicit) ?? '';
-  }
-  if (isAutomatedTestRuntime()) {
-    return '';
-  }
-  return normalizeSafePublicHttpsUrl(defaultUrl) ?? '';
-}
 
 async function readBoundedResponseBody(response: Response, maxBytes: number): Promise<Buffer | null> {
   const declared = Number(response.headers.get('content-length'));
@@ -1418,9 +1390,9 @@ function templateOverrideSummary(
 /** Edit steps for a playable template copy: minimal in-place edits for source templates, clean replaceAll rebuild for compiled bundles. */
 export function remixCopyEditSteps(gameId: string, editableKind: GameEditableKind = 'source'): string {
   if (editableKind === 'compiled-bundle') {
-    return `This copy currently holds a pre-compiled engine bundle (editableKind="compiled-bundle") that cannot be safely patched in place for custom mechanics, theme, art, or aspect-ratio overhauls. Do NOT patch minified bundle files: read opendesign://workflow/game/start, call opendesign_project_write(action="set_status", studio="game", projectId="${gameId}", status="building"), and replace the compiled bundle cleanly from scratch with opendesign_file_write(action="write", studio="game", projectId="${gameId}", files=[...], params={replaceAll:true}) so all stale compiled bundle files are removed cleanly while preserving game.json and existing cover. Verify with opendesign_verify(studio="game", projectId="${gameId}", verifier="validate") and verifier="playtest" (plus verifier="simulate" only when hasLogicModule=true), recapture the cover with opendesign_studio_action(studio="game", action="capture_cover", projectId="${gameId}"), and update metadata with opendesign_project_write(action="update_meta", studio="game", projectId="${gameId}").`;
+    return `This copy currently holds a pre-compiled engine bundle (editableKind="compiled-bundle") that cannot be safely patched in place for custom mechanics, theme, art, or aspect-ratio overhauls. Do NOT patch minified bundle files: read opendesign://workflow/game/start, call opendesign_project_write(action="set_status", studio="game", projectId="${gameId}", status="building"), and replace the compiled bundle cleanly from scratch with opendesign_file_write(action="write", studio="game", projectId="${gameId}", files=[...], params={replaceAll:true}) so all stale compiled bundle files are removed cleanly while preserving game.json and existing cover. Verify with opendesign_verify(studio="game", projectId="${gameId}", verifier="validate") and opendesign_verify(studio="game", projectId="${gameId}", verifier="playtest", params={requireSelfTests:true}). ${gameSelfTestInstructions} Then recapture the cover with opendesign_studio_action(studio="game", action="capture_cover", projectId="${gameId}"), and update metadata with opendesign_project_write(action="update_meta", studio="game", projectId="${gameId}").`;
   }
-  return `The copy is already playable and open for the user, so keep it playable while you work: do NOT set its status to "building" and do NOT rewrite the game from scratch. Inspect only what the request touches with opendesign_project_read(action="get", studio="game", projectId="${gameId}") and opendesign_file_read(studio="game", projectId="${gameId}", path=...), then make the smallest in-place edits with opendesign_file_write(action="write", studio="game", projectId="${gameId}", files=[...]). Read opendesign://workflow/game/start (or a specific section) only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once: opendesign_verify(studio="game", projectId="${gameId}", verifier="validate"), then a single opendesign_verify(studio="game", projectId="${gameId}", verifier="playtest") (plus verifier="simulate" only when logic.js changed and the game has a deterministic logic.js module, i.e. hasLogicModule=true). Recapture the cover with opendesign_studio_action(studio="game", action="capture_cover", projectId="${gameId}") only when the change alters what the cover shows, and call opendesign_project_write(action="update_meta", studio="game", projectId="${gameId}") only when the title or controls changed.`;
+  return `The copy is already playable and open for the user, so keep it playable while you work: do NOT set its status to "building" and do NOT rewrite the game from scratch. Inspect only what the request touches with opendesign_project_read(action="get", studio="game", projectId="${gameId}") and opendesign_file_read(studio="game", projectId="${gameId}", path=...), then make the smallest in-place edits with opendesign_file_write(action="write", studio="game", projectId="${gameId}", files=[...]). Read opendesign://workflow/game/start (or a specific section) only when the change needs new mechanics, newly generated media, or a structure you cannot follow from the files. Verify once: opendesign_verify(studio="game", projectId="${gameId}", verifier="validate"), then a single opendesign_verify(studio="game", projectId="${gameId}", verifier="playtest", params={requireSelfTests:true}). ${gameSelfTestInstructions} Recapture the cover with opendesign_studio_action(studio="game", action="capture_cover", projectId="${gameId}") only when the change alters what the cover shows, and call opendesign_project_write(action="update_meta", studio="game", projectId="${gameId}") only when the title or controls changed.`;
 }
 function instruction(game: GameCard, brief: GameBrief, remix = false, templateContext?: TemplateInstructionContext) {
   const summary = [brief.style && `${brief.style} style`, brief.genre && gameGenreLabels[brief.genre].toLowerCase(), brief.setting && `${brief.setting} setting`].filter(Boolean).join(', ');
@@ -1443,7 +1415,7 @@ function instruction(game: GameCard, brief: GameBrief, remix = false, templateCo
   const remakeDirective = remix && hasOriginalRemakeIntent(brief.prompt, { isTemplateContext: true })
     ? '\nClean-Room Original Remake intent detected on remix: ALSO read opendesign://workflow/game/remake, run opendesign_verify(studio="game", verifier="compliance", projectId=..., params={triage:true}) first before rewriting, and complete the detached clean-room workflow only if template/copyright risks are present.'
     : '';
-  return `Use the OpenDesign Game Studio workflow to ${remix ? 'remix' : 'build'} game ${game.id} in this workspace. Read opendesign://workflow/game/start and opendesign_project_read(action="get", studio="game", projectId="${game.id}"). Brief: ${summary ? summary + '. ' : ''}${prompt}${remakeDirective}\nBuild a single-player game. ${assetInstructions} Follow the workflow: opendesign_project_write(action="set_status", studio="game", projectId="${game.id}", status="building"), author files via opendesign_file_write(action="write", studio="game", projectId="${game.id}"), verify via opendesign_verify(studio="game", projectId="${game.id}", verifier="validate") and verifier="playtest" (only call verifier="simulate" when the game has a deterministic logic.js module, i.e. hasLogicModule=true), capture a game-only cover with opendesign_studio_action(studio="game", action="capture_cover", projectId="${game.id}"), update metadata via opendesign_project_write(action="update_meta", studio="game", projectId="${game.id}"), then set ready (and call opendesign_publish(target="local_market", action="publish", studio="game", projectId="${game.id}") only when the user explicitly asks to publish). Never operate the user's visible browser or desktop.`;
+  return `Use the OpenDesign Game Studio workflow to ${remix ? 'remix' : 'build'} game ${game.id} in this workspace. Read opendesign://workflow/game/start and opendesign_project_read(action="get", studio="game", projectId="${game.id}"). Brief: ${summary ? summary + '. ' : ''}${prompt}${remakeDirective}\nBuild a single-player game. ${assetInstructions} Follow the workflow: opendesign_project_write(action="set_status", studio="game", projectId="${game.id}", status="building"), author files via opendesign_file_write(action="write", studio="game", projectId="${game.id}"), verify via opendesign_verify(studio="game", projectId="${game.id}", verifier="validate") and verifier="playtest" with params={requireSelfTests:true}. ${gameSelfTestInstructions} Then capture a game-only cover with opendesign_studio_action(studio="game", action="capture_cover", projectId="${game.id}"), update metadata via opendesign_project_write(action="update_meta", studio="game", projectId="${game.id}"), then set ready (and call opendesign_publish(target="local_market", action="publish", studio="game", projectId="${game.id}") only when the user explicitly asks to publish). Never operate the user's visible browser or desktop.`;
 }
 export const starterLogic = `export const meta = { minPlayers: 1, maxPlayers: 4, tickRate: 20, serverTick: true };
 export function setup(ctx, players) { return { scores: Object.fromEntries(players.map(id => [id, 0])) }; }
@@ -1943,16 +1915,21 @@ export function gameRoomEntryErrors(source:string):string[] {
 }
 function readsRoomQuery(source:string) {return /(?:URLSearchParams|searchParams)/.test(source)&&/(?:\.get\s*\(\s*["'`]room["'`]|\broom\s*[:},])/.test(source);}
 
-export function normalizeSelfTestAssertions(raw: unknown): Array<{ name: string; passed: boolean; expected: string; actual: unknown; reason?: string }> {
-  if (!raw || typeof raw !== 'object') return [];
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.__error === 'string') {
-    return [{ name: 'selfTest', passed: false, expected: 'window.__omGame.runSelfTests() succeeds', actual: obj.__error, reason: obj.__error }];
+export function normalizeSelfTestAssertions(raw: unknown, required = false): Array<{ name: string; passed: boolean; expected: string; actual: unknown; reason?: string }> {
+  const failure = (reason: string, actual: unknown = null) =>
+    [{ name: 'selfTest', passed: false, expected: '1–50 named checks from window.__omGame.runSelfTests()', actual, reason }];
+  if ((!raw || typeof raw !== 'object') && !required) return [];
+  if (!raw || typeof raw !== 'object') {
+    return failure('Define window.__omGame.runSelfTests() and return a non-empty map of named { pass, detail } checks.');
   }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.__error === 'string') return failure(obj.__error, obj.__error);
   const rows: Array<{ name: string; passed: boolean; expected: string; actual: unknown; reason?: string }> = [];
   const pushItem = (name: string, entry: unknown) => {
     const cleanName = String(name || 'check').slice(0, 80);
-    if (typeof entry === 'boolean') {
+    if (required && (!name.trim() || !entry || typeof entry !== 'object' || typeof (entry as Record<string, unknown>).pass !== 'boolean')) {
+      rows.push({ name: `selfTest:${cleanName}`, passed: false, expected: 'a named { pass: boolean } check', actual: entry, reason: 'Name this check and return a boolean pass value.' });
+    } else if (typeof entry === 'boolean') {
       rows.push({ name: `selfTest:${cleanName}`, passed: entry, expected: 'self-test passes', actual: entry, ...(entry ? {} : { reason: 'Self-test returned false' }) });
     } else if (entry && typeof entry === 'object') {
       const rec = entry as Record<string, unknown>;
@@ -1967,17 +1944,26 @@ export function normalizeSelfTestAssertions(raw: unknown): Array<{ name: string;
       });
     }
   };
-  if (Array.isArray(raw)) {
-    raw.forEach((entry, idx) => pushItem(String((entry as any)?.name ?? idx), entry));
-  } else if (Array.isArray(obj.checks)) {
-    obj.checks.forEach((entry, idx) => pushItem(String((entry as any)?.name ?? idx), entry));
+  const checks = Array.isArray(raw) ? raw : Array.isArray(obj.checks) ? obj.checks : null;
+  if (checks) {
+    checks.forEach((entry, index) => {
+      const name = required ? (typeof entry?.name === 'string' ? entry.name : '') : String(entry?.name ?? index);
+      pushItem(name, entry);
+    });
   } else {
     for (const [key, value] of Object.entries(obj)) {
-      if (key === 'passed' || key === 'pass') continue;
+      if ((key === 'passed' || key === 'pass') && (!required || typeof value === 'boolean')) continue;
       pushItem(key, value);
     }
   }
-  return rows.slice(0, 50);
+  if (!required) return rows.slice(0, 50);
+  if (!rows.length || rows.length > 50) {
+    return failure('Return between one and 50 named self-test checks.', rows.length);
+  }
+  if ((obj.passed === false || obj.pass === false) && rows.every(row => row.passed)) {
+    return failure('The suite reported failure without a failing check. Include the failed rule and its expected result.');
+  }
+  return rows;
 }
 
 export function normalizeKinematicsAssertions(raw: unknown): Array<{ name: string; passed: boolean; expected: string; actual: unknown; reason?: string }> {
@@ -2179,6 +2165,7 @@ export function gamePlaytestAssertions(input: {
   expectedPhase?:string;
   autoJoin?:{joined:boolean;elapsedMs:number|null};
   selfTests?:unknown;
+  requireSelfTests?:boolean;
   visualCheck?:PlaytestVisualCheck;
   criticalAssetFailures?:Array<{url:string;error:string;resourceType?:string}>;
   containerAudit?:PlaytestContainerAudit;
@@ -2289,7 +2276,7 @@ export function gamePlaytestAssertions(input: {
       ...(p.passed ? {} : { reason: p.detail }),
     })) : []),
     ...normalizeKinematicsAssertions(input.after?.stats?.kinematics),
-    ...normalizeSelfTestAssertions(input.selfTests),
+    ...normalizeSelfTestAssertions(input.selfTests, input.requireSelfTests),
   ];
 }
 
@@ -2556,10 +2543,17 @@ type StoredGame = GameCard & {
   rawPrompt?: string;
   kit?: 'coop-3d' | 'arcade-2d' | 'starter';
   pristineTemplateCopy?: boolean;
+  selfTestVerification?: { checkId: string; passed: boolean };
   metadataEdited?: boolean;
   originSurface?: 'studio' | 'external_mcp';
   sidebarHidden?: boolean;
 };
+function assertGameSelfTestsPassed(game: StoredGame) {
+  if (game.selfTestVerification?.passed === false) {
+    throw new GameError('Pass playtest with requireSelfTests=true on the changed game before delivering it. Fix any failed checks and rerun playtest.', 409, 'GAME_SELF_TEST_FAILED', false);
+  }
+}
+
 type GameMetaPatch = Pick<Partial<GameCard>, 'title' | 'description' | 'controls' | 'cover' | 'i18n' | 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'> & { ads?: GameAdsManifest | null };
 type Viewer = { plays: number; reaction: -1 | 0 | 1; favorite: boolean };
 
@@ -2865,6 +2859,7 @@ export class GameProjects {
       kit: _kit,
       trailer: _storedTrailer,
       pristineTemplateCopy: _pristineTemplateCopy,
+      selfTestVerification: _selfTestVerification,
       metadataEdited: _metadataEdited,
       shareStats: _storedShareStats,
       originSurface: _originSurface,
@@ -3603,7 +3598,7 @@ export class GameProjects {
       ...(options.includeMarkdown !== false ? { markdownReport: renderAuditMarkdown(report) } : {}),
     };
   }
-  async exportZip(id: string, options: { maxBytes?: number } = {}): Promise<{ filename: string; data: Buffer }> {
+  async exportZip(id: string, options: { maxBytes?: number; bundle?: GamePublishBundleMode } = {}): Promise<{ filename: string; data: Buffer }> {
     const offlineServeScript = `import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -3675,6 +3670,7 @@ server.listen(port, '127.0.0.1', () => {
         sourcePath: dir,
         entryPath: 'index.html',
         maxBytes: maxExportBytes,
+        ...(options?.bundle ? { bundleMode: options.bundle } : {}),
       });
       entries = bundle.files.map(item => ({ name: item.file, data: item.data }));
     } catch (error) {
@@ -3947,7 +3943,7 @@ server.listen(port, '127.0.0.1', () => {
   async write(
     id: string,
     files: { path: string; content: string }[],
-    options: { deletePaths?: string[]; replaceAll?: boolean } = {},
+    options: { deletePaths?: string[]; replaceAll?: boolean; requireSelfTests?: boolean } = {},
   ) {
     return this.mutate(async () => {
       const { dir } = await this.locate(id, true);
@@ -3959,7 +3955,7 @@ server.listen(port, '127.0.0.1', () => {
     dir: string,
     files: { path: string; content: string }[],
     title?: string,
-    options: { deletePaths?: string[]; replaceAll?: boolean } = {},
+    options: { deletePaths?: string[]; replaceAll?: boolean; requireSelfTests?: boolean } = {},
   ) {
     const replaceAll = options.replaceAll === true;
     if (options.replaceAll !== undefined && typeof options.replaceAll !== 'boolean') {
@@ -4073,6 +4069,9 @@ server.listen(port, '127.0.0.1', () => {
       })
       || removals.some(removal => !nonPlayableAuxiliaryPath.test(removal.rel) && !isGameTuningFilePath(removal.rel));
     if (title === undefined && modifiesPlayableSource) {
+      if (options.requireSelfTests || stored.selfTestVerification) {
+        stored.selfTestVerification = { checkId: randomUUID(), passed: false };
+      }
       delete stored.pristineTemplateCopy;
       delete stored.editableKind;
       if (replaceAll) {
@@ -4391,6 +4390,7 @@ server.listen(port, '127.0.0.1', () => {
   async status(id: string, status: unknown) { return this.mutate(async () => {
     if (typeof status !== 'string' || !['building','ready','failed'].includes(status)) throw new GameError('Invalid game status');
     const { dir } = await this.locate(id, true), game = await jsonFile<StoredGame>(path.join(dir,'game.json'));
+    if (status === 'ready') assertGameSelfTestsPassed(game);
     if (status === 'building' || status === 'failed') delete game.pristineTemplateCopy;
     // Re-confirming the current status, or delivering a pristine template copy as-is (draft -> ready with its files
     // untouched), changes no content, so it keeps updatedAt: the studio reads updatedAt > createdAt as "the player
@@ -4407,6 +4407,7 @@ server.listen(port, '127.0.0.1', () => {
     const { dir } = await this.locate(id, true), validation = await this.validate(id);
     if (!validation.passed) throw new GameError('Game validation failed: ' + JSON.stringify(validation.diagnostics), 409, 'GAME_VALIDATION_FAILED', false);
     const game = await jsonFile<StoredGame>(path.join(dir,'game.json'));
+    assertGameSelfTestsPassed(game);
     const warnings: string[] = [...validation.warnings];
     const prompt = game.rawPrompt ?? game.description;
     if (game.title === prompt || game.title === prompt.slice(0,80)) warnings.push('The title still matches the raw prompt; set a concise title with openmotion_game_update_meta.');
@@ -4457,7 +4458,9 @@ server.listen(port, '127.0.0.1', () => {
       }
       tick=Math.min(tick,maxTicks);
       if(timeline.at(-1)?.tick!==tick){if(timeline.length>=100)timeline.splice(1,1);timeline.push({tick,state:runtime.summary(ids[0])});}
-      return {id,players,maxTicks,result:{...runtime.over(),tick},timeline,scope:'Deterministic logic-only simulation with ordinary validated inputs; not browser, rendering or human acceptance.'};
+      return {id,players,maxTicks,result:{...runtime.over(),tick},timeline,scope:runtime.meta.simulationScope === 'rule-observations'
+        ? 'Deterministic replay of observations passed to production rules. Covers rule decisions; excludes the mechanics that produce those observations.'
+        : 'Deterministic logic-only simulation with ordinary validated inputs; not browser, rendering or human acceptance.'};
     } catch (error) {
       if (error instanceof GameError) throw error;
       throw new GameError(`logic.js simulation failed: ${error instanceof Error ? error.message : String(error)}`, 400, 'GAME_LOGIC_RUNTIME_ERROR', false);
@@ -4649,7 +4652,7 @@ server.listen(port, '127.0.0.1', () => {
     const game=await this.updateMeta(id,{cover:'assets/cover.png'});
     return {game,cover:'assets/cover.png',screenshotPath:result.clients[0].screenshotPath,width:viewport.width,height:viewport.height,diagnostics:result.clients[0]};
   }
-  async playtest(id: string, options: {clients?:number;scripts?:GameBrowserAction[][]|GameBrowserAction[];durationMs?:number;room?:string;movementThreshold?:number;expectedPhase?:string;waitForReadyMs?:number;viewport?:Partial<GameViewport>;query?:string|Record<string,string|number|boolean>;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}) {
+  async playtest(id: string, options: {clients?:number;scripts?:GameBrowserAction[][]|GameBrowserAction[];durationMs?:number;room?:string;movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;query?:string|Record<string,string|number|boolean>;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}) {
     const clients=options.clients??1,duration=options.durationMs??3000;
     if(!Number.isInteger(clients)||clients<1||clients>4)throw new GameError('clients must be 1–4', 400, 'GAME_SCRIPT_INVALID', false);
     if(!Number.isInteger(duration)||duration<0||duration>60000)throw new GameError('durationMs must be 0–60000', 400, 'GAME_SCRIPT_INVALID', false);
@@ -4660,6 +4663,7 @@ server.listen(port, '127.0.0.1', () => {
     if(options.movementThreshold!==undefined&&(!Number.isFinite(options.movementThreshold)||options.movementThreshold<0||options.movementThreshold>100))throw new GameError('movementThreshold must be 0–100', 400, 'GAME_SCRIPT_INVALID', false);
     if(options.expectedPhase!==undefined&&(typeof options.expectedPhase!=='string'||!options.expectedPhase||options.expectedPhase.length>64))throw new GameError('Invalid expectedPhase', 400, 'GAME_SCRIPT_INVALID', false);
     if(options.waitForReadyMs!==undefined&&(!Number.isInteger(options.waitForReadyMs)||options.waitForReadyMs<0||options.waitForReadyMs>30000))throw new GameError('waitForReadyMs must be 0–30000', 400, 'GAME_SCRIPT_INVALID', false);
+    if (options.requireSelfTests !== undefined && typeof options.requireSelfTests !== 'boolean') throw new GameError('requireSelfTests must be a boolean', 400, 'GAME_SCRIPT_INVALID', false);
     const queryParams = normalizePlaytestQuery(options.query);
     const current = await this.get(id);
     const viewport = gameViewportFor(current, options.viewport);
@@ -4668,7 +4672,26 @@ server.listen(port, '127.0.0.1', () => {
     const explicitScriptInputs = Array.from({ length: clients }, (_, i) =>
       Boolean(normalizedScripts?.[i]?.some(a => a.type === 'key' || a.type === 'mouse' || a.type === 'action')),
     );
-    return this.runBrowser(id,clients,scripts,duration,options.room,false,{...options,queryParams,viewport,explicitScriptInputs});
+    const started = options.requireSelfTests && current.source === 'mine' ? await this.mutate(async () => {
+      const { dir } = await this.locate(id, true);
+      const game = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
+      if (!game.selfTestVerification) return null;
+      const checkId = randomUUID();
+      game.selfTestVerification = { checkId, passed: false };
+      await this.save(id, game);
+      return { checkId, revision: game.updatedAt };
+    }) : null;
+    const result = await this.runBrowser(id,clients,scripts,duration,options.room,false,{...options,queryParams,viewport,explicitScriptInputs});
+    if (started) await this.mutate(async () => {
+      const { dir } = await this.locate(id, true);
+      const game = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
+      if (game.selfTestVerification?.checkId !== started.checkId || game.updatedAt !== started.revision) {
+        throw new GameError('The game changed or a newer playtest started. Pass playtest with requireSelfTests=true on the latest version.', 409, 'GAME_SELF_TEST_FAILED', false);
+      }
+      game.selfTestVerification.passed = true;
+      await this.save(id, game);
+    });
+    return result;
   }
   private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close'},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
     if(report.consoleErrors.length||report.failedRequests.length)throw new GameError('Game failed to load for recording: '+[...report.consoleErrors,...report.failedRequests.map(r=>r.error+' '+r.url)].join('; ').slice(0,1200));
@@ -4767,7 +4790,7 @@ server.listen(port, '127.0.0.1', () => {
     return anyAudioMuxed;
   }
 
-  private async runBrowser(id: string, clients: number, scripts: GameBrowserAction[][], durationMs: number, requestedRoom: string | undefined, cover: boolean, expectations: {movementThreshold?:number;expectedPhase?:string;waitForReadyMs?:number;viewport?:Partial<GameViewport>;explicitScriptInputs?:boolean[];queryParams?:URLSearchParams;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}, recording?:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close'}) {
+  private async runBrowser(id: string, clients: number, scripts: GameBrowserAction[][], durationMs: number, requestedRoom: string | undefined, cover: boolean, expectations: {movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;explicitScriptInputs?:boolean[];queryParams?:URLSearchParams;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}, recording?:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close'}) {
     const located=await this.locate(id,!recording),dir=recording?.root??located.dir,game=await this.get(id);
     if(clients>game.maxPlayers)throw new GameError('Requested clients exceed game capacity', 400, 'GAME_SCRIPT_INVALID', false);
     const viewport = gameViewportFor(game, expectations.viewport);
@@ -4973,21 +4996,27 @@ server.listen(port, '127.0.0.1', () => {
         catch(error){return {state:null,error:String(error)};}
       };
       const runSelfTests = async (page: Page) => {
+        let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
           return await Promise.race([
-            page.evaluate(async () => {
+            page.evaluate(async (required) => {
               const hook = (window as any).__omGame;
-              const fn = typeof hook?.runSelfTests === 'function' ? hook.runSelfTests : typeof hook?.runSelfTest === 'function' ? hook.runSelfTest : null;
+              const fn = typeof hook?.runSelfTests === 'function' ? hook.runSelfTests : !required && typeof hook?.runSelfTest === 'function' ? hook.runSelfTest : null;
               if (!fn) return null;
-              const raw = await fn();
+              const raw = await fn.call(hook);
               const json = JSON.stringify(raw);
-              if (!json || json.length > 65536) throw Error('Self-test result exceeds 64 KiB');
+              if (!json || json.length > 65536) throw Error('Return a serializable self-test result under 64 KiB');
+              if (required && json === 'null') throw Error('Return named self-test checks instead of null');
               return JSON.parse(json);
+            }, expectations.requireSelfTests === true),
+            new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(new Error('window.__omGame.runSelfTests() timed out after 10000ms')), 10000);
             }),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('window.__omGame.runSelfTests() timed out after 10000ms')), 10000)),
           ]);
         } catch (error) {
           return { __error: String(error) };
+        } finally {
+          clearTimeout(timeout);
         }
       };
       await Promise.all(pages.map(page=>page.waitForFunction(()=>{const hook=(window as any).__omGame;if(!hook)return true;const state=typeof hook.getState==='function'?hook.getState():typeof hook.state==='function'?hook.state():undefined;return state!==null;},{timeout:timeouts.hookStateTimeoutMs}).catch(()=>{})));
@@ -5380,8 +5409,15 @@ server.listen(port, '127.0.0.1', () => {
           await page.setViewport({width:390,height:844,deviceScaleFactor:1});
           await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
           const mobile=await page.evaluate(()=>({width:innerWidth,height:innerHeight,scrollWidth:Math.max(document.documentElement.scrollWidth,document.body.scrollWidth),overflowElements:[...document.querySelectorAll('body > *')].filter(e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&(r.left< -1||r.right>innerWidth+1);}).map(e=>e.id||e.tagName).slice(0,10)}));
-          assertions=gamePlaytestAssertions({before:before[i],after:authoritative,clients,script:scripts[i],mobile,movementThreshold:expectations.movementThreshold,expectedPhase:expectations.expectedPhase,autoJoin:game.multiplayer?reports[i].autoJoin:undefined,selfTests,visualCheck,criticalAssetFailures:reports[i].criticalAssetFailures,containerAudit:i===0?containerAuditResult:undefined,audioAudit,personaReport:i===0?personaReportResult:undefined});
+          assertions=gamePlaytestAssertions({before:before[i],after:authoritative,clients,script:scripts[i],mobile,movementThreshold:expectations.movementThreshold,expectedPhase:expectations.expectedPhase,autoJoin:game.multiplayer?reports[i].autoJoin:undefined,selfTests,requireSelfTests:expectations.requireSelfTests,visualCheck,criticalAssetFailures:reports[i].criticalAssetFailures,containerAudit:i===0?containerAuditResult:undefined,audioAudit,personaReport:i===0?personaReportResult:undefined});
           await page.setViewport(viewport);
+          if (expectations.requireSelfTests) {
+            const failed = assertions.filter(check => check.name.startsWith('selfTest') && !check.passed);
+            if (failed.length) {
+              const details = failed.map(check => `${check.name}: ${check.reason}`).join('; ').slice(0, 1600);
+              throw new GameError(`Client ${i + 1} self-tests failed. ${details} Fix the checks and rerun playtest with requireSelfTests=true.`, 422, 'GAME_SELF_TEST_FAILED', false);
+            }
+          }
         }
         let contactSheet: { path: string; legend: string; grid: { cols: number; rows: number } } | null = null;
         if (!cover && clientScreenshots[i].length >= 2) {
@@ -5464,7 +5500,7 @@ server.listen(port, '127.0.0.1', () => {
 export class GameRuntime {
   private context: vm.Context;
   private optionalExports = new Set<string>();
-  meta: { minPlayers: number; maxPlayers: number; tickRate: number };
+  meta: { minPlayers: number; maxPlayers: number; tickRate: number; simulationScope?: string };
   constructor(source: string, seed: string) {
     const ast = parseModule(source, { ecmaVersion: 'latest', sourceType: 'module' });
     const inspect = (node: any): void => {
@@ -5546,8 +5582,9 @@ function isPlaytestArtifact(relative: string) { return /^assets\/playtests(?:\/|
 
 /**
  * The community feed for the read-only MCP tool. It reads through the server's own loader (`gateway/game-community.ts`):
- * the remote collection when `OPENGAME_COMMUNITY_FEED_URL` is set, else the shipped snapshot, with the same contract
- * check and cache, so the Agent and the Community tab see the same posts.
+ * the hosted R2 feed by default outside automated tests (overridable via `OPENGAME_COMMUNITY_FEED_URL`, or disabled
+ * with `off` / `OPENGAME_FEEDS_OFFLINE=1`), else the shipped snapshot, with the same contract check and cache, so
+ * the Agent and the Community tab see the same posts.
  */
 async function loadCommunityFeedItems(): Promise<{ items: CommunityFeedItem[]; source: 'bundled' | 'remote' }> {
   try {
@@ -5570,7 +5607,7 @@ export async function queryGameCommunityFeed(query: CommunityFeedQuery) {
   }
 }
 
-export async function dispatchGameTool(name: string, args: any, workspace: string, runtimeRoot?: string) {
+export async function dispatchGameTool(name: string, args: any, workspace: string, runtimeRoot?: string, options?: { requireSelfTests?: boolean }) {
   // The community feed is workspace-independent: answer before any game service is created.
   if (/^(?:openmotion|motion)_game_community$/.test(name)) return queryGameCommunityFeed(args ?? {});
   const service = gameProjectsFor(workspace, runtimeRoot);
@@ -5586,6 +5623,7 @@ export async function dispatchGameTool(name: string, args: any, workspace: strin
       return service.write(args.id, args.files, {
         ...(args.deletePaths !== undefined ? { deletePaths: args.deletePaths } : {}),
         ...(args.replaceAll !== undefined ? { replaceAll: args.replaceAll } : {}),
+        requireSelfTests: options?.requireSelfTests,
       });
     case 'capture_cover': return service.captureCover(args.id,args);
     case 'trailer': if(args.action==='start')return service.startTrailer(args.id,{mode:args.mode});if(args.action==='status')return service.trailer(args.id);throw new GameError('Trailer action must be start or status');
@@ -5775,8 +5813,15 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         return true;
       }
       const target = url.searchParams.get('target');
+      const rawBundle = url.searchParams.get('bundle');
+      if (rawBundle !== null && rawBundle !== 'default' && rawBundle !== 'es2017') {
+        return json(400, { error: 'Unsupported bundle mode' });
+      }
       const maxExportBytes = target === 'playgama' ? PLAYGAMA_MAX_ARCHIVE_MB * 1024 * 1024 : 64 * 1024 * 1024;
-      const archive = await service.exportZip(id, { maxBytes: maxExportBytes });
+      const archive = await service.exportZip(id, {
+        maxBytes: maxExportBytes,
+        ...(rawBundle === 'es2017' ? { bundle: 'es2017' as const } : {}),
+      });
       res.writeHead(200, {
         'Content-Type': 'application/zip',
         'Content-Length': archive.data.length,

@@ -540,7 +540,6 @@ export function SuperAgentWorkspace({
   requestedGameId = null,
   browseGameTemplates = false,
   isGameStudioRoute,
-  pricingInWorkspaceHeader = false,
   onBack,
   onChangeRequestedMode,
   onChatIdChange,
@@ -566,7 +565,6 @@ export function SuperAgentWorkspace({
   requestedGameId?: string | null;
   browseGameTemplates?: boolean;
   isGameStudioRoute?: boolean;
-  pricingInWorkspaceHeader?: boolean;
   onBack?: () => void;
   onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null) => void;
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
@@ -2663,9 +2661,8 @@ export function SuperAgentWorkspace({
       if (!game.external && overrides) {
         return handleRemixGame(game, overrides);
       }
-      const displayTitle = localizedGameTitle(game, locale);
       setGameTemplateSeed({ id: ++handoffSeqRef.current, game });
-      showToast(t('Remix · {title}', { title: displayTitle }), 'info', 'feedback');
+      showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
       return;
     }
 
@@ -3397,7 +3394,6 @@ export function SuperAgentWorkspace({
             requestedDesignModule={requestedDesignModule}
             browseGameTemplates={browseGameTemplates}
             isGameStudioRoute={isGameStudioRoute}
-            pricingInWorkspaceHeader={pricingInWorkspaceHeader}
             playingGameId={playingGameId}
             externalMirrorGame={externalMirrorGame}
             takingOverExternalGame={takingOverExternalGame}

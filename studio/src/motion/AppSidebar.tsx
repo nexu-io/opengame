@@ -134,11 +134,10 @@ const FLYOUT_MIN_HEIGHT_PX = 416;
 
 const STUDIOS_EXPANDED_STORAGE_KEY = 'openmotion.app-sidebar.studios-expanded';
 
+/** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */
 const SIDEBAR_STUDIO_ORDER: readonly string[] = [
   'game',
-  'ads',
   'motion',
-  'design',
   'cinema',
   'shorts',
   'marketing',
@@ -411,8 +410,8 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
   return (
     <div className="om-app-sidebar-tasks" aria-busy={loading} onPointerEnter={onPointerEnter}>
       {pinned.length > 0 && (
-        <section className="om-sa-chat-group" aria-label={t('Pinned')}>
-          <h2 className="om-sa-chat-group-title">{t('Pinned')}</h2>
+        <section className="om-sa-chat-group" aria-label={t('Pinned', undefined, 'sidebar')}>
+          <h2 className="om-sa-chat-group-title">{t('Pinned', undefined, 'sidebar')}</h2>
           {pinned.map(renderTaskRow)}
         </section>
       )}
@@ -554,12 +553,12 @@ export function AppSidebar({
   onNotify,
   onCollapse,
   onAfterNavigate,
-  showPricing = false,
+  onPricingCheckout,
   inDrawer = false,
 }: AppNavigationProps & {
   onCollapse: () => void;
   onAfterNavigate?: () => void;
-  showPricing?: boolean;
+  onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
 }) {
   const { t } = useI18n();
@@ -1022,9 +1021,7 @@ export function AppSidebar({
             type="button"
             className="om-nav-item om-app-brand"
             aria-label={brand.editorName}
-            onPointerEnter={() => prefetchStudioTarget('agent')}
-            onFocus={() => prefetchStudioTarget('agent')}
-            onClick={() => navigateAndClose(onNewTask)}
+            onClick={() => navigateAndClose(() => onOpenPage('explore'))}
           >
             <BrandLogo variant="editor" compact />
           </Button>
@@ -1391,11 +1388,9 @@ export function AppSidebar({
         />
       </div>
 
-      {showPricing && (
-        <div className="om-app-sidebar-upgrade" onPointerEnter={() => scheduleCloseFlyout(70)}>
-          <PricingEntry trackingPage={trackingPage} layout="sidebar" />
-        </div>
-      )}
+      <div className="om-app-sidebar-upgrade" onPointerEnter={() => scheduleCloseFlyout(70)}>
+        <PricingEntry trackingPage={trackingPage} layout="sidebar" onCheckout={onPricingCheckout} />
+      </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <div className="om-app-sidebar-foot-account">
           <ApplicationAccountMenu
@@ -1419,8 +1414,6 @@ export function AppCollapsedTopBar({
   sidebarCollapsed = true,
   variant = 'bar',
   overDarkHero = false,
-  hidePricing = false,
-  currentPage,
   onExpand,
   onNewTask,
   onSelectChat,
@@ -1443,9 +1436,10 @@ export function AppCollapsedTopBar({
   settings,
   trackingPage,
   pageTitle,
+  onOpenPage,
 }: Pick<
   AppNavigationProps,
-  | 'currentPage'
+  | 'onOpenPage'
   | 'onNewTask'
   | 'onSelectChat'
   | 'onNavigate'
@@ -1470,7 +1464,6 @@ export function AppCollapsedTopBar({
   sidebarCollapsed?: boolean;
   variant?: 'bar' | 'overlay';
   overDarkHero?: boolean;
-  hidePricing?: boolean;
   onExpand: () => void;
   pageTitle?: string;
 }) {
@@ -1541,7 +1534,7 @@ export function AppCollapsedTopBar({
             type="button"
             className="om-nav-item om-app-brand"
             aria-label={brand.editorName}
-            onClick={onNewTask}
+            onClick={() => onOpenPage('explore')}
           >
             <BrandLogo variant="editor" compact />
           </Button>
@@ -1556,7 +1549,6 @@ export function AppCollapsedTopBar({
               <GitHubLink />
             </div>
           )}
-          {!hidePricing && currentPage !== 'agent' && <PricingEntry trackingPage={trackingPage} layout="sidebar" />}
           {sidebarCollapsed && (
             <ApplicationAccountMenu
               variant="header"

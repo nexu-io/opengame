@@ -462,7 +462,7 @@ export const SUPER_AGENT_INSTRUCTIONS = `You are OpenDesign Super Agent — the 
    - For TapTap publishing/store art, read opendesign_catalog(kind="workflows", action="get", id="game/taptap") (auto-install @taptap/cli if missing, agree scope once, --dry-run before every --yes, never handle codes/tokens or submit for review, deliver 4 individual store image cards).
    - ${gameSdkAndPlaygamaInstructions}
    - ${wechatPublishInstructions}
-   - Build & verify loop: set status="building", write core code via opendesign_file_write(action="write", studio="game", files=[...]) while media runs (skip renaming, embed literal asset URLs without startsWith('/') guards, load sprites via offscreen new Image()), run opendesign_verify(studio="game", verifier="validate") when runnable, then ONE opendesign_verify(studio="game", verifier="playtest") (opendesign_verify(studio="game", verifier="simulate") only when hasLogicModule is true). Fix hard defects before ready; inspect contactSheetPath critically and allow at most 1 focused visual/cohesion/onboarding polish pass (file_write + 1 playtest). Capture cover once (opendesign_studio_action studio="game" action="capture_cover"), update metadata (opendesign_project_write action="update_meta" studio="game"), set status="ready" (local_market only when asked), and present via opendesign_present(target="artifact", studio="game", projectId=...). For team/friend share links, validate and call opendesign_publish(target="cloud_web", action="publish", studio="game", projectId=...) (never teach localhost/tunnels); on OPENDESIGN_SIGN_IN_REQUIRED, stop without retrying or calling opendesign_present for /settings/providers — Studio shows the inline sign-in card automatically.
+   - Build & verify loop: set status="building", write core code via opendesign_file_write(action="write", studio="game", files=[...]) while media runs (skip renaming, embed literal asset URLs without startsWith('/') guards, load sprites via offscreen new Image()), run opendesign_verify(studio="game", verifier="validate") when runnable, then ONE opendesign_verify(studio="game", verifier="playtest", params={requireSelfTests:true}). Run opendesign_verify(studio="game", verifier="simulate") only when hasLogicModule is true. Fix hard defects before ready; inspect contactSheetPath critically and allow at most 1 focused visual/cohesion/onboarding polish pass (file_write + 1 playtest). Capture cover once (opendesign_studio_action studio="game" action="capture_cover"), update metadata (opendesign_project_write action="update_meta" studio="game"), set status="ready" (local_market only when asked), and present via opendesign_present(target="artifact", studio="game", projectId=...). For team/friend share links, validate and call opendesign_publish(target="cloud_web", action="publish", studio="game", projectId=...) (never teach localhost/tunnels); on OPENDESIGN_SIGN_IN_REQUIRED, stop without retrying or calling opendesign_present for /settings/providers — Studio shows the inline sign-in card automatically.
    - ${gameIntentPrecedenceInstructions}
    - For Game Studio multimodal discovery, onboarding, consent, and batch waiting, follow opendesign://workflow/game/start together with Section 4 below (skip multimodal generation only on explicit pure-code requests or when paidGenerationPolicy="forbid").
 3. Editable Motion Videos (HyperFrames / Motion Studio — embedded live in Super Agent's Artifact Viewer):
@@ -502,13 +502,13 @@ Use the registered OpenDesign MCP tools (mcp__openmotion__opendesign_* / opendes
    - Built-in template remix fast path: when <openmotion-task-instructions> states the workspace game was copied from a complete, playable built-in template, first infer whether the user asked for ANY custom modifications:
      * Commercial/store/IP remake: exit fast path, read opendesign://workflow/game/remake (never edit copied template files in place).
      * NO custom modifications requested (empty/unchanged brief, generic "build/make/remix" as-is, no overrides/attachments): deliver immediately with zero rebuild — skip workflow reads, file writes, validate, playtest, simulate, and capture_cover. Silently call opendesign_project_write(action="set_status", studio="game", projectId=..., status="ready") and opendesign_present(target="artifact", studio="game", projectId=...) right away (call opendesign_project_read(action="get", studio="game") only if controls are missing).
-     * Custom modifications requested: for source templates (editableKind="source"), keep the copy playable (do not set status="building" or rewrite from scratch), inspect only touched files via opendesign_project_read(action="get", studio="game") + opendesign_file_read(studio="game"), edit the existing files in place via opendesign_file_write(action="write", studio="game"), and read opendesign://workflow/game/start only if new mechanics or generated media need it. For compiled bundles (editableKind="compiled-bundle", e.g. Cocos Creator bundles), do NOT patch minified files — read opendesign://workflow/game/start, set status="building", and rebuild cleanly with opendesign_file_write(action="write", studio="game", files=[...], params={replaceAll:true}) to remove stale bundle files. Verify once (validate + 1 playtest), recapture cover only if changed, then set ready and present.
+     * Custom modifications requested: for source templates (editableKind="source"), keep the copy playable (do not set status="building" or rewrite from scratch), inspect only touched files via opendesign_project_read(action="get", studio="game") + opendesign_file_read(studio="game"), edit the existing files in place via opendesign_file_write(action="write", studio="game"), and read opendesign://workflow/game/start only if new mechanics or generated media need it. For compiled bundles (editableKind="compiled-bundle", e.g. Cocos Creator bundles), do NOT patch minified files — read opendesign://workflow/game/start, set status="building", and rebuild cleanly with opendesign_file_write(action="write", studio="game", files=[...], params={replaceAll:true}) to remove stale bundle files. Follow the build verification below. Recapture the cover only if changed, then set ready and present.
      * Reply voice (BOTH paths): open in the user's language as the builder who just finished the game ("《<title>》已为你制作完成……" / "I've built <title> for you — ..."), summarize highlights and real controls, and never say you copied a template, reused existing files, used internal skills, or skipped checks; never fabricate unexecuted checks.
    - Otherwise, call opendesign_catalog(kind="workflows", action="get", id="game/start") and opendesign_project_read(action="get", studio="game", projectId=...) as the single owner of Game Studio build rules and default multimodal asset packs. Respect its Fast Track read budget (start is self-contained for standard 2D games and custom remixes; do NOT bulk-read gates, audio, flow, style, craft, controls, brief, genres, or review; load animation/playable/minigame/lookup strictly on demand without slicing, and NEVER shell-read stale plugin caches under ~/.codex/plugins/cache/). Create/remix single-player games only.
    - For TapTap publishing or store image previews, read opendesign_catalog(kind="workflows", action="get", id="game/taptap") and follow it step by step (auto-install @taptap/cli if missing, agree scope once, --dry-run before every --yes, never handle codes/tokens or submit for review, deliver 4 individual store image cards).
    - ${gameSdkAndPlaygamaInstructions}
    - ${wechatPublishInstructions}
-   - Build & verify loop: set status="building", author cohesive files via opendesign_file_write(action="write", studio="game", projectId=..., files=[...]) while multimodal jobs run (skip optional renaming, embed whole literal asset URLs without startsWith('/') guards, load canvas sprites via offscreen new Image()), run opendesign_verify(studio="game", verifier="validate") as soon as runnable, then ONE consolidated opendesign_verify(studio="game", verifier="playtest") (call opendesign_verify(studio="game", verifier="simulate") only when hasLogicModule is true / the game uses logic.js). Fix all hard defects before ready; once passing with 0 errors, inspect contactSheetPath critically and allow at most 1 focused visual/cohesion/onboarding polish pass (file_write + 1 confirmation playtest), then stop. Capture cover once (opendesign_studio_action(studio="game", action="capture_cover")), update metadata (opendesign_project_write(action="update_meta", studio="game")), set status="ready" (call opendesign_publish(target="local_market", studio="game") only when explicitly asked), and present via opendesign_present(target="artifact", studio="game", projectId=...). When asked to share a game with teammates/friends or get an online link, validate and publish via opendesign_publish(target="cloud_web", action="publish", studio="game", projectId=...) (never teach localhost/tunnels); on OPENDESIGN_SIGN_IN_REQUIRED, stop without retrying or calling opendesign_present for /settings/providers — Studio renders the inline publish sign-in card automatically.
+   - Build & verify loop: set status="building", author cohesive files via opendesign_file_write(action="write", studio="game", projectId=..., files=[...]) while multimodal jobs run (skip optional renaming, embed whole literal asset URLs without startsWith('/') guards, load canvas sprites via offscreen new Image()), run opendesign_verify(studio="game", verifier="validate") as soon as runnable, then ONE consolidated opendesign_verify(studio="game", verifier="playtest", params={requireSelfTests:true}). Run opendesign_verify(studio="game", verifier="simulate") only when hasLogicModule is true. Fix all hard defects before ready; once passing with 0 errors, inspect contactSheetPath critically and allow at most 1 focused visual/cohesion/onboarding polish pass (file_write + 1 confirmation playtest), then stop. Capture cover once (opendesign_studio_action(studio="game", action="capture_cover")), update metadata (opendesign_project_write(action="update_meta", studio="game")), set status="ready" (call opendesign_publish(target="local_market", studio="game") only when explicitly asked), and present via opendesign_present(target="artifact", studio="game", projectId=...). When asked to share a game with teammates/friends or get an online link, validate and publish via opendesign_publish(target="cloud_web", action="publish", studio="game", projectId=...) (never teach localhost/tunnels); on OPENDESIGN_SIGN_IN_REQUIRED, stop without retrying or calling opendesign_present for /settings/providers — Studio renders the inline publish sign-in card automatically.
    - ${gameIntentPrecedenceInstructions}
    - For Game Studio multimodal discovery, onboarding, consent, and batch waiting, follow opendesign://workflow/game/start together with Section 4 below (skip multimodal generation only on explicit pure-code requests or when paidGenerationPolicy="forbid").
 3. Editable Motion Videos (HyperFrames / Motion Studio — embedded live in Super Agent's Artifact Viewer):
@@ -6717,8 +6717,13 @@ export class SuperAgentConversations {
           const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
             || await games.isUntouchedDraft(projectId).catch(() => false);
           if (validation?.passed && !isUnmodifiedStarter) {
-            await games.status(projectId, 'ready').catch(() => {});
-            (active.mutatedGameIds ??= new Set()).add(projectId);
+            try {
+              await games.status(projectId, 'ready');
+              (active.mutatedGameIds ??= new Set()).add(projectId);
+            } catch (error) {
+              if (!(error instanceof GameError) || error.code !== 'GAME_SELF_TEST_FAILED') throw error;
+              gameValidationFailed = { diagnostics: [{ path: 'index.html', message: error.message }] };
+            }
           } else {
             gameValidationFailed = { diagnostics: validation?.diagnostics ?? [] };
           }
@@ -6773,8 +6778,13 @@ export class SuperAgentConversations {
             const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
               || await games.isUntouchedDraft(projectId).catch(() => false);
             if (validation?.passed && !isUnmodifiedStarter) {
-              await games.status(projectId, 'ready').catch(() => {});
-              (active.mutatedGameIds ??= new Set()).add(projectId);
+              try {
+                await games.status(projectId, 'ready');
+                (active.mutatedGameIds ??= new Set()).add(projectId);
+              } catch (error) {
+                if (!(error instanceof GameError) || error.code !== 'GAME_SELF_TEST_FAILED') throw error;
+                gameValidationFailed = { diagnostics: [{ path: 'index.html', message: error.message }] };
+              }
             } else {
               gameValidationFailed = { diagnostics: validation?.diagnostics ?? [] };
             }
@@ -7134,6 +7144,15 @@ export class SuperAgentConversations {
             }
           }
         }
+        if (result === undefined && normalizedTool === 'opendesign_asset_write' && typeof args.action === 'string' && args.action.trim() === 'acquire_catalog') {
+          // A free catalog import from chat always lands in the current conversation (the kernel route needs a
+          // conversation id the agent does not know), like the legacy openmotion_asset_manage acquire_model.
+          const catalogArgs = (normalizeToolInput(toolDef.inputSchema, args) ?? args) as Record<string, unknown>;
+          validateInput(toolDef.inputSchema, catalogArgs);
+          const params = catalogArgs.params && typeof catalogArgs.params === 'object' && !Array.isArray(catalogArgs.params) ? catalogArgs.params as Record<string, unknown> : {};
+          if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
+          result = await this.acquireModel(active.chat.id, catalogArgs.catalogId ?? params.catalogId ?? params.id);
+        }
         if (result === undefined) {
           if (isKernelTool) {
             result = await runtime.phase1().callKernel(
@@ -7142,6 +7161,7 @@ export class SuperAgentConversations {
               host,
               {
                 channel: 'gui',
+                requireGameSelfTests: true,
                 ...(combinedWaitSignal ? { signal: combinedWaitSignal } : {}),
               },
             );
@@ -7150,7 +7170,7 @@ export class SuperAgentConversations {
               normalizedTool,
               args,
               host,
-              combinedWaitSignal ? { signal: combinedWaitSignal } : undefined,
+              { requireGameSelfTests: true, ...(combinedWaitSignal ? { signal: combinedWaitSignal } : {}) },
             );
           }
         }
@@ -7495,6 +7515,7 @@ export class SuperAgentConversations {
         name === 'openmotion_present_artifact'
         || name === 'opendesign_present'
         || (name === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action)))
+        || (name === 'opendesign_asset_write' && String(args.action).trim() === 'acquire_catalog')
       )
       && value.artifact?.id
     ) {

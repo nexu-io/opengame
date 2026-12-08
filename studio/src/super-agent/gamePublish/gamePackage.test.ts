@@ -351,7 +351,7 @@ describe('gamePackage', () => {
     expect(fixture.reads).not.toContain('client.js');
   });
 
-  it.each(['itch', 'douyin', 'xiaohongshu'] as const)('preserves the %s directory ZIP path and original module imports', async target => {
+  it.each(['itch', 'douyin'] as const)('preserves the %s directory ZIP path and original module imports', async target => {
     const fixture = moduleFixture();
     fixture.files['client.js'] = fixture.files['client.js?v=1'];
     delete fixture.files['client.js?v=1'];
@@ -365,6 +365,272 @@ describe('gamePackage', () => {
     expect(entries.get('client.js')!.text).toBe(fixture.files['client.js']);
     expect(entries.get('logic.js')!.text).toBe(fixture.files['logic.js']);
     expect([...entries.keys()].some(name => /^module-\d+/.test(name))).toBe(false);
+  });
+
+  it('requests ?bundle=es2017 and enforces Xiaohongshu AST, CSP, Chrome 61 RegExp, extension whitelist, and text budget checks', async () => {
+    const seenUrls: string[] = [];
+    const badZip = zipStore([
+      {
+        name: 'index.html',
+        data: '<!DOCTYPE html><html><head><meta property="og:image" content="https://cdn.example.com/og.png"></head><body><button onclick="go()">Go</button><script src="./main.js"></script></body></html>',
+      },
+      {
+        name: 'main.js',
+        data: 'const re = /(?<=a)b/; const x = eval("1+1"); fetch("https://api.example.com/x");',
+      },
+      {
+        name: 'sfx.wav',
+        data: new Uint8Array([82, 73, 70, 70]),
+      },
+    ]);
+    const fetcher: typeof fetch = async input => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (url.endsWith('/export?bundle=es2017')) {
+        return new Response(badZip, { headers: { 'content-type': 'application/zip' } });
+      }
+      if (url.endsWith('/files')) {
+        return new Response(JSON.stringify({ files: [{ path: 'index.html' }, { path: 'main.js' }, { path: 'sfx.wav' }] }));
+      }
+      return new Response('', { status: 404 });
+    };
+    const pkg = await buildPlatformPackage('xhs-bad', 'xiaohongshu', 'demo', fetcher);
+    expect(seenUrls).toContain('/motion-api/games/xhs-bad/export?bundle=es2017');
+    expect(pkg.checks.find(c => c.label === 'ES2017')?.tone).toBe('fail');
+    expect(pkg.checks.find(c => c.label === 'Inline event handlers')?.tone).toBe('fail');
+    expect(pkg.checks.find(c => c.label === 'Dynamic code')?.tone).toBe('fail');
+    expect(pkg.checks.find(c => c.label === 'Unsupported files')).toMatchObject({
+      tone: 'fail',
+      vars: { files: 'sfx.wav' },
+    });
+    expect(pkg.checks.find(c => c.label === 'External resources')).toMatchObject({
+      tone: 'fail',
+      vars: { hosts: expect.stringContaining('cdn.example.com') },
+    });
+    expect(pkg.checks.find(c => c.label === 'External resources')?.vars?.hosts).toContain('api.example.com');
+  });
+
+  it('detects every Xiaohongshu remote resource form across HTML, CSS, JS, SVG, and JSON without false positives', async () => {
+    const buildXhsFromFiles = async (files: Array<{ name: string; data: string }>) => {
+      const archive = zipStore(files);
+      const fetcher: typeof fetch = async input => {
+        const url = String(input);
+        if (url.endsWith('/export?bundle=es2017')) {
+          return new Response(archive, { headers: { 'content-type': 'application/zip' } });
+        }
+        if (url.endsWith('/files')) {
+          return new Response(JSON.stringify({ files: files.map(f => ({ path: f.name })) }));
+        }
+        return new Response('', { status: 404 });
+      };
+      return buildPlatformPackage('xhs-ext', 'xiaohongshu', 'demo', fetcher);
+    };
+
+    // 1. Protocol-relative URLs in HTML src/href and CSS url()/@import
+    const protoRelPkg = await buildXhsFromFiles([
+      {
+        name: 'index.html',
+        data: '<!DOCTYPE html><html><head><link rel="stylesheet" href="./style.css"><link rel="icon" href="//icon.example.com/f.ico"></head><body><img src="//img.example.com/a.png"><script src="./app.js"></script></body></html>',
+      },
+      {
+        name: 'style.css',
+        data: '@import "//fonts.example.com/f.css"; .hero { background: url(//bg.example.com/bg.png); }',
+      },
+      { name: 'app.js', data: 'window.ok = true;' },
+    ]);
+    const protoHosts = String(protoRelPkg.checks.find(c => c.label === 'External resources')?.vars?.hosts ?? '');
+    expect(protoRelPkg.checks.find(c => c.label === 'External resources')?.tone).toBe('fail');
+    for (const host of ['icon.example.com', 'img.example.com', 'fonts.example.com', 'bg.example.com']) {
+      expect(protoHosts).toContain(host);
+    }
+
+    // 2. HTML srcset, poster, and data attributes
+    const htmlAttrsPkg = await buildXhsFromFiles([
+      {
+        name: 'index.html',
+        data: [
+          '<!DOCTYPE html><html><body>',
+          '<img srcset="https://srcset-a.example.com/1x.png 1x, //srcset-b.example.com/2x.png 2x">',
+          '<video poster="https://poster.example.com/cover.jpg"></video>',
+          '<object data="//object.example.com/widget.svg"></object>',
+          '<script src="./app.js"></script>',
+          '</body></html>',
+        ].join(''),
+      },
+      { name: 'app.js', data: 'window.ok = true;' },
+    ]);
+    const attrHosts = String(htmlAttrsPkg.checks.find(c => c.label === 'External resources')?.vars?.hosts ?? '');
+    expect(htmlAttrsPkg.checks.find(c => c.label === 'External resources')?.tone).toBe('fail');
+    for (const host of ['srcset-a.example.com', 'srcset-b.example.com', 'poster.example.com', 'object.example.com']) {
+      expect(attrHosts).toContain(host);
+    }
+
+    // 3. JS network APIs (string + template literals): fetch, WebSocket, XMLHttpRequest.open, EventSource, sendBeacon, new URL
+    const jsApisPkg = await buildXhsFromFiles([
+      {
+        name: 'index.html',
+        data: '<!DOCTYPE html><html><body><script src="./app.js"></script></body></html>',
+      },
+      {
+        name: 'app.js',
+        data: [
+          'var id = 7;',
+          'fetch(`https://fetch-tpl.example.com/items/${id}`);',
+          'fetch(`//fetch-rel.example.com/${id}`);',
+          'new WebSocket(`wss://ws-tpl.example.com/${id}`);',
+          'var xhr = new XMLHttpRequest();',
+          'xhr.open("GET", "https://xhr-str.example.com/a");',
+          'xhr.open("POST", `//xhr-tpl.example.com/${id}`);',
+          'new EventSource(`https://sse-tpl.example.com/${id}`);',
+          'navigator.sendBeacon(`//beacon-tpl.example.com/${id}`, "ok");',
+          'sendBeacon("https://beacon-str.example.com/ping", "ok");',
+          'new URL("https://url-str.example.com/x.png", document.baseURI);',
+          'new URL("//url-rel.example.com/y.png", document.baseURI);',
+        ].join('\n'),
+      },
+    ]);
+    const jsHosts = String(jsApisPkg.checks.find(c => c.label === 'External resources')?.vars?.hosts ?? '');
+    expect(jsApisPkg.checks.find(c => c.label === 'External resources')?.tone).toBe('fail');
+    for (const host of [
+      'fetch-tpl.example.com',
+      'fetch-rel.example.com',
+      'ws-tpl.example.com',
+      'xhr-str.example.com',
+      'xhr-tpl.example.com',
+      'sse-tpl.example.com',
+      'beacon-tpl.example.com',
+      'beacon-str.example.com',
+      'url-str.example.com',
+      'url-rel.example.com',
+    ]) {
+      expect(jsHosts).toContain(host);
+    }
+
+    // 4. Remote URLs inside allowed .svg and .json files
+    const svgJsonPkg = await buildXhsFromFiles([
+      {
+        name: 'index.html',
+        data: '<!DOCTYPE html><html><body><img src="./icon.svg"><script src="./app.js"></script></body></html>',
+      },
+      { name: 'app.js', data: 'window.ok = true;' },
+      {
+        name: 'icon.svg',
+        data: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="https://svg-xlink.example.com/a.png"/><image href="//svg-href.example.com/b.png"/><rect fill="url(https://svg-url.example.com/p.svg#g)"/></svg>',
+      },
+      {
+        name: 'config.json',
+        data: JSON.stringify({
+          cdn: 'https://json-https.example.com/a.png',
+          legacy: 'http://json-http.example.com/b.png',
+          proto: '//json-rel.example.com/c.png',
+        }),
+      },
+    ]);
+    const svgJsonHosts = String(svgJsonPkg.checks.find(c => c.label === 'External resources')?.vars?.hosts ?? '');
+    expect(svgJsonPkg.checks.find(c => c.label === 'External resources')?.tone).toBe('fail');
+    for (const host of [
+      'svg-xlink.example.com',
+      'svg-href.example.com',
+      'svg-url.example.com',
+      'json-https.example.com',
+      'json-http.example.com',
+      'json-rel.example.com',
+    ]) {
+      expect(svgJsonHosts).toContain(host);
+    }
+    expect(svgJsonHosts).not.toContain('www.w3.org');
+
+    // 5. Positive test: standard SVG XML namespaces, HTML/CSS/JS comments, and plain non-URL text must NOT false-fail
+    const cleanPkg = await buildXhsFromFiles([
+      {
+        name: 'index.html',
+        data: [
+          '<!DOCTYPE html><html><head><link rel="stylesheet" href="./style.css"></head><body>',
+          '<!-- <img src="https://commented.example.com/x.png"><video poster="//commented2.example.com/p.jpg"></video> -->',
+          '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xml:lang="en"><circle cx="8" cy="8" r="6"/></svg>',
+          '<img src="./icon.svg">',
+          '<script src="./app.js"></script>',
+          '</body></html>',
+        ].join('\n'),
+      },
+      {
+        name: 'style.css',
+        data: '/* @import "//commented-css.example.com/f.css"; background: url(https://commented-css.example.com/bg.png); */ body { margin: 0; }',
+      },
+      {
+        name: 'icon.svg',
+        data: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><!-- <image href="https://commented-svg.example.com/x.png"/> --><rect width="16" height="16"/></svg>',
+      },
+      {
+        name: 'config.json',
+        data: JSON.stringify({
+          nsSvg: 'http://www.w3.org/2000/svg',
+          nsXlink: 'http://www.w3.org/1999/xlink',
+          nsXml: 'http://www.w3.org/XML/1998/namespace',
+          note: 'Tap to jump // combo x2',
+          local: './icon.svg',
+        }),
+      },
+      {
+        name: 'app.js',
+        data: [
+          '// fetch("https://commented-js.example.com/api")',
+          '/* xhr.open("GET", "//commented-js2.example.com/api") */',
+          'var docs = "See https://docs.example.com for rules";',
+          'var dataUrl = new URL("data:text/plain,hi", document.baseURI);',
+          'window.ok = Boolean(docs && dataUrl);',
+        ].join('\n'),
+      },
+    ]);
+    expect(cleanPkg.checks.filter(c => c.tone === 'fail')).toEqual([]);
+    expect(cleanPkg.checks.find(c => c.label === 'External resources')).toMatchObject({ tone: 'ok', value: 'None' });
+  });
+
+  it('ignores commented-out HTML and CSS references in Xiaohongshu missing-file checks', async () => {
+    const buildWithHtml = async (html: string, extraCss = '') => {
+      const files = [
+        { name: 'index.html', data: html },
+        { name: 'app.js', data: 'window.ready = true;' },
+        ...(extraCss ? [{ name: 'style.css', data: extraCss }] : []),
+      ];
+      const archive = zipStore(files);
+      const fetcher: typeof fetch = async input => {
+        const url = String(input);
+        if (url.endsWith('/export?bundle=es2017')) {
+          return new Response(archive, { headers: { 'content-type': 'application/zip' } });
+        }
+        if (url.endsWith('/files')) {
+          return new Response(JSON.stringify({ files: files.map(f => ({ path: f.name })) }));
+        }
+        return new Response('', { status: 404 });
+      };
+      return buildPlatformPackage('xhs-comment-refs', 'xiaohongshu', 'demo', fetcher);
+    };
+
+    const commentedPkg = await buildWithHtml(
+      [
+        '<!DOCTYPE html><html><head>',
+        '<!-- <link rel="stylesheet" href="./removed.css"> -->',
+        '<link rel="stylesheet" href="./style.css">',
+        '<style>/* background: url(./removed-inline.png); */</style>',
+        '</head><body>',
+        '<!-- <img src="./removed.png"> -->',
+        '<!-- <script src="./old.js"></script> -->',
+        '<script src="./app.js"></script>',
+        '</body></html>',
+      ].join('\n'),
+      '/* background: url(./removed-css.png); */ body { margin: 0; }',
+    );
+    expect(commentedPkg.checks.find(c => c.label === 'Local files')?.tone).toBe('ok');
+    expect(commentedPkg.checks.filter(c => c.tone === 'fail')).toEqual([]);
+
+    const realMissingPkg = await buildWithHtml(
+      '<!DOCTYPE html><html><body><!-- <img src="./removed.png"> --><img src="./actually-missing.png"><script src="./app.js"></script></body></html>',
+    );
+    expect(realMissingPkg.checks.find(c => c.label === 'Local files')).toMatchObject({
+      tone: 'fail',
+      vars: { count: 1, files: 'actually-missing.png' },
+    });
   });
 
   it('keeps resource inlining in classic scripts, styles and JSON script data', async () => {

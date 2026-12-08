@@ -459,28 +459,23 @@ describe('GameRemixPanel', () => {
     expect(all('remix-suggestion')).toHaveLength(3);
   });
 
-  it('folds the look strip on a tile into a small entry, opens it on click and remembers the choice', () => {
-    localStorage.removeItem('og.remix-flow.strip.v1');
-    const onPick = vi.fn();
-    const strip = () => act(() => root.render(<I18nProvider initialLocale="en"><GameSkinStrip template={goldMiner} onPick={onPick} /></I18nProvider>));
-    strip();
+  it('renders a direct icon-free "1-click reskin" pill matching Remix styling and opens detail on click', () => {
+    const onOpen = vi.fn();
+    act(() => root.render(<I18nProvider initialLocale="en"><GameSkinStrip template={goldMiner} onOpen={onOpen} /></I18nProvider>));
+    const btn = q('remix-strip-open')!;
+    expect(btn).not.toBeNull();
+    expect(btn.textContent?.trim()).toBe('1-click reskin');
+    expect(btn.classList.contains('om-sa-game-tile-remix')).toBe(true);
+    expect(btn.querySelector('svg')).toBeNull();
     expect(container.querySelectorAll('.om-remix-strip img')).toHaveLength(0);
-    click(q('remix-strip-open'));
-    expect(container.querySelectorAll('.om-remix-strip img')).toHaveLength(4);
-    expect(localStorage.getItem('og.remix-flow.strip.v1')).toBe('open');
-    click(container.querySelector('.om-remix-strip-item[data-skin="candy"]'));
-    expect(onPick).toHaveBeenCalledWith('candy');
-    click(q('remix-strip-close'));
+    click(btn);
+    expect(onOpen).toHaveBeenCalledTimes(1);
     expect(container.querySelectorAll('.om-remix-strip img')).toHaveLength(0);
-    expect(localStorage.getItem('og.remix-flow.strip.v1')).toBe('closed');
-    localStorage.setItem('og.remix-flow.strip.v1', 'open');
-    act(() => root.unmount()); root = createRoot(container);
-    strip();
-    expect(container.querySelectorAll('.om-remix-strip img')).toHaveLength(4);
+    expect(q('remix-strip-close')).toBeNull();
   });
 
   it('shows no strip for a single look', () => {
-    act(() => root.render(<I18nProvider initialLocale="en"><GameSkinStrip template={{ ...goldMiner, skins: goldMiner.skins.slice(0, 1) }} onPick={() => {}} /></I18nProvider>));
+    act(() => root.render(<I18nProvider initialLocale="en"><GameSkinStrip template={{ ...goldMiner, skins: goldMiner.skins.slice(0, 1) }} onOpen={() => {}} /></I18nProvider>));
     expect(container.querySelector('.om-remix-strip')).toBeNull();
   });
 });

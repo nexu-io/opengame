@@ -214,7 +214,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
     let superAgent: SuperAgentConversations | undefined;
 
     try {
-      // 1. Issue scoped read and write tokens over /motion-api/mcp/tokens
+      // 1. Issue scoped tokens over /motion-api/mcp/tokens
       const readRes = await fetch(`${origin}${MCP_TOKENS_API}`, {
         method: 'POST',
         headers: { Origin: origin, 'Content-Type': 'application/json' },
@@ -231,7 +231,15 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       assert.equal(writeRes.status, 201);
       const writeToken = ((await writeRes.json()) as { token: string }).token;
 
-      // 2. Initialize both Streamable HTTP sessions & list tools
+      const adminRes = await fetch(`${origin}${MCP_TOKENS_API}`, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: 'E2E Admin', scope: 'admin' }),
+      });
+      assert.equal(adminRes.status, 201);
+      const adminToken = ((await adminRes.json()) as { token: string }).token;
+
+      // 2. Initialize scoped Streamable HTTP sessions and list tools
       const readInit = await mcpHttpPost(mcpUrl, readToken, {
         jsonrpc: '2.0',
         id: 1,
@@ -250,6 +258,15 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       const writeSessionId = writeInit.sessionId!;
       assert.ok(writeSessionId);
 
+      const adminInit = await mcpHttpPost(mcpUrl, adminToken, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'e2e-admin', version: '1.0' } },
+      });
+      const adminSessionId = adminInit.sessionId!;
+      assert.ok(adminSessionId);
+
       const toolsList = await mcpHttpPost(mcpUrl, writeToken, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, writeSessionId);
       const listedNames = new Set((toolsList.payload.result.tools as Array<{ name: string }>).map(item => item.name));
       for (const requiredTool of [
@@ -260,10 +277,13 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
         'openmotion_game_write_files',
         'openmotion_game_update_meta',
         'openmotion_game_validate',
-        'openmotion_game_publish',
       ]) {
         assert.ok(listedNames.has(requiredTool), `Missing ${requiredTool} in /mcp tools/list`);
       }
+
+      assert.ok(!listedNames.has('openmotion_game_publish'));
+      const adminToolsList = await mcpHttpPost(mcpUrl, adminToken, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, adminSessionId);
+      assert.ok(adminToolsList.payload.result.tools.some((tool: { name: string }) => tool.name === 'openmotion_game_publish'));
 
       // 3. Import a real PNG asset into the workspace library for bundling verification
       const pngPath = path.join(extraDir, 'player-ship.png');
@@ -343,7 +363,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       });
       assert.equal(readyRes.result.structuredContent.status, 'ready');
 
-      const localPublishRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 26, 'openmotion_game_publish', {
+      const localPublishRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 26, 'openmotion_game_publish', {
         id: createdGame.id,
       });
       assert.equal(localPublishRes.result.structuredContent.game.status, 'published');
@@ -368,7 +388,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       }
 
       // 6. Deploy Game to OpenDesign Cloud via Streamable HTTP /mcp & verify bundling + freshness
-      const publishGameRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 27, 'openmotion_assets_use', {
+      const publishGameRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 27, 'openmotion_assets_use', {
         action: 'web_publish',
         webPublish: { command: 'publish', targetKind: 'game', targetId: createdGame.id },
       });
@@ -400,7 +420,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       });
       assert.equal(outdatedRes.result.structuredContent.freshness, 'outdated');
 
-      const publishGameRes2 = await callHttpTool(mcpUrl, writeToken, writeSessionId, 31, 'openmotion_assets_use', {
+      const publishGameRes2 = await callHttpTool(mcpUrl, adminToken, adminSessionId, 31, 'openmotion_assets_use', {
         action: 'web_publish',
         webPublish: { command: 'publish', targetKind: 'game', targetId: createdGame.id },
       });
@@ -408,20 +428,20 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       assert.equal(publishGameRes2.result.structuredContent.url, gamePub1.url);
 
       // Stop -> Resume (keeps URL) -> New Link (mints distinct slug/URL)
-      const stoppedRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 32, 'openmotion_assets_use', {
+      const stoppedRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 32, 'openmotion_assets_use', {
         action: 'web_publish',
         webPublish: { command: 'unpublish', targetKind: 'game', targetId: createdGame.id },
       });
       assert.equal(stoppedRes.result.structuredContent.publication.status, 'stopped');
 
-      const resumedRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 33, 'openmotion_assets_use', {
+      const resumedRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 33, 'openmotion_assets_use', {
         action: 'web_publish',
         webPublish: { command: 'publish', targetKind: 'game', targetId: createdGame.id, deployMode: 'resume' },
       });
       assert.equal(resumedRes.result.structuredContent.publication.status, 'published');
       assert.equal(resumedRes.result.structuredContent.url, gamePub1.url);
 
-      const newLinkRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 34, 'openmotion_assets_use', {
+      const newLinkRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 34, 'openmotion_assets_use', {
         action: 'web_publish',
         webPublish: { command: 'publish', targetKind: 'game', targetId: createdGame.id, deployMode: 'new_link' },
       });
@@ -436,7 +456,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       });
       const designId = createdDesign.result.structuredContent.project.id;
 
-      const designDeployRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 41, 'openmotion_design_project', {
+      const designDeployRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 41, 'openmotion_design_project', {
         action: 'deploy',
         projectId: designId,
       });
@@ -451,7 +471,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       // Standalone HTML folder publish over /mcp
       const standaloneFile = path.join(extraDir, 'landing.html');
       await writeFile(standaloneFile, '<!doctype html><html><body><h1>Standalone Cloud Page</h1></body></html>');
-      const htmlPubRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 43, 'openmotion_assets_use', {
+      const htmlPubRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 43, 'openmotion_assets_use', {
         action: 'web_publish',
         webPublish: { command: 'publish', targetKind: 'html', sourcePath: standaloneFile, title: 'Standalone Landing' },
       });
@@ -470,7 +490,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
         path.join(store.forProject(motionProjectId).directory, 'index.html'),
         '<!doctype html><html><body><div>Motion Live Frame</div></body></html>',
       );
-      const motionPubRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 45, 'openmotion_assets_use', {
+      const motionPubRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 45, 'openmotion_assets_use', {
         action: 'web_publish',
         webPublish: { command: 'publish', targetKind: 'motion', targetId: motionProjectId },
       });
@@ -487,7 +507,7 @@ test('E2E full chain: Streamable HTTP & stdio MCP deployment, game lifecycle wit
       assert.deepEqual(listKinds, new Set(['game', 'design', 'html', 'motion']));
 
       // Unpublish Design via openmotion_design_project(action="unpublish")
-      const designUnpubRes = await callHttpTool(mcpUrl, writeToken, writeSessionId, 47, 'openmotion_design_project', {
+      const designUnpubRes = await callHttpTool(mcpUrl, adminToken, adminSessionId, 47, 'openmotion_design_project', {
         action: 'unpublish',
         projectId: designId,
       });

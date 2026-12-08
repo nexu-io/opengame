@@ -112,7 +112,7 @@ import { scenarioHttp } from './gateway/scenario-http.ts';
 import { designHttp } from './design-projects.ts';
 
 const sharedStore = new WorkspaceStore();
-export type Service = { trackingHosts?: Map<string, { host: HostContext; createdAt: number }>; diagnostics?: { running: boolean; lastExport: number; events: number; window: number }; studio?: Studio; runtimeRoot?: string; nativeRoot?: string; startupCommit?: string; lastActivityAt?: number; ffmpeg?: boolean; ffmpegPromise?: Promise<boolean>; poller?: Pick<AdaptivePoller, 'nudge'>; switching?: boolean; studioPort?: number; browser?: WorkspaceBrowser; editorToken?: string; ensureStudio?: (projectId?: string) => Promise<Studio>; launchStudio?: (directory: string, port: number) => Promise<Studio>; phase1?: Phase1Service; phase1Mutation?: Promise<void>; tracking?: OmTracking; localGamePreview?: (id: string, search?: string) => string };
+export type Service = { trackingHosts?: Map<string, { host: HostContext; createdAt: number }>; diagnostics?: { running: boolean; lastExport: number; events: number; window: number }; studio?: Studio; runtimeRoot?: string; nativeRoot?: string; startupCommit?: string; lastActivityAt?: number; ffmpeg?: boolean; ffmpegPromise?: Promise<boolean>; poller?: Pick<AdaptivePoller, 'nudge'>; switching?: boolean; studioPort?: number; browser?: WorkspaceBrowser; editorToken?: string; mcpManagementToken?: string; ensureStudio?: (projectId?: string) => Promise<Studio>; launchStudio?: (directory: string, port: number) => Promise<Studio>; phase1?: Phase1Service; phase1Mutation?: Promise<void>; tracking?: OmTracking; localGamePreview?: (id: string, search?: string) => string };
 const service: Service = {};
 const working = new Set<string>();
 const runningExports = new Map<string, AbortController>();
@@ -810,6 +810,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (motionRequest && url.pathname.startsWith('/api/mcp/')) {
       const mcpGateway = mcpHttpFor(store);
+      if (!mcpGateway.canManageTokens(req, context)) {
+        return json(res, 403, { error: 'MCP token management requires a direct local connection or management credentials' });
+      }
       if (url.pathname === '/api/mcp/status' && req.method === 'GET') {
         return json(res, 200, await mcpGateway.status(originUrl));
       }
@@ -2117,6 +2120,15 @@ export function bindHost(environment: NodeJS.ProcessEnv = process.env) {
 export async function startServer(store = sharedStore, port = Number(process.env.PORT || 4173), options: { editor?: boolean; fallbackIfPortBusy?: boolean; editorToken?: string; privateHandler?: (req: IncomingMessage, res: ServerResponse) => Promise<boolean> } = { editor: process.env.MOTION_HEADLESS !== '1' }) {
   // Resolve the address before any child process starts, so an invalid value leaves no editor running.
   const host = bindHost();
+  const managementTokenFile = process.env.MOTION_MCP_MANAGEMENT_TOKEN_FILE?.trim();
+  const mcpManagementToken = managementTokenFile
+    ? (await readFile(managementTokenFile, 'utf8').catch(() => {
+      throw new Error('Cannot read the MCP management credential file');
+    })).trim()
+    : undefined;
+  if (mcpManagementToken !== undefined && !/^[a-f0-9]{64}$/.test(mcpManagementToken)) {
+    throw new Error('The MCP management credential file must contain 64 lowercase hexadecimal characters');
+  }
   await access(path.join(pluginRoot, 'studio/build/index.html')).catch(() => { throw new Error('编辑器尚未构建，请先运行 npm run build:studio。'); });
   const runtimeRoot = await ensureRuntime(store.directory, false);
   const [, , tracking] = await Promise.all([
@@ -2131,6 +2143,7 @@ export async function startServer(store = sharedStore, port = Number(process.env
     startupCommit: resolveFullAppCommit({ rootDir: pluginRoot }),
     studioPort: !port || port === 65535 ? 4174 : port + 1,
     editorToken: options.editorToken,
+    mcpManagementToken,
     tracking,
   };
   const ffmpegPromise = resolveEffectiveMediaBinaries(pluginRoot)

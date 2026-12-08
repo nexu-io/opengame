@@ -6,7 +6,8 @@ import { inlineVideoUri } from './inline-video.ts';
 import { providerSetupEntries } from './workspace-url.ts';
 import { designScenarios } from './design-project.ts';
 import { gameGenres, gameSettings, gameStyles } from './game-contract.ts';
-import { communityFeedFilterProperties } from './game-tools.ts';
+import { communityFeedFilterProperties, wechatGameToolAnnotations } from './game-tools.ts';
+import { destructiveActionAnnotations, externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 import {
   KERNEL_GATE_LIMITS,
   type KernelGateReport,
@@ -198,12 +199,12 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     annotations: readLocal,
   },
 
-  // 6. Cross-studio read-only verification (explicit studio required; flat optional params, no oneOf)
+  // 6. Cross-studio verification (explicit studio required; flat optional params, no oneOf)
   {
     name: 'opendesign_verify',
     title: 'OpenDesign · Verify',
     description:
-      'Run read-only verification with explicit studio and projectId: Game validate/playtest/simulate/compliance; Motion lint/info; Design check (static) or verify (isolated headless Chromium overflow/console/broken-image/steps/contactSheetPath + deck .pptx audit).',
+      'Verify a project. Game: validate/playtest/simulate/compliance. Strict playtest fails invalid self-tests. Studio authoring also gates ready. Motion: lint/info. Design: check or Chromium verify with steps and PPTX audit.',
     inputSchema: obj(
       {
         studio: studioEnum,
@@ -216,6 +217,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         room: { type: 'string', maxLength: 100 },
         movementThreshold: { type: 'number', minimum: 0, maximum: 100 },
         expectedPhase: { type: 'string', maxLength: 64 },
+        requireSelfTests: { type: 'boolean' },
         waitForReadyMs: { type: 'integer', minimum: 0, maximum: 30000 },
         query: { anyOf: [{ type: 'string', maxLength: 500 }, { type: 'object', additionalProperties: true }] },
         containerAudit: { type: 'boolean' },
@@ -257,12 +259,12 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     annotations: readLocal,
   },
 
-  // 7. Non-destructive project mutation (explicit studio required; flat hot create fields, no oneOf)
+  // 7. Project mutation (explicit studio required; flat hot create fields, no oneOf)
   {
     name: 'opendesign_project_write',
     title: 'OpenDesign · Project Write',
     description:
-      'Non-destructive project mutations requiring explicit studio: create (pass flat hot fields directly—Game: prompt, style, orientation; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta, set_status (game), duplicate, archive (reversible trash), restore, and restore_version. Hard delete is prohibited.',
+      'Project mutations requiring explicit studio: create (pass flat hot fields directly—Game: prompt, style, orientation; Design: scenario, title, templateId, designSystemId; Motion: projectType, title, requirements, templateId, requestId), update_meta, set_status (game), duplicate, archive (reversible trash), restore, and restore_version (which can replace current source files). Hard delete is prohibited.',
     inputSchema: obj(
       {
         action: { enum: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'] },
@@ -295,7 +297,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
       },
       ['action', 'studio'],
     ),
-    annotations: writeLocal,
+    annotations: destructiveActionAnnotations,
   },
 
   // 8. Cross-studio file write & project asset import (explicit studio required)
@@ -324,7 +326,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
       },
       ['action', 'studio', 'projectId'],
     ),
-    annotations: writeLocal,
+    annotations: destructiveActionAnnotations,
   },
 
   // 9. Workspace asset & brand kit write
@@ -348,7 +350,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
       },
       ['action'],
     ),
-    annotations: writeOpen,
+    annotations: externalDestructiveActionAnnotations,
   },
 
   // 10. In-workspace Studio domain actions (explicit studio required; WeChat moved to opendesign_publish)
@@ -386,7 +388,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
       },
       ['studio', 'action'],
     ),
-    annotations: writeLocal,
+    annotations: destructiveActionAnnotations,
   },
 
   // 11. Billed multimodal capability execution (REDLINE <= 1200 chars: anti-double-billing & idempotency)
@@ -476,7 +478,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
       },
       ['target'],
     ),
-    annotations: writeOpen,
+    annotations: externalDestructiveActionAnnotations,
   },
 
   // 14. Host presentation adapter (artifact vs workspace_surface; NO MCP Apps)
@@ -523,7 +525,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
       },
       ['action'],
     ),
-    annotations: writeOpen,
+    annotations: { ...writeOpen, destructiveHint: true },
   },
 ];
 
@@ -542,7 +544,7 @@ export const opendesignAutomationTool: KernelToolDefinition = {
     },
     ['kind', 'command'],
   ),
-  annotations: writeOpen,
+  annotations: externalDestructiveActionAnnotations,
 };
 
 /** Optional MCP App extension (outside 15 base slots; exposed only when host negotiates io.modelcontextprotocol/ui). */
@@ -745,7 +747,7 @@ function hasConflictingControlParams(
 }
 
 /**
- * Authorization annotations for Kernel v2 tools (used by HTTP scope="read" enforcement).
+ * Action annotations for Kernel v2 calls used by HTTP authorization.
  * Job read/write are now split at tool level (opendesign_job_read vs opendesign_job_write)
  * so external MCP hosts also honor static ToolAnnotations.readOnlyHint cleanly.
  */
@@ -753,11 +755,17 @@ export function kernelToolAnnotations(name: string, args: unknown): KernelToolAn
   const normalizedInput = normalizeGameKernelArgs(name, args);
   const input = (normalizedInput && typeof normalizedInput === 'object' ? normalizedInput : {}) as Record<string, unknown>;
   if (name === 'opendesign_job_read') return readOpen;
-  if (name === 'opendesign_job_write') return writeOpen;
+  if (name === 'opendesign_verify' && input.studio === 'game' && input.verifier === 'playtest') {
+    // Strict playtests update the verification record used by the ready gate.
+    const requireSelfTests = input.requireSelfTests === undefined && isPlainRecord(input.params)
+      ? input.params.requireSelfTests
+      : input.requireSelfTests;
+    return requireSelfTests === true ? writeLocal : readLocal;
+  }
   if (name === 'opendesign_publish') {
     const target = typeof input.target === 'string' ? input.target : '';
     const params = (input.params && typeof input.params === 'object' ? input.params : {}) as Record<string, unknown>;
-    if (target === 'local_market') return writeOpen;
+    if (target === 'local_market') return destructiveActionAnnotations;
     if (target === 'wechat_minigame') {
       const action = typeof input.action === 'string'
         ? input.action
@@ -766,10 +774,10 @@ export function kernelToolAnnotations(name: string, args: unknown): KernelToolAn
           : typeof params.action === 'string'
             ? params.action
             : '';
-      if (action === 'status' && !hasConflictingControlParams(params, ['subAction', 'action'], action)) {
-        return readOpen;
+      if (!hasConflictingControlParams(params, ['subAction', 'action'], action)) {
+        return wechatGameToolAnnotations(action);
       }
-      return writeOpen;
+      return externalDestructiveActionAnnotations;
     }
     if (target === 'cloud_web') {
       const action = typeof input.action === 'string'
@@ -788,7 +796,7 @@ export function kernelToolAnnotations(name: string, args: unknown): KernelToolAn
         return readOpen;
       }
     }
-    return writeOpen;
+    return externalDestructiveActionAnnotations;
   }
   if (name === 'opendesign_studio_action') {
     const studio = typeof input.studio === 'string' ? input.studio : '';
@@ -822,7 +830,7 @@ export function kernelToolAnnotations(name: string, args: unknown): KernelToolAn
         }
       }
     }
-    return op.approvalPolicy === 'external_action' ? writeOpen : writeLocal;
+    return op.approvalPolicy === 'external_action' ? externalDestructiveActionAnnotations : destructiveActionAnnotations;
   }
   return getKernelTool(name)?.annotations;
 }

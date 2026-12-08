@@ -1152,6 +1152,7 @@ function ProgressNoteStepRow({
         <SimpleMarkdown
           content={cleaned}
           compact
+          collapsibleCodeBlocks
           onCopyCode={onCopyText}
           onOpenWebUrl={onOpenWebUrl}
           onOpenFilePath={onOpenFilePath}
@@ -1509,6 +1510,7 @@ function WorkLogSection({
                     <div className="om-sa-assistant-content">
                       <SimpleMarkdown
                         content={normalizeInternalJargon(msg.text.trim(), t)}
+                        collapsibleCodeBlocks
                         onCopyCode={onCopyText}
                         onOpenWebUrl={onOpenWebUrl}
                         onOpenFilePath={onOpenFilePath}
@@ -2615,6 +2617,7 @@ export function ExecutionTimeline({
                           <div className="om-sa-assistant-content">
                             <SimpleMarkdown
                               content={cleanedContent}
+                              collapsibleCodeBlocks
                               onCopyCode={onCopyText}
                               onOpenWebUrl={onOpenWebUrl}
                               onOpenFilePath={onOpenFilePath}

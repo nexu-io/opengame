@@ -2,7 +2,6 @@
   "zh-CN": {
     "Original version": "原版",
     "{count} themes": "{count} 套主题",
-    "Try the {skin} theme": "用「{skin}」主题试玩",
     "Could not load this theme.": "这套主题没加载出来",
     "Pick a theme": "换个主题",
     "Swaps the background, scene and hero as a set.": "背景、场景和主角整套换掉",
@@ -82,9 +81,7 @@
     "Tracked robot": "履带机器人",
     "Cupcake truck": "纸杯蛋糕车",
     "Gummy car": "软糖车",
-    "1-click remix": "一键 Remix",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "每次大约 {seconds} 秒。需要登录，并且套餐包含 AI 生成。",
-    "Fold the themes": "收起主题",
     "Waited {seconds} s": "已等 {seconds} 秒",
     "Stop drawing": "停止生成",
     "This is taking too long. Try again in a moment.": "这次等太久了，稍后再试一次",
@@ -245,12 +242,13 @@
     "Chocolate cookie": "巧克力饼干",
     "Toy brick": "积木砖",
     "Target height": "目标高度",
-    "stone": "石块"
+    "stone": "石块",
+    "1-click reskin": "一键换肤",
+    "Remix - edit in the left input box": "二创-请到左侧输入框内继续编辑"
   },
   "ja": {
     "Original version": "オリジナル版",
     "{count} themes": "テーマ {count} 種類",
-    "Try the {skin} theme": "「{skin}」テーマで遊ぶ",
     "Could not load this theme.": "このテーマを読み込めませんでした。",
     "Pick a theme": "テーマを変える",
     "Swaps the background, scene and hero as a set.": "背景・シーン・主人公をまとめて切り替えます。",
@@ -330,9 +328,7 @@
     "Tracked robot": "キャタピラロボット",
     "Cupcake truck": "カップケーキトラック",
     "Gummy car": "グミカー",
-    "1-click remix": "ワンクリックでリミックス",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "1 回あたり約 {seconds} 秒。ログインと、AI メディアを含むプランが必要です。",
-    "Fold the themes": "テーマを閉じる",
     "Waited {seconds} s": "{seconds} 秒経過",
     "Stop drawing": "生成を止める",
     "This is taking too long. Try again in a moment.": "時間がかかりすぎています。少し後でもう一度お試しください",
@@ -493,12 +489,13 @@
     "Chocolate cookie": "チョコクッキー",
     "Toy brick": "おもちゃブロック",
     "Target height": "目標の高さ",
-    "stone": "石"
+    "stone": "石",
+    "1-click reskin": "ワンクリック着せ替え",
+    "Remix - edit in the left input box": "リミックス - 左側の入力欄でアレンジしてください"
   },
   "ko": {
     "Original version": "원본 버전",
     "{count} themes": "테마 {count}개",
-    "Try the {skin} theme": "'{skin}' 테마로 플레이",
     "Could not load this theme.": "이 테마를 불러오지 못했습니다.",
     "Pick a theme": "테마 바꾸기",
     "Swaps the background, scene and hero as a set.": "배경, 장면, 주인공을 한 번에 바꿉니다.",
@@ -578,9 +575,7 @@
     "Tracked robot": "궤도 로봇",
     "Cupcake truck": "컵케이크 트럭",
     "Gummy car": "젤리 자동차",
-    "1-click remix": "원클릭 리믹스",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "한 번에 약 {seconds}초. 로그인과 AI 미디어가 포함된 요금제가 필요합니다.",
-    "Fold the themes": "테마 접기",
     "Waited {seconds} s": "{seconds}초 지남",
     "Stop drawing": "생성 중지",
     "This is taking too long. Try again in a moment.": "시간이 너무 오래 걸립니다. 잠시 후 다시 시도하세요",
@@ -741,12 +736,13 @@
     "Chocolate cookie": "초코 쿠키",
     "Toy brick": "장난감 블록",
     "Target height": "목표 높이",
-    "stone": "돌"
+    "stone": "돌",
+    "1-click reskin": "원클릭 스킨 변경",
+    "Remix - edit in the left input box": "리믹스 - 왼쪽 입력창에서 2차 창작을 진행하세요"
   },
   "de": {
     "Original version": "Originalversion",
     "{count} themes": "{count} Themen",
-    "Try the {skin} theme": "Mit dem Thema „{skin}“ spielen",
     "Could not load this theme.": "Dieses Thema konnte nicht geladen werden.",
     "Pick a theme": "Thema wechseln",
     "Swaps the background, scene and hero as a set.": "Tauscht Hintergrund, Szene und Held komplett aus.",
@@ -826,9 +822,7 @@
     "Tracked robot": "Raupenroboter",
     "Cupcake truck": "Cupcake-Laster",
     "Gummy car": "Gummibärchen-Auto",
-    "1-click remix": "Remix mit einem Klick",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "Jeweils etwa {seconds} Sekunden. Erfordert Anmeldung und einen Tarif mit AI-Medien.",
-    "Fold the themes": "Themen einklappen",
     "Waited {seconds} s": "{seconds} s gewartet",
     "Stop drawing": "Erstellung stoppen",
     "This is taking too long. Try again in a moment.": "Das dauert zu lange. Versuch es gleich noch einmal",
@@ -989,12 +983,13 @@
     "Chocolate cookie": "Schokokeks",
     "Toy brick": "Spielzeugstein",
     "Target height": "Zielhöhe",
-    "stone": "Stein"
+    "stone": "Stein",
+    "1-click reskin": "1-Klick-Skin",
+    "Remix - edit in the left input box": "Remix – im linken Eingabefeld weiterbearbeiten"
   },
   "fr": {
     "Original version": "Version d’origine",
     "{count} themes": "{count} thèmes",
-    "Try the {skin} theme": "Essayer le thème « {skin} »",
     "Could not load this theme.": "Impossible de charger ce thème.",
     "Pick a theme": "Changer de thème",
     "Swaps the background, scene and hero as a set.": "Change le décor, la scène et le héros d’un coup.",
@@ -1074,9 +1069,7 @@
     "Tracked robot": "Robot à chenilles",
     "Cupcake truck": "Camion cupcake",
     "Gummy car": "Voiture en gélifié",
-    "1-click remix": "Remix en un clic",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "Environ {seconds} secondes à chaque fois. Nécessite une connexion et une offre incluant les médias AI.",
-    "Fold the themes": "Replier les thèmes",
     "Waited {seconds} s": "{seconds} s d’attente",
     "Stop drawing": "Arrêter la création",
     "This is taking too long. Try again in a moment.": "C’est trop long. Réessaie dans un instant",
@@ -1237,12 +1230,13 @@
     "Chocolate cookie": "Cookie au chocolat",
     "Toy brick": "Brique jouet",
     "Target height": "Hauteur cible",
-    "stone": "pierre"
+    "stone": "pierre",
+    "1-click reskin": "Skin en un clic",
+    "Remix - edit in the left input box": "Remix – poursuivez dans le champ de saisie à gauche"
   },
   "ru": {
     "Original version": "Оригинальная версия",
     "{count} themes": "Тем: {count}",
-    "Try the {skin} theme": "Играть в теме «{skin}»",
     "Could not load this theme.": "Не удалось загрузить эту тему.",
     "Pick a theme": "Сменить тему",
     "Swaps the background, scene and hero as a set.": "Меняет фон, сцену и героя целиком.",
@@ -1322,9 +1316,7 @@
     "Tracked robot": "Гусеничный робот",
     "Cupcake truck": "Капкейк-фургон",
     "Gummy car": "Мармеладная машинка",
-    "1-click remix": "Ремикс в один клик",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "Около {seconds} секунд каждый раз. Нужны вход и тариф с AI-медиа.",
-    "Fold the themes": "Свернуть темы",
     "Waited {seconds} s": "Ждём {seconds} с",
     "Stop drawing": "Остановить генерацию",
     "This is taking too long. Try again in a moment.": "Слишком долго. Попробуйте чуть позже",
@@ -1485,12 +1477,13 @@
     "Chocolate cookie": "Шоколадное печенье",
     "Toy brick": "Кубик-конструктор",
     "Target height": "Целевая высота",
-    "stone": "камень"
+    "stone": "камень",
+    "1-click reskin": "Скин в один клик",
+    "Remix - edit in the left input box": "Ремикс — продолжите в поле ввода слева"
   },
   "es": {
     "Original version": "Versión original",
     "{count} themes": "{count} temas",
-    "Try the {skin} theme": "Probar el tema «{skin}»",
     "Could not load this theme.": "No se pudo cargar este tema.",
     "Pick a theme": "Cambiar de tema",
     "Swaps the background, scene and hero as a set.": "Cambia el fondo, la escena y el héroe de una vez.",
@@ -1570,9 +1563,7 @@
     "Tracked robot": "Robot con orugas",
     "Cupcake truck": "Camión de cupcakes",
     "Gummy car": "Coche de gominola",
-    "1-click remix": "Remix en un clic",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "Unos {seconds} segundos cada vez. Requiere iniciar sesión y un plan con medios AI.",
-    "Fold the themes": "Plegar temas",
     "Waited {seconds} s": "{seconds} s de espera",
     "Stop drawing": "Detener la creación",
     "This is taking too long. Try again in a moment.": "Está tardando demasiado. Vuelve a intentarlo en un momento",
@@ -1733,12 +1724,13 @@
     "Chocolate cookie": "Galleta de chocolate",
     "Toy brick": "Bloque de juguete",
     "Target height": "Altura objetivo",
-    "stone": "piedra"
+    "stone": "piedra",
+    "1-click reskin": "Skin en un clic",
+    "Remix - edit in the left input box": "Remix: continúa editando en el cuadro de la izquierda"
   },
   "pt-BR": {
     "Original version": "Versão original",
     "{count} themes": "{count} temas",
-    "Try the {skin} theme": "Jogar com o tema “{skin}”",
     "Could not load this theme.": "Não foi possível carregar este tema.",
     "Pick a theme": "Trocar de tema",
     "Swaps the background, scene and hero as a set.": "Troca o fundo, o cenário e o herói de uma vez.",
@@ -1818,9 +1810,7 @@
     "Tracked robot": "Robô de esteiras",
     "Cupcake truck": "Caminhão de cupcake",
     "Gummy car": "Carro de jujuba",
-    "1-click remix": "Remix em um clique",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "Cerca de {seconds} segundos cada. Requer login e um plano com mídia AI.",
-    "Fold the themes": "Recolher temas",
     "Waited {seconds} s": "{seconds} s de espera",
     "Stop drawing": "Parar a criação",
     "This is taking too long. Try again in a moment.": "Está demorando demais. Tente de novo daqui a pouco",
@@ -1981,12 +1971,13 @@
     "Chocolate cookie": "Biscoito de chocolate",
     "Toy brick": "Bloco de brinquedo",
     "Target height": "Altura-alvo",
-    "stone": "pedra"
+    "stone": "pedra",
+    "1-click reskin": "Skin em um clique",
+    "Remix - edit in the left input box": "Remix — continue editando na caixa à esquerda"
   },
   "it": {
     "Original version": "Versione originale",
     "{count} themes": "{count} temi",
-    "Try the {skin} theme": "Prova il tema «{skin}»",
     "Could not load this theme.": "Impossibile caricare questo tema.",
     "Pick a theme": "Cambia tema",
     "Swaps the background, scene and hero as a set.": "Cambia sfondo, scena ed eroe in blocco.",
@@ -2066,9 +2057,7 @@
     "Tracked robot": "Robot cingolato",
     "Cupcake truck": "Furgone dei cupcake",
     "Gummy car": "Auto di caramella gommosa",
-    "1-click remix": "Remix in un clic",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "Circa {seconds} secondi ogni volta. Richiede l’accesso e un piano con contenuti AI.",
-    "Fold the themes": "Chiudi i temi",
     "Waited {seconds} s": "{seconds} s di attesa",
     "Stop drawing": "Interrompi la creazione",
     "This is taking too long. Try again in a moment.": "Ci sta mettendo troppo. Riprova tra poco",
@@ -2229,12 +2218,13 @@
     "Chocolate cookie": "Biscotto al cioccolato",
     "Toy brick": "Mattoncino giocattolo",
     "Target height": "Altezza obiettivo",
-    "stone": "pietra"
+    "stone": "pietra",
+    "1-click reskin": "Skin in un clic",
+    "Remix - edit in the left input box": "Remix: continua a modificare nel campo a sinistra"
   },
   "tr": {
     "Original version": "Orijinal sürüm",
     "{count} themes": "{count} tema",
-    "Try the {skin} theme": "“{skin}” temasıyla oyna",
     "Could not load this theme.": "Bu tema yüklenemedi.",
     "Pick a theme": "Temayı değiştir",
     "Swaps the background, scene and hero as a set.": "Arka planı, sahneyi ve kahramanı topluca değiştirir.",
@@ -2314,9 +2304,7 @@
     "Tracked robot": "Paletli robot",
     "Cupcake truck": "Cupcake kamyonu",
     "Gummy car": "Jelibon araba",
-    "1-click remix": "Tek tıkla remix",
     "About {seconds} seconds each. Needs sign-in and a plan with AI media.": "Her biri yaklaşık {seconds} saniye. Oturum açmak ve AI medya içeren bir plan gerekir.",
-    "Fold the themes": "Temaları kapat",
     "Waited {seconds} s": "{seconds} sn beklendi",
     "Stop drawing": "Çizimi durdur",
     "This is taking too long. Try again in a moment.": "Çok uzun sürüyor. Birazdan tekrar dene",
@@ -2477,6 +2465,8 @@
     "Chocolate cookie": "Çikolatalı kurabiye",
     "Toy brick": "Oyuncak tuğla",
     "Target height": "Hedef yükseklik",
-    "stone": "taş"
+    "stone": "taş",
+    "1-click reskin": "Tek tıkla görünüm",
+    "Remix - edit in the left input box": "Remix - soldaki giriş kutusunda düzenlemeye devam edin"
   }
 }

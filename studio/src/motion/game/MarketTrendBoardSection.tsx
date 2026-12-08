@@ -744,7 +744,7 @@ function TrendBoardRow({
                           aria-busy={busy || undefined}
                           onClick={() => onRemixTemplate(template)}
                         >
-                          {t('Remix')}
+                          {t('Remix', undefined, 'game')}
                         </Button>
                       )}
                     </div>

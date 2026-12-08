@@ -135,6 +135,7 @@ export const workflowRegistry = {
       review: 'skills/openmotion-game/references/review-rubric.md',
       wechat: 'skills/openmotion-game/references/wechat-minigame-port.md',
       taptap: 'skills/openmotion-game/references/taptap-h5-publish.md',
+      xiaohongshu: 'skills/openmotion-game/references/xiaohongshu-minitool-publish.md',
       crazygames: 'skills/openmotion-game/references/crazygames-publish.md',
       playgama: 'skills/openmotion-game/references/playgama-publish.md',
       openpaas: 'skills/openmotion-game/references/openpaas-runtime3-port.md',

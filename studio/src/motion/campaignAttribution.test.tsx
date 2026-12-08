@@ -6,7 +6,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { attributedEntryId, currentProductId } from '../../../shared/product-identity';
-import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
+import { BlackFridayTopBanner, HAPPYWAN_BANNER_STARTS_AT, resetBlackFridayImpression } from './BlackFridayTopBanner';
 import { ExploreBlackFridayHero, resolveExploreHeroCopy } from './ExploreBlackFridayHero';
 import campaignUi from '../i18n/campaign-ui.json';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, BLACK_FRIDAY_STARTS_AT, bannerDismissedToday, blackFridayActive, blackFridayHeroActive, campaignPlansAttribution, campaignPricingUrl, dismissBannerToday, readBlackFridayCountdown, resetBannerDismissal } from './campaignAttribution';
@@ -424,5 +424,20 @@ it('carries remembered game_id or template_id into Pricing URL, plans attributio
     });
   } finally {
     clearActiveTemplateAttribution();
+  }
+});
+
+it('adds the Happywan launch line to the banner from 2026-12-08 00:10 Beijing time', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(HAPPYWAN_BANNER_STARTS_AT - 1_000);
+    render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
+    expect(container.textContent).not.toContain('上新 Happywan');
+    vi.setSystemTime(HAPPYWAN_BANNER_STARTS_AT);
+    render(<BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />);
+    expect(container.textContent).toContain(' · 上新 Happywan · 会员低至5折');
+    expect([...container.querySelectorAll('b')].map(node => node.textContent)).toContain('Happywan');
+  } finally {
+    vi.useRealTimers();
   }
 });

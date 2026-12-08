@@ -391,6 +391,44 @@ function wechatPortInstructions(session: GamePublishSession) {
   ].join('\n');
 }
 
+function buildXiaohongshuSkillInstructions(
+  session: GamePublishSession,
+  options: {
+    failureItems?: string[];
+    stepTitle?: string;
+    stepWhy?: string;
+    stepTodo?: string[];
+    interactive?: boolean;
+  } = {},
+): string {
+  const origin = typeof location === 'undefined' ? '' : location.origin;
+  const exportUrl = `${origin}/motion-api/games/${encodeURIComponent(session.gameId)}/export?bundle=es2017`;
+  const lines: string[] = [
+    options.interactive
+      ? `The user asked for help while publishing “${session.gameTitle}” (game ID ${session.gameId}) to Xiaohongshu Mini Tool (${options.stepTitle ?? 'Builder Hub'}).`
+      : `Automatically adapt game “${session.gameTitle}” (game ID ${session.gameId}) so it passes Xiaohongshu Mini Tool (Builder Hub) packaging and Chrome 61 / ES2017 container checks:`,
+    'Read opendesign://workflow/game/xiaohongshu via opendesign_catalog(kind="workflows", action="get", id="game/xiaohongshu") and follow its Xiaohongshu Mini Tool rules strictly.',
+    `Studio exports the ES2017 offline package from ${exportUrl} (HTTP GET only; never zip raw /files, which skips asset materialization and ES2017 transpilation).`,
+  ];
+  if (options.failureItems?.length) {
+    lines.push('Fix these blocking Xiaohongshu packaging failures:');
+    options.failureItems.forEach((item, idx) => lines.push(`${idx + 1}. ${item}`));
+  }
+  if (options.stepWhy) lines.push(options.stepWhy);
+  if (options.stepTodo?.length) lines.push(...options.stepTodo);
+  lines.push(
+    'Platform constraints: single root index.html; <= 8 MB compressed ZIP (<= 2 MB recommended), <= 30 MB uncompressed, <= 2 MB per text file, <= 5 MB total text files, <= 500 files; zero inline <script> or on*= handlers; zero ES modules / importmap / eval / external http(s):// fetches / .ompack VFS; Chrome 61 / ES2017 syntax only (no ?., ??, lookbehind, or \\p{...} RegExp); Builder Hub strictly allows .html/.css/.js/images/.woff/.woff2/.json (convert standalone .wav/.mp3/.ogg/.m4a to Web Audio synthesis or Base64 JS modules under 1 MB decoded each); wrap localStorage in try/catch and reserve top-right 64 px capsule clearance.',
+    'Edit game files with opendesign_file_read / opendesign_file_write (studio="game"), verify with opendesign_verify(studio="game", verifier="validate"|"playtest"), and restore ready state with opendesign_project_write(action="set_status", studio="game", status="ready").',
+    NON_DESTRUCTIVE_ASSET_RULE,
+  );
+  if (options.interactive) {
+    lines.push(
+      'Give grounded Chinese Builder Hub submission copy (小工具名称 <=14字, 简介 <=14字, 版本号 1.0.0, 所需权限: remind the user to explicitly select 「不需要权限」 so 发布小工具 is enabled, 场景标签, 1:1 icon & 8–10% safe-padded 3:4 cover). Never request passwords, SMS codes, cookies, or tokens, and never claim platform actions you cannot verify.',
+    );
+  }
+  return lines.join('\n');
+}
+
 function say(key: string, vars?: Record<string, string | number>) {
   return translate(readLocale(), key, vars);
 }
@@ -668,15 +706,17 @@ export const gamePublishActions = {
       try {
         const hiddenInstructions = target === 'openpaas'
           ? openpaasAutoAdaptInstructions(session, failureItems)
-          : [
-            `Automatically adapt game “${session.gameTitle}” (game ID ${session.gameId}) so it passes packaging checks for ${targetName}:`,
-            ...(target === 'crazygames'
-              ? ['Read the CrazyGames guide first via opendesign://workflow/game/crazygames (opendesign_catalog(kind="workflows", action="get", id="game/crazygames")).']
-              : []),
-            ...failureItems.map((item, idx) => `${idx + 1}. ${item}`),
-            'Inspect and update the game files directly using opendesign_file_read / opendesign_file_write (studio="game") while preserving gameplay. Keep changes minimal, remove any forbidden external links or APIs, and verify the game remains playable.',
-            NON_DESTRUCTIVE_ASSET_RULE,
-          ].join('\n');
+          : target === 'xiaohongshu'
+            ? buildXiaohongshuSkillInstructions(session, { failureItems })
+            : [
+              `Automatically adapt game “${session.gameTitle}” (game ID ${session.gameId}) so it passes packaging checks for ${targetName}:`,
+              ...(target === 'crazygames'
+                ? ['Read the CrazyGames guide first via opendesign://workflow/game/crazygames (opendesign_catalog(kind="workflows", action="get", id="game/crazygames")).']
+                : []),
+              ...failureItems.map((item, idx) => `${idx + 1}. ${item}`),
+              'Inspect and update the game files directly using opendesign_file_read / opendesign_file_write (studio="game") while preserving gameplay. Keep changes minimal, remove any forbidden external links or APIs, and verify the game remains playable.',
+              NON_DESTRUCTIVE_ASSET_RULE,
+            ].join('\n');
         const maxPolls = target === 'openpaas' ? OPENPAAS_AUTO_FIX_MAX_POLLS : AUTO_FIX_MAX_POLLS;
         const started = await startBackgroundSuperAgentTask({
           title: `${SILENT_PUBLISH_CHAT_PREFIX}adapt:${session.gameId}`,
@@ -957,19 +997,27 @@ export const gamePublishActions = {
     }
     const step = platform.steps[session.stepIndex];
     if (!step) return;
+    const hiddenInstructions = platform.id === 'xiaohongshu'
+      ? buildXiaohongshuSkillInstructions(session, {
+        stepTitle: say(step.title),
+        stepWhy: say(step.why),
+        stepTodo: step.todo.map(item => say(item)),
+        interactive: true,
+      })
+      : [
+        `The user asked for help on step ${session.stepIndex + 1} of ${platform.steps.length} (${say(step.title)}) while publishing “${session.gameTitle}” (game ID ${session.gameId}) to ${say(platform.name)}.`,
+        say(step.why),
+        ...step.todo.map(item => say(item)),
+        ...(step.links ?? []).map(link => `${say(link.label)}: ${link.href}`),
+        'Answer concisely and practically. Do not claim platform actions you cannot verify.',
+      ].join('\n');
     queueSuperAgentHandoff({
       prompt: say('Help me with “{title}” — {name}: {step}', {
         title: session.gameTitle,
         name: say(platform.name),
         step: say(step.title),
       }),
-      hiddenInstructions: [
-        `The user asked for help on step ${session.stepIndex + 1} of ${platform.steps.length} (${say(step.title)}) while publishing “${session.gameTitle}” (game ID ${session.gameId}) to ${say(platform.name)}.`,
-        say(step.why),
-        ...step.todo.map(item => say(item)),
-        ...(step.links ?? []).map(link => `${say(link.label)}: ${link.href}`),
-        'Answer concisely and practically. Do not claim platform actions you cannot verify.',
-      ].join('\n'),
+      hiddenInstructions,
       mode: 'game',
       newChat: !session.chatId,
       autoSend: true,

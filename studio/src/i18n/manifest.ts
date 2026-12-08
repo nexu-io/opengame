@@ -91,6 +91,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-openpaas-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-crazygames-ui.json', namespace: 'game' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/game-publish-xiaohongshu-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-leaderboard-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-community-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-community-mcp-ui.json', namespace: 'mcp' },

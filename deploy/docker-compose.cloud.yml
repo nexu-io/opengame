@@ -24,6 +24,8 @@ services:
       # Linux. Set OPENDESIGN_ALLOW_UNSANDBOXED_EXPORT= (empty) or 0 to fail closed.
       OPENDESIGN_ALLOW_UNSANDBOXED_EXPORT: ${OPENDESIGN_ALLOW_UNSANDBOXED_EXPORT-1}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      OPENGAME_COMMUNITY_FEED_URL: ${OPENGAME_COMMUNITY_FEED_URL:-}
+      OPENGAME_FEEDS_OFFLINE: ${OPENGAME_FEEDS_OFFLINE:-}
     ports:
       # Put a TLS-terminating reverse proxy (Caddy, Nginx, Traefik, Cloudflare Tunnel) in front
       # when exposing over the public internet; keep loopback bind by default.

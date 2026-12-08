@@ -105,6 +105,9 @@ test('community search filters, pages and ranks with the Community tab logic', (
   assert.deepEqual(searchCommunityFeed({ query: 'merge steam' }, items).items, []);
   const pointed = [...items, item({ id: 'd', keyPoints: { en: ['Rewarded ads paid for the servers'], 'zh-CN': ['激励视频广告覆盖了服务器成本'] } })];
   assert.deepEqual(searchCommunityFeed({ query: '服务器' }, pointed).items.map(post => [post.id, post.keyPoints?.en[0]]), [['d', 'Rewarded ads paid for the servers']]);
+  const malformedKeyPoints = [item({ id: 'bad-kp', title: { en: 'Safe title', 'zh-CN': '安全标题' }, keyPoints: { en: 123 as any, 'zh-CN': ['ok'] } })];
+  const safeResult = searchCommunityFeed({ query: 'safe' }, malformedKeyPoints);
+  assert.deepEqual(safeResult.items.map(post => [post.id, post.keyPoints]), [['bad-kp', null]]);
 
   const page = searchCommunityFeed({ limit: 2 }, items);
   assert.deepEqual([page.total, page.items.length, page.nextOffset], [3, 2, 2]);
@@ -128,7 +131,15 @@ test('community search filters, pages and ranks with the Community tab logic', (
   }
 });
 
-test('openmotion_game_community is a read-only tool that serves the shipped feed', async () => {
+test('openmotion_game_community is a read-only tool that serves the shipped feed', async t => {
+  const previousUrl = process.env.OPENGAME_COMMUNITY_FEED_URL;
+  const previousOffline = process.env.OPENGAME_FEEDS_OFFLINE;
+  delete process.env.OPENGAME_COMMUNITY_FEED_URL;
+  delete process.env.OPENGAME_FEEDS_OFFLINE;
+  t.after(() => {
+    if (previousUrl === undefined) delete process.env.OPENGAME_COMMUNITY_FEED_URL; else process.env.OPENGAME_COMMUNITY_FEED_URL = previousUrl;
+    if (previousOffline === undefined) delete process.env.OPENGAME_FEEDS_OFFLINE; else process.env.OPENGAME_FEEDS_OFFLINE = previousOffline;
+  });
   assert.deepEqual(tool.annotations, { readOnlyHint: true, openWorldHint: false });
   for (const promise of ['sourceUrl', 'selfReported', 'never a promise of earnings', 'original art, names and levels', 'never opens a source page']) assert.ok(tool.description.includes(promise), promise);
   validateInput(tool.inputSchema, normalizeToolInput(tool.inputSchema, {}));
@@ -187,8 +198,13 @@ test('openmotion_game_community is a read-only tool that serves the shipped feed
 
 test('openmotion_game_community reads through the server loader, so a configured remote feed reaches the Agent', async t => {
   const previous = process.env.OPENGAME_COMMUNITY_FEED_URL;
+  const previousOffline = process.env.OPENGAME_FEEDS_OFFLINE;
+  delete process.env.OPENGAME_FEEDS_OFFLINE;
   process.env.OPENGAME_COMMUNITY_FEED_URL = 'https://community.invalid/mcp-feed.json';
-  t.after(() => { if (previous === undefined) delete process.env.OPENGAME_COMMUNITY_FEED_URL; else process.env.OPENGAME_COMMUNITY_FEED_URL = previous; });
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENGAME_COMMUNITY_FEED_URL; else process.env.OPENGAME_COMMUNITY_FEED_URL = previous;
+    if (previousOffline === undefined) delete process.env.OPENGAME_FEEDS_OFFLINE; else process.env.OPENGAME_FEEDS_OFFLINE = previousOffline;
+  });
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     calls++;
@@ -206,6 +222,17 @@ test('openmotion_game_community reads through the server loader, so a configured
   const wechat = await dispatchGameTool('openmotion_game_community', { tags: ['platform-wechat'] }, tmpdir()) as any;
   assert.deepEqual(wechat.items.map((post: any) => post.id), ['remote-wechat']);
   assert.equal(calls, 1, 'the five-minute cache is shared with the Community routes');
+
+  process.env.OPENGAME_FEEDS_OFFLINE = '1';
+  const offline = await dispatchGameTool('openmotion_game_community', { limit: 1 }, tmpdir()) as any;
+  assert.equal(offline.dataSource.kind, 'bundled');
+  assert.equal(calls, 1);
+
+  delete process.env.OPENGAME_FEEDS_OFFLINE;
+  process.env.OPENGAME_COMMUNITY_FEED_URL = 'off';
+  const disabled = await dispatchGameTool('openmotion_game_community', { limit: 1 }, tmpdir()) as any;
+  assert.equal(disabled.dataSource.kind, 'bundled');
+  assert.equal(calls, 1);
 });
 
 test('the expanded tag table and editorial badges provide complete 11-locale labels without CJK leaks', () => {

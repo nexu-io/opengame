@@ -42,7 +42,8 @@
 .motion-session-heading-actions { display: flex; align-items: center; gap: var(--motion-space-4); }
 .motion-project-navigation-trigger { display: inline-flex; flex-shrink: 0; }
 .motion-project-navigation-trigger[hidden] { display: none; }
-.om-account-trigger .om-avatar { width: 30px; height: 30px; border-radius: var(--motion-radius-step-9); }
+/* The credits ring is laid over the avatar (position: absolute), so every header that shows it needs this anchor. */
+.om-account-trigger .om-avatar { position: relative; width: 30px; height: 30px; border-radius: var(--motion-radius-step-9); }
 [data-motion-studio] .om-app-header .motion-github-link {
   height: 30px;
   min-height: 30px;

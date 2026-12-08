@@ -23,6 +23,7 @@ import { supportsScene } from './creativeStudios';
 import type { StudioCreation } from './CreativeWorkspace';
 import { CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
+import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
@@ -152,13 +153,14 @@ export function SoundComposer({
   }, []);
 
   const accountProvider = gateway?.status.providers.find(provider => provider.id === 'account');
-  const accountNotIncluded = preferred?.provider === 'account'
+  const cloudUpgradeNeeded = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
+  const accountNotIncluded = cloudUpgradeNeeded || (preferred?.provider === 'account'
     ? Boolean(
         preferredProvider?.available
         && preferredProvider.mediaEntitlement === 'not-included'
         && !preferredProvider.entitledModelIds?.includes(preferred.id),
       )
-    : Boolean(!available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included');
+    : Boolean(!available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included'));
   const unconfiguredPreferred = Boolean(!accountNotIncluded && gateway && preferred && !selected && preferredProvider && !preferredProvider.available);
   const studioId = studio.destination.studio.id;
   const signInGateReportedRef = useRef(false);
@@ -169,7 +171,7 @@ export function SoundComposer({
     signInGateReportedRef.current = true;
     tracking.reportEntitlementGateView('creative_studio', 'studio_generate', { ...(studioId ? { studio_id: studioId } : {}), modality: 'audio' });
   }, [unconfiguredPreferred, preferredProvider?.id, studioId]);
-  const previewModel = selected ?? preferred;
+  const previewModel = selected ?? (cloudUpgradeNeeded ? undefined : preferred);
   const parameters = previewModel ? parameterDrafts[previewModel.id] ?? emptyParameters : emptyParameters;
   const currentSpeed = typeof parameters.values.speed === 'number'
     ? parameters.values.speed
@@ -457,7 +459,7 @@ export function SoundComposer({
 
         <section className="om-sound-block om-sound-model-block">
           <div className="om-creation-model">
-            {gateway && !failed && compatible.length > 0 ? (
+            {cloudUpgradeNeeded && !failed ? null : gateway && !failed && compatible.length > 0 ? (
               <CreationModelPicker
                 models={compatible}
                 providers={gateway.status.providers}

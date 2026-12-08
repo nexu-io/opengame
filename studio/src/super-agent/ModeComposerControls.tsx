@@ -19,7 +19,7 @@ import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../.
 import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
 import { PlayableAdPreview } from './PlayableAdPreview';
-import { useI18n } from '../i18n/I18n';
+import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import {
   genreFigures,
@@ -309,7 +309,7 @@ export const IMAGE_SCENE_CHOICES: readonly {
 }[] = [
   { id: 'text-to-image', label: 'Text to image', icon: 'image-line', description: 'Generate original posters, hero visuals & artwork' },
   { id: 'image-edit', label: 'Image edit', icon: 'edit-line', description: 'Modify, restyle, or refine an attached reference image' },
-  { id: 'remove-background', label: 'Remove background', icon: 'scissors-line', description: 'Isolate a crisp subject with transparent or clean backdrop' },
+  { id: 'remove-background', label: 'Remove background', icon: 'remove-background-line', description: 'Isolate a crisp subject with transparent or clean backdrop' },
   { id: 'relight', label: 'Relight', icon: 'flashlight-line', description: 'Change lighting mood, direction & atmosphere cleanly' },
   { id: 'image-blend', label: 'Image blend', icon: 'group-line', description: 'Blend subjects, props, and references into one cohesive scene' },
 ];
@@ -1001,7 +1001,7 @@ export function buildModeContextTags(
   mode: SuperAgentModeSpec,
   options: ModeComposerOptions,
   mediaModels: Model[],
-  t: (text: string) => string,
+  t: Translate,
   locale = 'en',
   extra?: MediaPromptExtra,
 ): SuperAgentContextTag[] {
@@ -1075,7 +1075,7 @@ export function buildModeContextTags(
     });
     if (options.gameTemplate) {
       const tplTitle = options.gameTemplate.i18n?.[locale]?.title || options.gameTemplate.title;
-      tags.push({ kind: 'param', label: `${t('Remix')} · ${tplTitle}` });
+      tags.push({ kind: 'param', label: `${t('Remix', undefined, 'game')} · ${tplTitle}` });
     }
     return tags;
   }
