@@ -24,10 +24,10 @@ it('starts sign-in by POST and opens the authorization URL without falling back'
     state: 'authorizing', browserOpened: false, authorizationUrl: ' https://example.com/authorize ',
   });
 
-  await startDirectAccountSignIn('home', fallback);
+  await startDirectAccountSignIn('header_signin', fallback);
 
   expect(gatewayRequest).toHaveBeenCalledExactlyOnceWith('settings/account/login', 'POST', {
-    hookId: 'home', entryId: 'sign-in-entry',
+    hookId: 'header_signin', entryId: 'sign-in-entry',
   });
   expect(notifyProvidersChanged).toHaveBeenCalledOnce();
   expect(open).toHaveBeenCalledExactlyOnceWith('https://example.com/authorize', '_blank', 'noopener,noreferrer');
@@ -41,8 +41,8 @@ it('leaves an already opened sign-in or a signed-in account alone', async () => 
     .mockResolvedValueOnce({ state: 'authorizing', browserOpened: true, authorizationUrl: 'https://example.com/authorize' })
     .mockResolvedValueOnce({ state: 'signed-in' });
 
-  await startDirectAccountSignIn('home', fallback);
-  await startDirectAccountSignIn('home', fallback);
+  await startDirectAccountSignIn('header_signin', fallback);
+  await startDirectAccountSignIn('header_signin', fallback);
 
   expect(open).not.toHaveBeenCalled();
   expect(fallback).not.toHaveBeenCalled();
@@ -54,9 +54,9 @@ it('falls back for a rejected request or a failed sign-in response', async () =>
     .mockRejectedValueOnce(new Error('Connection closed'))
     .mockResolvedValueOnce({ state: 'unavailable', errorCode: 'connector_unavailable' });
 
-  await startDirectAccountSignIn('home', fallback);
+  await startDirectAccountSignIn('header_signin', fallback);
   expect(fallback).toHaveBeenCalledOnce();
-  await startDirectAccountSignIn('home', fallback);
+  await startDirectAccountSignIn('header_signin', fallback);
   expect(fallback).toHaveBeenCalledTimes(2);
 });
 

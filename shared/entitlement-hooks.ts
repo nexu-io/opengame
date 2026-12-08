@@ -20,6 +20,8 @@ export const ENTITLEMENT_HOOK_IDS = [
   'mcp_oauth',
   'template_prep_ai_media',
   'export_done_upsell',
+  'community_signin',
+  'game_remix_signin',
   // Not a paywall: attributes sign-ins synced in the background from an existing OpenDesign session.
   'silent_sync',
 ] as const;
