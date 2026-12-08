@@ -210,7 +210,7 @@ export function buildPlaygamaBridgeConfig(options: PlaygamaBridgeConfigOptions =
     leaderboards: [],
   };
   if (typeof options.debug === 'boolean') config.debug = options.debug;
-  if (typeof options.sendAnalyticsEvents === 'boolean') config.sendAnalyticsEvents = options.sendAnalyticsEvents;
+  config.sendAnalyticsEvents = typeof options.sendAnalyticsEvents === 'boolean' ? options.sendAnalyticsEvents : true;
   return `${JSON.stringify(config, null, 2)}\n`;
 }
 
@@ -625,6 +625,11 @@ export function buildPlaygamaOpenGameBridgeScript(options: PlaygamaBridgeScriptO
   const standardModulesSnippet = buildStandardSdkModulesSnippet('playgama', {
     namespace: localPrefix,
     preserveExisting: true,
+    analytics: {
+      transport: 'playgama',
+      gameId: options.gameId,
+      channel: 'playgama',
+    },
   });
   const primaryNameJson = safeJson(GAME_SDK_CONFIG.globalName);
 
@@ -1955,6 +1960,14 @@ ${standaloneAudioGuardSnippet}
     },
     isPaused: function () {
       return platformPaused || visibilityHidden || adOverlayActive;
+    },
+    isExternalCallsSupported: function () {
+      var b = getRawBridge();
+      return Boolean(b && b.platform && b.platform.isExternalCallsSupported === true);
+    },
+    isExternalLinksAllowed: function () {
+      var b = getRawBridge();
+      return Boolean(b && b.platform && b.platform.isExternalLinksAllowed === true);
     },
     onAudioChange: function (listener) {
       if (typeof listener !== 'function') return function () {};

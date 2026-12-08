@@ -26,6 +26,7 @@ const ENTRY_POINTS = {
   share: 'src/modules/share.ts',
   ui: 'src/modules/ui.ts',
   engagement: 'src/modules/engagement.ts',
+  analytics: 'src/modules/analytics/index.ts',
   bridges: 'src/bridges/index.ts',
   mock: 'src/mock.ts',
   'presets/minigame': 'src/presets/minigame.ts',

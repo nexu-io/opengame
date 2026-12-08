@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { currentProductId, type ProductId } from '../shared/product-identity.ts';
-import { injectWebFallbackSdkHtml } from '../shared/game-sdk/web-fallback-script.ts';
+import { injectWebFallbackSdkHtml, type WebFallbackAnalyticsOptions } from '../shared/game-sdk/web-fallback-script.ts';
 import type { WebPublishOptimizationSummary, WebPublishTargetKind } from '../shared/web-publish.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { AssetLibrary } from './asset-library.ts';
@@ -493,6 +493,12 @@ export async function buildPublishBundle(input: {
   bundleMode?: GamePublishBundleMode;
   /** Inject the default silent Web Fallback SDK (`OpenDesignGameSDK`) into non-playableAd game bundles. Defaults to `false`. */
   injectWebSdk?: boolean;
+  /** Optional cloud share-link identifier injected alongside `gameId` for analytics attribution. */
+  publicationId?: string;
+  /** Optional cloud publish version injected alongside `gameId` for analytics attribution. */
+  publishVersion?: string;
+  /** Optional Tracert analytics configuration injected into the Web Fallback SDK (silent when omitted). */
+  analytics?: WebFallbackAnalyticsOptions;
   /** Inject Open Graph / Twitter Card share metadata into game entry HTML. Defaults to `true`. */
   includeSocialMeta?: boolean;
 } & ({
@@ -542,6 +548,17 @@ export async function buildPublishBundle(input: {
         input.coverImage ?? '',
         includeSocialMeta,
         shouldInjectWebSdk,
+        shouldInjectWebSdk ? (input.publicationId ?? '') : '',
+        shouldInjectWebSdk ? (input.publishVersion ?? '') : '',
+        shouldInjectWebSdk && input.analytics
+          ? [
+              input.analytics.enabled !== false,
+              input.analytics.endpoint ?? '',
+              input.analytics.spmA ?? 0,
+              input.analytics.environment ?? 'prod',
+              input.analytics.captureRuntimeErrors === true,
+            ]
+          : null,
         gameMeta.playableAd ?? false,
         process.env.CWEBP_PATH ?? '',
         process.env.HYPERFRAMES_FFMPEG_PATH ?? '',
@@ -761,7 +778,13 @@ export async function buildPublishBundle(input: {
         nextEntryBuf = Buffer.from(nextHtml, 'utf8');
       }
       if (shouldInjectWebSdk) {
-        nextEntryBuf = injectWebFallbackSdkHtml(nextEntryBuf, { gameId: input.targetId });
+        nextEntryBuf = injectWebFallbackSdkHtml(nextEntryBuf, {
+          gameId: input.targetId,
+          publicationId: input.publicationId,
+          publishVersion: input.publishVersion,
+          channel: 'web_publish',
+          analytics: input.analytics,
+        });
       }
       const delta = nextEntryBuf.length - prevEntry.data.length;
       if (delta !== 0 && totalBytes + delta <= maxBytes) {

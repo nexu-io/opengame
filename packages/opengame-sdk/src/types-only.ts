@@ -35,6 +35,25 @@ export type {
 export type { GameBridgeShare, SharePayload } from './modules/share.ts';
 export type { GameBridgeUi, ModalOptions, ToastOptions } from './modules/ui.ts';
 export type { GameBridgeEngagement } from './modules/engagement.ts';
+export type {
+  AnalyticsBatchMeta,
+  AnalyticsEnvironment,
+  AnalyticsEventRecord,
+  AnalyticsEventSource,
+  AnalyticsMockTestHandle,
+  AnalyticsModuleOptions,
+  AnalyticsProperties,
+  AnalyticsPropertyValue,
+  AnalyticsRecordUsageDetails,
+  AnalyticsSendResult,
+  AnalyticsTransport,
+  GameBridgeAnalytics,
+  SdkApiOutcome,
+  SdkUsageBucket,
+  SdkUsageSnapshot,
+  TracertCollectorBatchPayload,
+  TracertCollectorEnvelope,
+} from './modules/analytics/types.ts';
 export type { WxLikeProfile } from './drivers/wx-like/profiles.ts';
 export type { QuickGameVendor, QuickGameVendorProfile } from './drivers/quickgame/driver.ts';
 export type { BindCocosEngineOptions, CocosDirectorLike, CocosGameLike } from './engines/cocos.ts';

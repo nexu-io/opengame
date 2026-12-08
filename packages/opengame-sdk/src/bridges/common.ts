@@ -597,7 +597,7 @@ export interface StandardSdkModulesOptions {
 }
 
 /**
- * Generates an ES5-compatible IIFE helper that attaches `@opengame/sdk` standard modules
+ * Generates an ES5-compatible IIFE helper that attaches `@opendesignai/game-sdk` standard modules
  * (`env`, `sdkVersion`, `capabilities`, `has`, `onEvent`, `lifecycle`, `storage`, `device`,
  * `share`, `ui`, `engagement`, `analytics`) onto `root.OpenDesignGameSDK` without overwriting an existing `ads` module.
  */
@@ -716,6 +716,21 @@ export function buildStandardSdkModulesSnippet(
         if (!gameplayActive) return;
         gameplayActive = false;
         emitSdk('core', 'gameplayStop', {});
+      },
+      levelStart: function (opts) {
+        emitSdk('core', 'levelStart', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelComplete: function (opts) {
+        emitSdk('core', 'levelComplete', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelFail: function (opts) {
+        emitSdk('core', 'levelFail', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelPause: function (opts) {
+        emitSdk('core', 'levelPause', opts && opts.level !== undefined ? { level: opts.level } : {});
+      },
+      levelResume: function (opts) {
+        emitSdk('core', 'levelResume', opts && opts.level !== undefined ? { level: opts.level } : {});
       },
       onSuspend: function (fn) {
         if (typeof fn !== 'function') return function () {};
@@ -1286,7 +1301,7 @@ export function buildStandardSdkModulesSnippet(
     var aBaseProps = {
       product: 'opengame_runtime',
       channel: aCfg.channel || hostPlatform,
-      sdk_version: '0.0.1',
+      sdk_version: '0.1.0-next.1',
       viewport_bucket: aViewportBucket(),
       locale: aLocale()
     };
@@ -1420,7 +1435,7 @@ export function buildStandardSdkModulesSnippet(
             id: it.id,
             occurred_at: it.occurredAt,
             identity: { anonymous_id: aGetAid(), user_id: null, session_id: aSid },
-            context: { environment: aCfg.environment || 'prod', sdk: { name: 'opengame-sdk', version: '0.0.1', behavior_version: '1' } },
+            context: { environment: aCfg.environment || 'prod', sdk: { name: 'opengame-sdk', version: '0.1.0-next.1', behavior_version: '1' } },
             event: it.event,
             event_version: 1,
             properties: it.properties
@@ -1526,6 +1541,11 @@ export function buildStandardSdkModulesSnippet(
         else if (ev.type === 'ready') { aRecordUsage('lifecycle', 'ready', 'success'); aEnqueue('game_ready', 'funnel', { ready_ms: Math.max(0, Date.now() - aBootAt) }); }
         else if (ev.type === 'gameplayStart') { aRecordUsage('lifecycle', 'gameplayStart', 'success'); aRoundIndex += 1; aRoundStartAt = Date.now(); aEnqueue('game_round_start', 'funnel', { round_index: aRoundIndex }); }
         else if (ev.type === 'gameplayStop') { aRecordUsage('lifecycle', 'gameplayStop', 'success'); var rd = aRoundStartAt ? Math.max(0, Date.now() - aRoundStartAt) : 0; aRoundStartAt = 0; aEnqueue('game_round_end', 'funnel', { round_index: aRoundIndex, round_duration_ms: rd }); }
+        else if (ev.type === 'levelStart' || ev.type === 'levelComplete' || ev.type === 'levelFail' || ev.type === 'levelPause' || ev.type === 'levelResume') {
+          var lm = { levelStart: 'level_start', levelComplete: 'level_complete', levelFail: 'level_fail', levelPause: 'level_pause', levelResume: 'level_resume' };
+          aRecordUsage('lifecycle', ev.type, 'success');
+          aEnqueue(lm[ev.type], 'funnel', pl.level !== undefined ? aSanitizeProps({ level: pl.level }) : {});
+        }
         else if (ev.type === 'hostHide') { aOnHide(); }
         else if (ev.type === 'hostShow') { aOnShow(); }
       } else if (ev.module === 'storage') {

@@ -76,6 +76,11 @@
       "import": "./dist/engagement.mjs",
       "require": "./dist/engagement.cjs"
     },
+    "./analytics": {
+      "types": "./dist/modules/analytics/index.d.ts",
+      "import": "./dist/analytics.mjs",
+      "require": "./dist/analytics.cjs"
+    },
     "./bridges": {
       "types": "./dist/bridges/index.d.ts",
       "import": "./dist/bridges.mjs",
