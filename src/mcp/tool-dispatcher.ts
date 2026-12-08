@@ -23,8 +23,9 @@ import { legacyToolName, publicToolName, publicToolResult } from '../../shared/p
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
-import { identifyHost } from '../../tracking/host.ts';
-import type { McpCallerSurface } from '../../tracking/tool-fields.ts';
+import { identifyHost, type HostContext } from '../../tracking/host.ts';
+import type { McpCallerSurface, MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
+import type { MediaJobSubmissionContext } from '../routes/models.ts';
 import {
   hasMinRole,
   hasScope,
@@ -86,14 +87,22 @@ export interface McpDomainPorts {
     handleAssetsUse(
       auth: AuthContext,
       args: Record<string, unknown>,
-      options: { compatAlias: boolean },
+      options: {
+        compatAlias: boolean;
+        entrySurface?: MediaGenerationEntrySurface;
+        hostContext?: HostContext;
+      },
     ): Promise<Record<string, unknown>>;
   };
   archive?: {
     handleProjectArchive(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   };
   mediaJobs?: {
-    handleMediaAction(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    handleMediaAction(
+      auth: AuthContext,
+      args: Record<string, unknown>,
+      context?: MediaJobSubmissionContext,
+    ): Promise<Record<string, unknown>>;
   };
   importGameProp?(auth: AuthContext, gameId: string, catalogId: unknown, palette?: unknown): Promise<Record<string, unknown>>;
   importAssets?: CloudImportAssetsService;
@@ -817,12 +826,17 @@ export class McpToolDispatcher {
       }
 
       case 'openmotion_media_use': {
-        return this.handleMediaUse(auth, args);
+        return this.handleMediaUse(auth, args, ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined);
       }
 
       case 'openmotion_assets_use':
       case 'openmotion_assets': {
-        return this.handleAssetsUse(auth, args, name === 'openmotion_assets');
+        return this.handleAssetsUse(
+          auth,
+          args,
+          name === 'openmotion_assets',
+          ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined,
+        );
       }
 
       default:
@@ -836,6 +850,7 @@ export class McpToolDispatcher {
   private async handleMediaUse(
     auth: AuthContext,
     args: Record<string, unknown>,
+    hostContext?: HostContext,
   ): Promise<Record<string, unknown>> {
     const action = String(args.action ?? '');
 
@@ -934,13 +949,17 @@ export class McpToolDispatcher {
         applied: false,
       });
     }
-    return this.ports.mediaJobs.handleMediaAction(auth, args);
+    return this.ports.mediaJobs.handleMediaAction(auth, args, {
+      entrySurface: auth.entry === 'mcp' ? 'mcp_media_use' : 'studio',
+      ...(hostContext ? { hostContext } : {}),
+    });
   }
 
   private async handleAssetsUse(
     auth: AuthContext,
     args: Record<string, unknown>,
     compatAlias: boolean,
+    hostContext?: HostContext,
   ): Promise<Record<string, unknown>> {
     const action = String(args.action ?? '');
 
@@ -1089,6 +1108,10 @@ export class McpToolDispatcher {
         applied: false,
       });
     }
-    return this.ports.assets.handleAssetsUse(auth, args, { compatAlias });
+    return this.ports.assets.handleAssetsUse(auth, args, {
+      compatAlias,
+      entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : 'studio',
+      ...(hostContext ? { hostContext } : {}),
+    });
   }
 }

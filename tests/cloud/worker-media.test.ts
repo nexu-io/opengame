@@ -1012,6 +1012,130 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
     }
   });
 
+  it('forwards persisted entrySurface, modelProvider, modelId, destination, and hostContext from job inputPayload to cloudTracking.trackMediaGenerationResult', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-track-'));
+    try {
+      const storage = new InMemoryStorage();
+      const pngBytes = await sharp({
+        create: { width: 16, height: 16, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } },
+      }).png().toBuffer();
+
+      const trackedResults: Array<Record<string, unknown>> = [];
+      const cloudTracking = {
+        trackMediaGenerationResult: (params: Record<string, unknown>) => {
+          trackedResults.push(params);
+        },
+      } as unknown as import('../../src/cloud-tracking.ts').CloudTrackingHandle;
+
+      const gateway: PlatformModelGateway = {
+        providerId: 'opendesign',
+        async listMediaModels() { return []; },
+        async uploadReference() { return { remoteAssetId: 'ref_1' }; },
+        async submitTask() { return { remoteTaskId: 'remote_track_1' }; },
+        async pollTask() {
+          return {
+            remoteTaskId: 'remote_track_1',
+            status: 'succeeded',
+            outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+          };
+        },
+        async downloadOutput() { throw new Error('inlineBytes path used'); },
+      };
+
+      const runWithPayload = async (
+        jobId: string,
+        projectId: string | null,
+        inputPayload: Record<string, unknown>,
+      ) => {
+        let claimToken = '';
+        const db = createFakeDb({
+          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          onUpdate(table, values) {
+            const v = values as Record<string, unknown>;
+            if (table === jobs && typeof v.claimToken === 'string') {
+              claimToken = v.claimToken;
+              return [{ id: jobId, workspaceId: WID_A, projectId, state: 'running', claimToken, inputPayload }];
+            }
+            return [{ id: jobId }];
+          },
+        });
+        await processMediaGenerateJob(
+          {
+            db,
+            storage,
+            eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-track',
+            gateway,
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            cloudTracking,
+            probeMedia: async () => ({
+              modality: 'image',
+              mimeType: 'image/png',
+              extension: 'png',
+              sizeBytes: pngBytes.byteLength,
+              width: 16,
+              height: 16,
+            }),
+            library: new FakeLibraryFileStore(),
+          },
+          'generate_media',
+          { jobId, workspaceId: WID_A },
+        );
+      };
+
+      const codexHost = {
+        host_agent: 'codex',
+        host_agent_source: 'mcp_client_info',
+        mcp_client_name: 'codex-mcp-client',
+        mcp_client_version: '0.1.0',
+      };
+      await runWithPayload(JID_A, PID_A, {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelProvider: 'opendesign',
+        modelId: 'google/nano-banana-pro',
+        entrySurface: 'mcp_assets_use',
+        hostContext: codexHost,
+        prompt: 'pixel knight',
+        parameters: {},
+        assetName: 'Knight',
+        appUserId: 'amr_user_worker_1',
+      });
+      // Legacy queued job without entrySurface/modelProvider/hostContext falls back safely.
+      await runWithPayload(JID_B, null, {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'mock-image-1',
+        prompt: 'legacy sunrise',
+        parameters: {},
+        assetName: 'Legacy',
+        appUserId: 'amr_user_worker_1',
+      });
+
+      assert.equal(trackedResults.length, 2);
+      assert.equal(trackedResults[0]?.jobId, JID_A);
+      assert.equal(trackedResults[0]?.entrySurface, 'mcp_assets_use');
+      assert.equal(trackedResults[0]?.destination, 'project');
+      assert.equal(trackedResults[0]?.modelProvider, 'opendesign');
+      assert.equal(trackedResults[0]?.modelId, 'google/nano-banana-pro');
+      assert.equal(trackedResults[0]?.generationMode, 'text-to-image');
+      assert.equal(trackedResults[0]?.attemptKind, 'initial');
+      assert.deepEqual(trackedResults[0]?.hostContext, codexHost);
+      assert.equal(typeof trackedResults[0]?.durationMs, 'number');
+
+      assert.equal(trackedResults[1]?.jobId, JID_B);
+      assert.equal(trackedResults[1]?.entrySurface, 'unknown');
+      assert.equal(trackedResults[1]?.destination, 'library');
+      assert.equal(trackedResults[1]?.modelProvider, 'opendesign');
+      assert.equal(trackedResults[1]?.modelId, 'mock-image-1');
+      assert.equal(trackedResults[1]?.hostContext, undefined);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('maps upstream cancelled status to cancelled and emits exactly one failed SSE event on upstream failure', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-term-'));
     try {

@@ -11,6 +11,9 @@ import {
   type CloudTrackingHandle,
   type CloudTrackingOptions,
 } from '../cloud-tracking.ts';
+import { validHostContext } from '../../tracking/host.ts';
+import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
+import type { MediaJobSubmissionContext } from '../routes/models.ts';
 import {
   CatalogFilmstripAutoBakeDispatcher,
   InMemoryCatalogFilmstripBakeState,
@@ -932,6 +935,21 @@ async function readGsapFile(runtimeRoot: string, fileName = 'gsap.min.js'): Prom
 // Media Generation Job Port (PG `jobs` + BullMQ `media-generate` + Cancel Bus)
 // ---------------------------------------------------------------------------
 
+function splitCloudModelIdentity(rawModel: string): { modelProvider: string; modelId: string } {
+  const trimmed = rawModel.trim();
+  const colonIndex = trimmed.indexOf(':');
+  if (colonIndex > 0 && colonIndex < trimmed.length - 1) {
+    return {
+      modelProvider: trimmed.slice(0, colonIndex).trim().toLowerCase(),
+      modelId: trimmed.slice(colonIndex + 1).trim(),
+    };
+  }
+  return {
+    modelProvider: 'opendesign',
+    modelId: trimmed,
+  };
+}
+
 function createCloudMediaJobsPort(deps: {
   db: Database;
   queues: Pick<QueueService, 'enqueueMediaGenerate'>;
@@ -939,7 +957,11 @@ function createCloudMediaJobsPort(deps: {
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
 }): MediaJobPort & {
-  handleMediaAction(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  handleMediaAction(
+    auth: AuthContext,
+    args: Record<string, unknown>,
+    context?: MediaJobSubmissionContext,
+  ): Promise<Record<string, unknown>>;
 } {
   const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unknown> => {
     const input = (row.inputPayload ?? {}) as Record<string, unknown>;
@@ -1026,6 +1048,7 @@ function createCloudMediaJobsPort(deps: {
   const submitGeneration = async (
     auth: AuthContext,
     input: Record<string, unknown>,
+    context?: MediaJobSubmissionContext,
   ): Promise<Record<string, unknown>> => {
     const modality = input.modality;
     if (modality !== 'image' && modality !== 'video' && modality !== 'audio') {
@@ -1035,9 +1058,39 @@ function createCloudMediaJobsPort(deps: {
       });
     }
     const actorUserId = auth.appUserId ?? auth.userId;
+    const entrySurface: MediaGenerationEntrySurface =
+      context?.entrySurface ?? (auth.entry === 'mcp' ? 'unknown' : 'studio');
+    const hostContext = context?.hostContext && validHostContext(context.hostContext)
+      ? context.hostContext
+      : undefined;
+    const requestedProjectId = typeof input.projectId === 'string' && isUuid(input.projectId) ? input.projectId : null;
+    const requestedDestination: 'project' | 'library' = requestedProjectId ? 'project' : 'library';
+    const requestedMode =
+      input.mode === 'text-to-image' ||
+      input.mode === 'text-to-video' ||
+      input.mode === 'text-to-audio' ||
+      input.mode === 'text-to-speech'
+        ? input.mode
+        : modality === 'image'
+          ? 'text-to-image'
+          : modality === 'video'
+            ? 'text-to-video'
+            : 'text-to-audio';
+    const requestedCapabilityId = typeof input.capabilityId === 'string' ? input.capabilityId.trim() : '';
+    const requestedRefsCount = Array.isArray(input.references) ? input.references.length : 0;
+    const hasIdempotencyKey = typeof input.requestId === 'string' && input.requestId.trim().length > 0;
+
     deps.cloudTracking?.trackMediaGenerationRequested({
       modality,
       userId: actorUserId,
+      entrySurface,
+      destination: requestedDestination,
+      generationMode: requestedMode,
+      ...(requestedCapabilityId ? { capabilityId: requestedCapabilityId } : {}),
+      referenceCount: requestedRefsCount,
+      isEdit: requestedRefsCount > 0,
+      hasIdempotencyKey,
+      ...(hostContext ? { hostContext } : {}),
     });
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     if (!prompt || prompt.length > MAX_GENERATION_PROMPT_LENGTH) {
@@ -1051,17 +1104,8 @@ function createCloudMediaJobsPort(deps: {
       throw new CloudError('INVALID_ARGUMENT', 'model is required', { status: 400, applied: false });
     }
     const modelId = rawModel.replace(/^opendesign:/, '');
-    const mode =
-      input.mode === 'text-to-image' ||
-      input.mode === 'text-to-video' ||
-      input.mode === 'text-to-audio' ||
-      input.mode === 'text-to-speech'
-        ? input.mode
-        : modality === 'image'
-          ? 'text-to-image'
-          : modality === 'video'
-            ? 'text-to-video'
-            : 'text-to-audio';
+    const { modelProvider, modelId: telemetryModelId } = splitCloudModelIdentity(rawModel);
+    const mode = requestedMode;
 
     const requestId =
       typeof input.requestId === 'string' && input.requestId.trim()
@@ -1178,7 +1222,11 @@ function createCloudMediaJobsPort(deps: {
     const inputPayload: Record<string, unknown> = {
       modality,
       mode,
+      modelProvider,
       modelId,
+      entrySurface,
+      ...(capabilityId ? { capabilityId } : {}),
+      ...(hostContext ? { hostContext } : {}),
       prompt,
       parameters,
       assetName,
@@ -1245,6 +1293,17 @@ function createCloudMediaJobsPort(deps: {
       modality,
       jobId,
       userId: actorUserId,
+      entrySurface,
+      destination: projectId ? 'project' : 'library',
+      generationMode: mode,
+      modelProvider,
+      modelId: telemetryModelId,
+      ...(capabilityId ? { capabilityId } : {}),
+      referenceCount: resolvedRefs.length,
+      isEdit: resolvedRefs.length > 0,
+      hasIdempotencyKey,
+      attemptKind: 'initial',
+      ...(hostContext ? { hostContext } : {}),
     });
     return { job: serializeJob(inserted), replayed: false };
   };
@@ -1620,11 +1679,12 @@ function createCloudMediaJobsPort(deps: {
   const handleMediaAction = async (
     auth: AuthContext,
     args: Record<string, unknown>,
+    context?: MediaJobSubmissionContext,
   ): Promise<Record<string, unknown>> => {
     const action = String(args.action ?? '');
     switch (action) {
       case 'generate':
-        return submitGeneration(auth, args);
+        return submitGeneration(auth, args, context);
       case 'jobs':
         return listJobs(auth, {
           projectId: typeof args.projectId === 'string' ? args.projectId : undefined,
@@ -1726,7 +1786,11 @@ function createMcpDomainPorts(deps: {
   importAssets: CloudImportAssetsService;
   gateway: PlatformModelGateway;
   mediaJobs: MediaJobPort & {
-    handleMediaAction(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    handleMediaAction(
+      auth: AuthContext,
+      args: Record<string, unknown>,
+      context?: MediaJobSubmissionContext,
+    ): Promise<Record<string, unknown>>;
   };
 }): McpDomainPorts {
   let editCli: Promise<{ url: string; sha256: string } | undefined> | undefined;
@@ -2288,7 +2352,7 @@ function createMcpDomainPorts(deps: {
     },
 
     assets: {
-      async handleAssetsUse(auth, args) {
+      async handleAssetsUse(auth, args, options) {
         const action = String(args.action ?? '');
 
         if (action === 'scenario') {
@@ -2419,7 +2483,10 @@ function createMcpDomainPorts(deps: {
         }
 
         if (['generate', 'jobs', 'status', 'cancel', 'resume', 'retry_save'].includes(action)) {
-          return deps.mediaJobs.handleMediaAction(auth, args);
+          return deps.mediaJobs.handleMediaAction(auth, args, {
+            entrySurface: options.entrySurface,
+            hostContext: options.hostContext,
+          });
         }
 
         if (action === 'read') {

@@ -10,6 +10,8 @@ import { MAX_MEDIA_BYTES, mediaType } from '../../gateway/network.ts';
 import type { AssetReference } from '../../shared/asset-library.ts';
 import type { Model } from '../../shared/gateway.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import { validHostContext, type HostContext } from '../../tracking/host.ts';
+import { mediaGenerationEntrySurfaces, type MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import type { MediaGenerateJobName, MediaGeneratePayloadMap } from '../contracts/jobs.ts';
@@ -139,7 +141,11 @@ function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileSt
 interface ParsedGenerationInput {
   modality: AssetModality;
   mode: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech';
+  modelProvider: string;
   modelId: string;
+  entrySurface: MediaGenerationEntrySurface;
+  capabilityId?: string;
+  hostContext?: HostContext;
   prompt: string;
   parameters: Record<string, unknown>;
   assetId?: string;
@@ -201,6 +207,17 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
   if (!modelId) {
     throw new CloudError('INVALID_ARGUMENT', 'Generation job is missing modelId', { status: 400 });
   }
+  const modelProvider =
+    typeof raw.modelProvider === 'string' && raw.modelProvider.trim()
+      ? raw.modelProvider.trim().toLowerCase()
+      : 'opendesign';
+  const entrySurface: MediaGenerationEntrySurface =
+    typeof raw.entrySurface === 'string' && (mediaGenerationEntrySurfaces as readonly string[]).includes(raw.entrySurface)
+      ? (raw.entrySurface as MediaGenerationEntrySurface)
+      : 'unknown';
+  const capabilityId =
+    typeof raw.capabilityId === 'string' && raw.capabilityId.trim() ? raw.capabilityId.trim() : undefined;
+  const hostContext = validHostContext(raw.hostContext) ? raw.hostContext : undefined;
   const prompt = typeof raw.prompt === 'string' ? raw.prompt : '';
   const parameters =
     raw.parameters && typeof raw.parameters === 'object' && !Array.isArray(raw.parameters)
@@ -237,7 +254,11 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
   return {
     modality: modalityRaw,
     mode,
+    modelProvider,
     modelId,
+    entrySurface,
+    ...(capabilityId ? { capabilityId } : {}),
+    ...(hostContext ? { hostContext } : {}),
     prompt,
     parameters,
     assetId: typeof raw.assetId === 'string' ? raw.assetId : undefined,
@@ -354,8 +375,15 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   let terminalHandled = false;
   let savePending = retrySave;
   let parsedModality: AssetModality | null = null;
+  let parsedSpec: ParsedGenerationInput | null = null;
   let actorUserId: string | undefined;
+  let startedAtMs = Date.now();
   let terminalResultTracked = false;
+  const attemptKind: 'initial' | 'resume' | 'retry_save' = retrySave
+    ? 'retry_save'
+    : name === 'resume_generation'
+      ? 'resume'
+      : 'initial';
 
   const emitMediaResult = (jobState: 'completed' | 'failed' | 'cancelled', assetCount: number) => {
     if (terminalResultTracked || !parsedModality || !deps.cloudTracking) return;
@@ -366,6 +394,21 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       jobState,
       assetCount,
       userId: actorUserId,
+      ...(parsedSpec
+        ? {
+            entrySurface: parsedSpec.entrySurface,
+            destination: claimedJob?.projectId ? 'project' : 'library',
+            generationMode: parsedSpec.mode,
+            modelProvider: parsedSpec.modelProvider,
+            modelId: parsedSpec.modelId,
+            ...(parsedSpec.capabilityId ? { capabilityId: parsedSpec.capabilityId } : {}),
+            referenceCount: parsedSpec.references.length,
+            isEdit: parsedSpec.references.length > 0,
+            ...(parsedSpec.hostContext ? { hostContext: parsedSpec.hostContext } : {}),
+          }
+        : {}),
+      durationMs: Math.max(0, Date.now() - startedAtMs),
+      attemptKind,
     });
   };
 
@@ -426,8 +469,10 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     });
 
     const spec = parseGenerationInput(claimedJob.inputPayload ?? {});
+    parsedSpec = spec;
     parsedModality = spec.modality;
     actorUserId = spec.appUserId ?? spec.externalUserId;
+    startedAtMs = Date.now();
     const callCtx: GatewayCallContext = {
       workspaceId,
       externalWorkspaceId: spec.externalWorkspaceId,

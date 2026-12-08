@@ -13,7 +13,14 @@ import {
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
-import { createTracker, deviceContext, uuid, validProperties } from '../tracking/core.ts';
+import {
+  createTracker,
+  deviceContext,
+  modelId as modelIdPattern,
+  slug as slugPattern,
+  uuid,
+  validProperties,
+} from '../tracking/core.ts';
 import { cloudStudioEvents, mcpRawToolNames, mcpToolNames, omEvents } from '../tracking/events.ts';
 import { validHostContext, type HostContext } from '../tracking/host.ts';
 import { createPosthogSender, type PosthogEventIdentity } from '../tracking/node.ts';
@@ -21,13 +28,19 @@ import {
   exportFailureCodes,
   exportFailureStages,
   gameToolFields,
+  mediaGenerationEntrySurfaces,
+  mediaGenerationModes,
   normalizeMcpCallerSurface,
   resolveCanonicalMcpToolName,
   resolveKernelToolStudioId,
+  safeCapabilityId,
   toolFailureFields,
   toolInputFields,
   webLoginStages,
   type McpCallerSurface,
+  type MediaGenerationDestination,
+  type MediaGenerationEntrySurface,
+  type MediaGenerationMode,
   type WebLoginStage,
 } from '../tracking/tool-fields.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
@@ -124,11 +137,30 @@ export interface CloudTrackingHandle {
   trackMediaGenerationRequested(params: {
     modality: 'image' | 'video' | 'audio';
     userId?: string | null;
+    entrySurface?: MediaGenerationEntrySurface;
+    destination?: MediaGenerationDestination;
+    generationMode?: MediaGenerationMode;
+    capabilityId?: string | null;
+    referenceCount?: number;
+    isEdit?: boolean;
+    hasIdempotencyKey?: boolean;
+    hostContext?: HostContext;
   }): void;
   trackMediaGenerationSubmitted(params: {
     modality: 'image' | 'video' | 'audio';
     jobId: string;
     userId?: string | null;
+    entrySurface?: MediaGenerationEntrySurface;
+    destination?: MediaGenerationDestination;
+    generationMode?: MediaGenerationMode;
+    modelProvider?: string | null;
+    modelId?: string | null;
+    capabilityId?: string | null;
+    referenceCount?: number;
+    isEdit?: boolean;
+    hasIdempotencyKey?: boolean;
+    attemptKind?: 'initial' | 'resume' | 'retry_save';
+    hostContext?: HostContext;
   }): void;
   trackMediaGenerationResult(params: {
     modality: 'image' | 'video' | 'audio';
@@ -136,6 +168,17 @@ export interface CloudTrackingHandle {
     jobState: 'completed' | 'failed' | 'cancelled';
     assetCount: number;
     userId?: string | null;
+    entrySurface?: MediaGenerationEntrySurface;
+    destination?: MediaGenerationDestination;
+    generationMode?: MediaGenerationMode;
+    modelProvider?: string | null;
+    modelId?: string | null;
+    capabilityId?: string | null;
+    referenceCount?: number;
+    isEdit?: boolean;
+    durationMs?: number;
+    attemptKind?: 'initial' | 'resume' | 'retry_save';
+    hostContext?: HostContext;
   }): void;
   trackTaskAccepted(params: {
     taskId: string;
@@ -283,6 +326,39 @@ function toIsoTimestamp(value: Date | string): string {
 
 function clampDurationMs(value: number): number {
   if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(86_400_000, Math.round(value)));
+}
+
+function sanitizeMediaEntrySurface(value: unknown): MediaGenerationEntrySurface | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return (mediaGenerationEntrySurfaces as readonly string[]).includes(trimmed)
+    ? (trimmed as MediaGenerationEntrySurface)
+    : undefined;
+}
+
+function sanitizeMediaGenerationMode(value: unknown): MediaGenerationMode | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return (mediaGenerationModes as readonly string[]).includes(trimmed)
+    ? (trimmed as MediaGenerationMode)
+    : undefined;
+}
+
+function sanitizeModelProvider(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  return slugPattern.test(normalized) ? normalized : undefined;
+}
+
+function sanitizeModelId(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return modelIdPattern.test(trimmed) ? trimmed : undefined;
+}
+
+function sanitizeNonNegativeInt(value: number | null | undefined): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return Math.max(0, Math.min(86_400_000, Math.round(value)));
 }
 
@@ -776,36 +852,138 @@ export function createCloudTracking(
         },
       });
     },
-    trackMediaGenerationRequested({ modality, userId }) {
+    trackMediaGenerationRequested({
+      modality,
+      userId,
+      entrySurface,
+      destination,
+      generationMode,
+      capabilityId,
+      referenceCount,
+      isEdit,
+      hasIdempotencyKey,
+      hostContext,
+    }) {
+      const safeEntrySurface = sanitizeMediaEntrySurface(entrySurface);
+      const safeMode = sanitizeMediaGenerationMode(generationMode);
+      const safeCapId = safeCapabilityId(capabilityId);
+      const safeRefCount = sanitizeNonNegativeInt(referenceCount);
       emitServerEvent({
         event: 'media_generation_requested',
         entrypoint: 'worker',
         userId,
-        properties: { modality },
+        hostContext,
+        properties: {
+          modality,
+          executor_kind: 'gateway',
+          ...(safeEntrySurface ? { entry_surface: safeEntrySurface } : {}),
+          ...(destination === 'library' || destination === 'project' ? { destination } : {}),
+          ...(safeMode ? { generation_mode: safeMode } : {}),
+          ...(safeCapId ? { capability_id: safeCapId } : {}),
+          ...(safeRefCount !== undefined ? { reference_count: safeRefCount } : {}),
+          ...(typeof isEdit === 'boolean' ? { is_edit: isEdit } : {}),
+          ...(typeof hasIdempotencyKey === 'boolean' ? { has_idempotency_key: hasIdempotencyKey } : {}),
+        },
       });
     },
-    trackMediaGenerationSubmitted({ modality, jobId, userId }) {
+    trackMediaGenerationSubmitted({
+      modality,
+      jobId,
+      userId,
+      entrySurface,
+      destination,
+      generationMode,
+      modelProvider,
+      modelId,
+      capabilityId,
+      referenceCount,
+      isEdit,
+      hasIdempotencyKey,
+      attemptKind,
+      hostContext,
+    }) {
       if (!uuid.test(jobId)) return;
+      const safeEntrySurface = sanitizeMediaEntrySurface(entrySurface);
+      const safeMode = sanitizeMediaGenerationMode(generationMode);
+      const safeProvider = sanitizeModelProvider(modelProvider);
+      const safeModel = sanitizeModelId(modelId);
+      const safeCapId = safeCapabilityId(capabilityId);
+      const safeRefCount = sanitizeNonNegativeInt(referenceCount);
       emitServerEvent({
         event: 'media_generation_submitted',
         entrypoint: 'worker',
         userId,
         anonymousId: jobId,
-        properties: { modality, job_id: jobId },
+        hostContext,
+        properties: {
+          modality,
+          job_id: jobId,
+          executor_kind: 'gateway',
+          ...(safeEntrySurface ? { entry_surface: safeEntrySurface } : {}),
+          ...(destination === 'library' || destination === 'project' ? { destination } : {}),
+          ...(safeMode ? { generation_mode: safeMode } : {}),
+          ...(safeProvider ? { model_provider: safeProvider } : {}),
+          ...(safeModel ? { model_id: safeModel } : {}),
+          ...(safeCapId ? { capability_id: safeCapId } : {}),
+          ...(safeRefCount !== undefined ? { reference_count: safeRefCount } : {}),
+          ...(typeof isEdit === 'boolean' ? { is_edit: isEdit } : {}),
+          ...(typeof hasIdempotencyKey === 'boolean' ? { has_idempotency_key: hasIdempotencyKey } : {}),
+          ...(attemptKind === 'initial' || attemptKind === 'resume' || attemptKind === 'retry_save'
+            ? { attempt_kind: attemptKind }
+            : {}),
+        },
       });
     },
-    trackMediaGenerationResult({ modality, jobId, jobState, assetCount, userId }) {
+    trackMediaGenerationResult({
+      modality,
+      jobId,
+      jobState,
+      assetCount,
+      userId,
+      entrySurface,
+      destination,
+      generationMode,
+      modelProvider,
+      modelId,
+      capabilityId,
+      referenceCount,
+      isEdit,
+      durationMs,
+      attemptKind,
+      hostContext,
+    }) {
       if (!uuid.test(jobId)) return;
+      const safeEntrySurface = sanitizeMediaEntrySurface(entrySurface);
+      const safeMode = sanitizeMediaGenerationMode(generationMode);
+      const safeProvider = sanitizeModelProvider(modelProvider);
+      const safeModel = sanitizeModelId(modelId);
+      const safeCapId = safeCapabilityId(capabilityId);
+      const safeRefCount = sanitizeNonNegativeInt(referenceCount);
+      const safeDurationMs = sanitizeNonNegativeInt(durationMs);
       emitServerEvent({
         event: 'media_generation_result',
         entrypoint: 'worker',
         userId,
         anonymousId: jobId,
+        hostContext,
         properties: {
           modality,
           job_id: jobId,
           job_state: jobState,
           asset_count: Math.max(0, Math.min(86_400_000, Math.round(assetCount))),
+          executor_kind: 'gateway',
+          ...(safeEntrySurface ? { entry_surface: safeEntrySurface } : {}),
+          ...(destination === 'library' || destination === 'project' ? { destination } : {}),
+          ...(safeMode ? { generation_mode: safeMode } : {}),
+          ...(safeProvider ? { model_provider: safeProvider } : {}),
+          ...(safeModel ? { model_id: safeModel } : {}),
+          ...(safeCapId ? { capability_id: safeCapId } : {}),
+          ...(safeRefCount !== undefined ? { reference_count: safeRefCount } : {}),
+          ...(typeof isEdit === 'boolean' ? { is_edit: isEdit } : {}),
+          ...(safeDurationMs !== undefined ? { duration_ms: safeDurationMs } : {}),
+          ...(attemptKind === 'initial' || attemptKind === 'resume' || attemptKind === 'retry_save'
+            ? { attempt_kind: attemptKind }
+            : {}),
         },
       });
     },

@@ -27,6 +27,10 @@ import { InMemoryMcpSessionStore, McpStreamableHttpHandler } from '../../src/mcp
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { LocalPublishApprovalStore, PublishApprovals } from '../../shared/publish-approval.ts';
+import { createModelRoutes, type MediaJobSubmissionContext } from '../../src/routes/models.ts';
+import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { Hono } from 'hono';
+import type { AuthEnv } from '../../src/auth/middleware.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { AuthStore } from '../../src/auth/store.ts';
 import { createBrowserSession } from '../../src/auth/session.ts';
@@ -1581,5 +1585,345 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(phPilotValidate.studio_id, 'game');
     assert.equal(phPilotValidate.game_id, pilotGameId);
     assert.equal(phPilotValidate.caller_surface, 'studio_super_agent');
+  });
+
+  it('attributes cloud media_generation_* across studio vs external MCP entry_surface, model_id, and host_context on both PostHog and TracertNode', async () => {
+    const sinks = createMockSinks();
+    const tracker = createCloudTracking(
+      '1.6.0',
+      {
+        ...BASE_ENV,
+        APP_PRODUCT: 'opengame',
+        APP_TRACERT_SPM_A: '11',
+      },
+      {
+        posthogFetch: sinks.posthogFetch,
+        tracertFetch: sinks.tracertFetch,
+        serviceEntrypoint: 'api',
+      },
+    );
+
+    const userId = 'amr_user_media_attr_01';
+    const studioJobId = crypto.randomUUID();
+    const mcpJobId = crypto.randomUUID();
+    const codexHost = {
+      host_agent: 'codex' as const,
+      host_agent_source: 'mcp_client_info' as const,
+      mcp_client_name: 'codex-mcp-client',
+      mcp_client_version: '0.1.0',
+    };
+
+    // 1. Studio web click generation (image -> library)
+    tracker.trackMediaGenerationRequested({
+      modality: 'image',
+      userId,
+      entrySurface: 'studio',
+      destination: 'library',
+      generationMode: 'text-to-image',
+      referenceCount: 0,
+      isEdit: false,
+      hasIdempotencyKey: true,
+    });
+    tracker.trackMediaGenerationSubmitted({
+      modality: 'image',
+      jobId: studioJobId,
+      userId,
+      entrySurface: 'studio',
+      destination: 'library',
+      generationMode: 'text-to-image',
+      modelProvider: 'opendesign',
+      modelId: 'google/nano-banana-pro',
+      referenceCount: 0,
+      isEdit: false,
+      hasIdempotencyKey: true,
+      attemptKind: 'initial',
+    });
+    tracker.trackMediaGenerationResult({
+      modality: 'image',
+      jobId: studioJobId,
+      jobState: 'completed',
+      assetCount: 1,
+      userId,
+      entrySurface: 'studio',
+      destination: 'library',
+      generationMode: 'text-to-image',
+      modelProvider: 'opendesign',
+      modelId: 'google/nano-banana-pro',
+      referenceCount: 0,
+      isEdit: false,
+      durationMs: 1850,
+      attemptKind: 'initial',
+    });
+
+    // 2. External local agent + cloud MCP generation (video -> project, with Codex host_context)
+    tracker.trackMediaGenerationRequested({
+      modality: 'video',
+      userId,
+      entrySurface: 'mcp_assets_use',
+      destination: 'project',
+      generationMode: 'text-to-video',
+      referenceCount: 1,
+      isEdit: true,
+      hasIdempotencyKey: true,
+      hostContext: codexHost,
+    });
+    tracker.trackMediaGenerationSubmitted({
+      modality: 'video',
+      jobId: mcpJobId,
+      userId,
+      entrySurface: 'mcp_assets_use',
+      destination: 'project',
+      generationMode: 'text-to-video',
+      modelProvider: 'opendesign',
+      modelId: 'seedance-2.5',
+      referenceCount: 1,
+      isEdit: true,
+      hasIdempotencyKey: true,
+      attemptKind: 'initial',
+      hostContext: codexHost,
+    });
+    tracker.trackMediaGenerationResult({
+      modality: 'video',
+      jobId: mcpJobId,
+      jobState: 'completed',
+      assetCount: 1,
+      userId,
+      entrySurface: 'mcp_assets_use',
+      destination: 'project',
+      generationMode: 'text-to-video',
+      modelProvider: 'opendesign',
+      modelId: 'seedance-2.5',
+      referenceCount: 1,
+      isEdit: true,
+      durationMs: 12400,
+      attemptKind: 'initial',
+      hostContext: codexHost,
+    });
+
+    await tracker.flush({ timeoutMs: 3000 });
+    await tracker.shutdown({ timeoutMs: 3000 });
+
+    const phResults = sinks.posthogEvents.filter((ev) => ev.event === 'media_generation_result');
+    const trResults = sinks.tracertEvents.filter((ev) => ev.event === 'media_generation_result');
+    assert.equal(phResults.length, 2);
+    assert.equal(trResults.length, 2);
+
+    const phStudio = phResults.find((ev) => ev.properties.job_id === studioJobId)?.properties;
+    assert.ok(phStudio);
+    assert.equal(phStudio.entry_surface, 'studio');
+    assert.equal(phStudio.model_provider, 'opendesign');
+    assert.equal(phStudio.model_id, 'google/nano-banana-pro');
+    assert.equal(phStudio.generation_mode, 'text-to-image');
+    assert.equal(phStudio.destination, 'library');
+    assert.equal(phStudio.duration_ms, 1850);
+    assert.equal(phStudio.attempt_kind, 'initial');
+
+    const phMcp = phResults.find((ev) => ev.properties.job_id === mcpJobId)?.properties;
+    assert.ok(phMcp);
+    assert.equal(phMcp.entry_surface, 'mcp_assets_use');
+    assert.equal(phMcp.model_provider, 'opendesign');
+    assert.equal(phMcp.model_id, 'seedance-2.5');
+    assert.equal(phMcp.generation_mode, 'text-to-video');
+    assert.equal(phMcp.destination, 'project');
+    assert.equal(phMcp.reference_count, 1);
+    assert.equal(phMcp.is_edit, true);
+    assert.equal(phMcp.host_agent, 'codex');
+    assert.equal(phMcp.mcp_client_name, 'codex-mcp-client');
+
+    const trMcp = trResults.find((ev) => ev.properties.job_id === mcpJobId)?.properties;
+    assert.ok(trMcp);
+    assert.equal(trMcp.entry_surface, 'mcp_assets_use');
+    assert.equal(trMcp.model_provider, 'opendesign');
+    assert.equal(trMcp.model_id, 'seedance-2.5');
+    assert.equal(trMcp.host_agent, 'codex');
+    assert.equal(trMcp.mcp_client_name, 'codex-mcp-client');
+
+    const phReqSurfaces = sinks.posthogEvents
+      .filter((ev) => ev.event === 'media_generation_requested')
+      .map((ev) => ev.properties.entry_surface);
+    assert.deepEqual(phReqSurfaces, ['studio', 'mcp_assets_use']);
+    const trSubSurfaces = sinks.tracertEvents
+      .filter((ev) => ev.event === 'media_generation_submitted')
+      .map((ev) => ev.properties.entry_surface);
+    assert.deepEqual(trSubSurfaces, ['studio', 'mcp_assets_use']);
+  });
+
+  it('propagates entrySurface and session clientInfo from HTTP /mcp, Studio bridge, and /generate route into mediaJobs', async () => {
+    const captured: Array<{ source: string; context?: MediaJobSubmissionContext }> = [];
+    const config = parseConfig({
+      NODE_ENV: 'development',
+      WORKER_ROLE: 'api',
+      APP_PRODUCT: 'opengame',
+      AUTH_MODE: 'dev',
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/openmotion',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      S3_ENDPOINT: 'http://127.0.0.1:9000',
+      S3_BUCKET: 'openmotion',
+    });
+
+    const dispatcher = new McpToolDispatcher(config, {
+      assets: {
+        handleAssetsUse: async (_auth, _args, options) => {
+          captured.push({
+            source: 'assets_use',
+            context: { entrySurface: options.entrySurface, hostContext: options.hostContext },
+          });
+          return { job: { id: crypto.randomUUID(), state: 'queued' } };
+        },
+      },
+      mediaJobs: {
+        handleMediaAction: async (_auth, _args, context) => {
+          captured.push({ source: 'media_use', context });
+          return { job: { id: crypto.randomUUID(), state: 'queued' } };
+        },
+      },
+    });
+
+    const mcpAuth: AuthContext = {
+      workspaceId: crypto.randomUUID(),
+      userId: crypto.randomUUID(),
+      appUserId: 'amr_user_mcp_gen_01',
+      role: 'owner',
+      scopes: ['mcp:tools', 'assets:read', 'assets:write', 'media:generate'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      effectiveWriteAccess: 'writable',
+    };
+    const webAuth: AuthContext = {
+      ...mcpAuth,
+      authMethod: 'session_cookie',
+      entry: 'web',
+    };
+
+    // 1. External MCP HTTP session (initialize with Codex clientInfo -> openmotion_assets_use generate)
+    const httpHandler = new McpStreamableHttpHandler({
+      config,
+      dispatcher,
+      sessionStore: new InMemoryMcpSessionStore(),
+    });
+    const initRes = await httpHandler.handle(
+      new Request('http://127.0.0.1:4173/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'codex-mcp-client', version: '0.2.0' },
+          },
+        }),
+      }),
+      mcpAuth,
+    );
+    assert.equal(initRes.status, 200);
+    const sessionId = initRes.headers.get('mcp-session-id');
+    assert.ok(sessionId);
+
+    const mcpAssetsRes = await httpHandler.handle(
+      new Request('http://127.0.0.1:4173/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': sessionId,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'openmotion_assets_use',
+            arguments: {
+              action: 'generate',
+              modality: 'image',
+              model: 'opendesign:mock-image-1',
+              prompt: 'hero',
+              requestId: crypto.randomUUID(),
+            },
+          },
+        }),
+      }),
+      mcpAuth,
+    );
+    assert.equal(mcpAssetsRes.status, 200);
+    const mcpAssetsBody = (await mcpAssetsRes.json()) as { result?: { isError?: boolean } };
+    assert.notEqual(mcpAssetsBody.result?.isError, true);
+
+    // 2. Direct dispatcher call for openmotion_media_use (mcp) and Studio bridge call (web)
+    const mediaUseRes = await dispatcher.dispatch(
+      'openmotion_media_use',
+      {
+        action: 'generate',
+        modality: 'audio',
+        model: 'opendesign:mock-music-1',
+        prompt: 'bgm',
+        requestId: crypto.randomUUID(),
+      },
+      { auth: mcpAuth, clientInfo: { name: 'claude-code', version: '2.0.1' }, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(mediaUseRes.isError, true);
+    const webAssetsRes = await dispatcher.dispatch(
+      'openmotion_assets_use',
+      {
+        action: 'generate',
+        modality: 'video',
+        model: 'opendesign:mock-video-1',
+        prompt: 'intro',
+        requestId: crypto.randomUUID(),
+      },
+      { auth: webAuth, supportsMcpAppsUi: false, skipMcpToolTracking: true },
+    );
+    assert.notEqual(webAssetsRes.isError, true);
+
+    // 3. Direct POST /generate route (web Studio)
+    const modelApp = new Hono<AuthEnv>();
+    modelApp.use('*', async (c, next) => {
+      c.set('auth', webAuth);
+      await next();
+    });
+    modelApp.route(
+      '/',
+      createModelRoutes({
+        gateway: new MockModelGateway(),
+        authStore: {} as AuthStore,
+        mediaJobs: {
+          submitGeneration: async (_auth, _input, context) => {
+            captured.push({ source: 'models_generate', context });
+            return { job: { id: crypto.randomUUID(), state: 'queued' } };
+          },
+          listJobs: async () => ({ jobs: [] }),
+          getJob: async () => ({}),
+          cancelJob: async () => ({}),
+          resumeJob: async () => ({}),
+        },
+      }),
+    );
+    const routeRes = await modelApp.request('/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ modality: 'image', model: 'opendesign:mock-image-1', prompt: 'cover' }),
+    });
+    assert.equal(routeRes.status, 202);
+
+    assert.equal(captured.length, 4);
+    assert.equal(captured[0]?.source, 'assets_use');
+    assert.equal(captured[0]?.context?.entrySurface, 'mcp_assets_use');
+    assert.equal(captured[0]?.context?.hostContext?.host_agent, 'codex');
+
+    assert.equal(captured[1]?.source, 'media_use');
+    assert.equal(captured[1]?.context?.entrySurface, 'mcp_media_use');
+    assert.equal(captured[1]?.context?.hostContext?.host_agent, 'claude');
+
+    assert.equal(captured[2]?.source, 'assets_use');
+    assert.equal(captured[2]?.context?.entrySurface, 'studio');
+    assert.equal(captured[2]?.context?.hostContext, undefined);
+
+    assert.equal(captured[3]?.source, 'models_generate');
+    assert.equal(captured[3]?.context?.entrySurface, 'studio');
   });
 });

@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
+import type { HostContext } from '../../tracking/host.ts';
+import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AuthEnv } from '../auth/middleware.ts';
 import { assertScope, getAuthContext } from '../auth/middleware.ts';
@@ -16,8 +18,17 @@ import { buildOpenDesignPreviewModels } from '../../shared/opendesign-preview-ca
 
 const VALID_DEFAULT_MODEL_REGEX = /^(?:opendesign:)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 
+export interface MediaJobSubmissionContext {
+  readonly entrySurface?: MediaGenerationEntrySurface;
+  readonly hostContext?: HostContext;
+}
+
 export interface MediaJobPort {
-  submitGeneration(auth: AuthContext, input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  submitGeneration(
+    auth: AuthContext,
+    input: Record<string, unknown>,
+    context?: MediaJobSubmissionContext,
+  ): Promise<Record<string, unknown>>;
   listJobs(auth: AuthContext, query: { projectId?: string; limit?: number; offset?: number }): Promise<Record<string, unknown>>;
   getJob(auth: AuthContext, jobId: string): Promise<Record<string, unknown>>;
   cancelJob(auth: AuthContext, jobId: string): Promise<Record<string, unknown>>;
@@ -303,7 +314,9 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         });
       }
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-      const result = await deps.mediaJobs.submitGeneration(auth, body);
+      const result = await deps.mediaJobs.submitGeneration(auth, body, {
+        entrySurface: auth.entry === 'mcp' ? 'unknown' : 'studio',
+      });
       return c.json(result, 202);
     } catch (error) {
       return handleRouteError(c, error);
