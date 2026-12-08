@@ -20,6 +20,7 @@ import {
   type McpTemplatePresentation,
 } from './resources.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
 import { canDiscoverExternalGameTool, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { formatErrorResult, type McpToolDispatcher } from './tool-dispatcher.ts';
 import { pilotTurnTools } from './pilot-turn-tools.ts';
@@ -204,6 +205,7 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
   });
 
   server.setRequestHandler('tools/call', async (request, { mcpReq }) => {
+    const startedNs = process.hrtime.bigint();
     let args = request.params.arguments ?? {};
     const name = publicToolName(request.params.name);
     const retry = publishApprovalRetry({
@@ -213,6 +215,11 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     const legacyPublish = (name === 'openmotion_assets_use' || name === 'openmotion_assets') && args.action === 'web_publish';
     const hostedPublish = options.hostedOpenGame && name === 'opendesign_present' && args.target === 'share';
     if ((legacyPublish || hostedPublish) && retry?.cancelled) {
+      recordMcpToolCall({
+        tool: name,
+        outcome: 'error',
+        durationSeconds: elapsedSecondsSince(startedNs),
+      });
       return { isError: true, content: [{ type: 'text', text: 'Publication approval was cancelled.' }] };
     }
     if (retry?.approvalId) {
@@ -223,15 +230,25 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     }
     const gameTool = options.hostedOpenGame && externalGameTools.find(tool => tool.name === request.params.name);
     if (options.hostedOpenGame) {
-      const name = request.params.name;
-      const mediaTool = mediaToolDefinitions.find(entry => entry.name === name);
+      const hostedToolName = request.params.name;
+      const mediaTool = mediaToolDefinitions.find(entry => entry.name === hostedToolName);
       if (mediaTool) {
         try {
           validateInput(mediaTool.inputSchema, request.params.arguments ?? {});
         } catch (error) {
+          recordMcpToolCall({
+            tool: name,
+            outcome: 'error',
+            durationSeconds: elapsedSecondsSince(startedNs),
+          });
           return formatErrorResult(error);
         }
       } else if (!gameTool) {
+        recordMcpToolCall({
+          tool: name,
+          outcome: 'error',
+          durationSeconds: elapsedSecondsSince(startedNs),
+        });
         return formatErrorResult(new CloudError('NOT_FOUND', 'Unknown hosted OpenGame tool.', { applied: false }));
       }
     }

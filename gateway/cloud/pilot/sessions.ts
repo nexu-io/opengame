@@ -26,6 +26,7 @@ import { MCP_HTTP_PATH } from '../../../shared/mcp-http.ts';
 import { runtimeEnv, type RuntimeEnv } from '../../../shared/runtime-env.ts';
 import type { SuperAgentChat, SuperAgentPilotSession } from '../../../shared/super-agent.ts';
 import { conversationDigest } from '../../conversation-digest.ts';
+import { observePilotRequest } from '../../../src/observability/metrics.ts';
 import { pilotClient } from './client.ts';
 import { attachedGameId } from './attachments.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
@@ -188,7 +189,7 @@ function currentSetup(record: SuperAgentPilotSession, skills: PilotSkills | unde
 }
 
 async function verifyProject(client: PilotSessionsClient, sessionId: string, shelfProjectId: string, signal: AbortSignal) {
-  const status = await client.getSession(sessionId, signal);
+  const status = await observePilotRequest('get_session', () => client.getSession(sessionId, signal));
   if (status.sessionId !== sessionId || status.project?.shelfProjectId !== shelfProjectId) {
     throw new PilotSessionError('project_binding_unverified', 'The cloud Agent could not confirm the Shelf project for this game.');
   }
@@ -305,9 +306,11 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       await deps.persist(turn);
       try {
         deadline.throwIfAborted();
-        const { sessionId } = await client
-          .createSession(sessionConfig(model, instructions, game, skills, deps.mcpUrl), requestId)
-          .execute(deadline);
+        const { sessionId } = await observePilotRequest('create_session', () =>
+          client
+            .createSession(sessionConfig(model, instructions, game, skills, deps.mcpUrl), requestId)
+            .execute(deadline),
+        );
         if (game?.shelfProjectId) await verifyProject(client, sessionId, game.shelfProjectId, deadline);
         delete record.pendingRequestId;
         chat.threadId = sessionId;
