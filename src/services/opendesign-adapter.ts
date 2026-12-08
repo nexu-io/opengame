@@ -14,6 +14,11 @@ import {
 } from '../../gateway/opendesign.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import {
+  parseSignupGrantOffer,
+  parseSignupGrantUsage,
+  type SignupGrantOffer,
+} from '../../shared/signup-grant.ts';
+import {
   generationOptions,
   musicWireParameters,
   resolveGenerationParameters,
@@ -814,6 +819,26 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     throw new GatewayError('provider_error', 'Output contains no downloadable source');
   }
 
+  async getSignupGrantOffer(signal?: AbortSignal): Promise<SignupGrantOffer | undefined> {
+    try {
+      const body = await this.requestJson(`${this.apiUrl}/api/v1/media/signup-grant-usage`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+      const offer = parseSignupGrantOffer(body);
+      if (!offer?.enabled) return;
+      const models = offer.models.filter((model) => model.requestKind === 'image_generations');
+      if (models.length === 0) return;
+      const defaultImageModelId = models.some((model) => model.publicModelId === offer.defaultImageModelId)
+        ? offer.defaultImageModelId
+        : null;
+      return { enabled: true, defaultImageModelId, models };
+    } catch {
+      return undefined;
+    }
+  }
+
   async getBillingSummary(
     ctx: GatewayCallContext,
     _options?: { refresh?: boolean },
@@ -833,7 +858,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         ? `/api/v1/workspaces/${encodeURIComponent(ctx.externalWorkspaceId)}/billing/snapshot`
         : '/api/v1/billing/summary';
     try {
-      const body = await this.requestJson(`${this.apiUrl}${path}`, {
+      const url = new URL(`${this.apiUrl}${path}`);
+      if (ctx.appUserId && ctx.externalWorkspaceId) {
+        url.searchParams.set('workspaceId', ctx.externalWorkspaceId);
+      }
+      const body = await this.requestJson(url.toString(), {
         method: 'GET',
         headers: this.buildHeaders(ctx),
         signal,
@@ -853,9 +882,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         hasKnownBalance: balanceStr !== null,
         subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
       });
+      const signupGrantUsage = ctx.appUserId && ctx.externalWorkspaceId
+        ? parseSignupGrantUsage(body.signupGrantUsage)
+        : undefined;
       return {
         plan: tier.plan,
         mediaEntitlement: tier.mediaEntitlement,
+        ...(signupGrantUsage ? { signupGrantUsage } : {}),
         hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
         balanceUsd: balanceStr,
       };

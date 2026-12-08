@@ -1310,3 +1310,26 @@
   border-radius: var(--motion-radius-full);
   background: var(--motion-accent);
 }
+
+
+.om-image-menu-badge[data-tone='free'] {
+  padding-inline: var(--motion-space-8);
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-brand) 14%, var(--motion-panel));
+  color: var(--motion-accent);
+  font-weight: var(--motion-weight-medium);
+}
+
+.om-image-signup-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  width: 100%;
+  margin-block-end: var(--motion-space-8);
+  padding: var(--motion-space-8);
+  background: color-mix(in srgb, var(--motion-brand) 14%, var(--motion-panel));
+  color: var(--motion-accent);
+}
+
+.om-image-signup-banner span { flex: 1; text-align: start; }

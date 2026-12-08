@@ -1,3 +1,4 @@
+import { signupGrantImageModel, type SignupGrantOffer } from '../../../shared/signup-grant';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
@@ -15,16 +16,26 @@ import { ModelAvatar, ProviderAvatar } from './settingsPrimitives';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import { isUnifiedCloudGateway } from './ProviderSetupNotice';
 
+function grantBadgeLabel(model: Model | undefined, offer: SignupGrantOffer | undefined) {
+  return model?.provider === 'opendesign' && (!offer || !('status' in offer) || model.source === 'live')
+    && signupGrantImageModel(offer, model.modelId);
+}
+
+function GrantBadge() {
+  const { t } = useI18n();
+  return <span className="om-image-menu-badge" data-tone="free" data-testid="picker-free-badge">{t('Free', undefined, 'signup grant')}</span>;
+}
+
 /** Library creation outside a Studio: one model list across ready providers. */
-export function GenerationModelPickers({ models, preferred, modelHeading, disabled, onChoose }: {
-  models: Model[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void;
+export function GenerationModelPickers({ models, preferred, modelHeading, disabled, onChoose, signupOffer }: {
+  models: Model[]; preferred?: Model; modelHeading: ReactNode; disabled: boolean; onChoose: (id: string) => void; signupOffer?: SignupGrantOffer;
 }) {
   const { t } = useI18n();
   return <div className="om-generation-pickers">
     <div className="om-generation-picker">
       {modelHeading}
       <Select label={t('Generation model')} disabled={disabled} value={preferred?.id ?? ''} onCommit={onChoose}
-        options={models.map(model => ({ value: model.id, label: model.label, description: model.provider + ' · ' + model.mode,
+        options={models.map(model => ({ value: model.id, label: grantBadgeLabel(model, signupOffer) ? `${model.label} · ${t('Free', undefined, 'signup grant')}` : model.label, description: model.provider + ' · ' + model.mode,
           icon: <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} /> }))} />
     </div>
   </div>;
@@ -33,9 +44,10 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, accountPrompt, appearance = 'standard', popupClassName }: {
+export function CreationModelPicker({ models, providers, selected, providerHeading, providerNotice, modelHeading, disabled, onChoose, onManageProviders, onConfigureProvider, accountPrompt, appearance = 'standard', popupClassName, signupOffer, modelLocked, onLockedModelClick }: {
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; onChoose: (id: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; popupClassName?: string; signupOffer?: SignupGrantOffer;
+  modelLocked?: (model: Model) => boolean; onLockedModelClick?: () => void;
 }) {
   const { t } = useI18n();
   const boxed = appearance === 'boxed';
@@ -53,7 +65,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const isLockedAccountModel = (model?: Model) => Boolean(accountPrompt && model?.provider === 'account' && !isModelRunnableOnProvider(model, providers));
   const lockedLabel = accountPrompt ? t(accountPrompt === 'sign-in' ? 'Plus and above' : 'Requires upgrade to Plus') : undefined;
   const selectedLocked = selected ? isLockedAccountModel(selected) : Boolean(accountPrompt && currentProvider === 'account');
-  const accountLabel = selectedLocked ? lockedLabel : undefined;
+  const accountLabel = selected && modelLocked?.(selected) ? t('View plans') : selectedLocked ? lockedLabel : undefined;
   const signInStatus = accountPrompt === 'sign-in' && currentProvider === 'account' ? t('Signed out') : undefined;
   const accountBadge = accountLabel && <AccountOfferBadge label={accountLabel} appearance="compact" />;
   const providerModels = models.filter(model => model.provider === currentProvider);
@@ -134,21 +146,27 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
     aria-label={t('Generation model')} tooltip={selected ? label(selected) : undefined} className={popupClass} renderPanel={menuPanel}
     trigger={trigger(t('Generation model'), selected ? <>
       <ModelAvatar name={label(selected)} modelId={selected.modelId} provider={{ id: selected.provider, custom: selected.source === 'custom' }} />
-      <span className="om-picker-trigger-label">{label(selected)}</span>{accountBadge}
+      <span className="om-picker-trigger-label">{label(selected)}</span>{grantBadgeLabel(selected, signupOffer) ? <GrantBadge /> : accountBadge}
     </> : <span className="om-picker-trigger-label" data-placeholder>{t('Choose model')}</span>, accountLabel)}>
     {providerModels.length > 6 && search(t('Search models…'), t('Search models'))}
     <div className="om-picker-list" role="listbox" aria-label={t('Generation model')}>
       {visibleModels.length === 0 && <p className="om-muted om-picker-empty">{t('No matching models')}</p>}
       {visibleModels.map(model => {
         const chosen = model.id === selected?.id, badge = imageModelBadge(model);
-        const rowAccountBadge = isLockedAccountModel(model) && lockedLabel
-          ? <AccountOfferBadge label={lockedLabel} appearance="compact" />
+        const grantLocked = modelLocked?.(model);
+        const rowLockLabel = grantLocked ? t('View plans') : isLockedAccountModel(model) ? lockedLabel : undefined;
+        const rowAccountBadge = rowLockLabel
+          ? <AccountOfferBadge label={rowLockLabel} appearance="compact" />
           : undefined;
         return <Button key={model.id} variant="plain" role="option" aria-selected={chosen} className="om-nav-item om-picker-option" data-ready={currentReady || undefined}
-          onClick={() => { close(); if (!chosen) onChoose(model.id); }}>
+          onClick={() => {
+            close();
+            if (grantLocked) onLockedModelClick?.();
+            else if (!chosen) onChoose(model.id);
+          }}>
           <ModelAvatar name={label(model)} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
           <span className="om-picker-option-copy"><strong>{label(model)}</strong></span>
-          {rowAccountBadge || (badge && <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span>)}
+          {grantBadgeLabel(model, signupOffer) ? <GrantBadge /> : rowAccountBadge || (badge && <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span>)}
           {chosen && <RemixIcon name="check-line" size={15} />}
         </Button>;
       })}

@@ -1,3 +1,5 @@
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
 import { readProjectZip } from '../../shared/project-zip.ts';
@@ -33,6 +35,7 @@ import {
   signPreviewToken,
   verifyPreviewToken,
 } from '../../src/auth/preview-token.ts';
+import { AmrIdentityClient } from '../../src/auth/amr-identity.ts';
 import { extractGamePreviewToken } from '../../src/auth/game-preview-token.ts';
 import { InMemoryGameInteractionStore } from '../../src/services/game-interaction-service.ts';
 import { InMemoryGameProjectReadPort } from '../../src/services/game-search-service.ts';
@@ -60,7 +63,8 @@ import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
 import { compThumbnailKey, derivedAssetKey, exportKey, projectCompFilmstripKey, thumbnailKey, workspaceBlobKey } from '../../src/infra/storage.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/index.ts';
-import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { generateDeterministicPng, MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
 import type { WelcomeBootstrapService } from '../../src/services/welcome-bootstrap.ts';
 import type { GamePlayContentSource } from '../../src/services/game-ports.ts';
@@ -6343,6 +6347,173 @@ describe('Cloud API Entrypoint — OAuth Agent Project Visibility', () => {
       [agentProject.projectId],
     );
   });
+});
+
+it('serves the hosted signup offer anonymously and refreshes the same AMR gift after an image job', async (t) => {
+  const upstream = new Hono();
+  const internalToken = randomUUID();
+  const appUserId = 'signup-app-user';
+  const authUserId = 'signup-auth-user';
+  const externalWorkspaceId = 'signup-personal-workspace';
+  const memberId = 'signup-workspace-member';
+  const defaultModel = {
+    publicModelId: 'public-signup-image',
+    modelId: 'signup-image',
+    requestKind: 'image_generations',
+    parameters: { quality: { defaultValue: 'low', allowedValues: ['low'] } },
+  };
+  const textModel = { publicModelId: 'public-signup-text', requestKind: 'chat_completions' };
+  const offer = { enabled: true, defaultImageModelId: defaultModel.publicModelId, models: [defaultModel, textModel] };
+  const expiresAt = '2099-01-01T00:00:00.000Z';
+  let balanceUsd = '0.1000';
+  let billingReads = 0;
+  let submitted = 0;
+  let origin: string;
+  const output = generateDeterministicPng('signup-image');
+
+  upstream.get('/api/v1/media/signup-grant-usage', (c) => {
+    assert.equal(c.req.header('authorization'), undefined);
+    assert.equal(c.req.header('cookie'), undefined);
+    assert.equal(c.req.header('x-internal-token'), undefined);
+    return c.json({ ...offer, balanceUsd, grantId: 'private-gift-id' });
+  });
+  upstream.get('/api/internal/identity/:authUserId', (c) => {
+    assert.equal(c.req.header('x-internal-token'), internalToken);
+    assert.equal(c.req.param('authUserId'), authUserId);
+    assert.equal(c.req.query('workspaceId'), externalWorkspaceId);
+    return c.json({
+      active: true, status: 'active', authUserId, appUserId,
+      email: 'signup@example.test', name: 'Signup User', image: null,
+      workspace: {
+        workspaceId: externalWorkspaceId, workspaceMemberId: memberId,
+        workspaceName: 'Personal', workspaceType: 'personal', role: 'owner',
+        lifecycleState: 'active', effectiveWriteAccess: 'writable',
+      },
+    });
+  });
+  upstream.get('/api/internal/billing/summary/:appUserId', (c) => {
+    billingReads++;
+    assert.equal(c.req.header('x-internal-token'), internalToken);
+    assert.equal(c.req.header('x-vela-workspace-id'), externalWorkspaceId);
+    assert.equal(c.req.query('workspaceId'), externalWorkspaceId);
+    assert.equal(c.req.param('appUserId'), appUserId);
+    return c.json({
+      membershipTier: null,
+      balanceUsd,
+      signupGrantUsage: { ...offer, status: 'active', balanceUsd, expiresAt, grantId: 'private-gift-id' },
+    });
+  });
+  upstream.get('/api/v1/media/models', (c) => {
+    assert.equal(c.req.header('x-internal-token'), internalToken);
+    assert.equal(c.req.header('x-vela-workspace-id'), externalWorkspaceId);
+    assert.equal(c.req.header('x-workspace-member-id'), memberId);
+    return c.json({
+      models: [{
+        model: defaultModel.modelId, kind: 'image',
+        capabilities: { quality: { values: ['low', 'high'], default: 'low' }, sizes: ['1024x1024'], edits: false, max_input_images: 0 },
+      }],
+    });
+  });
+  upstream.post('/api/v1/media/images/generations', async (c) => {
+    assert.equal(c.req.header('x-internal-token'), internalToken);
+    assert.equal(c.req.header('authorization'), undefined);
+    assert.equal(c.req.header('x-workspace-team-id'), externalWorkspaceId);
+    assert.equal(c.req.header('x-workspace-member-id'), memberId);
+    assert.equal(c.req.header('x-workspace-role'), 'owner');
+    assert.equal(c.req.header('x-workspace-lifecycle-state'), 'active');
+    assert.ok(c.req.header('idempotency-key'));
+    const request = await c.req.json();
+    assert.equal(request.model, defaultModel.modelId);
+    assert.equal(request.size, '1024x1024');
+    if (request.quality !== 'low') {
+      return c.json({ error: 'invalid_request' }, 403);
+    }
+    submitted++;
+    return c.json({ task_id: 'trial-image-task' }, 202);
+  });
+  upstream.get('/api/v1/media/images/tasks/trial-image-task', (c) => {
+    balanceUsd = '0.0850';
+    return c.json({
+      status: 'succeeded',
+      assets: [{ asset_id: 'trial-output', url: `${origin}/trial-output.png`, mime_type: 'image/png' }],
+    });
+  });
+  upstream.get('/trial-output.png', (c) => {
+    assert.equal(c.req.header('x-internal-token'), undefined);
+    return c.body(new Uint8Array(output), 200, { 'Content-Type': 'image/png' });
+  });
+
+  const amr = serve({ fetch: upstream.fetch, hostname: '127.0.0.1', port: 0 });
+  t.after(() => new Promise<void>((resolve, reject) => {
+    amr.close((error) => error ? reject(error) : resolve());
+  }));
+  await new Promise<void>((resolve, reject) => {
+    amr.once('listening', resolve);
+    amr.once('error', reject);
+  });
+  const address = amr.address();
+  assert.ok(address && typeof address !== 'string');
+  origin = `http://127.0.0.1:${address.port}`;
+
+  const gateway = new OpenDesignModelGateway({
+    apiUrl: origin, linkUrl: origin, internalToken, billingSyncEnabled: true, fetcher: fetch,
+  });
+  const amrIdentity = new AmrIdentityClient({ apiUrl: origin, internalToken });
+  const { app, authStore, db, storage, library, eventBus } = createApiFixture({
+    config: { AUTH_MODE: 'oidc', APP_PRODUCT: 'opengame' },
+    deps: { gateway, amrIdentity },
+  });
+
+  const guest = await app.request('/motion-api/account/signup-grant-usage', {
+    headers: { Cookie: 'fake-cookie=untrusted' },
+  });
+  assert.equal(guest.status, 200);
+  assert.equal(guest.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await guest.json(), { ...offer, models: [defaultModel] });
+  assert.equal((await app.request('/motion-api/account/summary')).status, 401);
+  assert.equal(billingReads, 0);
+
+  const membership = await authStore.projectAmrUserAndWorkspace({
+    appUserId, oidcSub: authUserId, email: 'signup@example.test', displayName: 'Signup User',
+    avatarUrl: null, externalWorkspaceId, workspaceName: 'Personal', role: 'owner',
+  });
+  const workspaceId = membership.workspace.id;
+  const session = await createBrowserSession(authStore, { userId: membership.user.id, workspaceId });
+  const headers = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
+
+  const summary = await app.request('/motion-api/account/summary', { headers });
+  assert.equal(summary.status, 200);
+  assert.equal(summary.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual((await summary.json()).billing.signupGrantUsage, {
+    ...offer, status: 'active', balanceUsd: '0.1000', expiresAt,
+  });
+
+  const worker = {
+    db, storage, library, eventBus, gateway, logger: SILENT_LOGGER, workerId: 'signup-media-test',
+    generateThumbnailBuffer: async () => null,
+  };
+  async function generate(quality: string) {
+    const response = await app.request('/motion-api/models/generate', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'image', model: `opendesign:${defaultModel.modelId}`, prompt: 'Yellow flower',
+        requestId: `signup-image-${quality}`, parameters: { size: '1024x1024', quality },
+      }),
+    });
+    const body = await response.json();
+    assert.equal(response.status, 202, JSON.stringify(body));
+    return processMediaGenerateJob(worker, 'generate_media', { jobId: body.job.id, workspaceId });
+  }
+
+  assert.equal((await generate('low')).state, 'completed');
+  const updated = await app.request('/motion-api/account/summary?refresh=true', { headers });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).billing.signupGrantUsage.balanceUsd, '0.0850');
+  assert.equal(billingReads, 2);
+  await assert.rejects(generate('high'), /OpenDesign rejected this request/);
+  assert.equal(submitted, 1);
+  assert.equal(balanceUsd, '0.0850');
 });
 
 describe('Cloud API Entrypoint — OpenDesign Console URL', () => {

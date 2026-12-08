@@ -608,3 +608,40 @@ it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDial
     setCachedCloudDisklessMode(null);
   }
 });
+
+it('opens the configured signup image and sends recharge to the hosted recharge intent', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  const openFreeImages = vi.fn();
+  const openExternal = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    hooks.request.mockResolvedValue({
+      authenticated: true, authMode: 'oidc', user: { id: 'test-new-user' },
+      billing: {
+        plan: 'free', balanceUsd: '0.005', signupGrantUsage: {
+          enabled: true, status: 'active', balanceUsd: '0.005', expiresAt: null, defaultImageModelId: 'image-rule',
+          models: [{ publicModelId: 'image-rule', modelId: 'configured-image', requestKind: 'image_generations' }],
+        },
+      },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings subscription openProviders={() => {}} openFreeImages={openFreeImages} /></I18nProvider>));
+    expect(container.textContent).toContain('$0.005');
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="subscription-login-bonus-cta"]')?.click());
+    expect(openFreeImages).toHaveBeenCalledExactlyOnceWith('configured-image');
+    const recharge = [...container.querySelectorAll('button')].find(item => item.textContent === 'Add credits')!;
+    await act(async () => recharge.click());
+    const url = new URL(String(openExternal.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe('/auth/upgrade-handoff');
+    expect(url.searchParams.get('billing')).toBe('recharge');
+    expect(url.searchParams.get('targetPath')).toBe('/dashboard');
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    openExternal.mockRestore();
+  }
+});

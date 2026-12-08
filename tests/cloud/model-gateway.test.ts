@@ -1,3 +1,4 @@
+import { serve } from '@hono/node-server';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
@@ -25,6 +26,7 @@ import {
 import {
   GatewayError,
   createPlatformModelGateway,
+  gatewayCallContextFromAuth,
 } from '../../src/services/model-gateway.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 
@@ -563,6 +565,105 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
       ['opendesign:flux-pro'],
     );
     assert.equal(memberARequests, 2);
+  });
+});
+
+it('projects the public image offer and refreshes the exact workspace gift over hosted HTTP', async (t) => {
+  const upstream = new Hono();
+  const image = { publicModelId: 'gift-image-id', modelId: 'gift-image', requestKind: 'image_generations' };
+  const text = { publicModelId: 'gift-text-id', requestKind: 'chat_completions' };
+  const offer = { enabled: true, defaultImageModelId: image.publicModelId, models: [image, text] };
+  let balanceUsd = '0.0050';
+  let offerEnabled = true;
+  const expiresAt = '2099-01-01T00:00:00.000Z';
+  upstream.get('/api/v1/media/signup-grant-usage', c => {
+    assert.equal(c.req.header('x-internal-token'), undefined);
+    assert.equal(c.req.header('cookie'), undefined);
+    return c.json({ ...offer, enabled: offerEnabled, grantId: 'gift-private' });
+  });
+  upstream.get('/api/internal/billing/summary/app-user', c => {
+    assert.equal(c.req.header('x-internal-token'), 'test-s2s-token');
+    assert.equal(c.req.header('authorization'), undefined);
+    assert.equal(c.req.header('x-vela-workspace-id'), 'amr-personal');
+    assert.equal(c.req.query('workspaceId'), 'amr-personal');
+    return c.json({
+      balanceUsd,
+      signupGrantUsage: {
+        ...offer, balanceUsd, expiresAt, grantId: 'gift-private',
+        status: balanceUsd === '0.0000' ? 'exhausted' : 'active',
+      },
+    });
+  });
+  upstream.get('/api/internal/billing/summary/unscoped-user', c => c.json({
+    balanceUsd,
+    signupGrantUsage: { ...offer, balanceUsd, expiresAt, status: 'active' },
+  }));
+  upstream.get('/api/v1/media/models', c => c.json({ models: [] }));
+  upstream.post('/api/v1/media/images/generations', async c => {
+    assert.equal(c.req.header('x-internal-token'), 'test-s2s-token');
+    assert.equal(c.req.header('x-workspace-team-id'), 'amr-personal');
+    assert.equal(c.req.header('x-workspace-member-id'), 'amr-owner');
+    assert.equal(c.req.header('x-workspace-role'), 'owner');
+    assert.equal(c.req.header('authorization'), undefined);
+    assert.equal(c.req.header('idempotency-key'), 'trial-job');
+    assert.deepEqual(await c.req.json(), { model: 'gift-image', prompt: 'Yellow flower', quality: 'low' });
+    balanceUsd = '0.0000';
+    return c.json({ task_id: 'upstream-task' }, 202);
+  });
+  const server = serve({ fetch: upstream.fetch, hostname: '127.0.0.1', port: 0 });
+  t.after(() => new Promise<void>((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+  }));
+  await new Promise<void>((resolve, reject) => {
+    server.once('listening', resolve);
+    server.once('error', reject);
+  });
+  const serverAddress = server.address();
+  assert.ok(serverAddress && typeof serverAddress !== 'string');
+  const origin = `http://127.0.0.1:${serverAddress.port}`;
+  const gateway = new OpenDesignModelGateway({
+    apiUrl: origin, linkUrl: origin, internalToken: 'test-s2s-token', billingSyncEnabled: true,
+  });
+  const config = makeGatewayConfig();
+  const authStore = new InMemoryAuthStore();
+  const { user, workspace } = authStore.seedWorkspace({});
+  const auth = {
+    userId: user.id, workspaceId: workspace.id, appUserId: 'app-user',
+    amrWorkspaceMemberId: 'amr-owner', amrWorkspaceRole: 'owner', externalWorkspaceId: 'amr-personal',
+    role: 'owner', authMethod: 'session_cookie', authMode: 'oidc', scopes: [],
+  } as const;
+
+  const app = new Hono<AuthEnv>();
+  app.use('/motion-api/account/summary', async (c, next) => {
+    c.set('auth', auth);
+    await next();
+  });
+  app.route('/motion-api/account', createAccountRoutes({ config, authStore, gateway }));
+  const guest = await app.request('/motion-api/account/signup-grant-usage');
+  assert.equal(guest.status, 200);
+  assert.equal(guest.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await guest.json(), { ...offer, models: [image] });
+  offerEnabled = false;
+  const disabled = await app.request('/motion-api/account/signup-grant-usage');
+  assert.deepEqual(await disabled.json(), { enabled: false, defaultImageModelId: null, models: [] });
+  const unscoped = await gateway.getBillingSummary({ workspaceId: workspace.id, appUserId: 'unscoped-user' });
+  assert.equal(unscoped.signupGrantUsage, undefined);
+
+  async function readUsage(path: string) {
+    const response = await app.request(path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    return (await response.json()).billing.signupGrantUsage;
+  }
+  assert.deepEqual(await readUsage('/motion-api/account/summary'), {
+    ...offer, status: 'active', balanceUsd: '0.0050', expiresAt,
+  });
+  assert.equal((await gateway.submitTask(gatewayCallContextFromAuth(auth), {
+    jobId: 'trial-job', modality: 'image', mode: 'text-to-image', modelId: 'gift-image',
+    prompt: 'Yellow flower', parameters: { quality: 'low' }, inputs: [],
+  })).remoteTaskId, 'upstream-task');
+  assert.deepEqual(await readUsage('/motion-api/account/summary?refresh=true'), {
+    ...offer, status: 'exhausted', balanceUsd: '0.0000', expiresAt,
   });
 });
 

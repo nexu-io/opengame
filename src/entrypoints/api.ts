@@ -3552,7 +3552,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
     return authWithWelcome(c, next);
   });
-  app.use('/motion-api/account/*', authWithWelcome);
+  app.use('/motion-api/account/*', async (c, next) => {
+    if (c.req.method === 'GET' && c.req.path === '/motion-api/account/signup-grant-usage') {
+      await next();
+      return;
+    }
+    return authWithWelcome(c, next);
+  });
 
   app.route(
     '/',

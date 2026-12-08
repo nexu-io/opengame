@@ -269,11 +269,13 @@ export function DurationControl({
 }
 
 /** `hidden` fields are set by the feature itself, so they are not offered as choices. */
-export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', popupClassName, isLockedResolution, onLockedResolutionClick, onChange }: {
+export function GenerationParameters({ model, draft, defaultValues, hasInputImage = false, hidden = [], appearance = 'standard', popupClassName, isLockedResolution, onLockedResolutionClick, isLockedParameter, onLockedParameterClick, onChange }: {
   model: Model; draft: ParameterDraft; defaultValues?: Record<string, unknown>; hasInputImage?: boolean; hidden?: readonly string[];
   appearance?: 'standard' | 'boxed'; popupClassName?: string;
   isLockedResolution?: (value: string) => boolean;
   onLockedResolutionClick?: (value: string, label: string) => void;
+  isLockedParameter?: (field: string, value: string) => boolean;
+  onLockedParameterClick?: () => void;
   onChange: (draft: ParameterDraft) => void;
 }) {
   const { t } = useI18n();
@@ -294,7 +296,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   const activeAspectRatio = draft.values.aspect_ratio ?? extra.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default;
   const allowedResolutions = compatibleImageResolutions(model, activeAspectRatio, hasInputImage);
   const effectiveDefault = (field: GenerationOption) => {
-    const preferred = model.defaults?.[field.key] ?? defaultValues?.[field.key] ?? field.default;
+    const preferred = defaultValues?.[field.key] ?? model.defaults?.[field.key] ?? field.default;
     if (field.key === 'resolution' && allowedResolutions) {
       if (!allowedResolutions.length) return undefined;
       return defaultProfileResolution(allowedResolutions, preferred);
@@ -308,6 +310,8 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     }
     return raw;
   };
+  const lockedChoice = (field: GenerationOption, value: unknown) => typeof value === 'string'
+    && (isLockedParameter?.(field.key, value) || (field.key === 'resolution' && isLockedResolution?.(value)));
   const choicesFor = (field: GenerationOption) => {
     const choices = field.choices ?? [];
     if (field.key !== 'resolution' || !allowedResolutions) return choices;
@@ -324,6 +328,11 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     return t(field.key === 'resolution' ? formatResolutionLabel(rawLabel) : rawLabel);
   };
   const set = (field: GenerationOption, value: unknown, closePopover = false) => {
+    if (typeof value === 'string' && isLockedParameter?.(field.key, value)) {
+      setOpenPopover(null);
+      onLockedParameterClick?.();
+      return;
+    }
     if (field.key === 'resolution' && typeof value === 'string' && isLockedResolution?.(value)) {
       const option = field.choices?.find(c => c.value === value);
       setOpenPopover(null);
@@ -396,7 +405,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
   const renderChoicePills = (field: GenerationOption, closeOnPick = false) => (
     <div className="om-option-pills" role="group" aria-label={t(field.label)}>
       {choicesFor(field).map(option => {
-        const locked = field.key === 'resolution' && typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value));
+        const locked = lockedChoice(field, option.value);
         return (
           <Button
             variant="plain"
@@ -427,10 +436,10 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     return <Select appearance={appearance} label={t(field.label)} value={current} popupClassName={popupClassName} onCommit={next => set(field, choices.find(choice => String(choice.value) === next)?.value)}
       options={[...autoOption, ...choices.map(choice => {
         const baseLabel = t(field.key === 'resolution' ? formatResolutionLabel(choice.label) : choice.label);
-        const locked = field.key === 'resolution' && typeof choice.value === 'string' && Boolean(isLockedResolution?.(choice.value));
+        const locked = lockedChoice(field, choice.value);
         return {
           value: String(choice.value),
-          label: locked ? `${baseLabel} · Pro` : baseLabel,
+          label: locked ? `${baseLabel} · ${isLockedParameter?.(field.key, String(choice.value)) ? t('View plans') : 'Pro'}` : baseLabel,
           allowReselect: locked || undefined,
           disabled: constraints[field.key] !== undefined && constraints[field.key] !== choice.value,
         };

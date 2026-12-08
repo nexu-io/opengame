@@ -1,3 +1,8 @@
+import { guestMediaCatalog, withGuestSignupGrantModels } from './guestMediaCatalog';
+import { activeSignupGrant, defaultSignupGrantImageModel, signupGrantImageModel } from '../../../shared/signup-grant';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
+import { campaignPricingUrl } from './campaignAttribution';
+import { openExternalUrl } from '../utils/platformHost';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
@@ -53,14 +58,19 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
   onUploadFiles?: (files: File[], source?: 'drop' | 'paste') => void; uploadingReferences?: boolean;
   onCreated: (job: GenerationJob) => void; onResume?: (job: GenerationJob) => Promise<void>; onError: (message: string) => void; onInfo?: (message: string) => void; onClose: () => void;
 }) {
-  const { t } = useI18n(), { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
+  const { t, locale } = useI18n(), { openModelSettings, openProviderSettings, openAccountSettings, openSubscriptionSettings } = useWorkspaceChrome();
   const trackingPage = studio ? 'creative_studio' as const : 'assets' as const;
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
   const cloudWeb = useCloudWebMode();
-  const { account } = useAccountSummary({ eager: cloudWeb });
+  const { account, refresh: refreshAccount } = useAccountSummary({ eager: cloudWeb });
   const hostedGuest = cloudWeb && (studio?.guestPreview || account?.state === 'signed-out');
   const scene = studio?.destination.scene;
+  const grantScene = cloudWeb && scene?.id === 'text-to-image' && studio?.destination.studio.id === 'design';
+  const grant = grantScene && account?.state === 'signed-in' && !account.billingUnavailable ? account.signupGrantUsage : undefined;
+  const activeGrant = activeSignupGrant(grant);
+  const guestOffer = useSignupGrantOffer(Boolean(grantScene && hostedGuest));
+  const guestGrantSignup = Boolean(defaultSignupGrantImageModel(guestOffer));
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const offerWorkspace = imageWorkspace || studio?.destination.studio.id === 'cinema';
   const offerStudio = active && offerWorkspace ? studio?.destination.studio.id : undefined;
@@ -93,7 +103,14 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
     return () => window.clearTimeout(timer);
   }, [promptAppliedToken]);
   const libraryCatalog = useMediaCatalog(active && !studio);
-  const { catalog: gateway, failed, retry } = studio?.catalog ?? libraryCatalog;
+  const { catalog, failed, retry } = studio?.catalog ?? libraryCatalog;
+  const gateway = catalog && (guestGrantSignup || activeGrant) ? {
+    ...catalog,
+    models: guestGrantSignup ? withGuestSignupGrantModels(catalog.models, guestOffer) : [
+      ...catalog.models,
+      ...guestMediaCatalog.models.filter(model => model.modality === 'image' && !catalog.models.some(live => live.id === model.id)),
+    ],
+  } : catalog;
   const runtimeCapabilities = gateway?.capabilities ?? defaultCapabilities;
   const activeCapability = activeCapabilityId ? findCapability(activeCapabilityId, runtimeCapabilities) : undefined;
   const capabilityControls = activeCapability?.input.controls ?? [];
@@ -116,13 +133,31 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
   const selectedTask = history.tasks.find(task => task.key === history.selectedKey);
   const switching = busy || agentSending || selectingTask;
   const resolvedModels = creationModels(
-    gateway, draft.modality, modelId, studio?.destination, draft.references.length, draft.preferredModel,
+    gateway, draft.modality, modelId, studio?.destination, draft.references.length, draft.preferredModel, activeGrant, guestOffer,
   );
   const { available, selected, choices, compatible, preferred, accountPrompt } = resolvedModels;
   const unifiedCloudOnly = isUnifiedCloudGateway(gateway?.status.providers);
   const cloudFeatureUnavailable = featureMode && unifiedCloudOnly && !available.length;
-  const cloudMediaLocked = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
-  const cloudUpgradeNeeded = cloudMediaLocked && !studio?.guestPreview && !hostedGuest;
+  const eligibleGrantModel = (model?: typeof preferred) => model?.provider === 'opendesign' && model.source === 'live'
+    ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
+  const currentGrantModel = eligibleGrantModel(selected ?? preferred);
+  const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
+  const cloudMediaLocked = needsUnifiedCloudMediaUpgrade(gateway?.status.providers) && !hasGrantModel;
+  const shownModel = selected ?? preferred;
+  const targetId = shownModel?.id ?? modelId;
+  const knownGrantModel = targetId
+    ? targetId.startsWith('opendesign:') && signupGrantImageModel(grant, targetId.slice('opendesign:'.length))
+    : defaultSignupGrantImageModel(grant);
+  const zeroOrdinaryBalance = account?.hasBalance === false
+    || (account?.balance != null && account.balance.trim() !== '' && Number(account.balance) === 0);
+  const exhaustedGrant = Boolean(grant?.status === 'exhausted' && knownGrantModel
+    && account?.plan?.trim().toLowerCase() === 'free'
+    && (zeroOrdinaryBalance || (!selected && account?.hasBalance === true)));
+  const openGrantPricing = () => {
+    const url = campaignPricingUrl(locale, 'opengame_studio_free_gate', tracking.newTrackingId(), { studioId: effectiveStudioId, modality: 'image' });
+    void openExternalUrl(url).catch(error => onError((error as Error).message));
+  };
+  const cloudUpgradeNeeded = cloudMediaLocked && !studio?.guestPreview && !hostedGuest && !exhaustedGrant;
   const cloudModelsUnavailable = cloudFeatureUnavailable || cloudMediaLocked;
   const preferredProvider = preferred && gateway?.status.providers.find(provider => provider.id === preferred.provider);
   const unconfiguredPreferred = Boolean(studio && gateway && preferred && !selected && preferredProvider && !preferredProvider.available && !cloudModelsUnavailable);
@@ -284,6 +319,9 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
     : '';
   const parameterKey = parameterModel ? `${scene?.id ?? 'direct'}:${parameterModelKey}` : '';
   const studioDefaultValues = (model?: typeof parameterModel): Record<string, unknown> | undefined => {
+    if (model?.id === shownModel?.id && currentGrantModel?.parameters) {
+      return Object.fromEntries(Object.entries(currentGrantModel.parameters).map(([key, rule]) => [key, rule.defaultValue]));
+    }
     if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !/^gpt-image-2\.6-/.test(model.modelId)) return undefined;
     const qualityField = model.generationOptions?.fields.find(field => field.key === 'quality');
     return qualityField?.choices?.some(choice => choice.value === 'medium') ? { quality: 'medium' } : undefined;
@@ -303,9 +341,23 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
   const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, draft.references.length > 0);
   const kind = creationKinds.find(k => k.id === draft.modality)!;
   const latest = jobs.find(job => job.id === taskIds.direct);
+  const lastGrantRefresh = useRef<string | undefined>(undefined);
+  const grantJob = latest?.state === 'completed' && latest.model?.provider === 'opendesign'
+    && signupGrantImageModel(grant, latest.model.modelId) ? latest.id : undefined;
+  useEffect(() => {
+    if (!grantJob || lastGrantRefresh.current === grantJob) return;
+    lastGrantRefresh.current = grantJob;
+    void refreshAccount(true).then(notifyProvidersChanged);
+  }, [grantJob, refreshAccount]);
+  const isLockedGrantParameter = (field: string, value: unknown) => {
+    const rule = field === 'quality' || field === 'size' ? currentGrantModel?.parameters?.[field] : undefined;
+    return Boolean(rule && (typeof value !== 'string' || !rule.allowedValues.includes(value)));
+  };
+  const showGrantWarning = Boolean(currentGrantModel && activeGrant && Number(activeGrant.balanceUsd) < 0.03);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
   const submit = async () => {
+    if (exhaustedGrant) { openGrantPricing(); return; }
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return; setBusy(true);
     const studioContext = studio
       ? { studio: studio.destination.studio.id, scene: studio.destination.scene.id, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) }
@@ -343,6 +395,10 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
       const submittedParameters = activeCapability
         ? buildCapabilityParameters(activeCapability, effectiveCapabilityOptions, { ...parsed, ...featureRule?.parameters })
         : { ...parsed, ...featureRule?.parameters };
+      if (Object.entries(submittedParameters).some(([field, value]) => isLockedGrantParameter(field, value))) {
+        openGrantPricing();
+        return;
+      }
       const result = await assetRequest<{ job: GenerationJob }>({ action: 'generate', requestId: crypto.randomUUID(), modality: draft.modality, prompt, model: selected.id, mode: selected.mode, parameters: submittedParameters,
         ...(activeCapability ? { capabilityId: activeCapability.id } : {}),
         ...(Object.keys(effectiveCapabilityOptions).length ? { capabilityOptions: effectiveCapabilityOptions } : {}),
@@ -464,11 +520,12 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const modelPicker = studio?.guestPreview
-    ? <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
+    ? <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} signupOffer={guestOffer} />
     : hostedGuest && cloudMediaLocked ? null
     : gateway && !failed && !cloudModelsUnavailable && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance}
-      accountPrompt={accountPrompt} providerNotice={providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
+      signupOffer={activeGrant} modelLocked={activeGrant ? model => model.provider === 'opendesign' && !available.includes(model) : undefined}
+      onLockedModelClick={openGrantPricing} accountPrompt={accountPrompt} providerNotice={providerNotice} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
     {modelHeading}
     {failed
@@ -484,6 +541,8 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
     defaultValues={activeDefaultValues} appearance={formAppearance} popupClassName={formPopupClass}
     hasInputImage={draft.references.length > 0} hidden={Object.keys(featureRule?.parameters ?? {})}
     isLockedResolution={isLockedHighRes}
+    isLockedParameter={isLockedGrantParameter}
+    onLockedParameterClick={openGrantPricing}
     onLockedResolutionClick={(_val, labelText) => {
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
     }}
@@ -501,12 +560,15 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
       catch { /* Keep invalid JSON or conflicting parameters in the local editor until corrected. */ }
     }} />;
   const generate = hostedGuest ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary
-    disabled={busy || uploadingReferences} onClick={() => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' })}>
-    <RemixIcon name="sparkling-fill" size={19} />{t(featureRule?.actionLabel ?? kind.action)}<RemixIcon name="arrow-right-line" size={18} />
+    disabled={busy || uploadingReferences} onClick={() => {
+      if (guestGrantSignup) studio?.remember(draft, { persist: true });
+      openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+    }}>
+    <RemixIcon name="sparkling-fill" size={19} />{t(guestGrantSignup ? 'Sign in for free images' : featureRule?.actionLabel ?? kind.action)}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : <Button variant="plain" className="om-button om-creation-submit-button" data-primary
-    disabled={busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked} onClick={() => void submit()}>
+    disabled={!exhaustedGrant && (busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked)} onClick={() => void submit()}>
     <RemixIcon name="sparkling-fill" size={19} />{t(busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action)}
     <RemixIcon name="arrow-right-line" size={18} />
   </Button>;
@@ -618,7 +680,10 @@ export function AssetComposer({ active, studio, draft, setDraft, promptAppliedTo
         {!hostedGuest && setup}
         {modelNotice}
       </div>
-      <div className="om-media-submit">{generate}</div>
+      <div className="om-media-submit">{showGrantWarning && <Button variant="plain" className="om-trial-low-upgrade" data-testid="trial-low-upgrade-bar" onClick={openGrantPricing}>
+        <span className="om-trial-low-lead"><RemixIcon name="flashlight-fill" size={14} /><span className="om-trial-low-copy">{t('Free trial credits running low')}</span></span>
+        <span className="om-trial-low-action">{t('Upgrade to Plus')}<RemixIcon name="arrow-right-line" size={14} className="om-trial-low-arrow" /></span>
+      </Button>}{generate}</div>
     </>}
     </div>
     {!mediaWorkspace && <div className="om-creation-submit" data-video={scene?.modality === 'video' || undefined}>

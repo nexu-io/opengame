@@ -1183,3 +1183,48 @@ it('stays hidden after a manual Studio sign-out, across refreshes, until the use
   });
   expect(fetchSpy).toHaveBeenCalledTimes(1);
 });
+
+it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonus after One Tap %s', async outcome => {
+  let config: GoogleAccountsIdInitializeConfig | undefined;
+  let moment: ((notification: GooglePromptMomentNotification) => void) | undefined;
+  window.google = { accounts: { id: {
+    initialize: value => { config = value; },
+    prompt: listener => { moment = listener; },
+    cancel: vi.fn(),
+  } } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'signup', nonce: 'signup-nonce', clientId: 'client' });
+    if (url === '/auth/one-tap') return Response.json({ authenticated: true, user: { appUserId: 'signup-user' }, planTier: 'free' });
+    throw new Error('Unexpected One Tap fixture request');
+  }));
+  const onPromptSettled = vi.fn();
+  const navigateToPricing = vi.fn();
+  const refreshAccount = vi.fn(async () => ({
+    state: 'signed-in' as const, consoleUrl: 'https://open-design.ai', signupGrantUsage: {
+      enabled: true, status: 'active' as const, balanceUsd: '0.1', expiresAt: null, defaultImageModelId: null, models: [],
+    },
+  }));
+  mountOneTap({ onPromptSettled, navigateToPricing, refreshAccount, pageAgeMs: () => MOTION_ONETAP_DELAY_MS + 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(moment).toBeTypeOf('function');
+  expect(onPromptSettled.mock.calls).toEqual([[false]]);
+  if (outcome === 'dismiss') {
+    act(() => moment?.({ isDismissedMoment: () => true }));
+    expect(onPromptSettled.mock.calls).toEqual([[false]]);
+    act(() => moment?.({ isSkippedMoment: () => true }));
+    expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
+    expect(refreshAccount).not.toHaveBeenCalled();
+  } else {
+    act(() => moment?.({ isDismissedMoment: () => true, getDismissedReason: () => 'credential_returned' }));
+    expect(onPromptSettled.mock.calls).toEqual([[false]]);
+    await act(async () => {
+      config?.callback({ credential: 'fixture-token' });
+      moment?.({ isSkippedMoment: () => true });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(onPromptSettled).not.toHaveBeenCalledWith(true);
+    expect(refreshAccount).toHaveBeenCalledTimes(1);
+    expect(navigateToPricing).not.toHaveBeenCalled();
+    expect(tracked.at(-1)?.properties.post_login_action).toBe('in_place');
+  }
+});

@@ -29,9 +29,17 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   const consoleUrl = deps.config.OPENDESIGN_CONSOLE_URL;
   const oauthCfg = buildOAuth21Config(deps.config);
 
+  app.get('/signup-grant-usage', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const offer = await deps.gateway.getSignupGrantOffer?.(c.req.raw.signal);
+    return c.json(offer ?? { enabled: false, defaultImageModelId: null, models: [] });
+  });
+
   app.get('/summary', async (c) => {
     try {
       const auth = getAuthContext(c);
+      c.header('Cache-Control', 'private, no-store');
+      c.header('Vary', 'Cookie, Authorization');
       const refresh = c.req.query('refresh') === 'true';
       const gatewayCtx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([

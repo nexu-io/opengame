@@ -1,3 +1,4 @@
+import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
 import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
@@ -490,6 +491,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, [editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
+  const [oneTapSettled, setOneTapSettled] = useState(false);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount } = useAccountSummary({ eager: false });
   const guestMode = cloudWeb && Boolean(workspace.authRequired);
@@ -1134,6 +1136,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
+      onPromptSettled={setOneTapSettled}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1200,6 +1203,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               />
             )}
             <div className="motion-workspace">
+      {cloudWeb && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus"
+        data-has-top-bar={(homeLandscape || showTopHeader || bfBannerVisible) || undefined}>
+        <SidebarLoginBonusCard guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled} />
+      </div>}
       {!cloudWeb && !hostChrome && <SourceUpdateNotice anchor={sourceUpdateAnchor} onNotify={appNavProps.onNotify} />}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
@@ -1297,12 +1304,14 @@ export function WorkspaceGoogleOneTap({
   hostChrome,
   showToast,
   dismissToast,
+  onPromptSettled,
   navigateToLogin,
 }: {
   bfBannerVisible: boolean;
   hostChrome: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   dismissToast: ReturnType<typeof useToast>['dismissToast'];
+  onPromptSettled?: (settled: boolean) => void;
   navigateToLogin?: (url: string) => void;
 }) {
   const { locale, t } = useI18n();
@@ -1356,7 +1365,8 @@ export function WorkspaceGoogleOneTap({
       accountError={error}
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
-      refreshAccount={async () => { await refresh(false); }}
+      refreshAccount={() => refresh(true)}
+      onPromptSettled={onPromptSettled}
       onError={handleOneTapError}
       onSuccess={handleOneTapSuccess}
       locale={locale}

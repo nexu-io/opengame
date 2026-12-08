@@ -1,3 +1,4 @@
+import { defaultSignupGrantImageModel, signupGrantImageModel, type SignupGrantOffer, type SignupGrantUsage } from '../../../shared/signup-grant';
 import { capabilitySupportsModel, findCapability, type CapabilityDefinition } from '../../../shared/capability-registry';
 import { isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
@@ -68,6 +69,8 @@ export function creationModels(
   destination?: StudioDestination,
   referenceCount = 0,
   templateModelId?: string,
+  signupGrant?: SignupGrantUsage,
+  guestGrant?: SignupGrantOffer,
 ) {
   const providers = gateway?.status.providers ?? [];
   const scene = destination?.scene;
@@ -92,7 +95,12 @@ export function creationModels(
   // When nothing takes every reference, keep the list so the page can explain the limit instead of offering setup.
   const fitting = referenceCount >= 2 && modality === 'image' ? listed.filter(model => modelReferenceLimit(model) >= referenceCount) : listed;
   const compatible = fitting.length ? fitting : listed;
-  const available = compatible.filter(model => isModelRunnableOnProvider(model, providers));
+  const grant = scene?.id === 'text-to-image' ? signupGrant : undefined;
+  const liveGrantModels = compatible.filter(model => model.provider === 'opendesign' && model.source === 'live'
+    && signupGrantImageModel(grant, model.modelId));
+  const available = compatible.filter(model => liveGrantModels.includes(model) || (
+    !(grant && model.provider === 'opendesign' && model.source !== 'live') && isModelRunnableOnProvider(model, providers)
+  ));
   const pinned = modelId ? compatible.find(model => model.id === modelId) : undefined;
   const capRecommended = activeCap && (activeCap.executor.kind === 'prompt-preset' || activeCap.executor.kind === 'dedicated-model')
     ? activeCap.executor.recommendedModel
@@ -104,8 +112,11 @@ export function creationModels(
   const templateMatch = (models: Model[]) => templateModelId
     ? findPreferredTemplateModel(models.filter(model => liveIds.has(model.id)), templateModelId, scene, providers)
     : undefined;
+  const grantDefault = defaultSignupGrantImageModel(grant ?? guestGrant);
+  const grantPreferred = grantDefault && (guestGrant ? compatible : liveGrantModels).find(model =>
+    model.provider === 'opendesign' && (model.modelId === grantDefault.modelId || model.modelId === grantDefault.publicModelId));
   const preferred = pinned ?? (modelId && !featureScene ? undefined
-    : templateMatch(available) ?? recommended(available)
+    : templateMatch(available) ?? grantPreferred ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]
       ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined));

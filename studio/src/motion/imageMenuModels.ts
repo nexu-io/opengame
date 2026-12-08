@@ -86,7 +86,6 @@ export type ModelFamily = { key: string; label: string; variants: Model[]; repre
 export const modelFamilyLabel = (model: Model) => (isOpenDesignProvider(model.provider) && openDesignModelLabel(model.modelId))
   || (model.modality === 'image' ? imageModelLabel(model) : model.modality === 'video' ? videoModelLabel(model) : model.label);
 export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize(modelFamilyLabel(model));
-
 /** Choose a provider variant: keep the current provider when it is ready, otherwise the first ready one in provider order. */
 export function preferredVariant(variants: Model[], providers: ProviderState[], providerId?: string) {
   const ready = (model: Model) => providerReady(providers, model.provider);

@@ -1,3 +1,6 @@
+import { openExternalUrl } from '../utils/platformHost';
+import { newTrackingId } from './reporting';
+import { activeSignupGrant, defaultSignupGrantImageModel, parseSignupGrantUsage, type SignupGrantUsage } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
   hasDocumentCloudAuthMeta,
@@ -36,7 +39,7 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import { createOfferVisit, reportOfferClick, useOfferImpression, type OfferVisit } from './offerTracking';
 import { AccountOfferBadge } from './AccountOfferBadge';
 import { MultimodalUpgradeButton } from './MultimodalOfferCard';
-import { activeAccountOffer, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES, setHostedSubscriptionAccount } from './accountOffer';
+import { activeAccountOffer, buildCloudSubscriptionUrl, DEFAULT_CONSOLE_URL, MULTIMODAL_CAPABILITIES, setHostedSubscriptionAccount } from './accountOffer';
 import { ModelAvatar, SettingsError, SettingsLoading } from './settingsPrimitives';
 import offerStyles from './GenerationOffer.module.css';
 import { clearActiveTemplateAttribution, consumePendingAttribution, evaluateEntitlementRefresh, readAccountPlan, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
@@ -94,6 +97,8 @@ export interface CloudAccountSummary extends AccountSummary {
   activeWorkspace?: CloudWorkspaceSummary | null;
   workspaces?: CloudWorkspaceSummary[];
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
+  hasBalance?: boolean;
+  signupGrantUsage?: SignupGrantUsage;
   modelGateway?: {
     provider: string;
     mode: 'opendesign' | 'mock';
@@ -123,7 +128,8 @@ interface CloudSummaryApiResponse {
     plan?: string;
     mediaEntitlement?: 'included' | 'not-included' | 'unknown';
     hasBalance?: boolean;
-    balanceUsd?: number | null;
+    balanceUsd?: number | string | null;
+    signupGrantUsage?: unknown;
     unavailable?: boolean;
   };
   modelGateway?: {
@@ -131,6 +137,7 @@ interface CloudSummaryApiResponse {
     mode: 'opendesign' | 'mock';
     availableModelCount?: number;
   };
+  signupGrantUsage?: unknown;
   // Legacy AccountSummary fields (accepted for mocked unit tests)
   state?: AccountSummary['state'];
   plan?: string;
@@ -158,6 +165,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
       plan: raw.plan,
       balance: normalizeBalance(raw.balance),
       billingUnavailable: raw.billingUnavailable,
+      signupGrantUsage: raw.state === 'signed-in' && !raw.billingUnavailable ? parseSignupGrantUsage(raw.signupGrantUsage) : undefined,
       billingError: raw.billingError,
       error: raw.error,
       errorCode: raw.errorCode,
@@ -194,6 +202,8 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
     activeWorkspace: raw.activeWorkspace ?? null,
     workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
     mediaEntitlement: raw.billing?.mediaEntitlement,
+    hasBalance: raw.billing?.hasBalance,
+    signupGrantUsage: authenticated && !raw.billing?.unavailable ? parseSignupGrantUsage(raw.billing?.signupGrantUsage) : undefined,
     modelGateway: raw.modelGateway,
   };
 }
@@ -787,7 +797,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   </section>;
 }
 
-export function AccountSettings({ subscription = false, openProviders }: { subscription?: boolean; openProviders: () => void }) {
+export function AccountSettings({ subscription = false, openProviders, openFreeImages }: { subscription?: boolean; openProviders: () => void; openFreeImages?: (modelId: string) => void }) {
   const { t } = useI18n(), toast = useToast(), { state, busy, action, subscription: subscriptionOpener, refreshBilling, trackBrowserSignIn } = useAccountSignIn('account', toast.showToast);
   const cloud = useCloudDisklessMode();
   const visit = useMemo(() => createOfferVisit({ settingsSection: subscription ? 'subscription' : 'account' }), [subscription]);
@@ -802,6 +812,12 @@ export function AccountSettings({ subscription = false, openProviders }: { subsc
   const plan = upgradePlan(account);
   const name = account?.user?.name?.trim(), email = account?.user?.email, named = Boolean(name) && name!.toLowerCase() !== email?.toLowerCase();
   const showGuestAvatar = !signedIn;
+  const signupGrant = activeSignupGrant(account?.signupGrantUsage);
+  const grantImageModel = defaultSignupGrantImageModel(signupGrant);
+  function openRecharge() {
+    const url = buildCloudSubscriptionUrl({ hookId: 'balance_gate_topup', entryId: newTrackingId() }, account, { requireAuth: true, billing: 'recharge' });
+    void openExternalUrl(url).catch(() => toast.showToast(t('Unable to open billing'), 'error'));
+  }
   const accountKey = `${account?.userId ?? email ?? ''}:${account?.activeWorkspace?.id ?? ''}`;
   return <div className="om-settings-page">
     {state.error ? <SettingsError retry={() => void state.refresh(true)} /> : !account ? <SettingsLoading /> : <>
@@ -823,6 +839,15 @@ export function AccountSettings({ subscription = false, openProviders }: { subsc
         <section className="om-settings-section"><div className="om-settings-row"><h2 className="om-subtitle">{t('Subscription & usage')}</h2>{signedIn && <Tooltip label={t('Refresh account')} wrap><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Refresh account')} disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()} icon={<RemixIcon name={refreshing ? 'loader-4-line' : 'refresh-line'} size={17} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />} /></Tooltip>}</div>
           {!(signedIn && account.billingUnavailable) && <div className="om-account-metrics"><div className="om-card"><span className="om-muted">{t('Current plan')}</span><h3 className="om-title">{signedIn && account.plan ? account.plan === 'free' ? t('Free plan') : account.plan : '—'}</h3><p className="om-muted">{t(signedIn ? 'Managed by OpenDesign' : 'Sign in to view your plan')}</p></div><div className="om-card"><span className="om-muted">{t('Available balance')}</span><h3 className="om-title">{signedIn && account.balance != null ? `$${account.balance}` : '—'}</h3><p className="om-muted">{t(signedIn ? 'Account credits in USD' : 'Sign in to view usage')}</p></div></div>}
           {signedIn && account.billingUnavailable && <div className="om-settings-row"><p className="om-muted">{t(account.billingError?.status === 403 ? "The billing service declined this request. Open Manage subscription to check your plan in OpenDesign." : "Couldn't load your plan and balance. Account models are unaffected and can be used as usual.")}</p><Button variant="ghost" className="om-button h-auto" disabled={refreshing} aria-busy={refreshing} onClick={() => void refreshUsage()}><RemixIcon name={refreshing ? 'loader-4-line' : 'refresh-line'} size={15} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />{t('Refresh')}</Button></div>}
+          {signedIn && grantImageModel && openFreeImages && <div className="om-settings-row">
+            <span className="om-muted">{t('Sign-in trial credit granted,')} ${signupGrant?.balanceUsd}</span>
+            <Button variant="ghost" className="om-button h-auto" data-testid="subscription-login-bonus-cta"
+              onClick={() => openFreeImages(grantImageModel.modelId ?? grantImageModel.publicModelId)}>
+              {t('Generate images for free')}<RemixIcon name="arrow-right-line" size={15} />
+            </Button>
+          </div>}
+          {signedIn && cloud && account.signupGrantUsage?.enabled && <Button variant="ghost" className="om-button h-auto"
+            onClick={openRecharge}>{t('Add credits')}</Button>}
           {signedIn && plan !== 'free' && <>{subscriptionOpener.button('manage_subscription')}{!plan && subscriptionOpener.link}</>}
         </section>
       </> : <>

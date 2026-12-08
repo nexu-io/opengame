@@ -1,4 +1,5 @@
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
+import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -87,6 +88,7 @@ export interface GatewayBillingSummary {
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
   readonly hasBalance?: boolean;
   readonly balanceUsd?: string | null;
+  readonly signupGrantUsage?: SignupGrantUsage;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
 }
@@ -121,6 +123,7 @@ export interface PlatformModelGateway {
     ctx: GatewayCallContext,
     output: GatewayTaskOutput,
   ): Promise<ReadableStream<Uint8Array>>;
+  getSignupGrantOffer?(signal?: AbortSignal): Promise<SignupGrantOffer | undefined>;
   getBillingSummary?(
     ctx: GatewayCallContext,
     options?: { refresh?: boolean },
