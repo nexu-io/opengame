@@ -1497,6 +1497,9 @@ test('kernel catalogs cover texture downloads and source-only audio packs', asyn
   const audio: any = await phase1.callKernel('opendesign_catalog', { kind: 'audio', action: 'search', query: 'footsteps' });
   assert.equal(audio.models[0].downloadable, false);
   assert.equal(audio.models[0].sourceUrl, 'https://kenney.nl/assets/footsteps');
+  await assert.rejects(phase1.callKernel('opendesign_catalog', {
+    kind: 'audio', action: 'get', id: audio.models[0].id,
+  }), /source-only.*sourceUrl/);
   await assert.rejects(phase1.callKernel('opendesign_asset_write', {
     action: 'acquire_catalog', catalogId: audio.models[0].id, dimension: 'audio', params,
   }), /CMS asset not directly downloadable/);

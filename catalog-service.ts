@@ -274,6 +274,13 @@ export async function dispatchCatalogQuery(
 
   if (isGameAssetCatalogKind(kind)) {
     if (action === 'get') {
+      if (kind === 'audio') {
+        throw new ToolInputError(
+          'Audio catalog packs are source-only; use opendesign_catalog(kind="audio", action="list"|"search") and use the returned sourceUrl instead of acquire_catalog',
+          'action',
+          'invalid_combination',
+        );
+      }
       throw new ToolInputError('Use opendesign_asset_write(action="acquire_catalog") to adopt a downloadable catalog asset', 'action', 'invalid_combination');
     }
     return assetManage(
