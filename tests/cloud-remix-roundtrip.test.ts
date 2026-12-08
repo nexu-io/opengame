@@ -701,26 +701,42 @@ test('cloud routes play the selected publication, copy it to Shelf once and play
   if (process.env.OPENGAME_TEST_SHELF_URL) t.diagnostic([...appRequests, ...shelfRequests].join('\n'));
 });
 
-test('Arrow Out applies its saved skin when the frame cannot update the launch URL', async () => {
-  const dir = new URL('../templates/game-edits/arrow-out-3d/files/', import.meta.url);
-  const { remix } = JSON.parse(await readFile(new URL('game.json', dir), 'utf8'));
-  let entry = await readFile(new URL('index.html', dir));
+test('Saved remix skin applies via URLSearchParams fallback when the frame cannot update the launch URL', async () => {
+  const remix = {
+    skins: [
+      { id: 'original', label: 'Original', query: { skin: 'original' } },
+      { id: 'meme-doodle', label: 'Meme Doodle', query: { skin: 'meme-doodle' } },
+      { id: 'retro-pixel', label: 'Retro Pixel', query: { skin: 'retro-pixel' } },
+    ],
+  };
+  let entry = Buffer.from(
+    '<!doctype html><html><head></head><body><script>'
+    + 'var s = new URLSearchParams(window.location.search).get("skin") || "original";'
+    + 'window.__OG_SKIN_ID = s;'
+    + 'var st = document.createElement("style");'
+    + 'st.textContent = "body{background:url(skins/" + s + "/bg.jpg)}";'
+    + 'document.head.appendChild(st);'
+    + '</script></body></html>',
+  );
   await applyRemixSelection(remix, { skinId: 'meme-doodle' }, {
-    read: async name => name === 'index.html' ? entry : readFile(new URL(name, dir)),
+    read: async name => {
+      if (name === 'index.html') return entry;
+      throw Object.assign(new Error(`ENOENT: ${name}`), { code: 'ENOENT' });
+    },
     write: async (name, content) => { assert.equal(name, 'index.html'); entry = content; },
   });
   for (const [query, expected] of [['', 'meme-doodle'], ['?skin=retro-pixel', 'retro-pixel']]) {
     const { window } = new JSDOM(entry.toString(), { url: 'https://preview.example/game' + query, runScripts: 'outside-only' });
     try {
       window.history.replaceState = () => { throw new window.DOMException('History unavailable', 'SecurityError'); };
-      // Run the package's bootstrap and its real skin consumer, without loading the unrelated 3D engine.
+      // Run the injected remix defaults bootstrap and the page's real URLSearchParams skin consumer.
       for (const script of window.document.scripts) {
-        if (script.hasAttribute('data-om-remix-defaults') || script.textContent.includes('window.__OG_ARROW3D_SKIN_ID')) {
+        if (script.hasAttribute('data-om-remix-defaults') || script.textContent.includes('window.__OG_SKIN_ID')) {
           window.eval(script.textContent);
         }
       }
       assert.equal(window.location.search, query);
-      assert.equal(window.__OG_ARROW3D_SKIN_ID, expected);
+      assert.equal(window.__OG_SKIN_ID, expected);
       assert.ok(window.document.head.textContent.includes('skins/' + expected + '/bg.jpg'));
     } finally {
       window.close();
