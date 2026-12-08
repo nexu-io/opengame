@@ -8,6 +8,7 @@ import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { mcpCapabilities, mcpClientComparison, mcpFaq, mcpReviewGuide, mcpScenarios, mcpWorkflowComparison } from './mcpCapabilities';
 import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq, cloudMcpReviewGuide, cloudMcpWorkflowComparison } from './mcpCloudGuide';
@@ -106,6 +107,7 @@ export function McpDeveloperDrawer({
   const [open, setOpen] = useState(Boolean(deepLinkExample));
   const [tab, setTab] = useState<DevTab>('tools');
   const isHttp = isStreamableHttpTransport(info?.transport);
+  const cloudDiskless = useCloudDisklessMode();
   const designStudio = useCloudFeatureEnabled('designStudio');
   const workflows = useCloudFeatureEnabled('workflows');
   const reviewComments = useCloudFeatureEnabled('reviewComments');
@@ -124,6 +126,7 @@ export function McpDeveloperDrawer({
     return true;
   });
   const visibleFaq = (isHttp ? cloudMcpFaq : mcpFaq).filter(([question]) => {
+    if (cloudDiskless && question === 'Who makes OpenMotion?') return false;
     if (!brandKit && question === 'How is a Brand Kit different from a Template?') return false;
     if (!designStudio && question === 'How does Design Studio work in Cloud Phase 1?') return false;
     if (!workflows && question === 'How does my Agent run a workflow and save results to Assets?') return false;

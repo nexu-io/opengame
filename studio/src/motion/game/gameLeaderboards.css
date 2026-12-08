@@ -210,12 +210,6 @@
 }
 
 .om-game-boards-scroll .om-game-board-action-wrap {
-  position: absolute;
-  inset-inline-end: var(--motion-space-10);
-  top: 50%;
-  transform: translateY(-50%);
-  padding-inline-start: var(--motion-space-16);
-  background: linear-gradient(to right, transparent, var(--motion-panel) var(--motion-space-16));
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
@@ -230,10 +224,6 @@
 
 @media (hover: none) {
   .om-game-boards-scroll .om-game-board-action-wrap {
-    position: static;
-    transform: none;
-    padding-inline-start: 0;
-    background: none;
     opacity: 1;
     pointer-events: auto;
   }

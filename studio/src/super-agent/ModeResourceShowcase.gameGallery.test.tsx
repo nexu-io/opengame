@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { bundledGames } from '../motion/game/gameCatalog';
+import { clearCommunityTabRequest, requestCommunityFeed } from '../motion/game/gameCommunityFeedData';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ModeResourceShowcase, SUPER_AGENT_MODES } from './ModeResourceShowcase';
 
@@ -71,6 +73,39 @@ it('retains loaded and failed game covers while appending a delayed hosted page'
     host.remove();
     setCachedCloudDisklessMode(null);
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { browseGameNews: true, gameStudio: true, expectedTab: 'News' },
+  { browseGameNews: false, gameStudio: true, expectedTab: 'News' },
+  { browseGameNews: true, gameStudio: false, expectedTab: 'Templates' },
+])('opens $expectedTab and scrolls to the requested game news', async ({ browseGameNews, gameStudio, expectedTab }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [], games: [] })));
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  setCloudFeatureOverridesForTest({ gameStudio });
+  if (!browseGameNews) requestCommunityFeed();
+  try {
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <ModeResourceShowcase mode={SUPER_AGENT_MODES.find(mode => mode.id === 'game')!}
+          browseGameNews={browseGameNews} attachments={[]} composer={null} onToggleAttachment={vi.fn()}
+          onApplyTemplate={vi.fn()} onPickPrompt={vi.fn()} onOpenAllResources={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>,
+    ));
+    expect(host.querySelector('.om-sa-game-showcase-tabs [aria-selected="true"]')?.textContent).toBe(expectedTab);
+    expect(host.querySelector('[data-game-community]')).not.toBeNull();
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    clearCommunityTabRequest();
+    setCloudFeatureOverridesForTest(null);
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

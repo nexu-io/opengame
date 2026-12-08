@@ -25,7 +25,7 @@ const topBrandsLimit = 100;
 export function MotionTemplateShelf({ root, active, maxItems, tracking = { page: 'creative_studio', area: 'studio_bar' } }: {
   root: RefObject<HTMLElement | null>; active: boolean; maxItems?: number; tracking?: { page: CreativePage; area: CreativeArea };
 }) {
-  const { locale, t } = useI18n();
+  const { locale, t, formatNumber } = useI18n();
   const { openLibrary, workspace, switchingDisabled, guestMode, startGuestSignIn } = useWorkspaceChrome();
   const { catalog, firstPage, failed, retry } = useCoveredTemplates(locale, true, { showFirstPage: true, covered: false });
   const [collection, setCollection] = useState<TemplateCollection | null>(null);
@@ -43,6 +43,7 @@ export function MotionTemplateShelf({ root, active, maxItems, tracking = { page:
     const items = templatesInCollection(catalog ?? firstPage?.items ?? [], collection);
     return industry ? templatesInCollection(items, industryCollection(industry)) : items;
   }, [catalog, firstPage, collection, industry, topBrands]);
+  const totalCount = catalog ? templatesInCollection(catalog, null).length : firstPage?.catalogReady === false ? undefined : firstPage?.total;
   const count = catalog ? matches.length : firstPage?.catalogReady === false ? undefined : firstPage?.total;
   const visible = matches.slice(0, limit);
   const playing = useTemplatePlayback(root, visible.map(item => item.id).join('|'), active, true, priority, true);
@@ -64,7 +65,8 @@ export function MotionTemplateShelf({ root, active, maxItems, tracking = { page:
   };
 
   return <ExploreShelf<TemplateCollection | 'all'> title="Motion templates" categoriesLabel="Template categories" categories={categories} selected={collection ?? 'all'}
-    renderCategory={value => value === 'top-100-brands' ? <TopBrandsLabel /> : undefined}
+    renderCategory={value => value === 'all' && totalCount != null ? <>{t('All')}<span className="om-filter-pill-count" aria-hidden="true">{formatNumber(totalCount)}</span></>
+      : value === 'top-100-brands' ? <TopBrandsLabel /> : undefined}
     onCategory={value => {
       const group = value === 'builtin' ? 'editable' : value === 'top-100-brands' ? 'brand' : 'uses';
       selectFilters(value === 'all' ? null : value, undefined, group);
@@ -76,7 +78,7 @@ export function MotionTemplateShelf({ root, active, maxItems, tracking = { page:
       if (collection && industry) openLibrary(trigger, undefined, collection, industry);
       else openLibrary(trigger, undefined, collection ?? (industry ? industryCollection(industry) : undefined));
     }}>
-    {count != null && <span className="om-muted" role="status">{t('{count} templates', { count })}</span>}
+    {count != null && <span className="sr-only" role="status">{t('{count} templates', { count })}</span>}
     {!failed && !catalog && !firstPage && <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>
       {Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}</div>}
     <div className="om-studio-template-grid">

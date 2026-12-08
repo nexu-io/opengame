@@ -171,13 +171,13 @@ export function RouteViewport({
     targetLabel?: string;
   } | null>(null);
   const remixSeedSeqRef = useRef(0);
-  const openGameStudioDetail = (gameId?: string, view?: 'templates') => {
+  const openGameStudioDetail = (gameId?: string, view?: 'templates' | 'news') => {
     const gameStudio = creativeStudios.find(
       (s): s is TechniqueStudio => s.surface === 'techniques' && s.id === 'game',
     );
     if (gameStudioEnabled && gameStudio) {
       navigatePage(
-        { specialty: gameStudio, gameId: gameId ?? null, gameTemplates: view === 'templates', skill: null, templates: false, ...lastExplore },
+        { specialty: gameStudio, gameId: gameId ?? null, gameTemplates: view === 'templates', gameNews: view === 'news', skill: null, templates: false, ...lastExplore },
         false,
         'from-page',
       );
@@ -603,7 +603,8 @@ export function RouteViewport({
               if ((page.gameId ?? null) === nextGameId) return;
               navigatePage({ gameId: nextGameId }, true);
             }}
-            browseGameTemplates={gameStudioActive && page.gameTemplates}
+            browseGameTemplates={page.gameTemplates}
+            browseGameNews={page.gameNews}
             isGameStudioRoute={gameStudioActive}
             onChangeRequestedMode={mode => {
               navigatePage(

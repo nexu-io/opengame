@@ -10,7 +10,7 @@ vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) 
 
 let root: Root, container: HTMLDivElement;
 beforeEach(() => { container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('lets Image blend browse all three examples and use the selected one', async () => {
   const onPrompt = vi.fn();
@@ -38,6 +38,9 @@ it('shows one comparison image and no example switcher in the Image edit guide',
 });
 
 it('renders X-hosted remix video templates in a referrer-safe iframe without a redundant remix button', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
   const clip = 'https://video.twimg.com/amplify_video/12345/vid/avc1/1280x720/sample.mp4';
   await act(async () => root.render(
     <StudioIdeas
@@ -56,5 +59,36 @@ it('renders X-hosted remix video templates in a referrer-safe iframe without a r
   expect(iframe).not.toBeNull();
   expect(iframe.getAttribute('srcdoc')).toContain('no-referrer');
   expect(iframe.getAttribute('srcdoc')).toContain(clip);
+  expect(iframe.getAttribute('srcdoc')).not.toMatch(/<video[^>]+\scontrols(?:\s|>)/);
   expect(container.querySelector('.om-canvas-idea-prompt')).toBeNull();
+});
+
+it.each([false, true])('only starts the control-free video guide in view (reduced motion: %s)', async reducedMotion => {
+  let onIntersection: IntersectionObserverCallback;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) { onIntersection = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }));
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination('text-to-video')} onPrompt={vi.fn()}
+    featuredExample={{ title: 'Guide', prompt: 'Create a sample video', poster: '/poster.webp', clip: '/clip.mp4' }} />));
+  const video = container.querySelector('video')!;
+  expect(video.controls).toBe(false);
+  expect(video.muted).toBe(true);
+  expect(video.loop).toBe(true);
+  expect(video.hasAttribute('playsinline')).toBe(true);
+  expect(video.autoplay).toBe(false);
+  expect(play).not.toHaveBeenCalled();
+
+  await act(async () => onIntersection!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+  expect(video.autoplay).toBe(!reducedMotion);
+  expect(play).toHaveBeenCalledTimes(reducedMotion ? 0 : 1);
+  pause.mockClear();
+  await act(async () => onIntersection!([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver));
+  expect(video.autoplay).toBe(false);
+  expect(pause).toHaveBeenCalled();
 });

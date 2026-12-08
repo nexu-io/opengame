@@ -829,8 +829,7 @@ it('localizes creation mode introductions, prompt ideas, and composer guidance i
   }
 });
 
-it('shows Chinese image controls and keeps the draft when switching creation modes', async () => {
-  const onChangeRequestedMode = vi.fn();
+it('shows Chinese image controls and keeps the design draft while docking the composer', async () => {
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="zh-CN">
@@ -838,7 +837,6 @@ it('shows Chinese image controls and keeps the draft when switching creation mod
           active
           chatId={null}
           requestedMode="image"
-          onChangeRequestedMode={onChangeRequestedMode}
           onChatIdChange={vi.fn()}
           onOpenDesignProject={vi.fn()}
           onOpenMotionProject={vi.fn()}
@@ -913,21 +911,48 @@ it('shows Chinese image controls and keeps the draft when switching creation mod
   const paramPills = [...(parameters?.querySelectorAll('.om-sa-popover-pill') ?? [])].map(el => el.textContent?.trim());
   for (const count of ['1', '2', '4']) expect(paramPills).toContain(count);
 
-  await act(async () => qualityTrigger.click());
+  expect(container.querySelector('.om-sa-active-mode-pill')).toBeNull();
+});
+
+it('shows the localized Game Studio capsule with Game selected and preserves the draft when changing modes', async () => {
+  const onChangeRequestedMode = vi.fn();
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <SuperAgentWorkspace
+          active
+          isGameStudioRoute
+          chatId={null}
+          requestedMode="game"
+          onChangeRequestedMode={onChangeRequestedMode}
+          onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  const composer = getComposerEditor(container);
+  await typeInComposer(composer, '做一个赛车游戏');
   const draft = composer.textContent;
-  const modeSelect = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="创作模式"]')!;
-  expect(modeSelect.textContent).toBe('设计工作室');
+  const modeSelect = container.querySelector<HTMLButtonElement>('.om-sa-active-mode-pill[data-mode="game"] [role="combobox"]')!;
+  expect(modeSelect.textContent).toBe('游戏工作室');
   await act(async () => modeSelect.click());
   const modes = [...document.querySelectorAll<HTMLElement>('.om-sa-creation-mode-menu [role="option"]')];
   expect(modes.map(option => option.textContent)).toEqual([
     '游戏工作室', '设计工作室', '动态视频', '深度研究', '数据可视化', '音频与音效', '电影镜头', '编程任务',
   ]);
+  expect(modes[0].getAttribute('aria-selected')).toBe('true');
   const audio = modes.find(option => option.textContent === '音频与音效')!;
   await act(async () => audio.click());
   expect(onChangeRequestedMode).toHaveBeenCalledWith('audio');
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('audio');
-  expect(modeSelect.textContent).toBe('音频与音效');
-  expect(composer.textContent).toBe(draft);
+  expect(getComposerEditor(container).textContent).toBe(draft);
 });
 
 it('replaces the draft when using another video template prompt without attaching either template', async () => {
@@ -7873,6 +7898,8 @@ it('defaults to Steer while running and flips to Queue on Ctrl/Cmd+Enter', async
   localStorage.removeItem('hf-studio-ui-preferences');
   setFollowUpBehavior('steer');
   const STEER_CHAT_ID = '33333333-3333-4333-8333-333333333333';
+  const steerReply = Promise.withResolvers<void>();
+  const stopReply = Promise.withResolvers<void>();
   const turnBodies: any[] = [];
   const queueBodies: any[] = [];
   let currentChat: SuperAgentChat = {
@@ -7924,6 +7951,7 @@ it('defaults to Steer while running and flips to Queue on Ctrl/Cmd+Enter', async
     if (url === `${SUPER_AGENT_API}/chats/${STEER_CHAT_ID}/turn` && method === 'POST') {
       const body = JSON.parse(String(init?.body || '{}'));
       turnBodies.push(body);
+      await steerReply.promise;
       currentChat = {
         ...currentChat,
         updatedAt: currentChat.updatedAt + 1,
@@ -7944,6 +7972,11 @@ it('defaults to Steer while running and flips to Queue on Ctrl/Cmd+Enter', async
           { id: qId, requestId: body.requestId, text: body.text, createdAt: Date.now(), updatedAt: Date.now() },
         ],
       };
+      return json({ conversation: currentChat });
+    }
+    if (url === `${SUPER_AGENT_API}/chats/${STEER_CHAT_ID}/stop` && method === 'POST') {
+      await stopReply.promise;
+      currentChat = { ...currentChat, state: 'idle', updatedAt: currentChat.updatedAt + 1 };
       return json({ conversation: currentChat });
     }
     return json({});
@@ -7981,12 +8014,16 @@ it('defaults to Steer while running and flips to Queue on Ctrl/Cmd+Enter', async
     await flush();
 
     expect(container.querySelector('button[aria-label="Stop"]')).toBeTruthy();
-    expect(container.querySelector('button[aria-label="Steer"]')).toBeTruthy();
+    const actionButtons = container.querySelectorAll<HTMLButtonElement>('.om-sa-composer .om-sa-send-btn');
+    expect([...actionButtons].map(button => button.getAttribute('aria-label'))).toEqual(['Stop']);
+    expect(actionButtons[0].disabled).toBe(false);
 
     await act(async () => {
       editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
     expect(editor.textContent).toBe('');
+    expect(container.querySelector<HTMLButtonElement>('.om-sa-send-btn[data-stop]')?.disabled).toBe(true);
+    await act(async () => steerReply.resolve());
     await flush();
     expect(turnBodies).toHaveLength(1);
     expect(turnBodies[0]).toMatchObject({ text: 'Redirect current task', followUpBehavior: 'steer' });
@@ -8004,6 +8041,15 @@ it('defaults to Steer while running and flips to Queue on Ctrl/Cmd+Enter', async
     expect(queueBodies[0].text).toBe('Queue this after steer');
     expect(container.querySelector('.om-sa-queue-panel .om-sa-queue-count')?.textContent).toBe('1');
     expect(container.querySelector('.om-sa-queue-panel')?.textContent).toContain('Queue this after steer');
+
+    const stop = () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn[data-stop]')!;
+    await act(async () => stop().click());
+    expect(stop().disabled).toBe(true);
+    expect(stop().getAttribute('aria-busy')).toBe('true');
+    await act(async () => stopReply.resolve());
+    await flush();
+    expect(stop()).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('.om-sa-composer .om-sa-send-btn')?.getAttribute('aria-label')).toBe('Send');
   } finally {
     setFollowUpBehavior('steer');
     localStorage.removeItem('hf-studio-ui-preferences');
@@ -8187,14 +8233,14 @@ it('queues follow-ups with attachments and supports Edit backfill, Send Now, and
     const editor = getComposerEditor(container);
     await typeInComposer(editor, 'Inspect attached resource first');
     await flush();
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Queue message"]')!.click());
+    await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     expect(editor.textContent).toBe('');
     await flush();
 
     // Queue 2nd item
     await typeInComposer(editor, 'Second follow-up check');
     await flush();
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Queue message"]')!.click());
+    await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     expect(editor.textContent).toBe('');
     await flush();
 
@@ -8212,7 +8258,7 @@ it('queues follow-ups with attachments and supports Edit backfill, Send Now, and
 
     await typeInComposer(editor, ' updated');
     await flush();
-    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Save queued message"]')!.click());
+    await act(async () => editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     await flush();
 
     expect(patchCalls).toHaveLength(1);
@@ -9712,8 +9758,7 @@ it('enters Slide deck from primary Create slides card and Document from Explore 
   expect(container.querySelector('.om-sa-showcase-tabs [data-active="true"]')?.textContent).toContain('Slide deck');
   expect(container.textContent).toContain('Series A Pitch Deck');
 
-  // Clear mode back to home
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-chip-remove[aria-label="Clear mode"]')?.click());
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-mode-hero-close [aria-label="Close"]')!.click());
   await flushMore();
 
   // 2) Explore more -> Document -> Design Studio Document module + A4 Portrait pill + scaffold

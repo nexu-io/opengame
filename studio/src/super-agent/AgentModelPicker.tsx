@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '../../../shared/local-agents';
@@ -648,6 +648,9 @@ export function AgentModelPicker({
                     || m.id.toLowerCase().includes(query),
                   )
                 : allModels;
+              const isBookmarked = (model: AgentModel) => favoriteSet.has(favoriteKey(choice.id, model.id));
+              const pinned = cloud && !query ? filteredModels.filter(isBookmarked) : [];
+              const models = pinned.length ? [...pinned, ...filteredModels.filter(model => !isBookmarked(model))] : filteredModels;
               const providerRef = { id: choice.agent?.icon ?? choice.id, custom: false };
               const isDefaultSelected = selection.engine === choice.id && selection.model === 'default';
               const showDefaultRow = !cloud && (!query || choice.label.toLowerCase().includes(query) || 'default'.includes(query));
@@ -781,53 +784,57 @@ export function AgentModelPicker({
                         </div>
                       )}
 
-                      {filteredModels.map(model => {
+                      {models.map((model, index) => {
                         const isSelected = selection.engine === choice.id && selection.model === model.id;
-                        const isFav = favoriteSet.has(favoriteKey(choice.id, model.id));
+                        const isFav = isBookmarked(model);
                         const hasReasoning = Boolean(model.reasoning?.length);
                         return (
-                          <div
-                            key={`${choice.id}:${model.id}`}
-                            className="om-sa-model-row"
-                            data-active={isSelected || undefined}
-                          >
-                            <Button
-                              variant="plain"
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              className="om-sa-model-row-main"
-                              onClick={() => selectModel(choice, model)}
+                          <Fragment key={`${choice.id}:${model.id}`}>
+                            {pinned.length > 0 && (index === 0 || index === pinned.length) && (
+                              <div className="om-sa-model-section-label" role="presentation">{t(index === 0 ? 'Favorites' : 'All')}</div>
+                            )}
+                            <div
+                              className="om-sa-model-row"
+                              data-active={isSelected || undefined}
                             >
-                              <span className="om-sa-model-avatar" data-engine={choice.id} aria-hidden="true">
-                                <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
-                              </span>
-                              <span className="om-sa-model-option-text">
-                                <strong>{model.label}</strong>
-                                {hasReasoning && (
-                                  <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
-                                    <RemixIcon name="sparkling-fill" size={10} />
-                                  </span>
-                                )}
-                              </span>
-                            </Button>
-                            <div className="om-sa-model-row-end">
-                              <IconButton
+                              <Button
                                 variant="plain"
-                                className="om-sa-model-fav-btn"
-                                data-favorited={isFav || undefined}
-                                aria-label={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                                title={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
-                                aria-pressed={isFav}
-                                onClick={event => {
-                                  event.stopPropagation();
-                                  toggleFavorite(choice.id, model.id);
-                                }}
-                                icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
-                              />
-                              {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                className="om-sa-model-row-main"
+                                onClick={() => selectModel(choice, model)}
+                              >
+                                <span className="om-sa-model-avatar" data-engine={choice.id} aria-hidden="true">
+                                  <ModelAvatar name={model.label} modelId={model.id} provider={providerRef} preferMark />
+                                </span>
+                                <span className="om-sa-model-option-text">
+                                  <strong>{model.label}</strong>
+                                  {hasReasoning && (
+                                    <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
+                                      <RemixIcon name="sparkling-fill" size={10} />
+                                    </span>
+                                  )}
+                                </span>
+                              </Button>
+                              <div className="om-sa-model-row-end">
+                                <IconButton
+                                  variant="plain"
+                                  className="om-sa-model-fav-btn"
+                                  data-favorited={isFav || undefined}
+                                  aria-label={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
+                                  title={t(isFav ? 'Remove from favorites' : 'Add to favorites')}
+                                  aria-pressed={isFav}
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    toggleFavorite(choice.id, model.id);
+                                  }}
+                                  icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
+                                />
+                                {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
+                              </div>
                             </div>
-                          </div>
+                          </Fragment>
                         );
                       })}
 

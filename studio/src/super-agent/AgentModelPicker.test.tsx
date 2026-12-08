@@ -24,7 +24,9 @@ async function mount(props: {
   onRefreshRuntimes?: () => void;
   selection?: { runtimeId?: string; engine: string; model: string; reasoning: string };
   onChangeSelection?: (next: unknown) => void;
+  models?: LocalAgent['models'];
 }) {
+  const available = props.models ? [{ ...choices[0], agent: { ...choices[0].agent, models: props.models } }] : choices;
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
@@ -32,12 +34,12 @@ async function mount(props: {
         open
         onOpenChange={() => {}}
         selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
-        activeAgent={props.selection ? undefined : choices[0].agent}
+        activeAgent={props.selection ? undefined : available[0].agent}
         activeRuntime={undefined}
         runtimeOnline={!props.offline}
         runtimesLoading={props.runtimesLoading}
         onRefreshRuntimes={props.onRefreshRuntimes}
-        engineChoices={props.offline ? choices.map(choice => ({ ...choice, ready: false })) : choices}
+        engineChoices={props.offline ? available.map(choice => ({ ...choice, ready: false })) : available}
         browsingEngine="pi"
         inspectingEngine={null}
         onBrowseEngine={() => {}}
@@ -98,4 +100,36 @@ it('shows a loading state in cloud mode instead of unavailable or antigravity wh
   expect(trigger?.textContent).not.toContain('antigravity');
   expect(document.body.textContent).not.toContain('Cloud models are temporarily unavailable.');
   expect(document.querySelector('.om-sa-model-loading')).toBeTruthy();
+});
+
+it('pins bookmarked cloud models once, searches the full list, and removes empty group labels', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  localStorage.setItem('om.superAgent.favoriteModels.v1', JSON.stringify([{ engine: 'pi', model: 'beta' }]));
+  try {
+    await mount({ mediaToolsExpected: false, models: [
+      { id: 'alpha', label: 'Alpha', source: 'alias' },
+      { id: 'beta', label: 'Beta', source: 'alias' },
+    ] });
+    const models = () => [...document.querySelectorAll('.om-sa-model-list [role=option]')].map(row => row.textContent);
+    const labels = () => [...document.querySelectorAll('.om-sa-model-section-label')].map(label => label.textContent);
+    expect(document.querySelector('.om-sa-model-rail')).toBeNull();
+    expect(models()).toEqual(['Beta', 'Alpha']);
+    expect(labels()).toEqual(['Favorites', 'All']);
+
+    const search = document.querySelector<HTMLInputElement>('.om-sa-model-search input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'alpha');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(models()).toEqual(['Alpha']);
+    expect(labels()).toEqual([]);
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-model-search-clear')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Remove from favorites"]')!.click());
+    expect(models()).toEqual(['Alpha', 'Beta']);
+    expect(labels()).toEqual([]);
+    expect(localStorage.getItem('om.superAgent.favoriteModels.v1')).toBe('[]');
+  } finally {
+    localStorage.removeItem('om.superAgent.favoriteModels.v1');
+  }
 });

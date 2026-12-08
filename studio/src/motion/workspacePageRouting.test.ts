@@ -530,3 +530,16 @@ it('round-trips ?mode=design and ?scene=<module> on /agent, preserves legacy mod
     superAgent: false,
   });
 });
+
+it.each(['/studios/game', '/agent?mode=game'])('round-trips News with overlays and clears the view when leaving %s', base => {
+  const url = new URL(base, 'http://localhost');
+  url.searchParams.set('view', 'news');
+  const parsed = readWorkspacePage(url.search, '', url.pathname);
+  expect(parsed.gameNews).toBe(true);
+  expect(parsed.gameTemplates).toBeUndefined();
+  expect(workspacePageHref(url.href, { templates: true })).toBe(`${url.pathname}${url.search}&templates=1`);
+  expect(workspacePageHref(url.href, { explore: true })).toBe('/explore');
+  expect(workspacePageHref(url.href, { gameId: 'game-123' })).not.toContain('view=news');
+  url.searchParams.set('game', 'game-123');
+  expect(readWorkspacePage(url.search, '', url.pathname).gameNews).toBeUndefined();
+});

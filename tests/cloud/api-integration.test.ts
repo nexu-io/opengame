@@ -3447,6 +3447,12 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
     assert.equal(spaRes.status, studioBuilt ? 200 : 503);
     if (studioBuilt) {
       const spaHtml = await spaRes.text();
+      assert.match(spaHtml, /<title>OpenDesign — AI Game &amp; Video Studio<\/title>/);
+      const descriptions = [...spaHtml.matchAll(/<meta (?:name|property)="(?:description|og:description|twitter:description)" content="([^"]+)"/g)];
+      assert.equal(descriptions.length, 3);
+      assert.equal(new Set(descriptions.map(([, description]) => description)).size, 1);
+      assert.match(descriptions[0][1], /^AI 游戏与视频创作工作室/);
+      assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
       // Without a data disk the game studio stays hidden (OPEND-5989).
       assert.doesNotMatch(spaHtml, /cloud-features/);

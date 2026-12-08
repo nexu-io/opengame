@@ -1,4 +1,5 @@
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/discovery.css';
 import { Button } from 'open-design-ui/button';
@@ -37,10 +38,12 @@ import { visibleSettingsCenterSections, settingsSectionLabel } from './settingsM
 
 const cloudModelKinds = ['image', 'video', 'audio'] as const;
 
-export function SettingsCenter({ section, onSection: onSectionRaw, onBack, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
+export function SettingsCenter({ section: requestedSection, onSection: onSectionRaw, onBack, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
   const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
-  const sections = visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled);
+  const cloudDiskless = useCloudDisklessMode();
+  const section = cloudDiskless && requestedSection === 'privacy' ? 'general' : requestedSection;
+  const sections = visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled, cloudDiskless);
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const filtered = rankSearchResults(sections, search, item => ({
@@ -63,7 +66,7 @@ export function SettingsCenter({ section, onSection: onSectionRaw, onBack, openC
       <label className="om-field"><RemixIcon name="search-line" size={16} /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={t('Search settings…')} aria-label={t('Search settings')} /></label>
       <nav aria-label={t('Settings')} className="om-settings-sections">{filtered.map((item, index) => <div key={item.id}>{filtered[index - 1]?.group !== item.group && <p className="om-eyebrow">{t(item.group)}</p>}<Button variant="plain" className="om-nav-item" aria-current={section === item.id ? 'page' : undefined} onClick={event => { if (item.id === 'privacy' && section !== 'privacy') trackStudioClick('settings', 'privacy_settings', undefined, clickMethod(event)); onSection(item.id); }}><RemixIcon name={item.icon} size={16} /><span>{t(item.label)}</span></Button></div>)}{!filtered.length && <p className="om-muted">{t('No matching settings')}</p>}</nav>
     </aside></div></div>
-    <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled))}>
+    <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled, cloudDiskless))}>
       <SettingsSurfaceBoundary>
       {section === 'mcp' ? mcp : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
         : section === 'account' || section === 'subscription' ? <AccountSettings key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} />

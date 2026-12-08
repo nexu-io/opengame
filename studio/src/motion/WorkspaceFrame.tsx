@@ -5,6 +5,7 @@ import { clearAuthPendingDraft, currentReturnToPath, readAuthPendingDraft, saveA
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import isMobile from 'ismobilejs';
@@ -138,6 +139,7 @@ export function WorkspaceFrame(props: WorkspaceFrameProps) {
 
 function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
   const { t, locale } = useI18n();
+  const cloudDiskless = useCloudDisklessMode();
   const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
@@ -243,8 +245,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (
       (page.settings === 'providers' && !modelProvidersEnabled)
       || (page.settings === 'local' && !localAgentsEnabled)
+      || (page.settings === 'privacy' && cloudDiskless)
     ) {
-      const fallbackSection: SettingsSection = modelProvidersEnabled ? 'providers' : 'models';
+      const fallbackSection: SettingsSection = page.settings === 'privacy' ? 'general' : modelProvidersEnabled ? 'providers' : 'models';
       navigatePage({ settings: fallbackSection, provider: null, mcpInSettings: false, assets: false, skills: false, templates: false }, true);
       return;
     }
@@ -260,7 +263,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     ) {
       navigatePage({ explore: true, templates: false, ...lastExplore.current }, true);
     }
-  }, [routerLocation.pathname, routerLocation.search, routerLocation.hash, routeCapabilities, pendingCreateScene, dynamicRouteCatalog.catalog, dynamicRouteCatalog.failed, page.settings, page.mcpInSettings, page.designScene, page.scenarioHub, page.scenario, page.specialty, page.modelHub, page.studio?.studio.id, page.soundTab, localAgentsEnabled, modelProvidersEnabled, brandKitEnabled, designStudioEnabled, workflowsEnabled, gameStudioEnabled, soundEffectsEnabled, navigatePage]);
+  }, [routerLocation.pathname, routerLocation.search, routerLocation.hash, routeCapabilities, pendingCreateScene, dynamicRouteCatalog.catalog, dynamicRouteCatalog.failed, page.settings, page.mcpInSettings, page.designScene, page.scenarioHub, page.scenario, page.specialty, page.modelHub, page.studio?.studio.id, page.soundTab, cloudDiskless, localAgentsEnabled, modelProvidersEnabled, brandKitEnabled, designStudioEnabled, workflowsEnabled, gameStudioEnabled, soundEffectsEnabled, navigatePage]);
   const presentation = workspacePresentation(location.search);
   const guard = useRef<EditorGuard | null>(null);
   const [editorState, setEditorState] = useState<Pick<EditorGuard, 'blocked' | 'saveState' | 'message'> | null>(null);

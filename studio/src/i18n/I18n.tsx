@@ -29,6 +29,7 @@ export type { Locale, I18nNamespace, MessageValues, Translate } from './messages
 import { browserLocale, LOCALE_STORAGE_KEY, readLocaleChoice } from './localePreference';
 export { LOCALE_STORAGE_KEY, readLocale, readLocaleChoice } from './localePreference';
 import { syncDesktopLocale } from '../utils/platformHost';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 function languageTools(locale: Locale) {
   return {
     locale,
@@ -51,6 +52,7 @@ export function I18nProvider({ children, initialLocale }: { children: ReactNode;
   );
   const [locale, updateLocale] = useState<Locale>(initialChoice.locale);
   const [localeExplicit, setLocaleExplicit] = useState<boolean>(initialChoice.explicit);
+  const cloudDiskless = useCloudDisklessMode();
   const [loadedVersion, setLoadedVersion] = useState(0);
   const requestSeq = useRef(0);
 
@@ -104,7 +106,7 @@ export function I18nProvider({ children, initialLocale }: { children: ReactNode;
   useEffect(() => {
     document.documentElement.lang = locale;
     syncDesktopLocale(locale);
-    const metadata = pageMetadata(locale);
+    const metadata = pageMetadata(locale, cloudDiskless);
     document.title = metadata.title;
     for (const attribute of ['name', 'property'] as const) {
       for (const [key, value] of Object.entries(metadata[attribute])) {
@@ -132,7 +134,7 @@ export function I18nProvider({ children, initialLocale }: { children: ReactNode;
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [locale, applyLocale]);
+  }, [locale, applyLocale, cloudDiskless]);
 
   const value = useMemo(() => ({ ...languageTools(locale), localeExplicit, setLocale }), [locale, localeExplicit, setLocale, loadedVersion]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

@@ -2690,6 +2690,13 @@
   overscroll-behavior: contain;
 }
 
+.om-sa-model-section-label {
+  padding: var(--motion-space-6) var(--motion-space-10);
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
+}
+
 .om-sa-model-loading {
   display: flex;
   flex-direction: column;

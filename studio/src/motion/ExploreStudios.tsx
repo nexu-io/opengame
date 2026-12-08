@@ -1,4 +1,5 @@
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { HorizontalRail } from './HorizontalRail';
 import { collectionFacet, industryCollection } from './templateCollections';
@@ -129,7 +130,7 @@ type ExploreProps = {
   onOpenDesignProject?: (projectId: string) => void;
   onStartScenario?: (id: ScenarioId) => void;
   onOpenScenarioHub?: () => void;
-  onOpenGameStudio?: (gameId?: string, view?: 'templates') => void;
+  onOpenGameStudio?: (gameId?: string, view?: 'templates' | 'news') => void;
   onBuildGameInSuperAgent?: () => void;
   /** Opens a new Super Agent chat in its default mode. */
   onOpenAgent?: () => void;
@@ -371,6 +372,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
   const gateway = useMediaCatalog(active && modelsFor !== null);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const cloudDiskless = useCloudDisklessMode();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
   const primaryMediaStudios = mediaStudios.filter(studio => studio.primaryModality !== 'audio');
@@ -397,7 +399,7 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
   return <footer className="om-capability-index" aria-label={t('Capability index')}><div className="om-capability-inner">
     <div className="om-capability-brand">
       <h2 lang="en">Open Design</h2>
-      <p className="om-capability-definition" lang="en">The open source AI-NATIVE creative SUITE</p>
+      <p className="om-capability-definition" lang="en">{cloudDiskless ? 'The AI-NATIVE creative SUITE' : 'The open source AI-NATIVE creative SUITE'}</p>
     </div>
     <div className="om-capability-body">
     <div className="om-capability-columns">
@@ -460,8 +462,10 @@ const CapabilityIndex = memo(function CapabilityIndex({ active, onModel, onNavig
     <div className="om-capability-legal-inner">
       <p className="om-capability-copyright" lang="en">
         <span>© 2026 Powerformer, Inc.</span>
-        <span aria-hidden="true"> · </span>
-        <a href={`${GITHUB_REPOSITORY}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+        {!cloudDiskless && <>
+          <span aria-hidden="true"> · </span>
+          <a href={`${GITHUB_REPOSITORY}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">Apache-2.0</a>
+        </>}
       </p>
       <div className="om-capability-legal-actions">
         <div className="om-capability-locale">
@@ -562,7 +566,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
   for (let i = 0; i < Math.max(sceneCards.length, firstTemplates.length, skillCards.length); i++) {
     firstGroup.push(...[firstTemplates[i], sceneCards[i], skillCards[i]].filter(Boolean));
   }
-  const openGameStudio = useCallback((gameId?: string, view?: 'templates') => {
+  const openGameStudio = useCallback((gameId?: string, view?: 'templates' | 'news') => {
     track('explore_featured', 'open_studio', { studio: 'game' });
     if (onOpenGameStudio) {
       onOpenGameStudio(gameId, view);
@@ -573,7 +577,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
   }, [onChooseStudio, onOpenGameStudio]);
   const openGameCommunity = useCallback(() => {
     if (onOpenGameStudio) {
-      onOpenGameStudio(undefined, 'templates');
+      onOpenGameStudio(undefined, 'news');
       return;
     }
     const studio = findTechniqueStudio('game');
@@ -701,7 +705,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const community = exploreCommunities.find(item => item.id === props.filters.community);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const isExploreHome = !community && !props.filters.medium;
-  const openGame = (gameId?: string, view?: 'templates') => {
+  const openGame = (gameId?: string, view?: 'templates' | 'news') => {
     if (props.onOpenGameStudio) props.onOpenGameStudio(gameId, view);
     else { const studio = findTechniqueStudio('game'); if (studio) props.onChooseStudio(studio); }
   };
@@ -722,7 +726,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
       {gamesEnabled && <HomeGameShelf onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />}
       <MotionTemplateShelf root={homeTemplatesRoot} active={props.active} maxItems={8} tracking={{ page: 'explore', area: 'explore_feed' }} />
       {props.onSelectDesignScene && props.onOpenDesignProject && <HomeDesignShelf active={props.active} onSelectDesignScene={props.onSelectDesignScene} onOpenProject={props.onOpenDesignProject} />}
-      {gamesEnabled && <NewsColumn onOpen={() => openGame(undefined, 'templates')} />}
+      {gamesEnabled && <NewsColumn onOpen={() => openGame(undefined, 'news')} />}
     </div> :     <div className="om-discovery-page">
       <header className={showBlackFridayHero || isExploreHome ? 'om-discovery-heading om-discovery-heading-compact' : 'om-discovery-heading'}>
         {!showBlackFridayHero && !isExploreHome && <h1 className="om-explore-title">{t(!community && props.filters.medium ? mediaLabels[props.filters.medium] : 'Explore')}</h1>}

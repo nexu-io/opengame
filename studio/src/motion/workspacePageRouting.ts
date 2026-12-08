@@ -53,7 +53,7 @@ export type DesignSceneTarget = DesignScenarioId | 'projects';
 export type ScenarioWorkspaceMode = 'studio' | 'manual' | 'agent';
 const superAgentModes = ['game', 'design', 'research', 'visualization', 'coding', 'image', 'motion', 'audio', 'media', 'deck', 'document', 'website'] as const;
 export type SuperAgentRouteMode = typeof superAgentModes[number];
-export type WorkspacePage = ExploreFilters & { notFound: boolean; templateIndustry?: string; motion: boolean; superAgent: boolean; superAgentChat: string | null; superAgentMode?: SuperAgentRouteMode | null; superAgentDesignModule?: SuperAgentDesignModuleId | null; cinemaLanding?: true; cinemaTemplate?: string | null; designScene?: DesignSceneTarget | null; designProject?: string | null; soundTab?: SoundTabId | null; specialty: TechniqueStudio | null; gameId?: string | null; gameTemplates?: boolean; assetId: string | null; assetVersion: string | null; explore: boolean; scenarioHub: boolean; scenarioCategory: ScenarioCategory | null; scenario: ScenarioId | null; scenarioEntry?: 'design'; scenarioRun: string | null; scenarioStep: string | null; scenarioMode: ScenarioWorkspaceMode | null; studio: StudioDestination | null; settings: SettingsSection | null; assets: boolean; skills: boolean; skillCategory: SkillCategory | null; skill: string | null; templates: boolean; templateCollection: TemplateCollection | null; modelOverview: string | null; modelHub: string | null; creators: boolean; creator: string | null; mcpInSettings: boolean; mcpExample?: string | null; client: McpClient; setup: 'agent' | 'manual'; provider: string | null; template: string | null; brandKit: string | null };
+export type WorkspacePage = ExploreFilters & { notFound: boolean; templateIndustry?: string; motion: boolean; superAgent: boolean; superAgentChat: string | null; superAgentMode?: SuperAgentRouteMode | null; superAgentDesignModule?: SuperAgentDesignModuleId | null; cinemaLanding?: true; cinemaTemplate?: string | null; designScene?: DesignSceneTarget | null; designProject?: string | null; soundTab?: SoundTabId | null; specialty: TechniqueStudio | null; gameId?: string | null; gameTemplates?: boolean; gameNews?: boolean; assetId: string | null; assetVersion: string | null; explore: boolean; scenarioHub: boolean; scenarioCategory: ScenarioCategory | null; scenario: ScenarioId | null; scenarioEntry?: 'design'; scenarioRun: string | null; scenarioStep: string | null; scenarioMode: ScenarioWorkspaceMode | null; studio: StudioDestination | null; settings: SettingsSection | null; assets: boolean; skills: boolean; skillCategory: SkillCategory | null; skill: string | null; templates: boolean; templateCollection: TemplateCollection | null; modelOverview: string | null; modelHub: string | null; creators: boolean; creator: string | null; mcpInSettings: boolean; mcpExample?: string | null; client: McpClient; setup: 'agent' | 'manual'; provider: string | null; template: string | null; brandKit: string | null };
 
 export function changesWorkspaceDestination(patch: Partial<WorkspacePage>): boolean {
   return ['notFound', 'superAgent', 'explore', 'motion', 'cinemaLanding', 'designScene', 'scenario', 'scenarioHub', 'studio', 'modelOverview', 'modelHub', 'specialty', 'assets', 'skills', 'settings'].some(key => key in patch);
@@ -172,16 +172,19 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const rawSuperAgentDesignModule = page === 'agent' && superAgentMode === 'design' ? query.get('scene') : null;
   const superAgentDesignModule: SuperAgentDesignModuleId | null =
     isSuperAgentDesignModule(rawSuperAgentDesignModule) ? rawSuperAgentDesignModule : null;
-  const gameId = (specialty?.id === 'game' || (page === 'agent' && superAgentMode === 'game'))
+  const isGameRoute = specialty?.id === 'game' || (page === 'agent' && superAgentMode === 'game');
+  const gameId = isGameRoute
     ? query.get('game') || query.get('id') || null
     : null;
-  const gameTemplates = specialty?.id === 'game' && !gameId && query.get('view') === 'templates';
+  const gameView = isGameRoute && !gameId ? query.get('view') : null;
+  const gameTemplates = gameView === 'templates';
+  const gameNews = gameView === 'news';
   // Hubs have no index page of their own: Explore lists them, so a bare or unknown hub URL lands there.
   const modelHub = page === 'model-hub' ? resolveModelHubRoute(query.get('hub')) : null;
   const modelHubIndex = page === 'model-hub' && !modelHub;
   return { notFound: false, motion: page === 'motion', superAgent: page === 'agent', superAgentChat: page === 'agent' ? query.get('chat') || null : null, ...(superAgentMode ? { superAgentMode } : {}), ...(superAgentDesignModule ? { superAgentDesignModule } : {}), ...(cinemaLanding && { cinemaLanding: true }), ...(cinemaTemplate && { cinemaTemplate }),
     ...(designScene ? { designScene } : {}), ...(designProject ? { designProject } : {}), ...(extendedSoundTab ? { soundTab: extendedSoundTab.id } : {}),
-    modelOverview: page === 'model' ? model : null, modelHub, creators, creator: creators ? query.get('creator')?.trim() || null : null, specialty, ...(gameId ? { gameId } : {}), ...(gameTemplates ? { gameTemplates } : {}), community, medium, assetId: page === 'assets' ? query.get('asset') || null : null,
+    modelOverview: page === 'model' ? model : null, modelHub, creators, creator: creators ? query.get('creator')?.trim() || null : null, specialty, ...(gameId ? { gameId } : {}), ...(gameTemplates ? { gameTemplates } : {}), ...(gameNews ? { gameNews } : {}), community, medium, assetId: page === 'assets' ? query.get('asset') || null : null,
     assetVersion: page === 'assets' && query.get('asset') ? query.get('version') || null : null, explore: page === 'explore' || modelHubIndex, scenarioHub, scenarioCategory, scenario, ...(designEntry && { scenarioEntry: 'design' as const }), scenarioRun, scenarioStep, scenarioMode, studio, settings, brandKit: settings === 'brand-kit' ? query.get('kit') || null : null, assets: page === 'assets', skills: page === 'skills', skillCategory: page === 'skills' ? skillCategories.find(value => value === (query.get('category') ?? query.get('skillCategory'))) ?? null : null, skill: selectedSkill, templates, templateCollection,
     ...(templateIndustry && { templateIndustry }), mcpInSettings: page === 'settings' && settings === 'mcp',
     mcpExample: settings === 'mcp' ? query.get('example') : null,
@@ -259,6 +262,7 @@ export function workspacePageHref(
       ? (patch.gameId ?? null)
       : null;
     page.gameTemplates = patch.gameTemplates;
+    page.gameNews = patch.gameNews;
     page.assets = Boolean(patch.assets);
     page.skills = Boolean(patch.skills);
     page.settings = patch.settings ?? null;
@@ -283,6 +287,10 @@ export function workspacePageHref(
         : null;
     }
   }
+  if (!changesWorkspaceDestination(patch) && ('gameNews' in patch || 'gameTemplates' in patch)) {
+    page.gameNews = patch.gameNews;
+    page.gameTemplates = patch.gameTemplates;
+  }
   if (
     current.specialty?.id === 'game'
     || page.specialty?.id === 'game'
@@ -291,7 +299,8 @@ export function workspacePageHref(
   ) {
     url.searchParams.delete('game');
     url.searchParams.delete('id');
-    if (url.searchParams.get('view') === 'templates') url.searchParams.delete('view');
+    const view = url.searchParams.get('view');
+    if (view === 'templates' || view === 'news') url.searchParams.delete('view');
   }
   const inSettings = Boolean(page.settings) && page.settings !== 'brand-kit' && (page.settings !== 'mcp' || page.mcpInSettings);
   if (!inSettings) {
@@ -312,8 +321,10 @@ export function workspacePageHref(
     if (page.superAgentMode === 'design' && page.superAgentDesignModule) {
       url.searchParams.set('scene', page.superAgentDesignModule);
     }
-    if (page.superAgentMode === 'game' && page.gameId) {
-      url.searchParams.set('game', page.gameId);
+    if (page.superAgentMode === 'game') {
+      if (page.gameId) url.searchParams.set('game', page.gameId);
+      else if (page.gameNews) url.searchParams.set('view', 'news');
+      else if (page.gameTemplates) url.searchParams.set('view', 'templates');
     }
   } else if (page.cinemaLanding) {
     url.pathname = '/cinema';
@@ -333,6 +344,7 @@ export function workspacePageHref(
     if (page.specialty.techniques.some(id => id === page.skill)) url.searchParams.set('skill', page.skill!);
     if (page.specialty.id === 'game') {
       if (page.gameId) url.searchParams.set('game', page.gameId);
+      else if (page.gameNews) url.searchParams.set('view', 'news');
       else if (page.gameTemplates) url.searchParams.set('view', 'templates');
     }
   } else if (page.scenario) {

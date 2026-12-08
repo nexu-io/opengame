@@ -473,6 +473,7 @@
 [data-motion-studio] .om-control-row > .om-button[data-popup-open],
 [data-motion-studio] .om-control-row > :where(.contents) > .om-button[data-popup-open] { background: var(--motion-hover); color: var(--motion-strong); }
 [data-motion-studio] .om-button.om-filter-pill { border-color: transparent; border-radius: var(--motion-radius-full); background: var(--motion-gallery-control); color: var(--motion-muted); }
+.om-filter-pill-count { font-size: var(--motion-text-xs); font-weight: var(--motion-weight-medium); font-variant-numeric: tabular-nums; }
 [data-motion-studio] .om-button.om-filter-pill:hover { background: var(--motion-hover); color: var(--motion-strong); }
 [data-motion-studio] .om-button.om-filter-pill[aria-pressed="true"] { background: var(--motion-accent-soft); color: var(--motion-accent); }
 [data-motion-studio] :is(.om-explore-shelf, .om-scenario-hub-tabs) .om-button.om-filter-pill:is([aria-pressed="false"], [aria-selected="false"]):not(:hover) { background: transparent; }

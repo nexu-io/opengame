@@ -69,8 +69,9 @@ function ExampleMedia({ example, enabled, videoGuide }: { example: SceneExample;
     let inView = typeof IntersectionObserver === 'undefined';
     const sync = () => {
       const visible = enabled && inView && !document.hidden;
-      if (visible && videoGuide && example.clip) setRequestedClip(example.clip);
-      setAutoplay(Boolean(visible && videoGuide && example.clip && !motion?.matches));
+      const shouldAutoplay = Boolean(visible && videoGuide && example.clip && !motion?.matches);
+      if (shouldAutoplay && !xHostedClip) setRequestedClip(example.clip);
+      setAutoplay(shouldAutoplay);
       if (!visible || motion?.matches) element.querySelector<HTMLMediaElement>('audio, video')?.pause();
     };
     const observer = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(([entry]) => {
@@ -86,25 +87,25 @@ function ExampleMedia({ example, enabled, videoGuide }: { example: SceneExample;
       document.removeEventListener('visibilitychange', sync);
       motion?.removeEventListener?.('change', sync);
     };
-  }, [enabled, videoGuide, example.clip]);
+  }, [enabled, videoGuide, example.clip, xHostedClip]);
   useEffect(() => {
-    // Native controls remain available if the browser declines automatic playback.
+    // Resume when the guide re-enters view, including after a tab visibility change.
     if (autoplay && clip) void video.current?.play().catch(() => {});
   }, [autoplay, clip]);
   const mediaStyle = !example.audio && example.posterAspect
     ? { '--poster-aspect': String(example.posterAspect) } as CSSProperties
     : undefined;
   return <div ref={stage} className="om-scene-example-media" style={mediaStyle}>
-    {xHostedClip && example.clip && enabled ? (
+    {xHostedClip && example.clip && enabled && (!videoGuide || autoplay) ? (
       <iframe
         key={example.clip}
         className="om-hub-lightbox-video"
-        srcDoc={xVideoDocument(example.clip, example.poster, true, autoplay)}
+        srcDoc={xVideoDocument(example.clip, example.poster, !videoGuide, autoplay)}
         sandbox="allow-scripts"
         allow="autoplay; fullscreen"
         title={t(example.title)}
       />
-    ) : clip && !failed ? <video ref={video} controls playsInline muted={videoGuide} loop={autoplay} autoPlay={!videoGuide && archivedClip} preload="none" poster={example.poster} src={clip} aria-label={t(example.title)} onError={() => setFailed(true)} /> : !example.audio && <img src={example.poster} alt="" referrerPolicy="no-referrer" />}
+    ) : clip && !failed ? <video ref={video} controls={!videoGuide} playsInline muted={videoGuide} loop={videoGuide} autoPlay={videoGuide ? autoplay : archivedClip} preload="none" poster={example.poster} src={clip} aria-label={t(example.title)} onError={() => setFailed(true)} /> : !example.audio && <img src={example.poster} alt="" referrerPolicy="no-referrer" />}
     {enabled && !videoGuide && archivedClip && !clip && !failed && <Button variant="plain" type="button" className="om-button om-scene-preview-action"
       disabled={requestedClip === example.clip} onClick={() => setRequestedClip(example.clip)}>
       {requestedClip !== example.clip && <RemixIcon name="play-fill" size={14} />}

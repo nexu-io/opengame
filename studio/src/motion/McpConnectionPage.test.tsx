@@ -287,6 +287,8 @@ it('preserves cloud connection, manual download and project-file guidance on the
     await act(async () => tab('Costs & local permissions').click());
     await act(async () => button('Model gateway').click());
     expect(openProviders).toHaveBeenCalledOnce();
+    await act(async () => tab('More troubleshooting Q&A').click());
+    expect(document.querySelector('.om-mcp-dev-faq-list')?.textContent).not.toMatch(/open.source/i);
   } finally {
     setCachedCloudDisklessMode(null);
   }
@@ -341,6 +343,13 @@ describe('hosted OpenGame MCP onboarding', () => {
     await act(async () => button('Copy configuration').click());
     expect(copy).toHaveBeenLastCalledWith(expect.stringContaining('claude mcp add'));
     expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(`${origin}/mcp`));
+  });
+
+  it('uses the localized Agent heading above the hosted endpoint', async () => {
+    await mount('zh-CN');
+    const heading = document.querySelector('.om-mcp-media-steps li > h2');
+    expect(heading?.textContent).toBe('1连接你的 Agent');
+    expect(heading?.nextElementSibling?.textContent).toContain('Streamable HTTP');
   });
 
   it.each(examples)('copies the exact prompt for %s and offers it when clipboard access fails', async (label, prompt) => {

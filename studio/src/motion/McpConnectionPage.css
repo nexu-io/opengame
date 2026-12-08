@@ -70,7 +70,7 @@
   gap: var(--motion-space-8);
   margin: calc(-1 * var(--motion-space-12)) 0 var(--motion-space-24);
 }
-.om-application[data-has-bf-banner="true"] .om-mcp-hero-endpoint {
+.om-application[data-has-bf-banner="true"] .om-mcp-hero-top > .om-mcp-hero-endpoint {
   margin-block-start: calc(-1 * var(--motion-space-24));
 }
 
@@ -306,7 +306,7 @@
   .om-mcp-hero-top { padding: 18px 0 26px; }
   .om-mcp-page .om-mcp-hero-h1 { font-size: 32px; }
   .om-application[data-has-bf-banner="true"] .om-mcp-hero-h1 { inset-block-start: calc(-1 * var(--motion-space-8)); }
-  .om-application[data-has-bf-banner="true"] .om-mcp-hero-endpoint { margin-block-start: calc(-1 * var(--motion-space-16)); }
+  .om-application[data-has-bf-banner="true"] .om-mcp-hero-top > .om-mcp-hero-endpoint { margin-block-start: calc(-1 * var(--motion-space-16)); }
   .om-mcp-stage-layout { grid-template-columns: 235px minmax(0, 1fr); gap: 14px; }
   .om-mcp-stage-frame { min-height: 300px; }
   .om-mcp-stage-step { padding: 10px 12px; }

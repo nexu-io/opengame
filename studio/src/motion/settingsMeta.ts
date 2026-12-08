@@ -24,9 +24,10 @@ export const settingsCenterSections: readonly SettingsSectionMeta[] = [
 export function visibleSettingsCenterSections(
   localAgentsEnabled: boolean,
   modelProvidersEnabled = true,
+  cloudDiskless = false,
 ): SettingsSectionMeta[] {
   return settingsCenterSections
-    .filter(item => (localAgentsEnabled || item.id !== 'local') && (modelProvidersEnabled || item.id !== 'providers'))
+    .filter(item => (localAgentsEnabled || item.id !== 'local') && (modelProvidersEnabled || item.id !== 'providers') && (!cloudDiskless || item.id !== 'privacy'))
     .map(item => (!localAgentsEnabled && item.id === 'models' ? { ...item, label: 'Default models' } : item));
 }
 
@@ -34,8 +35,10 @@ export function settingsSectionLabel(
   section: SettingsSection,
   localAgentsEnabled = true,
   modelProvidersEnabled = true,
+  cloudDiskless = false,
 ): string {
-  return visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled).find(item => item.id === section)?.label
+  if (cloudDiskless && section === 'privacy') return 'General';
+  return visibleSettingsCenterSections(localAgentsEnabled, modelProvidersEnabled, cloudDiskless).find(item => item.id === section)?.label
     ?? settingsCenterSections.find(item => item.id === section)?.label
     ?? 'Settings';
 }

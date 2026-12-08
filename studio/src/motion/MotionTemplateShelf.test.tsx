@@ -30,12 +30,14 @@ test('Motion templates offer a TOP 100 brands category with one work per brand',
   await act(async () => root.render(<I18nProvider initialLocale="en"><MotionTemplateShelf root={createRef()} active /></I18nProvider>));
   const pills = [...host.querySelectorAll<HTMLButtonElement>('.om-filter-pill')];
   expect(pills.map(pill => pill.getAttribute('aria-label')).slice(0, 2)).toEqual(['All', 'TOP 100 brands']);
-  expect(host.textContent).toContain('4 templates');
+  expect(pills[0].querySelector('.om-filter-pill-count')?.textContent).toBe('4');
+  expect(host.querySelector('.sr-only[role=status]')?.textContent).toBe('4 templates');
 
   await act(async () => pills[1]!.click());
   expect(pills[1]!.getAttribute('aria-pressed')).toBe('true');
   expect(send).toHaveBeenCalledWith('ui_click', expect.objectContaining({ element: 'category_select', filter_group: 'brand', option_id: 'top-100-brands' }));
-  expect(host.textContent).toContain('2 templates');
+  expect(pills[0].querySelector('.om-filter-pill-count')?.textContent).toBe('4');
+  expect(host.querySelector('.sr-only[role=status]')?.textContent).toBe('2 templates');
   const titles = [...host.querySelectorAll('.om-gallery-card:not([data-new-project]) h3, .om-gallery-card:not([data-new-project]) strong')].map(node => node.textContent);
   expect(titles.join(' ')).not.toContain('plain');
 });

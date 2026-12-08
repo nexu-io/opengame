@@ -325,6 +325,12 @@ it('shows one pointing-hand cue on a visible top-3 CTA and dismisses automatical
   expect(hands[0].querySelector('img')?.getAttribute('src')).toBeTruthy();
   const guidedRow = hands[0].closest('.om-game-board-row')!;
   expect(guidedRow.getAttribute('data-top')).toBe('true');
+  expect(guidedRow.querySelector('.om-game-board-main')?.nextElementSibling?.contains(topAction)).toBe(true);
+  const example = document.querySelector('[data-board="opportunities"] .om-game-board-secondary-action')!;
+  const opportunity = example.closest('.om-game-board-row')!;
+  const actions = opportunity.querySelector('.om-game-board-main')?.nextElementSibling;
+  expect(actions?.classList.contains('om-game-board-action-wrap')).toBe(true);
+  expect(actions?.querySelectorAll('button')).toHaveLength(2);
   advance(5000);
   expect(document.querySelector('.om-game-board-guide-hand')).toBeNull();
 });

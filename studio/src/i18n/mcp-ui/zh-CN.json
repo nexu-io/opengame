@@ -17,7 +17,7 @@
   "Local workspace · stdio": "本地工作区 · stdio",
   "No project changes during setup": "接入过程不会修改工程",
   "Use a local Agent": "使用本地 Agent",
-  "Connect your Agent": "把 OpenMotion 接进来",
+  "Connect your Agent": "连接你的 Agent",
   "Setup method": "接入方式",
   "Let your Agent set it up": "让 Agent 帮你接入",
   "Copy prompt": "复制 prompt",

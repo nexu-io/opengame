@@ -20,16 +20,24 @@ const PAGE = 8;
  * a four-column grid with tags under each card.
  */
 export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: string) => void; onOpenAll: () => void }) {
-  const { t, locale } = useI18n();
+  const { t, locale, formatNumber } = useI18n();
   const [catalog, setCatalog] = useState<GameCard[] | null>(null);
   const [genre, setGenre] = useState<GameGenre | 'all'>('all');
   useEffect(() => {
     let active = true;
     const fallback = getCachedCloudDisklessMode() ? communityGames : [...communityGames, ...bundledGames];
+    const updateCatalog = (entries: GameCard[]) => {
+      if (!active) return;
+      const byId = new Map<string, GameCard>();
+      for (const game of entries) {
+        if (!byId.has(game.id)) byId.set(game.id, game);
+      }
+      setCatalog([...byId.values()]);
+    };
     void gameApi.catalog().then(({ games, templateSource }) => {
-      if (active) setCatalog(games.length || templateSource === 'prism' ? [...communityGames, ...games] : fallback);
+      updateCatalog(games.length || templateSource === 'prism' ? [...communityGames, ...games] : fallback);
     })
-      .catch(() => { if (active) setCatalog(fallback); });
+      .catch(() => updateCatalog(fallback));
     return () => { active = false; };
   }, [locale]);
   const games = useMemo(() => (catalog ?? []).filter(game => isMarketGame(game) && coverUrl(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id)), [catalog]);
@@ -38,9 +46,10 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
   const categories: readonly (readonly [GameGenre | 'all', string])[] = [['all', 'All'], ...genres.map(id => [id, t(genreLabels[id], undefined, 'game genre')] as const)];
 
   return <ExploreShelf<GameGenre | 'all'> title="Game templates" categoriesLabel="Game genres" categories={categories} selected={genre}
+    renderCategory={value => value === 'all' && catalog ? <>{t('All')}<span className="om-filter-pill-count" aria-hidden="true">{formatNumber(games.length)}</span></> : undefined}
     onCategory={next => { setGenre(next); send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'category_select', filter_group: 'uses', ...slugField('filter_value', next) }); }}
     action="All templates" onOpen={() => { send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' }); onOpenAll(); }}>
-    {catalog && <span className="om-muted" role="status">{t('{count} games', { count: matches.length })}</span>}
+    {catalog && <span className="sr-only" role="status">{t('{count} games', { count: matches.length })}</span>}
     <div className="om-studio-template-grid">
       {!catalog && Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}
       {matches.slice(0, PAGE).map((game, index) => (
