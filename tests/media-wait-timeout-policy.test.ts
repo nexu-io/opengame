@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import https from 'node:https';
 import type { ServerResponse } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -533,38 +534,54 @@ test('ModelGateway enforces single-use download reset, labels saving timeouts ac
   assert.equal(saveFailed.retryable, true);
   assert.match(saveFailed.error ?? '', /^Saving timed out after /i);
 
-  // 3) Compatible speech emits downloading after headers and survives a slow body past the generation budget.
+  // 3) Compatible speech on the default publicProviderFetch transport emits downloading on HTTP 200
+  // headers (before body buffering completes) and survives a slow body past the initial generation budget.
+  t.mock.method(https, 'request', ((_url: unknown, opts: { signal?: AbortSignal }, cb: (res: EventEmitter) => void) => {
+    const req = Object.assign(new EventEmitter(), {
+      setTimeout() { return req; },
+      write() { return true; },
+      end() {
+        const signal = opts.signal;
+        const onAbort = () => req.emit('error', signal?.reason ?? new Error('aborted'));
+        signal?.addEventListener('abort', onAbort, { once: true });
+        void (async () => {
+          try {
+            // Headers arrive after ~520ms of the 800ms generation budget.
+            await delay(520, undefined, { signal });
+            const res = Object.assign(new EventEmitter(), {
+              statusCode: 200,
+              headers: { 'content-type': 'audio/wav' },
+              destroy(err?: Error) { if (err) res.emit('error', err); },
+            });
+            cb(res);
+            // Body chunks arrive ~360ms later (~880ms total > 800ms), proving the download budget
+            // reset happened on HTTP 200 headers before publicProviderFetch finished buffering.
+            await delay(360, undefined, { signal });
+            res.emit('data', TINY_WAV);
+            res.emit('end');
+          } catch (error) {
+            if (!signal?.aborted) req.emit('error', error);
+          } finally {
+            signal?.removeEventListener('abort', onAbort);
+          }
+        })();
+        return req;
+      },
+      destroy(err?: Error) { if (err) req.emit('error', err); return req; },
+    });
+    return req;
+  }) as unknown as typeof https.request);
+
   const speechGateway = new ModelGateway(store, {
     modalityTimeoutsMs: { audio: 800 },
     detect: async () => [],
-    fetcher: async (url, init = {}) => {
-      const target = new URL(String(url));
-      const signal = init.signal ?? undefined;
-      if (target.pathname.endsWith('/audio/speech')) {
-        // Headers consume ~520ms of the 800ms generation budget, then body streams for ~360ms (~880ms > 800ms).
-        await delay(520, undefined, { signal });
-        const body = new ReadableStream<Uint8Array>({
-          async start(controller) {
-            try {
-              await delay(360, undefined, { signal });
-              controller.enqueue(TINY_WAV);
-              controller.close();
-            } catch (error) {
-              controller.error(error);
-            }
-          },
-        });
-        return new Response(body, { status: 200, headers: { 'content-type': 'audio/wav' } });
-      }
-      return new Response(null, { status: 404 });
-    },
   });
   t.after(() => speechGateway.close());
   const customProviderId = await speechGateway.connections.configure(null, {
     label: 'Compatible Speech',
     protocol: 'openai',
     apiKey: 'compat-key',
-    baseUrl: 'https://compat.example/v1',
+    baseUrl: 'https://93.184.216.34/v1',
   });
   await speechGateway.connections.saveModel(customProviderId, {
     modelId: 'tts-1',
@@ -576,7 +593,7 @@ test('ModelGateway enforces single-use download reset, labels saving timeouts ac
     library: {},
     model: `${customProviderId}:tts-1`,
     modality: 'audio',
-    prompt: 'Hello slow streaming speech',
+    prompt: 'Hello slow streaming speech on default transport',
     parameters: { voice: 'alloy' },
     idempotencyKey: 'compat-speech-dl-reset-1',
   });

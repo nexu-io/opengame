@@ -19,17 +19,29 @@ export const compatibleProvider: ProviderAdapter = {
     if (job.modality === 'audio') {
       const body = JSON.stringify({ ...parameters, model: job.model.modelId, input: job.prompt });
       if (fetcher === publicProviderFetch) {
-        const response = await publicProviderFetch(
-          context.baseUrl + '/audio/speech',
-          { method: 'POST', headers, redirect: 'error', signal: context.signal, body },
-          COMPATIBLE_AUDIO_TIMEOUT_MS,
-        );
-        if (!response.ok) {
-          const upstreamCode = await readUpstreamErrorCode(response);
-          throw new ProviderError(`Provider HTTP ${response.status}`, response.status, upstreamCode, 'api');
+        let downloadingProgress: Promise<void> | undefined;
+        try {
+          const response = await publicProviderFetch(
+            context.baseUrl + '/audio/speech',
+            { method: 'POST', headers, redirect: 'error', signal: context.signal, body },
+            COMPATIBLE_AUDIO_TIMEOUT_MS,
+            undefined,
+            status => {
+              if (status >= 200 && status < 300) {
+                downloadingProgress = context.progress('downloading').catch(() => {});
+              }
+            },
+          );
+          await downloadingProgress;
+          if (!response.ok) {
+            const upstreamCode = await readUpstreamErrorCode(response);
+            throw new ProviderError(`Provider HTTP ${response.status}`, response.status, upstreamCode, 'api');
+          }
+          if (!downloadingProgress) await context.progress('downloading');
+          return [Buffer.from(await response.arrayBuffer())];
+        } finally {
+          await downloadingProgress;
         }
-        await context.progress('downloading');
-        return [Buffer.from(await response.arrayBuffer())];
       }
       const headerController = new AbortController();
       const onContextAbort = () => headerController.abort(context.signal.reason);
