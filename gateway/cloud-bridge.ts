@@ -126,7 +126,7 @@ export async function createCloudBridge(
   }
 
   const shelf = configuredRemixShelf(env);
-  const [server, workspace, superAgent, runtimes, games, gameToolsModule, pilotRun, pilotModels] = await Promise.all([
+  const [server, workspace, superAgent, runtimes, games, gameToolsModule, pilotRun] = await Promise.all([
     import('../server.ts') as Promise<ServerModule>,
     import('../workspace.ts') as Promise<WorkspaceModule>,
     import('./super-agent.ts') as Promise<SuperAgentModule>,
@@ -134,14 +134,12 @@ export async function createCloudBridge(
     import('../game-projects.ts'),
     import('./cloud/game-tools.ts'),
     import('./cloud/pilot/run.ts'),
-    import('./cloud/pilot/models.ts'),
   ]);
   pilotRun.setPilotTurnTokenIssuer(options.pilotTurnTokens);
   pilotRun.setPilotTurnLimitMs(options.pilotTurnLimitMs);
   if (runtimes.isLocalDirectEnabled(env)) {
     throw new CloudBridgeConfigError('local Agent CLIs are still enabled after setting the cloud deployment mode');
   }
-  void pilotModels.warmCloudModels(env).catch(() => {});
 
   // Conversation services are cached per store object, so each person keeps one store for
   // the lifetime of the process. The store is created synchronously so concurrent first

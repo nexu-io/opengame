@@ -262,15 +262,18 @@ describe('public cloud model catalog and fallback', () => {
     }
   });
 
-  it('falls back to a Pilot grant if an older Pilot still requires auth on /v1/models, and degrades grant 503/401 cleanly', async () => {
+  it('keeps signed-in model directories isolated per AMR grant, retries transient 503 once, and never seeds or reads the public cache', async () => {
     resetCloudModelCacheForTest();
     const saved = { ...process.env };
-    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-models-fallback-'));
-    let requireAuth = true;
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-models-entitlement-'));
     const server = createServer((req, res) => {
       if (req.method === 'GET' && req.url === '/v1/models') {
-        if (requireAuth && req.headers.authorization !== 'Bearer granted-ticket') {
-          res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"unauthorized"}');
+        if (req.headers.authorization === 'Bearer pro-ticket') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU, SONNET] }));
+          return;
+        }
+        if (req.headers.authorization === 'Bearer free-ticket') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU] }));
           return;
         }
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [HAIKU] }));
@@ -284,58 +287,82 @@ describe('public cloud model catalog and fallback', () => {
     process.env.PILOT_URLS = `http://127.0.0.1:${port}`;
     delete process.env.PILOT_TICKET;
     delete process.env.PILOT_TICKET_FILE;
-    let grantOpens = 0;
-    let grantFailure: CloudTurnError | null = null;
-    const pilotAccess: PilotAccess = {
-      sessionKey: 'test',
-      async open() {
-        grantOpens += 1;
-        if (grantFailure) throw grantFailure;
-        const { createPilotClient } = await import('../gateway/cloud/pilot/client.ts');
-        const client = createPilotClient(process.env, { getTicket: async () => 'granted-ticket' })!;
-        return {
-          client,
-          grant: { id: 'g-1', token: 'granted-ticket', actor: 'a', workspace: 'w', expires: '9999-01-01T00:00:00Z' },
-          revoke: async () => {},
-          release: () => {},
-        };
-      },
-      adopt: async () => { throw new Error('unused'); },
-      discard: async () => {},
+
+    const makeAccess = (
+      ticket: string,
+      behavior?: () => CloudTurnError | null,
+    ): { access: PilotAccess; opens: () => number } => {
+      let count = 0;
+      const access: PilotAccess = {
+        sessionKey: ticket,
+        async open() {
+          count += 1;
+          const failure = behavior?.();
+          if (failure) throw failure;
+          const { createPilotClient } = await import('../gateway/cloud/pilot/client.ts');
+          const client = createPilotClient(process.env, { getTicket: async () => ticket })!;
+          return {
+            client,
+            grant: { id: `g-${count}`, token: ticket, actor: ticket, workspace: 'w', expires: '9999-01-01T00:00:00Z' },
+            revoke: async () => {},
+            release: () => {},
+          };
+        },
+        adopt: async () => { throw new Error('unused'); },
+        discard: async () => {},
+      };
+      return { access, opens: () => count };
     };
+
     try {
       const registry = new AgentRuntimeRegistry(tempDir);
-      // Old Pilot (401 on public /v1/models) -> transparently falls back to grant and seeds cache.
-      const first = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
-      assert.equal(grantOpens, 1);
-      assert.equal(first.runtimes[0]?.status, 'online');
-      assert.equal(first.runtimes[0]?.agents[0]?.models[0]?.id, 'vela/claude-haiku-5.5');
 
-      // With seeded cache still present, public read failure falls back to the seeded catalog without minting a grant.
-      const cached = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
-      assert.equal(grantOpens, 1);
-      assert.equal(cached.runtimes[0]?.status, 'online');
+      // Warm the public guest cache first ([HAIKU] only).
+      const guestModels = await listPublicCloudModels();
+      assert.deepEqual(guestModels?.map(m => m.id), ['claude-haiku-5.5']);
 
-      // Cold cache + transient AMR 503 enters withPilotGrant's catch and degrades to an offline directory (not 503).
-      resetCloudModelCacheForTest();
-      grantFailure = new CloudTurnError(503, 'PILOT_AUTH_UNAVAILABLE', 'AMR slow');
-      const degraded503 = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
-      assert.equal(grantOpens, 2);
+      // Pro user gets their own entitled list ([HAIKU, SONNET]) via their grant, not the public cache.
+      const pro = makeAccess('pro-ticket');
+      const proDir = await registry.directory('https://app.example.test', pro.access);
+      assert.equal(pro.opens(), 1);
+      assert.deepEqual(
+        proDir.runtimes[0]?.agents[0]?.models.map(m => m.id),
+        ['vela/claude-haiku-5.5', 'vela/claude-sonnet-5.5'],
+      );
+
+      // Free user still gets only [HAIKU], proving Pro's read never polluted a shared cache.
+      const free = makeAccess('free-ticket');
+      const freeDir = await registry.directory('https://app.example.test', free.access);
+      assert.equal(free.opens(), 1);
+      assert.deepEqual(
+        freeDir.runtimes[0]?.agents[0]?.models.map(m => m.id),
+        ['vela/claude-haiku-5.5'],
+      );
+
+      // Transient 503 on first attempt recovers automatically via single retry.
+      let failOnce = true;
+      const flaky = makeAccess('pro-ticket', () => {
+        if (failOnce) {
+          failOnce = false;
+          return new CloudTurnError(503, 'PILOT_AUTH_UNAVAILABLE', 'AMR blip');
+        }
+        return null;
+      });
+      const recovered = await quiet(() => registry.directory('https://app.example.test', flaky.access));
+      assert.equal(flaky.opens(), 2);
+      assert.equal(recovered.runtimes[0]?.status, 'online');
+
+      // Persistent 503 retries once (2 opens) and degrades cleanly to offline without leaking public cache.
+      const down = makeAccess('pro-ticket', () => new CloudTurnError(503, 'PILOT_AUTH_UNAVAILABLE', 'AMR down'));
+      const degraded503 = await quiet(() => registry.directory('https://app.example.test', down.access));
+      assert.equal(down.opens(), 2);
       assert.equal(degraded503.runtimes[0]?.status, 'offline');
 
-      // Cold cache + lost AMR identity (401) also degrades cleanly on the read-only directory path.
-      grantFailure = new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Sign in again');
-      const degraded401 = await quiet(() => registry.directory('https://app.example.test', pilotAccess));
-      assert.equal(grantOpens, 3);
+      // Lost AMR identity (401) does not retry and degrades cleanly to offline.
+      const unauth = makeAccess('expired', () => new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Sign in again'));
+      const degraded401 = await quiet(() => registry.directory('https://app.example.test', unauth.access));
+      assert.equal(unauth.opens(), 1);
       assert.equal(degraded401.runtimes[0]?.status, 'offline');
-
-      // Once Pilot upgrades to serve public /v1/models, directory succeeds with zero additional grants.
-      requireAuth = false;
-      grantFailure = null;
-      const grantsBefore = grantOpens;
-      const publicDir = await registry.directory('https://app.example.test', pilotAccess);
-      assert.equal(grantOpens, grantsBefore);
-      assert.equal(publicDir.runtimes[0]?.status, 'online');
     } finally {
       process.env = saved;
       resetCloudModelCacheForTest();

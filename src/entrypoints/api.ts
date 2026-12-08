@@ -170,7 +170,6 @@ import {
   getCachedCloudModels,
   listCloudModels,
   listPublicCloudModels,
-  seedCloudModelCache,
   warmCloudModels,
 } from '../../gateway/cloud/pilot/models.ts';
 import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
@@ -3758,7 +3757,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
     if (!models?.length) {
       if (!bridgeAmrPilotAuth && (process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim())) {
         models = await listCloudModels();
-        if (models?.length) seedCloudModelCache(models);
       } else {
         models = getCachedCloudModels();
       }

@@ -43,31 +43,22 @@ class PublicModelFetchError extends Error {
   }
 }
 
-let cachedCatalog: { key: string; models: CloudModel[] } | null = null;
+let cachedPublicCatalog: { key: string; models: CloudModel[] } | null = null;
 
 function catalogCacheKey(env: NodeJS.ProcessEnv = process.env): string {
   return pilotAddresses(env).join(',');
 }
 
-/** Saves a non-empty cloud model list into the process-wide fallback cache for the active Pilot configuration. */
-export function seedCloudModelCache(models: CloudModel[], env: NodeJS.ProcessEnv = process.env): CloudModel[] {
-  const key = catalogCacheKey(env);
-  if (key && models.length > 0) {
-    cachedCatalog = { key, models };
-  }
-  return models;
-}
-
-/** Returns the last known cloud model list for the active Pilot configuration, or null if none was fetched yet. */
+/** Returns the last known public (guest) cloud model list for the active Pilot configuration, or null if none was fetched yet. */
 export function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[] | null {
   const key = catalogCacheKey(env);
-  if (!key || !cachedCatalog || cachedCatalog.key !== key) return null;
-  return cachedCatalog.models;
+  if (!key || !cachedPublicCatalog || cachedPublicCatalog.key !== key) return null;
+  return cachedPublicCatalog.models;
 }
 
-/** Clears the process-wide cloud model cache (for tests). */
+/** Clears the process-wide public cloud model cache (for tests). */
 export function resetCloudModelCacheForTest(): void {
-  cachedCatalog = null;
+  cachedPublicCatalog = null;
 }
 
 /**
@@ -235,7 +226,7 @@ export async function listPublicCloudModels(options: {
   const source: ModelListSource = options.source ?? (signal => publicPilotModelSource(signal, env, perAddressTimeoutMs));
 
   const key = options.source ? '__custom__' : catalogCacheKey(env);
-  const readCache = () => (cachedCatalog && cachedCatalog.key === key ? cachedCatalog.models : null);
+  const readCache = () => (cachedPublicCatalog && cachedPublicCatalog.key === key ? cachedPublicCatalog.models : null);
 
   const attempt = async () => {
     // Allow each replica its own timeout slice inside `publicPilotModelSource` without aborting healthy failover.
@@ -243,7 +234,7 @@ export async function listPublicCloudModels(options: {
     const response = await source(AbortSignal.timeout(overallBudgetMs));
     const normalized = normalizeModelList(response?.models);
     if (key) {
-      cachedCatalog = { key, models: normalized };
+      cachedPublicCatalog = { key, models: normalized };
     }
     return normalized;
   };
@@ -271,13 +262,12 @@ export async function warmCloudModels(env: NodeJS.ProcessEnv = process.env): Pro
   return listPublicCloudModels({ env, retryOnColdStart: false });
 }
 
+// Scoped reads return per-user entitled models from Pilot and must never share a cache across AMR identities.
 export async function listGrantedCloudModels(client: PilotClient, signal?: AbortSignal): Promise<CloudModel[]> {
   const deadline = AbortSignal.timeout(DEFAULT_MODEL_LIST_TIMEOUT_MS);
   try {
     const response = await client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline);
-    const models = normalizeModelList(response.models);
-    if (models.length > 0) seedCloudModelCache(models);
-    return models;
+    return normalizeModelList(response.models);
   } catch {
     throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
   }

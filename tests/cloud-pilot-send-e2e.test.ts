@@ -422,9 +422,10 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     }
   };
   try {
-    // Public model catalog is readable without an AMR session or grant, and never sends PILOT_TICKET.
-    const guestDir = await expectOk(await request('agent-runtimes'));
-    assert.equal(guestDir.runtimes[0]?.status, 'online');
+    // Signed-out request hitting the bridge directly degrades the read-only directory cleanly to offline
+    // without minting a grant or sending PILOT_TICKET (guests on the HTTP API use the public route instead).
+    const signedOutDir = await expectOk(await request('agent-runtimes'));
+    assert.equal(signedOutDir.runtimes[0]?.status, 'offline');
     assert.equal(grants, 0);
 
     // Starting a turn without an AMR session still rejects with 401 and issues zero grants.
@@ -433,8 +434,10 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     assert.equal(grants, 0);
     signedIn = true;
 
-    await expectOk(await request('agent-runtimes'));
-    assert.equal(grants, 0, 'directory read uses public /v1/models without minting an AMR grant');
+    // Signed-in directory read mints a scoped AMR grant so Pilot filters models by user entitlement.
+    const signedInDir = await expectOk(await request('agent-runtimes'));
+    assert.equal(signedInDir.runtimes[0]?.status, 'online');
+    assert.equal(grants, 1);
     const createChat = async () => {
       const { conversation } = await expectOk(await request('super-agent/chats', {}));
       return `super-agent/chats/${conversation.id}`;
@@ -445,40 +448,37 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
 
     await turn(path, 'finish');
     await waitFor(async () => (await expectOk(await request(path))).conversation.state === 'idle');
-    await waitFor(() => authorizations.some(call => call.path.endsWith('/grant-1')));
+    await waitFor(() => authorizations.some(call => call.path.endsWith('/grant-2')));
 
     complete = false;
     await turn(path, 'stop');
-    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(2)}`));
+    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(3)}`));
     assert.equal((await expectOk(await request(`${path}/stop`, {}))).conversation.state, 'cancelled');
 
     const logoutPath = await createChat();
     await turn(logoutPath, 'logout');
-    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(3)}`));
+    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.authorization === `Bearer ${ticket(4)}`));
     signedIn = false;
     await bridge.stopPilotSession('test-session');
     assert.equal((await expectOk(await request(logoutPath))).conversation.state, 'cancelled');
 
     const authorizationPath = '/api/internal/pilot/authorizations';
-    assert.deepEqual(authorizations, [1, 2, 3].flatMap(number => [
+    assert.deepEqual(authorizations, [1, 2, 3, 4].flatMap(number => [
       { path: authorizationPath, method: 'POST', body: identity },
       { path: `${authorizationPath}/grant-${number}`, method: 'DELETE', body: { actor: identity.actor } },
     ]));
-    const firstTurnGrant = pilot.requests.filter(call => call.authorization === `Bearer ${ticket(1)}`).map(({ method, path }) => [method, path]);
+    const secondGrant = pilot.requests.filter(call => call.authorization === `Bearer ${ticket(2)}`).map(({ method, path }) => [method, path]);
     // Reading the turn's events (OPEND-6092) runs beside the input-state check, so it is compared separately.
     const isEventRead = ([, path]: string[]) => path.endsWith('/events') || path.endsWith('/history');
-    assert.deepEqual(firstTurnGrant.filter(call => !isEventRead(call)), [
+    assert.deepEqual(secondGrant.filter(call => !isEventRead(call)), [
       ['GET', '/v1/models'],
       ['POST', '/v1/sessions'],
       ['POST', '/v1/sessions/s-1/inputs'],
       ['GET', '/v1/sessions/s-1/inputs'],
     ]);
-    assert.ok(firstTurnGrant.some(([method, path]) => method === 'GET' && path === '/v1/sessions/s-1/events'), 'the turn reads its events with the same grant');
-    // Session and input traffic always carries an AMR grant; PILOT_TICKET is never sent anywhere.
-    const nonModelRequests = pilot.requests.filter(call => call.path !== '/v1/models');
-    assert.ok(nonModelRequests.length > 0);
-    assert.ok(nonModelRequests.every(call => call.authorization?.startsWith('Bearer amr-grant-')));
-    assert.ok(pilot.requests.every(call => call.authorization !== 'Bearer dummy-fallback-must-not-be-used'));
+    assert.ok(secondGrant.some(([method, path]) => method === 'GET' && path === '/v1/sessions/s-1/events'), 'the turn reads its events with the same grant');
+    assert.equal(pilot.requests[0].authorization, `Bearer ${ticket(1)}`);
+    assert.ok(pilot.requests.every(call => call.authorization?.startsWith('Bearer amr-grant-')));
   } finally {
     await bridge.close();
     await new Promise<void>(resolve => app.close(() => resolve()));

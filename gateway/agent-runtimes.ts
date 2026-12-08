@@ -35,13 +35,11 @@ import {
 } from './agent-service-adapter.ts';
 import type { PilotAccess } from './cloud/pilot/authorization.ts';
 import {
+  CloudTurnError,
   cloudRuntimeDirectory,
-  getCachedCloudModels,
   listCloudModels,
   listGrantedCloudModels,
   listPublicCloudModels,
-  seedCloudModelCache,
-  type CloudModel,
 } from './cloud/pilot/models.ts';
 import { localAgentsFor } from './local-agents.ts';
 import { readSettings, writeSettings } from './settings-storage.ts';
@@ -348,28 +346,37 @@ export class AgentRuntimeRegistry {
 
   async directory(fallbackOrigin: string, pilotAccess?: PilotAccess): Promise<AgentRuntimeDirectory> {
     if (deploymentMode() === 'cloud') {
-      let models = await listPublicCloudModels();
-      if (!models?.length) {
-        if (pilotAccess) {
-          const { withPilotGrant } = await import('./cloud/pilot/authorization.ts');
-          try {
-            models = seedCloudModelCache(await withPilotGrant(pilotAccess, listGrantedCloudModels));
-          } catch (error) {
-            // Read-only model catalog degrades to cached/offline directory rather than dead-ending
-            // page load with a 401/503; turn execution enforces strict AMR session auth.
+      if (pilotAccess) {
+        // Signed-in cloud users must read per-user entitled models through their AMR grant (never the shared
+        // public guest cache). Retry once on transient 503 and degrade cleanly to offline rather than throwing.
+        const { withPilotGrant } = await import('./cloud/pilot/authorization.ts');
+        const readGranted = () => withPilotGrant(pilotAccess, listGrantedCloudModels);
+        let models = null;
+        try {
+          models = await readGranted();
+        } catch (error) {
+          const transient = !(error instanceof CloudTurnError) || error.status >= 500;
+          if (transient) {
+            try {
+              models = await readGranted();
+            } catch (retryError) {
+              console.warn(
+                '[agent-runtimes] Granted cloud model list unavailable after retry; degrading cleanly:',
+                retryError instanceof Error ? retryError.message : retryError,
+              );
+            }
+          } else {
             console.warn(
-              '[agent-runtimes] Cloud model list fallback unavailable; degrading cleanly:',
+              '[agent-runtimes] Granted cloud model list unavailable; degrading cleanly:',
               error instanceof Error ? error.message : error,
             );
-            models = getCachedCloudModels();
           }
-        } else if (hasStaticPilotTicket()) {
-          models = await listCloudModels();
-          if (models?.length) seedCloudModelCache(models);
-        } else {
-          models = getCachedCloudModels();
         }
+        return cloudRuntimeDirectory(models, resolvePublicOrigin(fallbackOrigin));
       }
+      const models = hasStaticPilotTicket()
+        ? await listCloudModels()
+        : await listPublicCloudModels();
       return cloudRuntimeDirectory(models, resolvePublicOrigin(fallbackOrigin));
     }
     const state = await this.loadState();
