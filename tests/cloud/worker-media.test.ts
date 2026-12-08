@@ -67,7 +67,9 @@ import {
   sweepUnreferencedBlobs,
 } from '../../src/workers/blob-gc.ts';
 import {
+  CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
   processMediaGenerateJob,
+  resolveCloudMediaPollTimeoutMs,
   type PlatformModelGateway,
 } from '../../src/workers/media-generate.ts';
 import {
@@ -3210,5 +3212,14 @@ describe('worker-media: library_move lazy migration (OPEND-6234)', () => {
     await assert.rejects(run(), /does not match its recorded SHA-256/);
     assert.deepEqual(library.trace, []);
     assert.equal(updates.length, 0);
+  });
+});
+
+describe('worker-media: modality poll timeout policy', () => {
+  it('matches the generous modality timeout budgets for image, audio, and video', () => {
+    assert.equal(resolveCloudMediaPollTimeoutMs('image'), 15 * 60_000);
+    assert.equal(resolveCloudMediaPollTimeoutMs('audio'), 15 * 60_000);
+    assert.equal(resolveCloudMediaPollTimeoutMs('video'), 30 * 60_000);
+    assert.equal(CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS.video, 30 * 60_000);
   });
 });

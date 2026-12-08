@@ -2410,9 +2410,11 @@ it('shows neutral game cover placeholders until the catalog loads', async () => 
   await act(async () => resolveCatalog(Response.json({ games: [{ ...monetizedGame, genre: 'platformer', cover: '/confirmed-cover.webp' }] })));
   await waitForMount(() => shelf()!.querySelector('.om-gallery-cover img'), 'covers');
   expect(shelf()!.querySelectorAll('.om-studio-template-grid > [aria-hidden="true"]')).toHaveLength(0);
-  // The catalog's own cover is used: narrow to its genre (one with few community games, as home shows two rows) to bring it onto the first page.
-  const { genreLabels } = await import('./game/gameCatalog');
-  const genre = [...shelf()!.querySelectorAll<HTMLButtonElement>('.om-filter-pill')].find(node => node.textContent === genreLabels.platformer)!;
+  // The catalog's own cover is used: narrow to its fine-grained genre to verify it renders on the shelf.
+  const { gameTag, gameTagLabel } = await import('../../../shared/game-tags');
+  const { resolveGameGenreId } = await import('./HomeGameShelf');
+  const expectedGenreLabel = gameTagLabel(gameTag(`genre-${resolveGameGenreId({ ...monetizedGame, genre: 'platformer' })}`)!, 'en');
+  const genre = [...shelf()!.querySelectorAll<HTMLButtonElement>('.om-filter-pill')].find(node => node.textContent === expectedGenreLabel)!;
   await act(async () => genre.click());
   expect(shelf()!.querySelector('img[src="/confirmed-cover.webp"]')).not.toBeNull();
 });

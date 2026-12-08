@@ -21,7 +21,7 @@ import type {
   SdkRuntimeMode,
 } from './types.ts';
 
-export const OPENGAME_SDK_VERSION = '0.1.0';
+export const OPENGAME_SDK_VERSION = '0.0.1';
 
 export interface CreateGameBridgeOptions {
   mode?: SdkRuntimeMode;

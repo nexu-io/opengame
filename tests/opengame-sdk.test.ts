@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import {
   GAME_SDK_ALL_GLOBAL_NAMES,
   GAME_SDK_CONFIG,
+  OPENGAME_SDK_VERSION,
   buildStandardSdkModulesSnippet,
   createAdsModule,
   createDeviceModule,
@@ -42,6 +43,17 @@ test('GAME_SDK_CONFIG mounts OpenDesignGameSDK primary global and preserves comp
   for (const name of GAME_SDK_ALL_GLOBAL_NAMES) {
     assert.equal(scope[name], bridge, `globalThis.${name} should reference the mounted bridge`);
   }
+});
+
+test('OPENGAME_SDK_VERSION, bridge.sdkVersion snippet, and @opengame/sdk package.json stay aligned at 0.0.1', async () => {
+  const pkgPath = path.resolve(import.meta.dirname, '..', 'packages', 'opengame-sdk', 'package.json');
+  const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8')) as { version: string };
+  assert.equal(OPENGAME_SDK_VERSION, '0.0.1');
+  assert.equal(pkg.version, OPENGAME_SDK_VERSION);
+  const bridge = createGameBridge({ globalScope: {} });
+  assert.equal(bridge.sdkVersion, OPENGAME_SDK_VERSION);
+  const snippet = buildStandardSdkModulesSnippet('playgama', { preserveExisting: true });
+  assert.match(snippet, /bridge\.sdkVersion\s*=\s*'0\.0\.1'/);
 });
 
 test('detectSdkHostPlatform resolves host priority including playgama and detectSdkEnvironment reports preview/prod mode', () => {

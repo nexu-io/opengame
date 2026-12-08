@@ -96,15 +96,15 @@ type ResultTelemetry = LiveTimings & {
 /** Queued input-image snapshot; the first keeps its historical name for older jobs. */
 const referenceFile = (index: number, mimeType: string) => (index ? `reference-${index}.` : 'reference.') + (mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1]);
 
-/** Modality-specific generation timeouts replacing the legacy flat 15m/30m cap. */
+/** Modality-specific generation timeouts with generous headroom so slow downloads never abort paid outputs. */
 export const DEFAULT_MODALITY_TIMEOUT_MS: Readonly<Record<string, number>> = {
-  image: 3 * 60_000,
-  audio: 2.5 * 60_000,
-  '3d': 12 * 60_000,
-  mesh: 12 * 60_000,
-  model3d: 12 * 60_000,
-  world: 12 * 60_000,
-  video: 20 * 60_000,
+  image: 15 * 60_000,
+  audio: 15 * 60_000,
+  '3d': 15 * 60_000,
+  mesh: 15 * 60_000,
+  model3d: 15 * 60_000,
+  world: 15 * 60_000,
+  video: 30 * 60_000,
 };
 
 export function resolveModalityTimeoutMs(
@@ -2134,7 +2134,18 @@ export class ModelGateway {
       new Error(`Generation timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality})`),
       { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', retryable: false },
     );
-    const timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
+    const downloadTimeoutError = Object.assign(
+      new Error(`Download timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality})`),
+      { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', retryable: false },
+    );
+    let timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
+    let downloadBudgetReset = false;
+    const resetTimeoutForDownload = () => {
+      if (downloadBudgetReset || controller.signal.aborted) return;
+      downloadBudgetReset = true;
+      clearTimeout(timeout);
+      timeout = setTimeout(() => controller.abort(downloadTimeoutError), jobTimeoutMs);
+    };
     let checking = false;
     let cancelPollFailures = 0;
     const cancelPoll = setInterval(() => {
@@ -2195,6 +2206,7 @@ export class ModelGateway {
       return { key: (await this.credential(job.model.provider)).key };
     };
     const progress = async (phase: string, remoteId?: string, download?: GenerationJob['download']) => {
+      if (phase === 'downloading') resetTimeoutForDownload();
       const now = Date.now();
       await this.store.lock(async () => {
         const current = await this.getJob(job.id);
@@ -2484,9 +2496,11 @@ export class ModelGateway {
         const finalTimings = stages.finish(failedAt);
         const unavailable = error instanceof Error && error.message.startsWith('SAVE_NOT_AVAILABLE:');
         const cause = abortedAtCatch && abortReason instanceof Error ? abortReason : error;
-        const timedOut = abortedAtCatch
+        const timedOutByWorker = abortedAtCatch
           && abortReason instanceof Error
           && (abortReason as { code?: unknown }).code === 'GENERATION_TIMED_OUT';
+        const timedOut = timedOutByWorker
+          || (cause instanceof Error && (cause as { code?: unknown }).code === 'GENERATION_TIMED_OUT');
         const interruptedByShutdown = (abortedAtCatch && abortReason instanceof Error && /^Worker (stopped|interrupted)\b/i.test(abortReason.message))
           || (error instanceof Error && /^Worker (stopped|interrupted)\b/i.test(error.message));
         current.state = 'failed';
@@ -2508,16 +2522,6 @@ export class ModelGateway {
         delete current.nextAttemptAt;
         delete current.queuedSinceAt;
         current.updatedAt = failedAt;
-        let message = timedOut
-          ? `Generation timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality}); no automatic retry was made`
-          : abortedAtCatch
-            ? 'Generation stopped or timed out; no automatic retry was made'
-            : error instanceof Error
-              ? error.message
-              : 'Generation failed';
-        if (key) message = message.replaceAll(key, '[redacted]');
-        if (resumableJob(current) && current.model.provider === 'opendesign') message += ' Check the original Cloud task with action=resume without paying again.';
-        current.error = message.slice(0, 500);
         const failurePhase: MediaGenerationFailurePhase = unavailable
           ? 'save_unavailable'
           : interruptedByShutdown
@@ -2527,6 +2531,21 @@ export class ModelGateway {
               : stages.activeStage === 'remote_task' || current.remoteTerminal
                 ? 'remote_task'
                 : stages.activeStage;
+        const timeoutPhaseLabel = failurePhase === 'saving'
+          ? 'Saving'
+          : abortReason === downloadTimeoutError
+            ? 'Download'
+            : 'Generation';
+        let message = timedOutByWorker
+          ? `${timeoutPhaseLabel} timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality}); no automatic retry was made`
+          : abortedAtCatch
+            ? 'Generation stopped or timed out; no automatic retry was made'
+            : error instanceof Error
+              ? error.message
+              : 'Generation failed';
+        if (key) message = message.replaceAll(key, '[redacted]');
+        if (resumableJob(current) && current.model.provider === 'opendesign') message += ' Check the original Cloud task with action=resume without paying again.';
+        current.error = message.slice(0, 500);
         const attemptBusyRequeues = !current.attemptKind || current.attemptKind === 'initial' ? (current.busyRequeueCount ?? 0) : 0;
         const reconnectedCount = (finalTimings.reconnectedCount ?? 0) + attemptBusyRequeues;
         await this.saveResult(current, {
