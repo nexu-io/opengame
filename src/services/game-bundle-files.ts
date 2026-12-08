@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { listShelfFiles, verifyShelfRevision, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { cloudDataDir, cloudDataKey } from '../../shared/cloud-data-dir.ts';
@@ -116,6 +116,51 @@ export class GameBundleFiles {
       chunks.push(chunk);
     }
     return Buffer.concat(chunks, size);
+  }
+
+  /** Read an allowlisted private game metadata file (never exposed to HTTP play routes). */
+  async readPrivateMetadataFile(
+    game: GameFileLocation,
+    relativePath: 'game.json' | 'publish/ads-config.json',
+    revision?: string,
+    maxBytes = 256 * 1024,
+  ): Promise<Buffer> {
+    if (relativePath !== 'game.json' && relativePath !== 'publish/ads-config.json') {
+      throw new CloudError('INVALID_PATH', 'Unsupported private metadata file.');
+    }
+    if (game.shelfProjectId && this.shelf) {
+      const file = await this.shelf.read({ projectId: game.shelfProjectId, path: relativePath, revision });
+      if (file.status !== 'ok') throw missing();
+      verifyShelfRevision(revision, file.revision);
+      if (file.body.byteLength > maxBytes) throw new CloudError('INVALID_ARGUMENT', 'Metadata file exceeds size limit.', { status: 413 });
+      return Buffer.from(file.body);
+    }
+    const safe = await resolveSafeDiskFile(this.root(game, revision), relativePath);
+    if (!safe) throw missing();
+    const data = await readFile(safe);
+    if (data.byteLength > maxBytes) throw new CloudError('INVALID_ARGUMENT', 'Metadata file exceeds size limit.', { status: 413 });
+    return data;
+  }
+
+  /** Persist an allowlisted publish-side metadata file (publish/ads-config.json) on Shelf or disk. */
+  async writePublishFile(game: GameFileLocation, relativePath: 'publish/ads-config.json', content: string, baseRevision?: string): Promise<void> {
+    if (relativePath !== 'publish/ads-config.json') {
+      throw new CloudError('INVALID_PATH', 'Unsupported publish metadata file.');
+    }
+    if (game.shelfProjectId && this.shelf) {
+      const revision = baseRevision ?? (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+      await this.shelf.commit({
+        projectId: game.shelfProjectId,
+        puts: [{ path: relativePath, body: content }],
+        baseRevision: revision,
+        requestId: `og-publish:${randomUUID()}`,
+      });
+      return;
+    }
+    const root = this.root(game);
+    const target = path.join(root, relativePath);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content, 'utf8');
   }
 
   /**

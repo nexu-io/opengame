@@ -4,7 +4,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { GameBundleFiles } from '../../src/services/game-bundle-files.ts';
 import { DefaultWechatCiRunner, inspectWechatProject } from '../../src/services/wechat-ci-runner.ts';
+import { WechatCloudPublishService } from '../../src/services/wechat-cloud-publish.ts';
 import { WechatCredentialCipher } from '../../src/services/wechat-credentials.ts';
+import type { CloudWechatState } from '../../src/services/wechat-publish-store.ts';
+import { MINIGAME_ADS_CONFIG_FILE, MINIGAME_BRIDGE_SCRIPT_FILE } from '../../shared/game-sdk/minigame-bridge.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 
@@ -99,3 +102,109 @@ test('PostgreSQL persists upload intent across connections and releases the game
       finally { await db.close(); }
     }
   });
+
+test('WechatCloudPublishService persists ad units to Shelf and auto-bundles opengame-minigame-bridge.js on action and legacyPublish', async () => {
+  const data = new Map<string, string>([
+    ['game.json', JSON.stringify({ id: 'game-wx', title: 'WX Game', ads: { placements: [{ id: 'revive', kind: 'rewarded', label: 'Revive' }] } })],
+    ['wechat-minigame/game.js', "require('./opengame-minigame-bridge.js');\nconsole.log('boot');\n"],
+    ['wechat-minigame/game.json', '{"deviceOrientation":"portrait"}'],
+    ['wechat-minigame/port-report.json', '{"smokeTest":"passed"}'],
+  ]);
+  let revision = '1';
+  const shelf = {
+    async getRevision() { return { revision }; },
+    async list(input: { prefix?: string; revision?: string }) {
+      return {
+        revision: input.revision ?? revision,
+        entries: [...data]
+          .filter(([p]) => !input.prefix || p.startsWith(input.prefix + '/'))
+          .map(([p, text]) => ({ kind: 'file' as const, path: p, etag: 'etag', size: Buffer.byteLength(text) })),
+      };
+    },
+    async read(input: { path: string; revision?: string }) {
+      const value = data.get(input.path);
+      if (value === undefined) return { status: 'not_found' as const, revision: input.revision ?? revision };
+      return { status: 'ok' as const, revision: input.revision ?? revision, etag: 'etag', body: Buffer.from(value, 'utf8') };
+    },
+    async commit(input: { puts?: Array<{ path: string; body: string }> }) {
+      revision = String(Number(revision) + 1);
+      for (const put of input.puts ?? []) data.set(put.path, put.body);
+      return { revision };
+    },
+  };
+  const files = new GameBundleFiles('/unused', shelf as unknown as ShelfClient);
+  const cipher = new WechatCredentialCipher(config);
+  const appid = 'wx1234567890abcdef';
+  const sealed = { appid, ...cipher.seal(actor, appid, '-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----'), updatedAt: new Date() };
+  let state: CloudWechatState = { appid, confirmed: {}, updatedAt: new Date().toISOString() };
+  const makeAccess = () => ({
+    read: async () => structuredClone(state),
+    write: async (next: CloudWechatState) => { state = structuredClone(next); },
+    credential: async () => sealed,
+  });
+  const store = {
+    async list() { return []; },
+    async save() { return { appid, hasKey: true as const, savedAt: new Date().toISOString() }; },
+    async remove() { return { appid, hasKey: false as const }; },
+    async credential() { return sealed; },
+    access: makeAccess,
+    async locked<T>(_a: AuthContext, _g: string, fn: (acc: ReturnType<typeof makeAccess>) => Promise<T>) {
+      return fn(makeAccess());
+    },
+  };
+  const projects = {
+    async getProject() {
+      return {
+        id: 'game-wx',
+        title: 'WX Game',
+        description: 'Test',
+        ownerUserId: actor.userId,
+        workspaceId: actor.workspaceId,
+        shelfProjectId: 'shelf-wx',
+        visibility: 'private' as const,
+      };
+    },
+  };
+  const observedBridges: string[] = [];
+  const ci = new DefaultWechatCiRunner(async job => {
+    const bridgeText = await readFile(path.join(job.projectPath, MINIGAME_BRIDGE_SCRIPT_FILE), 'utf8');
+    observedBridges.push(bridgeText);
+    if (job.qrcodeOutputDest) await writeFile(job.qrcodeOutputDest, 'png-bytes');
+  });
+  const writeActor: AuthContext = { ...actor, scopes: ['projects:read', 'projects:write'] };
+  const service = new WechatCloudPublishService({
+    store: store as any,
+    files,
+    projects: projects as any,
+    cipher,
+    runner: ci,
+  });
+
+  // 1. action('preview') with ad units persists publish/ads-config.json to Shelf and injects units into bridge.
+  await service.action(writeActor, {
+    id: 'game-wx',
+    action: 'preview',
+    rewardedUnitId: 'adunit-wx-default',
+    adUnits: { revive: 'adunit-wx-revive' },
+  });
+  assert.equal(observedBridges.length, 1);
+  assert.ok(observedBridges[0].includes('adunit-wx-default'));
+  assert.ok(observedBridges[0].includes('adunit-wx-revive'));
+  const persisted = JSON.parse(data.get(MINIGAME_ADS_CONFIG_FILE) ?? '{}');
+  assert.equal(persisted.defaults?.rewarded, 'adunit-wx-default');
+  assert.equal(persisted.placements?.revive?.adUnitId, 'adunit-wx-revive');
+
+  // 2. Subsequent action('upload') without adUnit args reuses persisted publish/ads-config.json from Shelf.
+  await service.action(writeActor, { id: 'game-wx', action: 'upload', version: '1.0.0', desc: 'Release 1' });
+  assert.equal(observedBridges.length, 2);
+  assert.ok(observedBridges[1].includes('adunit-wx-revive'));
+
+  // 3. legacyPublish forwards adUnit overrides cleanly instead of dropping them.
+  await service.legacyPublish(writeActor, 'preview', {
+    appid,
+    gameId: 'game-wx',
+    rewardedUnitId: 'adunit-wx-legacy',
+  });
+  assert.equal(observedBridges.length, 3);
+  assert.ok(observedBridges[2].includes('adunit-wx-legacy'));
+});

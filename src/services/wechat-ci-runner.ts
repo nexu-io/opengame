@@ -3,11 +3,26 @@ import { isIP } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runWechatCiJob } from '../../gateway/wechat-ci-process.ts';
+import {
+  buildMiniGameBridgeScript,
+  hasMiniGameBridgeRequire,
+  MINIGAME_BRIDGE_SCRIPT_FILE,
+} from '../../shared/game-sdk/minigame-bridge.ts';
+import type { GameAdPlacement } from '../../shared/game-sdk/schema.ts';
 import { keyRejection, PublishError, unknownUpload, type WechatProjectStatus } from '../../shared/wechat-publish.ts';
 import type { GameBundleFiles, GameFileLocation } from './game-bundle-files.ts';
 
 const prefix = 'wechat-minigame/';
 const mainPackageLimitBytes = 4 * 1024 * 1024;
+
+export type WechatMaterializeBridgeOptions = {
+  gameId?: string;
+  placements?: GameAdPlacement[];
+  units?: Record<string, string>;
+  defaultRewardedUnitId?: string;
+  defaultInterstitialUnitId?: string;
+  defaultBannerUnitId?: string;
+};
 
 export async function inspectWechatProject(files: GameBundleFiles, game: GameFileLocation) {
   const revision = files.shelf && game.shelfProjectId
@@ -26,18 +41,38 @@ export async function inspectWechatProject(files: GameBundleFiles, game: GameFil
   const hasGameJs = has('game.js'), hasGameJson = has('game.json');
   const status: WechatProjectStatus = { exists: entries.length > 0, hasGameJs, hasGameJson, totalBytes, mainPackageLimitBytes,
     portReady: hasGameJs && hasGameJson && passed && totalBytes <= mainPackageLimitBytes };
-  return { status, async materialize(dir: string) {
+  return { revision, status, async materialize(dir: string, bridgeOptions?: WechatMaterializeBridgeOptions) {
     if (!hasGameJs || !hasGameJson) throw new PublishError(400, 'PROJECT_MISSING', 'WeChat project requires game.js and game.json.');
     if (totalBytes > mainPackageLimitBytes) throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 4 MiB.');
     let remaining = mainPackageLimitBytes;
+    let existingBridgeBytes = 0;
     for (const entry of entries) {
       const data = await files.read(game, entry.path, revision, remaining);
       remaining -= data.length;
       if (remaining < 0) throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 4 MiB.');
-      const target = path.join(dir, entry.path.slice(prefix.length));
+      const relative = entry.path.slice(prefix.length);
+      if (relative === MINIGAME_BRIDGE_SCRIPT_FILE) existingBridgeBytes = data.length;
+      const target = path.join(dir, relative);
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, data, { flag: 'wx' });
     }
+    let gameJs = '';
+    try { gameJs = await readFile(path.join(dir, 'game.js'), 'utf8'); } catch { return; }
+    if (!hasMiniGameBridgeRequire(gameJs)) return;
+    const script = buildMiniGameBridgeScript({
+      platform: 'wechat',
+      gameId: bridgeOptions?.gameId ?? game.id,
+      placements: bridgeOptions?.placements ?? [],
+      units: bridgeOptions?.units,
+      defaultRewardedUnitId: bridgeOptions?.defaultRewardedUnitId,
+      defaultInterstitialUnitId: bridgeOptions?.defaultInterstitialUnitId,
+      defaultBannerUnitId: bridgeOptions?.defaultBannerUnitId,
+    });
+    const scriptBytes = Buffer.byteLength(script, 'utf8');
+    if (remaining + existingBridgeBytes - scriptBytes < 0) {
+      throw new PublishError(413, 'PROJECT_TOO_LARGE', 'The WeChat package exceeds 4 MiB.');
+    }
+    await writeFile(path.join(dir, MINIGAME_BRIDGE_SCRIPT_FILE), script, 'utf8');
   } };
 }
 
