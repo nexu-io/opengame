@@ -2134,13 +2134,17 @@ export class ModelGateway {
       new Error(`Generation timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality})`),
       { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', retryable: false },
     );
+    const downloadTimeoutError = Object.assign(
+      new Error(`Download timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality})`),
+      { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', retryable: false },
+    );
     let timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
     let downloadBudgetReset = false;
     const resetTimeoutForDownload = () => {
       if (downloadBudgetReset || controller.signal.aborted) return;
       downloadBudgetReset = true;
       clearTimeout(timeout);
-      timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
+      timeout = setTimeout(() => controller.abort(downloadTimeoutError), jobTimeoutMs);
     };
     let checking = false;
     let cancelPollFailures = 0;
@@ -2492,9 +2496,11 @@ export class ModelGateway {
         const finalTimings = stages.finish(failedAt);
         const unavailable = error instanceof Error && error.message.startsWith('SAVE_NOT_AVAILABLE:');
         const cause = abortedAtCatch && abortReason instanceof Error ? abortReason : error;
-        const timedOut = abortedAtCatch
+        const timedOutByWorker = abortedAtCatch
           && abortReason instanceof Error
           && (abortReason as { code?: unknown }).code === 'GENERATION_TIMED_OUT';
+        const timedOut = timedOutByWorker
+          || (cause instanceof Error && (cause as { code?: unknown }).code === 'GENERATION_TIMED_OUT');
         const interruptedByShutdown = (abortedAtCatch && abortReason instanceof Error && /^Worker (stopped|interrupted)\b/i.test(abortReason.message))
           || (error instanceof Error && /^Worker (stopped|interrupted)\b/i.test(error.message));
         current.state = 'failed';
@@ -2516,8 +2522,8 @@ export class ModelGateway {
         delete current.nextAttemptAt;
         delete current.queuedSinceAt;
         current.updatedAt = failedAt;
-        let message = timedOut
-          ? `Generation timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality}); no automatic retry was made`
+        let message = timedOutByWorker
+          ? `${abortReason === downloadTimeoutError ? 'Download' : 'Generation'} timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality}); no automatic retry was made`
           : abortedAtCatch
             ? 'Generation stopped or timed out; no automatic retry was made'
             : error instanceof Error

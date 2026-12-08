@@ -15,6 +15,7 @@ import {
   ModelGateway,
   resolveModalityTimeoutMs,
 } from '../gateway/service.ts';
+import { OpenDesignAccount } from '../gateway/account.ts';
 import {
   WAIT_ALL_DEFAULT_MS,
   WAIT_ALL_MAX_JOB_IDS,
@@ -59,6 +60,25 @@ const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64',
 );
+
+// Minimal valid 48-byte PCM WAV buffer (>= 24 bytes so audioTaskResult uses resumableDownload).
+const TINY_WAV = (() => {
+  const buf = Buffer.alloc(48);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(40, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(8000, 24);
+  buf.writeUInt32LE(16000, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write('data', 36, 'ascii');
+  buf.writeUInt32LE(4, 40);
+  return buf;
+})();
 
 const makePhase1 = (store: Parameters<typeof gatewayFor>[0]) =>
   new Phase1Service(store, pluginRoot, {
@@ -225,14 +245,112 @@ test('ModelGateway marks timed-out jobs without a live remote handle non-resumab
   assert.equal(providerAttempts, 1);
 }));
 
-test('ModelGateway resets the timeout budget once when entering downloading so slow downloads do not abort paid outputs', t => fixture(async store => {
+test('ModelGateway resets the timeout budget before resumableDownload resolve for account image/audio and reports Download timed out on stall', t => fixture(async store => {
+  const imageReads: Record<string, number> = {};
+  const audioReads: Record<string, number> = {};
+  let stallDownload = false;
+
+  const account = new OpenDesignAccount(store.directory, {
+    pollMs: 15,
+    fetcher: async (url, init = {}) => {
+      const target = new URL(String(url));
+      const method = init.method ?? 'GET';
+      const signal = init.signal ?? undefined;
+      if (method === 'POST' && target.pathname === '/api/v1/media/images/generations') {
+        return Response.json({ task_id: stallDownload ? 'img-task-stall' : 'img-task-ok' }, { status: 202 });
+      }
+      if (method === 'POST' && target.pathname === '/api/v1/media/audio/music') {
+        return Response.json({ task_id: 'aud-task-ok' }, { status: 202 });
+      }
+      if (method === 'GET' && target.pathname.startsWith('/api/v1/media/images/tasks/')) {
+        const taskId = target.pathname.split('/').pop()!;
+        imageReads[taskId] = (imageReads[taskId] ?? 0) + 1;
+        // Read #1 (poll): consume ~340ms of the 500ms generation budget, then succeed.
+        // Read #2 (inside resumableDownload's resolve()): consume another ~240ms so cumulative
+        // runtime (~580ms) exceeds the initial 500ms budget — this only succeeds if progress('downloading')
+        // fired BEFORE resumableDownload called resolve().
+        await delay(imageReads[taskId] === 1 ? 340 : 240, undefined, { signal });
+        return Response.json({
+          task_id: taskId,
+          model: 'slow-download-image',
+          status: 'succeeded',
+          assets: [{
+            asset_id: `${taskId}-asset`,
+            status: 'ready',
+            url: `https://cdn.example/${taskId}.png`,
+            mime_type: 'image/png',
+            size_bytes: TINY_PNG.length,
+          }],
+        });
+      }
+      if (method === 'GET' && target.pathname.startsWith('/api/v1/media/audio/tasks/')) {
+        const taskId = target.pathname.split('/').pop()!;
+        audioReads[taskId] = (audioReads[taskId] ?? 0) + 1;
+        // Leave enough post-download headroom inside the 800ms audio budget for ffprobe on slow CI runners,
+        // while still pushing poll (~520ms) + resolve (~360ms) past the initial 800ms generation budget.
+        await delay(audioReads[taskId] === 1 ? 520 : 360, undefined, { signal });
+        return Response.json({
+          task_id: taskId,
+          model: 'slow-download-audio',
+          status: 'succeeded',
+          assets: [{
+            asset_id: `${taskId}-asset`,
+            url: `https://cdn.example/${taskId}.wav`,
+            mime_type: 'audio/wav',
+            size_bytes: TINY_WAV.length,
+          }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    },
+    download: async (url, init = {}) => {
+      const signal = init.signal;
+      if (String(url).includes('img-task-stall')) {
+        // Trickle tiny chunks across >500ms so repeated download progress callbacks never extend the budget forever.
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              for (let i = 0; i < 8; i++) {
+                await delay(90, undefined, { signal });
+                controller.enqueue(TINY_PNG.subarray(i, i + 1));
+              }
+              controller.enqueue(TINY_PNG.subarray(8));
+              controller.close();
+            } catch (error) {
+              controller.error(error);
+            }
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: {
+            'content-type': 'image/png',
+            'content-length': String(TINY_PNG.length),
+            etag: '"stall-etag"',
+          },
+        });
+      }
+      await delay(35, undefined, { signal });
+      const payload = String(url).endsWith('.wav') ? TINY_WAV : TINY_PNG;
+      return new Response(payload, {
+        status: 200,
+        headers: {
+          'content-type': String(url).endsWith('.wav') ? 'audio/wav' : 'image/png',
+          'content-length': String(payload.length),
+          etag: '"ok-etag"',
+        },
+      });
+    },
+  });
+
   const gateway = new ModelGateway(store, {
-    modalityTimeoutsMs: { image: 180 },
+    modalityTimeoutsMs: { image: 500, audio: 800 },
     detect: async () => [],
   });
+  (gateway as unknown as { account: OpenDesignAccount }).account = account;
   t.after(() => gateway.close());
 
-  const accountModel: Model = {
+  const imageModel: Model = {
     id: 'account:slow-download-image',
     provider: 'account',
     modelId: 'slow-download-image',
@@ -241,41 +359,51 @@ test('ModelGateway resets the timeout budget once when entering downloading so s
     mode: 'text-to-image',
     source: 'live',
   };
-  t.mock.method(gateway.account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-dl-1' }));
-  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
-  t.mock.method(gateway.account, 'mediaModels', async () => [accountModel]);
+  const audioModel: Model = {
+    id: 'account:slow-download-audio',
+    provider: 'account',
+    modelId: 'slow-download-audio',
+    label: 'Slow Download Test Audio',
+    modality: 'audio',
+    mode: 'music',
+    source: 'live',
+  };
+  t.mock.method(account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-dl-1' }));
+  t.mock.method(account, 'identity', async () => 'acct-dl-1');
+  t.mock.method(account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(account, 'mediaAccess', async () => ({ baseUrl: 'https://account.example', key: 'acct-token', keyId: 'key-1' }));
+  t.mock.method(account, 'mediaModels', async () => [imageModel, audioModel]);
 
-  let mode: 'succeed' | 'stall' = 'succeed';
-  t.mock.method(gateway.account, 'generate', async (_job: any, _dir: string, signal: AbortSignal, progress: (phase: string, remoteId?: string) => Promise<void>) => {
-    await progress('submitted', `acct-dl-${mode}`);
-    await delay(120, undefined, { signal });
-    await progress('downloading', `acct-dl-${mode}`);
-    if (mode === 'succeed') {
-      // Total runtime (~240ms) exceeds 180ms, but downloading gets its own fresh 180ms budget.
-      await delay(120, undefined, { signal });
-      return [TINY_PNG];
-    }
-    // Repeated downloading progress callbacks must not extend the budget indefinitely.
-    for (let i = 0; i < 6; i++) {
-      await delay(60, undefined, { signal });
-      await progress('downloading', `acct-dl-${mode}`);
-    }
-    return [TINY_PNG];
-  });
-
-  const okSubmitted = await gateway.submit({
+  // 1) Real account imageResult -> resumableDownload path survives resolve() past initial 500ms budget.
+  const okImageSubmitted = await gateway.submit({
     library: {},
     model: 'account:slow-download-image',
     modality: 'image',
-    prompt: 'Slow download after remote generation',
-    idempotencyKey: 'dl-reset-ok-1',
+    prompt: 'Slow image download after remote generation',
+    idempotencyKey: 'dl-reset-img-ok-1',
   });
   await gateway.tick();
   await Promise.all([...gateway.active.values()].map(task => task.done));
-  const completed = await gateway.getJob(okSubmitted.id);
-  assert.equal(completed.state, 'completed', completed.error);
+  const completedImage = await gateway.getJob(okImageSubmitted.id);
+  assert.equal(completedImage.state, 'completed', completedImage.error);
+  assert.equal(imageReads['img-task-ok'], 2, 'Expected poll read + resumableDownload resolve read');
 
-  mode = 'stall';
+  // 2) Real account audioTaskResult -> resumableDownload path survives resolve() past initial 800ms budget.
+  const okAudioSubmitted = await gateway.submit({
+    library: {},
+    model: 'account:slow-download-audio',
+    modality: 'audio',
+    prompt: 'Slow audio download after remote generation',
+    idempotencyKey: 'dl-reset-aud-ok-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+  const completedAudio = await gateway.getJob(okAudioSubmitted.id);
+  assert.equal(completedAudio.state, 'completed', completedAudio.error);
+  assert.equal(audioReads['aud-task-ok'], 2, 'Expected poll read + resumableDownload resolve read');
+
+  // 3) Truly stalled download fails with GENERATION_TIMED_OUT and accurate "Download timed out" message.
+  stallDownload = true;
   const stalledSubmitted = await gateway.submit({
     library: {},
     model: 'account:slow-download-image',
@@ -290,6 +418,39 @@ test('ModelGateway resets the timeout budget once when entering downloading so s
   assert.equal(stalled.errorCode, 'GENERATION_TIMED_OUT');
   assert.equal(stalled.lastErrorCode, 'TIMEOUT');
   assert.equal(stalled.lastFailurePhase, 'downloading');
+  assert.match(stalled.error ?? '', /^Download timed out after /i);
+}));
+
+test('ModelGateway preserves GENERATION_TIMED_OUT and retryable=false when Codex internal timeout fires before worker deadline', t => fixture(async store => {
+  const gateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 15 * 60_000 },
+    detect: async () => [
+      { id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'fixture' },
+    ],
+    codex: async () => {
+      throw Object.assign(
+        new Error('Codex image generation timed out; no automatic retry was made'),
+        { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', errorSource: 'local', retryable: false },
+      );
+    },
+  });
+  t.after(() => gateway.close());
+
+  const submitted = await gateway.submit({
+    model: 'codex:image-generation',
+    modality: 'image',
+    prompt: 'Codex internal 10m timeout',
+    requestId: 'codex-internal-timeout-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+
+  const failed = await gateway.getJob(submitted.id);
+  assert.equal(failed.state, 'failed');
+  assert.equal(failed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(failed.lastErrorCode, 'TIMEOUT');
+  assert.equal(failed.retryable, false);
+  assert.match(failed.error ?? '', /Codex image generation timed out/i);
 }));
 
 test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId resumable without resubmitting', t => fixture(async store => {
