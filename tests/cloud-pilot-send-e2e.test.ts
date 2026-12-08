@@ -521,7 +521,7 @@ test('cloud bridge emits per-owner Pilot turn and feedback telemetry to PostHog 
       APP_TRACKING_ENABLED: '1',
       APP_PUBLIC_ORIGIN: publicOrigin,
       APP_POSTHOG_HOST: 'https://us.i.posthog.com',
-      APP_POSTHOG_TOKEN: 'phc_test_key_1234567890abcdef',
+      APP_POSTHOG_TOKEN: 'phc_testToken1234567890',
       APP_TRACERT_ENDPOINT: 'https://tracert.example.test/collect',
       APP_TRACERT_SPM_A: '11',
       APP_TRACKING_ENV: 'test',
