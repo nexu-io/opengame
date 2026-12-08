@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { searchModels } from '../gateway/model-catalog.ts';
+import { resetModelCatalogCacheForTests, searchModels } from '../gateway/model-catalog.ts';
 import { GAME_ASSETS_RESOURCE_ID } from '../shared/prism-game-assets.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { handler } from '../server.ts';
@@ -103,4 +103,57 @@ test('mixed 2D searches deduplicate UI and sprite IDs across topics and buffered
   assert.equal(second.models.length, 15);
   assert.equal(second.nextCursor, null);
   assert.equal(new Set([...first.models, ...second.models].map(x => x.id)).size, 39);
+});
+
+test('local-only built-in kit cursors work across replicas without shared in-memory state', async () => {
+  resetModelCatalogCacheForTests();
+  const first = await searchModels('opengame-kits', '3d');
+  assert.equal(first.models.length, 24);
+  assert.ok(first.nextCursor?.startsWith('v1l.'));
+
+  // Simulate routing page 2 to a different cloud replica with an empty in-memory continuation cache.
+  resetModelCatalogCacheForTests();
+  const second = await searchModels('opengame-kits', '3d', first.nextCursor);
+  assert.ok(second.models.length > 0);
+  const combined = [...first.models, ...second.models];
+  assert.equal(new Set(combined.map(item => item.id)).size, combined.length);
+
+  // Query/dimension mismatch and malformed local cursors still fail closed with a cursor error.
+  await assert.rejects(searchModels('opengame-kits', '2d', first.nextCursor), /cursor/);
+  await assert.rejects(searchModels('other', '3d', first.nextCursor), /cursor/);
+  await assert.rejects(searchModels('opengame-kits', '3d', 'v1l.not-valid-json'), /cursor/);
+});
+
+test('signed remote catalog cursors work across replicas and reject tampering or secret mismatch', async t => {
+  resetModelCatalogCacheForTests();
+  const secret = 'test-cloud-session-secret-with-32-plus-bytes';
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    if (url.pathname.includes(GAME_ASSETS_RESOURCE_ID)) return new Response(null, { status: 503 });
+    const providers = url.searchParams.get('providers')!.split(',');
+    const offset = Number(url.searchParams.get('offset'));
+    const limit = Number(url.searchParams.get('limit'));
+    const sources = ['polyhaven', 'opengameart'].filter(p => providers.includes(p));
+    const rows = sources.map(p => Array.from({ length: p === 'polyhaven' ? 35 : 5 }, (_, i) => model(`multi-${i}`, p)).slice(offset, offset + limit));
+    return Response.json({ results: rows.flat().slice(0, limit), providers: sources.map((p, i) => ({ provider: p, status: 'ok', count: rows[i].length, total: p === 'polyhaven' ? 35 : 5 })) });
+  });
+
+  const first = await searchModels('replica', '3d', undefined, undefined, { cursorSecret: secret });
+  assert.equal(first.models.length, 24);
+  assert.ok(first.nextCursor?.startsWith('v1s.'));
+
+  // Simulate hitting a different cloud replica with empty in-memory state but the same SESSION_SECRET.
+  resetModelCatalogCacheForTests();
+  const second = await searchModels('replica', '3d', first.nextCursor, undefined, { cursorSecret: secret });
+  assert.equal(second.models.length, 16);
+  assert.equal(second.nextCursor, null);
+  assert.equal(new Set([...first.models, ...second.models].map(x => x.id)).size, 40);
+
+  // Tampering, missing/wrong secret, or query/dimension mismatch must fail closed.
+  resetModelCatalogCacheForTests();
+  await assert.rejects(searchModels('replica', '3d', first.nextCursor), /cursor/);
+  await assert.rejects(searchModels('replica', '3d', first.nextCursor, undefined, { cursorSecret: 'wrong-secret' }), /cursor/);
+  await assert.rejects(searchModels('replica', '3d', `${first.nextCursor}x`, undefined, { cursorSecret: secret }), /cursor/);
+  await assert.rejects(searchModels('other', '3d', first.nextCursor, undefined, { cursorSecret: secret }), /cursor/);
+  await assert.rejects(searchModels('replica', '2d', first.nextCursor, undefined, { cursorSecret: secret }), /cursor/);
 });

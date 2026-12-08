@@ -4098,8 +4098,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       inFlightCatalogSearches.set(clientIp, activeForClient + 1);
       const { q, dimension, cursor, locale } = c.req.query();
       c.header('Cache-Control', 'no-store');
+      const cursorSecret = config.SESSION_SECRET?.trim() || config.DEV_PAT?.trim() || undefined;
       try {
-        return c.json(await searchModels(q, dimension, cursor, locale));
+        return c.json(await searchModels(q, dimension, cursor, locale, { cursorSecret }));
       } catch (error) {
         if (error instanceof ToolInputError) return c.json({ error: error.message }, 400);
         if (error instanceof CatalogUnavailableError) return c.json({ error: error.message }, 503);

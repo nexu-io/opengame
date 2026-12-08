@@ -1,7 +1,7 @@
 import { kitId, localKitBundle, matchBuiltInKits } from './game-prop-catalog.ts';
 import { basename, dirname, join } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
-import { crc32 } from 'node:zlib';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { CatalogDimension, CatalogModel } from '../shared/model-catalog.ts';
 import { loadPrismGameAssets, resetPrismGameAssetsCacheForTests, type PrismGameAssetItem } from '../shared/prism-game-assets.ts';
 import { ToolInputError } from '../shared/tool-input-error.ts';
@@ -206,8 +206,114 @@ function listingLinks(row: any, kind: Kind) {
 }
 
 interface CatalogSource { query: string; kind: Kind; offset: number; provider?: string; providerIds?: Set<string>; emptyWindow?: boolean }
-interface CatalogState { sources: CatalogSource[]; pending: Listing[]; seen: Set<string> }
+interface CatalogState { sources: CatalogSource[]; pending: Listing[]; seen: Set<string>; localOffset?: number; hydrateLocal?: boolean }
 interface CatalogPage { models: Listing[]; nextCursor: string | null }
+export interface SearchModelsOptions { cursorSecret?: string }
+
+const CURSOR_TTL_MS = 30 * 60_000;
+const MAX_STATELESS_CURSOR_LEN = 6144;
+const MAX_INFLATED_CURSOR_BYTES = 256 * 1024;
+const MAX_LOCAL_CURSOR_OFFSET = 10_000;
+
+function cursorKeyHash(key: string): string {
+  return createHash('sha256').update(key).digest('base64url').slice(0, 16);
+}
+
+function signCursorPayload(payload: string, secret: string): string {
+  return createHmac('sha256', secret).update('model-catalog-cursor-v1:').update(payload).digest('base64url').slice(0, 22);
+}
+
+function encodeLocalCursor(key: string, offset: number, expiresAt: number): string {
+  const payload = Buffer.from(JSON.stringify({ k: cursorKeyHash(key), o: offset, e: expiresAt }), 'utf8').toString('base64url');
+  return `v1l.${payload}`;
+}
+
+function encodeSignedStateCursor(key: string, state: CatalogState, expiresAt: number, secret: string): string | null {
+  try {
+    const wire = {
+      k: cursorKeyHash(key),
+      e: expiresAt,
+      s: {
+        sources: state.sources.map(source => ({
+          query: source.query,
+          kind: source.kind,
+          offset: source.offset,
+          ...(source.provider !== undefined ? { provider: source.provider } : {}),
+          ...(source.providerIds ? { providerIds: [...source.providerIds] } : {}),
+          ...(source.emptyWindow ? { emptyWindow: true } : {}),
+        })),
+        pending: state.pending,
+        seen: [...state.seen],
+      },
+    };
+    const payload = deflateRawSync(Buffer.from(JSON.stringify(wire), 'utf8')).toString('base64url');
+    const token = `v1s.${payload}.${signCursorPayload(payload, secret)}`;
+    return token.length <= MAX_STATELESS_CURSOR_LEN ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeStatelessCursor(cursor: string, key: string, localOnly: boolean, secret?: string): Continuation | undefined {
+  if (cursor.length > MAX_STATELESS_CURSOR_LEN) return undefined;
+  if (cursor.startsWith('v1l.')) {
+    if (!localOnly) return undefined;
+    const payload = cursor.slice(4);
+    if (!payload || payload.includes('.')) return undefined;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { k?: unknown; o?: unknown; e?: unknown };
+      if (parsed?.k !== cursorKeyHash(key)) return undefined;
+      if (typeof parsed.e !== 'number' || !Number.isFinite(parsed.e) || parsed.e <= Date.now()) return undefined;
+      if (typeof parsed.o !== 'number' || !Number.isSafeInteger(parsed.o) || parsed.o <= 0 || parsed.o > MAX_LOCAL_CURSOR_OFFSET) return undefined;
+      return {
+        key,
+        state: { sources: [], pending: [], seen: new Set(), localOffset: parsed.o, hydrateLocal: true },
+        expiresAt: parsed.e,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+  if (cursor.startsWith('v1s.')) {
+    if (!secret) return undefined;
+    const parts = cursor.split('.');
+    if (parts.length !== 3) return undefined;
+    const [, payload, sig] = parts;
+    if (!payload || !sig) return undefined;
+    const expected = Buffer.from(signCursorPayload(payload, secret), 'utf8');
+    const actual = Buffer.from(sig, 'utf8');
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return undefined;
+    try {
+      const inflated = inflateRawSync(Buffer.from(payload, 'base64url'), { maxOutputLength: MAX_INFLATED_CURSOR_BYTES });
+      const parsed = JSON.parse(inflated.toString('utf8')) as {
+        k?: unknown;
+        e?: unknown;
+        s?: { sources?: unknown; pending?: unknown; seen?: unknown };
+      };
+      if (parsed?.k !== cursorKeyHash(key)) return undefined;
+      if (typeof parsed.e !== 'number' || !Number.isFinite(parsed.e) || parsed.e <= Date.now()) return undefined;
+      const rawState = parsed.s;
+      if (!rawState || !Array.isArray(rawState.sources) || !Array.isArray(rawState.pending) || !Array.isArray(rawState.seen)) return undefined;
+      const sources: CatalogSource[] = rawState.sources.map((src: any) => ({
+        query: String(src.query ?? ''),
+        kind: src.kind as Kind,
+        offset: Number(src.offset ?? 0),
+        ...(typeof src.provider === 'string' ? { provider: src.provider } : {}),
+        ...(Array.isArray(src.providerIds) ? { providerIds: new Set<string>(src.providerIds.map(String)) } : {}),
+        ...(src.emptyWindow ? { emptyWindow: true } : {}),
+      }));
+      const seen = new Set<string>(rawState.seen.map(String));
+      return {
+        key,
+        state: { sources, pending: rawState.pending as Listing[], seen },
+        expiresAt: parsed.e,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
 const modelProviders = ['polyhaven', 'polyfork', 'threedassets', 'grab3d', 'blenderkit', 'gazebofuel', 'wikimediacommons', 'opengameart'];
 const imageProviders = ['opengameart', 'kenney', 'itchio'];
 const textureProviders = ['polyhaven', 'ambientcg'];
@@ -273,7 +379,7 @@ function topicsFor(query: string, dimension: Dimension): [string, Kind][] {
   return [[query, 'sprite'], [query, 'ui']];
 }
 
-async function browseModels(query: string, dimension: Dimension, key: string, initial?: CatalogState, locale?: string): Promise<CatalogPage> {
+async function browseModels(query: string, dimension: Dimension, key: string, initial?: CatalogState, locale?: string, cursorSecret?: string): Promise<CatalogPage> {
   const localOnly = (dimension === '3d' && kitOnlyQuery.test(query)) || dimension === 'audio';
   // The empty-query 2d/3d home page keeps the live provider order and count verbatim, so built-in/CMS
   // items only fill it as an offline fallback instead of being prepended ahead of provider results.
@@ -299,10 +405,12 @@ async function browseModels(query: string, dimension: Dimension, key: string, in
       pending.push(item);
     }
   };
-  if (!initial && dimension === '3d' && !homeFallback) await seedBuiltInKits();
+  const shouldSeed = !initial || initial.hydrateLocal === true;
+  if (shouldSeed && dimension === '3d' && !homeFallback) await seedBuiltInKits();
   const cmsSearch = dimension === 'texture' || dimension === 'audio'
     || (!homeFallback && !localOnly && query.toLowerCase() !== 'opengame-kits');
-  if (!initial && cmsSearch) await seedCmsAssets();
+  if (shouldSeed && cmsSearch) await seedCmsAssets();
+  if (initial?.hydrateLocal && initial.localOffset) pending.splice(0, initial.localOffset);
   if (pending.length < 24 && sources.length) {
     const batch = sources.splice(0, 4);
     const limit = !initial && !query ? 8 : 24;
@@ -355,22 +463,38 @@ async function browseModels(query: string, dimension: Dimension, key: string, in
     }));
     if (query) models.sort((a, b) => Number(b.downloadable) - Number(a.downloadable));
   }
-  const nextCursor = pending.length || sources.length ? randomUUID() : null;
-  if (nextCursor) {
+  const hasMore = pending.length > 0 || sources.length > 0;
+  let nextCursor: string | null = null;
+  if (hasMore) {
+    const expiresAt = Date.now() + CURSOR_TTL_MS;
+    const nextOffset = localOnly ? (initial?.localOffset ?? 0) + models.length : undefined;
+    const nextState: CatalogState = localOnly
+      ? { sources, pending, seen, localOffset: nextOffset }
+      : { sources, pending, seen };
+    nextCursor = localOnly
+      ? encodeLocalCursor(key, nextOffset!, expiresAt)
+      : (cursorSecret ? encodeSignedStateCursor(key, nextState, expiresAt, cursorSecret) : null) ?? randomUUID();
     if (continuations.size >= 256) continuations.delete(continuations.keys().next().value!);
-    continuations.set(nextCursor, { key, state: { sources, pending, seen }, expiresAt: Date.now() + 30 * 60_000 });
+    continuations.set(nextCursor, { key, state: nextState, expiresAt });
   }
   return { models, nextCursor };
 }
 
-export async function searchModels(input: unknown, dimensionInput?: unknown, cursor?: unknown, localeInput?: unknown) {
+export async function searchModels(input: unknown, dimensionInput?: unknown, cursor?: unknown, localeInput?: unknown, options?: SearchModelsOptions) {
   const query = catalogQuery(input);
   const dimension = catalogDimension(dimensionInput);
   const locale = typeof localeInput === 'string' && localeInput.trim() ? localeInput.trim().slice(0, 32) : undefined;
+  const cursorSecret = options?.cursorSecret?.trim() || undefined;
+  const localOnly = (dimension === '3d' && kitOnlyQuery.test(query)) || dimension === 'audio';
   const key = JSON.stringify([dimension, query, locale ?? '']);
   let continuation: Continuation | undefined;
+  let fromStateless = false;
   if (cursor != null) {
     continuation = typeof cursor === 'string' ? continuations.get(cursor) : undefined;
+    if (!continuation && typeof cursor === 'string') {
+      continuation = decodeStatelessCursor(cursor, key, localOnly, cursorSecret);
+      fromStateless = Boolean(continuation);
+    }
     if (!continuation || continuation.key !== key || continuation.expiresAt <= Date.now()) throw new ToolInputError('Catalog cursor expired or invalid. Restart this search.', 'cursor', 'invalid_format');
     if (continuation.page) return continuation.page;
   } else {
@@ -381,9 +505,15 @@ export async function searchModels(input: unknown, dimensionInput?: unknown, cur
   const existing = searches.get(requestKey);
   if (existing) return existing;
   if (searches.size >= 8) throw new CatalogUnavailableError('Too many catalog searches in progress');
-  const pending = browseModels(query, dimension, key, continuation?.state, locale).then(result => {
-    if (continuation) { continuation.page = result; delete continuation.state; }
-    else {
+  const pending = browseModels(query, dimension, key, continuation?.state, locale, cursorSecret).then(result => {
+    if (continuation) {
+      continuation.page = result;
+      delete continuation.state;
+      if (fromStateless && typeof cursor === 'string') {
+        if (continuations.size >= 256) continuations.delete(continuations.keys().next().value!);
+        continuations.set(cursor, continuation);
+      }
+    } else {
       if (results.size >= 32) results.delete(results.keys().next().value!);
       results.set(key, { page: result, expiresAt: Date.now() + 60_000 });
     }
