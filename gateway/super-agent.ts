@@ -2643,6 +2643,18 @@ export class SuperAgentConversations {
     return err;
   }
 
+  private async requestRemoteChatControl(
+    id: string,
+    command: Parameters<SuperAgentOwnerCluster['requestChatControl']>[1],
+  ): Promise<SuperAgentControlResult | null> {
+    if (!this.cluster) return null;
+    let ack = await this.cluster.requestChatControl(id, command);
+    if (!ack && await this.turns.heldElsewhere(id)) {
+      ack = await this.cluster.requestChatControl(id, command);
+    }
+    return ack;
+  }
+
   private async attachChatControl(id: string, holdToken: string): Promise<(() => Promise<void>) | undefined> {
     if (!this.cluster) return undefined;
     return this.cluster.handleChatControl(id, async (command: SuperAgentControlCommand) => {
@@ -3539,7 +3551,15 @@ export class SuperAgentConversations {
       }
       await live.writes.catch(() => {});
     } else if (this.cluster && isSuperAgentId(id) && await this.turns.heldElsewhere(id).catch(() => false)) {
-      await this.cluster.requestChatControl(id, { kind: 'remove' }).catch(() => null);
+      const ack = await this.requestRemoteChatControl(id, { kind: 'remove' });
+      if (ack && !ack.ok) throw this.controlResultError(ack);
+      if (!ack && await this.turns.heldElsewhere(id).catch(() => false)) {
+        throw new CloudTurnError(
+          503,
+          'TURN_CONTROL_UNAVAILABLE',
+          'Could not reach the running conversation right now. Try deleting again in a moment.',
+        );
+      }
     }
     // A grant kept for a turn no process follows here ends with its conversation.
     // Without Pilot access here the row stays, so the scan revokes the grant with the session it was issued under.
@@ -4503,13 +4523,20 @@ export class SuperAgentConversations {
           }
           this.steering.add(id);
           try {
-            const ack = await this.cluster.requestChatControl(id, {
+            const ack = await this.requestRemoteChatControl(id, {
               kind: 'stop',
               skipAutoDequeue: true,
               userCancelled: true,
             });
             if (ack && !ack.ok) throw this.controlResultError(ack);
-            if (!ack && !(await this.turns.heldElsewhere(id))) {
+            if (!ack) {
+              if (await this.turns.heldElsewhere(id)) {
+                throw new CloudTurnError(
+                  503,
+                  'TURN_CONTROL_UNAVAILABLE',
+                  'Could not reach the running conversation right now. Try again in a moment.',
+                );
+              }
               await this.stopDetachedPilot(id);
             }
             for (let waitAttempt = 0; waitAttempt < 40 && !acquiredHold; waitAttempt += 1) {
@@ -5200,13 +5227,22 @@ export class SuperAgentConversations {
     const active = this.active.get(id);
     if (!active) {
       if (this.cluster && await this.turns.heldElsewhere(id)) {
-        const ack = await this.cluster.requestChatControl(id, {
+        const ack = await this.requestRemoteChatControl(id, {
           kind: 'approve',
           approvalId,
           accepted,
           alwaysAllow,
         });
-        if (!ack) throw new Error('Approval is no longer pending');
+        if (!ack) {
+          if (await this.turns.heldElsewhere(id)) {
+            throw new CloudTurnError(
+              503,
+              'TURN_CONTROL_UNAVAILABLE',
+              'Could not reach the running conversation right now. Try again in a moment.',
+            );
+          }
+          throw new Error('Approval is no longer pending');
+        }
         if (!ack.ok) throw this.controlResultError(ack);
         if (ack.chat) {
           return this.prepareStoredChat(structuredClone(ack.chat as unknown as SuperAgentChat), true);
@@ -9728,7 +9764,7 @@ export class SuperAgentConversations {
       }
       let ack: SuperAgentControlResult | null = null;
       if (state === 'cancelled' && await this.turns.heldElsewhere(id)) {
-        ack = await this.cluster.requestChatControl(id, {
+        ack = await this.requestRemoteChatControl(id, {
           kind: 'stop',
           skipAutoDequeue: options?.skipAutoDequeue,
           userCancelled: options?.userCancelled,
@@ -9738,7 +9774,14 @@ export class SuperAgentConversations {
           return this.prepareStoredChat(structuredClone(ack.chat as unknown as SuperAgentChat), true);
         }
       }
-      if (state === 'cancelled' && (!ack || !(await this.turns.heldElsewhere(id)))) {
+      if (state === 'cancelled' && !ack) {
+        if (await this.turns.heldElsewhere(id)) {
+          throw new CloudTurnError(
+            503,
+            'TURN_CONTROL_UNAVAILABLE',
+            'Could not reach the running conversation right now. Try stopping again in a moment.',
+          );
+        }
         await this.stopDetachedPilot(id);
       }
       return this.get(id);

@@ -1906,6 +1906,45 @@ test('multi-replica (OPEND-6159): stop, approve, steer, sendQueuedMessageNow, co
       assert.equal(detachedStopped.remote?.activeInput?.stopRequested, true);
       await (replicaA as unknown as { renewHold(id: string, active: unknown): Promise<void> }).renewHold(chat3.id, crashedOffline);
       pilot.finish(reqCrashOffline);
+
+      // 7c. Lost control ack while remote lease is still fresh must NOT cancel locally (returns retryable 503),
+      // while a single transient lost ack retries once and succeeds.
+      const chat4 = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat4.id, { requestId: 'req-live-lost-ack', text: 'Turn with transient/persistent lost ack' }, runtimeFor('sess-a'));
+      const reqLiveLostAck = pilotInputRequestId(chat4.id, 'req-live-lost-ack');
+      await until(() => pilot.inputs.has(reqLiveLostAck), 'Lost-ack test turn running on Replica A');
+
+      const ownerClusterB = (replicaB as unknown as { cluster: { requestChatControl: (chatId: string, cmd: unknown) => Promise<unknown> } }).cluster;
+      const realRequestControl = ownerClusterB.requestChatControl.bind(ownerClusterB);
+
+      // Persistent lost ack (both attempts return null) while Replica A's lease heartbeat is fresh -> 503 TURN_CONTROL_UNAVAILABLE, chat stays running.
+      ownerClusterB.requestChatControl = async () => null;
+      await assert.rejects(
+        replicaB.stop(chat4.id, undefined, 'cancelled', { userCancelled: true }),
+        (err: unknown) => err instanceof CloudTurnError && err.status === 503 && err.code === 'TURN_CONTROL_UNAVAILABLE',
+      );
+      const stillRunning = await replicaB.get(chat4.id);
+      assert.equal(stillRunning.state, 'running', 'conversation must not be marked cancelled locally while remote turn still holds lease');
+      assert.notEqual(stillRunning.remote?.activeInput?.stopRequested, true);
+      assert.equal(pilot.inputs.get(reqLiveLostAck)?.state, 'processing');
+      assert.equal(replicaA.active.has(chat4.id), true);
+
+      // Single transient lost ack (first attempt null, retry reaches Replica A) -> retry succeeds and stops Pilot cleanly.
+      let stopAttempts = 0;
+      ownerClusterB.requestChatControl = async (targetChatId, cmd) => {
+        stopAttempts += 1;
+        if (stopAttempts === 1) return null;
+        return realRequestControl(targetChatId, cmd);
+      };
+      try {
+        const retriedStop = await replicaB.stop(chat4.id, undefined, 'cancelled', { userCancelled: true });
+        assert.equal(stopAttempts, 2, 'retried requestChatControl once after lost ack');
+        assert.equal(retriedStop.state, 'cancelled');
+        assert.equal(pilot.inputs.get(reqLiveLostAck)?.state, 'cancelled');
+        await until(() => !replicaA.active.has(chat4.id), 'Replica A active turn ended after retried stop');
+      } finally {
+        ownerClusterB.requestChatControl = realRequestControl;
+      }
     });
   })));
 
