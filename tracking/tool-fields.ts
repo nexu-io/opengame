@@ -1,5 +1,6 @@
 import { templateEntries } from '../shared/template-attribution.ts';
 import { isPilotModelAuthFailedMessage } from '../shared/pilot-errors.ts';
+import { isGameAssetCatalogKind } from '../shared/registries/types.ts';
 import { uuid } from './core.ts';
 import {
   actionSets,
@@ -242,7 +243,7 @@ export function resolveKernelToolStudioId(tool: string, input: unknown, result?:
     return undefined;
   }
   if (tool === 'opendesign_catalog') {
-    if (args.kind === 'models_2d' || args.kind === 'models_3d') return 'media';
+    if (isGameAssetCatalogKind(args.kind)) return 'media';
     if (args.kind === 'design_systems') return 'design';
     if (args.kind === 'community') return 'game';
     if (args.kind === 'workflows' && typeof args.id === 'string') {
@@ -323,7 +324,7 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
     case 'opendesign_catalog': {
       if (kind === 'design_systems') return 'motion_design_catalog';
       if (kind === 'community') return 'motion_game_community';
-      if (kind === 'models_2d' || kind === 'models_3d') return 'motion_asset_manage';
+      if (isGameAssetCatalogKind(kind)) return 'motion_asset_manage';
       if (kind === 'templates') {
         if (studio === 'design') return 'motion_design_catalog';
         if (action === 'get') return 'motion_get_template';

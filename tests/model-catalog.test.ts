@@ -6,6 +6,7 @@ import test from 'node:test';
 import { handler } from '../server.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { catalogDimension, resetModelCatalogCacheForTests, searchModels } from '../gateway/model-catalog.ts';
+import { GAME_ASSETS_RESOURCE_ID, loadPrismGameAssets, resetPrismGameAssetsCacheForTests } from '../shared/prism-game-assets.ts';
 import { superAgentConversations } from '../gateway/super-agent.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { pluginRoot } from '../hyperframes.ts';
@@ -187,7 +188,7 @@ test('2D searches keep free source links, verify single original PNGs and scope 
   });
   assert.equal(catalogDimension(null), '3d');
   assert.equal(catalogDimension(' 2D '), '2d');
-  await assert.rejects(searchModels('forest', '4d'), /Choose 2d or 3d/);
+  await assert.rejects(searchModels('forest', '4d'), /Choose 2d, 3d, texture, or audio/);
   const [first, second, three] = await Promise.all([searchModels('forest', '2d'), searchModels('forest', '2d'), searchModels('forest')]);
   assert.deepEqual(first, second);
   assert.deepEqual(three.models.map(row => row.id), ['opengame-kits:nature/alpine_pine']);
@@ -401,3 +402,254 @@ test('built-in opengame-kits props browse offline, serve PNG previews, and acqui
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 }, false));
+
+
+const samplePublication = {
+  resourceId: GAME_ASSETS_RESOURCE_ID,
+  environment: 'dev',
+  channel: 'default',
+  publicationId: '846ae052-daaf-4983-886f-e24336a4a25a',
+  defaultLocale: 'zh-CN',
+  content: {
+    'zh-CN': {
+      pageId: 'game-assets',
+      title: 'OpenGame 免费游戏资产库',
+      description: '精选 CC0 资产',
+      categories: [
+        { id: 'texture', name: '无缝贴图', assetType: 'texture', sortWeight: 100, isVisible: true },
+        { id: 'audio', name: '游戏音效', assetType: 'audio', sortWeight: 90, isVisible: true },
+      ],
+      assets: [
+        {
+          id: 'tex-polyhaven-red-brick',
+          name: '红砖墙无缝贴图',
+          summary: '写实红砖 PBR 材质',
+          categoryId: 'texture',
+          assetType: 'texture',
+          provider: 'polyhaven',
+          author: 'Poly Haven',
+          license: 'CC0 1.0',
+          sourceUrl: 'https://polyhaven.com/a/red_brick',
+          downloadUrl: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_diff_1k.jpg',
+          previewUrl: 'https://cdn.polyhaven.com/asset_img/thumbs/red_brick.png?width=512',
+          fileFormat: 'jpg',
+          tags: ['砖墙', 'brick'],
+          downloadable: true,
+          sortWeight: 100,
+          isVisible: true,
+        },
+        {
+          id: 'kenney-interface-sounds',
+          name: 'Kenney 通用界面音效包',
+          summary: '100 条点击与弹窗 UI 音效',
+          categoryId: 'audio',
+          assetType: 'audio',
+          provider: 'kenney',
+          author: 'Kenney',
+          license: 'CC0 1.0',
+          sourceUrl: 'https://kenney.nl/assets/interface-sounds',
+          previewUrl: 'https://kenney.nl/media/pages/assets/interface-sounds/preview.png',
+          fileFormat: 'zip',
+          tags: ['ui', '界面'],
+          downloadable: false,
+          sortWeight: 90,
+          isVisible: true,
+        },
+      ],
+    },
+    en: {
+      pageId: 'game-assets',
+      title: 'OpenGame Free Game Asset Library',
+      description: 'Curated CC0 assets',
+      categories: [
+        { id: 'texture', name: 'Seamless Textures', assetType: 'texture', sortWeight: 100, isVisible: true },
+        { id: 'audio', name: 'Game Audio', assetType: 'audio', sortWeight: 90, isVisible: true },
+      ],
+      assets: [
+        {
+          id: 'tex-polyhaven-red-brick',
+          name: 'Red Brick',
+          summary: 'Tileable 1K CC0 PBR texture',
+          categoryId: 'texture',
+          assetType: 'texture',
+          provider: 'polyhaven',
+          author: 'Poly Haven',
+          license: 'CC0 1.0',
+          sourceUrl: 'https://polyhaven.com/a/red_brick',
+          downloadUrl: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/red_brick/red_brick_diff_1k.jpg',
+          previewUrl: 'https://cdn.polyhaven.com/asset_img/thumbs/red_brick.png?width=512',
+          fileFormat: 'jpg',
+          tags: ['brick', 'texture'],
+          downloadable: true,
+          sortWeight: 100,
+          isVisible: true,
+        },
+        {
+          id: 'kenney-interface-sounds',
+          name: 'Kenney Interface Sounds',
+          summary: '100 CC0 UI clicks and feedback sounds',
+          categoryId: 'audio',
+          assetType: 'audio',
+          provider: 'kenney',
+          author: 'Kenney',
+          license: 'CC0 1.0',
+          sourceUrl: 'https://kenney.nl/assets/interface-sounds',
+          previewUrl: 'https://kenney.nl/media/pages/assets/interface-sounds/preview.png',
+          fileFormat: 'zip',
+          tags: ['ui', 'audio'],
+          downloadable: false,
+          sortWeight: 90,
+          isVisible: true,
+        },
+      ],
+    },
+  },
+};
+
+test('catalogDimension accepts 2d, 3d, texture, and audio', () => {
+  assert.equal(catalogDimension(undefined), '3d');
+  assert.equal(catalogDimension('2d'), '2d');
+  assert.equal(catalogDimension('texture'), 'texture');
+  assert.equal(catalogDimension('audio'), 'audio');
+  assert.throws(() => catalogDimension('video'));
+});
+
+test('loadPrismGameAssets parses localized Prism publication, skips malformed entries, and handles invalid env safely', async () => {
+  resetPrismGameAssetsCacheForTests();
+  const malformedPub = {
+    ...samplePublication,
+    content: {
+      ...samplePublication.content,
+      'zh-CN': {
+        ...samplePublication.content['zh-CN'],
+        assets: [
+          ...samplePublication.content['zh-CN'].assets,
+          { id: 'bad-missing-license', name: 'Broken', categoryId: 'texture', assetType: 'texture', provider: 'polyhaven', sourceUrl: 'https://polyhaven.com/a/broken', isVisible: true },
+          { id: 'cc-by-texture', name: 'CC-BY Texture', summary: 'Requires attribution', categoryId: 'texture', assetType: 'texture', provider: 'polyhaven', license: 'CC-BY 4.0', sourceUrl: 'https://polyhaven.com/a/ccby', downloadUrl: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/ccby/ccby_diff_1k.jpg', downloadable: true, sortWeight: 50, isVisible: true },
+        ],
+      },
+    },
+  };
+  const mockFetch = async () => Response.json(malformedPub);
+  const zh = await loadPrismGameAssets({ locale: 'zh-CN', environment: 'dev', fetch: mockFetch as typeof fetch });
+  assert.ok(zh);
+  assert.equal(zh.assets.length, 3);
+  assert.equal(zh.assets[0].name, '红砖墙无缝贴图');
+
+  const en = await loadPrismGameAssets({ locale: 'en', environment: 'dev', fetch: mockFetch as typeof fetch });
+  assert.ok(en);
+  assert.equal(en.assets[0].name, 'Red Brick');
+
+  const prev = process.env.APP_PRISM_ENV;
+  process.env.APP_PRISM_ENV = 'staging-invalid';
+  try {
+    resetPrismGameAssetsCacheForTests();
+    const invalid = await loadPrismGameAssets({ fetch: mockFetch as typeof fetch });
+    assert.equal(invalid, null);
+  } finally {
+    if (prev === undefined) delete process.env.APP_PRISM_ENV;
+    else process.env.APP_PRISM_ENV = prev;
+    resetPrismGameAssetsCacheForTests();
+  }
+});
+
+test('searchModels serves Prism CMS audio and texture items by locale and restricts direct downloads to CC0', async (t) => {
+  resetModelCatalogCacheForTests();
+  const prevEnv = process.env.APP_PRISM_ENV;
+  process.env.APP_PRISM_ENV = 'dev';
+  t.after(() => {
+    if (prevEnv === undefined) delete process.env.APP_PRISM_ENV;
+    else process.env.APP_PRISM_ENV = prevEnv;
+    resetModelCatalogCacheForTests();
+  });
+
+  const pubWithCcBy = {
+    ...samplePublication,
+    content: {
+      ...samplePublication.content,
+      en: {
+        ...samplePublication.content.en,
+        assets: [
+          ...samplePublication.content.en.assets,
+          { id: 'cc-by-brick', name: 'CC-BY Brick', summary: 'Not CC0', categoryId: 'texture', assetType: 'texture', provider: 'polyhaven', license: 'CC-BY 4.0', sourceUrl: 'https://polyhaven.com/a/ccby', downloadUrl: 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/ccby/ccby_diff_1k.jpg', tags: ['brick'], downloadable: true, sortWeight: 50, isVisible: true },
+        ],
+      },
+    },
+  };
+
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes(GAME_ASSETS_RESOURCE_ID)) return Response.json(pubWithCcBy);
+    return Response.json({ results: [], providers: [] });
+  });
+
+  const audioZh = await searchModels('界面', 'audio', undefined, 'zh-CN');
+  assert.equal(audioZh.models.length, 1);
+  assert.equal(audioZh.models[0].id, 'cms:kenney-interface-sounds');
+  assert.equal(audioZh.models[0].title, 'Kenney 通用界面音效包');
+  assert.equal(audioZh.models[0].downloadable, false);
+
+  const texEn = await searchModels('brick', 'texture', undefined, 'en');
+  assert.equal(texEn.models.length, 2);
+  assert.equal(texEn.models[0].id, 'cms:tex-polyhaven-red-brick');
+  assert.equal(texEn.models[0].downloadable, true);
+  assert.equal(texEn.models[1].id, 'cms:cc-by-brick');
+  assert.equal(texEn.models[1].downloadable, false);
+});
+
+test('2D and 3D keyword searches merge matching Prism CMS assets with live results', async t => {
+  resetModelCatalogCacheForTests();
+  const previousEnv = process.env.APP_PRISM_ASSETS_ENV;
+  process.env.APP_PRISM_ASSETS_ENV = 'dev';
+  t.after(() => {
+    if (previousEnv === undefined) delete process.env.APP_PRISM_ASSETS_ENV;
+    else process.env.APP_PRISM_ASSETS_ENV = previousEnv;
+    resetModelCatalogCacheForTests();
+  });
+
+  const packs = [
+    { id: 'kenney-tiny-dungeon', name: 'Tiny Dungeon', assetType: '2d', slug: 'tiny-dungeon' },
+    { id: 'kenney-city-kit-suburban', name: 'City Kit (Suburban)', assetType: '3d', slug: 'city-kit-suburban' },
+    { id: 'kenney-tiny-town', name: 'Tiny Town', assetType: '2d', slug: 'tiny-town' },
+    { id: 'kenney-city-kit-roads', name: 'City Kit (Roads)', assetType: '3d', slug: 'city-kit-roads' },
+  ].map(pack => ({
+    ...pack,
+    categoryId: pack.assetType,
+    provider: 'kenney',
+    license: 'CC0 1.0',
+    sourceUrl: `https://kenney.nl/assets/${pack.slug}`,
+  }));
+  const liveModel = {
+    id: 'polyhaven:suburban_house', title: 'Suburban House', provider: 'polyhaven',
+    type: 'model', price: { free: true }, url: 'https://polyhaven.com/a/suburban_house',
+    thumbnailUrl: 'https://cdn.polyhaven.com/example.png',
+  };
+  const liveSprite = {
+    id: 'kenney:dungeon-tiles', title: 'Dungeon Tiles', provider: 'kenney',
+    type: 'sprite', price: { free: true }, url: 'https://kenney.nl/assets/dungeon-tiles',
+    thumbnailUrl: 'https://kenney.nl/preview.png',
+  };
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = new URL(input);
+    if (url.pathname.includes(GAME_ASSETS_RESOURCE_ID)) {
+      return Response.json({
+        ...samplePublication,
+        content: {
+          en: { ...samplePublication.content.en, assets: [...packs, packs[0], packs[1]] },
+        },
+      });
+    }
+    assert.equal(url.origin, 'https://3d.shep.bot');
+    const kind = url.searchParams.get('type');
+    return Response.json({ results: kind === 'model' ? [liveModel] : kind === 'sprite' ? [liveSprite] : [] });
+  });
+
+  const dungeon = await searchModels('kenney-tiny-dungeon', '2d');
+  assert.deepEqual(dungeon.models.map(({ id, dimension }) => [id, dimension]), [
+    ['cms:kenney-tiny-dungeon', '2d'], [liveSprite.id, '2d'],
+  ]);
+  const suburban = await searchModels('kenney-city-kit-suburban', '3d');
+  assert.deepEqual(suburban.models.map(({ id, dimension }) => [id, dimension]), [
+    ['cms:kenney-city-kit-suburban', '3d'], [liveModel.id, '3d'],
+  ]);
+});

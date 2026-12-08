@@ -1096,7 +1096,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           throw error;
         }
       }
-      if (req.method === 'GET' && url.pathname === '/api/model-catalog/search') return json(res, 200, await searchModels(url.searchParams.get('q'), url.searchParams.get('dimension'), url.searchParams.get('cursor')));
+      if (req.method === 'GET' && url.pathname === '/api/model-catalog/search') return json(res, 200, await searchModels(url.searchParams.get('q'), url.searchParams.get('dimension'), url.searchParams.get('cursor'), url.searchParams.get('locale')));
       if (req.method === 'POST' && ['/api/model-catalog/open', '/api/model-catalog/acquire'].includes(url.pathname)) {
         const data = await input(req, 8192);
         const conversations = superAgentConversations(store, context.tracking);

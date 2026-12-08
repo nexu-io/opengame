@@ -54,9 +54,9 @@ export const mcpScenarios = [animeOpeningScenario, {
   prompt: 'Before creating a game, use openmotion_game_community to look for ideas: show the hot posts, then search posts about WeChat Mini Games that mention ad revenue. Suggest three directions, each with the post title, why it fits and its sourceUrl, and say which numbers are self-reported. Take the ideas only and keep art, names and levels original. Wait for my choice before calling openmotion_game_create.',
 }, {
   id: 'browse-game-models', icon: 'search-line', title: 'Browse free game assets',
-  description: 'Search the 2D sprite and UI catalog or switch to 3D models. Check the source and license before use.',
+  description: 'Search free 2D sprites/UI, 3D models, tileable CC0 textures, and curated CC0 game audio packs. Supported models and CC0 textures download directly; pack items link to their source page for Agent handoff. Check the source and license before use.',
   tools: ['openmotion_asset_manage'],
-  prompt: 'Use openmotion_asset_manage with browse_models, my conversationId, dimension=2d and query=tileset to show me dungeon tiles. For a 3D prop, use dimension=3d. Open the source page for items that need a provider download.',
+  prompt: 'If tools/list exposes opendesign_catalog, search textures with {"kind":"textures","action":"search","query":"brick"} or list sound packs with {"kind":"audio","action":"list"}. Use models_2d for sprites and models_3d for models. Follow nextCursor with the same kind and query. Check the source and license. For downloadable=true, call opendesign_asset_write with action=acquire_catalog and catalogId set to the returned id, including any cms: prefix. Outside Studio chat, pass the target conversation UUID in params.conversationId. For audio packs or other source-only results, follow sourceUrl. If only openmotion_asset_manage is available, use search_models with dimension=2d, 3d, texture or audio, and acquire_model with the returned id and conversationId for direct downloads.',
 }, {
   id: 'present-game-asset', icon: 'box-3-line', title: 'Preview a game asset',
   description: 'Open a workspace file or a saved asset version in the conversation viewer.',

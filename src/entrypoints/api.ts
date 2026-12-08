@@ -4096,10 +4096,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
         return c.json({ error: 'Too many concurrent catalog searches from this client' }, 429);
       }
       inFlightCatalogSearches.set(clientIp, activeForClient + 1);
-      const { q, dimension, cursor } = c.req.query();
+      const { q, dimension, cursor, locale } = c.req.query();
       c.header('Cache-Control', 'no-store');
       try {
-        return c.json(await searchModels(q, dimension, cursor));
+        return c.json(await searchModels(q, dimension, cursor, locale));
       } catch (error) {
         if (error instanceof ToolInputError) return c.json({ error: error.message }, 400);
         if (error instanceof CatalogUnavailableError) return c.json({ error: error.message }, 503);

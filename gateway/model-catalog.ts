@@ -5,6 +5,8 @@ import type { SuperAgentChat } from '../shared/super-agent.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { openTaskWorkspaceFile, resolveBrowsableRoots } from './super-agent-workspace.ts';
 import {
+  cmsId,
+  cmsTextureBundle,
   directGlbId,
   kitId,
   modelBundle,
@@ -30,7 +32,11 @@ async function downloadModel(store: WorkspaceStore, chat: SuperAgentChat, id: st
   if (!chat.workingDir) await store.safePath(`super-agent/work/${chat.id}`, store.directory);
   const cwd = await realpath(root.dir);
   const signal = AbortSignal.timeout(60_000);
-  const { contents, folder, name } = await (ogaId.test(id) ? pngBundle(id, signal) : modelBundle(id, signal));
+  const { contents, folder, name } = await (
+    cmsId.test(id) ? cmsTextureBundle(id, signal)
+      : ogaId.test(id) ? pngBundle(id, signal)
+        : modelBundle(id, signal)
+  );
   if (await realpath(root.dir) !== cwd) throw new Error('Conversation workspace changed during download');
   const stage = await mkdtemp(join(cwd, '.model-download-'));
   try {
@@ -59,7 +65,7 @@ async function downloadModel(store: WorkspaceStore, chat: SuperAgentChat, id: st
 const downloads = new Map<string, Promise<string>>();
 
 export function acquireCatalogFile(store: WorkspaceStore, chat: SuperAgentChat, id: unknown) {
-  if (typeof id !== 'string' || !(kitId.test(id) || modelId.test(id) || directGlbId.test(id) || ogaId.test(id))) throw new ToolInputError('Choose a downloadable catalog model or OpenGameArt PNG ID', 'id', 'invalid_format');
+  if (typeof id !== 'string' || !(kitId.test(id) || cmsId.test(id) || modelId.test(id) || directGlbId.test(id) || ogaId.test(id))) throw new ToolInputError('Choose a downloadable catalog model, texture, or OpenGameArt PNG ID', 'id', 'invalid_format');
   const key = JSON.stringify([store.directory, chat.id, chat.workingDir, id]);
   const existing = downloads.get(key);
   if (existing) return existing;

@@ -4102,13 +4102,15 @@ it('prompts a hosted guest to sign in before opening a game asset catalog in a n
 });
 
 it.each([
-  { title: '3D model catalog', catalogDimension: undefined, suffix: '', filePath: 'fern.glb' },
-  { title: 'Game asset catalog', catalogDimension: '2d' as const, suffix: '&dimension=2d', filePath: 'fern.png' },
-])('opens an Agent catalog named $title and returns from the acquired $filePath', async ({ title, catalogDimension, suffix, filePath }) => {
-  await ensureLocaleLoaded('zh-CN');
+  { title: '3D model catalog', catalogDimension: undefined, suffix: '', filePath: 'assets/fern.glb', locale: 'en' as const },
+  { title: 'Game asset catalog', catalogDimension: '2d' as const, suffix: '&dimension=2d&locale=zh-CN', filePath: 'assets/fern.png', locale: 'zh-CN' as const },
+])('opens an Agent catalog named $title, fills the draft and returns from the acquired $filePath', async ({ title, catalogDimension, suffix, filePath, locale }) => {
+  await ensureLocaleLoaded(locale);
+  const zh = locale === 'zh-CN';
+  const expandViewer = zh ? '最大化查看器' : 'Expand viewer';
   const chatId = 'efefefef-aaaa-bbbb-cccc-222222222222';
   const catalog: SuperAgentArtifact = { id: 'model-catalog', kind: 'model-catalog', title, catalogDimension, catalogQuery: 'fern', presentedAt: 4000, createdAt: 4000, updatedAt: 4000 };
-  const sourceItem = { id: 'kenney:nature-kit', title: 'Nature Kit', provider: 'kenney', sourceUrl: 'https://kenney.nl/assets/nature-kit', downloadable: Boolean(catalogDimension) };
+  const sourceItem = { id: 'kenney:nature-kit', title: 'Nature Kit', provider: 'kenney', sourceUrl: 'https://kenney.nl/assets/nature-kit', license: 'CC0', downloadable: Boolean(catalogDimension) };
   const chat: SuperAgentChat = { ...sampleChat, id: chatId, approvals: [], artifacts: [], messages: [sampleChat.messages[0]], activeArtifactId: undefined };
   const original = globalThis.fetch;
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -4122,7 +4124,7 @@ it.each([
   globalThis.fetch = fetcher;
   const props = { active: true, chatId, onChatIdChange: vi.fn(), onOpenDesignProject: vi.fn(), onOpenMotionProject: vi.fn(),
     onOpenAsset: vi.fn(), onOpenBrandKit: vi.fn(), onOpenAgentSettings: vi.fn(), onOpenMcp: vi.fn() };
-  await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><SuperAgentWorkspace {...props} /></I18nProvider>));
+  await act(async () => root.render(<I18nProvider initialLocale={locale}><SuperAgentWorkspace {...props} /></I18nProvider>));
   await flush();
   await act(async () => {
     for (const fn of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
@@ -4131,24 +4133,29 @@ it.each([
     }
   });
   await flush();
-  expect(container.querySelector('.om-sa-presented-assets .om-sa-link')?.textContent).toBe('游戏素材库');
+  expect(container.querySelector('.om-sa-presented-assets .om-sa-link')?.textContent).toBe(zh ? '游戏素材库' : 'Game asset catalog');
   expect(container.innerHTML).not.toContain(title);
   const item = container.querySelectorAll('.om-model-grid li')[1];
   const editor = getComposerEditor();
   if (catalogDimension) {
     await typeInComposer(editor, 'Keep this draft.');
     await act(async () => item.querySelector<HTMLButtonElement>('.om-model-actions button')!.click());
+    expect(editor.textContent).toBe('Keep this draft.');
   }
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="最大化查看器"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
   expect(container.querySelector('[data-viewer-expanded]')).toBeTruthy();
-  const ask = [...item.querySelectorAll('button')].find(button => button.textContent === '让 Agent 下载')!;
+  const ask = [...item.querySelectorAll('button')].find(button => button.textContent === (zh ? '带入对话使用' : 'Use in chat'))!;
   const requestsBeforeAsk = fetcher.mock.calls.length;
   await act(async () => ask.click());
   expect(getComposerEditor()).toBe(editor);
   expect(editor.getAttribute('contenteditable')).toBe('true');
   expect(document.activeElement).toBe(editor);
+  expect(editor.textContent).toContain(sourceItem.title);
   expect(editor.textContent).toContain(sourceItem.sourceUrl);
+  expect(editor.textContent).toContain(sourceItem.license);
+  expect(editor.textContent).toContain(sourceItem.id);
   expect(editor.textContent).toContain(chatId);
+  expect(editor.textContent).not.toContain('openmotion_asset_manage');
   if (catalogDimension) expect(editor.textContent).toMatch(/^Keep this draft\./);
   const inserted = editor.textContent;
   await act(async () => ask.click());
@@ -4156,13 +4163,29 @@ it.each([
   await typeInComposer(editor, ' My edit.');
   expect(editor.textContent).toMatch(/ My edit\.$/);
   expect(fetcher.mock.calls.slice(requestsBeforeAsk).some(([, init]) => init?.method === 'POST')).toBe(false);
+  const draftBeforeAcquire = editor.textContent;
+  await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
+  const requestsBeforeAcquire = fetcher.mock.calls.length;
   await act(async () => container.querySelector<HTMLButtonElement>('.om-model-actions button')!.click());
   expect(fetcher).toHaveBeenCalledWith('/motion-api/model-catalog/acquire', expect.objectContaining({ method: 'POST', body: JSON.stringify({ conversationId: chatId, id: 'fern1' }) }));
+  expect(fetcher.mock.calls.slice(requestsBeforeAcquire).filter(([, init]) => init?.method === 'POST').map(([url]) => url))
+    .toEqual(['/motion-api/model-catalog/acquire']);
   expect(container.querySelector('.om-model-catalog')).toBeNull();
   expect(container.querySelector('.om-sa-viewer-tabs')?.textContent).toContain(filePath);
-  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="返回素材库"]')!.click());
+  expect(container.querySelector('[data-viewer-expanded]')).toBeNull();
+  expect(getComposerEditor()).toBe(editor);
+  expect(document.activeElement).toBe(editor);
+  expect(editor.textContent?.startsWith(draftBeforeAcquire!)).toBe(true);
+  expect(editor.textContent).toContain(zh
+    ? `请把刚加入工作区的「Fern」（路径：${filePath}）用到当前游戏里。`
+    : `Use “Fern” (${filePath}) that was just added to the workspace in this game.`);
+  const backToCatalog = zh ? '返回素材库' : 'Back to asset catalog';
+  await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${backToCatalog}"]`)!.click());
   expect(container.querySelector<HTMLInputElement>('.om-model-catalog input')?.value).toBe('fern');
   expect(container.querySelector('.om-model-dimensions [aria-pressed="true"]')?.textContent).toBe(catalogDimension ? '2D' : '3D');
+  const draftAfterAcquire = editor.textContent;
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-model-actions button')!.click());
+  expect(editor.textContent).toBe(draftAfterAcquire);
 });
 
 it('opens only explicit media presentations for the selected chat and keeps its live card available after dismissal', async () => {

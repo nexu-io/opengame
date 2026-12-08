@@ -57,6 +57,7 @@ export const ENV = {
 
   // Prism game catalog
   prismEnv: 'APP_PRISM_ENV',
+  prismAssetsEnv: 'APP_PRISM_ASSETS_ENV',
   prismTemplateDir: 'APP_PRISM_TEMPLATE_DIR',
   prismCacheDir: 'APP_PRISM_CACHE_DIR',
   prismBundleIndex: 'APP_PRISM_BUNDLE_INDEX',

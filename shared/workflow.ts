@@ -254,8 +254,8 @@ function resolveContextualKernelV2Label(tool: string, before: string, after: str
     }
   }
   if (tool === 'openmotion_asset_manage') {
-    if (/\b(?:search_models|browse_models)\b|"kind":"models_(?:2d|3d)"/.test(after)) {
-      return 'opendesign_catalog(kind="models_2d"|"models_3d", action="search"|"list")';
+    if (/\b(?:search_models|browse_models)\b|"kind":"(?:models_2d|models_3d|textures|audio)"/.test(after)) {
+      return 'opendesign_catalog(kind="models_2d"|"models_3d"|"textures"|"audio", action="search"|"list")';
     }
     if (/\bacquire_model\b/.test(after)) return 'opendesign_asset_write(action="acquire_catalog")';
     if (/\bimport_to_project\b/.test(after)) return 'opendesign_file_write(action="import_asset", studio="motion"|"game"|"design")';
@@ -477,7 +477,7 @@ export function adaptWorkflowForOpendesignKernel(content: string): string {
   adapted = adapted.replace(/\{"action":"browse_models",/g, '{"kind":"models_3d","action":"list",');
   adapted = adapted.replace(
     /then call `\{"action":"acquire_model","conversationId":"<conversation UUID>","id":"<selected result ID>"\}`/g,
-    'then call `opendesign_asset_write(action="acquire_catalog", catalogId="<selected result ID>", dimension="2d"|"3d")`',
+    'then call `opendesign_asset_write(action="acquire_catalog", catalogId="<selected result ID>", params={conversationId:"<conversation UUID>"})` with the exact result ID, including any `cms:` prefix',
   );
 
   adapted = adapted.replace(/\b(?:openmotion|opengame):\/\//g, 'opendesign://');
