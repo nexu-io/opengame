@@ -331,6 +331,7 @@ export const invalidFields = [
   'scripts[][].intervalMs', 'scripts[][].repeat', 'scripts[][].action',
   'scripts[][].fromTick', 'scripts[][].toTick',
   'players', 'maxTicks', 'appid', 'step', 'version', 'desc', 'confirmMissing', 'present',
+  'rewardedUnitId', 'interstitialUnitId', 'bannerUnitId', 'adUnits',
   'view', 'type', 'gamePlatform', 'region', 'topicId', 'tags', 'tags[]', 'since', 'until', 'days',
   'filters', 'filters.view', 'filters.type', 'filters.gamePlatform', 'filters.region', 'filters.topicId',
   'filters.tags', 'filters.tags[]', 'filters.since', 'filters.until', 'filters.days',

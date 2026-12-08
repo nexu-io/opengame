@@ -4097,6 +4097,15 @@ server.listen(port, '127.0.0.1', () => {
             placements: readGameAdsManifest(game)?.placements ?? [],
           }
           : {}),
+        ...(format === 'douyin_minigame'
+          ? {
+            gameId: id,
+            rewardedUnitId,
+            interstitialUnitId,
+            bannerUnitId,
+            placements: readGameAdsManifest(game)?.placements ?? [],
+          }
+          : {}),
         ...(format === 'openpaas'
           ? {
             rewardedUnitId,
