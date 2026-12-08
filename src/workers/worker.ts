@@ -18,6 +18,7 @@ import { createLogger, type Logger } from '../infra/logger.ts';
 import {
   METRICS_CONTENT_TYPE,
   instrumentBullMqWorker,
+  isMetricsScrapeAuthorized,
   registerBullMqQueuesForMetrics,
   renderPrometheusMetrics,
   runWithBullMqJobDuration,
@@ -108,6 +109,25 @@ export async function startWorkerMetricsServer(options: {
       const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
 
       if (method === 'GET' && pathname === '/metrics') {
+        if (
+          !isMetricsScrapeAuthorized({
+            headers: req.headers,
+            requestUrl: req.url ?? '/',
+            remoteAddress: req.socket?.remoteAddress,
+          })
+        ) {
+          res.writeHead(403, {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          });
+          res.end(
+            JSON.stringify({
+              code: 'FORBIDDEN',
+              error: 'Worker metrics endpoint is restricted to direct internal network scraping.',
+            }),
+          );
+          return;
+        }
         const body = await renderPrometheusMetrics();
         res.writeHead(200, {
           'Content-Type': METRICS_CONTENT_TYPE,

@@ -15,6 +15,7 @@ data:
   PREVIEW_TOKEN_TTL_SEC: "900"
   PORT: "4173"
   BIND_HOST: "0.0.0.0"
+  WORKER_METRICS_PORT: "9090"
   LOG_LEVEL: "info"
 
   # An empty URL uses the hosted Community feed. Set to "off" for the bundled Community snapshot.

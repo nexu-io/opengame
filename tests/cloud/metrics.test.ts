@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -23,6 +23,7 @@ import {
   beginHttpInFlight,
   collectBullMqQueueMetrics,
   instrumentBullMqWorker,
+  isMetricsScrapeAuthorized,
   metricsRegistry,
   normalizeHttpRouteLabel,
   normalizeMcpToolLabel,
@@ -111,7 +112,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     assert.throws(() => parseConfig(baseEnv({ WORKER_METRICS_PORT: '70000' })));
   });
 
-  it('exposes unauthenticated GET /metrics and records HTTP RED metrics with bounded route labels', async () => {
+  it('restricts GET /metrics to internal/loopback scrapes (or METRICS_AUTH_TOKEN) and records HTTP RED metrics', async () => {
     const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'og-metrics-api-'));
     tempDirs.push(runtimeRoot);
 
@@ -152,12 +153,36 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     );
     assert.equal(unknownApiRes.status, 401);
 
-    const unauthMetricsRes = await app.request('http://opengame.example.com/metrics');
-    assert.equal(unauthMetricsRes.status, 200);
-    assert.equal(unauthMetricsRes.headers.get('content-type'), METRICS_CONTENT_TYPE);
-    assert.equal(unauthMetricsRes.headers.get('cache-control'), 'no-store');
+    // Public-origin and proxy-forwarded requests to /metrics must be rejected.
+    const publicHostRes = await app.request('http://opengame.example.com/metrics');
+    assert.equal(publicHostRes.status, 403);
 
-    const body = await unauthMetricsRes.text();
+    for (const [headerName, headerValue] of [
+      ['x-forwarded-for', '203.0.113.10'],
+      ['x-forwarded-for', '127.0.0.1'],
+      ['x-forwarded-host', 'opengame.example.com'],
+      ['x-real-ip', '203.0.113.10'],
+      ['forwarded', 'for=203.0.113.10;proto=https'],
+    ] as const) {
+      const forwardedRes = await app.request('http://127.0.0.1:4173/metrics', {
+        headers: { [headerName]: headerValue },
+      });
+      assert.equal(forwardedRes.status, 403, `expected 403 when ${headerName} is present`);
+    }
+
+    // Direct cluster pod IP and cluster-internal Service DNS scrapes succeed out of the box.
+    const podIpRes = await app.request('http://10.244.1.5:4173/metrics');
+    assert.equal(podIpRes.status, 200);
+
+    const svcRes = await app.request('http://openmotion-api.openmotion.svc.cluster.local/metrics');
+    assert.equal(svcRes.status, 200);
+
+    const loopbackMetricsRes = await app.request('http://127.0.0.1:4173/metrics');
+    assert.equal(loopbackMetricsRes.status, 200);
+    assert.equal(loopbackMetricsRes.headers.get('content-type'), METRICS_CONTENT_TYPE);
+    assert.equal(loopbackMetricsRes.headers.get('cache-control'), 'no-store');
+
+    const body = await loopbackMetricsRes.text();
     assert.ok(body.includes('process_cpu_'), 'expected default Node.js process metrics');
     assert.ok(body.includes('opengame_http_requests_total'));
     assert.ok(body.includes('opengame_http_request_duration_seconds'));
@@ -195,6 +220,68 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     end1();
     end1(); // idempotent
     assert.equal(await getMetricValue('opengame_http_in_flight'), 0);
+
+    // Direct socket remoteAddress check rejects public sockets even with spoofed Host header.
+    assert.equal(
+      isMetricsScrapeAuthorized({
+        headers: new Headers({ host: '127.0.0.1:4173' }),
+        requestUrl: 'http://127.0.0.1:4173/metrics',
+        remoteAddress: '198.51.100.42',
+      }),
+      false,
+    );
+    assert.equal(
+      isMetricsScrapeAuthorized({
+        headers: new Headers({ host: '10.244.1.5:4173' }),
+        requestUrl: 'http://10.244.1.5:4173/metrics',
+        remoteAddress: '::ffff:10.244.0.9',
+      }),
+      true,
+    );
+  });
+
+  it('allows authenticated GET /metrics via METRICS_AUTH_TOKEN even through public proxy headers', async () => {
+    const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'og-metrics-token-'));
+    tempDirs.push(runtimeRoot);
+
+    const config = parseConfig(
+      baseEnv({
+        METRICS_AUTH_TOKEN: 'metrics-secret-token-value',
+      }),
+    );
+    const { app } = createApiApp({
+      config,
+      db: {} as unknown as Database,
+      storage: {} as unknown as StoragePort,
+      queues: {} as unknown as ApiQueuesPort,
+      eventBus: {
+        publish: async () => 0,
+        subscribe: async () => async () => {},
+        checkHealth: async () => true,
+      } as unknown as ApiEventBusPort,
+      authStore: new InMemoryAuthStore(),
+      authCache: new InMemoryAuthCache(),
+      mcpSessionStore: new InMemoryMcpSessionStore(),
+      runtimeRoot,
+      disableWelcomeBootstrap: true,
+    });
+
+    const denied = await app.request('http://opengame.example.com/metrics', {
+      headers: {
+        'x-forwarded-for': '203.0.113.10',
+        authorization: 'Bearer wrong-token',
+      },
+    });
+    assert.equal(denied.status, 403);
+
+    const allowed = await app.request('http://opengame.example.com/metrics', {
+      headers: {
+        'x-forwarded-for': '203.0.113.10',
+        'x-forwarded-host': 'opengame.example.com',
+        authorization: 'Bearer metrics-secret-token-value',
+      },
+    });
+    assert.equal(allowed.status, 200);
   });
 
   it('tracks Pilot grant token issue & refresh metrics plus OAuth client error cases', async () => {
@@ -476,6 +563,11 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
         }),
       );
 
+      const forwardedWorkerMetricsRes = await fetch(`http://127.0.0.1:${handle.port}/metrics`, {
+        headers: { 'x-forwarded-for': '203.0.113.10' },
+      });
+      assert.equal(forwardedWorkerMetricsRes.status, 403);
+
       const metricsRes = await fetch(`http://127.0.0.1:${handle.port}/metrics`);
       assert.equal(metricsRes.status, 200);
       assert.equal(metricsRes.headers.get('content-type'), METRICS_CONTENT_TYPE);
@@ -714,5 +806,27 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       1,
     );
     await dbHandle.close().catch(() => {});
+  });
+
+  it('wires k8s NetworkPolicy and worker manifests for refly-observability scraping on port 9090', async () => {
+    const [netPol, mediaDeploy, renderDeploy, workerServices, kustomization] = await Promise.all([
+      readFile(path.resolve('deploy/k8s/networkpolicy.yaml'), 'utf8'),
+      readFile(path.resolve('deploy/k8s/worker-media-deployment.yaml'), 'utf8'),
+      readFile(path.resolve('deploy/k8s/worker-render-deployment.yaml'), 'utf8'),
+      readFile(path.resolve('deploy/k8s/worker-metrics-services.yaml'), 'utf8'),
+      readFile(path.resolve('deploy/k8s/kustomization.yaml'), 'utf8'),
+    ]);
+
+    assert.match(netPol, /name:\s*openmotion-api[\s\S]*?kubernetes\.io\/metadata\.name:\s*refly-observability[\s\S]*?port:\s*4173/);
+    assert.match(netPol, /name:\s*openmotion-worker-media[\s\S]*?kubernetes\.io\/metadata\.name:\s*refly-observability[\s\S]*?port:\s*9090/);
+    assert.match(netPol, /name:\s*openmotion-worker-render[\s\S]*?kubernetes\.io\/metadata\.name:\s*refly-observability[\s\S]*?port:\s*9090/);
+
+    for (const yaml of [mediaDeploy, renderDeploy, workerServices]) {
+      assert.match(yaml, /prometheus\.io\/scrape:\s*"true"/);
+      assert.match(yaml, /prometheus\.io\/port:\s*"9090"/);
+      assert.match(yaml, /prometheus\.io\/path:\s*"\/metrics"/);
+      assert.match(yaml, /9090/);
+    }
+    assert.match(kustomization, /worker-metrics-services\.yaml/);
   });
 });

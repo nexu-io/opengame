@@ -1,3 +1,6 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
+import { isIP } from 'node:net';
 import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom-client';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
@@ -576,6 +579,159 @@ export async function observeDependencyOp<T>(
 
 export async function renderPrometheusMetrics(): Promise<string> {
   return metricsRegistry.metrics();
+}
+
+const PROXY_FORWARD_HEADERS = [
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'x-real-ip',
+  'forwarded',
+  'cf-connecting-ip',
+  'true-client-ip',
+] as const;
+
+type HeaderCollection = Headers | IncomingHttpHeaders;
+
+function readHeaderValue(headers: HeaderCollection, name: string): string | undefined {
+  if (headers instanceof Headers) {
+    const value = headers.get(name);
+    return value?.trim() || undefined;
+  }
+  const raw = headers[name.toLowerCase()];
+  if (Array.isArray(raw)) {
+    const joined = raw.map((part) => part.trim()).filter(Boolean).join(', ');
+    return joined || undefined;
+  }
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+}
+
+function normalizeIpLiteral(rawIp: string): string {
+  let candidate = rawIp.trim().toLowerCase();
+  if (candidate.startsWith('[') && candidate.endsWith(']')) {
+    candidate = candidate.slice(1, -1);
+  }
+  const zoneIndex = candidate.indexOf('%');
+  if (zoneIndex >= 0) {
+    candidate = candidate.slice(0, zoneIndex);
+  }
+  if (candidate.startsWith('::ffff:')) {
+    candidate = candidate.slice('::ffff:'.length);
+  }
+  return candidate;
+}
+
+/**
+ * Returns true only for loopback (`127.0.0.0/8`, `::1`), RFC1918 private (`10/8`, `172.16/12`,
+ * `192.168/16`), RFC6598 (`100.64/10`), and IPv6 ULA (`fc00::/7`) addresses.
+ * Excludes link-local/cloud metadata (`169.254.0.0/16`) and all public addresses.
+ */
+export function isInternalOrLoopbackIp(rawIp: string): boolean {
+  const ip = normalizeIpLiteral(rawIp);
+  const family = isIP(ip);
+  if (family === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 127 || a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (family === 6) {
+    if (ip === '::1') return true;
+    const firstSegment = ip.split(':')[0] ?? '';
+    if (firstSegment.length === 4) {
+      const value = Number.parseInt(firstSegment, 16);
+      if ((value & 0xfe00) === 0xfc00) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+function parseHostname(rawHost: string): string {
+  const trimmed = rawHost.trim().toLowerCase();
+  if (!trimmed) return '';
+  let host = trimmed;
+  if (host.startsWith('[')) {
+    const closeIdx = host.indexOf(']');
+    if (closeIdx <= 1) return '';
+    host = host.slice(1, closeIdx);
+  } else {
+    const firstColon = host.indexOf(':');
+    const lastColon = host.lastIndexOf(':');
+    if (firstColon > 0 && firstColon === lastColon) {
+      host = host.slice(0, firstColon);
+    }
+  }
+  return host.endsWith('.') ? host.slice(0, -1) : host;
+}
+
+/**
+ * Accepts loopback/private IPs and cluster-internal DNS names, rejecting public FQDNs so
+ * public Ingress traffic cannot reach `/metrics` unauthenticated.
+ */
+export function isInternalMetricsHost(rawHost: string): boolean {
+  const hostname = parseHostname(rawHost);
+  if (!hostname) return false;
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) return true;
+  if (isInternalOrLoopbackIp(hostname)) return true;
+  if (!hostname.includes('.')) return true;
+  return (
+    hostname.endsWith('.svc') ||
+    hostname.endsWith('.cluster.local') ||
+    hostname.endsWith('.internal')
+  );
+}
+
+export function hasProxyForwardHeaders(headers: HeaderCollection): boolean {
+  return PROXY_FORWARD_HEADERS.some((name) => readHeaderValue(headers, name) !== undefined);
+}
+
+function matchesMetricsBearerToken(headers: HeaderCollection, expectedToken: string | undefined): boolean {
+  const expected = expectedToken?.trim();
+  if (!expected) return false;
+  const auth = readHeaderValue(headers, 'authorization');
+  if (!auth) return false;
+  const match = /^Bearer\s+(.+)$/i.exec(auth);
+  if (!match) return false;
+  const presented = match[1].trim();
+  if (!presented) return false;
+  const expectedDigest = createHash('sha256').update(expected).digest();
+  const presentedDigest = createHash('sha256').update(presented).digest();
+  return timingSafeEqual(expectedDigest, presentedDigest);
+}
+
+function extractUrlHost(requestUrl: string): string {
+  try {
+    return new URL(requestUrl, 'http://127.0.0.1').host;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Authorizes a `/metrics` scrape if either a valid `METRICS_AUTH_TOKEN` Bearer token is presented
+ * OR the request arrives directly over an internal/loopback network without proxy forwarding headers
+ * and targets an internal/loopback host (e.g., Pod IP or cluster Service DNS).
+ */
+export function isMetricsScrapeAuthorized(options: {
+  readonly headers: HeaderCollection;
+  readonly requestUrl: string;
+  readonly remoteAddress?: string;
+  readonly authToken?: string;
+}): boolean {
+  if (matchesMetricsBearerToken(options.headers, options.authToken)) {
+    return true;
+  }
+  if (options.remoteAddress !== undefined && !isInternalOrLoopbackIp(options.remoteAddress)) {
+    return false;
+  }
+  if (hasProxyForwardHeaders(options.headers)) {
+    return false;
+  }
+  const host = readHeaderValue(options.headers, 'host') ?? extractUrlHost(options.requestUrl);
+  return isInternalMetricsHost(host);
 }
 
 export function resetMetricsForTests(): void {

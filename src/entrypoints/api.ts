@@ -205,6 +205,7 @@ import {
   METRICS_CONTENT_TYPE,
   beginHttpInFlight,
   elapsedSecondsSince,
+  isMetricsScrapeAuthorized,
   normalizeHttpRouteLabel,
   observeDependencyOp,
   recordHttpRequest,
@@ -3241,7 +3242,25 @@ export function createApiApp(deps: CreateApiAppDeps): {
     };
   };
 
-  app.get('/metrics', async () => {
+  app.get('/metrics', async (c) => {
+    const bindings = c.env as Partial<HttpBindings> | undefined;
+    const remoteAddress = bindings?.incoming?.socket?.remoteAddress;
+    if (
+      !isMetricsScrapeAuthorized({
+        headers: c.req.raw.headers,
+        requestUrl: c.req.url,
+        remoteAddress,
+        authToken: config.METRICS_AUTH_TOKEN,
+      })
+    ) {
+      return c.json(
+        {
+          code: 'FORBIDDEN',
+          error: 'Metrics endpoint is restricted to internal network scraping or configured bearer auth.',
+        },
+        403,
+      );
+    }
     return new Response(await renderPrometheusMetrics(), {
       status: 200,
       headers: {
