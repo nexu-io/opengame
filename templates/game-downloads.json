@@ -65,51 +65,9 @@
       "sha256": "0e91235b12ca419afe26d4e1c6498379d3799db009cbdb8178cfb0d9dc27af51",
       "bytes": 3758287
     },
-    "smash-room": {
-      "sha256": "9e7bf78100959ddc6e16acad2d02f597eda34354227e698129611d86b50ed1ba",
-      "bytes": 7538798,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/9e7bf78100959ddc6e16acad2d02f597eda34354227e698129611d86b50ed1ba"
-    },
     "vice-beach-motor-club": {
       "sha256": "49c64c08bc170304a55c29c555cf7bae410fffbc4f071a49644df9dfb5c498a8",
       "bytes": 836374
-    },
-    "wheel-master": {
-      "sha256": "2935cbb7b50bd4390fea7169acb979c4856dcc94281b67c245135273fdb67543",
-      "bytes": 33439530,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/2935cbb7b50bd4390fea7169acb979c4856dcc94281b67c245135273fdb67543"
-    },
-    "ws-e4eb4c78-1943-46e2-8b66-e83458e1d2ca-sv": {
-      "sha256": "42c73611061beac35996902435e7ba94f30f6e895197c98c80ec6cae2b436639",
-      "bytes": 651491,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/42c73611061beac35996902435e7ba94f30f6e895197c98c80ec6cae2b436639"
-    },
-    "xhu8jgxommyetduju0kri1-sv": {
-      "sha256": "c2a8a6dd260da8632fb8e515e241c3842188dc239b824d7daf10b654e978861e",
-      "bytes": 3753967,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/c2a8a6dd260da8632fb8e515e241c3842188dc239b824d7daf10b654e978861e"
-    },
-    "yarnglen": {
-      "sha256": "ab54b4127a24cd0ef8adbfd70a045ae56d24f44966bba313143c2856a8d77782",
-      "bytes": 1309860,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/ab54b4127a24cd0ef8adbfd70a045ae56d24f44966bba313143c2856a8d77782"
-    },
-    "yelqj8ywkgltpg7hm6iibx-sv": {
-      "sha256": "251e1da52a8917526a642ade9dcc92c9ebf1b22b113e270a2c433881bd043e96",
-      "bytes": 3110074,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/251e1da52a8917526a642ade9dcc92c9ebf1b22b113e270a2c433881bd043e96"
-    },
-    "zbb7d7euyz16ul82kjaral-sv": {
-      "sha256": "ce451dcff816806e674e4b6aae7769b18688bb6a816dfe553ef3e5010c9297c4",
-      "bytes": 3104012,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/ce451dcff816806e674e4b6aae7769b18688bb6a816dfe553ef3e5010c9297c4"
     }
   }
 }
