@@ -39,10 +39,11 @@ export interface ChatStore {
    * `CHAT_SAVE_CONFLICT` is thrown. `chat` has every message the conversation had at `version` that it keeps: a
    * message it does not have is removed. A store that keeps one copy per machine may not track versions.
    *
-   * `turn` marks the save of a running turn: unless this process holds that turn, nothing is saved and
-   * `CHAT_TURN_HELD_ELSEWHERE` is thrown, so a process that lost the turn cannot overwrite the conversation.
+   * `turn` marks the save of a running turn (passing `true` or the turn's fenced hold token): unless this process
+   * still holds that turn lease, nothing is saved and `CHAT_TURN_HELD_ELSEWHERE` is thrown, so a stale turn cannot
+   * overwrite the conversation.
    */
-  save(chat: StoredChat, options: { version: number | null; turn?: boolean }): Promise<number>;
+  save(chat: StoredChat, options: { version: number | null; turn?: boolean | string }): Promise<number>;
   /** Removes the conversation and its messages; nothing happens when there is none. */
   remove(chatId: string): Promise<void>;
 }

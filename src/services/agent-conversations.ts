@@ -16,7 +16,7 @@ import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { agentChatMessages, agentChats, agentPreferences, agentUploads } from '../db/schema/agent-conversations.ts';
 import { agentTurns } from '../db/schema/agent-turns.ts';
-import { PROCESS_TURN_HOLDER } from './agent-turns.ts';
+import { PROCESS_TURN_HOLDER, turnHolderValue } from './agent-turns.ts';
 
 /** How many conversations' messages a process remembers, to tell which messages a save changed. */
 const REMEMBERED_CHATS = 500;
@@ -83,6 +83,7 @@ interface KnownMessage {
  */
 export function createPgConversationStores(db: Database, options: { holder?: string } = {}): ConversationStoresByOwner {
   const holder = options.holder ?? PROCESS_TURN_HOLDER;
+  if (holder.includes('#')) throw new Error('Turn holder name must not contain "#"');
   /** Per conversation, each message as this process last read or saved it. */
   const known = new Map<string, Map<string, KnownMessage>>();
   const remember = (key: string, messages: Map<string, KnownMessage>) => {
@@ -183,7 +184,7 @@ export function createPgConversationStores(db: Database, options: { holder?: str
                   eq(agentTurns.chatId, chat.id),
                 ))
                 .for('share');
-              if (held?.holder !== holder) throw new Error(CHAT_TURN_HELD_ELSEWHERE);
+              if (held?.holder !== turnHolderValue(holder, turn)) throw new Error(CHAT_TURN_HELD_ELSEWHERE);
             }
             const next = version === null
               ? await tx

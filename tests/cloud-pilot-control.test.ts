@@ -22,9 +22,17 @@ import {
   type PilotSessions,
   type PilotTurnDeps,
 } from '../gateway/cloud/pilot/run.ts';
-import { SuperAgentConversations, setConversationStores, setPilotTurnStore } from '../gateway/super-agent.ts';
+import {
+  SuperAgentConversations,
+  setConversationStores,
+  setPilotTurnStore,
+  setSuperAgentCluster,
+  setSuperAgentPilotAccessResolver,
+} from '../gateway/super-agent.ts';
 import { readWorkspacePaidGenerationPolicy } from '../gateway/settings-storage.ts';
 import { PILOT_TURN_HOLD_TTL_MS, type PilotTurnStore, type StoredPilotGrant } from '../src/contracts/pilot-turns.ts';
+import { turnHolderValue } from '../src/services/agent-turns.ts';
+import { createMemorySuperAgentClusterHub } from '../src/services/super-agent-cluster.ts';
 import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
 import type { SuperAgentChat, SuperAgentPilotInput, SuperAgentResourceAttachment } from '../shared/super-agent.ts';
 import { applyChatPatch, type SuperAgentChatPatch } from '../shared/super-agent-stream.ts';
@@ -759,21 +767,36 @@ test('cloud turn: a new turn revokes the grant an earlier turn left on disk befo
 function sharedTurns() {
   const holds = new Map<string, { holder: string; heartbeatAt: number }>();
   const grants = new Map<string, StoredPilotGrant>();
-  const live = (chatId: string, holder: string) => {
+  const holderBase = (value: string) => value.split('#', 1)[0];
+  const live = (chatId: string, holder: string, token?: string) => {
     const hold = holds.get(chatId);
-    return Boolean(hold && hold.holder !== holder && Date.now() - hold.heartbeatAt <= PILOT_TURN_HOLD_TTL_MS);
+    if (!hold || Date.now() - hold.heartbeatAt > PILOT_TURN_HOLD_TTL_MS) return false;
+    return token !== undefined && token.length > 0
+      ? hold.holder !== turnHolderValue(holder, token)
+      : holderBase(hold.holder) !== holder;
   };
   const replica = (holder: string): PilotTurnStore => ({
-    hold: async chatId => {
-      if (live(chatId, holder)) return false;
-      holds.set(chatId, { holder, heartbeatAt: Date.now() });
+    hold: async (chatId, token) => {
+      const effectiveHolder = turnHolderValue(holder, token);
+      const existing = holds.get(chatId);
+      if (existing && existing.holder !== effectiveHolder && Date.now() - existing.heartbeatAt <= PILOT_TURN_HOLD_TTL_MS) {
+        return false;
+      }
+      holds.set(chatId, { holder: effectiveHolder, heartbeatAt: Date.now() });
       return true;
     },
-    release: async chatId => { if (holds.get(chatId)?.holder === holder) holds.delete(chatId); },
-    heldElsewhere: async chatId => live(chatId, holder),
+    release: async (chatId, token) => {
+      const current = holds.get(chatId)?.holder;
+      if (!current) return;
+      const matches = token !== undefined && token.length > 0
+        ? current === turnHolderValue(holder, token)
+        : holderBase(current) === holder;
+      if (matches) holds.delete(chatId);
+    },
+    heldElsewhere: async (chatId, token) => live(chatId, holder, token),
     readGrant: async chatId => grants.get(chatId) ?? null,
-    saveGrant: async (chatId, stored) => {
-      if (holds.get(chatId)?.holder !== holder) return false;
+    saveGrant: async (chatId, stored, token) => {
+      if (holds.get(chatId)?.holder !== turnHolderValue(holder, token)) return false;
       grants.set(chatId, stored);
       return true;
     },
@@ -808,11 +831,12 @@ test('cloud turn: a turn another replica runs is neither started nor picked up h
       assert.equal(pilot.sent.length, 1, 'nothing is sent for a turn another replica runs');
 
       // Replica A stops heartbeating, so replica B picks the turn up with the grant Pilot holds.
-      turns.holds.set(chat.id, { holder: 'replica-a', heartbeatAt: Date.now() - PILOT_TURN_HOLD_TTL_MS - 1 });
+      turns.holds.set(chat.id, { holder: 'replica-a#1', heartbeatAt: Date.now() - PILOT_TURN_HOLD_TTL_MS - 1 });
       await replicaB.resumeDetachedPilotTurns(() => runtime);
       assert.ok(replicaB.active.has(chat.id));
       assert.deepEqual(grants.adopted, ['grant-1']);
-      assert.equal(turns.holds.get(chat.id)?.holder, 'replica-b');
+      const bHolder = turns.holds.get(chat.id)?.holder;
+      assert.match(bHolder ?? '', /^replica-b#\d+$/);
 
       // Should replica A see the turn end before its next heartbeat, it leaves the grant to replica B.
       const released = grants.released;
@@ -827,7 +851,7 @@ test('cloud turn: a turn another replica runs is neither started nor picked up h
       assert.equal(grants.released, released + 2, 'replica A stops renewing the grant');
       assert.equal(grants.revoked, 0, 'the grant replica B uses stays valid');
       assert.equal(pilot.cancels, 0, 'the input keeps running on Pilot');
-      assert.equal(turns.holds.get(chat.id)?.holder, 'replica-b', 'replica B keeps its hold');
+      assert.equal(turns.holds.get(chat.id)?.holder, bHolder, 'replica B keeps its hold');
 
       pilot.emit(reply('1', 'The runner is ready.'));
       pilot.finish(first, 'completed');
@@ -1234,10 +1258,10 @@ test('cloud turn: a turn whose hold another process took before its grant was ke
   setPilotTurnStore(store.directory, {
     ...replica,
     // Another process takes the turn over and keeps its own grant just before this one keeps its grant.
-    saveGrant: async (chatId, stored) => {
-      turns.holds.set(chatId, { holder: 'replica-b', heartbeatAt: Date.now() });
+    saveGrant: async (chatId, stored, token) => {
+      turns.holds.set(chatId, { holder: 'replica-b#1', heartbeatAt: Date.now() });
       turns.grants.set(chatId, theirs);
-      return replica.saveGrant(chatId, stored);
+      return replica.saveGrant(chatId, stored, token);
     },
   });
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {
@@ -1258,10 +1282,10 @@ test('cloud turn: a turn whose hold another process took while it was being prep
   setPilotTurnStore(store.directory, {
     ...replica,
     // The second hold confirms the first just before the turn starts; another process has it by then.
-    hold: async chatId => {
+    hold: async (chatId, token) => {
       holds += 1;
-      if (holds === 2) turns.holds.set(chatId, { holder: 'replica-b', heartbeatAt: Date.now() });
-      return replica.hold(chatId);
+      if (holds === 2) turns.holds.set(chatId, { holder: 'replica-b#1', heartbeatAt: Date.now() });
+      return replica.hold(chatId, token);
     },
   });
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {
@@ -1270,7 +1294,7 @@ test('cloud turn: a turn whose hold another process took while it was being prep
     assert.equal(pilot.sent.length, 0, 'nothing is sent');
     assert.equal(service().active.has(chat.id), false);
     assert.equal(grants.revoked, 0, 'the grant is left to the process that took the turn');
-    assert.equal(turns.holds.get(chat.id)?.holder, 'replica-b', 'its hold is kept');
+    assert.equal(turns.holds.get(chat.id)?.holder, 'replica-b#1', 'its hold is kept');
   });
 }));
 
@@ -1298,12 +1322,12 @@ test('cloud turn: a send whose preparation outlasts the hold keeps it renewed an
     await until(() => preparing, 'the send is waiting for its grant');
 
     // The heartbeat renews the hold while the send is prepared, so the cleanup of stale grant-less holds leaves it.
-    turns.holds.set(chat.id, { holder: 'replica-a', heartbeatAt: Date.now() - PILOT_TURN_HOLD_TTL_MS - 1 });
+    turns.holds.set(chat.id, { holder: 'replica-a#1', heartbeatAt: Date.now() - PILOT_TURN_HOLD_TTL_MS - 1 });
     await (service() as any).renewHolds();
     for (const [id, hold] of turns.holds) {
       if (!turns.grants.has(id) && Date.now() - hold.heartbeatAt > PILOT_TURN_HOLD_TTL_MS) turns.holds.delete(id);
     }
-    assert.equal(turns.holds.get(chat.id)?.holder, 'replica-a', 'the hold survives the cleanup');
+    assert.equal(turns.holds.get(chat.id)?.holder, 'replica-a#1', 'the hold survives the cleanup');
 
     opening();
     await started;
@@ -1319,9 +1343,9 @@ test('cloud turn: a turn whose hold cannot be renewed is let go before the hold 
   let failing = false;
   setPilotTurnStore(store.directory, {
     ...replica,
-    hold: async chatId => {
+    hold: async (chatId, token) => {
       if (failing) throw new Error('database unreachable');
-      return replica.hold(chatId);
+      return replica.hold(chatId, token);
     },
   });
   await cloudService(store, pilot, async ({ service, runtime, grants }) => {
@@ -1496,3 +1520,443 @@ test('a wrong game, stale revision or unsupported channel action never reaches P
     assert.equal(pilot.texts.length, 0);
   }
 });
+
+const CLUSTER_TEST_OWNER = {
+  workspaceId: '00000000-0000-4000-8000-0000000000a1',
+  userId: '00000000-0000-4000-8000-0000000000b1',
+};
+
+function closeableStreamRecorder() {
+  const frames: { id?: string; event: string; data: string }[] = [];
+  const listeners = new Map<string, Array<() => void>>();
+  const res = {
+    destroyed: false,
+    writableLength: 0,
+    writeHead() { return res; },
+    write(chunk: string) {
+      const fields = Object.fromEntries(
+        chunk.trim().split('\n').map(line => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 2)]),
+      );
+      frames.push({ ...(fields.id ? { id: fields.id } : {}), event: fields.event, data: fields.data });
+      return true;
+    },
+    once(event: string, fn: () => void) {
+      const list = listeners.get(event) ?? [];
+      list.push(fn);
+      listeners.set(event, list);
+      return res;
+    },
+    end() {
+      if (res.destroyed) return;
+      res.destroyed = true;
+      for (const fn of listeners.get('close') ?? []) fn();
+    },
+  };
+  return { res, frames };
+}
+
+function foldStreamFrames(frames: ReadonlyArray<{ id?: string; event: string; data: string }>): SuperAgentChat {
+  assert.ok(frames.length > 0, 'expected at least one SSE frame');
+  let shown = JSON.parse(frames[0].data) as SuperAgentChat;
+  let eventId = frames[0].id ?? '';
+  for (const frame of frames.slice(1)) {
+    if (frame.event === 'chat') {
+      shown = JSON.parse(frame.data) as SuperAgentChat;
+    } else {
+      assert.equal(frame.event, 'chat-patch');
+      const patch = JSON.parse(frame.data) as SuperAgentChatPatch;
+      assert.equal(patch.base, eventId, 'every chat-patch follows the preceding eventId');
+      const patched = applyChatPatch(shown, patch);
+      assert.ok(patched, 'applyChatPatch succeeded without diverging from mirror base');
+      shown = patched;
+    }
+    eventId = frame.id ?? eventId;
+  }
+  return shown;
+}
+
+async function withTwoCloudPods(
+  storeA: any,
+  storeB: any,
+  pilot: FakePilot,
+  run: (ctx: {
+    replicaA: SuperAgentConversations;
+    replicaB: SuperAgentConversations;
+    clusterA: ReturnType<ReturnType<typeof createMemorySuperAgentClusterHub>['replica']>;
+    clusterB: ReturnType<ReturnType<typeof createMemorySuperAgentClusterHub>['replica']>;
+    turns: ReturnType<typeof sharedTurns>;
+    conversations: ReturnType<typeof sharedConversations>;
+    runtimeFor: (sessionKey: string) => any;
+    grants: PilotGrants & { openedSessions: string[]; adoptedSessions: string[] };
+  }) => Promise<void>,
+) {
+  const savedEnv = { ...process.env };
+  process.env.APP_DEPLOYMENT_MODE = 'cloud';
+  const turns = sharedTurns();
+  const conversations = sharedConversations(chatId => turns.holds.get(chatId)?.holder);
+  const hub = createMemorySuperAgentClusterHub();
+  const clusterA = hub.replica('replica-a');
+  const clusterB = hub.replica('replica-b');
+
+  const grants = {
+    opened: 0,
+    revoked: 0,
+    released: 0,
+    adopted: [] as string[],
+    discarded: [] as string[],
+    signedOut: false,
+    openedSessions: [] as string[],
+    adoptedSessions: [] as string[],
+  };
+  const lease = (grant: AmrPilotGrant) => ({
+    client: pilot as any,
+    grant,
+    revoke: async () => { grants.revoked += 1; },
+    release: () => { grants.released += 1; },
+  });
+  const accessFor = (sessionKey: string): PilotAccess => ({
+    sessionKey,
+    open: async () => {
+      if (grants.signedOut) throw new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Sign in again to use cloud models.');
+      grants.opened += 1;
+      grants.openedSessions.push(sessionKey);
+      return lease(testGrant(`grant-${grants.opened}`));
+    },
+    adopt: async grant => {
+      if (grants.signedOut) throw new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Sign in again to use cloud models.');
+      grants.adopted.push(grant.id);
+      grants.adoptedSessions.push(sessionKey);
+      return lease(grant);
+    },
+    discard: async grant => { grants.discarded.push(grant.id); },
+  });
+  const runtimeFor = (sessionKey: string) => ({
+    origin: 'http://127.0.0.1:4173',
+    phase1: () => { throw new Error('not used'); },
+    pilotAccess: accessFor(sessionKey),
+  });
+
+  setPilotTurnStore(storeA.directory, turns.replica('replica-a'));
+  setConversationStores(storeA.directory, conversations.replica('replica-a'));
+  setSuperAgentCluster(storeA.directory, clusterA.forOwner(CLUSTER_TEST_OWNER));
+  setSuperAgentPilotAccessResolver(storeA.directory, accessFor);
+
+  setPilotTurnStore(storeB.directory, turns.replica('replica-b'));
+  setConversationStores(storeB.directory, conversations.replica('replica-b'));
+  setSuperAgentCluster(storeB.directory, clusterB.forOwner(CLUSTER_TEST_OWNER));
+  setSuperAgentPilotAccessResolver(storeB.directory, accessFor);
+
+  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60 });
+  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60 });
+  try {
+    await run({ replicaA, replicaB, clusterA, clusterB, turns, conversations, runtimeFor, grants });
+  } finally {
+    await replicaA.close();
+    await replicaB.close();
+    await clusterA.close();
+    await clusterB.close();
+    process.env = savedEnv;
+  }
+}
+
+test('multi-replica (OPEND-6159): single Pilot stream, live cross-replica SSE chat-patch streaming, and mid-turn subscriber resync across isolated pod directories', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+
+      // Browser 1 connects to Replica B's SSE endpoint before Replica A even starts the turn.
+      const subBefore = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, subBefore.res as any);
+
+      await replicaA.start(chat.id, { requestId: 'req-1', text: 'Build a space shooter' }, runtimeFor('sess-a'));
+      const firstReq = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(firstReq), 'Pilot holds the turn on Replica A');
+
+      // Concurrent reads on Replica B see the running turn without starting a second Pilot stream.
+      assert.equal((await replicaB.get(chat.id)).state, 'running');
+      assert.equal(replicaB.active.has(chat.id), false);
+      assert.equal(pilot.streamsFrom.length, 1, 'only Replica A opens a Pilot event stream');
+
+      const startedEmitAt = Date.now();
+      pilot.emit(reply('1', 'Stage 1 ready.'));
+      await until(
+        () => subBefore.frames.some(frame => frame.event === 'chat-patch' && frame.data.includes('Stage 1 ready.')),
+        'Replica B streams incremental chat-patch from Replica A immediately over Redis Pub/Sub',
+      );
+      assert.ok(Date.now() - startedEmitAt < 800, 'cross-replica SSE arrives live without waiting for 1s DB polling');
+
+      // Browser 2 joins Replica B mid-turn while the turn is running on Replica A.
+      const subMidTurn = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, subMidTurn.res as any);
+
+      pilot.emit(reply('2', 'Boss ship spawned.'));
+      await until(
+        () => subMidTurn.frames.some(frame => frame.event === 'chat-patch' && frame.data.includes('Boss ship spawned.')),
+        'Mid-turn subscriber on Replica B syncs snapshot and receives subsequent chat-patch deltas',
+      );
+
+      pilot.finish(firstReq, 'completed');
+      const doneOnA = await replicaA.waitForChat(chat.id);
+      assert.equal(doneOnA.state, 'idle');
+      await until(
+        () => foldStreamFrames(subBefore.frames).state === 'idle' && foldStreamFrames(subMidTurn.frames).state === 'idle',
+        'Both Replica B SSE subscribers fold cleanly to the final idle state',
+      );
+
+      const expectedB = await replicaB.get(chat.id);
+      for (const recorder of [subBefore, subMidTurn]) {
+        const folded = foldStreamFrames(recorder.frames);
+        assert.equal(folded.state, 'idle');
+        assert.deepEqual(
+          folded.messages.map(m => m.text),
+          expectedB.messages.map(m => m.text),
+        );
+      }
+      assert.equal(pilot.streamsFrom.length, 1, 'still only a single Pilot stream across the entire turn');
+
+      subBefore.res.end();
+      subMidTurn.res.end();
+      assert.equal((replicaB as any).remoteMirrors.size, 0, 'closing all local SSE listeners releases the Redis stream subscription');
+    });
+  })));
+
+test('multi-replica (OPEND-6159): 20 mid-turn queued messages across replicas lose zero items and auto-drain with cross-replica session keys', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor, grants }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-0', text: 'Initial prompt' }, runtimeFor('sess-pod-a'));
+      const req0 = pilotInputRequestId(chat.id, 'req-0');
+      await until(() => pilot.inputs.has(req0), 'Turn 0 running on Replica A');
+
+      // Send 20 queued messages mid-turn across Replica B and Replica A (including concurrent waves and start(..., followUpBehavior: 'queue')).
+      for (let batch = 0; batch < 4; batch += 1) {
+        const base = batch * 5;
+        await Promise.all([
+          replicaB.enqueueMessage(chat.id, { requestId: `q-${base + 1}`, text: `Msg ${base + 1}` }, runtimeFor(`sess-b-${base + 1}`).pilotAccess),
+          replicaB.start(chat.id, { requestId: `q-${base + 2}`, text: `Msg ${base + 2}`, followUpBehavior: 'queue' }, runtimeFor(`sess-b-${base + 2}`)),
+          replicaA.enqueueMessage(chat.id, { requestId: `q-${base + 3}`, text: `Msg ${base + 3}` }, runtimeFor(`sess-a-${base + 3}`).pilotAccess),
+          replicaB.enqueueMessage(chat.id, { requestId: `q-${base + 4}`, text: `Msg ${base + 4}` }, runtimeFor(`sess-b-${base + 4}`).pilotAccess),
+          replicaB.start(chat.id, { requestId: `q-${base + 5}`, text: `Msg ${base + 5}`, followUpBehavior: 'queue' }, runtimeFor(`sess-b-${base + 5}`)),
+        ]);
+      }
+
+      // Also exercise cross-Pod updateQueuedMessage and removeQueuedMessage on an extra temporary 21st queued item.
+      const withExtra = await replicaB.enqueueMessage(
+        chat.id,
+        { requestId: 'q-temp', text: 'Temporary draft' },
+        runtimeFor('sess-b-temp').pilotAccess,
+      );
+      const extraItem = withExtra.queuedMessages?.find(item => item.requestId === 'q-temp');
+      assert.ok(extraItem, 'temporary 21st item queued');
+      const editedExtra = await replicaB.updateQueuedMessage(chat.id, extraItem.id, {
+        requestId: 'q-temp',
+        text: 'Temporary draft edited',
+      });
+      assert.equal(editedExtra.queuedMessages?.find(item => item.id === extraItem.id)?.text, 'Temporary draft edited');
+      const afterRemove = await replicaB.removeQueuedMessage(chat.id, extraItem.id);
+      assert.equal(afterRemove.queuedMessages?.length, 20, 'all 20 target queued messages remain intact (0 lost)');
+
+      const expectedTexts = new Set(Array.from({ length: 20 }, (_, i) => `Msg ${i + 1}`));
+      const queuedBeforeDrain = (await replicaB.get(chat.id)).queuedMessages ?? [];
+      assert.equal(queuedBeforeDrain.length, 20);
+      assert.deepEqual(new Set(queuedBeforeDrain.map(item => item.text)), expectedTexts);
+      const orderedQueuedRequestIds = queuedBeforeDrain.map(item => item.requestId!);
+
+      // Complete Turn 0 and each auto-drained queued turn in order on Pilot.
+      pilot.emit(reply('1', 'Reply 0'));
+      pilot.finish(req0, 'completed');
+
+      for (let idx = 0; idx < orderedQueuedRequestIds.length; idx += 1) {
+        const nextPilotReq = pilotInputRequestId(chat.id, orderedQueuedRequestIds[idx]);
+        await until(() => pilot.inputs.has(nextPilotReq), `Auto-drained queued turn ${idx + 1}/20 (${orderedQueuedRequestIds[idx]})`);
+        pilot.emit(reply(String(idx + 2), `Reply ${idx + 1}`));
+        pilot.finish(nextPilotReq, 'completed');
+      }
+
+      await until(
+        async () => {
+          const latest = await replicaB.get(chat.id);
+          return latest.state === 'idle' && (latest.queuedMessages?.length ?? 0) === 0 && !replicaA.active.has(chat.id);
+        },
+        'All 20 queued messages drained to idle with 0 lost',
+      );
+
+      const finalChat = await replicaB.get(chat.id);
+      assert.equal(finalChat.state, 'idle', finalChat.error);
+      assert.equal(finalChat.queuedMessages?.length ?? 0, 0);
+      assert.equal(pilot.sent.length, 21, '1 initial turn + 20 queued turns executed on Pilot');
+      assert.deepEqual(
+        pilot.sent,
+        [req0, ...orderedQueuedRequestIds.map(reqId => pilotInputRequestId(chat.id, reqId))],
+        'queued turns drained in exact FIFO queue order',
+      );
+      for (let batch = 0; batch < 4; batch += 1) {
+        const base = batch * 5;
+        assert.ok(grants.openedSessions.includes(`sess-b-${base + 1}`), `resolved cross-Pod sessionKey sess-b-${base + 1}`);
+        assert.ok(grants.openedSessions.includes(`sess-b-${base + 2}`), `resolved cross-Pod sessionKey sess-b-${base + 2}`);
+      }
+    });
+  })));
+
+test('multi-replica (OPEND-6159): stop, approve, steer, sendQueuedMessageNow, compact guard, remove, and crashed-holder stop fallback work from any replica', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, turns, conversations, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat.id, { requestId: 'req-1', text: 'First turn on A' }, runtimeFor('sess-a'));
+      const req1 = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(req1), 'Turn 1 running on Replica A');
+
+      // 1. Compact on Replica B is refused while Replica A holds the turn.
+      await assert.rejects(replicaB.compact(chat.id), /Cannot compact while the Agent is running/);
+
+      // 2. Approval arriving on Replica B routes to Replica A's active turn handler.
+      const activeA = replicaA.active.get(chat.id)!;
+      const approvalPromise = (replicaA as any).requestApproval(
+        activeA,
+        'command',
+        'Run build verification',
+        'npm test',
+      ) as Promise<{ accepted: boolean; reason: string }>;
+      await until(async () => ((await replicaB.get(chat.id)).approvals?.length ?? 0) === 1, 'Approval visible on Replica B');
+      const pendingApprovalId = (await replicaB.get(chat.id)).approvals[0].id;
+
+      const approvedFromB = await replicaB.answer(chat.id, pendingApprovalId, true);
+      assert.deepEqual(await approvalPromise, { accepted: true });
+      assert.equal(approvedFromB.state, 'running');
+      assert.deepEqual(approvedFromB.approvals, []);
+
+      // 3. Cross-Pod stop from Replica B cancels Turn 1 on Replica A and leaves queued messages paused.
+      await replicaB.enqueueMessage(chat.id, { requestId: 'q-paused', text: 'Keep queued on user stop' }, runtimeFor('sess-b').pilotAccess);
+      const stoppedFromB = await replicaB.stop(chat.id, undefined, 'cancelled', { userCancelled: true });
+      assert.equal(stoppedFromB.state, 'cancelled');
+      await until(() => !replicaA.active.has(chat.id) && !turns.holds.has(chat.id), 'Replica A released Turn 1');
+      assert.equal(pilot.inputs.get(req1)?.state, 'cancelled');
+      assert.equal((await replicaB.get(chat.id)).queuedMessages?.length, 1, 'user-cancelled turn does not auto-drain');
+
+      // Clear the paused queue item and start Turn 2 on Replica A, then steer from Replica B!
+      const pausedId = (await replicaB.get(chat.id)).queuedMessages![0].id;
+      await replicaB.removeQueuedMessage(chat.id, pausedId);
+
+      await replicaA.start(chat.id, { requestId: 'req-2', text: 'Second turn on A' }, runtimeFor('sess-a'));
+      const req2 = pilotInputRequestId(chat.id, 'req-2');
+      await until(() => pilot.inputs.has(req2), 'Turn 2 running on Replica A');
+
+      // 4. Steer on Replica B stops Replica A's turn and starts Turn 3 on Replica B.
+      await replicaB.start(chat.id, { requestId: 'req-steer', text: 'Steer from B', followUpBehavior: 'steer' }, runtimeFor('sess-b'));
+      const reqSteer = pilotInputRequestId(chat.id, 'req-steer');
+      await until(() => pilot.inputs.has(reqSteer), 'Steered turn running on Replica B');
+      assert.equal(pilot.inputs.get(req2)?.state, 'cancelled');
+      assert.equal(replicaA.active.has(chat.id), false);
+      assert.equal(replicaB.active.has(chat.id), true);
+
+      // 5. sendQueuedMessageNow on Replica A stops Replica B's turn and promotes the queued message immediately on Replica A.
+      const queuedOnA = await replicaA.enqueueMessage(chat.id, { requestId: 'req-now', text: 'Promote now from A' }, runtimeFor('sess-a').pilotAccess);
+      const promoteId = queuedOnA.queuedMessages![0].id;
+      await replicaA.sendQueuedMessageNow(chat.id, promoteId, runtimeFor('sess-a'));
+      const reqNow = pilotInputRequestId(chat.id, 'req-now');
+      await until(() => pilot.inputs.has(reqNow), 'Promoted queued message running on Replica A');
+      assert.equal(pilot.inputs.get(reqSteer)?.state, 'cancelled');
+      assert.equal(replicaB.active.has(chat.id), false);
+      assert.equal(replicaA.active.has(chat.id), true);
+
+      // 6. Cross-Pod remove on Replica B stops Replica A's active turn, cancels Pilot, and deletes the conversation cleanly.
+      await replicaB.remove(chat.id, runtimeFor('sess-b').pilotAccess);
+      await until(() => !replicaA.active.has(chat.id), 'Replica A ended deleted turn');
+      assert.equal(pilot.inputs.get(reqNow)?.state, 'cancelled');
+      assert.equal(conversations.chats.has(chat.id), false);
+      assert.equal(turns.grants.has(chat.id), false);
+
+      // 7a. Crashed-holder HTTP stop takeover: Replica A dies ungracefully (control bus silent + hold expired) ->
+      // Replica B's resumePilot + stop (matching POST /api/super-agent/chats/:id/stop) adopts the sealed grant,
+      // cancels Pilot directly, and cleans up the grant.
+      const chat2 = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat2.id, { requestId: 'req-crash', text: 'Turn before ungraceful crash' }, runtimeFor('sess-a'));
+      const reqCrash = pilotInputRequestId(chat2.id, 'req-crash');
+      await until(() => pilot.inputs.has(reqCrash), 'Crash test turn running on Replica A');
+
+      // Simulate ungraceful kill of Replica A: unregister its control handler, abort its dead socket, and expire its lease.
+      const crashedActive = replicaA.active.get(chat2.id)!;
+      await crashedActive.releaseControl?.();
+      crashedActive.releaseControl = undefined;
+      turns.holds.set(chat2.id, { holder: turns.holds.get(chat2.id)!.holder, heartbeatAt: Date.now() - PILOT_TURN_HOLD_TTL_MS - 1 });
+
+      await replicaB.resumePilot(chat2.id, runtimeFor('sess-b'));
+      // If frozen Replica A wakes up after lease takeover, renewHold fences and detaches it locally without touching B's hold.
+      await (replicaA as unknown as { renewHold(id: string, active: unknown): Promise<void> }).renewHold(chat2.id, crashedActive);
+      const stoppedAfterCrash = await replicaB.stop(chat2.id, undefined, 'cancelled', { userCancelled: true });
+      assert.equal(stoppedAfterCrash.state, 'cancelled');
+      assert.equal(pilot.inputs.get(reqCrash)?.state, 'cancelled', 'Replica B stopped the taken-over Pilot turn via sealed grant');
+      assert.equal(turns.grants.has(chat2.id), false, 'sealed grant was cleaned up');
+
+      // 7b. Crashed-holder detached stop fallback when Pilot cannot be picked up (stopDetachedPilot marks stopRequested).
+      const chat3 = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      await replicaA.start(chat3.id, { requestId: 'req-crash-offline', text: 'Turn before offline stop' }, runtimeFor('sess-a'));
+      const reqCrashOffline = pilotInputRequestId(chat3.id, 'req-crash-offline');
+      await until(() => pilot.inputs.has(reqCrashOffline), 'Offline crash test turn running on Replica A');
+      const crashedOffline = replicaA.active.get(chat3.id)!;
+      await crashedOffline.releaseControl?.();
+      crashedOffline.releaseControl = undefined;
+      turns.holds.set(chat3.id, { holder: turns.holds.get(chat3.id)!.holder, heartbeatAt: Date.now() - PILOT_TURN_HOLD_TTL_MS - 1 });
+
+      const detachedStopped = await replicaB.stop(chat3.id, undefined, 'cancelled', { userCancelled: true });
+      assert.equal(detachedStopped.state, 'cancelled');
+      assert.equal(detachedStopped.remote?.activeInput?.stopRequested, true);
+      await (replicaA as unknown as { renewHold(id: string, active: unknown): Promise<void> }).renewHold(chat3.id, crashedOffline);
+      pilot.finish(reqCrashOffline);
+    });
+  })));
+
+test('multi-replica (OPEND-6159): graceful replica close broadcasts turn-detached for immediate takeover and fences stale turn tokens', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, clusterB, turns, conversations, runtimeFor, grants }) => {
+      // Subscribe Replica B to turn-detached events just as CloudBridge does.
+      const detachedEvents: string[] = [];
+      const unsubDetached = await clusterB.subscribeTurnDetached((owner, chatId) => {
+        if (owner.workspaceId === CLUSTER_TEST_OWNER.workspaceId && owner.userId === CLUSTER_TEST_OWNER.userId) {
+          detachedEvents.push(chatId);
+          void replicaB.resumePilot(chatId, runtimeFor('sess-a'));
+        }
+      });
+
+      try {
+        const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+        await replicaA.start(chat.id, { requestId: 'req-rollout', text: 'Survive RollingUpdate' }, runtimeFor('sess-a'));
+        const reqRollout = pilotInputRequestId(chat.id, 'req-rollout');
+        await until(() => pilot.inputs.has(reqRollout), 'Turn running on Replica A before SIGTERM');
+
+        // Same-Pod fencing check before shutdown: a stale token ('999') on Replica A cannot overwrite the grant or save turn state.
+        const staleGrantSaved = await turns.replica('replica-a').saveGrant(
+          chat.id,
+          { ...turns.grants.get(chat.id)!, requestId: 'stale' },
+          '999',
+        );
+        assert.equal(staleGrantSaved, false, 'same-Pod stale turn token cannot overwrite the active grant');
+        await assert.rejects(
+          conversations.replica('replica-a').chats.save(conversations.stored(chat.id), { version: 1, turn: '999' }),
+          /CHAT_TURN_HELD_ELSEWHERE/,
+          'same-Pod stale turn token is fenced out of PostgreSQL chat writes',
+        );
+
+        // Simulate RollingUpdate SIGTERM on Pod A: replicaA.close() detaches without cancelling Pilot and broadcasts turn-detached.
+        const closeStartedAt = Date.now();
+        await replicaA.close();
+        await until(() => replicaB.active.has(chat.id), 'Replica B picked up the detached turn immediately via turn-detached');
+        assert.ok(Date.now() - closeStartedAt < 1000, 'takeover happened immediately instead of waiting for 60s scan');
+        assert.deepEqual(detachedEvents, [chat.id]);
+        assert.equal(pilot.cancels, 0, 'Pilot input kept running uninterrupted across Pod A shutdown');
+        assert.deepEqual(grants.adopted, ['grant-1']);
+
+        pilot.emit(reply('1', 'Completed seamlessly on Replica B.'));
+        pilot.finish(reqRollout, 'completed');
+        const done = await replicaB.waitForChat(chat.id);
+        assert.equal(done.state, 'idle');
+        assert.ok(done.messages.some(m => m.text === 'Completed seamlessly on Replica B.'));
+      } finally {
+        await unsubDetached();
+      }
+    });
+  })));

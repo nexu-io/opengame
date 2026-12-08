@@ -165,7 +165,19 @@ import { pilotClient } from './cloud/pilot/client.ts';
 import { CloudTurnError, cloudModelAcceptsImages, listGrantedCloudModels, resolveCloudTurnModel, splitModelValue } from './cloud/pilot/models.ts';
 import { conversationDigest } from './conversation-digest.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
-import { chatStreamSnapshot, chatStreamUpdate, type ChatStreamState } from '../shared/super-agent-stream.ts';
+import {
+  applyChatPatch,
+  chatStreamSnapshot,
+  chatStreamUpdate,
+  type ChatStreamState,
+  type SuperAgentChatPatch,
+} from '../shared/super-agent-stream.ts';
+import type {
+  SuperAgentControlCommand,
+  SuperAgentControlResult,
+  SuperAgentOwnerCluster,
+  SuperAgentStreamPacket,
+} from '../src/contracts/super-agent-cluster.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
 import {
   cancelPilotInput,
@@ -284,6 +296,8 @@ type ApprovalDecision =
   | { accepted: false; reason: 'declined' | 'timed_out' | 'forbidden' | 'aborted' | 'stopped'; timeoutMs?: number };
 
 interface ActiveSuperAgentChat {
+  holdToken?: string;
+  releaseControl?: () => Promise<void>;
   pilotGrant?: PilotGrantLease;
   /** A cloud turn's attachments for Pilot, checked when the turn started (OPEND-6095). */
   pilotAttachments?: PilotTurnDeps['attachments'];
@@ -2488,6 +2502,38 @@ function mergeStoredChat(chat: SuperAgentChat, base: StoredChatBase, stored: Sto
 
 /** How often a process renews its holds on running turns; well within `PILOT_TURN_HOLD_TTL_MS`. */
 const PILOT_TURN_HEARTBEAT_MS = 15_000;
+/** Safety reconcile poll interval for cross-replica SSE subscribers when Redis Pub/Sub is active. */
+const CLUSTER_EXTERNAL_RECONCILE_MS = 15_000;
+
+interface RemoteStreamMirror {
+  chat?: SuperAgentChat;
+  holdToken?: string;
+  lastEventId?: string;
+  lastPacketAt: number;
+  lastSyncReqAt: number;
+  unsubscribePromise?: Promise<() => Promise<void>>;
+  closed?: boolean;
+}
+
+const boundClusters = new Map<string, SuperAgentOwnerCluster>();
+const boundPilotAccessResolvers = new Map<string, (sessionKey: string) => PilotAccess>();
+
+/** Binds a cross-replica stream/control coordinator to `directory`; call before conversations in `directory` are first used. */
+export function setSuperAgentCluster(directory: string, cluster: SuperAgentOwnerCluster | undefined): void {
+  const resolved = path.resolve(directory);
+  if (cluster) boundClusters.set(resolved, cluster);
+  else boundClusters.delete(resolved);
+}
+
+/** Binds a `sessionKey -> PilotAccess` resolver to `directory` so queued messages can drain across replicas. */
+export function setSuperAgentPilotAccessResolver(
+  directory: string,
+  resolver: ((sessionKey: string) => PilotAccess) | undefined,
+): void {
+  const resolved = path.resolve(directory);
+  if (resolver) boundPilotAccessResolvers.set(resolved, resolver);
+  else boundPilotAccessResolvers.delete(resolved);
+}
 
 export class SuperAgentConversations {
   readonly store: WorkspaceStore;
@@ -2495,6 +2541,10 @@ export class SuperAgentConversations {
   private readonly turns: PilotTurnStore;
   /** Where conversations, preferences and upload records are kept: the disk, or PostgreSQL in the cloud. */
   private readonly stores: ConversationStores;
+  /** Optional cross-replica coordinator for SSE fan-out, control commands, and queued session keys (OPEND-6159). */
+  private readonly cluster?: SuperAgentOwnerCluster;
+  /** Rebuilds Pilot access for a session key when draining a message queued via another replica (OPEND-6159). */
+  private readonly pilotAccessForSession?: (sessionKey: string) => PilotAccess;
   /** Each conversation object's stored version when it was read or last saved, so a save does not overwrite a newer one. */
   private readonly chatBases = new WeakMap<SuperAgentChat, StoredChatBase>();
   /** When renewing a running turn's hold started failing; cleared once it succeeds. */
@@ -2504,6 +2554,8 @@ export class SuperAgentConversations {
   private starting = new Set<string>();
   /** Turns a start or pick-up holds while it prepares them; the heartbeat renews these holds until the turn runs. */
   private readonly preparing = new Set<string>();
+  private readonly preparingHoldTokens = new Map<string, string>();
+  private holdSeq = 0;
   private startingPilot = new Map<string, { access: PilotAccess; abort: AbortController }>();
   private queuedPilot = new Map<string, { chatId: string; access: PilotAccess }>();
   private steering = new Set<string>();
@@ -2511,6 +2563,12 @@ export class SuperAgentConversations {
   /** What the last event of each subscribed conversation carried; the next event sends only what changed. */
   private streamStates = new Map<string, ChatStreamState>();
   private streamEventSeq = 0;
+  /** Stream patch base tracked by the turn-holding replica for cross-replica Redis Pub/Sub fan-out. */
+  private clusterStreamStates = new Map<string, ChatStreamState>();
+  private clusterStreamSeq = 0;
+  private forceFullClusterSnapshot = new Set<string>();
+  /** Ref-counted remote SSE mirrors on non-holder replicas while local browsers subscribe to `/events`. */
+  private remoteMirrors = new Map<string, RemoteStreamMirror>();
   private emitTimers = new Map<string, NodeJS.Timeout>();
   private heartbeatTimer: NodeJS.Timeout;
   /** Preference updates run one at a time so each merges onto the previous write. */
@@ -2545,6 +2603,9 @@ export class SuperAgentConversations {
     this.store = store.workspaceStore ?? store;
     this.turns = pilotTurnStoreFor(this.store, this.root);
     this.stores = conversationStoresFor(this.store, this.root);
+    const resolvedDir = path.resolve(this.store.directory);
+    this.cluster = boundClusters.get(resolvedDir);
+    this.pilotAccessForSession = boundPilotAccessResolvers.get(resolvedDir);
     this.options = options;
     this.heartbeatTimer = setInterval(() => {
       void this.renewHolds();
@@ -2556,10 +2617,121 @@ export class SuperAgentConversations {
             res.write(': ping\n\n');
           }
         }
-        if (!set.size) this.listeners.delete(id);
+        if (!set.size) {
+          this.listeners.delete(id);
+          this.streamStates.delete(id);
+          this.releaseRemoteMirrorIfUnused(id);
+        }
       }
     }, PILOT_TURN_HEARTBEAT_MS);
     this.heartbeatTimer.unref();
+  }
+
+  private nextHoldToken(): string {
+    this.holdSeq += 1;
+    return String(this.holdSeq);
+  }
+
+  private controlResultError(result: SuperAgentControlResult): Error {
+    if (!('message' in result)) return new Error('Unexpected control result');
+    if (typeof result.status === 'number' && typeof result.code === 'string') {
+      return new CloudTurnError(result.status, result.code, result.message);
+    }
+    const err = new Error(result.message);
+    if (typeof result.status === 'number') (err as Error & { status?: number }).status = result.status;
+    if (typeof result.code === 'string') (err as Error & { code?: string }).code = result.code;
+    return err;
+  }
+
+  private async attachChatControl(id: string, holdToken: string): Promise<(() => Promise<void>) | undefined> {
+    if (!this.cluster) return undefined;
+    return this.cluster.handleChatControl(id, async (command: SuperAgentControlCommand) => {
+      const active = this.active.get(id);
+      const ownsActive = active?.holdToken === holdToken;
+      const ownsPreparing = !active && this.preparingHoldTokens.get(id) === holdToken;
+      if (!ownsActive && !ownsPreparing) return null;
+
+      if (command.kind === 'sync-snapshot') {
+        if (!active || active.stopped || active.deleted) return null;
+        const stored = await this.stores.chats.read(id).catch(() => null);
+        if (!stored) {
+          this.endTurnOfDeletedChat(active);
+          return null;
+        }
+        const base = this.chatBases.get(active.chat);
+        if (!base || stored.version !== base.version) {
+          await this.enqueuePersistWrite(active);
+          if (!active.stopped && !active.deleted) {
+            this.forceFullClusterSnapshot.add(id);
+            this.scheduleNotify(active, true);
+          }
+        } else {
+          this.forceFullClusterSnapshot.add(id);
+          this.scheduleNotify(active, true);
+        }
+        return null;
+      }
+
+      if (command.kind === 'stop') {
+        if (ownsActive && active) {
+          const chat = await this.stop(id, undefined, 'cancelled', {
+            skipAutoDequeue: command.skipAutoDequeue,
+            userCancelled: command.userCancelled ?? true,
+          });
+          return { ok: true, chat: chat as unknown as StoredChat };
+        }
+        this.startingPilot.get(id)?.abort.abort();
+        for (let i = 0; i < 40 && this.preparingHoldTokens.get(id) === holdToken; i += 1) {
+          await delay(25);
+        }
+        return { ok: true };
+      }
+
+      if (command.kind === 'approve') {
+        if (!ownsActive) return { ok: false, message: 'Approval is no longer pending' };
+        const chat = await this.answer(id, command.approvalId, command.accepted, command.alwaysAllow);
+        return { ok: true, chat: chat as unknown as StoredChat };
+      }
+
+      if (command.kind === 'remove') {
+        this.startingPilot.get(id)?.abort.abort();
+        for (const [queueId, queued] of this.queuedPilot) {
+          if (queued.chatId === id) this.queuedPilot.delete(queueId);
+        }
+        if (ownsActive && active) {
+          active.deleted = true;
+          if (active.persistTimer) {
+            clearTimeout(active.persistTimer);
+            active.persistTimer = undefined;
+          }
+          active.persistDirty = false;
+          await this.stop(id, undefined, 'cancelled', { skipAutoDequeue: true, userCancelled: true });
+          if (active.inFlightTools.size) {
+            await Promise.allSettled([...active.inFlightTools]);
+          }
+          await active.writes.catch(() => {});
+        } else {
+          for (let i = 0; i < 40 && this.preparingHoldTokens.get(id) === holdToken; i += 1) {
+            await delay(25);
+          }
+        }
+        const set = this.listeners.get(id);
+        if (set) {
+          for (const res of set) res.end();
+          this.listeners.delete(id);
+          this.streamStates.delete(id);
+        }
+        this.releaseRemoteMirrorIfUnused(id);
+        const timer = this.emitTimers.get(id);
+        if (timer) {
+          clearTimeout(timer);
+          this.emitTimers.delete(id);
+        }
+        return { ok: true };
+      }
+
+      return null;
+    });
   }
 
   /** Renews this process's holds on the turns it runs and on those it is still preparing. */
@@ -2570,7 +2742,9 @@ export class SuperAgentConversations {
     }
     // A hold lost while preparing is found when the turn's grant is saved or the turn is created, which then fail.
     for (const id of this.preparing) {
-      if (!this.active.has(id)) renewals.push(this.turns.hold(id).catch(() => false));
+      if (!this.active.has(id)) {
+        renewals.push(this.turns.hold(id, this.preparingHoldTokens.get(id)).catch(() => false));
+      }
     }
     await Promise.all(renewals);
   }
@@ -2582,7 +2756,7 @@ export class SuperAgentConversations {
   private async renewHold(id: string, active: ActiveSuperAgentChat): Promise<void> {
     let held: boolean;
     try {
-      held = await this.turns.hold(id);
+      held = await this.turns.hold(id, active.holdToken);
       if (held) this.holdRenewedAt.set(active, Date.now());
     } catch {
       // The write is retried at the next heartbeat. Without a confirmed renewal the hold was last confirmed at least
@@ -2599,7 +2773,7 @@ export class SuperAgentConversations {
   private async letTurnGo(id: string, active: ActiveSuperAgentChat): Promise<void> {
     if (active.stopped || this.active.get(id) !== active) return;
     console.warn('[super-agent] Another process took over the turn', { chatId: id });
-    if (active.runtimeId === PILOT_RUNTIME_ID) await this.detachPilot(active).catch(() => {});
+    if (active.runtimeId === PILOT_RUNTIME_ID) await this.detachPilot(active, false).catch(() => {});
   }
 
   /**
@@ -2612,24 +2786,25 @@ export class SuperAgentConversations {
     lease: PilotGrantLease,
     owner: Pick<StoredPilotGrant, 'requestId' | 'sessionKey'>,
     access: Pick<PilotAccess, 'discard'>,
+    holdToken?: string,
   ): Promise<PilotGrantLease> {
     // A grant that cannot be opened here cannot be revoked here either; it lapses at its expiry.
     const replaced = await this.turns.readGrant(id).catch(() => null);
     const stored: StoredPilotGrant = { ...owner, grant: lease.grant, savedAt: Date.now() };
     // A process that lost the hold while preparing the turn keeps nothing, and leaves the grant the turn's new
     // holder keeps.
-    if (!(await this.turns.saveGrant(id, stored))) throw new Error(TURN_HELD_ELSEWHERE);
+    if (!(await this.turns.saveGrant(id, stored, holdToken))) throw new Error(TURN_HELD_ELSEWHERE);
     if (replaced && replaced.grant.id !== lease.grant.id) await access.discard(replaced.grant);
-    return this.endsWithStoredGrant(id, lease);
+    return this.endsWithStoredGrant(id, lease, holdToken);
   }
 
-  private endsWithStoredGrant(id: string, lease: PilotGrantLease): PilotGrantLease {
+  private endsWithStoredGrant(id: string, lease: PilotGrantLease, holdToken?: string): PilotGrantLease {
     return {
       ...lease,
       revoke: async () => {
         // A process that lost the turn leaves the grant to the one that took it over, which renews it now. When
         // that cannot be checked, the grant only stops being renewed here; the scan revokes it once the turn ended.
-        if (await this.turns.heldElsewhere(id).catch(() => true)) {
+        if (await this.turns.heldElsewhere(id, holdToken).catch(() => true)) {
           lease.release();
           return;
         }
@@ -2844,7 +3019,7 @@ export class SuperAgentConversations {
    */
   private async saveChat(
     chat: SuperAgentChat,
-    options: { versionOf?: SuperAgentChat; created?: boolean; turn?: boolean } = {},
+    options: { versionOf?: SuperAgentChat; created?: boolean; turn?: boolean | string } = {},
   ): Promise<void> {
     const versionOf = options.versionOf ?? chat;
     const base = this.chatBases.get(versionOf);
@@ -2865,7 +3040,7 @@ export class SuperAgentConversations {
     const id = active.chat.id;
     for (let attempt = 1; ; attempt += 1) {
       try {
-        await this.saveChat(snapshot, { versionOf: active.chat, turn: true });
+        await this.saveChat(snapshot, { versionOf: active.chat, turn: active.holdToken ?? true });
         return false;
       } catch (error) {
         const code = error instanceof Error ? error.message : '';
@@ -3349,6 +3524,7 @@ export class SuperAgentConversations {
     for (const [queueId, queued] of this.queuedPilot) {
       if (queued.chatId === id) this.queuedPilot.delete(queueId);
     }
+    await this.cluster?.clearQueuedSessions(id).catch(() => {});
     const live = this.active.get(id);
     if (live) {
       live.deleted = true;
@@ -3362,6 +3538,8 @@ export class SuperAgentConversations {
         await Promise.allSettled([...live.inFlightTools]);
       }
       await live.writes.catch(() => {});
+    } else if (this.cluster && isSuperAgentId(id) && await this.turns.heldElsewhere(id).catch(() => false)) {
+      await this.cluster.requestChatControl(id, { kind: 'remove' }).catch(() => null);
     }
     // A grant kept for a turn no process follows here ends with its conversation.
     // Without Pilot access here the row stays, so the scan revokes the grant with the session it was issued under.
@@ -3376,7 +3554,9 @@ export class SuperAgentConversations {
     if (set) {
       for (const res of set) res.end();
       this.listeners.delete(id);
+      this.streamStates.delete(id);
     }
+    this.releaseRemoteMirrorIfUnused(id);
     const timer = this.emitTimers.get(id);
     if (timer) {
       clearTimeout(timer);
@@ -3856,6 +4036,73 @@ export class SuperAgentConversations {
     return result.id;
   }
 
+  private ensureRemoteMirror(id: string): RemoteStreamMirror | undefined {
+    if (!this.cluster) return undefined;
+    const existing = this.remoteMirrors.get(id);
+    if (existing && !existing.closed) return existing;
+    const mirror: RemoteStreamMirror = { lastPacketAt: 0, lastSyncReqAt: 0 };
+    this.remoteMirrors.set(id, mirror);
+    const subPromise = this.cluster.subscribeStream(id, packet => {
+      this.onClusterStreamPacket(id, mirror, packet);
+    });
+    mirror.unsubscribePromise = subPromise;
+    void subPromise.then(
+      unsubscribe => {
+        if (mirror.closed) void unsubscribe().catch(() => {});
+      },
+      () => {
+        if (this.remoteMirrors.get(id) === mirror) this.remoteMirrors.delete(id);
+      },
+    );
+    return mirror;
+  }
+
+  private releaseRemoteMirrorIfUnused(id: string): void {
+    if (this.listeners.get(id)?.size) return;
+    const mirror = this.remoteMirrors.get(id);
+    if (!mirror) return;
+    this.remoteMirrors.delete(id);
+    mirror.closed = true;
+    void mirror.unsubscribePromise?.then(unsubscribe => unsubscribe()).catch(() => {});
+  }
+
+  private onClusterStreamPacket(id: string, mirror: RemoteStreamMirror, packet: SuperAgentStreamPacket): void {
+    if (mirror.closed || this.remoteMirrors.get(id) !== mirror) return;
+    if (this.active.has(id) || !this.listeners.get(id)?.size) return;
+    let nextMirrorChat: SuperAgentChat | null = null;
+    try {
+      if (packet.event === 'chat') {
+        nextMirrorChat = JSON.parse(packet.data) as SuperAgentChat;
+      } else if (mirror.chat && mirror.holdToken === packet.holdToken) {
+        const patch = JSON.parse(packet.data) as SuperAgentChatPatch;
+        if (mirror.lastEventId === patch.base) {
+          nextMirrorChat = applyChatPatch(mirror.chat, patch);
+        }
+      }
+    } catch {
+      nextMirrorChat = null;
+    }
+
+    if (!nextMirrorChat) {
+      const now = Date.now();
+      if (now - mirror.lastSyncReqAt >= 250) {
+        mirror.lastSyncReqAt = now;
+        void this.cluster?.requestStreamSync(id).catch(() => {});
+      }
+      return;
+    }
+
+    mirror.chat = nextMirrorChat;
+    mirror.holdToken = packet.holdToken;
+    mirror.lastEventId = packet.eventId;
+    mirror.lastPacketAt = Date.now();
+
+    const localSnapshot: SuperAgentChat = { ...nextMirrorChat };
+    localSnapshot.intent = inferSuperAgentIntent(localSnapshot);
+    this.syncProjectDir(localSnapshot);
+    this.deliverLocalStream(id, localSnapshot);
+  }
+
   async subscribe(id: string, res: ServerResponse): Promise<void> {
     const snapshot = await this.get(id);
     res.writeHead(200, {
@@ -3869,8 +4116,11 @@ export class SuperAgentConversations {
       this.listeners.set(id, set);
     }
     set.add(res);
+    const mirror = this.ensureRemoteMirror(id);
     // A running conversation is sent as of its last event, so the next change can follow as a patch.
-    const streamState = this.active.has(id) ? this.streamStates.get(id) : undefined;
+    const streamState = (this.active.has(id) || Boolean(mirror?.lastEventId))
+      ? this.streamStates.get(id)
+      : undefined;
     if (streamState) {
       res.write(`id: ${streamState.eventId}\nevent: chat\ndata: ${chatStreamSnapshot(streamState)}\n\n`);
     } else {
@@ -3892,9 +4142,28 @@ export class SuperAgentConversations {
       externalPoll = setTimeout(() => {
         externalPoll = undefined;
         if (res.destroyed || this.active.has(id)) return;
+        const activeMirror = this.remoteMirrors.get(id);
+        if (this.cluster && activeMirror && Date.now() - activeMirror.lastPacketAt < CLUSTER_EXTERNAL_RECONCILE_MS) {
+          scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+          return;
+        }
         void this.readChat(id, false)
           .then(latest => {
             if (res.destroyed || this.active.has(id)) return;
+            const activeExternally = latest.state === 'running' || latest.state === 'waiting';
+            if (this.cluster) {
+              const latestMirror = this.remoteMirrors.get(id);
+              if (!latestMirror || Date.now() - latestMirror.lastPacketAt >= CLUSTER_EXTERNAL_RECONCILE_MS) {
+                if (latest.updatedAt > lastUpdatedAt || latest.state !== lastState) {
+                  lastUpdatedAt = latest.updatedAt;
+                  lastState = latest.state;
+                  this.deliverLocalStream(id, latest);
+                }
+                if (activeExternally) void this.cluster.requestStreamSync(id).catch(() => {});
+              }
+              if (activeExternally) scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+              return;
+            }
             if (latest.updatedAt !== lastUpdatedAt || latest.state !== lastState) {
               lastUpdatedAt = latest.updatedAt;
               lastState = latest.state;
@@ -3902,19 +4171,27 @@ export class SuperAgentConversations {
                 res.write(`event: chat\ndata: ${JSON.stringify(latest)}\n\n`);
               }
             }
-            const activeExternally = latest.state === 'running' || latest.state === 'waiting';
             scheduleExternalPoll(activeExternally ? 1000 : 3000);
           })
           .catch(() => {
             if (!res.destroyed && !this.active.has(id)) {
-              scheduleExternalPoll(3000);
+              scheduleExternalPoll(this.cluster ? CLUSTER_EXTERNAL_RECONCILE_MS : 3000);
             }
           });
       }, delayMs);
       externalPoll.unref();
     };
     if (!this.active.has(id) && (snapshot.state === 'running' || snapshot.state === 'waiting')) {
-      scheduleExternalPoll(1000);
+      if (this.cluster) {
+        if (!mirror?.lastEventId) {
+          void mirror?.unsubscribePromise
+            ?.then(() => this.cluster?.requestStreamSync(id))
+            .catch(() => {});
+        }
+        scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+      } else {
+        scheduleExternalPoll(1000);
+      }
     }
     const detach = () => {
       stopExternalPoll();
@@ -3924,6 +4201,7 @@ export class SuperAgentConversations {
         if (!current.size) {
           this.listeners.delete(id);
           this.streamStates.delete(id);
+          this.releaseRemoteMirrorIfUnused(id);
         }
       }
     };
@@ -3939,7 +4217,7 @@ export class SuperAgentConversations {
     });
   }
 
-  private broadcast(id: string, snapshot: SuperAgentChat) {
+  private deliverLocalStream(id: string, snapshot: SuperAgentChat): void {
     const set = this.listeners.get(id);
     if (!set || !set.size) {
       this.streamStates.delete(id);
@@ -3955,6 +4233,39 @@ export class SuperAgentConversations {
       if (res.destroyed) set.delete(res);
       else if (res.writableLength < 2 * 1024 * 1024) res.write(payload);
     }
+  }
+
+  private publishClusterStream(id: string, snapshot: SuperAgentChat): void {
+    if (!this.cluster) return;
+    const active = this.active.get(id);
+    if (active) {
+      const forceFull = this.forceFullClusterSnapshot.delete(id);
+      this.clusterStreamSeq += 1;
+      const prevState = forceFull ? undefined : this.clusterStreamStates.get(id);
+      const { state, update } = chatStreamUpdate(prevState, snapshot, String(this.clusterStreamSeq));
+      this.clusterStreamStates.set(id, state);
+      void this.cluster.publishStream(id, {
+        holdToken: active.holdToken ?? '',
+        eventId: state.eventId,
+        event: update.event,
+        data: update.data,
+      }).catch(() => {});
+      return;
+    }
+    if (snapshot.state !== 'running' && snapshot.state !== 'waiting') {
+      this.clusterStreamSeq += 1;
+      void this.cluster.publishStream(id, {
+        holdToken: '',
+        eventId: String(this.clusterStreamSeq),
+        event: 'chat',
+        data: JSON.stringify(snapshot),
+      }).catch(() => {});
+    }
+  }
+
+  private broadcast(id: string, snapshot: SuperAgentChat) {
+    this.deliverLocalStream(id, snapshot);
+    this.publishClusterStream(id, snapshot);
   }
 
   private scheduleNotify(active: ActiveSuperAgentChat, immediate = false) {
@@ -4051,6 +4362,8 @@ export class SuperAgentConversations {
 
   /** The in-memory record of a running turn. The turn is stopped `limitMs` after `startedAt`, at once if that has passed. */
   private newActiveTurn(chat: SuperAgentChat, init: {
+    holdToken?: string;
+    releaseControl?: () => Promise<void>;
     turnOptions?: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval'>;
     pilotGrant?: PilotGrantLease;
     pilotAttachments?: PilotTurnDeps['attachments'];
@@ -4064,6 +4377,8 @@ export class SuperAgentConversations {
     let finish = () => {};
     const done = new Promise<void>(resolve => { finish = resolve; });
     return {
+      ...(init.holdToken ? { holdToken: init.holdToken } : {}),
+      ...(init.releaseControl ? { releaseControl: init.releaseControl } : {}),
       pilotGrant: init.pilotGrant,
       ...(init.pilotAttachments ? { pilotAttachments: init.pilotAttachments } : {}),
       chat,
@@ -4134,21 +4449,85 @@ export class SuperAgentConversations {
         throw new Error('This Agent is already working');
       }
     }
-    if (this.active.has(id)) throw new Error('This Agent is already working');
-    if (this.starting.has(id)) throw new Error('This Agent is already working');
-    if (this.steering.has(id)) throw new Error('Switching to your latest message…');
+    if (this.active.has(id)) {
+      if (input.followUpBehavior === 'queue') {
+        return await this.enqueueMessage(id, input, runtime.pilotAccess);
+      }
+      throw new Error('This Agent is already working');
+    }
+    if (this.starting.has(id) || this.steering.has(id)) {
+      if (input.followUpBehavior === 'queue') {
+        const current = await this.get(id);
+        if (isReplay(current, input.requestId, requestHash)) return current;
+        const queued = await this.enqueueMessage(id, input, runtime.pilotAccess);
+        if (
+          !this.starting.has(id)
+          && !this.steering.has(id)
+          && !this.active.has(id)
+          && queued.state === 'idle'
+          && !(await this.turns.heldElsewhere(id))
+        ) {
+          void this.drainNextQueued(id, runtime);
+        }
+        return queued;
+      }
+      throw new Error(this.steering.has(id) ? 'Switching to your latest message…' : 'This Agent is already working');
+    }
     this.starting.add(id);
     const pilotAccess = runtime.pilotAccess;
     const startingPilot = pilotAccess ? { access: pilotAccess, abort: new AbortController() } : undefined;
     if (startingPilot) this.startingPilot.set(id, startingPilot);
     let pilotGrant: PilotGrantLease | undefined;
+    const holdToken = this.nextHoldToken();
+    let releaseControl: (() => Promise<void>) | undefined;
     // Set while this call holds the turn and has not handed the hold to a running turn yet.
     let holding = false;
     try {
       if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
-      if (!(await this.turns.hold(id))) throw new Error(TURN_HELD_ELSEWHERE);
+      let acquiredHold = await this.turns.hold(id, holdToken);
+      if (!acquiredHold) {
+        if (!this.cluster) throw new Error(TURN_HELD_ELSEWHERE);
+        const current = await this.get(id);
+        if (isReplay(current, input.requestId, requestHash)) return current;
+        if (input.followUpBehavior === 'queue') {
+          const queued = await this.enqueueMessage(id, input, runtime.pilotAccess);
+          if (queued.state === 'idle' && !(await this.turns.heldElsewhere(id))) {
+            this.starting.delete(id);
+            void this.drainNextQueued(id, runtime);
+          }
+          return queued;
+        }
+        if (input.followUpBehavior === 'steer') {
+          if (this.steering.has(id)) {
+            throw new Error('Switching to your latest message…');
+          }
+          this.steering.add(id);
+          try {
+            const ack = await this.cluster.requestChatControl(id, {
+              kind: 'stop',
+              skipAutoDequeue: true,
+              userCancelled: true,
+            });
+            if (ack && !ack.ok) throw this.controlResultError(ack);
+            if (!ack && !(await this.turns.heldElsewhere(id))) {
+              await this.stopDetachedPilot(id);
+            }
+            for (let waitAttempt = 0; waitAttempt < 40 && !acquiredHold; waitAttempt += 1) {
+              acquiredHold = await this.turns.hold(id, holdToken);
+              if (!acquiredHold) await delay(25);
+            }
+          } finally {
+            this.steering.delete(id);
+          }
+          if (!acquiredHold) throw new Error('This Agent is already working');
+        } else {
+          throw new Error('This Agent is already working');
+        }
+      }
       holding = true;
       this.preparing.add(id);
+      this.preparingHoldTokens.set(id, holdToken);
+      releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
@@ -4166,7 +4545,7 @@ export class SuperAgentConversations {
           pilotGrant = await this.keepPilotGrant(id, pilotGrant, {
             requestId: pilotInputRequestId(id, input.requestId),
             sessionKey: pilotAccess!.sessionKey!,
-          }, pilotAccess!).catch(async error => {
+          }, pilotAccess!, holdToken).catch(async error => {
             await pilotGrant!.revoke();
             // Revoked here; the failed start must not revoke it a second time.
             pilotGrant = undefined;
@@ -4331,10 +4710,12 @@ export class SuperAgentConversations {
 
       // Preparing the turn may have outlasted the hold taken at the start; another process that took it over since
       // runs the conversation, so this turn does not start. Checked before the turn exists, so nothing is left running.
-      if (!(await this.turns.hold(id))) throw new Error(TURN_HELD_ELSEWHERE);
+      if (!(await this.turns.hold(id, holdToken))) throw new Error(TURN_HELD_ELSEWHERE);
       const activeAgentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
       const startedAt = Date.now();
       const active = this.newActiveTurn(chat, {
+        holdToken,
+        releaseControl,
         pilotGrant,
         pilotAttachments: pilotAttachmentList,
         turnOptions: input,
@@ -4351,6 +4732,7 @@ export class SuperAgentConversations {
       });
       this.active.set(id, active);
       holding = false;
+      releaseControl = undefined;
       if (resolvedRuntimeId !== PILOT_RUNTIME_ID) {
         active.unsubscribeMediaProgress = subscribeCapabilityProgress(id, event => {
           if (active.stopped || active.deleted) return;
@@ -4431,6 +4813,9 @@ export class SuperAgentConversations {
         ...(input.mode && SUPER_AGENT_MODE_IDS.includes(input.mode) ? { mode: input.mode } : {}),
       }, true);
       await this.persist(active, true);
+      if (internalOptions?.consumeQueuedId) {
+        void this.cluster?.deleteQueuedSession(id, internalOptions.consumeQueuedId).catch(() => {});
+      }
 
       void this.run(active, runInput, runtime).catch(error => {
         if (active.stopped || this.active.get(id) !== active) return;
@@ -4443,7 +4828,9 @@ export class SuperAgentConversations {
       throw error;
     } finally {
       this.preparing.delete(id);
-      if (holding) await this.turns.release(id).catch(() => {});
+      this.preparingHoldTokens.delete(id);
+      if (releaseControl) await releaseControl().catch(() => {});
+      if (holding) await this.turns.release(id, holdToken).catch(() => {});
       this.startingPilot.delete(id);
       this.starting.delete(id);
     }
@@ -4480,6 +4867,9 @@ export class SuperAgentConversations {
     chat.updatedAt = Date.now();
     await this.saveChat(chat);
     this.broadcast(chat.id, chat);
+    if (!this.active.has(chat.id) && this.cluster && (chat.state === 'running' || chat.state === 'waiting')) {
+      void this.cluster.requestStreamSync(chat.id).catch(() => {});
+    }
     return chat;
   }
 
@@ -4490,10 +4880,17 @@ export class SuperAgentConversations {
     const sanitizedContextTags = validateTurnInput(input);
     const sanitizedSegments = sanitizePromptSegments(input.segments);
     const sanitizedAttachments = sanitizeSuperAgentAttachments(input.attachments);
-    await this.assertNotOwnedExternally(id);
-    let queuedId: string | undefined;
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (!this.cluster) await this.assertNotOwnedExternally(id);
+    const nextQueuedId = randomUUID();
+    let recordedQueued = false;
+    if (pilotAccess?.sessionKey && this.cluster) {
+      await this.cluster.saveQueuedSession(id, nextQueuedId, pilotAccess.sessionKey);
+    }
     try {
-      return await this.changeChat(id, chat => {
+      const saved = await this.changeChat(id, chat => {
+        recordedQueued = false;
+        this.queuedPilot.delete(nextQueuedId);
         if (chat.queuedMessages?.some(item => item.requestId === input.requestId)) return false;
         if ((chat.queuedMessages?.length ?? 0) >= 50) {
           throw new Error('Queue limit reached (max 50 messages)');
@@ -4503,7 +4900,7 @@ export class SuperAgentConversations {
         const trimmedReasoning = typeof input.reasoning === 'string' ? input.reasoning.trim() : undefined;
         const trimmedDir = clientDirectory(input.workingDir);
         const item: SuperAgentQueuedMessage = {
-          id: randomUUID(),
+          id: nextQueuedId,
           requestId: input.requestId,
           text: input.text,
           ...(input.hiddenInstructions?.trim() ? { hiddenInstructions: input.hiddenInstructions.trim() } : {}),
@@ -4520,14 +4917,22 @@ export class SuperAgentConversations {
           createdAt: now,
           updatedAt: now,
         };
-        // A retry queues a new item; the Pilot access recorded for the earlier one goes with it.
-        if (queuedId) this.queuedPilot.delete(queuedId);
-        queuedId = item.id;
+        recordedQueued = true;
         if (pilotAccess) this.queuedPilot.set(item.id, { chatId: id, access: pilotAccess });
         chat.queuedMessages = [...(chat.queuedMessages ?? []), item];
       });
+      if (!recordedQueued) {
+        this.queuedPilot.delete(nextQueuedId);
+        if (pilotAccess?.sessionKey && this.cluster) {
+          void this.cluster.deleteQueuedSession(id, nextQueuedId).catch(() => {});
+        }
+      }
+      return saved;
     } catch (error) {
-      if (queuedId) this.queuedPilot.delete(queuedId);
+      this.queuedPilot.delete(nextQueuedId);
+      if (pilotAccess?.sessionKey && this.cluster) {
+        await this.cluster.deleteQueuedSession(id, nextQueuedId).catch(() => {});
+      }
       throw error;
     }
   }
@@ -4539,7 +4944,8 @@ export class SuperAgentConversations {
   ): Promise<SuperAgentChat> {
     const hasContextTags = Array.isArray(patch.contextTags);
     const sanitizedContextTags = validateTurnInput(patch, { requireRequestId: false });
-    await this.assertNotOwnedExternally(id);
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (!this.cluster) await this.assertNotOwnedExternally(id);
     return this.changeChat(id, chat => {
       const item = chat.queuedMessages?.find(entry => entry.id === queueId);
       if (!item) throw new Error('Queued message is no longer pending');
@@ -4600,7 +5006,8 @@ export class SuperAgentConversations {
   }
 
   async removeQueuedMessage(id: string, queueId: string): Promise<SuperAgentChat> {
-    await this.assertNotOwnedExternally(id);
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (!this.cluster) await this.assertNotOwnedExternally(id);
     const saved = await this.changeChat(id, chat => {
       const prev = chat.queuedMessages ?? [];
       const remaining = prev.filter(item => item.id !== queueId);
@@ -4608,6 +5015,7 @@ export class SuperAgentConversations {
       chat.queuedMessages = remaining.length ? remaining : undefined;
     });
     this.queuedPilot.delete(queueId);
+    await this.cluster?.deleteQueuedSession(id, queueId).catch(() => {});
     return saved;
   }
 
@@ -4616,7 +5024,8 @@ export class SuperAgentConversations {
     queueId: string,
     runtime: SuperAgentRuntimeContext,
   ): Promise<SuperAgentChat> {
-    await this.assertNotOwnedExternally(id);
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (!this.cluster) await this.assertNotOwnedExternally(id);
     const live = this.active.get(id);
     const chat = live ? live.chat : await this.get(id);
     const item = chat.queuedMessages?.find(entry => entry.id === queueId);
@@ -4630,10 +5039,14 @@ export class SuperAgentConversations {
     if (!chat || chat.state !== 'idle' || !chat.queuedMessages?.length) return;
     const next = chat.queuedMessages[0];
     try {
+      let pilotAccess = this.queuedPilot.get(next.id)?.access;
+      if (!pilotAccess && this.cluster && this.pilotAccessForSession) {
+        const sessionKey = await this.cluster.readQueuedSession(id, next.id).catch(() => null);
+        if (sessionKey) pilotAccess = this.pilotAccessForSession(sessionKey);
+      }
       // A message queued before this process started lost its credential with the restart; it is sent with the
       // credential of the request that picked the turn up (OPEND-6093).
-      const pilotAccess = this.queuedPilot.get(next.id)?.access
-        ?? (next.createdAt < this.bootedAt ? runtime.pilotAccess : undefined);
+      pilotAccess ??= next.createdAt < this.bootedAt ? runtime.pilotAccess : undefined;
       if (runtime.pilotAccess && !pilotAccess) {
         throw new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Send the queued message again from an active session.');
       }
@@ -4781,10 +5194,29 @@ export class SuperAgentConversations {
   }
 
   async answer(id: string, approvalId: string, accepted: boolean, alwaysAllow = false): Promise<SuperAgentChat> {
-    await this.assertNotOwnedExternally(id);
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (!this.cluster) await this.assertNotOwnedExternally(id);
+    if (typeof accepted !== 'boolean') throw new Error('Approval is no longer pending');
     const active = this.active.get(id);
-    const answer = active?.approvals.get(approvalId);
-    if (!active || !answer || typeof accepted !== 'boolean') throw new Error('Approval is no longer pending');
+    if (!active) {
+      if (this.cluster && await this.turns.heldElsewhere(id)) {
+        const ack = await this.cluster.requestChatControl(id, {
+          kind: 'approve',
+          approvalId,
+          accepted,
+          alwaysAllow,
+        });
+        if (!ack) throw new Error('Approval is no longer pending');
+        if (!ack.ok) throw this.controlResultError(ack);
+        if (ack.chat) {
+          return this.prepareStoredChat(structuredClone(ack.chat as unknown as SuperAgentChat), true);
+        }
+        return this.get(id);
+      }
+      throw new Error('Approval is no longer pending');
+    }
+    const answer = active.approvals.get(approvalId);
+    if (!answer) throw new Error('Approval is no longer pending');
     active.approvals.delete(approvalId);
     const existingTimer = active.approvalTimers?.get(approvalId);
     if (existingTimer) {
@@ -5957,7 +6389,7 @@ export class SuperAgentConversations {
    * cannot reach Pilot, or lost the turn to another process. The grant Pilot holds stays valid and stored for the
    * process that picks the turn up (OPEND-6259); only its renewal here stops.
    */
-  private async detachPilot(active: ActiveSuperAgentChat): Promise<void> {
+  private async detachPilot(active: ActiveSuperAgentChat, notifyCluster = true): Promise<void> {
     const id = active.chat.id;
     if (active.stopped) return active.done;
     active.stopped = true;
@@ -5968,8 +6400,14 @@ export class SuperAgentConversations {
     } finally {
       active.pilotGrant?.release();
       this.active.delete(id);
+      this.clusterStreamStates.delete(id);
+      this.forceFullClusterSnapshot.delete(id);
+      const releaseControl = active.releaseControl;
+      active.releaseControl = undefined;
       await active.writes.catch(() => {});
-      await this.turns.release(id).catch(() => {});
+      if (releaseControl) await releaseControl().catch(() => {});
+      await this.turns.release(id, active.holdToken).catch(() => {});
+      if (notifyCluster) await this.cluster?.publishTurnDetached(id).catch(() => {});
       active.finish();
     }
   }
@@ -5996,6 +6434,8 @@ export class SuperAgentConversations {
     let pilotGrant: PilotGrantLease | undefined;
     let signedOut = false;
     let holding = false;
+    const holdToken = this.nextHoldToken();
+    let releaseControl: (() => Promise<void>) | undefined;
     try {
       if (await this.turns.heldElsewhere(id)) return;
       const access = runtime.pilotAccess;
@@ -6025,9 +6465,11 @@ export class SuperAgentConversations {
       if (!chat || !record || !pilotTurnResumable(chat)) return;
       // Another replica may be picking the same turn up: only the one that takes the hold goes on, and it reads the
       // conversation and grant again, since the turn may have ended before it took the hold.
-      if (!(await this.turns.hold(id))) return;
+      if (!(await this.turns.hold(id, holdToken))) return;
       holding = true;
       this.preparing.add(id);
+      this.preparingHoldTokens.set(id, holdToken);
+      releaseControl = await this.attachChatControl(id, holdToken);
       const current = await this.readChat(id, false).catch(() => null);
       if (!current || current.remote?.activeInput?.requestId !== record.requestId || !pilotTurnResumable(current)) return;
       chat = current;
@@ -6037,7 +6479,7 @@ export class SuperAgentConversations {
       if (stored && !access?.sessionKey) return;
       if (stored) {
         try {
-          pilotGrant = this.endsWithStoredGrant(id, await access!.adopt(stored.grant, stored.sessionKey));
+          pilotGrant = this.endsWithStoredGrant(id, await access!.adopt(stored.grant, stored.sessionKey), holdToken);
         } catch (error) {
           if (!(error instanceof CloudTurnError && error.status === 401)) throw error;
           // The person signed out or the session changed hands: the grant ends and the turn is shown stopped.
@@ -6050,7 +6492,7 @@ export class SuperAgentConversations {
         // A turn sent before grants were stored: issue one and keep it from now on.
         const opened = await access?.open();
         if (opened) {
-          pilotGrant = await this.keepPilotGrant(id, opened, { requestId: record.requestId, sessionKey: access!.sessionKey! }, access!)
+          pilotGrant = await this.keepPilotGrant(id, opened, { requestId: record.requestId, sessionKey: access!.sessionKey! }, access!, holdToken)
             .catch(async error => {
               await opened.revoke();
               throw error;
@@ -6058,6 +6500,8 @@ export class SuperAgentConversations {
         }
       }
       const active = this.newActiveTurn(chat, {
+        holdToken,
+        releaseControl,
         pilotGrant,
         startedAt: record.startedAt,
         attachedDesignComments: [],
@@ -6070,6 +6514,7 @@ export class SuperAgentConversations {
       active.turnUserMessageId = [...chat.messages].reverse().find(message => message.role === 'user')?.id;
       this.active.set(id, active);
       holding = false;
+      releaseControl = undefined;
       void this.followPickedUpPilotTurn(active, runtime);
     } catch (error) {
       // The grant stays stored for the next attempt.
@@ -6078,7 +6523,9 @@ export class SuperAgentConversations {
       console.warn('[super-agent] Could not pick up the Pilot turn', { chatId: id, error: (error as Error)?.message });
     } finally {
       this.preparing.delete(id);
-      if (holding) await this.turns.release(id).catch(() => {});
+      this.preparingHoldTokens.delete(id);
+      if (releaseControl) await releaseControl().catch(() => {});
+      if (holding) await this.turns.release(id, holdToken).catch(() => {});
       this.starting.delete(id);
       if (signedOut) await this.stopDetachedPilot(id);
     }
@@ -6110,7 +6557,7 @@ export class SuperAgentConversations {
         this.pilotResumeRetryAt.set(id, Date.now() + PILOT_RESUME_RETRY_MS);
         if (active.pilotStop || active.stopped) return;
         this.updateActivity(active, { phase: 'connecting' }, false);
-        await this.detachPilot(active);
+        await this.detachPilot(active, false);
         return;
       }
       this.pilotResumeRetryAt.delete(id);
@@ -9273,8 +9720,27 @@ export class SuperAgentConversations {
     const active = this.active.get(id);
     if (!active) {
       this.startingPilot.get(id)?.abort.abort();
-      await this.assertNotOwnedExternally(id);
-      if (state === 'cancelled') await this.stopDetachedPilot(id);
+      if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+      if (!this.cluster) {
+        await this.assertNotOwnedExternally(id);
+        if (state === 'cancelled') await this.stopDetachedPilot(id);
+        return this.get(id);
+      }
+      let ack: SuperAgentControlResult | null = null;
+      if (state === 'cancelled' && await this.turns.heldElsewhere(id)) {
+        ack = await this.cluster.requestChatControl(id, {
+          kind: 'stop',
+          skipAutoDequeue: options?.skipAutoDequeue,
+          userCancelled: options?.userCancelled,
+        });
+        if (ack && !ack.ok) throw this.controlResultError(ack);
+        if (ack?.ok && ack.chat) {
+          return this.prepareStoredChat(structuredClone(ack.chat as unknown as SuperAgentChat), true);
+        }
+      }
+      if (state === 'cancelled' && (!ack || !(await this.turns.heldElsewhere(id)))) {
+        await this.stopDetachedPilot(id);
+      }
       return this.get(id);
     }
     if (active.stopped) {
@@ -9547,12 +10013,11 @@ export class SuperAgentConversations {
         currentTitle: active.chat.title,
       });
     }
-    const shouldAutoDequeue =
+    const canAutoDequeue =
       !error
       && state === 'idle'
       && !active.deleted
-      && !options?.skipAutoDequeue
-      && Boolean(active.chat.queuedMessages?.length);
+      && !options?.skipAutoDequeue;
     const runtimeCtx = active.runtime;
     try {
       if (!active.deleted) {
@@ -9564,11 +10029,24 @@ export class SuperAgentConversations {
         await closeRpcAndWait(active.rpc);
       }
       this.active.delete(id);
+      this.clusterStreamStates.delete(id);
+      this.forceFullClusterSnapshot.delete(id);
+      const releaseControl = active.releaseControl;
+      active.releaseControl = undefined;
       // Saves queued after the last one, such as a change made as the turn ended, are kept before letting go.
       await active.writes.catch(() => {});
-      await this.turns.release(id).catch(() => {});
+      if (releaseControl) await releaseControl().catch(() => {});
+      await this.turns.release(id, active.holdToken).catch(() => {});
       active.finish();
     }
+    let hasQueuedAfterRelease = Boolean(active.chat.queuedMessages?.length);
+    if (canAutoDequeue && !hasQueuedAfterRelease && this.cluster) {
+      const latestStored = await this.stores.chats.read(id).catch(() => null);
+      hasQueuedAfterRelease = Boolean(
+        (latestStored?.chat as Partial<SuperAgentChat> | undefined)?.queuedMessages?.length,
+      );
+    }
+    const shouldAutoDequeue = canAutoDequeue && hasQueuedAfterRelease;
     if (shouldAutoDequeue) {
       void this.drainNextQueued(id, runtimeCtx);
     } else if (this.active.size === 0 && this.starting.size === 0) {
@@ -9585,7 +10063,7 @@ export class SuperAgentConversations {
   }
 
   async compact(id: string): Promise<{ conversation: SuperAgentChat; compactedCount: number; summary: string }> {
-    if (this.active.has(id) || this.starting.has(id)) {
+    if (this.active.has(id) || this.starting.has(id) || (isSuperAgentId(id) && await this.turns.heldElsewhere(id))) {
       throw new Error('Cannot compact while the Agent is running');
     }
     let summary = '';
@@ -9931,6 +10409,12 @@ export class SuperAgentConversations {
       for (const res of set) res.end();
     }
     this.listeners.clear();
+    this.streamStates.clear();
+    this.clusterStreamStates.clear();
+    this.forceFullClusterSnapshot.clear();
+    for (const id of [...this.remoteMirrors.keys()]) {
+      this.releaseRemoteMirrorIfUnused(id);
+    }
   }
 }
 

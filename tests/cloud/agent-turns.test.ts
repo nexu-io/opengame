@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { StoredPilotGrant } from '../../src/contracts/pilot-turns.ts';
-import { createPgPilotTurnStores } from '../../src/services/agent-turns.ts';
+import { createPgPilotTurnStores, turnHolderValue } from '../../src/services/agent-turns.ts';
 
 const devConfig = { PILOT_GRANT_ENCRYPTION_KEY: undefined, AUTH_MODE: 'dev', ALLOW_INSECURE_DEV_AUTH: false, NODE_ENV: 'test' } as const;
 const keyConfig = { ...devConfig, AUTH_MODE: 'oidc', NODE_ENV: 'production', PILOT_GRANT_ENCRYPTION_KEY: 'k'.repeat(32) } as const;
@@ -20,6 +20,16 @@ test('production refuses to keep cloud turns in PostgreSQL without a grant encry
     /PILOT_GRANT_ENCRYPTION_KEY is required/,
   );
   assert.doesNotThrow(() => createPgPilotTurnStores({} as never, devConfig), 'development authentication falls back to a local key');
+});
+
+test('turnHolderValue encodes per-turn fencing tokens and rejects "#" in process holder names', () => {
+  assert.equal(turnHolderValue('pod-a:12:xyz'), 'pod-a:12:xyz');
+  assert.equal(turnHolderValue('pod-a:12:xyz', ''), 'pod-a:12:xyz');
+  assert.equal(turnHolderValue('pod-a:12:xyz', '42'), 'pod-a:12:xyz#42');
+  assert.throws(
+    () => createPgPilotTurnStores({} as never, devConfig, { holder: 'pod-a#bad' }),
+    /must not contain "#"/,
+  );
 });
 
 test('PostgreSQL turn store: one replica holds a turn, another takes it over only after its heartbeat goes stale, and grants stay sealed',
@@ -99,6 +109,24 @@ test('PostgreSQL turn store: one replica holds a turn, another takes it over onl
       assert.deepEqual(await detached(), [owner]);
       assert.equal(await a.hold('chat-2'), true);
       assert.deepEqual(await detached(), []);
+
+      // Per-turn fencing tokens isolate concurrent or stale turn instances even on the same replica.
+      assert.equal(await a.hold('chat-4', '1'), true);
+      assert.equal((await row('chat-4'))?.holder, 'replica-a#1');
+      assert.equal(await a.hold('chat-4', '1'), true, 'the active turn token renews its own hold');
+      assert.equal(await a.hold('chat-4', '2'), false, 'a different turn token on the same replica cannot overwrite a live hold');
+      assert.equal(await a.heldElsewhere('chat-4'), false, 'process-level check treats replica-a#1 as owned by replica-a');
+      assert.equal(await a.heldElsewhere('chat-4', '1'), false);
+      assert.equal(await a.heldElsewhere('chat-4', '2'), true, 'token-level check sees replica-a#1 as held elsewhere');
+      assert.equal(await b.heldElsewhere('chat-4'), true);
+      assert.equal(await a.saveGrant('chat-4', storedGrant('grant-stale'), '2'), false, 'a stale token cannot overwrite the grant');
+      assert.equal(await a.saveGrant('chat-4', storedGrant('grant-4'), '1'), true);
+      await a.release('chat-4', '2');
+      assert.equal((await row('chat-4'))?.holder, 'replica-a#1', 'releasing a stale token leaves the active turn hold intact');
+      await a.release('chat-4');
+      assert.equal((await row('chat-4'))?.holder, null, 'process-wide release on shutdown detaches any token of this replica');
+      await a.removeGrant('chat-4', 'grant-4');
+      assert.equal(await row('chat-4'), undefined);
     } finally {
       try {
         await pool.query('DELETE FROM workspaces WHERE id = $1', [owner.workspaceId]);

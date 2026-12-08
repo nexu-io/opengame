@@ -35,21 +35,21 @@ export function parseStoredPilotGrant(value: unknown): StoredPilotGrant | null {
  */
 export interface PilotTurnStore {
   /**
-   * Takes or renews this process's hold on the conversation's turn. False when another process holds it and its
-   * last heartbeat is within `PILOT_TURN_HOLD_TTL_MS`.
+   * Takes or renews this process's hold on the conversation's turn. False when another process (or another fenced
+   * turn lease) holds it and its last heartbeat is within `PILOT_TURN_HOLD_TTL_MS`.
    */
-  hold(chatId: string): Promise<boolean>;
-  /** Gives up this process's hold; a hold another process has taken is left alone. */
-  release(chatId: string): Promise<void>;
-  /** True while another process holds the conversation's turn. */
-  heldElsewhere(chatId: string): Promise<boolean>;
+  hold(chatId: string, token?: string): Promise<boolean>;
+  /** Gives up this process's hold (matching `token` when given); a hold another holder has taken is left alone. */
+  release(chatId: string, token?: string): Promise<void>;
+  /** True while another process (or another fenced turn lease when `token` is given) holds the conversation's turn. */
+  heldElsewhere(chatId: string, token?: string): Promise<boolean>;
   /**
    * The conversation's stored grant, or null when none is kept. Throws `PILOT_GRANT_UNREADABLE` when a grant is
    * kept but cannot be opened here (sealed with another key), so a caller leaves it alone instead of replacing it.
    */
   readGrant(chatId: string): Promise<StoredPilotGrant | null>;
-  /** Keeps the grant while this process holds the turn; false, and nothing kept, when another process holds it. */
-  saveGrant(chatId: string, stored: StoredPilotGrant): Promise<boolean>;
+  /** Keeps the grant while this turn hold is active; false, and nothing kept, when another holder holds it. */
+  saveGrant(chatId: string, stored: StoredPilotGrant, token?: string): Promise<boolean>;
   /** Removes the conversation's grant if it is still this one; a later turn may have saved its own. */
   removeGrant(chatId: string, grantId: string): Promise<void>;
   /** The conversations with a saved grant. */

@@ -4,6 +4,7 @@ import {
   type ConversationStores,
   type StoredUpload,
 } from '../src/contracts/agent-conversations.ts';
+import { turnHolderValue } from '../src/services/agent-turns.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
 
 /**
@@ -35,7 +36,9 @@ export function sharedConversations(holderOf?: (chatId: string) => string | unde
       list: async () => [...chats.values()].map(found => ({ chat: JSON.parse(found.json), version: found.version })),
       save: async (chat, { version, turn }) => {
         beforeSave.shift()?.();
-        if (turn && holderOf && holderOf(chat.id) !== holder) throw new Error(CHAT_TURN_HELD_ELSEWHERE);
+        if (turn && holderOf && holderOf(chat.id) !== turnHolderValue(holder, turn)) {
+          throw new Error(CHAT_TURN_HELD_ELSEWHERE);
+        }
         if ((chats.get(chat.id)?.version ?? null) !== version) throw new Error(CHAT_SAVE_CONFLICT);
         const next = (version ?? 0) + 1;
         chats.set(chat.id, { version: next, json: JSON.stringify(chat) });

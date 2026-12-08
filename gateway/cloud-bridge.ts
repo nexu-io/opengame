@@ -18,6 +18,7 @@ import type { AmrPilotAuthClient, AmrPilotSession } from '../src/auth/amr-pilot-
 import type { PilotTurnTokenIssuer } from '../src/auth/pilot-turn-grants.ts';
 import type { PilotTurnStores } from '../src/contracts/pilot-turns.ts';
 import type { ConversationStoresByOwner } from '../src/contracts/agent-conversations.ts';
+import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts';
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
 import type { GameTrailerStoresByOwner } from '../src/contracts/game-media.ts';
 import type { PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
@@ -69,6 +70,11 @@ export type CloudBridgeOptions = {
    * the api binds it to PostgreSQL. Without it they stay in each person's data directory.
    */
   conversations?: ConversationStoresByOwner;
+  /**
+   * Cross-replica Redis Pub/Sub and Hash coordinator for live SSE streaming, user control routing (`stop`, `approve`,
+   * `steer`, `remove`, session logout) and queued-message session keys (OPEND-6159).
+   */
+  cluster?: SuperAgentCluster;
   /**
    * Where game metadata and create and remix receipts are kept, so every replica serves the same games (OPEND-6399);
    * the api binds it to PostgreSQL. It applies only with Shelf, where the game files are; without it games stay in
@@ -230,6 +236,12 @@ export async function createCloudBridge(
     throw new CloudBridgeConfigError('local Agent CLIs are still enabled after setting the cloud deployment mode');
   }
 
+  // The process-wide handler context is separate from authenticated Pilot access.
+  const context: Parameters<ServerModule['handler']>[3] = {};
+  const pilotAuthorization = options.amrPilotAuth && createPilotAuthorization(options.amrPilotAuth, env);
+  const pilotSession = pilotAuthorization ? options.pilotSession : undefined;
+  let closing = false;
+
   // Conversation services are cached per store object, so each person keeps one store for
   // the lifetime of the process. The store is created synchronously so concurrent first
   // requests of the same person share it.
@@ -242,6 +254,13 @@ export async function createCloudBridge(
       store = new workspace.WorkspaceStore(cloudDataDir(dataDir, owner));
       if (options.turns) superAgent.setPilotTurnStore(store.directory, options.turns.forOwner(owner));
       if (options.conversations) superAgent.setConversationStores(store.directory, options.conversations.forOwner(owner));
+      if (options.cluster) superAgent.setSuperAgentCluster(store.directory, options.cluster.forOwner(owner));
+      if (pilotAuthorization && pilotSession) {
+        superAgent.setSuperAgentPilotAccessResolver(
+          store.directory,
+          sessionKey => pilotAuthorization.access(pilotSession(sessionKey)),
+        );
+      }
       if (options.tracking) {
         superAgent.setSuperAgentTracking(
           store,
@@ -276,14 +295,9 @@ export async function createCloudBridge(
     await mkdir(store.directory, { recursive: true });
     return store;
   };
-  // The process-wide handler context is separate from authenticated Pilot access.
-  const context: Parameters<ServerModule['handler']>[3] = {};
-  const pilotAuthorization = options.amrPilotAuth && createPilotAuthorization(options.amrPilotAuth, env);
-  let closing = false;
 
   // Cloud turns whose grant is kept but renewed by no process: one left by a restart, or one whose process
   // could not reach Pilot. Each is picked up with the session of the person who started it.
-  const pilotSession = pilotAuthorization ? options.pilotSession : undefined;
   let scanning: Promise<void> | undefined;
   const ownersWithDetachedTurns = async (): Promise<CloudDataOwner[]> => {
     if (options.turns) return options.turns.listDetached();
@@ -311,6 +325,50 @@ export async function createCloudBridge(
   const scanTimer = pilotSession ? setInterval(scanPilotTurns, PILOT_TURN_SCAN_MS) : undefined;
   scanTimer?.unref();
   scanPilotTurns();
+
+  const stopLocalPilotSession = async (sessionKey: string) => {
+    await Promise.all([
+      pilotAuthorization?.revokeSession(sessionKey),
+      ...[...stores.values()].map(store => superAgent.superAgentConversations(store).stopPilotSession(sessionKey)),
+    ]);
+  };
+
+  const resumeDetachedOwnerTurn = async (owner: CloudDataOwner, chatId: string) => {
+    if (closing || !pilotSession || !isCloudDataOwner(owner)) return;
+    const store = await storeFor(owner);
+    const storedGrant = options.turns
+      ? await options.turns.forOwner(owner).readGrant(chatId).catch(() => null)
+      : null;
+    if (storedGrant?.sessionKey) {
+      await superAgent.superAgentConversations(store).resumePilot(
+        chatId,
+        server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(storedGrant.sessionKey))),
+      );
+      return;
+    }
+    await superAgent.superAgentConversations(store).resumeDetachedPilotTurns(sessionKey =>
+      server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(sessionKey))));
+  };
+
+  const [releaseSessionRevoked, releaseTurnDetached] = await Promise.all([
+    options.cluster
+      ? options.cluster.subscribeSessionRevoked(sessionKey => {
+          if (!closing) void stopLocalPilotSession(sessionKey).catch(() => {});
+        })
+      : Promise.resolve(undefined),
+    options.cluster && pilotSession
+      ? options.cluster.subscribeTurnDetached((owner, chatId) => {
+          if (!closing) {
+            void resumeDetachedOwnerTurn(owner, chatId).catch(error => {
+              console.warn('[cloud-bridge] Could not pick up detached cloud turn', {
+                chatId,
+                error: (error as Error)?.message,
+              });
+            });
+          }
+        })
+      : Promise.resolve(undefined),
+  ]);
 
   const gameTools = gameToolsModule.createCloudGameTools({ storeFor, shelf });
 
@@ -380,10 +438,8 @@ export async function createCloudBridge(
       return gameTools.callGameTool(claims, call);
     },
     async stopPilotSession(sessionKey) {
-      await Promise.all([
-        pilotAuthorization?.revokeSession(sessionKey),
-        ...[...stores.values()].map(store => superAgent.superAgentConversations(store).stopPilotSession(sessionKey)),
-      ]);
+      await stopLocalPilotSession(sessionKey);
+      await options.cluster?.publishSessionRevoked(sessionKey).catch(() => {});
     },
     async close() {
       closing = true;
@@ -392,6 +448,11 @@ export async function createCloudBridge(
       await Promise.allSettled(
         [...stores.values()].map(store => superAgent.superAgentConversations(store).close()),
       );
+      await Promise.allSettled([
+        releaseSessionRevoked?.(),
+        releaseTurnDetached?.(),
+        options.cluster?.close(),
+      ]);
     },
   };
 }

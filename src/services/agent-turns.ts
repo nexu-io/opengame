@@ -19,7 +19,12 @@ import { openSecret, sealSecret, secretBoxKey } from '../infra/secret-box.ts';
 const staleBefore = sql`now() - make_interval(secs => ${Math.ceil(PILOT_TURN_HOLD_TTL_MS / 1000)}::int)`;
 
 /** This process's name as a turn holder; the conversation store checks it before a turn's save. */
-export const PROCESS_TURN_HOLDER = `${hostname()}:${process.pid}:${randomUUID()}`;
+export const PROCESS_TURN_HOLDER = `${hostname().replaceAll('#', '_')}:${process.pid}:${randomUUID()}`;
+
+/** Encodes an optional per-turn monotonic fencing token into the `agent_turns.holder` value. */
+export function turnHolderValue(holder: string, token?: boolean | string): string {
+  return typeof token === 'string' && token.length > 0 ? `${holder}#${token}` : holder;
+}
 
 type GrantKeyConfig = Pick<AppConfig, 'PILOT_GRANT_ENCRYPTION_KEY' | 'AUTH_MODE' | 'ALLOW_INSECURE_DEV_AUTH' | 'NODE_ENV'>;
 
@@ -35,6 +40,7 @@ export function createPgPilotTurnStores(
   const key = secretBoxKey(config.PILOT_GRANT_ENCRYPTION_KEY, config, 'opengame-dev-only-pilot-grant-key');
   if (!key) throw new Error('PILOT_GRANT_ENCRYPTION_KEY is required to keep cloud turns in PostgreSQL');
   const holder = options.holder ?? PROCESS_TURN_HOLDER;
+  if (holder.includes('#')) throw new Error('Turn holder name must not contain "#"');
 
   return {
     forOwner(owner: PilotTurnOwner): PilotTurnStore {
@@ -49,16 +55,17 @@ export function createPgPilotTurnStores(
         db.delete(agentTurns).where(and(row(chatId), isNull(agentTurns.holder), isNull(agentTurns.grantId)));
 
       return {
-        async hold(chatId) {
+        async hold(chatId, token) {
+          const effectiveHolder = turnHolderValue(holder, token);
           const held = await db
             .insert(agentTurns)
-            .values(asInsert(agentTurns, { ...owner, chatId, holder, heartbeatAt: sql`now()`, updatedAt: sql`now()` }))
+            .values(asInsert(agentTurns, { ...owner, chatId, holder: effectiveHolder, heartbeatAt: sql`now()`, updatedAt: sql`now()` }))
             .onConflictDoUpdate({
               target: [agentTurns.workspaceId, agentTurns.userId, agentTurns.chatId],
-              set: asUpdate(agentTurns, { holder, heartbeatAt: sql`now()`, updatedAt: sql`now()` }),
+              set: asUpdate(agentTurns, { holder: effectiveHolder, heartbeatAt: sql`now()`, updatedAt: sql`now()` }),
               setWhere: or(
                 isNull(agentTurns.holder),
-                eq(agentTurns.holder, holder),
+                eq(agentTurns.holder, effectiveHolder),
                 isNull(agentTurns.heartbeatAt),
                 lt(agentTurns.heartbeatAt, staleBefore),
               ),
@@ -67,19 +74,25 @@ export function createPgPilotTurnStores(
           return held.length > 0;
         },
 
-        async release(chatId) {
+        async release(chatId, token) {
+          const matchHolder = typeof token === 'string' && token.length > 0
+            ? eq(agentTurns.holder, turnHolderValue(holder, token))
+            : sql`split_part(${agentTurns.holder}, '#', 1) = ${holder}`;
           await db
             .update(agentTurns)
             .set(asUpdate(agentTurns, { holder: null, heartbeatAt: null, updatedAt: sql`now()` }))
-            .where(and(row(chatId), eq(agentTurns.holder, holder)));
+            .where(and(row(chatId), matchHolder));
           await prune(chatId);
         },
 
-        async heldElsewhere(chatId) {
+        async heldElsewhere(chatId, token) {
+          const otherHolder = typeof token === 'string' && token.length > 0
+            ? ne(agentTurns.holder, turnHolderValue(holder, token))
+            : sql`split_part(${agentTurns.holder}, '#', 1) <> ${holder}`;
           const rows = await db
             .select({ chatId: agentTurns.chatId })
             .from(agentTurns)
-            .where(and(row(chatId), isNotNull(agentTurns.holder), ne(agentTurns.holder, holder), gte(agentTurns.heartbeatAt, staleBefore)));
+            .where(and(row(chatId), isNotNull(agentTurns.holder), otherHolder, gte(agentTurns.heartbeatAt, staleBefore)));
           return rows.length > 0;
         },
 
@@ -99,14 +112,15 @@ export function createPgPilotTurnStores(
           }
         },
 
-        async saveGrant(chatId, stored: StoredPilotGrant) {
+        async saveGrant(chatId, stored: StoredPilotGrant, token) {
           // Only the process holding the turn keeps its grant: one that lost the hold must not replace the grant
           // the turn's new holder uses.
+          const effectiveHolder = turnHolderValue(holder, token);
           const grant = { grantId: stored.grant.id, grantSealed: sealSecret(key, JSON.stringify(stored), aad(chatId)) };
           const saved = await db
             .update(agentTurns)
             .set(asUpdate(agentTurns, { ...grant, updatedAt: sql`now()` }))
-            .where(and(row(chatId), eq(agentTurns.holder, holder)))
+            .where(and(row(chatId), eq(agentTurns.holder, effectiveHolder)))
             .returning({ chatId: agentTurns.chatId });
           return saved.length > 0;
         },
