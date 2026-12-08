@@ -24,6 +24,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, InputStatus, PilotClient, SendInputOptions } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
+import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotHandover } from './attachments.ts';
@@ -177,7 +178,7 @@ export const PILOT_MESSAGES = {
   modelUnavailable: 'The selected cloud model is unavailable. Choose another model.',
   modelNotEntitled: 'Your plan does not include the selected cloud model. Choose another model or upgrade your plan.',
   quotaExceeded: 'Your cloud model balance or plan quota is used up. Top up or upgrade your plan, then try again.',
-  authFailed: 'The cloud model could not verify your account. Sign in again, then try again.',
+  authFailed: PILOT_MODEL_AUTH_FAILED_MESSAGE,
   noWorkspaceAccess: 'Your account cannot use the cloud Agent in this workspace.',
 } as const;
 

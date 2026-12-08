@@ -210,7 +210,7 @@ import {
   cancelChannel,
   createRedisClient,
 } from '../infra/redis.ts';
-import { ShutdownCoordinator } from '../infra/shutdown.ts';
+import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown.ts';
 import { StorageService, resolveCorsAllowedOrigins } from '../infra/storage.ts';
 import {
   DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS,
@@ -477,7 +477,7 @@ interface CloudBridge {
   importGameProp(owner: CloudDataOwner, gameId: string, catalogId: unknown, palette?: unknown): Promise<Record<string, unknown>>;
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
-  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession): Promise<void>;
+  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession, trackingUserId?: string): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /** True while the Pilot turn the token names is still running for that chat and game; 503 while shutting down. */
   isPilotTurnActive(claims: PilotTurnClaims): Promise<boolean>;
@@ -509,6 +509,9 @@ interface CloudBridgeModule {
     library?: {
       index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
       versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
+    };
+    tracking?: Pick<CloudTrackingHandle, 'isEnabled' | 'trackSuperAgentEvent'> & {
+      resolveUserId?: (owner: { workspaceId: string; userId: string }) => Promise<string | null | undefined>;
     };
   }): Promise<CloudBridge>;
 }
@@ -609,6 +612,8 @@ export function amrPilotPatSession(
 let cloudLibraryIndexer: AssetLibraryService | undefined;
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
+/** Cloud telemetry handle bound by `createApiApp` for per-owner Super Agent events emitted from the bridge. */
+let cloudBridgeTracking: CloudTrackingHandle | undefined;
 
 
 /**
@@ -665,6 +670,20 @@ export function loadCloudBridge(config: Pick<AppConfig,
           }
         : {}),
       motionCatalog: motionAttachmentCatalog(() => cloudMotionCatalog),
+      tracking: {
+        isEnabled: () => cloudBridgeTracking?.isEnabled() ?? false,
+        ...(authStore
+          ? {
+              resolveUserId: async (owner) => {
+                const membership = await authStore.findMembership(owner.workspaceId, owner.userId);
+                return membership?.user.appUserId ?? owner.userId;
+              },
+            }
+          : {}),
+        trackSuperAgentEvent: (params) => {
+          cloudBridgeTracking?.trackSuperAgentEvent(params);
+        },
+      },
       library: {
         index: async (workspaceId, input) => cloudLibraryIndexer?.indexShelfFiles({ workspaceId, ...input }),
         versionFile: async (workspaceId, assetId, versionId) => {
@@ -712,6 +731,7 @@ export interface CreateApiAppDeps {
   readonly checkDbHealth?: () => Promise<boolean>;
   readonly checkRedisHealth?: () => Promise<boolean>;
   readonly checkStorageHealth?: () => Promise<boolean>;
+  readonly isShuttingDown?: () => boolean;
   readonly gameInteractionStore?: GameInteractionStore;
   readonly gameContentSources?: readonly GamePlayContentSource[];
   readonly externalGameTool?: ExternalGameProjectTool;
@@ -2614,6 +2634,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     ...(config.APP_TRACERT_ENDPOINT ? { APP_TRACERT_ENDPOINT: config.APP_TRACERT_ENDPOINT } : {}),
   };
   const cloudTracking = createCloudTracking(VERSION, effectiveTrackingEnv, deps.trackingOptions);
+  cloudBridgeTracking = cloudTracking;
 
   const assetNames = new AssetNamesService({ db, files });
   const workRounds = new WorkRoundsService(db, { cloudTracking });
@@ -3118,6 +3139,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
     c.res = applyIsolatedPreviewHeaders(c.res, appOriginUrl.origin, corsAllowedOriginSet, requestOrigin);
   });
 
+  // Signal keep-alive clients and upstream proxies to release TCP sockets once shutdown starts.
+  app.use('*', async (c, next) => {
+    await next();
+    if (deps.isShuttingDown?.()) {
+      c.header('Connection', 'close');
+    }
+  });
+
   // -------------------------------------------------------------------------
   // 1. Unauthenticated Health Probes (`/api/health/live`, `/api/health/ready`, `/api/health`)
   // -------------------------------------------------------------------------
@@ -3128,6 +3157,16 @@ export function createApiApp(deps: CreateApiAppDeps): {
     : mcpCapabilities;
 
   const checkReadiness = async () => {
+    if (deps.isShuttingDown?.()) {
+      return {
+        ok: false,
+        status: 'not_ready' as const,
+        shuttingDown: true,
+        version: VERSION,
+        checks: { postgres: false, redis: false, storage: false },
+        errors: ['server: shutting down'],
+      };
+    }
     const errors: string[] = [];
     const checkPg = async (): Promise<boolean> => {
       try {
@@ -3802,7 +3841,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
           : undefined
       : undefined;
-    await bridge.handleRequest(bindings.incoming, bindings.outgoing, { workspaceId: auth.workspaceId, userId: auth.userId }, session);
+    await bridge.handleRequest(
+      bindings.incoming,
+      bindings.outgoing,
+      { workspaceId: auth.workspaceId, userId: auth.userId },
+      session,
+      auth.appUserId ?? auth.userId,
+    );
     return RESPONSE_ALREADY_SENT;
   };
   const guardedCloudBridge = async (c: Context<AuthEnv>) => {
@@ -4271,6 +4316,7 @@ export interface StartApiServerOptions {
   readonly config?: AppConfig;
   readonly logger?: Logger;
   readonly installSignals?: boolean;
+  readonly httpDrainTimeoutMs?: number;
   readonly onShutdownComplete?: (clean: boolean) => void;
 }
 
@@ -4355,6 +4401,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     logger,
     checkDbHealth: () => dbHandle.checkHealth(),
     checkRedisHealth: async () => (await redisCmd.ping()) === 'PONG',
+    isShuttingDown: () => shutdown.isShuttingDown(),
   });
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
 
@@ -4389,11 +4436,12 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     });
   });
 
-  shutdown.register('http-server', async () => {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
-  });
+  shutdown.register('http-server', () =>
+    closeHttpServerWithDrain(server, {
+      activeDrainTimeoutMs: options.httpDrainTimeoutMs,
+      logger,
+    }),
+  );
   // Runs before 'http-server' (LIFO): ends conversation event streams so close() is not held open.
   if (isCloudBridgeEnabled(config)) {
     shutdown.register('cloud-bridge', async () => {

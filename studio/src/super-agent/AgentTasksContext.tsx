@@ -27,6 +27,7 @@ import {
   peekCachedSuperAgentChatList,
   peekCachedSuperAgentExternalTasks,
   prefetchSuperAgentChat,
+  subscribeSuperAgentCacheOwner,
   superAgentCacheOwner,
   updateSuperAgentChat,
 } from './superAgentClient';
@@ -113,11 +114,6 @@ export function useOptionalAgentTasks(): AgentTasksContextValue | null {
   return useContext(AgentTasksContext);
 }
 
-function subscribeAccountChange(listener: () => void) {
-  window.addEventListener('motion:account-changed', listener);
-  return () => window.removeEventListener('motion:account-changed', listener);
-}
-
 type TaskProviderProps = { activeChatId: string | null; children: ReactNode };
 
 export function AgentTasksProvider({
@@ -128,7 +124,7 @@ export function AgentTasksProvider({
   // WorkspaceFrame subtree via a React `key`, so in-place sign-in (e.g. popup OIDC while playing a
   // game) preserves active routes, iframes, and pending replay callbacks.
   const cloudGuest = useIsKnownCloudGuest();
-  const owner = useSyncExternalStore(subscribeAccountChange, superAgentCacheOwner, () => 'local');
+  const owner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, () => 'local');
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
   const prevOwnerRef = useRef(owner);

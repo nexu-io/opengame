@@ -1,4 +1,5 @@
 import { templateEntries } from '../shared/template-attribution.ts';
+import { isPilotModelAuthFailedMessage } from '../shared/pilot-errors.ts';
 import { uuid } from './core.ts';
 import {
   actionSets,
@@ -936,6 +937,8 @@ function isEarlySuperAgentNetworkError(rawCode: string, status: number | undefin
 export function superAgentError(error: unknown, cancelled = false): SuperAgentErrorCode {
   if (cancelled) return 'ABORTED';
   const { rawCode, status, text, exitCode, exitSignal, rpcCode } = superAgentErrorFields(error);
+  // Pilot model authorization is not a local Agent account sign-in error.
+  if (isPilotModelAuthFailedMessage(text)) return 'TURN_FAILED';
   // JSON-RPC -32000 is a generic implementation-defined server error (agents use it for auth, missing sessions and
   // more), so it is reported only through error_signature and never decides the category on its own.
   // Classify explicit transport/gateway network failures before generic "abort" wording so

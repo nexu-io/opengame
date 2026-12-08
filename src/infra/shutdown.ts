@@ -5,16 +5,85 @@ export interface ShutdownHook {
   close: () => Promise<void> | void;
 }
 
+export interface ClosableHttpServer {
+  close(callback?: (error?: Error) => void): unknown;
+  closeIdleConnections?: () => void;
+  closeAllConnections?: () => void;
+}
+
+export interface HttpServerDrainOptions {
+  readonly activeDrainTimeoutMs?: number;
+  readonly logger?: Logger;
+}
+
+export const DEFAULT_HTTP_DRAIN_TIMEOUT_MS = 5_000;
+
+/**
+ * Stop accepting new connections, immediately close idle HTTP keep-alive sockets,
+ * and force-close any remaining long-lived streams (such as SSE) after a bounded
+ * active-request drain window so downstream LIFO hooks can finish cleanly.
+ */
+export async function closeHttpServerWithDrain(
+  server: ClosableHttpServer,
+  options: HttpServerDrainOptions = {},
+): Promise<void> {
+  const activeDrainTimeoutMs = Math.max(0, options.activeDrainTimeoutMs ?? DEFAULT_HTTP_DRAIN_TIMEOUT_MS);
+  let forceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      };
+
+      server.close((error) => {
+        // ERR_SERVER_NOT_RUNNING simply means the server was already closed.
+        if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') {
+          finish(error);
+          return;
+        }
+        finish();
+      });
+
+      server.closeIdleConnections?.();
+
+      forceTimer = setTimeout(() => {
+        if (settled) return;
+        options.logger?.warn('Forcing remaining active HTTP connections closed after drain window', {
+          activeDrainTimeoutMs,
+        });
+        server.closeIdleConnections?.();
+        server.closeAllConnections?.();
+      }, activeDrainTimeoutMs);
+      forceTimer.unref?.();
+    });
+  } finally {
+    if (forceTimer) clearTimeout(forceTimer);
+  }
+}
+
 export class ShutdownCoordinator {
   private readonly hooks: ShutdownHook[] = [];
   private readonly logger?: Logger;
   private readonly timeoutMs: number;
   private shuttingDown: Promise<boolean> | null = null;
+  private draining = false;
   private installed = false;
 
   constructor(options: { logger?: Logger; timeoutMs?: number } = {}) {
     this.logger = options.logger;
     this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  isShuttingDown(): boolean {
+    return this.draining;
   }
 
   register(name: string, close: () => Promise<void> | void): void {
@@ -24,6 +93,7 @@ export class ShutdownCoordinator {
   /** Execute registered shutdown hooks in LIFO order with a bounded grace period. */
   async shutdown(reason: string): Promise<boolean> {
     if (this.shuttingDown) return this.shuttingDown;
+    this.draining = true;
 
     this.shuttingDown = (async () => {
       this.logger?.info('Graceful shutdown initiated', { reason, hooks: this.hooks.length });

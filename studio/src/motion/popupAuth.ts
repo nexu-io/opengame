@@ -15,6 +15,8 @@ export type AuthPopupOutcome =
   | { readonly kind: 'timeout' };
 
 export interface OpenAuthPopupOptions {
+  /** Cancel only this caller's attempt, without affecting a replacement popup. */
+  readonly signal?: AbortSignal;
   /** Optional caller-supplied attempt correlation id (auto-generated when omitted). */
   readonly attemptId?: string;
   readonly timeoutMs?: number;
@@ -111,6 +113,7 @@ export function openAuthPopup(
   url: string,
   options: OpenAuthPopupOptions = {},
 ): Promise<AuthPopupOutcome> {
+  if (options.signal?.aborted) return Promise.resolve({ kind: 'closed' });
   if (typeof window === 'undefined' || typeof window.open !== 'function') {
     return Promise.resolve({ kind: 'blocked' });
   }
@@ -143,6 +146,7 @@ export function openAuthPopup(
   });
 
   const cleanup = (closeWindow = false) => {
+    options.signal?.removeEventListener('abort', onAbort);
     window.removeEventListener('message', onMessage);
     window.removeEventListener('storage', onStorage);
     window.removeEventListener('focus', onParentFocus);
@@ -185,6 +189,8 @@ export function openAuthPopup(
     cleanup(closeWindow);
     resolveOutcome(outcome);
   };
+
+  const onAbort = () => finish({ kind: 'closed' }, true);
 
   const matchesAttempt = (msg: AuthPopupResultMessage): boolean => {
     if (msg.ts < startedAt - STALE_MESSAGE_TOLERANCE_MS) return false;
@@ -251,6 +257,7 @@ export function openAuthPopup(
   };
 
   // Attach listeners BEFORE opening the popup so even an instant callback is never missed.
+  options.signal?.addEventListener('abort', onAbort, { once: true });
   window.addEventListener('message', onMessage);
   window.addEventListener('storage', onStorage);
   if (typeof BroadcastChannel === 'function') {

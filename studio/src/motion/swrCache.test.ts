@@ -4,6 +4,8 @@ import {
   clearAllSwrCache,
   clearPrivateSwrCache,
   readSwrCache,
+  getPrivateSwrIdentity,
+  subscribePrivateSwrIdentity,
   setPrivateSwrIdentity,
   setSwrCacheEnabledForTests,
   writeSwrCache,
@@ -77,5 +79,20 @@ describe('swrCache', () => {
     localStorage.setItem('om:swr:v1:public:corrupt', '{bad-json');
     expect(readSwrCache('public', 'corrupt')).toBeNull();
     expect(localStorage.getItem('om:swr:v1:public:corrupt')).toBeNull();
+  });
+
+  it('notifies identity subscribers only when the scope changes, including an explicit cache clear', () => {
+    setPrivateSwrIdentity(null);
+    const scopes: Array<string | null> = [];
+    const unsubscribe = subscribePrivateSwrIdentity(() => scopes.push(getPrivateSwrIdentity()));
+    try {
+      setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' });
+      setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' });
+      clearPrivateSwrCache();
+      clearPrivateSwrCache();
+      expect(scopes).toEqual(['test-user:test-workspace', null]);
+    } finally {
+      unsubscribe();
+    }
   });
 });

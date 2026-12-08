@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -55,7 +56,7 @@ import {
   selectionChannel,
   textCacheKey,
 } from '../../src/infra/redis.ts';
-import { ShutdownCoordinator } from '../../src/infra/shutdown.ts';
+import { ShutdownCoordinator, closeHttpServerWithDrain } from '../../src/infra/shutdown.ts';
 import {
   DEFAULT_PRESIGN_CACHE_WINDOW_SEC,
   IMMUTABLE_PRIVATE_CACHE_CONTROL,
@@ -745,10 +746,12 @@ describe('Auth Scopes, Errors, Logger Redaction, Shutdown & Extracted Helpers', 
   it('executes ShutdownCoordinator hooks in LIFO order once', async () => {
     const order: string[] = [];
     const coordinator = new ShutdownCoordinator({ timeoutMs: 2000 });
+    assert.equal(coordinator.isShuttingDown(), false);
     coordinator.register('db', () => {
       order.push('db');
     });
     coordinator.register('http', () => {
+      assert.equal(coordinator.isShuttingDown(), true);
       order.push('http');
     });
     const [first, second] = await Promise.all([
@@ -757,7 +760,74 @@ describe('Auth Scopes, Errors, Logger Redaction, Shutdown & Extracted Helpers', 
     ]);
     assert.equal(first, true);
     assert.equal(second, true);
+    assert.equal(coordinator.isShuttingDown(), true);
     assert.deepEqual(order, ['http', 'db']);
+  });
+
+  it('closes idle HTTP keep-alive sockets immediately and force-drains stuck SSE streams so downstream LIFO hooks run', async () => {
+    const streamStarted = Promise.withResolvers<void>();
+    const server = http.createServer((req, res) => {
+      if (req.url === '/sse') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write('event: ready\ndata: {}\n\n');
+        streamStarted.resolve();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 4 });
+
+    try {
+      // Establish a pooled HTTP/1.1 keep-alive socket that stays idle after the response finishes.
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(
+          { host: '127.0.0.1', port: addr.port, path: '/ping', agent },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve());
+          },
+        );
+        req.on('error', reject);
+      });
+
+      // Also open a long-lived SSE stream that would otherwise hold server.close() for 30s.
+      const sseReq = http.get({ host: '127.0.0.1', port: addr.port, path: '/sse', agent });
+      sseReq.on('error', () => {
+        // Expected socket reset when activeDrainTimeoutMs expires.
+      });
+      await streamStarted.promise;
+
+      const order: string[] = [];
+      const coordinator = new ShutdownCoordinator({ timeoutMs: 2_000 });
+      coordinator.register('postgres', () => {
+        order.push('postgres');
+      });
+      coordinator.register('http-server', async () => {
+        await closeHttpServerWithDrain(server, { activeDrainTimeoutMs: 80 });
+        order.push('http-server');
+      });
+
+      const startedAt = Date.now();
+      const clean = await coordinator.shutdown('SIGTERM');
+      const elapsedMs = Date.now() - startedAt;
+
+      assert.equal(clean, true);
+      assert.ok(elapsedMs < 1_000, `expected bounded drain (<1000ms), got ${elapsedMs}ms`);
+      assert.deepEqual(order, ['http-server', 'postgres']);
+    } finally {
+      agent.destroy();
+      server.closeAllConnections?.();
+      server.close();
+    }
   });
 
   it('preserves extracted shared/version.ts and shared/project-validation.ts behavior', () => {

@@ -29,6 +29,7 @@ import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
 import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setFollowUpBehavior } from '../utils/superAgentPreferences';
 import { resetAccountHandoffSessions } from './useAccountHandoff';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -11460,6 +11461,239 @@ it('opens inline 3D and audio library asset links in native 3D and audio viewers
   expect(audio).not.toBeNull();
   expect(audio?.getAttribute('src')).toBe('/motion-api/assets/bgm-1/versions/v1/file');
   expect(container.querySelector('.om-sa-web-stage')).toBeNull();
+});
+
+it('reloads a cloud deep link when the signed-in account identity is established during the initial chat GET', async () => {
+  clearSuperAgentCache();
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('unknown');
+  setPrivateSwrIdentity(null);
+  onTestFinished(() => {
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+
+  const fallback = globalThis.fetch;
+  const chatUrl = `${SUPER_AGENT_API}/chats/${CHAT_ID}`;
+  let finishFirstGet!: (response: Response) => void;
+  const firstGet = new Promise<Response>(resolve => { finishFirstGet = resolve; });
+  let chatGets = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === chatUrl && init?.method === 'GET' && ++chatGets === 1) return firstGet;
+    return fallback(input, init);
+  });
+
+  const onChatIdChange = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace active chatId={CHAT_ID} onChatIdChange={onChatIdChange}
+        onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+  expect(chatGets).toBe(1);
+  const originalStream = MockEventSource.instances.at(-1)!;
+
+  // The authenticated document starts with auth hint "unknown"; the account summary
+  // establishes its cache identity while the successful owner GET is still in flight.
+  await act(async () => {
+    setCloudAuthHint('authenticated');
+    expect(setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' })).toBe(true);
+    // Resolve the HTTP response in the same turn as the identity change, without
+    // relying on the account-changed event or an already completed effect cleanup.
+    finishFirstGet(Response.json({ conversation: sampleChat }));
+  });
+  await flush();
+
+  expect(container.textContent).toContain('Build me a playable neon game');
+  expect(container.textContent).not.toContain('Could not load conversation');
+  expect(chatGets).toBe(2);
+  expect(originalStream.closed).toBe(true);
+  expect(onChatIdChange).not.toHaveBeenCalled();
+
+  // An account notification that does not change the cache owner is not a new load.
+  await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+  await flush();
+  expect(chatGets).toBe(2);
+});
+
+it.each(['before', 'after'])('keeps the conversation readable when a successful SSE snapshot arrives %s a failed initial GET', async order => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  let finishGet!: (response: Response) => void;
+  const initialGet = new Promise<Response>(resolve => { finishGet = resolve; });
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === `${SUPER_AGENT_API}/chats/${CHAT_ID}` && init?.method === 'GET' ? initialGet : fallback(input, init));
+
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace active chatId={CHAT_ID} onChatIdChange={vi.fn()}
+        onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+  const receiveSnapshot = async () => {
+    const stream = MockEventSource.instances.at(-1)!;
+    await act(async () => {
+      for (const listener of stream.listeners.get('chat') ?? []) {
+        listener({ data: JSON.stringify(sampleChat) } as MessageEvent);
+      }
+    });
+  };
+  if (order === 'before') {
+    await receiveSnapshot();
+    expect(container.textContent).toContain('Build me a playable neon game');
+    expect(container.textContent).not.toContain('Loading conversation');
+  }
+  await act(async () => finishGet(Response.json({ error: 'Unavailable' }, { status: 503 })));
+  await flush();
+  if (order === 'after') {
+    expect(container.textContent).toContain('Could not load conversation');
+    await receiveSnapshot();
+  }
+  expect(container.textContent).not.toContain('Could not load conversation');
+  expect(container.textContent).toContain('Build me a playable neon game');
+});
+
+it.each(['restores', 'route change', 'hidden', 'sign-out', 'failed read', 'missing artifact', 'close viewer'])('handles pending viewer revalidation: %s', async scenario => {
+  clearSuperAgentCache();
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('unknown');
+  setPrivateSwrIdentity(null);
+  onTestFinished(() => {
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+
+  const fallback = globalThis.fetch;
+  let finishRead!: (response: Response) => void;
+  const scopedRead = new Promise<Response>(resolve => { finishRead = resolve; });
+  let chatGets = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${CHAT_ID}` && init?.method === 'GET' && ++chatGets === 2) return scopedRead;
+    return fallback(input, init);
+  });
+  const props = { onChatIdChange: vi.fn(), onOpenDesignProject: vi.fn(), onOpenMotionProject: vi.fn(),
+    onOpenAsset: vi.fn(), onOpenBrandKit: vi.fn(), onOpenAgentSettings: vi.fn(), onOpenMcp: vi.fn() };
+  const render = (chatId: string | null, active = true) => act(async () => root.render(
+    <I18nProvider initialLocale="en"><SuperAgentWorkspace active={active} chatId={chatId} {...props} /></I18nProvider>,
+  ));
+  await render(CHAT_ID);
+  await flush();
+  expect(container.textContent).toContain('Build me a playable neon game');
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Artifact Viewer"]')!.click());
+  await flush();
+  const selectedTab = () => container.querySelector('.om-sa-viewer-tabs [role="tab"][aria-selected="true"]')?.textContent;
+  expect(selectedTab()).toContain('Neon Arcade');
+
+  await act(async () => {
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' });
+  });
+  await flush();
+  expect(chatGets).toBe(2);
+  // Revalidate under the established scope rather than display the old snapshot.
+  expect(container.textContent).not.toContain('Build me a playable neon game');
+  expect(container.querySelector('.om-sa-viewer')).not.toBeNull();
+  if (scenario === 'route change') await render(null);
+  if (scenario === 'hidden') await render(CHAT_ID, false);
+  if (scenario === 'sign-out') await act(async () => {
+    setPrivateSwrIdentity(null);
+    dispatchCloudSignOutAccountChanged();
+  });
+  if (scenario === 'close viewer') {
+    const close = container.querySelector<HTMLButtonElement>('[aria-label="Close viewer"]');
+    expect(close).not.toBeNull();
+    await act(async () => close!.click());
+  }
+  if (['route change', 'hidden', 'sign-out', 'close viewer'].includes(scenario)) {
+    await flush();
+    expect(container.querySelector('.om-sa-viewer')).toBeNull();
+  }
+  await act(async () => finishRead(scenario === 'failed read'
+    ? Response.json({ error: 'Unavailable' }, { status: 503 })
+    : Response.json({ conversation: scenario === 'missing artifact'
+      ? { ...sampleChat, artifacts: [], activeArtifactId: undefined }
+      : sampleChat })));
+  await flush();
+  if (scenario === 'restores') {
+    expect(container.textContent).toContain('Build me a playable neon game');
+    expect(container.textContent).not.toContain('Could not load conversation');
+    expect(selectedTab()).toContain('Neon Arcade');
+  } else {
+    expect(container.querySelector('.om-sa-viewer')).toBeNull();
+  }
+});
+
+it('does not restart a hidden running conversation when its initial cache owner is established', async () => {
+  clearSuperAgentCache();
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('unknown');
+  setPrivateSwrIdentity(null);
+  onTestFinished(() => {
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+  const fallback = globalThis.fetch;
+  let chatGets = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${CHAT_ID}` && init?.method === 'GET') chatGets++;
+    return fallback(input, init);
+  });
+  const props = { chatId: CHAT_ID, onChatIdChange: vi.fn(), onOpenDesignProject: vi.fn(), onOpenMotionProject: vi.fn(),
+    onOpenAsset: vi.fn(), onOpenBrandKit: vi.fn(), onOpenAgentSettings: vi.fn(), onOpenMcp: vi.fn() };
+  const render = (active: boolean) => act(async () => root.render(
+    <I18nProvider initialLocale="en"><SuperAgentWorkspace active={active} {...props} /></I18nProvider>,
+  ));
+  await render(true);
+  await flush();
+  await render(false);
+  await flush();
+  const backgroundStream = MockEventSource.instances.at(-1)!;
+  const getsBefore = chatGets;
+  expect(backgroundStream.closed).toBe(false);
+  await act(async () => {
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' });
+  });
+  await flush();
+  expect(chatGets).toBe(getsBefore);
+  expect(backgroundStream.closed).toBe(true);
+  expect(MockEventSource.instances.filter(instance => !instance.closed)).toEqual([]);
+});
+
+it('clears an initial HTTP load error on a successful visibility resync', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  let chatGets = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${CHAT_ID}` && init?.method === 'GET' && ++chatGets === 1) {
+      return Response.json({ error: 'Unavailable' }, { status: 503 });
+    }
+    return fallback(input, init);
+  });
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace active chatId={CHAT_ID} onChatIdChange={vi.fn()}
+        onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+  expect(container.textContent).toContain('Could not load conversation');
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await flush();
+  expect(chatGets).toBe(2);
+  expect(container.textContent).toContain('Build me a playable neon game');
+  expect(container.textContent).not.toContain('Could not load conversation');
 });
 
 it('closes the private chat and its SSE stream when the visitor signs out in place', async () => {

@@ -218,6 +218,10 @@
 .om-game-boards-scroll .om-game-board-row:hover .om-game-board-action-wrap,
 .om-game-boards-scroll .om-game-board-row:focus-within .om-game-board-action-wrap,
 .om-game-boards-scroll .om-game-board-row[data-guided-row] .om-game-board-action-wrap {
+  position: relative;
+  inset-inline-end: auto;
+  top: auto;
+  transform: none;
   opacity: 1;
   pointer-events: auto;
 }

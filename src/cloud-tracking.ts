@@ -87,6 +87,17 @@ const WEB_SIGN_IN_CANCEL_SOURCE_SET: ReadonlySet<string> = new Set([
   'silent_sync',
 ]);
 
+export type CloudSuperAgentEventName =
+  | 'super_agent_turn_result'
+  | 'super_agent_turn_feedback'
+  | 'super_agent_approval_result';
+
+const CLOUD_SUPER_AGENT_EVENT_SET: ReadonlySet<string> = new Set<CloudSuperAgentEventName>([
+  'super_agent_turn_result',
+  'super_agent_turn_feedback',
+  'super_agent_approval_result',
+]);
+
 export interface CloudTrackingOptions {
   readonly tracertFetch?: typeof fetch;
   readonly posthogFetch?: typeof fetch;
@@ -230,6 +241,13 @@ export interface CloudTrackingHandle {
     error?: unknown;
     userId?: string | null;
   }): void;
+  trackSuperAgentEvent(params: {
+    event: CloudSuperAgentEventName;
+    properties: Record<string, unknown>;
+    userId?: string | null;
+    eventId?: string;
+    hostContext?: HostContext;
+  }): void;
   flush(options?: { timeoutMs?: number }): Promise<TracertFlushResult | null>;
   shutdown(options?: { timeoutMs?: number }): Promise<void>;
 }
@@ -264,6 +282,7 @@ function disabledCloudTracking(reason: 'environment' | null): CloudTrackingHandl
     trackTaskTerminal: () => {},
     trackExportResult: () => {},
     trackMcpToolFinished: () => {},
+    trackSuperAgentEvent: () => {},
     flush: async () => null,
     shutdown: async () => {},
   };
@@ -1146,6 +1165,18 @@ export function createCloudTracking(
           ...(replayed !== undefined ? { replayed } : {}),
           ...failureDimensions,
         },
+      });
+    },
+    trackSuperAgentEvent({ event, properties, userId, eventId, hostContext }) {
+      if (!CLOUD_SUPER_AGENT_EVENT_SET.has(event)) return;
+      emitServerEvent({
+        event,
+        entrypoint: 'worker',
+        tracertEntrypoint: 'worker',
+        userId,
+        eventId,
+        hostContext,
+        properties,
       });
     },
     async flush(flushOptions) {

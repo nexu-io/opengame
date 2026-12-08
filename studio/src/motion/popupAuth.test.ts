@@ -42,6 +42,25 @@ describe('popupAuth', () => {
     expect(outcome).toEqual({ kind: 'blocked' });
   });
 
+  it('cleans up only the aborted attempt, not a replacement popup', async () => {
+    const first = createMockPopup();
+    const second = createMockPopup();
+    vi.spyOn(window, 'open')
+      .mockReturnValueOnce(first as unknown as Window)
+      .mockReturnValueOnce(second as unknown as Window);
+    const controller = new AbortController();
+    const replacementController = new AbortController();
+    const firstOutcome = openAuthPopup('/auth/login?popup=1', { signal: controller.signal });
+    const replacementOutcome = openAuthPopup('/auth/login?popup=1', { signal: replacementController.signal });
+    await expect(firstOutcome).resolves.toEqual({ kind: 'closed' });
+    controller.abort();
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(second.close).not.toHaveBeenCalled();
+    replacementController.abort();
+    await expect(replacementOutcome).resolves.toEqual({ kind: 'closed' });
+    expect(second.close).toHaveBeenCalledTimes(1);
+  });
+
   it('resolves success from a correlated same-origin postMessage and ignores cross-origin, wrong-attempt, or stale messages', async () => {
     const popup = createMockPopup();
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);

@@ -32,15 +32,15 @@
 }
 
 .om-chip-rail[data-overflow-end]:not([data-overflow-start]) > .om-chip-rail-track {
-  mask-image: linear-gradient(to right, black calc(100% - var(--motion-space-32)), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - var(--motion-space-28)), transparent calc(100% - var(--motion-space-2)));
 }
 
 .om-chip-rail[data-overflow-start]:not([data-overflow-end]) > .om-chip-rail-track {
-  mask-image: linear-gradient(to left, black calc(100% - var(--motion-space-32)), transparent);
+  mask-image: linear-gradient(to left, black calc(100% - var(--motion-space-28)), transparent calc(100% - var(--motion-space-2)));
 }
 
 .om-chip-rail[data-overflow-start][data-overflow-end] > .om-chip-rail-track {
-  mask-image: linear-gradient(to right, transparent, black var(--motion-space-32), black calc(100% - var(--motion-space-32)), transparent);
+  mask-image: linear-gradient(to right, transparent var(--motion-space-2), black var(--motion-space-28), black calc(100% - var(--motion-space-28)), transparent calc(100% - var(--motion-space-2)));
 }
 
 /* Boxed chip: outlined rounded rectangle; the selected one is filled. */
@@ -86,11 +86,24 @@
 }
 
 :root .om-chip-rail-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   width: var(--motion-control);
   height: var(--motion-control);
+  padding: 0;
   border: 1px solid color-mix(in srgb, var(--motion-text) 14%, transparent);
   border-radius: var(--motion-radius-full);
+  background: transparent;
   color: var(--motion-text);
+  cursor: pointer;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out), border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root .om-chip-rail-arrow:enabled:hover {
+  border-color: color-mix(in srgb, var(--motion-text) 30%, transparent);
+  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
 }
 
 :root .om-chip-rail-arrow:disabled {

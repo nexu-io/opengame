@@ -15,7 +15,7 @@ import {
   type EntitlementModalMode,
 } from './entitlementModalBus';
 import { PromoClip, usePromoPlayback } from './EntitlementPromoMedia';
-import { cancelActiveAuthPopup, createAuthPopupAttemptId, openAuthPopup } from './popupAuth';
+import { createAuthPopupAttemptId, openAuthPopup } from './popupAuth';
 import { trackMotion } from './tracking';
 import './EntitlementPromoModal.css';
 
@@ -62,7 +62,9 @@ export interface EntitlementPromoModalProps {
   attribution?: EntitlementAttributionContext;
   returnTo?: string;
   preferPopup?: boolean;
+  autoSendDraft?: boolean;
   pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
+  onBeforeAuthRedirect?: () => void;
   onAuthSuccess?: () => void | Promise<void>;
   onCompleted?: () => void;
   onClose: () => void;
@@ -78,7 +80,9 @@ export function EntitlementPromoModal({
   attribution,
   returnTo,
   preferPopup = false,
+  autoSendDraft = false,
   pendingRedirectDraft,
+  onBeforeAuthRedirect,
   onAuthSuccess,
   onCompleted,
   onClose,
@@ -90,6 +94,7 @@ export function EntitlementPromoModal({
   const mountedRef = useRef(true);
   const signInCommittedRef = useRef(false);
   const activeAttemptIdRef = useRef<string | null>(null);
+  const activePopupAbortRef = useRef<AbortController | null>(null);
   const [entryId, setEntryId] = useState(() => initialEntryId ?? newCampaignEntryId());
   const mountedKeyRef = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -101,7 +106,8 @@ export function EntitlementPromoModal({
     return () => {
       mountedRef.current = false;
       activeAttemptIdRef.current = null;
-      cancelActiveAuthPopup();
+      activePopupAbortRef.current?.abort();
+      activePopupAbortRef.current = null;
     };
   }, []);
 
@@ -174,7 +180,8 @@ export function EntitlementPromoModal({
       return;
     }
     activeAttemptIdRef.current = null;
-    cancelActiveAuthPopup();
+    activePopupAbortRef.current?.abort();
+    activePopupAbortRef.current = null;
     onClose();
   };
 
@@ -193,34 +200,50 @@ export function EntitlementPromoModal({
       const fullPageUrl = buildLoginUrl(returnTo, { hookId, entryId });
       if (preferPopup && !isDesktopApp()) {
         const attemptId = createAuthPopupAttemptId();
+        activePopupAbortRef.current?.abort();
+        const controller = new AbortController();
+        activePopupAbortRef.current = controller;
         activeAttemptIdRef.current = attemptId;
         let sessionAnnounced = false;
+        let sessionVerified = false;
+        let disconnected = false;
+        let sessionProbe: Promise<boolean> | undefined;
+        const announceSession = () => {
+          if (sessionAnnounced) return;
+          sessionAnnounced = true;
+          clearAuthPendingDraft();
+          window.dispatchEvent(new Event('motion:account-changed'));
+        };
         const popupUrl = buildLoginUrl(returnTo, { hookId, entryId, popup: true, popupAttemptId: attemptId });
         void openAuthPopup(popupUrl, {
           attemptId,
-          verifySessionOnClose: async () => {
-            const ok = Boolean(await probeHostedAccountAfterSignIn());
-            // If the modal closed or a retry superseded this attempt while session sync
-            // was in flight, still broadcast the live session so the shell never stalls in a
-            // half-signed-in split-brain state.
-            if (ok && !sessionAnnounced && (!mountedRef.current || activeAttemptIdRef.current !== attemptId)) {
-              sessionAnnounced = true;
-              clearAuthPendingDraft();
-              window.dispatchEvent(new Event('motion:account-changed'));
-            }
-            return ok;
+          signal: controller.signal,
+          verifySessionOnClose: () => {
+            const probe = (async () => {
+              const ok = Boolean(await probeHostedAccountAfterSignIn());
+              sessionVerified ||= ok;
+              // A superseded probe can commit the live account in the shared
+              // cache. Announce it without replaying the cancelled intent.
+              if (ok && (!mountedRef.current || activeAttemptIdRef.current !== attemptId)) announceSession();
+              return ok;
+            })();
+            sessionProbe = probe;
+            return probe.finally(() => {
+              if (sessionProbe === probe) sessionProbe = undefined;
+            });
           },
           onPopupDisconnected: () => {
+            disconnected = true;
             if (mountedRef.current && activeAttemptIdRef.current === attemptId && !signInCommittedRef.current) {
               setBusy(false);
             }
           },
         }).then(async (outcome) => {
+          if (activePopupAbortRef.current === controller) activePopupAbortRef.current = null;
           if (outcome.kind === 'blocked') {
             if (!mountedRef.current || activeAttemptIdRef.current !== attemptId) return;
             activeAttemptIdRef.current = null;
-            // Popup blocked by browser or mobile WebView: persist fallback draft ONLY now
-            // right before full-page redirect so WorkspaceFrame never races with a live popup.
+            // Persist fallback drafts only immediately before a full-page redirect.
             if (pendingRedirectDraft) {
               saveAuthPendingDraft({
                 ...pendingRedirectDraft,
@@ -228,34 +251,32 @@ export function EntitlementPromoModal({
                 autoResume: true,
               });
             }
+            onBeforeAuthRedirect?.();
             window.location.assign(fullPageUrl);
             return;
           }
           if (outcome.kind === 'success') {
-            signInCommittedRef.current = true;
-            const account = outcome.verifiedViaSession
-              ? true
-              : Boolean(await syncHostedAccountAfterSignIn());
+            const ownsIntent = mountedRef.current && activeAttemptIdRef.current === attemptId;
+            if (ownsIntent) {
+              signInCommittedRef.current = true;
+              setBusy(true);
+            }
+            // A correlated callback can race the close probe. Join it rather
+            // than competing to synchronize the shared account summary.
+            const probed = sessionProbe ? await sessionProbe.catch(() => false) : false;
+            const account = outcome.verifiedViaSession || probed || sessionVerified || Boolean(await syncHostedAccountAfterSignIn());
             if (!account) {
-              signInCommittedRef.current = false;
               if (mountedRef.current && activeAttemptIdRef.current === attemptId) {
+                signInCommittedRef.current = false;
                 activeAttemptIdRef.current = null;
                 setBusy(false);
                 toast.showToast(t('Sign-in failed. Please try again or choose another sign-in method.'), 'error');
               }
               return;
             }
-            if (!sessionAnnounced) {
-              sessionAnnounced = true;
-              clearAuthPendingDraft();
-              // Always dispatch `motion:account-changed` once a session is live — even if the
-              // user closed the modal while `/account/summary` was in-flight — so the shell
-              // never stalls in a half-signed-in state. Firing it BEFORE `onAuthSuccess` lets
-              // GameFeedStage / GameStudio advance their accountEpoch first so the replayed
-              // mutation commits cleanly into the new epoch without being wiped or double-counted.
-              window.dispatchEvent(new Event('motion:account-changed'));
-            }
-            if (activeAttemptIdRef.current === attemptId || signInCommittedRef.current) {
+            // Notify the shell before replay so account-scoped consumers advance first.
+            announceSession();
+            if (ownsIntent) {
               try {
                 await onAuthSuccess?.();
               } catch {
@@ -271,7 +292,8 @@ export function EntitlementPromoModal({
           if (!mountedRef.current || activeAttemptIdRef.current !== attemptId) return;
           activeAttemptIdRef.current = null;
           setBusy(false);
-          if (outcome.kind === 'error' || outcome.kind === 'timeout') {
+          // A disconnected popup may have been manually closed, not failed.
+          if (outcome.kind === 'error' || (outcome.kind === 'timeout' && !disconnected)) {
             toast.showToast(t('Sign-in failed. Please try again or choose another sign-in method.'), 'error');
           }
         });
@@ -284,6 +306,7 @@ export function EntitlementPromoModal({
           autoResume: true,
         });
       }
+      onBeforeAuthRedirect?.();
       window.location.assign(fullPageUrl);
       return;
     }
@@ -341,7 +364,11 @@ export function EntitlementPromoModal({
                       <div className="om-epm-giftbar">
                         <div className="om-epm-gm">
                           <b>{t('Sign in for starter trial credits')}</b>
-                          <span>{t('Create your first game, website, or motion video in one prompt')}</span>
+                          <span>
+                            {autoSendDraft
+                              ? t('Your prompt is saved and will send automatically after sign-in.')
+                              : t('Create your first game, website, or motion video in one prompt')}
+                          </span>
                         </div>
                         <div className="om-epm-fan">
                           <img src={mediaUrl('graphic-1-thumb.webp')} width={58} height={72} fetchPriority="high" decoding="async" alt="" />
@@ -355,7 +382,7 @@ export function EntitlementPromoModal({
                   ) : null}
 
                   <Button variant="plain" type="button" className="om-epm-cta" disabled={busy} onClick={() => handlePrimaryCta()}>
-                    {busy ? t('Connecting…') : isGuest ? t('Sign in now') : t('Upgrade now')}
+                    {busy ? t('Connecting…') : isGuest ? t(autoSendDraft ? 'Sign in & send' : 'Sign in now') : t('Upgrade now')}
                   </Button>
                 </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
+import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
 import {
   describeSuperAgentApproval,
   gameValidationPassed,
@@ -484,6 +485,10 @@ function stripRedundantMotionEditorLinks(text: string, deliverables: SuperAgentA
 
 export function formatConsumerChatError(rawError: string, t: Translate): { summary: string; detail?: string } {
   const trimmed = rawError.trim();
+  // Conversations persisted before OPEND-6438 may still contain the old misleading message.
+  if (isPilotModelAuthFailedMessage(trimmed)) {
+    return { summary: t(PILOT_MODEL_AUTH_FAILED_MESSAGE) };
+  }
   if (/thread\s+[0-9a-f-]+\s+already has an active writer/i.test(trimmed)) {
     return {
       summary: t('The previous step is still wrapping up in the background. Click Continue in a moment to resume.'),
@@ -2401,6 +2406,7 @@ export function ExecutionTimeline({
   const lastTurn = turns[turns.length - 1];
   const lastTurnActionCards = lastTurn?.actionCards ?? [];
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
+  const showAgentAuthError = Boolean(chat.error && chat.errorCode === 'AUTH_ERROR' && !isPilotModelAuthFailedMessage(chat.error));
   const showInterruptedCard = !busy && !sending && !chat.error && (
     chat.state === 'cancelled'
     || (chat.state === 'idle' && Boolean(lastTurn) && lastTurn.workItems.length > 0 && lastTurn.assistantItems.length === 0 && lastTurn.artifacts.length === 0)
@@ -2860,7 +2866,7 @@ export function ExecutionTimeline({
             : null
       )}
 
-      {chat.error && chat.errorCode === 'AUTH_ERROR' && (
+      {chat.error && showAgentAuthError && (
         <AgentAuthErrorCard
           recovery={agentRecovery ?? { agentLabel: engineLabel || chat.engine, alternatives: [] }}
           rawError={chat.error}
@@ -2882,7 +2888,7 @@ export function ExecutionTimeline({
         />
       )}
 
-      {chat.error && chat.errorCode !== 'AUTH_ERROR' && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
+      {chat.error && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const formattedErr = formatConsumerChatError(chat.error, t);
         return (
           <div className="om-sa-error-card" role="alert">

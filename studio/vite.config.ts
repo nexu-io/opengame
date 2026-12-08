@@ -42,9 +42,8 @@ function openmotionBootLoadingPlugin() {
         });
         const code = result.outputFiles[0]?.text ?? '';
         return html
-          // `studio/src/styles/studio.css` already bundles `tokens.css` via `theme.css`;
-          // strip the dev-boot `<link>` in production builds so tokens are emitted once.
-          .replace(/\s*<link rel="stylesheet" href="\/design-system\/tokens\.css" \/>/g, '')
+          // Keep the shared tokens in the initial HTML stylesheet: loading.css
+          // uses them before the dynamically imported main Studio CSS arrives.
           .replace(tag, `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
       },
     },

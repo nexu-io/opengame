@@ -204,7 +204,9 @@ export function EntitlementModalHost() {
       attribution={request.attribution}
       returnTo={request.returnTo}
       preferPopup={request.preferPopup}
+      autoSendDraft={request.autoSendDraft}
       pendingRedirectDraft={request.pendingRedirectDraft}
+      onBeforeAuthRedirect={request.onBeforeAuthRedirect}
       onAuthSuccess={request.onAuthSuccess}
       onCompleted={clearIfCurrent}
       onClose={() => {

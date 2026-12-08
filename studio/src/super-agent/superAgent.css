@@ -6793,7 +6793,7 @@
     gap: var(--motion-space-8);
   }
 
-  .om-sa-showcase-bar > :is(.om-sa-showcase-tabs, .om-sa-showcase-tabs-rail) {
+  .om-sa-showcase-bar > :is(.om-sa-showcase-tabs, .om-sa-showcase-tabs-rail, .om-chip-rail) {
     flex: 1 1 100%;
   }
 }
@@ -7974,6 +7974,28 @@
   .om-sa-showcase-tab {
     padding-inline: var(--motion-space-10);
     font-size: var(--motion-text-xs);
+  }
+
+  .om-chip-rail {
+    gap: var(--motion-space-6);
+  }
+
+  .om-chip-rail > .om-chip-rail-track {
+    gap: var(--motion-space-6);
+  }
+
+  :root .om-chip-rail > .om-chip-rail-track > button {
+    padding-inline: var(--motion-space-10);
+    font-size: var(--motion-text-xs);
+  }
+
+  .om-chip-rail-arrows {
+    gap: var(--motion-space-4);
+  }
+
+  :root .om-chip-rail-arrow {
+    width: var(--motion-control-sm);
+    height: var(--motion-control-sm);
   }
 
   .om-sa-mode-hero {

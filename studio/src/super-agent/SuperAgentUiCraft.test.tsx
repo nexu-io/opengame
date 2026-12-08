@@ -4,6 +4,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors';
 import type { SuperAgentArtifact, SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider, translate } from '../i18n/I18n';
 import { ComposerMentionMenu } from './ComposerMentionMenu';
@@ -252,6 +253,56 @@ describe('ComposerMentionMenu command localization', () => {
 });
 
 describe('formatConsumerChatError and interrupted session error banner', () => {
+  it('does not instruct signed-in users to sign in again for a persisted Pilot model authentication failure', () => {
+    const oldError = 'The cloud model could not verify your account. Sign in again, then try again.';
+    const newError = 'The cloud model could not be authorized. Contact support if the problem persists.';
+    const tEn = (msg: string) => translate('en', msg);
+    const tZh = (msg: string) => translate('zh-CN', msg);
+    expect(formatConsumerChatError(oldError, tEn)).toEqual({ summary: newError });
+    expect(formatConsumerChatError(newError, tZh)).toEqual({ summary: '云端模型服务鉴权失败。如果问题持续，请联系支持。' });
+  });
+
+  it.each([
+    PILOT_MODEL_AUTH_FAILED_MESSAGE,
+    'The cloud model could not verify your account. Sign in again, then try again.',
+  ])('renders the paused cloud model message even if a persisted error was classified as local auth: %s', async error => {
+    const chat: SuperAgentChat = {
+      id: 'pilot-auth-error',
+      title: 'Cloud task',
+      engine: 'codex',
+      model: 'default',
+      reasoning: 'default',
+      permissionMode: 'on-request',
+      state: 'failed',
+      error,
+      errorCode: 'AUTH_ERROR',
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [{ id: 'u1', role: 'user', text: 'Build a puzzle game', createdAt: 1 }],
+      artifacts: [],
+      approvals: [],
+    };
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={chat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+          onContinue={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+    const errorCard = document.querySelector('.om-sa-error-card');
+    expect(errorCard?.textContent).toContain('云端模型服务鉴权失败。如果问题持续，请联系支持。');
+    expect(errorCard?.textContent).toContain('会话已暂停');
+    expect(errorCard?.textContent).toContain('继续');
+  });
+
   it('localizes known interrupted-session errors in zh-CN, preserves en, and passes custom errors through untouched', async () => {
     const interruptedError = 'Agent session was interrupted. Send a message to continue.';
     const turnInterruptedError = 'Agent interrupted the turn before finishing. Click Continue to resume.';
