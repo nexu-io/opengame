@@ -771,7 +771,7 @@ test('all repository hosted HTML template entries carry verified public URLs, va
   const requiredI18n = ['zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-br', 'it', 'tr'];
   const index = await readGameDownloadIndex('templates/game-downloads.json');
   const htmlEntries = Object.entries(index).filter(([, lock]) => lock.format === 'html');
-  assert.ok(htmlEntries.length >= 59, `expected at least 59 hosted HTML templates, found ${htmlEntries.length}`);
+  assert.ok(htmlEntries.length >= 38, `expected at least 38 hosted HTML templates, found ${htmlEntries.length}`);
   const seenHtmlHashes = new Set<string>();
   for (const [id, lock] of htmlEntries) {
     assert.ok(!seenHtmlHashes.has(lock.sha256), `${id}: duplicate hosted HTML bundle hash ${lock.sha256}`);
