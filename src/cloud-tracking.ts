@@ -1333,7 +1333,7 @@ export function createCloudTracking(
     }) {
       const safeCallerSurface = normalizeMcpCallerSurface(callerSurface);
       const safeProjectId = sanitizeCode(projectId);
-      const entrypoint = stage === 'requested' ? 'mcp' : 'api';
+      const entrypoint = stage === 'requested' && safeCallerSurface ? 'mcp' : 'api';
       emitServerEvent({
         event: 'mcp_publish_approval_result',
         entrypoint,

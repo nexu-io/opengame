@@ -417,20 +417,11 @@ export class McpToolDispatcher {
           const publication = this.ports.gamePublication;
           const approval = await requireCloudPublishApproval(this.ports.publishApprovals, this.config.APP_PUBLIC_ORIGIN, ctx.auth,
             'game', project, argsObj.action as 'publish' | 'resume' | 'stop', argsObj.versionId as string | undefined, argsObj.approvalId,
-            publication ? () => publication.approvalSelection(ctx.auth, project, argsObj.action as 'publish' | 'resume' | 'stop') : undefined);
+            publication ? () => publication.approvalSelection(ctx.auth, project, argsObj.action as 'publish' | 'resume' | 'stop') : undefined,
+            { cloudTracking: this.cloudTracking, callerSurface, hostContext });
           const pending = publishApprovalMcpResult(approval.required, undefined);
           if (pending && 'content' in pending) {
             emitToolFinished('partial', { result: pending.structuredContent });
-            this.cloudTracking?.trackMcpPublishApproval({
-              stage: 'requested',
-              publishTarget: 'game',
-              action: typeof argsObj.action === 'string' ? argsObj.action : 'publish',
-              decision: 'pending',
-              callerSurface,
-              projectId: project,
-              hostContext,
-              userId: ctx.auth.appUserId ?? ctx.auth.userId,
-            });
             return pending as McpToolCallResponse;
           }
           expectedPublication = approval.expectedPublication;
@@ -581,16 +572,6 @@ export class McpToolDispatcher {
       const approval = publishApprovalMcpResult(result, undefined);
       if (approval && 'content' in approval) {
         emitToolFinished('partial', { result: approval.structuredContent });
-        this.cloudTracking?.trackMcpPublishApproval({
-          stage: 'requested',
-          publishTarget: typeof argsObj.target === 'string' && argsObj.target !== 'share' ? argsObj.target : 'motion',
-          action: typeof argsObj.action === 'string' ? argsObj.action : 'publish',
-          decision: 'pending',
-          callerSurface,
-          projectId: typeof argsObj.projectId === 'string' ? argsObj.projectId : undefined,
-          hostContext,
-          userId: ctx.auth.appUserId ?? ctx.auth.userId,
-        });
         return approval as McpToolCallResponse;
       }
 
@@ -997,9 +978,12 @@ export class McpToolDispatcher {
         const publication = input.targetKind === 'motion' ? this.ports.motionPublication : this.ports.gamePublication;
         if (!publication) throw new CloudError('SERVICE_UNAVAILABLE', 'Publication is unavailable.');
         const revision = input.command === 'publish' ? input.revision : undefined;
+        const callerSurface: McpCallerSurface =
+          auth.authMethod === 'pilot_turn' ? 'studio_super_agent' : 'external_mcp';
         const approval = await requireCloudPublishApproval(this.ports.publishApprovals, this.config.APP_PUBLIC_ORIGIN, auth,
           input.targetKind, input.targetId, mode, revision, input.approvalId,
-          () => publication.approvalSelection(auth, input.targetId, mode));
+          () => publication.approvalSelection(auth, input.targetId, mode),
+          { cloudTracking: this.cloudTracking, callerSurface, hostContext });
         if (approval.required) return approval.required;
         return publication.change(auth, input.targetId, mode, approval.expectedRevision, approval.expectedPublication);
       }

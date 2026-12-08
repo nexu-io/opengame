@@ -35,7 +35,7 @@ export function publishApprovalRoutes(
     const record = await approvals.read(id, identity);
     if (!record) return respond(404, 'unavailable');
     const actorUserId = actor.appUserId ?? actor.userId;
-    const approvalAction = record.parameters.action ?? record.action;
+    const approvalAction = record.parameters.mode ?? record.action;
     if (c.req.method === 'GET') {
       cloudTracking?.trackMcpPublishApproval({
         stage: 'viewed',

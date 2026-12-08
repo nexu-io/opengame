@@ -36,6 +36,7 @@ import type { AuthStore } from '../../src/auth/store.ts';
 import { createBrowserSession } from '../../src/auth/session.ts';
 import { createAuthRoutes, InMemoryAuthCache, InMemoryAuthStore } from '../../src/auth/index.ts';
 import { publishApprovalRoutes } from '../../src/routes/publish-approval.ts';
+import { webPublicationRoutes } from '../../src/routes/games/publication.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -2147,7 +2148,16 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     const publishApprovals = new PublishApprovals(new LocalPublishApprovalStore());
     const gameId = crypto.randomUUID();
     const externalGameTool = async () => ({ ok: true, id: gameId, status: 'ready' });
-    const dispatcher = new McpToolDispatcher(config, { publishApprovals }, { cloudTracking: tracker });
+    const mockGamePublication = {
+      approvalSelection: async () => ({ digest: 'digest-1', revision: '2' }),
+      change: async () => ({ ok: true }),
+      status: async () => ({ ok: true }),
+    };
+    const dispatcher = new McpToolDispatcher(
+      config,
+      { publishApprovals, gamePublication: mockGamePublication as never },
+      { cloudTracking: tracker },
+    );
     const sessionStore = new InMemoryMcpSessionStore();
     const mcpHandler = new McpStreamableHttpHandler({
       config,
@@ -2295,6 +2305,44 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     });
     assert.equal(declineApproval.status, 200);
 
+    // 2b. Legacy MCP `openmotion_assets_use(action='web_publish')` for a game with deployMode='new_link'
+    const legacyWebPublish = await dispatcher.dispatch(
+      'openmotion_assets_use',
+      {
+        action: 'web_publish',
+        webPublish: { targetKind: 'game', targetId: gameId, command: 'publish', deployMode: 'new_link' },
+      },
+      {
+        auth: mcpAuth,
+        clientInfo: { name: 'claude-code', version: '2.0.1' },
+        supportsMcpAppsUi: false,
+      },
+    );
+    assert.equal(legacyWebPublish.structuredContent?.code, 'PUBLISH_APPROVAL_REQUIRED');
+
+    // 2c. Non-browser Bearer REST call through `webPublicationRoutes` also emits `requested` (entrypoint='api')
+    const restPubApp = new Hono<AuthEnv>();
+    restPubApp.route(
+      '/motion-api/web-publish/game',
+      webPublicationRoutes(
+        mockGamePublication as never,
+        async (c, next) => {
+          c.set('auth', { ...mcpAuth, authMethod: 'pat', entry: 'api' });
+          await next();
+        },
+        { approvals: publishApprovals, origin: publicOrigin, kind: 'game', cloudTracking: tracker },
+      ),
+    );
+    const restApprovalRes = await restPubApp.request(`/motion-api/web-publish/game/${gameId}`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer om_pat_test',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ deployMode: 'resume' }),
+    });
+    assert.equal(restApprovalRes.status, 409);
+
     await tracker.flush({ timeoutMs: 3000 });
     await tracker.shutdown({ timeoutMs: 3000 });
 
@@ -2339,27 +2387,32 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
 
     // Assert PUBLISH_APPROVAL_REQUIRED also emits mcp_tool_finished(outcome='partial')
     const phToolFinished = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_tool_finished');
-    assert.equal(phToolFinished.length, 2);
+    assert.equal(phToolFinished.length, 3);
     assert.equal(phToolFinished[0]?.properties.tool_name, 'opendesign_present');
     assert.equal(phToolFinished[0]?.properties.target, 'share');
     assert.equal(phToolFinished[0]?.properties.action, 'publish');
     assert.equal(phToolFinished[0]?.properties.outcome, 'partial');
     assert.equal(phToolFinished[0]?.properties.caller_surface, 'external_mcp');
+    assert.equal(phToolFinished[2]?.properties.outcome, 'partial');
 
-    // Assert publish approval funnel events on both sinks
+    // Assert publish approval funnel events on both sinks (MCP v2, legacy web_publish, and REST Bearer)
     const phApproval = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_publish_approval_result');
     const trApproval = sinks.tracertEvents.filter((ev) => ev.event === 'mcp_publish_approval_result');
-    assert.equal(phApproval.length, 6);
-    assert.equal(trApproval.length, 6);
+    assert.equal(phApproval.length, 8);
+    assert.equal(trApproval.length, 8);
     assert.deepEqual(
-      phApproval.map((ev) => `${ev.properties.stage}:${ev.properties.action}:${ev.properties.decision}`).sort(),
+      phApproval
+        .map((ev) => `${ev.properties.entrypoint}:${ev.properties.stage}:${ev.properties.publish_target}:${ev.properties.action}:${ev.properties.decision}`)
+        .sort(),
       [
-        'requested:publish:pending',
-        'requested:stop:pending',
-        'viewed:deploy:pending',
-        'decided:deploy:approved',
-        'decided:deploy:expired_or_conflict',
-        'decided:unpublish:declined',
+        'mcp:requested:game:publish:pending',
+        'mcp:requested:game:stop:pending',
+        'mcp:requested:game:new_link:pending',
+        'api:requested:game:resume:pending',
+        'api:viewed:game:publish:pending',
+        'api:decided:game:publish:approved',
+        'api:decided:game:publish:expired_or_conflict',
+        'api:decided:game:stop:declined',
       ].sort(),
     );
     const phRequested = phApproval.find((ev) => ev.properties.stage === 'requested' && ev.properties.action === 'publish');
@@ -2367,6 +2420,17 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(phRequested.properties.host_agent, 'codex');
     assert.equal(phRequested.properties.caller_surface, 'external_mcp');
     assert.equal(phRequested.properties.project_id, gameId);
+    const phLegacyWebPublish = phApproval.find((ev) => ev.properties.stage === 'requested' && ev.properties.action === 'new_link');
+    assert.ok(phLegacyWebPublish);
+    assert.equal(phLegacyWebPublish.properties.publish_target, 'game');
+    assert.equal(phLegacyWebPublish.properties.project_id, gameId);
+    assert.equal(phLegacyWebPublish.properties.caller_surface, 'external_mcp');
+    assert.equal(phLegacyWebPublish.properties.host_agent, 'claude');
+    const phRestRequested = phApproval.find((ev) => ev.properties.stage === 'requested' && ev.properties.action === 'resume');
+    assert.ok(phRestRequested);
+    assert.equal(phRestRequested.properties.entrypoint, 'api');
+    assert.equal(phRestRequested.properties.caller_surface, undefined);
+    assert.equal(phRestRequested.properties.project_id, gameId);
     const phApproved = phApproval.find((ev) => ev.properties.stage === 'decided' && ev.properties.decision === 'approved');
     const trApproved = trApproval.find((ev) => ev.properties.stage === 'decided' && ev.properties.decision === 'approved');
     assert.ok(phApproved && trApproved);

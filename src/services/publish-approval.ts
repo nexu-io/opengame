@@ -2,6 +2,9 @@ import { sha256Canonical } from '../../shared/idempotency-key.ts';
 import type { GamePublication } from './game-publication-store.ts';
 import type { Redis } from 'ioredis';
 import { PublishApprovals, type PublishApproval, type PublishApprovalStore } from '../../shared/publish-approval.ts';
+import type { HostContext } from '../../tracking/host.ts';
+import type { McpCallerSurface } from '../../tracking/tool-fields.ts';
+import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 
@@ -56,10 +59,17 @@ export function cloudPublicationDigest(row: GamePublication | null) {
   return sha256Canonical(row ? [row.id, row.slug, row.workspaceId, row.status, row.version, row.frozenRevision] : null);
 }
 
+export type CloudPublishApprovalTelemetry = {
+  cloudTracking?: Pick<CloudTrackingHandle, 'trackMcpPublishApproval'>;
+  callerSurface?: McpCallerSurface;
+  hostContext?: HostContext;
+};
+
 export async function requireCloudPublishApproval(
   approvals: PublishApprovals | undefined, origin: string, auth: AuthContext, kind: 'game' | 'motion',
   project: string, mode: 'publish' | 'resume' | 'new_link' | 'stop', revision?: string, approvalId?: unknown,
   selectPublication?: () => Promise<{ digest: string; publication?: string; revision?: string }>,
+  telemetry?: CloudPublishApprovalTelemetry,
 ) {
   if (!hasScope(auth, 'projects:write') || !hasMinRole(auth, 'editor')
     || (auth.effectiveWriteAccess && auth.effectiveWriteAccess !== 'writable')
@@ -76,5 +86,17 @@ export async function requireCloudPublishApproval(
     ...cloudPublishIdentity(auth), project, kind, action: mode === 'stop' ? 'unpublish' : 'deploy',
     parameters: { mode, revision: expectedRevision, publication: selection?.publication, publicationDigest: selection?.digest },
   }, approvalId);
+  if (required) {
+    telemetry?.cloudTracking?.trackMcpPublishApproval({
+      stage: 'requested',
+      publishTarget: kind,
+      action: mode,
+      decision: 'pending',
+      callerSurface: telemetry.callerSurface,
+      projectId: project,
+      hostContext: telemetry.hostContext,
+      userId: auth.appUserId ?? auth.userId,
+    });
+  }
   return { required, expectedRevision, expectedPublication: selection?.digest };
 }

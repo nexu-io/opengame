@@ -3791,10 +3791,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api/publish/wechat', wechatRouter);
   app.route('/cloud-api/publish/wechat', wechatRouter);
   app.route(publishApprovalPath, publishApprovalRoutes(publishApprovals, authMiddleware, appOriginUrl.origin, cloudTracking));
-  const motionShareRouter = webPublicationRoutes(motionPublication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'motion' });
+  const motionShareRouter = webPublicationRoutes(motionPublication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'motion', cloudTracking });
   app.route('/motion-api/web-publish/motion', motionShareRouter);
   app.route('/cloud-api/web-publish/motion', motionShareRouter);
-  if (publication) app.route('/motion-api/web-publish/game', webPublicationRoutes(publication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'game' }));
+  if (publication) app.route('/motion-api/web-publish/game', webPublicationRoutes(publication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'game', cloudTracking }));
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);
 
