@@ -57,90 +57,6 @@
       "sha256": "96f7f100db489638fe93d44697e8976aed683f1272ba3b2881494a397804531d",
       "bytes": 6013083
     },
-    "nails-diy-manicure-master": {
-      "sha256": "e23dc666c173c0e10aad090df5ceb066a7a44ff6bd86961918fe6409565520d1",
-      "bytes": 7619798,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/e23dc666c173c0e10aad090df5ceb066a7a44ff6bd86961918fe6409565520d1"
-    },
-    "necrofort": {
-      "sha256": "58a97655afc46356e7262b5a9a02800a1fd7f1c1020dd4d787bb56e198c3bcda",
-      "bytes": 8710135,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/58a97655afc46356e7262b5a9a02800a1fd7f1c1020dd4d787bb56e198c3bcda"
-    },
-    "neon-hunter-defense": {
-      "sha256": "6967d1479fb5bb653fe594c13cfb777378bc5eeca8512d890ec0e3643df02d17",
-      "bytes": 1793000,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/6967d1479fb5bb653fe594c13cfb777378bc5eeca8512d890ec0e3643df02d17"
-    },
-    "nhdo8e8nltwmnxbd5ndxx9-sv": {
-      "sha256": "675a67ad6d91355e87da6bbf5c2eb9d0af47c1679619e55c2a67d41cbead927d",
-      "bytes": 2573719,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/675a67ad6d91355e87da6bbf5c2eb9d0af47c1679619e55c2a67d41cbead927d"
-    },
-    "nuts-and-bolts-2": {
-      "sha256": "22e64ae08dc70cc1a61c508f81984a3daad8ec70b83e5c4d3f587c0aa76d3b38",
-      "bytes": 5537569,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/22e64ae08dc70cc1a61c508f81984a3daad8ec70b83e5c4d3f587c0aa76d3b38"
-    },
-    "olby2zob1sqdgtqnu3mlj0-sv": {
-      "sha256": "673da3d2d7d5d5df76dbba6bda876ba63a77930d727c2b2fb1fbae7ec3d05667",
-      "bytes": 2961721,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/673da3d2d7d5d5df76dbba6bda876ba63a77930d727c2b2fb1fbae7ec3d05667"
-    },
-    "onet-fish": {
-      "sha256": "bdc018bd60bf2253cf5a312dcc7f5e0297274402747849ba8799fa5bb7280765",
-      "bytes": 4134508,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/bdc018bd60bf2253cf5a312dcc7f5e0297274402747849ba8799fa5bb7280765"
-    },
-    "pinball-rush": {
-      "sha256": "22101948da5d9e793d5164caf70e9730a1dc9006394ca570fad6b084df899429",
-      "bytes": 3874479,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/22101948da5d9e793d5164caf70e9730a1dc9006394ca570fad6b084df899429"
-    },
-    "ping-pong-2pg": {
-      "sha256": "d1d8ec1c158a5a66e7638f88dbe5e3125b273050fe8c24613fae51fc837b46f9",
-      "bytes": 1564962,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/d1d8ec1c158a5a66e7638f88dbe5e3125b273050fe8c24613fae51fc837b46f9"
-    },
-    "plinko-idle-aku": {
-      "sha256": "b14d0029f73e1feac1f48353b1d76d1575ebd19e0c893d60834f1cf8d27c2dc2",
-      "bytes": 4833771,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/b14d0029f73e1feac1f48353b1d76d1575ebd19e0c893d60834f1cf8d27c2dc2"
-    },
-    "plinky": {
-      "sha256": "a60de1285857e13f4813831db78f9200dab097fc848b3da76e2774e3e020d77d",
-      "bytes": 6752099,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/a60de1285857e13f4813831db78f9200dab097fc848b3da76e2774e3e020d77d"
-    },
-    "pool-2pg": {
-      "sha256": "8e7c228b4d3af3eecf8fd96a1dd1ed22233e71d4da49cca586a507325ddc28d6",
-      "bytes": 2887360,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/8e7c228b4d3af3eecf8fd96a1dd1ed22233e71d4da49cca586a507325ddc28d6"
-    },
-    "prism-ucd": {
-      "sha256": "b143b773ecf9b633f89cbd6f95ed28b86eba8d21f033ac45fcd92d1b2389caf2",
-      "bytes": 1958425,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/b143b773ecf9b633f89cbd6f95ed28b86eba8d21f033ac45fcd92d1b2389caf2"
-    },
-    "sandbox-particle-world": {
-      "sha256": "0ed3c9ea50625901729cab73315c0f88da28d23f86f04fcfe03cd6120b07751e",
-      "bytes": 2890088,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/0ed3c9ea50625901729cab73315c0f88da28d23f86f04fcfe03cd6120b07751e"
-    },
     "school-tycoon-3d": {
       "sha256": "115057f5a88fb95022aa6f5232575923a5d4f53c812894c295e18ff4549e3ce3",
       "bytes": 76813701
@@ -155,63 +71,9 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/9e7bf78100959ddc6e16acad2d02f597eda34354227e698129611d86b50ed1ba"
     },
-    "spin-wars-2pg": {
-      "sha256": "22499ebf18ce62c7fc9ddc7017f4ce30a6205568a7bf641a69b595a6ee2edc81",
-      "bytes": 2807658,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/22499ebf18ce62c7fc9ddc7017f4ce30a6205568a7bf641a69b595a6ee2edc81"
-    },
-    "star-match-rivals-sg": {
-      "sha256": "1200fb276a41d1f7f0a5ef80fa60725c6aa5e9e0017bdb64348d43941273e289",
-      "bytes": 1771989,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/1200fb276a41d1f7f0a5ef80fa60725c6aa5e9e0017bdb64348d43941273e289"
-    },
-    "stickman-bike": {
-      "sha256": "3412d7176aa686db697d76e8981c66f9383ed1999062599bef2fc4cf5be9cc88",
-      "bytes": 4964769,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/3412d7176aa686db697d76e8981c66f9383ed1999062599bef2fc4cf5be9cc88"
-    },
-    "stickman-kingdom-clash": {
-      "sha256": "421427019e3ffb161372a14d937e6c83b2e9e135cf99ad3f5df8ad9e72b96155",
-      "bytes": 30784328,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/421427019e3ffb161372a14d937e6c83b2e9e135cf99ad3f5df8ad9e72b96155"
-    },
-    "stickman-race": {
-      "sha256": "92ff4356e94050bb43179fd2d75fa7479bd4916012058759a3009695de0420fd",
-      "bytes": 19204824,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/92ff4356e94050bb43179fd2d75fa7479bd4916012058759a3009695de0420fd"
-    },
-    "the-last-lighthouse": {
-      "sha256": "438ab913d5990885d5bb51f4644899a034a22d0db5eabd0229c600d1b69b034b",
-      "bytes": 2815547,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/438ab913d5990885d5bb51f4644899a034a22d0db5eabd0229c600d1b69b034b"
-    },
-    "truck-slam": {
-      "sha256": "ccca76a2667e96ae70ad47708db1a1f3b45feef5cd3ad18e6baf6d1f944e69fb",
-      "bytes": 5256358,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/ccca76a2667e96ae70ad47708db1a1f3b45feef5cd3ad18e6baf6d1f944e69fb"
-    },
     "vice-beach-motor-club": {
       "sha256": "49c64c08bc170304a55c29c555cf7bae410fffbc4f071a49644df9dfb5c498a8",
       "bytes": 836374
-    },
-    "w5birndowuflk1h7jcdrjc-sv": {
-      "sha256": "4e17c833505863066c6e7ad496f7eca79e41dddf17a9ffde2cd0ae564af4d87d",
-      "bytes": 3069348,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/4e17c833505863066c6e7ad496f7eca79e41dddf17a9ffde2cd0ae564af4d87d"
-    },
-    "war-master": {
-      "sha256": "a1032305d665fcbf5f01b178791ba146e95bf5a2bce11b03a6fa41c524f3d6db",
-      "bytes": 2591998,
-      "format": "html",
-      "url": "https://r.open-design.ai/files/a1032305d665fcbf5f01b178791ba146e95bf5a2bce11b03a6fa41c524f3d6db"
     },
     "wheel-master": {
       "sha256": "2935cbb7b50bd4390fea7169acb979c4856dcc94281b67c245135273fdb67543",
