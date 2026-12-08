@@ -632,7 +632,7 @@ it('prepares a first-frame draft from a guide and an uploaded image without subm
   const video = container.querySelector<HTMLVideoElement>('.om-scene-example-media video')!;
   expect(video.src).toBe(motionSkills.find(skill => skill.id === 'openmotion-light-shadow-product')!.cover!.video);
   expect(video.muted).toBe(true);
-  expect(video.controls).toBe(true);
+  expect(video.controls).toBe(false);
   expect(video.loop).toBe(true);
   expect(play).toHaveBeenCalledTimes(1);
   await act(async () => setGuideVisibility(false));
