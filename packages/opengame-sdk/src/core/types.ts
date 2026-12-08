@@ -38,16 +38,30 @@ export type LifecycleEventName =
   | 'ready'
   | 'gameplayStart'
   | 'gameplayStop'
+  | 'levelStart'
+  | 'levelComplete'
+  | 'levelFail'
+  | 'levelPause'
+  | 'levelResume'
   | 'hostShow'
   | 'hostHide'
   | 'audioInterruptBegin'
   | 'audioInterruptEnd';
+
+export interface LevelLifecycleOptions {
+  level?: number | string;
+}
 
 export interface GameBridgeLifecycle {
   firstFrameReady(): void;
   ready(): void;
   gameplayStart(): void;
   gameplayStop(): void;
+  levelStart?(options?: LevelLifecycleOptions): void;
+  levelComplete?(options?: LevelLifecycleOptions): void;
+  levelFail?(options?: LevelLifecycleOptions): void;
+  levelPause?(options?: LevelLifecycleOptions): void;
+  levelResume?(options?: LevelLifecycleOptions): void;
   onSuspend(listener: () => void): () => void;
   onResume(listener: () => void): () => void;
 }
@@ -82,6 +96,7 @@ export interface SdkAbortControllerLike {
 }
 
 export interface SdkModuleContext {
+  readonly sdkVersion: string;
   readonly env: SdkEnvironment;
   readonly host: Record<string, unknown>;
   readonly driver: PlatformDriver | null;
@@ -89,6 +104,7 @@ export interface SdkModuleContext {
   readonly audio: SdkAudioService;
   createAbortController(): SdkAbortControllerLike;
   emit(module: string, type: string, payload?: Record<string, unknown>): void;
+  onEvent(listener: (event: SdkEvent) => void): () => void;
   onLifecycle(listener: (event: LifecycleEventName) => void | boolean | Promise<void | boolean>): () => void;
   getPauseHandler(): SdkPauseHandler | null;
 }

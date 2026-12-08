@@ -268,6 +268,41 @@ export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBri
       gameplayActive = false;
       dispatchLifecycle('gameplayStop');
     },
+    levelStart(options?: { level?: number | string }) {
+      if (disposed) return;
+      emit('core', 'levelStart', options?.level !== undefined ? { level: options.level } : {});
+      for (const listener of [...lifecycleListeners]) {
+        invokeLifecycleListener(listener, 'levelStart');
+      }
+    },
+    levelComplete(options?: { level?: number | string }) {
+      if (disposed) return;
+      emit('core', 'levelComplete', options?.level !== undefined ? { level: options.level } : {});
+      for (const listener of [...lifecycleListeners]) {
+        invokeLifecycleListener(listener, 'levelComplete');
+      }
+    },
+    levelFail(options?: { level?: number | string }) {
+      if (disposed) return;
+      emit('core', 'levelFail', options?.level !== undefined ? { level: options.level } : {});
+      for (const listener of [...lifecycleListeners]) {
+        invokeLifecycleListener(listener, 'levelFail');
+      }
+    },
+    levelPause(options?: { level?: number | string }) {
+      if (disposed) return;
+      emit('core', 'levelPause', options?.level !== undefined ? { level: options.level } : {});
+      for (const listener of [...lifecycleListeners]) {
+        invokeLifecycleListener(listener, 'levelPause');
+      }
+    },
+    levelResume(options?: { level?: number | string }) {
+      if (disposed) return;
+      emit('core', 'levelResume', options?.level !== undefined ? { level: options.level } : {});
+      for (const listener of [...lifecycleListeners]) {
+        invokeLifecycleListener(listener, 'levelResume');
+      }
+    },
     onSuspend(listener: () => void) {
       suspendListeners.add(listener);
       return () => { suspendListeners.delete(listener); };
@@ -279,6 +314,7 @@ export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBri
   };
 
   const ctx: SdkModuleContext = {
+    sdkVersion: OPENGAME_SDK_VERSION,
     env,
     host: scope,
     driver,
@@ -286,6 +322,10 @@ export function createGameBridge(options: CreateGameBridgeOptions = {}): GameBri
     audio,
     createAbortController: createSdkAbortController,
     emit,
+    onEvent(listener) {
+      eventListeners.add(listener);
+      return () => { eventListeners.delete(listener); };
+    },
     onLifecycle(listener) {
       lifecycleListeners.add(listener);
       return () => {

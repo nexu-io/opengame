@@ -613,7 +613,7 @@ test('buildStandardSdkModulesSnippet derives has()/capabilities from installed m
     const win = dom.window as unknown as Record<string, any>;
     assert.equal(win.OpenDesignGameSDK.ads, undefined);
     assert.equal(win.OpenDesignGameSDK.has('ads'), false);
-    assert.deepEqual([...win.OpenDesignGameSDK.capabilities], ['storage', 'device', 'share', 'ui', 'engagement']);
+    assert.deepEqual([...win.OpenDesignGameSDK.capabilities], ['storage', 'device', 'share', 'ui', 'engagement', 'analytics']);
     win.OpenDesignGameSDK.ads = { showRewarded: async () => ({ ok: false, rewarded: false, status: 'unavailable' }) };
     assert.equal(win.OpenDesignGameSDK.has('ads'), true);
     assert.equal(win.OpenDesignGameSDK.capabilities.includes('ads'), true);

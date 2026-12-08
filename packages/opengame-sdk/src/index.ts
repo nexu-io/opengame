@@ -5,6 +5,7 @@
  */
 export * from './core/index.ts';
 export * from './modules/ads/index.ts';
+export * from './modules/analytics/index.ts';
 export * from './bridges/index.ts';
 export {
   findInstalledGameBridge,
@@ -67,6 +68,8 @@ export {
 
 import { createGameBridge, installGameBridge, type CreateGameBridgeOptions } from './core/bridge.ts';
 import { createAdsModule, type AdsModuleOptions } from './modules/ads/module.ts';
+import { createAnalyticsModule } from './modules/analytics/module.ts';
+import type { AnalyticsModuleOptions } from './modules/analytics/types.ts';
 import { createStorageModule, type StorageModuleOptions } from './modules/storage.ts';
 import { createDeviceModule } from './modules/device.ts';
 import { createShareModule } from './modules/share.ts';
@@ -76,9 +79,10 @@ import { createEngagementModule } from './modules/engagement.ts';
 export interface CreateFullGameBridgeOptions extends CreateGameBridgeOptions {
   ads?: AdsModuleOptions;
   storage?: StorageModuleOptions;
+  analytics?: AnalyticsModuleOptions;
 }
 
-/** Convenience factory registering all 6 standard modules (`ads`, `storage`, `device`, `share`, `ui`, `engagement`). */
+/** Convenience factory registering all 7 standard modules (`ads`, `storage`, `device`, `share`, `ui`, `engagement`, `analytics`). */
 export function createStandardGameBridge(options: CreateFullGameBridgeOptions = {}) {
   return createGameBridge(options)
     .use(createAdsModule(options.ads))
@@ -86,7 +90,8 @@ export function createStandardGameBridge(options: CreateFullGameBridgeOptions = 
     .use(createDeviceModule())
     .use(createShareModule())
     .use(createUiModule())
-    .use(createEngagementModule());
+    .use(createEngagementModule())
+    .use(createAnalyticsModule(options.analytics));
 }
 
 /**

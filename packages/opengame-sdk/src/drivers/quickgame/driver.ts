@@ -260,6 +260,8 @@ export function createQuickGameDriver(
     id: provider,
     family: 'quickgame',
     rawHost,
+    isExternalCallsSupported: false,
+    isExternalLinksAllowed: false,
     lifecycle,
     storage,
     device,

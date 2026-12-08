@@ -1,6 +1,6 @@
 /**
  * Deterministic AST static guardrails (`AD001-AD004`, `SDK001-SDK002`) for OpenGame SDK & Ads
- * (`window.OpenDesignGameSDK`). Uses vendored Acorn (`../vendor/acorn.mjs`) so packaged builds
+ * (`globalThis.OpenDesignGameSDK`). Uses vendored Acorn (`../vendor/acorn.mjs`) so packaged builds
  * without `node_modules` can audit game code and emit structured `fix` instructions for Agent self-healing.
  */
 import type { AdKind, GameAdsManifest } from '../../packages/opengame-sdk/src/modules/ads/types.ts';
@@ -1047,7 +1047,7 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
           path: 'index.html',
           line: lineAtOffset(input.indexHtml, tag.start),
           message: `Direct platform ad SDK script (${host}) is forbidden in game source.`,
-          fix: `Remove the external ad SDK <script> tag from index.html and call window.${SDK_GLOBAL_NAME}.ads.*; OpenGame injects the target channel adapter during publish.`,
+          fix: `Remove the external ad SDK <script> tag from index.html and call globalThis.${SDK_GLOBAL_NAME}.ads.*; OpenGame injects the target channel adapter during publish.`,
         });
       }
     }
@@ -1128,7 +1128,7 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
           path: filePath,
           line,
           message: `Direct Monetag TMA call "${chain[0]}()" is forbidden in game source.`,
-          fix: `Replace direct show_<zoneId>() calls with await window.${SDK_GLOBAL_NAME}.ads.showRewarded("<placement>", { onPause, onResume }) and configure zoneId in publish/ads-config.json.`,
+          fix: `Replace direct show_<zoneId>() calls with await globalThis.${SDK_GLOBAL_NAME}.ads.showRewarded("<placement>", { onPause, onResume }) and configure zoneId in publish/ads-config.json.`,
         });
         return;
       }
@@ -1140,7 +1140,7 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
             path: filePath,
             line,
             message: `Direct platform ad SDK call "${forbidden.label}()" is forbidden in game source.`,
-            fix: `Remove direct platform SDK calls and use window.${SDK_GLOBAL_NAME}.ads.showRewarded / showInterstitial / showBanner instead so the game stays 100% channel-agnostic.`,
+            fix: `Remove direct platform SDK calls and use globalThis.${SDK_GLOBAL_NAME}.ads.showRewarded / showInterstitial / showBanner instead so the game stays 100% channel-agnostic.`,
           });
           return;
         }
@@ -1186,7 +1186,7 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
             path: filePath,
             line,
             message: `${SDK_GLOBAL_NAME}.ads.showRewarded() must inspect res.rewarded === true before granting any reward.`,
-            fix: `Await the result (\`const res = await window.${SDK_GLOBAL_NAME}.ads.showRewarded("<placement>", { onPause, onResume });\`) and grant rewards strictly inside \`if (res.rewarded === true)\`.`,
+            fix: `Await the result (\`const res = await globalThis.${SDK_GLOBAL_NAME}.ads.showRewarded("<placement>", { onPause, onResume });\`) and grant rewards strictly inside \`if (res.rewarded === true)\`.`,
           });
         }
 
@@ -1285,7 +1285,7 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
         path: filePath,
         line: hit.line,
         message: `Direct localStorage.${hit.method}() usage without ${SDK_GLOBAL_NAME}.storage may fail in sandboxed or portal cloud-save hosts.`,
-        fix: `Prefer async window.${SDK_GLOBAL_NAME}?.storage?.getJson / setJson (keeping try/catch localStorage only as a fallback when SDK storage is absent).`,
+        fix: `Prefer async globalThis.${SDK_GLOBAL_NAME}?.storage?.getJson / setJson (keeping try/catch localStorage only as a fallback when SDK storage is absent).`,
       });
     }
   }
@@ -1299,7 +1299,7 @@ export function lintGameAds(input: GameAdsLintInput): GameAdsLintResult {
       path: firstAdCallSite?.path ?? 'index.html',
       line: firstAdCallSite?.line ?? 1,
       message: `Game calls ${SDK_GLOBAL_NAME}.ads without subscribing to platform.onAudioChange or platform.onPauseChange.`,
-      fix: `Subscribe to both window.${SDK_GLOBAL_NAME}?.platform?.onAudioChange?.(...) and onPauseChange?.(...) so host mute/pause events silence game loops and audio (including detached new Audio() instances).`,
+      fix: `Subscribe to both globalThis.${SDK_GLOBAL_NAME}?.platform?.onAudioChange?.(...) and onPauseChange?.(...) so host mute/pause events silence game loops and audio (including detached new Audio() instances).`,
     });
   }
 

@@ -54,6 +54,7 @@ jobs:
           node --experimental-strip-types --test \
             tests/opengame-sdk.test.ts \
             tests/opengame-sdk-multiplatform.test.ts \
+            tests/opengame-sdk-analytics.test.ts \
             tests/game-sdk-ads-adapters.test.ts \
             tests/game-sdk-lint.test.ts \
             tests/game-sdk-preview.test.ts \

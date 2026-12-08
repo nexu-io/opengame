@@ -57,6 +57,11 @@ export interface DriverEngagementCapability {
   submitScore?(score: number): Promise<SdkResult<{ score: number }>>;
 }
 
+export interface DriverAnalyticsCapability {
+  readonly provider: string;
+  reportEvent(eventName: string, properties?: Record<string, string | number | boolean>): void;
+}
+
 export interface DriverAdAdapterOptions {
   units?: Record<string, string>;
   defaultRewardedUnitId?: string;
@@ -70,12 +75,15 @@ export interface PlatformDriver {
   readonly id: SdkHostPlatform;
   readonly family: PlatformDriverFamily;
   readonly rawHost?: Record<string, unknown> | null;
+  readonly isExternalCallsSupported?: boolean;
+  readonly isExternalLinksAllowed?: boolean;
   readonly lifecycle?: DriverLifecycleCapability;
   readonly storage?: DriverStorageCapability;
   readonly device?: DriverDeviceCapability;
   readonly share?: DriverShareCapability;
   readonly ui?: DriverUiCapability;
   readonly engagement?: DriverEngagementCapability;
+  readonly analytics?: DriverAnalyticsCapability;
   createAdAdapter?(options?: DriverAdAdapterOptions): AdAdapter;
   dispose?(): void;
 }

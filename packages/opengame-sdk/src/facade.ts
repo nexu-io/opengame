@@ -12,6 +12,8 @@ import { readGlobalProp } from './core/global-scope.ts';
 import type { GameBridgeCore } from './core/types.ts';
 import { createAdsModule, type AdsModuleOptions } from './modules/ads/module.ts';
 import type { GameBridgeAds } from './modules/ads/types.ts';
+import { createAnalyticsModule } from './modules/analytics/module.ts';
+import type { AnalyticsModuleOptions, GameBridgeAnalytics } from './modules/analytics/types.ts';
 import { createDeviceModule, type GameBridgeDevice } from './modules/device.ts';
 import { createEngagementModule, type GameBridgeEngagement } from './modules/engagement.ts';
 import { createShareModule, type GameBridgeShare } from './modules/share.ts';
@@ -23,6 +25,8 @@ export interface GameBridgePlatformHooks {
   readonly language?: string;
   isAudioEnabled?(): boolean;
   isPaused?(): boolean;
+  isExternalCallsSupported?(): boolean;
+  isExternalLinksAllowed?(): boolean;
   onAudioChange?(listener: (enabled: boolean) => void): () => void;
   onPauseChange?(listener: (paused: boolean) => void): () => void;
 }
@@ -34,6 +38,7 @@ export interface StandardGameBridge extends GameBridgeCore {
   readonly share: GameBridgeShare;
   readonly ui: GameBridgeUi;
   readonly engagement: GameBridgeEngagement;
+  readonly analytics: GameBridgeAnalytics;
   init?(): Promise<void> | void;
   readonly platform?: GameBridgePlatformHooks;
 }
@@ -41,6 +46,7 @@ export interface StandardGameBridge extends GameBridgeCore {
 export interface GetOrCreateGameBridgeOptions extends CreateGameBridgeOptions {
   ads?: AdsModuleOptions;
   storage?: StorageModuleOptions;
+  analytics?: AnalyticsModuleOptions;
   /** When `true`, creates a fresh bridge instead of reusing a preinstalled host global. */
   forceNew?: boolean;
 }
@@ -90,7 +96,8 @@ export function getOrCreateGameBridge(options: GetOrCreateGameBridgeOptions = {}
     .use(createDeviceModule())
     .use(createShareModule())
     .use(createUiModule())
-    .use(createEngagementModule()) as unknown as StandardGameBridge;
+    .use(createEngagementModule())
+    .use(createAnalyticsModule(options.analytics)) as unknown as StandardGameBridge;
 
   return installGameBridge(bridge, options.globalScope);
 }
