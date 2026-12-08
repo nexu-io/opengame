@@ -202,6 +202,16 @@ import { createLogger, type Logger } from '../infra/logger.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../infra/request-rate-limit.ts';
 import { QueueService } from '../infra/queues.ts';
 import {
+  METRICS_CONTENT_TYPE,
+  beginHttpInFlight,
+  elapsedSecondsSince,
+  isMetricsScrapeAuthorized,
+  normalizeHttpRouteLabel,
+  observeDependencyOp,
+  recordHttpRequest,
+  renderPrometheusMetrics,
+} from '../observability/metrics.ts';
+import {
   workspaceCatalogChannel,
   HotTextCache,
   RateLimiter,
@@ -2937,6 +2947,23 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json({ code: 'INTERNAL_ERROR', error: 'Internal server error' }, 500);
   });
 
+  app.use('*', async (c, next) => {
+    const endInFlight = beginHttpInFlight();
+    const startNs = process.hrtime.bigint();
+    try {
+      await next();
+    } finally {
+      endInFlight();
+      const status = c.res?.status ?? 500;
+      recordHttpRequest({
+        method: c.req.method,
+        route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
+        status,
+        durationSeconds: elapsedSecondsSince(startNs),
+      });
+    }
+  });
+
   // Structured audit/access log for API, Auth, OAuth & MCP traffic (spec §验收 2).
   app.use('*', async (c, next) => {
     const path = c.req.path;
@@ -3191,7 +3218,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       try {
         if (deps.checkStorageHealth) return await deps.checkStorageHealth();
         if (storage instanceof StorageService) {
-          await storage.internalClient.send(new HeadBucketCommand({ Bucket: storage.bucket }));
+          await observeDependencyOp('s3', 'head_bucket', () =>
+            storage.internalClient.send(new HeadBucketCommand({ Bucket: storage.bucket })),
+          );
           return true;
         }
         await storage.headObject('catalog/blobs/' + '0'.repeat(64));
@@ -3212,6 +3241,34 @@ export function createApiApp(deps: CreateApiAppDeps): {
       ...(errors.length > 0 ? { errors } : {}),
     };
   };
+
+  app.get('/metrics', async (c) => {
+    const bindings = c.env as Partial<HttpBindings> | undefined;
+    const remoteAddress = bindings?.incoming?.socket?.remoteAddress;
+    if (
+      !isMetricsScrapeAuthorized({
+        headers: c.req.raw.headers,
+        requestUrl: c.req.url,
+        remoteAddress,
+        authToken: config.METRICS_AUTH_TOKEN,
+      })
+    ) {
+      return c.json(
+        {
+          code: 'FORBIDDEN',
+          error: 'Metrics endpoint is restricted to internal network scraping or configured bearer auth.',
+        },
+        403,
+      );
+    }
+    return new Response(await renderPrometheusMetrics(), {
+      status: 200,
+      headers: {
+        'Content-Type': METRICS_CONTENT_TYPE,
+        'Cache-Control': 'no-store',
+      },
+    });
+  });
 
   app.get('/api/health/live', (c) => {
     return c.json({ ok: true, status: 'live', service: 'api', version: VERSION, ts: Date.now() }, 200);
@@ -4400,7 +4457,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     publishApprovalStore: new RedisPublishApprovalStore(redisCmd),
     logger,
     checkDbHealth: () => dbHandle.checkHealth(),
-    checkRedisHealth: async () => (await redisCmd.ping()) === 'PONG',
+    checkRedisHealth: async () =>
+      observeDependencyOp('redis', 'ping', async () => (await redisCmd.ping()) === 'PONG'),
     isShuttingDown: () => shutdown.isShuttingDown(),
   });
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));

@@ -17,6 +17,22 @@ const MAX_PRIVATE_BYTES = 256 * 1024;
 const memoryCache = new Map<string, SwrEnvelope<unknown>>();
 let activePrivateScope: string | null | undefined = undefined;
 let testModeOverride: boolean | null = null;
+const privateIdentityListeners = new Set<() => void>();
+
+export function subscribePrivateSwrIdentity(listener: () => void): () => void {
+  privateIdentityListeners.add(listener);
+  return () => { privateIdentityListeners.delete(listener); };
+}
+
+function notifyPrivateIdentityChanged(): void {
+  for (const listener of [...privateIdentityListeners]) {
+    try {
+      listener();
+    } catch {
+      // One subscriber must not prevent the other views from observing the new scope.
+    }
+  }
+}
 
 function isTestRuntime(): boolean {
   if (testModeOverride !== null) return !testModeOverride;
@@ -79,6 +95,7 @@ export function setPrivateSwrIdentity(
       // Ignore storage write failures.
     }
   }
+  notifyPrivateIdentityChanged();
   return true;
 }
 
@@ -182,6 +199,7 @@ export function clearSwrScope(scope: SwrCacheScope): void {
 }
 
 export function clearPrivateSwrCache(): void {
+  const previousScope = getPrivateSwrIdentity();
   clearSwrScope('private');
   activePrivateScope = null;
   const storage = getStorage();
@@ -192,6 +210,7 @@ export function clearPrivateSwrCache(): void {
       // Ignore storage removal errors.
     }
   }
+  if (previousScope !== null) notifyPrivateIdentityChanged();
 }
 
 export function clearAllSwrCache(): void {

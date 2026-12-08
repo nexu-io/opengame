@@ -3,7 +3,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { chatStreamUpdate } from '../../../shared/super-agent-stream';
-import { subscribeSuperAgentChat } from './superAgentClient';
+import { clearSuperAgentCache, peekCachedSuperAgentChat, subscribeSuperAgentChat } from './superAgentClient';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -61,5 +64,36 @@ describe('conversation stream', () => {
 
     unsubscribe();
     expect(FakeEventSource.instances[1].closed).toBe(true);
+  });
+
+  it('retires the unscoped startup stream when the cache identity is established', () => {
+    setCachedCloudDisklessMode(true);
+    setPrivateSwrIdentity(null);
+    setClientCacheOverrideForTest(true);
+    clearSuperAgentCache();
+    const shown = vi.fn();
+    const onError = vi.fn();
+    const unsubscribe = subscribeSuperAgentChat('chat-1', shown, onError);
+    try {
+      const source = FakeEventSource.instances[0];
+      const initial = chatStreamUpdate(undefined, chat('Building', 1), '1');
+      setPrivateSwrIdentity({ userId: 'test-user', workspaceId: 'test-workspace' });
+      // The scope was unresolved when this same-account test subscription opened.
+      // It must not seed a response into the newly established scope or reconnect.
+      source.emit('chat', initial.update.data, '1');
+      source.emit('chat-patch', chatStreamUpdate(initial.state, chat('Building the game', 2), '2').update.data, '2');
+      source.onerror?.();
+      expect(source.closed).toBe(true);
+      expect(shown).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+      expect(peekCachedSuperAgentChat('chat-1')).toBeUndefined();
+      expect(FakeEventSource.instances).toHaveLength(1);
+    } finally {
+      unsubscribe();
+      setClientCacheOverrideForTest(null);
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+      clearSuperAgentCache();
+    }
   });
 });

@@ -17,6 +17,7 @@ resources:
   - ingress.yaml
   - worker-media-deployment.yaml
   - worker-render-deployment.yaml
+  - worker-metrics-services.yaml
   - worker-render-keda.yaml
   - networkpolicy.yaml
 

@@ -27,8 +27,8 @@ import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
-import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
-import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
+import { getPrivateSwrIdentity, subscribePrivateSwrIdentity } from '../motion/swrCache';
 
 const MAX_CACHED_CHATS = 24;
 const CHAT_CACHE_TTL_MS = 30_000;
@@ -42,6 +42,15 @@ let cacheOwner: string | undefined;
 
 export function superAgentCacheOwner(): string {
   return getCachedCloudDisklessMode() ? `cloud:${getPrivateSwrIdentity() ?? ''}` : 'local';
+}
+
+export function subscribeSuperAgentCacheOwner(listener: () => void): () => void {
+  const unsubscribeIdentity = subscribePrivateSwrIdentity(listener);
+  const unsubscribeMode = subscribeCloudDisklessMode(listener);
+  return () => {
+    unsubscribeIdentity();
+    unsubscribeMode();
+  };
 }
 
 function synchronizeCacheOwner(): string {
@@ -517,11 +526,19 @@ export function subscribeSuperAgentChat(
   onError?: () => void,
 ): () => void {
   if (typeof EventSource === 'undefined') return () => {};
+  const owner = synchronizeCacheOwner();
   let source: EventSource;
   let current: SuperAgentChat | null = null;
   /** The SSE ID of the event `current` came from; a patch applies only to that state. */
   let currentEventId = '';
   let closed = false;
+  const isCurrent = () => {
+    if (closed) return false;
+    if (owner === superAgentCacheOwner()) return true;
+    closed = true;
+    source.close();
+    return false;
+  };
   const show = (next: SuperAgentChat) => {
     current = next;
     seedCachedSuperAgentChat(next);
@@ -532,6 +549,7 @@ export function subscribeSuperAgentChat(
     currentEventId = '';
     source = new EventSource(`${SUPER_AGENT_API}/chats/${encodeURIComponent(id)}/events`);
     source.addEventListener('chat', event => {
+      if (!isCurrent()) return;
       try {
         show(JSON.parse((event as MessageEvent).data) as SuperAgentChat);
         currentEventId = (event as MessageEvent).lastEventId;
@@ -541,6 +559,7 @@ export function subscribeSuperAgentChat(
     });
     // While a turn runs the server sends only what changed since its previous event.
     source.addEventListener('chat-patch', event => {
+      if (!isCurrent()) return;
       let next: SuperAgentChat | null = null;
       try {
         const patch = JSON.parse((event as MessageEvent).data) as SuperAgentChatPatch;
@@ -558,7 +577,7 @@ export function subscribeSuperAgentChat(
       if (!closed) open();
     });
     source.onerror = () => {
-      onError?.();
+      if (isCurrent()) onError?.();
     };
   };
   open();

@@ -26,6 +26,7 @@ import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { McpCallerSurface, MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import type { MediaJobSubmissionContext } from '../routes/models.ts';
+import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
 import {
   hasMinRole,
   hasScope,
@@ -325,6 +326,7 @@ export class McpToolDispatcher {
     ctx: McpDispatchContext,
   ): Promise<McpToolCallResponse> {
     const startedAt = Date.now();
+    const startNs = process.hrtime.bigint();
     const callId = randomUUID();
     const name = publicToolName(rawToolName);
     const argsObj =
@@ -341,6 +343,13 @@ export class McpToolDispatcher {
       outcome: 'success' | 'failure' | 'partial',
       extra?: { replayed?: boolean; error?: unknown; result?: unknown },
     ): void => {
+      if (!ctx.skipMcpToolTracking) {
+        recordMcpToolCall({
+          tool: name,
+          outcome: outcome === 'failure' ? 'error' : 'ok',
+          durationSeconds: elapsedSecondsSince(startNs),
+        });
+      }
       if (!this.cloudTracking || ctx.skipMcpToolTracking) return;
       this.cloudTracking.trackMcpToolFinished({
         canonicalToolName: legacyToolName(name),

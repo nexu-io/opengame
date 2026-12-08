@@ -76,9 +76,9 @@
     "dev:cloud": "npm run build:studio && node --env-file=.env.development --experimental-strip-types src/entrypoints/api.ts"
   },
   "dependencies": {
-    "@google/model-viewer": "4.4.0",
     "@aws-sdk/client-s3": "3.1173.0",
     "@aws-sdk/s3-request-presigner": "3.1173.0",
+    "@google/model-viewer": "4.4.0",
     "@hono/node-server": "2.1.6",
     "@hyperframes/core": "0.9.7",
     "@hyperframes/lint": "0.9.7",
@@ -91,8 +91,8 @@
     "@powerformer-internal/pilot-sdk": "0.5.0",
     "@powerformer-internal/shelf-sdk": "0.1.0-test.3",
     "@powerformer/tracert": "0.8.0",
-    "@zumer/snapdom": "3.8.1",
     "@powerformer/vela-cli": "0.1.13",
+    "@zumer/snapdom": "3.8.1",
     "acorn": "8.19.0",
     "bullmq": "5.81.5",
     "diff": "9.0.0",
@@ -107,10 +107,11 @@
     "miniprogram-ci": "2.1.31",
     "pg": "8.23.1",
     "pptxgenjs": "4.0.1",
+    "prom-client": "^15.1.3",
     "puppeteer-core": "25.16.0",
     "qrcode-generator": "2.0.4",
-    "three": "0.183.2",
     "sharp": "0.35.5",
+    "three": "0.183.2",
     "zod": "4.6.7"
   },
   "overrides": {

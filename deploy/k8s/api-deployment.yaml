@@ -25,6 +25,10 @@ spec:
         app.kubernetes.io/name: openmotion-api
         app.kubernetes.io/component: api
         app.kubernetes.io/part-of: openmotion
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4173"
+        prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: openmotion-api
       automountServiceAccountToken: false
@@ -96,6 +100,12 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: BIND_HOST
+            - name: METRICS_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: METRICS_AUTH_TOKEN
+                  optional: true
             - name: LOG_LEVEL
               valueFrom:
                 configMapKeyRef:

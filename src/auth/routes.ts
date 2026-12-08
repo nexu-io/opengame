@@ -4,6 +4,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId, type CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
+import { recordPilotGrantToken } from '../observability/metrics.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { WebLoginStage } from '../../tracking/tool-fields.ts';
@@ -2464,9 +2465,14 @@ function renderAuthPopupCallbackResponse(options: {
     // Pilot refreshes the MCP tokens of a running turn (OPEND-6188), whatever the external Agent OAuth mode.
     if (isPilotOAuthClient(deps.config, clientId)) {
       try {
-        authenticatePilotOAuthClient(deps.config, clientSecret);
-        if (body.grant_type !== 'refresh_token') {
-          throw new CloudError('INVALID_ARGUMENT', 'unsupported_grant_type', { status: 400 });
+        try {
+          authenticatePilotOAuthClient(deps.config, clientSecret);
+          if (body.grant_type !== 'refresh_token') {
+            throw new CloudError('INVALID_ARGUMENT', 'unsupported_grant_type', { status: 400 });
+          }
+        } catch (error) {
+          recordPilotGrantToken('refresh', 'error');
+          throw error;
         }
         const tokens = await refreshPilotTurnTokens(
           deps.store,

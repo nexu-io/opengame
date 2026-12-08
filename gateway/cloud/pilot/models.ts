@@ -14,6 +14,7 @@ import {
   PILOT_RUNTIME_ID,
   type AgentRuntimeDirectory,
 } from '../../../shared/agent-runtimes.ts';
+import { observePilotRequest, recordPilotRequest } from '../../../src/observability/metrics.ts';
 import { pilotAddresses, pilotClient } from './client.ts';
 
 export type CloudModel = {
@@ -184,6 +185,7 @@ export async function publicPilotModelSource(
         signal: addressSignal,
       });
       if (!response.ok) {
+        recordPilotRequest('list_models', 'error');
         const authRejected = response.status === 401 || response.status === 403;
         lastError = new PublicModelFetchError(
           `Pilot /v1/models returned HTTP ${response.status}`,
@@ -192,11 +194,14 @@ export async function publicPilotModelSource(
         continue;
       }
       const payload = (await response.json()) as { models?: unknown };
+      recordPilotRequest('list_models', 'ok');
       return { models: payload?.models };
     } catch (error) {
       if (callerSignal.aborted) {
+        recordPilotRequest('list_models', 'error');
         throw error instanceof Error ? error : new Error(String(error));
       }
+      recordPilotRequest('list_models', 'error');
       lastError = error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -266,7 +271,9 @@ export async function warmCloudModels(env: NodeJS.ProcessEnv = process.env): Pro
 export async function listGrantedCloudModels(client: PilotClient, signal?: AbortSignal): Promise<CloudModel[]> {
   const deadline = AbortSignal.timeout(DEFAULT_MODEL_LIST_TIMEOUT_MS);
   try {
-    const response = await client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline);
+    const response = await observePilotRequest('list_models', () =>
+      client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline),
+    );
     return normalizeModelList(response.models);
   } catch {
     throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
@@ -281,14 +288,16 @@ export async function cloudModelAcceptsImages(client: Pick<PilotClient, 'listMod
   const model = splitModelValue(value);
   if (!model) return false;
   const deadline = AbortSignal.timeout(DEFAULT_MODEL_LIST_TIMEOUT_MS);
-  const { models } = await client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline);
+  const { models } = await observePilotRequest('list_models', () =>
+    client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline),
+  );
   return models.some(item => item.provider === model.provider && item.id === model.id && Boolean(item.inputModalities?.includes('image')));
 }
 
 async function pilotModelSource(signal: AbortSignal): Promise<{ models: unknown }> {
   const client = pilotClient();
   if (!client) throw new Error('Pilot is not configured (set PILOT_URLS)');
-  return client.listModels(signal);
+  return observePilotRequest('list_models', () => client.listModels(signal));
 }
 
 /** A request the cloud rejects; `status` is the HTTP status the server returns. */

@@ -23,6 +23,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CloudError } from '../contracts/errors.ts';
+import { observeDependencyOp } from '../observability/metrics.ts';
 import {
   S3_CANONICAL_CORS_SPEC,
   type HeadObjectResult,
@@ -392,29 +393,33 @@ export class StorageService implements StoragePort {
     contentLength?: number,
     signal?: AbortSignal,
   ): Promise<void> {
-    await this.internalClient.send(
-      new PutObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        Body: body,
-        ContentType: contentType,
-        ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
-      }),
-      { abortSignal: signal },
+    await observeDependencyOp('s3', 'put_object', () =>
+      this.internalClient.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+          ...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
+        }),
+        { abortSignal: signal },
+      ),
     );
   }
 
   async putBlobIfAbsent(key: string, body: Buffer, contentType: string, ifNoneMatch?: '*'): Promise<{ uploaded: boolean }> {
     if (ifNoneMatch) {
-      try {
-        await this.internalClient.send(new PutObjectCommand({
-          Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, IfNoneMatch: ifNoneMatch,
-        }));
-        return { uploaded: true };
-      } catch (error) {
-        if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 412) return { uploaded: false };
-        throw error;
-      }
+      return observeDependencyOp('s3', 'put_blob_if_absent', async () => {
+        try {
+          await this.internalClient.send(new PutObjectCommand({
+            Bucket: this.bucket, Key: key, Body: body, ContentType: contentType, IfNoneMatch: ifNoneMatch,
+          }));
+          return { uploaded: true };
+        } catch (error) {
+          if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 412) return { uploaded: false };
+          throw error;
+        }
+      });
     }
     if (body.byteLength >= HEAD_SKIP_THRESHOLD_BYTES) {
       const existing = await this.headObject(key);
@@ -449,53 +454,57 @@ export class StorageService implements StoragePort {
       .split('/')
       .map((seg) => encodeURIComponent(seg))
       .join('/')}`;
-    await this.internalClient.send(
-      new CopyObjectCommand({
-        Bucket: this.bucket,
-        Key: destinationKey,
-        CopySource: encodedSource,
-        ...(contentType
-          ? {
-              MetadataDirective: 'REPLACE',
-              ContentType: contentType,
-            }
-          : {}),
-      }),
+    await observeDependencyOp('s3', 'copy_object', () =>
+      this.internalClient.send(
+        new CopyObjectCommand({
+          Bucket: this.bucket,
+          Key: destinationKey,
+          CopySource: encodedSource,
+          ...(contentType
+            ? {
+                MetadataDirective: 'REPLACE',
+                ContentType: contentType,
+              }
+            : {}),
+        }),
+      ),
     );
   }
 
   async getObjectBuffer(key: string, maxBytes?: number): Promise<Buffer> {
     const address = revisionAddress(key);
     if (address) return this.revisionStore().read(...address, maxBytes);
-    const response = await this.internalClient.send(
-      new GetObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-      }),
-    );
-    if (!response.Body) {
-      throw new CloudError('STORAGE_ERROR', `Empty S3 response body for ${key}`, { status: 502 });
-    }
-    if (maxBytes !== undefined && response.ContentLength !== undefined && response.ContentLength > maxBytes) {
-      throw new CloudError('INVALID_ARGUMENT', `Object ${key} exceeds maximum size of ${maxBytes} bytes`, {
-        status: 413,
-      });
-    }
-    const stream = response.Body as Readable;
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of stream) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-      total += buf.byteLength;
-      if (maxBytes !== undefined && total > maxBytes) {
-        stream.destroy();
+    return observeDependencyOp('s3', 'get_object', async () => {
+      const response = await this.internalClient.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+        }),
+      );
+      if (!response.Body) {
+        throw new CloudError('STORAGE_ERROR', `Empty S3 response body for ${key}`, { status: 502 });
+      }
+      if (maxBytes !== undefined && response.ContentLength !== undefined && response.ContentLength > maxBytes) {
         throw new CloudError('INVALID_ARGUMENT', `Object ${key} exceeds maximum size of ${maxBytes} bytes`, {
           status: 413,
         });
       }
-      chunks.push(buf);
-    }
-    return Buffer.concat(chunks);
+      const stream = response.Body as Readable;
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of stream) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+        total += buf.byteLength;
+        if (maxBytes !== undefined && total > maxBytes) {
+          stream.destroy();
+          throw new CloudError('INVALID_ARGUMENT', `Object ${key} exceeds maximum size of ${maxBytes} bytes`, {
+            status: 413,
+          });
+        }
+        chunks.push(buf);
+      }
+      return Buffer.concat(chunks);
+    });
   }
 
   async getObjectStream(key: string, range?: string): Promise<ObjectStreamResult> {
@@ -508,52 +517,58 @@ export class StorageService implements StoragePort {
         contentLength: slice.end - slice.start, contentRange: slice.contentRange };
       return { stream: Readable.from([bytes]), contentLength: bytes.length };
     }
-    const response = await this.internalClient.send(
-      new GetObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        ...(range ? { Range: range } : {}),
-      }),
-    );
-    if (!response.Body) {
-      throw new CloudError('STORAGE_ERROR', `Empty S3 stream body for ${key}`, { status: 502 });
-    }
-    return {
-      stream: response.Body as Readable,
-      contentLength: response.ContentLength,
-      contentType: response.ContentType,
-      etag: response.ETag,
-      contentRange: response.ContentRange,
-    };
+    return observeDependencyOp('s3', 'get_object_stream', async () => {
+      const response = await this.internalClient.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          ...(range ? { Range: range } : {}),
+        }),
+      );
+      if (!response.Body) {
+        throw new CloudError('STORAGE_ERROR', `Empty S3 stream body for ${key}`, { status: 502 });
+      }
+      return {
+        stream: response.Body as Readable,
+        contentLength: response.ContentLength,
+        contentType: response.ContentType,
+        etag: response.ETag,
+        contentRange: response.ContentRange,
+      };
+    });
   }
 
   async headObject(key: string): Promise<HeadObjectResult | null> {
     const address = revisionAddress(key);
     if (address) return this.revisionStore().head(...address);
-    try {
-      const response = await this.internalClient.send(
-        new HeadObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-        }),
-      );
-      return {
-        contentLength: response.ContentLength ?? 0,
-        contentType: response.ContentType,
-        etag: response.ETag,
-      };
-    } catch (error) {
-      if (isNotFoundS3Error(error)) return null;
-      throw error;
-    }
+    return observeDependencyOp('s3', 'head_object', async () => {
+      try {
+        const response = await this.internalClient.send(
+          new HeadObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+          }),
+        );
+        return {
+          contentLength: response.ContentLength ?? 0,
+          contentType: response.ContentType,
+          etag: response.ETag,
+        };
+      } catch (error) {
+        if (isNotFoundS3Error(error)) return null;
+        throw error;
+      }
+    });
   }
 
   async deleteObject(key: string): Promise<void> {
-    await this.internalClient.send(
-      new DeleteObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-      }),
+    await observeDependencyOp('s3', 'delete_object', () =>
+      this.internalClient.send(
+        new DeleteObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+        }),
+      ),
     );
   }
 
@@ -571,37 +586,39 @@ export class StorageService implements StoragePort {
         status: 400,
       });
     }
-    let deleted = 0;
-    let continuationToken: string | undefined;
-    do {
-      const listed = await this.internalClient.send(
-        new ListObjectsV2Command({
-          Bucket: this.bucket,
-          Prefix: prefix,
-          ContinuationToken: continuationToken,
-        }),
-      );
-      const keys = (listed.Contents ?? []).map((item) => item.Key).filter((k): k is string => Boolean(k));
-      if (keys.length > 0) {
-        const res = await this.internalClient.send(
-          new DeleteObjectsCommand({
+    return observeDependencyOp('s3', 'delete_prefix', async () => {
+      let deleted = 0;
+      let continuationToken: string | undefined;
+      do {
+        const listed = await this.internalClient.send(
+          new ListObjectsV2Command({
             Bucket: this.bucket,
-            Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+            Prefix: prefix,
+            ContinuationToken: continuationToken,
           }),
         );
-        const failed = res.Errors ?? [];
-        deleted += Math.max(0, keys.length - failed.length);
-        if (failed.length > 0) {
-          throw new CloudError(
-            'STORAGE_ERROR',
-            `deletePrefix failed for ${failed.length} object(s) under ${prefix}: ${failed[0]?.Code ?? 'UnknownError'}`,
-            { status: 502 },
+        const keys = (listed.Contents ?? []).map((item) => item.Key).filter((k): k is string => Boolean(k));
+        if (keys.length > 0) {
+          const res = await this.internalClient.send(
+            new DeleteObjectsCommand({
+              Bucket: this.bucket,
+              Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+            }),
           );
+          const failed = res.Errors ?? [];
+          deleted += Math.max(0, keys.length - failed.length);
+          if (failed.length > 0) {
+            throw new CloudError(
+              'STORAGE_ERROR',
+              `deletePrefix failed for ${failed.length} object(s) under ${prefix}: ${failed[0]?.Code ?? 'UnknownError'}`,
+              { status: 502 },
+            );
+          }
         }
-      }
-      continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
-    } while (continuationToken);
-    return deleted;
+        continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+      } while (continuationToken);
+      return deleted;
+    });
   }
 
   async presignPut(key: string, options: PresignPutOptions): Promise<string> {
@@ -661,19 +678,21 @@ export class StorageService implements StoragePort {
   }
 
   async createMultipartUpload(key: string, contentType: string): Promise<{ uploadId: string }> {
-    const res = await this.internalClient.send(
-      new CreateMultipartUploadCommand({
-        Bucket: this.bucket,
-        Key: key,
-        ContentType: contentType,
-      }),
-    );
-    if (!res.UploadId) {
-      throw new CloudError('STORAGE_ERROR', 'S3 CreateMultipartUpload did not return UploadId', {
-        status: 502,
-      });
-    }
-    return { uploadId: res.UploadId };
+    return observeDependencyOp('s3', 'create_multipart', async () => {
+      const res = await this.internalClient.send(
+        new CreateMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: key,
+          ContentType: contentType,
+        }),
+      );
+      if (!res.UploadId) {
+        throw new CloudError('STORAGE_ERROR', 'S3 CreateMultipartUpload did not return UploadId', {
+          status: 502,
+        });
+      }
+      return { uploadId: res.UploadId };
+    });
   }
 
   async presignUploadPart(
@@ -695,30 +714,32 @@ export class StorageService implements StoragePort {
   }
 
   async listMultipartParts(key: string, uploadId: string): Promise<MultipartPartInfo[]> {
-    const parts: MultipartPartInfo[] = [];
-    let partNumberMarker: string | undefined;
-    do {
-      const res = await this.internalClient.send(
-        new ListPartsCommand({
-          Bucket: this.bucket,
-          Key: key,
-          UploadId: uploadId,
-          ...(partNumberMarker ? { PartNumberMarker: partNumberMarker } : {}),
-        }),
-      );
-      for (const item of res.Parts ?? []) {
-        if (typeof item.PartNumber === 'number' && typeof item.ETag === 'string' && item.ETag.length > 0) {
-          parts.push({
-            partNumber: item.PartNumber,
-            etag: item.ETag,
-            ...(typeof item.Size === 'number' ? { size: item.Size } : {}),
-          });
+    return observeDependencyOp('s3', 'list_parts', async () => {
+      const parts: MultipartPartInfo[] = [];
+      let partNumberMarker: string | undefined;
+      do {
+        const res = await this.internalClient.send(
+          new ListPartsCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+            ...(partNumberMarker ? { PartNumberMarker: partNumberMarker } : {}),
+          }),
+        );
+        for (const item of res.Parts ?? []) {
+          if (typeof item.PartNumber === 'number' && typeof item.ETag === 'string' && item.ETag.length > 0) {
+            parts.push({
+              partNumber: item.PartNumber,
+              etag: item.ETag,
+              ...(typeof item.Size === 'number' ? { size: item.Size } : {}),
+            });
+          }
         }
-      }
-      partNumberMarker = res.IsTruncated ? res.NextPartNumberMarker : undefined;
-    } while (partNumberMarker);
-    parts.sort((a, b) => a.partNumber - b.partNumber);
-    return parts;
+        partNumberMarker = res.IsTruncated ? res.NextPartNumberMarker : undefined;
+      } while (partNumberMarker);
+      parts.sort((a, b) => a.partNumber - b.partNumber);
+      return parts;
+    });
   }
 
   async completeMultipartUpload(
@@ -732,43 +753,43 @@ export class StorageService implements StoragePort {
         PartNumber: p.partNumber,
         ETag: p.etag,
       }));
-    await this.internalClient.send(
-      new CompleteMultipartUploadCommand({
-        Bucket: this.bucket,
-        Key: key,
-        UploadId: uploadId,
-        MultipartUpload: { Parts: sorted },
-      }),
+    await observeDependencyOp('s3', 'complete_multipart', () =>
+      this.internalClient.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: key,
+          UploadId: uploadId,
+          MultipartUpload: { Parts: sorted },
+        }),
+      ),
     );
   }
 
   async abortMultipartUpload(key: string, uploadId: string): Promise<void> {
-    try {
-      await this.internalClient.send(
-        new AbortMultipartUploadCommand({
-          Bucket: this.bucket,
-          Key: key,
-          UploadId: uploadId,
-        }),
-      );
-    } catch (error) {
-      const err = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
-      if (
-        err?.name === 'NoSuchUpload' ||
-        err?.Code === 'NoSuchUpload' ||
-        err?.$metadata?.httpStatusCode === 404
-      ) {
-        return;
+    await observeDependencyOp('s3', 'abort_multipart', async () => {
+      try {
+        await this.internalClient.send(
+          new AbortMultipartUploadCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+          }),
+        );
+      } catch (error) {
+        const err = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
+        if (
+          err?.name === 'NoSuchUpload' ||
+          err?.Code === 'NoSuchUpload' ||
+          err?.$metadata?.httpStatusCode === 404
+        ) {
+          return;
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
   }
 
-  /**
-   * Configure S3 bucket lifecycle to automatically abort orphaned incomplete multipart uploads
-   * so abandoned browser/MCP uploads cannot accumulate hidden storage billing.
-   */
-  async ensureBucketLifecycle(abortIncompleteMultipartDays = 1): Promise<void> {
+  private async putBucketLifecycle(abortIncompleteMultipartDays: number): Promise<void> {
     const days = Math.max(1, Math.floor(abortIncompleteMultipartDays));
     await this.internalClient.send(
       new PutBucketLifecycleConfigurationCommand({
@@ -788,40 +809,52 @@ export class StorageService implements StoragePort {
   }
 
   /**
+   * Configure S3 bucket lifecycle to automatically abort orphaned incomplete multipart uploads
+   * so abandoned browser/MCP uploads cannot accumulate hidden storage billing.
+   */
+  async ensureBucketLifecycle(abortIncompleteMultipartDays = 1): Promise<void> {
+    await observeDependencyOp('s3', 'ensure_bucket', () =>
+      this.putBucketLifecycle(abortIncompleteMultipartDays),
+    );
+  }
+
+  /**
    * Ensure the configured S3 bucket exists and apply the canonical CORS rule + multipart
    * orphan lifecycle cleanup required by browser direct/multipart uploads and 302 presigned GET playback.
    */
   async ensureBucketAndCors(allowedOrigins?: readonly string[]): Promise<void> {
-    try {
-      await this.internalClient.send(new HeadBucketCommand({ Bucket: this.bucket }));
-    } catch (error) {
-      if (!isNotFoundS3Error(error)) throw error;
-      await this.internalClient.send(new CreateBucketCommand({ Bucket: this.bucket }));
-    }
+    await observeDependencyOp('s3', 'ensure_bucket', async () => {
+      try {
+        await this.internalClient.send(new HeadBucketCommand({ Bucket: this.bucket }));
+      } catch (error) {
+        if (!isNotFoundS3Error(error)) throw error;
+        await this.internalClient.send(new CreateBucketCommand({ Bucket: this.bucket }));
+      }
 
-    const origins = allowedOrigins?.length
-      ? [...new Set(allowedOrigins.map((origin) => origin.trim()).filter(Boolean))]
-      : resolveCorsAllowedOrigins(this.publicOrigin);
+      const origins = allowedOrigins?.length
+        ? [...new Set(allowedOrigins.map((origin) => origin.trim()).filter(Boolean))]
+        : resolveCorsAllowedOrigins(this.publicOrigin);
 
-    await this.internalClient.send(
-      new PutBucketCorsCommand({
-        Bucket: this.bucket,
-        CORSConfiguration: {
-          CORSRules: [
-            {
-              AllowedOrigins: origins,
-              AllowedMethods: [...S3_CANONICAL_CORS_SPEC.AllowedMethods],
-              AllowedHeaders: [...S3_CANONICAL_CORS_SPEC.AllowedHeaders],
-              ExposeHeaders: [...S3_CANONICAL_CORS_SPEC.ExposeHeaders],
-              MaxAgeSeconds: S3_CANONICAL_CORS_SPEC.MaxAgeSeconds,
-            },
-          ],
-        },
-      }),
-    );
+      await this.internalClient.send(
+        new PutBucketCorsCommand({
+          Bucket: this.bucket,
+          CORSConfiguration: {
+            CORSRules: [
+              {
+                AllowedOrigins: origins,
+                AllowedMethods: [...S3_CANONICAL_CORS_SPEC.AllowedMethods],
+                AllowedHeaders: [...S3_CANONICAL_CORS_SPEC.AllowedHeaders],
+                ExposeHeaders: [...S3_CANONICAL_CORS_SPEC.ExposeHeaders],
+                MaxAgeSeconds: S3_CANONICAL_CORS_SPEC.MaxAgeSeconds,
+              },
+            ],
+          },
+        }),
+      );
 
-    // Best-effort lifecycle rule for incomplete multipart uploads (supported by AWS S3, RustFS, MinIO, R2, OSS).
-    await this.ensureBucketLifecycle(1).catch(() => {});
+      // Best-effort lifecycle rule for incomplete multipart uploads (supported by AWS S3, RustFS, MinIO, R2, OSS).
+      await this.putBucketLifecycle(1).catch(() => {});
+    });
   }
 
   close(): void {

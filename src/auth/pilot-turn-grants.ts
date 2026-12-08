@@ -12,6 +12,7 @@
  */
 import { CloudError } from '../contracts/errors.ts';
 import { DEFAULT_PILOT_TURN_TIMEOUT_MINUTES, type AppConfig } from '../infra/config.ts';
+import { recordPilotGrantToken } from '../observability/metrics.ts';
 import { REFRESH_REUSE_GRACE_SEC } from './oauth21.ts';
 import {
   signPilotTurnRefreshToken,
@@ -84,15 +85,22 @@ export async function issuePilotTurnTokens(
   grantTtlSec = pilotTurnGrantTtlSec(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES),
   nowMs = Date.now(),
 ): Promise<PilotTurnTokens> {
-  const turn = turnClaims(claims);
-  const nonce = randomBase64Url(32);
-  const grant = await store.issuePilotTurnGrant({
-    ...turn,
-    refreshNonceHash: sha256Hex(nonce),
-    expiresAt: new Date(nowMs + grantTtlSec * 1000),
-  });
-  if (grant === null) throw new Error('The Pilot turn grant was revoked');
-  return mintTokens(turn, grant.generation, nonce, secret, grant.expiresAt, nowMs);
+  try {
+    const turn = turnClaims(claims);
+    const nonce = randomBase64Url(32);
+    const grant = await store.issuePilotTurnGrant({
+      ...turn,
+      refreshNonceHash: sha256Hex(nonce),
+      expiresAt: new Date(nowMs + grantTtlSec * 1000),
+    });
+    if (grant === null) throw new Error('The Pilot turn grant was revoked');
+    const tokens = mintTokens(turn, grant.generation, nonce, secret, grant.expiresAt, nowMs);
+    recordPilotGrantToken('issue', 'ok');
+    return tokens;
+  } catch (error) {
+    recordPilotGrantToken('issue', 'error');
+    throw error;
+  }
 }
 
 /**
@@ -106,31 +114,38 @@ export async function refreshPilotTurnTokens(
   refreshToken: string | undefined,
   isTurnActive: (claims: PilotTurnClaims) => Promise<boolean>,
 ): Promise<PilotTurnTokens> {
-  if (!refreshToken) throw new CloudError('INVALID_ARGUMENT', 'refresh_token is required', { status: 400 });
-  const claims = verifyPilotTurnRefreshToken(refreshToken, secret);
-  if (!claims) throw invalidGrant('refresh token is invalid');
-  const turn = turnClaims(claims);
-  const grant = await store.findPilotTurnGrant(turn.turnId);
-  if (!grant || !sameTurn(grant, turn) || grant.revokedAt || grant.expiresAt.getTime() <= Date.now()) {
-    throw invalidGrant('refresh token is invalid or expired');
-  }
-  const current = { generation: grant.generation, refreshNonceHash: grant.refreshNonceHash };
-  if (claims.generation !== grant.generation || !timingSafeStringEqual(sha256Hex(claims.nonce), grant.refreshNonceHash)) {
-    if (claims.generation < grant.generation && !withinReuseGrace(grant, claims.generation)) {
-      await store.revokePilotTurnGrant(grant.turnId);
+  try {
+    if (!refreshToken) throw new CloudError('INVALID_ARGUMENT', 'refresh_token is required', { status: 400 });
+    const claims = verifyPilotTurnRefreshToken(refreshToken, secret);
+    if (!claims) throw invalidGrant('refresh token is invalid');
+    const turn = turnClaims(claims);
+    const grant = await store.findPilotTurnGrant(turn.turnId);
+    if (!grant || !sameTurn(grant, turn) || grant.revokedAt || grant.expiresAt.getTime() <= Date.now()) {
+      throw invalidGrant('refresh token is invalid or expired');
     }
-    throw invalidGrant('refresh token already used');
+    const current = { generation: grant.generation, refreshNonceHash: grant.refreshNonceHash };
+    if (claims.generation !== grant.generation || !timingSafeStringEqual(sha256Hex(claims.nonce), grant.refreshNonceHash)) {
+      if (claims.generation < grant.generation && !withinReuseGrace(grant, claims.generation)) {
+        await store.revokePilotTurnGrant(grant.turnId);
+      }
+      throw invalidGrant('refresh token already used');
+    }
+    if (!(await isTurnActive(turn))) {
+      await store.revokePilotTurnGrant(grant.turnId);
+      throw invalidGrant('the turn has ended');
+    }
+    const nonce = randomBase64Url(32);
+    // A concurrent refresh with the same token won the rotation; this one gets nothing.
+    if (!(await store.rotatePilotTurnGrant(grant.turnId, current, sha256Hex(nonce)))) {
+      throw invalidGrant('refresh token already used');
+    }
+    const tokens = mintTokens(turn, grant.generation + 1, nonce, secret, grant.expiresAt);
+    recordPilotGrantToken('refresh', 'ok');
+    return tokens;
+  } catch (error) {
+    recordPilotGrantToken('refresh', 'error');
+    throw error;
   }
-  if (!(await isTurnActive(turn))) {
-    await store.revokePilotTurnGrant(grant.turnId);
-    throw invalidGrant('the turn has ended');
-  }
-  const nonce = randomBase64Url(32);
-  // A concurrent refresh with the same token won the rotation; this one gets nothing.
-  if (!(await store.rotatePilotTurnGrant(grant.turnId, current, sha256Hex(nonce)))) {
-    throw invalidGrant('refresh token already used');
-  }
-  return mintTokens(turn, grant.generation + 1, nonce, secret, grant.expiresAt);
 }
 
 /** The token just before the current one, presented shortly after the rotation: a lost race, not theft. */

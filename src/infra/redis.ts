@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Redis, type RedisOptions } from 'ioredis';
 import { CloudError } from '../contracts/errors.ts';
 import type { RenderWorkerHealth } from '../contracts/events.ts';
+import { observeDependencyOp } from '../observability/metrics.ts';
 import { isSha256Hex, isUuid } from '../../shared/project-validation.ts';
 
 export const MAX_HOT_TEXT_CACHE_BYTES = 2 * 1024 * 1024;
@@ -124,26 +125,30 @@ export class HotTextCache {
   }
 
   async getText(sha256: string): Promise<string | null> {
-    return this.redis.get(textCacheKey(sha256));
+    const key = textCacheKey(sha256);
+    return observeDependencyOp('redis', 'get_text', () => this.redis.get(key));
   }
 
   async setText(sha256: string, content: string, ttlSec = this.ttlSec): Promise<boolean> {
     if (Buffer.byteLength(content, 'utf8') > MAX_HOT_TEXT_CACHE_BYTES) {
       return false;
     }
-    await this.redis.set(textCacheKey(sha256), content, 'EX', ttlSec);
+    const key = textCacheKey(sha256);
+    await observeDependencyOp('redis', 'set_text', () => this.redis.set(key, content, 'EX', ttlSec));
     return true;
   }
 
   async getFontCss(hash: string): Promise<string | null> {
-    return this.redis.get(fontCssCacheKey(hash));
+    const key = fontCssCacheKey(hash);
+    return observeDependencyOp('redis', 'get_font_css', () => this.redis.get(key));
   }
 
   async setFontCss(hash: string, css: string, ttlSec = this.ttlSec): Promise<boolean> {
     if (Buffer.byteLength(css, 'utf8') > MAX_HOT_TEXT_CACHE_BYTES) {
       return false;
     }
-    await this.redis.set(fontCssCacheKey(hash), css, 'EX', ttlSec);
+    const key = fontCssCacheKey(hash);
+    await observeDependencyOp('redis', 'set_font_css', () => this.redis.set(key, css, 'EX', ttlSec));
     return true;
   }
 }
@@ -185,13 +190,17 @@ export class RedisEventBus {
   }
 
   async publish(channel: string, payload: unknown): Promise<number> {
-    return this.pub.publish(channel, JSON.stringify(payload));
+    const serialized = JSON.stringify(payload);
+    return observeDependencyOp('redis', 'publish', () => this.pub.publish(channel, serialized));
   }
 
   async subscribe(channel: string, listener: EventBusListener): Promise<() => Promise<void>> {
     let bucket = this.channels.get(channel);
     if (!bucket) {
-      bucket = { ready: this.sub.subscribe(channel), listeners: new Map() };
+      bucket = {
+        ready: observeDependencyOp('redis', 'subscribe', () => this.sub.subscribe(channel)),
+        listeners: new Map(),
+      };
       this.channels.set(channel, bucket);
     }
     const listeners = bucket.listeners;
@@ -214,22 +223,27 @@ export class RedisEventBus {
         // Issue UNSUBSCRIBE before yielding so a new subscriber's SUBSCRIBE
         // follows it on this same Redis connection and waits for its own ACK.
         this.channels.delete(channel);
-        await this.sub.unsubscribe(channel);
+        await observeDependencyOp('redis', 'unsubscribe', () => this.sub.unsubscribe(channel));
       }
     };
   }
 
   async publishRenderWorkerHealth(health: RenderWorkerHealth, ttlSec = 60): Promise<void> {
     assertSafeId(health.workerId, 'workerId');
-    await this.pub
-      .multi()
-      .hset(RENDER_WORKER_HEALTH_KEY, health.workerId, JSON.stringify(health))
-      .expire(RENDER_WORKER_HEALTH_KEY, Math.max(15, ttlSec * 2))
-      .exec();
+    const serialized = JSON.stringify(health);
+    await observeDependencyOp('redis', 'publish_worker_health', () =>
+      this.pub
+        .multi()
+        .hset(RENDER_WORKER_HEALTH_KEY, health.workerId, serialized)
+        .expire(RENDER_WORKER_HEALTH_KEY, Math.max(15, ttlSec * 2))
+        .exec(),
+    );
   }
 
   async getRenderWorkersHealth(maxAgeMs = 60_000): Promise<RenderWorkerHealth[]> {
-    const entries = await this.pub.hgetall(RENDER_WORKER_HEALTH_KEY);
+    const entries = await observeDependencyOp('redis', 'get_workers_health', () =>
+      this.pub.hgetall(RENDER_WORKER_HEALTH_KEY),
+    );
     const now = Date.now();
     const alive: RenderWorkerHealth[] = [];
     const staleIds: string[] = [];
@@ -254,7 +268,7 @@ export class RedisEventBus {
   }
 
   async checkHealth(): Promise<boolean> {
-    const pong = await this.pub.ping();
+    const pong = await observeDependencyOp('redis', 'ping', () => this.pub.ping());
     return pong === 'PONG';
   }
 
@@ -315,14 +329,16 @@ export class RateLimiter {
   async consume(bucketKey: string, limit: number, windowMs: number, cost = 1): Promise<RateLimitResult> {
     if (!Number.isSafeInteger(cost) || cost < 1) throw new RangeError('Rate limit cost must be a positive integer');
     const key = `${this.keyPrefix}:${bucketKey}`;
-    const [allowed, remaining, resetAtMs, retryAfterSec] = (await this.redis.eval(
-      SLIDING_WINDOW_LUA,
-      1,
-      key,
-      String(windowMs),
-      String(limit),
-      String(cost),
-      randomUUID(),
+    const [allowed, remaining, resetAtMs, retryAfterSec] = (await observeDependencyOp('redis', 'rate_limit_consume', () =>
+      this.redis.eval(
+        SLIDING_WINDOW_LUA,
+        1,
+        key,
+        String(windowMs),
+        String(limit),
+        String(cost),
+        randomUUID(),
+      ),
     )) as [number, number, number, number];
     return { allowed: allowed === 1, remaining: Math.max(0, remaining), limit, resetAtMs, retryAfterSec };
   }
