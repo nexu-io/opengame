@@ -12,7 +12,7 @@
     "packageName": "@opendesignai/game-sdk",
     "repo": "nexu-io/opengame",
     "repoUrl": "https://github.com/nexu-io/opengame",
-    "version": "0.1.0-next.1",
+    "version": "0.1.0",
     "updatedAt": "2026-12-08"
   },
   "statuses": {
@@ -209,7 +209,7 @@
       "example": "const sdk = globalThis.OpenDesignGameSDK;\nawait sdk?.init?.();\n\n// Signal once after the first interactive frame renders;\n// await ready() when you need to wait for Playgama game_ready delivery.\nawait sdk?.lifecycle?.firstFrameReady?.();\nawait sdk?.lifecycle?.ready?.();\n\nsdk?.lifecycle?.onSuspend?.(() => game.pauseLoop());\nsdk?.lifecycle?.onResume?.(() => game.resumeLoop());\n\nfunction onStartRound() {\n  void sdk?.lifecycle?.gameplayStart?.();\n}\n\nfunction onPauseOrGameOver() {\n  void sdk?.lifecycle?.gameplayStop?.();\n}",
       "tips": [
         "Playgama 的 firstFrameReady()、ready()、gameplayStart()、gameplayStop() 均返回 Promise，且由 ready() 发送 game_ready；SUD/通用桥接为同步 void，统一 await 或 void 即可兼容。",
-        "统一元信息与顶层辅助：Playgama、SUD OpenPaaS 与在线分享兜底桥接均暴露 sdk.sdkVersion（当前为 \"0.1.0-next.1\"），以及 sdk.env、sdk.capabilities、sdk.has(name)、sdk.onEvent(fn) 与 sdk.setPauseHandler(handler)。",
+        "统一元信息与顶层辅助：Playgama、SUD OpenPaaS 与在线分享兜底桥接均暴露 sdk.sdkVersion（当前为 \"0.1.0\"），以及 sdk.env、sdk.capabilities、sdk.has(name)、sdk.onEvent(fn) 与 sdk.setPauseHandler(handler)。",
         "gameplayStart() 与 gameplayStop() 需成对出现，避免玩家在主菜单或结算页仍被平台判为游玩中。",
         "首帧渲染完成后再调用 firstFrameReady()，避免出现黑屏闪烁。"
       ]
@@ -561,7 +561,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -641,7 +641,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -721,7 +721,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -800,7 +800,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -880,7 +880,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -968,7 +968,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -1047,7 +1047,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -1127,7 +1127,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -1209,7 +1209,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -1291,7 +1291,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -1373,7 +1373,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "unsupported",
@@ -1459,7 +1459,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与同步 void 生命周期（含 onSuspend / onResume），暴露 sdkVersion=\"0.1.0-next.1\"，纯 2D 游戏自动通过 WebGL 上屏。"
+          "note": "支持 init() 与同步 void 生命周期（含 onSuspend / onResume），暴露 sdkVersion=\"0.1.0\"，纯 2D 游戏自动通过 WebGL 上屏。"
         },
         "ads": {
           "state": "blocked",
@@ -1541,7 +1541,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与同步 void 生命周期（含 onSuspend / onResume），暴露 sdkVersion=\"0.1.0-next.1\"，纯 2D 游戏自动通过 WebGL 上屏。"
+          "note": "支持 init() 与同步 void 生命周期（含 onSuspend / onResume），暴露 sdkVersion=\"0.1.0\"，纯 2D 游戏自动通过 WebGL 上屏。"
         },
         "ads": {
           "state": "blocked",
@@ -2296,7 +2296,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0-next.1\"。"
+          "note": "支持 init() 与异步 Promise 生命周期（firstFrameReady / ready / gameplayStart / gameplayStop 及可选 level* 事件），由 ready() 发送 game_ready，统一暴露 sdkVersion=\"0.1.0\"。"
         },
         "ads": {
           "state": "supported",
@@ -2381,7 +2381,7 @@
       "capabilities": {
         "lifecycle": {
           "state": "supported",
-          "note": "支持 init() 与同步 void 生命周期（含 onSuspend / onResume），暴露 sdkVersion=\"0.1.0-next.1\"，纯 2D 游戏自动通过 WebGL 上屏。"
+          "note": "支持 init() 与同步 void 生命周期（含 onSuspend / onResume），暴露 sdkVersion=\"0.1.0\"，纯 2D 游戏自动通过 WebGL 上屏。"
         },
         "ads": {
           "state": "blocked",

@@ -1664,7 +1664,7 @@ export function buildStandardSdkModulesSnippet(
         && KNOWN_MODULES.indexOf(name) !== -1
         && Boolean(bridge[name] && typeof bridge[name] === 'object');
     }
-    if (!preserveExisting || !bridge.sdkVersion) bridge.sdkVersion = '0.1.0-next.1';
+    if (!preserveExisting || !bridge.sdkVersion) bridge.sdkVersion = '0.1.0';
     if (!preserveExisting || !bridge.env) bridge.env = Object.freeze({ mode: 'production', host: HOST, hasDom: hasDom });
     if (!preserveExisting || !Object.getOwnPropertyDescriptor(bridge, 'capabilities')) {
       Object.defineProperty(bridge, 'capabilities', {
