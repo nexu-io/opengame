@@ -574,10 +574,16 @@ function authenticateOAuthClient(
   }
 }
 
+export interface ExchangeOAuthTokenHooks {
+  onClientResolved?: (client: { clientId: string; clientName: string }) => void;
+  onTokenMinted?: (meta: { userId: string; workspaceId: string; clientId: string; clientName: string }) => void;
+}
+
 export async function exchangeOAuthToken(
   store: AuthStore,
   cfg: OAuth21Config,
   req: OAuthTokenRequest,
+  hooks?: ExchangeOAuthTokenHooks,
 ): Promise<OAuthTokenResponse> {
   if (!req.clientId) {
     throw new CloudError('INVALID_ARGUMENT', 'client_id is required', { status: 400 });
@@ -586,6 +592,7 @@ export async function exchangeOAuthToken(
   if (!client || isOAuthClientBlocked(client, cfg.blockedHttpsHosts)) {
     throw new CloudError('UNAUTHORIZED', 'invalid_client', { status: 401 });
   }
+  hooks?.onClientResolved?.({ clientId: client.clientId, clientName: client.clientName });
   authenticateOAuthClient(client, req.clientSecret);
 
   if (req.grantType === 'authorization_code') {
@@ -618,13 +625,20 @@ export async function exchangeOAuthToken(
       }
     }
 
-    return mintOAuthTokenPair(store, {
+    const tokenPair = await mintOAuthTokenPair(store, {
       clientId: client.clientId,
       userId: consumed.userId,
       workspaceId: consumed.workspaceId,
       scope: consumed.scope,
       resource: consumed.resource ?? normalizeResourceUrl(cfg.resourceUrl),
     });
+    hooks?.onTokenMinted?.({
+      userId: consumed.userId,
+      workspaceId: consumed.workspaceId,
+      clientId: client.clientId,
+      clientName: client.clientName,
+    });
+    return tokenPair;
   }
 
   if (req.grantType === 'refresh_token') {
@@ -649,13 +663,20 @@ export async function exchangeOAuthToken(
       );
     }
 
-    return mintOAuthTokenPair(store, {
+    const tokenPair = await mintOAuthTokenPair(store, {
       clientId: client.clientId,
       userId: existing.userId,
       workspaceId: existing.workspaceId,
       scope: existing.scope,
       resource: existing.resource,
     });
+    hooks?.onTokenMinted?.({
+      userId: existing.userId,
+      workspaceId: existing.workspaceId,
+      clientId: client.clientId,
+      clientName: client.clientName,
+    });
+    return tokenPair;
   }
 
   throw new CloudError('INVALID_ARGUMENT', 'unsupported_grant_type', { status: 400 });

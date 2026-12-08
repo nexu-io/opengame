@@ -5,6 +5,7 @@ import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId, type CloudTra
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { isUuid } from '../../shared/project-validation.ts';
+import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { WebLoginStage } from '../../tracking/tool-fields.ts';
 import {
   AUTH_POPUP_CHANNEL_NAME,
@@ -2061,6 +2062,12 @@ function renderAuthPopupCallbackResponse(options: {
       c.req.header('x-real-ip')?.trim() ||
       'local';
     if (!(await checkDcrRateLimit(clientIp))) {
+      deps.cloudTracking?.trackMcpOAuthResult({
+        stage: 'register',
+        outcome: 'failure',
+        errorCode: 'rate_limited',
+        httpStatus: 429,
+      });
       c.header('Retry-After', '60');
       return c.json(
         { error: 'too_many_requests', error_description: 'Dynamic client registration rate limit exceeded' },
@@ -2071,8 +2078,16 @@ function renderAuthPopupCallbackResponse(options: {
     try {
       body = (await c.req.json()) as Record<string, unknown>;
     } catch {
+      deps.cloudTracking?.trackMcpOAuthResult({
+        stage: 'register',
+        outcome: 'failure',
+        errorCode: 'invalid_client_metadata',
+        httpStatus: 400,
+      });
       return c.json({ error: 'invalid_client_metadata', error_description: 'Invalid JSON body' }, 400);
     }
+    const rawClientName = typeof body.client_name === 'string' && body.client_name.trim() ? body.client_name.trim() : undefined;
+    const dcrHostContext: HostContext | undefined = rawClientName ? identifyHost({ name: rawClientName }) : undefined;
     try {
       const registered = await registerOAuthClient(deps.store, body, {
         blockedHttpsHosts: oauthCfg.blockedHttpsHosts,
@@ -2085,12 +2100,25 @@ function renderAuthPopupCallbackResponse(options: {
           .map(httpsRedirectHostname)
           .filter((host): host is string => host !== null && !isAllowedHttpsHost(host, oauthCfg.verifiedHttpsHosts)),
       });
+      deps.cloudTracking?.trackMcpOAuthResult({
+        stage: 'register',
+        outcome: 'success',
+        httpStatus: 201,
+        hostContext: identifyHost({ name: registered.client_name }),
+      });
       return c.json(registered, 201);
     } catch (error) {
       if (isCloudError(error)) {
         oauthLog.warn('oauth dcr registration rejected', {
           reason: error.message,
           redirectHosts: describeRedirectHosts(body.redirect_uris),
+        });
+        deps.cloudTracking?.trackMcpOAuthResult({
+          stage: 'register',
+          outcome: 'failure',
+          errorCode: 'invalid_client_metadata',
+          httpStatus: 400,
+          hostContext: dcrHostContext,
         });
         return c.json({ error: 'invalid_client_metadata', error_description: error.message }, 400);
       }
@@ -2117,15 +2145,24 @@ function renderAuthPopupCallbackResponse(options: {
       });
     } catch (error) {
       if (isCloudError(error)) {
+        deps.cloudTracking?.trackMcpOAuthResult({
+          stage: 'authorize_prompt',
+          outcome: 'failure',
+          errorCode: 'invalid_request',
+          httpStatus: 400,
+        });
         return c.json({ error: 'invalid_request', error_description: error.message }, 400);
       }
       throw error;
     }
 
+    const promptHostContext = identifyHost({ name: validated.client.clientName });
+
     // Resolve browser user session (or dev tenant in AUTH_MODE=dev).
     const cookies = parseCookies(c.req.header('cookie'));
     const rawSession = readBrowserSessionToken(cookies);
     let userId: string | null = null;
+    let trackingUserId: string | null = null;
     let workspaceId: string | null = null;
     let workspaceName = 'Workspace';
     let userEmail: string | null = null;
@@ -2144,6 +2181,7 @@ function renderAuthPopupCallbackResponse(options: {
               ? await deps.amrIdentity.verifyAndEnrichAuthContext(deps.store, resolved.auth)
               : resolved.auth;
           userId = auth.userId;
+          trackingUserId = auth.appUserId ?? auth.userId;
           workspaceId = auth.workspaceId;
           userEmail = auth.email ?? null;
           userDisplayName = auth.displayName ?? null;
@@ -2165,6 +2203,7 @@ function renderAuthPopupCallbackResponse(options: {
         userId: deps.config.DEV_USER_ID,
       });
       userId = dev.user.id;
+      trackingUserId = dev.user.appUserId ?? dev.user.id;
       workspaceId = dev.workspace.id;
       workspaceName = dev.workspace.name;
       userEmail = dev.user.email;
@@ -2174,6 +2213,13 @@ function renderAuthPopupCallbackResponse(options: {
 
     const currentPath = new URL(c.req.url).pathname + new URL(c.req.url).search;
     if (!userId || !workspaceId) {
+      deps.cloudTracking?.trackMcpOAuthResult({
+        stage: 'authorize_prompt',
+        outcome: 'success',
+        loginRequired: true,
+        httpStatus: 302,
+        hostContext: promptHostContext,
+      });
       return c.redirect(`/auth/login?returnTo=${encodeURIComponent(currentPath)}`, 302);
     }
 
@@ -2214,6 +2260,14 @@ function renderAuthPopupCallbackResponse(options: {
         ...(validated.state ? { state: validated.state } : {}),
         ...(validated.resource ? { resource: validated.resource } : {}),
       },
+    });
+    deps.cloudTracking?.trackMcpOAuthResult({
+      stage: 'authorize_prompt',
+      outcome: 'success',
+      loginRequired: false,
+      httpStatus: 200,
+      hostContext: promptHostContext,
+      userId: trackingUserId,
     });
     return c.html(html, 200);
   });
@@ -2276,6 +2330,7 @@ function renderAuthPopupCallbackResponse(options: {
       auth = {
         workspaceId: dev.workspace.id,
         userId: dev.user.id,
+        appUserId: dev.user.appUserId ?? null,
         role: dev.role,
         scopes: [...oauthCfg.supportedScopes],
         authMode: 'dev' as const,
@@ -2285,15 +2340,31 @@ function renderAuthPopupCallbackResponse(options: {
       return c.json({ error: 'access_denied', error_description: 'Authentication required' }, 401);
     }
 
+    const consentActorUserId = auth.appUserId ?? auth.userId;
+
     // Require and verify single-use consent token whenever cache is available.
     if (deps.cache) {
       if (!fields.consent_token) {
+        deps.cloudTracking?.trackMcpOAuthResult({
+          stage: 'authorize_consent',
+          outcome: 'failure',
+          errorCode: 'invalid_request',
+          httpStatus: 400,
+          userId: consentActorUserId,
+        });
         return c.json({ error: 'invalid_request', error_description: 'Missing consent_token' }, 400);
       }
       const key = `om:oauth:consent:${sha256Hex(fields.consent_token)}`;
       const stored = await deps.cache.get(key);
       await deps.cache.del(key);
       if (!stored) {
+        deps.cloudTracking?.trackMcpOAuthResult({
+          stage: 'authorize_consent',
+          outcome: 'failure',
+          errorCode: 'invalid_request',
+          httpStatus: 400,
+          userId: consentActorUserId,
+        });
         return c.json(
           { error: 'invalid_request', error_description: 'Consent token expired or already used' },
           400,
@@ -2301,6 +2372,13 @@ function renderAuthPopupCallbackResponse(options: {
       }
       const parsed = JSON.parse(stored) as { userId: string; clientId: string };
       if (!timingSafeStringEqual(parsed.userId, auth.userId) || parsed.clientId !== fields.client_id) {
+        deps.cloudTracking?.trackMcpOAuthResult({
+          stage: 'authorize_consent',
+          outcome: 'failure',
+          errorCode: 'access_denied',
+          httpStatus: 403,
+          userId: consentActorUserId,
+        });
         return c.json({ error: 'access_denied', error_description: 'Consent token mismatch' }, 403);
       }
     }
@@ -2319,12 +2397,29 @@ function renderAuthPopupCallbackResponse(options: {
       });
     } catch (error) {
       if (isCloudError(error)) {
+        deps.cloudTracking?.trackMcpOAuthResult({
+          stage: 'authorize_consent',
+          outcome: 'failure',
+          errorCode: 'invalid_request',
+          httpStatus: 400,
+          userId: consentActorUserId,
+        });
         return c.json({ error: 'invalid_request', error_description: error.message }, 400);
       }
       throw error;
     }
 
+    const consentHostContext = identifyHost({ name: validated.client.clientName });
+
     if (fields.decision === 'deny') {
+      deps.cloudTracking?.trackMcpOAuthResult({
+        stage: 'authorize_consent',
+        outcome: 'denied',
+        errorCode: 'access_denied',
+        httpStatus: 302,
+        hostContext: consentHostContext,
+        userId: consentActorUserId,
+      });
       const denyUrl = new URL(validated.redirectUri);
       denyUrl.searchParams.set('error', 'access_denied');
       if (validated.state) denyUrl.searchParams.set('state', validated.state);
@@ -2334,6 +2429,13 @@ function renderAuthPopupCallbackResponse(options: {
 
     const { redirectUrl } = await issueAuthorizationCode(deps.store, auth, validated, {
       issuer: oauthCfg.issuer,
+    });
+    deps.cloudTracking?.trackMcpOAuthResult({
+      stage: 'authorize_consent',
+      outcome: 'success',
+      httpStatus: 302,
+      hostContext: consentHostContext,
+      userId: consentActorUserId,
     });
     return c.redirect(redirectUrl, 302);
   });
@@ -2387,19 +2489,64 @@ function renderAuthPopupCallbackResponse(options: {
       return c.json({ error: 'unsupported_operation' }, 404);
     }
 
+    let resolvedClientName: string | undefined;
+    let mintedMeta: { userId: string; workspaceId: string; clientId: string; clientName: string } | undefined;
     try {
-      const tokenResponse = await exchangeOAuthToken(deps.store, oauthCfg, {
-        grantType: body.grant_type ?? '',
-        code: body.code,
-        redirectUri: body.redirect_uri,
-        codeVerifier: body.code_verifier,
-        refreshToken: body.refresh_token,
-        clientId,
-        clientSecret,
-        resource: body.resource,
-      });
+      const tokenResponse = await exchangeOAuthToken(
+        deps.store,
+        oauthCfg,
+        {
+          grantType: body.grant_type ?? '',
+          code: body.code,
+          redirectUri: body.redirect_uri,
+          codeVerifier: body.code_verifier,
+          refreshToken: body.refresh_token,
+          clientId,
+          clientSecret,
+          resource: body.resource,
+        },
+        {
+          onClientResolved: (client) => {
+            resolvedClientName = client.clientName;
+          },
+          onTokenMinted: (meta) => {
+            mintedMeta = meta;
+          },
+        },
+      );
+      if (deps.cloudTracking && mintedMeta) {
+        const membership = await deps.store
+          .findMembership(mintedMeta.workspaceId, mintedMeta.userId)
+          .catch(() => null);
+        deps.cloudTracking.trackMcpOAuthResult({
+          stage: 'token_exchange',
+          outcome: 'success',
+          grantType: body.grant_type,
+          httpStatus: 200,
+          hostContext: identifyHost({ name: mintedMeta.clientName }),
+          userId: membership?.user.appUserId ?? mintedMeta.userId,
+        });
+      }
       return c.json(tokenResponse, 200);
     } catch (error) {
+      if (isCloudError(error)) {
+        const oauthError =
+          error.status === 401
+            ? 'invalid_client'
+            : error.status === 503
+              ? 'temporarily_unavailable'
+              : error.message.startsWith('unsupported_grant_type')
+                ? 'unsupported_grant_type'
+                : 'invalid_grant';
+        deps.cloudTracking?.trackMcpOAuthResult({
+          stage: 'token_exchange',
+          outcome: 'failure',
+          grantType: body.grant_type,
+          errorCode: oauthError,
+          httpStatus: error.status,
+          ...(resolvedClientName ? { hostContext: identifyHost({ name: resolvedClientName }) } : {}),
+        });
+      }
       return tokenError(error);
     }
   });

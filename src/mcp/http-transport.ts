@@ -40,6 +40,9 @@ import {
   type McpSessionState,
 } from './server.ts';
 import type { ExternalGameProjectTool } from '../services/external-game-projects.ts';
+import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import { identifyHost } from '../../tracking/host.ts';
+import type { McpCallerSurface } from '../../tracking/tool-fields.ts';
 import type { McpToolDispatcher } from './tool-dispatcher.ts';
 
 export const DEFAULT_MCP_SESSION_TTL_SEC = 86_400; // 24 hours
@@ -277,6 +280,7 @@ export interface McpHttpTransportDeps {
   rateLimiter?: Pick<RateLimiter, 'consume'>;
   extraAllowedHosts?: readonly string[];
   sseKeepAliveMs?: number;
+  cloudTracking?: Pick<CloudTrackingHandle, 'trackMcpInitializeResult'>;
 }
 
 export function isAllowedMcpOrigin(
@@ -484,10 +488,40 @@ export class McpStreamableHttpHandler {
       ...(shelfRevision ? { shelfRevision } : {}),
     });
 
+    const emitInitializeResult = (initSucceeded: boolean, httpStatus?: number) => {
+      if (!isInit || !this.deps.cloudTracking) return;
+      const callerSurface: McpCallerSurface =
+        auth.authMethod === 'pilot_turn' ? 'studio_super_agent' : 'external_mcp';
+      const hostContext = sessionState?.clientInfo ? identifyHost(sessionState.clientInfo) : undefined;
+      this.deps.cloudTracking.trackMcpInitializeResult({
+        callerSurface,
+        authMethod: auth.authMethod,
+        protocolMode: modern ? 'modern' : 'streamable_http',
+        supportsMcpAppsUi: sessionState?.supportsMcpAppsUi === true,
+        outcome: initSucceeded ? 'success' : 'failure',
+        ...(!initSucceeded && httpStatus !== undefined ? { httpStatus } : {}),
+        hostContext,
+        userId: auth.appUserId ?? auth.userId,
+      });
+    };
+
     if (modern) {
       const handler = createMcpHandler(() => server, { legacy: 'reject', responseMode: 'json', maxSubscriptions: 0 });
       try {
-        return await handler.fetch(request, { parsedBody, authInfo: toSdkAuthInfo(auth) });
+        const response = await handler.fetch(request, { parsedBody, authInfo: toSdkAuthInfo(auth) });
+        if (isInit && this.deps.cloudTracking) {
+          let initSucceeded = response.ok;
+          if (initSucceeded && isJsonContentType(response.headers.get('content-type'))) {
+            try {
+              const parsedRes = (await response.clone().json()) as { error?: unknown };
+              if (parsedRes.error !== undefined) initSucceeded = false;
+            } catch {
+              initSucceeded = false;
+            }
+          }
+          emitInitializeResult(initSucceeded, response.status);
+        }
+        return response;
       } finally {
         await handler.close();
       }
@@ -523,6 +557,7 @@ export class McpStreamableHttpHandler {
           await this.deps.sessionStore.set(sessionState, DEFAULT_MCP_SESSION_TTL_SEC);
           headers.set('Mcp-Session-Id', newlyCreatedSessionId);
         }
+        emitInitializeResult(initSucceeded, response.status);
         return new Response(responseBodyText ?? response.body, {
           status: response.status,
           statusText: response.statusText,

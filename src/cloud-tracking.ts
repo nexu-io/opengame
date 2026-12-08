@@ -21,7 +21,25 @@ import {
   uuid,
   validProperties,
 } from '../tracking/core.ts';
-import { cloudStudioEvents, mcpRawToolNames, mcpToolNames, omEvents } from '../tracking/events.ts';
+import {
+  cloudStudioEvents,
+  mcpAuthMethods,
+  mcpOAuthErrorCodes,
+  mcpOAuthGrantTypes,
+  mcpPublishApprovalActions,
+  mcpPublishApprovalTargets,
+  mcpRawToolNames,
+  mcpToolNames,
+  omEvents,
+  type McpAuthMethod,
+  type McpOAuthErrorCode,
+  type McpOAuthGrantType,
+  type McpOAuthStage,
+  type McpPublishApprovalAction,
+  type McpPublishApprovalDecision,
+  type McpPublishApprovalStage,
+  type McpPublishApprovalTarget,
+} from '../tracking/events.ts';
 import { validHostContext, type HostContext } from '../tracking/host.ts';
 import { createPosthogSender, type PosthogEventIdentity } from '../tracking/node.ts';
 import {
@@ -230,6 +248,36 @@ export interface CloudTrackingHandle {
     error?: unknown;
     userId?: string | null;
   }): void;
+  trackMcpOAuthResult(params: {
+    stage: McpOAuthStage;
+    outcome: 'success' | 'denied' | 'failure';
+    grantType?: string | null;
+    loginRequired?: boolean;
+    errorCode?: string | null;
+    httpStatus?: number;
+    hostContext?: HostContext;
+    userId?: string | null;
+  }): void;
+  trackMcpInitializeResult(params: {
+    callerSurface?: McpCallerSurface;
+    authMethod?: string | null;
+    protocolMode: 'streamable_http' | 'modern';
+    supportsMcpAppsUi: boolean;
+    outcome: 'success' | 'failure';
+    httpStatus?: number;
+    hostContext?: HostContext;
+    userId?: string | null;
+  }): void;
+  trackMcpPublishApproval(params: {
+    stage: McpPublishApprovalStage;
+    publishTarget?: string | null;
+    action?: string | null;
+    decision: McpPublishApprovalDecision;
+    callerSurface?: McpCallerSurface;
+    projectId?: string | null;
+    hostContext?: HostContext;
+    userId?: string | null;
+  }): void;
   flush(options?: { timeoutMs?: number }): Promise<TracertFlushResult | null>;
   shutdown(options?: { timeoutMs?: number }): Promise<void>;
 }
@@ -264,6 +312,9 @@ function disabledCloudTracking(reason: 'environment' | null): CloudTrackingHandl
     trackTaskTerminal: () => {},
     trackExportResult: () => {},
     trackMcpToolFinished: () => {},
+    trackMcpOAuthResult: () => {},
+    trackMcpInitializeResult: () => {},
+    trackMcpPublishApproval: () => {},
     flush: async () => null,
     shutdown: async () => {},
   };
@@ -343,6 +394,46 @@ function sanitizeMediaGenerationMode(value: unknown): MediaGenerationMode | unde
   return (mediaGenerationModes as readonly string[]).includes(trimmed)
     ? (trimmed as MediaGenerationMode)
     : undefined;
+}
+
+function normalizeMcpOAuthGrantType(value: string | null | undefined): McpOAuthGrantType | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const trimmed = value.trim();
+  return (mcpOAuthGrantTypes as readonly string[]).includes(trimmed)
+    ? (trimmed as McpOAuthGrantType)
+    : 'other';
+}
+
+function normalizeMcpOAuthErrorCode(value: string | null | undefined): McpOAuthErrorCode | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const trimmed = value.trim();
+  return (mcpOAuthErrorCodes as readonly string[]).includes(trimmed)
+    ? (trimmed as McpOAuthErrorCode)
+    : 'other';
+}
+
+function normalizeMcpAuthMethod(value: string | null | undefined): McpAuthMethod {
+  if (typeof value !== 'string' || !value.trim()) return 'other';
+  const trimmed = value.trim();
+  return (mcpAuthMethods as readonly string[]).includes(trimmed)
+    ? (trimmed as McpAuthMethod)
+    : 'other';
+}
+
+function normalizeMcpPublishApprovalTarget(value: string | null | undefined): McpPublishApprovalTarget {
+  if (typeof value !== 'string' || !value.trim()) return 'other';
+  const trimmed = value.trim().toLowerCase();
+  return (mcpPublishApprovalTargets as readonly string[]).includes(trimmed)
+    ? (trimmed as McpPublishApprovalTarget)
+    : 'other';
+}
+
+function normalizeMcpPublishApprovalAction(value: string | null | undefined): McpPublishApprovalAction {
+  if (typeof value !== 'string' || !value.trim()) return 'other';
+  const trimmed = value.trim().toLowerCase();
+  return (mcpPublishApprovalActions as readonly string[]).includes(trimmed)
+    ? (trimmed as McpPublishApprovalAction)
+    : 'other';
 }
 
 function sanitizeModelProvider(value: string | null | undefined): string | undefined {
@@ -1145,6 +1236,98 @@ export function createCloudTracking(
           duration_ms: clampDurationMs(durationMs),
           ...(replayed !== undefined ? { replayed } : {}),
           ...failureDimensions,
+        },
+      });
+    },
+    trackMcpOAuthResult({
+      stage,
+      outcome,
+      grantType,
+      loginRequired,
+      errorCode,
+      httpStatus,
+      hostContext,
+      userId,
+    }) {
+      const safeGrantType = stage === 'token_exchange' ? normalizeMcpOAuthGrantType(grantType) : undefined;
+      const safeErrorCode = outcome !== 'success' ? normalizeMcpOAuthErrorCode(errorCode) : undefined;
+      const safeHttpStatus =
+        typeof httpStatus === 'number' && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599
+          ? httpStatus
+          : undefined;
+      emitServerEvent({
+        event: 'mcp_oauth_result',
+        entrypoint: 'api',
+        tracertEntrypoint: 'api',
+        userId,
+        hostContext,
+        properties: {
+          stage,
+          outcome,
+          ...(safeGrantType ? { grant_type: safeGrantType } : {}),
+          ...(typeof loginRequired === 'boolean' ? { login_required: loginRequired } : {}),
+          ...(safeErrorCode ? { error_code: safeErrorCode } : {}),
+          ...(safeHttpStatus !== undefined ? { http_status: safeHttpStatus } : {}),
+        },
+      });
+    },
+    trackMcpInitializeResult({
+      callerSurface,
+      authMethod,
+      protocolMode,
+      supportsMcpAppsUi,
+      outcome,
+      httpStatus,
+      hostContext,
+      userId,
+    }) {
+      const safeCallerSurface = normalizeMcpCallerSurface(callerSurface) ?? 'external_mcp';
+      const safeHttpStatus =
+        typeof httpStatus === 'number' && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599
+          ? httpStatus
+          : undefined;
+      emitServerEvent({
+        event: 'mcp_initialize_result',
+        entrypoint: 'mcp',
+        tracertEntrypoint: 'mcp',
+        userId,
+        hostContext,
+        properties: {
+          caller_surface: safeCallerSurface,
+          auth_method: normalizeMcpAuthMethod(authMethod),
+          protocol_mode: protocolMode,
+          supports_mcp_apps_ui: Boolean(supportsMcpAppsUi),
+          outcome,
+          ...(safeHttpStatus !== undefined ? { http_status: safeHttpStatus } : {}),
+        },
+      });
+    },
+    trackMcpPublishApproval({
+      stage,
+      publishTarget,
+      action,
+      decision,
+      callerSurface,
+      projectId,
+      hostContext,
+      userId,
+    }) {
+      const safeCallerSurface = normalizeMcpCallerSurface(callerSurface);
+      const safeProjectId = sanitizeCode(projectId);
+      const entrypoint = stage === 'requested' ? 'mcp' : 'api';
+      emitServerEvent({
+        event: 'mcp_publish_approval_result',
+        entrypoint,
+        tracertEntrypoint: entrypoint,
+        userId,
+        hostContext,
+        properties: {
+          stage,
+          publish_target: normalizeMcpPublishApprovalTarget(publishTarget),
+          action: normalizeMcpPublishApprovalAction(action),
+          decision,
+          ...(safeCallerSurface ? { caller_surface: safeCallerSurface } : {}),
+          ...(safeProjectId ? { project_id: safeProjectId } : {}),
         },
       });
     },

@@ -338,7 +338,7 @@ export class McpToolDispatcher {
     const hostContext = ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined;
 
     const emitToolFinished = (
-      outcome: 'success' | 'failure',
+      outcome: 'success' | 'failure' | 'partial',
       extra?: { replayed?: boolean; error?: unknown; result?: unknown },
     ): void => {
       if (!this.cloudTracking || ctx.skipMcpToolTracking) return;
@@ -419,7 +419,20 @@ export class McpToolDispatcher {
             'game', project, argsObj.action as 'publish' | 'resume' | 'stop', argsObj.versionId as string | undefined, argsObj.approvalId,
             publication ? () => publication.approvalSelection(ctx.auth, project, argsObj.action as 'publish' | 'resume' | 'stop') : undefined);
           const pending = publishApprovalMcpResult(approval.required, undefined);
-          if (pending && 'content' in pending) return pending as McpToolCallResponse;
+          if (pending && 'content' in pending) {
+            emitToolFinished('partial', { result: pending.structuredContent });
+            this.cloudTracking?.trackMcpPublishApproval({
+              stage: 'requested',
+              publishTarget: 'game',
+              action: typeof argsObj.action === 'string' ? argsObj.action : 'publish',
+              decision: 'pending',
+              callerSurface,
+              projectId: project,
+              hostContext,
+              userId: ctx.auth.appUserId ?? ctx.auth.userId,
+            });
+            return pending as McpToolCallResponse;
+          }
           expectedPublication = approval.expectedPublication;
         }
         const result = await call(ctx.auth, definition.name, argsObj, expectedPublication);
@@ -566,7 +579,20 @@ export class McpToolDispatcher {
 
       const result = await this.dispatchDomainTool(name, argsObj, ctx);
       const approval = publishApprovalMcpResult(result, undefined);
-      if (approval && 'content' in approval) return approval as McpToolCallResponse;
+      if (approval && 'content' in approval) {
+        emitToolFinished('partial', { result: approval.structuredContent });
+        this.cloudTracking?.trackMcpPublishApproval({
+          stage: 'requested',
+          publishTarget: typeof argsObj.target === 'string' && argsObj.target !== 'share' ? argsObj.target : 'motion',
+          action: typeof argsObj.action === 'string' ? argsObj.action : 'publish',
+          decision: 'pending',
+          callerSurface,
+          projectId: typeof argsObj.projectId === 'string' ? argsObj.projectId : undefined,
+          hostContext,
+          userId: ctx.auth.appUserId ?? ctx.auth.userId,
+        });
+        return approval as McpToolCallResponse;
+      }
 
       // Update Redis-backed session selection binding if projectId & sessionId were returned.
       if (

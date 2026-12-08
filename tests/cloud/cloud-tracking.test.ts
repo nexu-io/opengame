@@ -34,6 +34,8 @@ import type { AuthEnv } from '../../src/auth/middleware.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { AuthStore } from '../../src/auth/store.ts';
 import { createBrowserSession } from '../../src/auth/session.ts';
+import { createAuthRoutes, InMemoryAuthCache, InMemoryAuthStore } from '../../src/auth/index.ts';
+import { publishApprovalRoutes } from '../../src/routes/publish-approval.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -1496,8 +1498,8 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
 
     const phMcp = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_tool_finished');
     const trMcp = sinks.tracertEvents.filter((ev) => ev.event === 'mcp_tool_finished');
-    assert.equal(phMcp.length, 7);
-    assert.equal(trMcp.length, 7);
+    assert.equal(phMcp.length, 8);
+    assert.equal(trMcp.length, 8);
 
     const byKey = (
       list: Array<{ properties: Record<string, unknown> }>,
@@ -1551,7 +1553,17 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(phShareStatus.game_status, undefined);
     assert.equal(phShareStatus.caller_surface, 'external_mcp');
 
-    const phSharePublish = byKey(phMcp, (p) => p.raw_tool_name === 'opendesign_present' && p.action === 'publish');
+    const phSharePublishPending = byKey(
+      phMcp,
+      (p) => p.raw_tool_name === 'opendesign_present' && p.action === 'publish' && p.outcome === 'partial',
+    );
+    assert.ok(phSharePublishPending);
+    assert.equal(phSharePublishPending.caller_surface, 'external_mcp');
+
+    const phSharePublish = byKey(
+      phMcp,
+      (p) => p.raw_tool_name === 'opendesign_present' && p.action === 'publish' && p.outcome === 'success',
+    );
     assert.ok(phSharePublish);
     assert.equal(phSharePublish.tool_name, 'opendesign_present');
     assert.equal(phSharePublish.target, 'share');
@@ -1976,5 +1988,389 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
 
     assert.equal(captured[6]?.source, 'models_generate');
     assert.equal(captured[6]?.context?.entrySurface, 'unknown');
+  });
+
+  it('tracks external MCP OAuth 2.1 funnel, MCP initialize handshake, and publish approval lifecycle with 1:1 PostHog/TracertNode parity', async () => {
+    const sinks = createMockSinks();
+    const tracker = createCloudTracking(
+      '1.6.0',
+      {
+        ...BASE_ENV,
+        APP_PRODUCT: 'opengame',
+        APP_TRACERT_SPM_A: '11',
+      },
+      {
+        posthogFetch: sinks.posthogFetch,
+        tracertFetch: sinks.tracertFetch,
+        serviceEntrypoint: 'api',
+      },
+    );
+
+    const publicOrigin = 'https://opengame.example.test';
+    const config = parseConfig({
+      NODE_ENV: 'development',
+      WORKER_ROLE: 'api',
+      APP_PRODUCT: 'opengame',
+      APP_PUBLIC_ORIGIN: publicOrigin,
+      AUTH_MODE: 'dev',
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/openmotion',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      S3_ENDPOINT: 'http://127.0.0.1:9000',
+      S3_BUCKET: 'openmotion',
+    });
+
+    // 1. OAuth 2.1 funnel: register (fail + success) -> authorize prompt -> deny -> approve -> token (success + fail)
+    const authStore = new InMemoryAuthStore();
+    const authCache = new InMemoryAuthCache();
+    const devTenant = await authStore.ensureDevTenant({
+      workspaceId: config.DEV_WORKSPACE_ID,
+      userId: config.DEV_USER_ID,
+    });
+    const authApp = createAuthRoutes({
+      config,
+      store: authStore,
+      cache: authCache,
+      cloudTracking: tracker,
+    });
+
+    // 1a. Invalid DCR metadata -> failure
+    const badDcr = await authApp.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'codex-mcp-client', redirect_uris: ['ftp://invalid.test/cb'] }),
+    });
+    assert.equal(badDcr.status, 400);
+
+    // 1b. Valid DCR -> success
+    const goodDcr = await authApp.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'codex-mcp-client',
+        redirect_uris: ['http://127.0.0.1:8765/callback'],
+        token_endpoint_auth_method: 'none',
+      }),
+    });
+    assert.equal(goodDcr.status, 201);
+    const registered = (await goodDcr.json()) as { client_id: string };
+
+    const codeVerifier = 'v'.repeat(48);
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+    const authQuery = new URLSearchParams({
+      client_id: registered.client_id,
+      redirect_uri: 'http://127.0.0.1:8765/callback',
+      response_type: 'code',
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      scope: 'mcp:tools projects:read projects:write',
+      state: 'st-1',
+    });
+
+    const promptRes = await authApp.request(`/oauth/authorize?${authQuery.toString()}`);
+    assert.equal(promptRes.status, 200);
+    const promptHtml = await promptRes.text();
+    const consentToken1 = /name="consent_token"\s+value="([^"]+)"/.exec(promptHtml)?.[1];
+    assert.ok(consentToken1);
+
+    // 1c. User denies consent
+    const denyRes = await authApp.request('/oauth/authorize', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        consent_token: consentToken1,
+        decision: 'deny',
+        client_id: registered.client_id,
+        redirect_uri: 'http://127.0.0.1:8765/callback',
+        response_type: 'code',
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+        scope: 'mcp:tools projects:read projects:write',
+        state: 'st-1',
+      }).toString(),
+    });
+    assert.equal(denyRes.status, 302);
+
+    // 1d. Re-prompt and approve consent -> issue code
+    const promptRes2 = await authApp.request(`/oauth/authorize?${authQuery.toString()}`);
+    assert.equal(promptRes2.status, 200);
+    const consentToken2 = /name="consent_token"\s+value="([^"]+)"/.exec(await promptRes2.text())?.[1];
+    assert.ok(consentToken2);
+    const approveRes = await authApp.request('/oauth/authorize', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        consent_token: consentToken2,
+        decision: 'allow',
+        client_id: registered.client_id,
+        redirect_uri: 'http://127.0.0.1:8765/callback',
+        response_type: 'code',
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+        scope: 'mcp:tools projects:read projects:write',
+        state: 'st-1',
+      }).toString(),
+    });
+    assert.equal(approveRes.status, 302);
+    const authCode = new URL(approveRes.headers.get('location')!).searchParams.get('code');
+    assert.ok(authCode);
+
+    // 1e. Exchange authorization_code -> success
+    const tokenOk = await authApp.request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: authCode,
+        redirect_uri: 'http://127.0.0.1:8765/callback',
+        code_verifier: codeVerifier,
+        client_id: registered.client_id,
+      }).toString(),
+    });
+    assert.equal(tokenOk.status, 200);
+
+    // 1f. Replay used authorization_code -> invalid_grant failure
+    const tokenFail = await authApp.request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: authCode,
+        redirect_uri: 'http://127.0.0.1:8765/callback',
+        code_verifier: codeVerifier,
+        client_id: registered.client_id,
+      }).toString(),
+    });
+    assert.equal(tokenFail.status, 400);
+
+    // 2. MCP initialize + publish approval requested -> viewed -> approved -> conflict, plus declined
+    const publishApprovals = new PublishApprovals(new LocalPublishApprovalStore());
+    const gameId = crypto.randomUUID();
+    const externalGameTool = async () => ({ ok: true, id: gameId, status: 'ready' });
+    const dispatcher = new McpToolDispatcher(config, { publishApprovals }, { cloudTracking: tracker });
+    const sessionStore = new InMemoryMcpSessionStore();
+    const mcpHandler = new McpStreamableHttpHandler({
+      config,
+      dispatcher,
+      externalGameTool,
+      sessionStore,
+      cloudTracking: tracker,
+    });
+
+    const mcpAuth: AuthContext = {
+      workspaceId: devTenant.workspace.id,
+      userId: devTenant.user.id,
+      appUserId: 'amr_user_funnel_01',
+      role: 'owner',
+      scopes: ['mcp:tools', 'projects:read', 'projects:write'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      effectiveWriteAccess: 'writable',
+    };
+
+    const initRes = await mcpHandler.handle(
+      new Request(`${publicOrigin}/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'codex-mcp-client', version: '0.1.0' },
+          },
+        }),
+      }),
+      mcpAuth,
+    );
+    assert.equal(initRes.status, 200);
+    const sessionId = initRes.headers.get('Mcp-Session-Id');
+    assert.ok(sessionId);
+
+    const shareRes = await mcpHandler.handle(
+      new Request(`${publicOrigin}/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'Mcp-Session-Id': sessionId,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'opendesign_present',
+            arguments: { studio: 'game', target: 'share', action: 'publish', projectId: gameId, versionId: '2' },
+          },
+        }),
+      }),
+      mcpAuth,
+    );
+    assert.equal(shareRes.status, 200);
+    const shareBody = (await shareRes.json()) as {
+      result?: { structuredContent?: { code?: string; approvalId?: string } };
+    };
+    assert.equal(shareBody.result?.structuredContent?.code, 'PUBLISH_APPROVAL_REQUIRED');
+    const approvalId = shareBody.result?.structuredContent?.approvalId;
+    assert.ok(approvalId);
+
+    const browserAuth: AuthContext = {
+      ...mcpAuth,
+      authMethod: 'session_cookie',
+      entry: 'web',
+    };
+    const approvalApp = new Hono<AuthEnv>();
+    approvalApp.route(
+      '/publish-approval',
+      publishApprovalRoutes(
+        publishApprovals,
+        async (c, next) => {
+          c.set('auth', browserAuth);
+          await next();
+        },
+        publicOrigin,
+        tracker,
+      ),
+    );
+
+    const viewRes = await approvalApp.request(`/publish-approval/${approvalId}`);
+    assert.equal(viewRes.status, 200);
+
+    const decideHeaders = {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: publicOrigin,
+      'sec-fetch-site': 'same-origin',
+      'sec-fetch-mode': 'navigate',
+      'sec-fetch-dest': 'document',
+      'sec-fetch-user': '?1',
+    };
+    const approveApproval = await approvalApp.request(`/publish-approval/${approvalId}`, {
+      method: 'POST',
+      headers: decideHeaders,
+      body: 'decision=approve',
+    });
+    assert.equal(approveApproval.status, 200);
+
+    const conflictApproval = await approvalApp.request(`/publish-approval/${approvalId}`, {
+      method: 'POST',
+      headers: decideHeaders,
+      body: 'decision=approve',
+    });
+    assert.equal(conflictApproval.status, 409);
+
+    // Second approval declined
+    const shareRes2 = await mcpHandler.handle(
+      new Request(`${publicOrigin}/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'Mcp-Session-Id': sessionId,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'opendesign_present',
+            arguments: { studio: 'game', target: 'share', action: 'stop', projectId: gameId },
+          },
+        }),
+      }),
+      mcpAuth,
+    );
+    const shareBody2 = (await shareRes2.json()) as {
+      result?: { structuredContent?: { approvalId?: string } };
+    };
+    const approvalId2 = shareBody2.result?.structuredContent?.approvalId;
+    assert.ok(approvalId2);
+    const declineApproval = await approvalApp.request(`/publish-approval/${approvalId2}`, {
+      method: 'POST',
+      headers: decideHeaders,
+      body: 'decision=decline',
+    });
+    assert.equal(declineApproval.status, 200);
+
+    await tracker.flush({ timeoutMs: 3000 });
+    await tracker.shutdown({ timeoutMs: 3000 });
+
+    // Assert OAuth funnel events on both PostHog and TracertNode
+    const phOAuth = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_oauth_result');
+    const trOAuth = sinks.tracertEvents.filter((ev) => ev.event === 'mcp_oauth_result');
+    assert.equal(phOAuth.length, 8);
+    assert.equal(trOAuth.length, 8);
+    assert.deepEqual(
+      phOAuth.map((ev) => `${ev.properties.stage}:${ev.properties.outcome}`),
+      [
+        'register:failure',
+        'register:success',
+        'authorize_prompt:success',
+        'authorize_consent:denied',
+        'authorize_prompt:success',
+        'authorize_consent:success',
+        'token_exchange:success',
+        'token_exchange:failure',
+      ],
+    );
+    assert.equal(phOAuth[1]?.properties.host_agent, 'codex');
+    assert.equal(phOAuth[3]?.properties.error_code, 'access_denied');
+    assert.equal(phOAuth[6]?.properties.grant_type, 'authorization_code');
+    assert.equal(phOAuth[6]?.properties.user_id, devTenant.user.id);
+    assert.equal(phOAuth[7]?.properties.error_code, 'invalid_grant');
+    assert.equal(phOAuth[6]?.uuid, trOAuth[6]?.id);
+
+    // Assert MCP initialize event on both sinks
+    const phInit = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_initialize_result');
+    const trInit = sinks.tracertEvents.filter((ev) => ev.event === 'mcp_initialize_result');
+    assert.equal(phInit.length, 1);
+    assert.equal(trInit.length, 1);
+    assert.equal(phInit[0]?.uuid, trInit[0]?.id);
+    assert.equal(phInit[0]?.properties.caller_surface, 'external_mcp');
+    assert.equal(phInit[0]?.properties.auth_method, 'oauth_bearer');
+    assert.equal(phInit[0]?.properties.protocol_mode, 'streamable_http');
+    assert.equal(phInit[0]?.properties.outcome, 'success');
+    assert.equal(phInit[0]?.properties.host_agent, 'codex');
+    assert.equal(phInit[0]?.properties.user_id, 'amr_user_funnel_01');
+    assert.equal(trInit[0]?.identity.user_id, 'amr_user_funnel_01');
+
+    // Assert PUBLISH_APPROVAL_REQUIRED also emits mcp_tool_finished(outcome='partial')
+    const phToolFinished = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_tool_finished');
+    assert.equal(phToolFinished.length, 2);
+    assert.equal(phToolFinished[0]?.properties.tool_name, 'opendesign_present');
+    assert.equal(phToolFinished[0]?.properties.target, 'share');
+    assert.equal(phToolFinished[0]?.properties.action, 'publish');
+    assert.equal(phToolFinished[0]?.properties.outcome, 'partial');
+    assert.equal(phToolFinished[0]?.properties.caller_surface, 'external_mcp');
+
+    // Assert publish approval funnel events on both sinks
+    const phApproval = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_publish_approval_result');
+    const trApproval = sinks.tracertEvents.filter((ev) => ev.event === 'mcp_publish_approval_result');
+    assert.equal(phApproval.length, 6);
+    assert.equal(trApproval.length, 6);
+    assert.deepEqual(
+      phApproval.map((ev) => `${ev.properties.stage}:${ev.properties.action}:${ev.properties.decision}`).sort(),
+      [
+        'requested:publish:pending',
+        'requested:stop:pending',
+        'viewed:deploy:pending',
+        'decided:deploy:approved',
+        'decided:deploy:expired_or_conflict',
+        'decided:unpublish:declined',
+      ].sort(),
+    );
+    const phRequested = phApproval.find((ev) => ev.properties.stage === 'requested' && ev.properties.action === 'publish');
+    assert.ok(phRequested);
+    assert.equal(phRequested.properties.host_agent, 'codex');
+    assert.equal(phRequested.properties.caller_surface, 'external_mcp');
+    assert.equal(phRequested.properties.project_id, gameId);
+    const phApproved = phApproval.find((ev) => ev.properties.stage === 'decided' && ev.properties.decision === 'approved');
+    const trApproved = trApproval.find((ev) => ev.properties.stage === 'decided' && ev.properties.decision === 'approved');
+    assert.ok(phApproved && trApproved);
+    assert.equal(phApproved.properties.user_id, 'amr_user_funnel_01');
+    assert.equal(phApproved.uuid, trApproved.id);
   });
 });
