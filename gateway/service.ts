@@ -2522,16 +2522,6 @@ export class ModelGateway {
         delete current.nextAttemptAt;
         delete current.queuedSinceAt;
         current.updatedAt = failedAt;
-        let message = timedOutByWorker
-          ? `${abortReason === downloadTimeoutError ? 'Download' : 'Generation'} timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality}); no automatic retry was made`
-          : abortedAtCatch
-            ? 'Generation stopped or timed out; no automatic retry was made'
-            : error instanceof Error
-              ? error.message
-              : 'Generation failed';
-        if (key) message = message.replaceAll(key, '[redacted]');
-        if (resumableJob(current) && current.model.provider === 'opendesign') message += ' Check the original Cloud task with action=resume without paying again.';
-        current.error = message.slice(0, 500);
         const failurePhase: MediaGenerationFailurePhase = unavailable
           ? 'save_unavailable'
           : interruptedByShutdown
@@ -2541,6 +2531,21 @@ export class ModelGateway {
               : stages.activeStage === 'remote_task' || current.remoteTerminal
                 ? 'remote_task'
                 : stages.activeStage;
+        const timeoutPhaseLabel = failurePhase === 'saving'
+          ? 'Saving'
+          : abortReason === downloadTimeoutError
+            ? 'Download'
+            : 'Generation';
+        let message = timedOutByWorker
+          ? `${timeoutPhaseLabel} timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality}); no automatic retry was made`
+          : abortedAtCatch
+            ? 'Generation stopped or timed out; no automatic retry was made'
+            : error instanceof Error
+              ? error.message
+              : 'Generation failed';
+        if (key) message = message.replaceAll(key, '[redacted]');
+        if (resumableJob(current) && current.model.provider === 'opendesign') message += ' Check the original Cloud task with action=resume without paying again.';
+        current.error = message.slice(0, 500);
         const attemptBusyRequeues = !current.attemptKind || current.attemptKind === 'initial' ? (current.busyRequeueCount ?? 0) : 0;
         const reconnectedCount = (finalTimings.reconnectedCount ?? 0) + attemptBusyRequeues;
         await this.saveResult(current, {

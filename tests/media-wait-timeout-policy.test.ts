@@ -265,11 +265,11 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
       if (method === 'GET' && target.pathname.startsWith('/api/v1/media/images/tasks/')) {
         const taskId = target.pathname.split('/').pop()!;
         imageReads[taskId] = (imageReads[taskId] ?? 0) + 1;
-        // Read #1 (poll): consume ~340ms of the 500ms generation budget, then succeed.
-        // Read #2 (inside resumableDownload's resolve()): consume another ~240ms so cumulative
-        // runtime (~580ms) exceeds the initial 500ms budget — this only succeeds if progress('downloading')
+        // Read #1 (poll): consume ~520ms of the 800ms generation budget, then succeed.
+        // Read #2 (inside resumableDownload's resolve()): consume another ~360ms so cumulative
+        // runtime (~880ms) exceeds the initial 800ms budget — this only succeeds if progress('downloading')
         // fired BEFORE resumableDownload called resolve().
-        await delay(imageReads[taskId] === 1 ? 340 : 240, undefined, { signal });
+        await delay(imageReads[taskId] === 1 ? 520 : 360, undefined, { signal });
         return Response.json({
           task_id: taskId,
           model: 'slow-download-image',
@@ -293,6 +293,7 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
           task_id: taskId,
           model: 'slow-download-audio',
           status: 'succeeded',
+          result: { duration_sec: 1.5 },
           assets: [{
             asset_id: `${taskId}-asset`,
             url: `https://cdn.example/${taskId}.wav`,
@@ -306,15 +307,15 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
     download: async (url, init = {}) => {
       const signal = init.signal;
       if (String(url).includes('img-task-stall')) {
-        // Trickle tiny chunks across >500ms so repeated download progress callbacks never extend the budget forever.
+        // Trickle tiny chunks across >800ms so download exceeds its single download budget.
         const body = new ReadableStream<Uint8Array>({
           async start(controller) {
             try {
-              for (let i = 0; i < 8; i++) {
+              for (let i = 0; i < 12; i++) {
                 await delay(90, undefined, { signal });
                 controller.enqueue(TINY_PNG.subarray(i, i + 1));
               }
-              controller.enqueue(TINY_PNG.subarray(8));
+              controller.enqueue(TINY_PNG.subarray(12));
               controller.close();
             } catch (error) {
               controller.error(error);
@@ -344,7 +345,7 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
   });
 
   const gateway = new ModelGateway(store, {
-    modalityTimeoutsMs: { image: 500, audio: 800 },
+    modalityTimeoutsMs: { image: 800, audio: 800 },
     detect: async () => [],
   });
   (gateway as unknown as { account: OpenDesignAccount }).account = account;
@@ -374,7 +375,7 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
   t.mock.method(account, 'mediaAccess', async () => ({ baseUrl: 'https://account.example', key: 'acct-token', keyId: 'key-1' }));
   t.mock.method(account, 'mediaModels', async () => [imageModel, audioModel]);
 
-  // 1) Real account imageResult -> resumableDownload path survives resolve() past initial 500ms budget.
+  // 1) Real account imageResult -> resumableDownload path survives resolve() past initial 800ms budget.
   const okImageSubmitted = await gateway.submit({
     library: {},
     model: 'account:slow-download-image',
@@ -451,6 +452,138 @@ test('ModelGateway preserves GENERATION_TIMED_OUT and retryable=false when Codex
   assert.equal(failed.lastErrorCode, 'TIMEOUT');
   assert.equal(failed.retryable, false);
   assert.match(failed.error ?? '', /Codex image generation timed out/i);
+}));
+
+test('ModelGateway enforces single-use download reset, labels saving timeouts accurately, and hands off compatible speech downloads', t => fixture(async store => {
+  // 1) Repeated progress('downloading') calls must NOT extend the download budget more than once.
+  const repeatGateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 180 },
+    detect: async () => [],
+  });
+  t.after(() => repeatGateway.close());
+  const repeatModel: Model = {
+    id: 'account:repeat-dl-image',
+    provider: 'account',
+    modelId: 'repeat-dl-image',
+    label: 'Repeat DL Test',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  t.mock.method(repeatGateway.account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-repeat-1' }));
+  t.mock.method(repeatGateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(repeatGateway.account, 'mediaModels', async () => [repeatModel]);
+  t.mock.method(repeatGateway.account, 'generate', async (_job: any, _dir: string, signal: AbortSignal, progress: (phase: string, id?: string) => Promise<void>) => {
+    await progress('submitted', 'repeat-task-1');
+    await progress('downloading', 'repeat-task-1');
+    for (let i = 0; i < 6; i++) {
+      await delay(60, undefined, { signal });
+      await progress('downloading', 'repeat-task-1');
+    }
+    return [TINY_PNG];
+  });
+
+  const repeatSubmitted = await repeatGateway.submit({
+    library: {},
+    model: 'account:repeat-dl-image',
+    modality: 'image',
+    prompt: 'Repeated downloading progress must still time out',
+    idempotencyKey: 'repeat-dl-reset-1',
+  });
+  await repeatGateway.tick();
+  await Promise.all([...repeatGateway.active.values()].map(task => task.done));
+  const repeatFailed = await repeatGateway.getJob(repeatSubmitted.id);
+  assert.equal(repeatFailed.state, 'failed');
+  assert.equal(repeatFailed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(repeatFailed.lastFailurePhase, 'downloading');
+  assert.match(repeatFailed.error ?? '', /^Download timed out after /i);
+
+  // 2) Timeout occurring during saving after retained output reports "Saving timed out" with savePending=true.
+  const saveGateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 180 },
+    detect: async () => [],
+  });
+  t.after(() => saveGateway.close());
+  t.mock.method(saveGateway.account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-save-1' }));
+  t.mock.method(saveGateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(saveGateway.account, 'mediaModels', async () => [repeatModel]);
+  t.mock.method(saveGateway.account, 'generate', async (_job: any, _dir: string, _signal: AbortSignal, progress: (phase: string, id?: string) => Promise<void>) => {
+    await progress('downloading', 'save-task-1');
+    return [TINY_PNG];
+  });
+  t.mock.method(saveGateway as unknown as { prepareOutput: (...args: unknown[]) => Promise<unknown> }, 'prepareOutput', async () => {
+    await delay(300);
+    throw new Error('should have timed out in saving');
+  });
+
+  const saveSubmitted = await saveGateway.submit({
+    library: {},
+    model: 'account:repeat-dl-image',
+    modality: 'image',
+    prompt: 'Timeout while saving retained output',
+    idempotencyKey: 'save-timeout-1',
+  });
+  await saveGateway.tick();
+  await Promise.all([...saveGateway.active.values()].map(task => task.done));
+  const saveFailed = await saveGateway.getJob(saveSubmitted.id);
+  assert.equal(saveFailed.state, 'failed');
+  assert.equal(saveFailed.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(saveFailed.lastFailurePhase, 'saving');
+  assert.equal(saveFailed.savePending, true);
+  assert.equal(saveFailed.retryable, true);
+  assert.match(saveFailed.error ?? '', /^Saving timed out after /i);
+
+  // 3) Compatible speech emits downloading after headers and survives a slow body past the generation budget.
+  const speechGateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { audio: 800 },
+    detect: async () => [],
+    fetcher: async (url, init = {}) => {
+      const target = new URL(String(url));
+      const signal = init.signal ?? undefined;
+      if (target.pathname.endsWith('/audio/speech')) {
+        // Headers consume ~520ms of the 800ms generation budget, then body streams for ~360ms (~880ms > 800ms).
+        await delay(520, undefined, { signal });
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              await delay(360, undefined, { signal });
+              controller.enqueue(TINY_WAV);
+              controller.close();
+            } catch (error) {
+              controller.error(error);
+            }
+          },
+        });
+        return new Response(body, { status: 200, headers: { 'content-type': 'audio/wav' } });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  t.after(() => speechGateway.close());
+  const customProviderId = await speechGateway.connections.configure(null, {
+    label: 'Compatible Speech',
+    protocol: 'openai',
+    apiKey: 'compat-key',
+    baseUrl: 'https://compat.example/v1',
+  });
+  await speechGateway.connections.saveModel(customProviderId, {
+    modelId: 'tts-1',
+    label: 'Compatible Speech',
+    kind: 'audio',
+  });
+
+  const speechSubmitted = await speechGateway.submit({
+    library: {},
+    model: `${customProviderId}:tts-1`,
+    modality: 'audio',
+    prompt: 'Hello slow streaming speech',
+    parameters: { voice: 'alloy' },
+    idempotencyKey: 'compat-speech-dl-reset-1',
+  });
+  await speechGateway.tick();
+  await Promise.all([...speechGateway.active.values()].map(task => task.done));
+  const speechCompleted = await speechGateway.getJob(speechSubmitted.id);
+  assert.equal(speechCompleted.state, 'completed', speechCompleted.error);
 }));
 
 test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId resumable without resubmitting', t => fixture(async store => {

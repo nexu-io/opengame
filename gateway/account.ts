@@ -2144,11 +2144,11 @@ export class OpenDesignAccount {
       if (!['queued', 'pending', 'running', 'processing', 'submitted'].includes(task.status)) throw new Error(jobMessages.unknownTaskStatus);
       await progress('generating'); await delay(this.options.pollMs ?? 2000, undefined, { signal });
     }
+    const initialAsset = assetFrom(completedTask);
+    await progress('downloading');
     if (completedTask.result && typeof completedTask.result === 'object' && !Array.isArray(completedTask.result) && JSON.stringify(completedTask.result).length <= 2_000_000) {
       await onResult?.(this.redactSecret(completedTask.result, lastSecret) as Record<string, unknown>);
     }
-    const initialAsset = assetFrom(completedTask);
-    await progress('downloading');
     if (typeof initialAsset.size === 'number' && Number.isSafeInteger(initialAsset.size) && initialAsset.size >= 24) {
       return resumableDownload(directory, async () => {
         const task = await read();

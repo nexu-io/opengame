@@ -461,7 +461,7 @@ export async function generateCodexImage(
     if (timedOut) {
       throw withErrorMeta(
         Object.assign(
-          new Error(codexImageFailure(failure || finalMessage, 'Codex image generation timed out; no automatic retry was made')),
+          new Error('Codex image generation timed out; no automatic retry was made'),
           { code: 'GENERATION_TIMED_OUT' as const },
         ),
         { upstreamCode: 'timeout', errorSource: 'local', retryable: false },
