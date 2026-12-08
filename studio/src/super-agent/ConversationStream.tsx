@@ -2517,6 +2517,7 @@ export function ConversationStream({
               ) : activeMode ? (
             <ModeResourceShowcase
               active={active}
+              communityTrackingPage={isGameStudioRoute ? 'studio' : 'home'}
               browseGameTemplates={browseGameTemplates}
               mode={activeMode}
               attachments={attachments}

@@ -4,8 +4,8 @@
 import type { GameCard } from '../../../../shared/game-contract';
 import { rememberActiveTemplateAttribution } from '../entitlementAttribution';
 import { newTrackingId, optionId, searchKeyword, send, slugField, type Fields } from '../reporting';
-import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
-import { V2_FILTER_CATEGORIES, type V2Element, type V2FilterCategory, type V2OptionValue } from '../../../../tracking/v2/enums.ts';
+import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from '../trackingV2';
+import { V2_FILTER_CATEGORIES, type V2Area, type V2Element, type V2FilterCategory, type V2NavTarget, type V2OptionValue, type V2Page } from '../../../../tracking/v2/enums.ts';
 
 const FILTER_CATEGORY_SET: ReadonlySet<string> = new Set(V2_FILTER_CATEGORIES);
 
@@ -313,41 +313,85 @@ export function reportGameNewsSourceClick(game: GameCard, item: { id: string; so
 
 type CommunityItem = { id: string; type: NonNullable<Click['news_type']>; sourceType: 'primary' | 'official' | 'reported' };
 
-/** The Community tab of Discover templates was opened; reported once each time the tab is shown, with how many items it holds
+/** Where the Community feed is mounted: the general Community page (/explore/community), the game tab of the home composer, or the Game Studio route.
+ * Tracking v2 events carry it as `page`, with the same `studio` as that page's own `page_viewed`. */
+export type CommunityPage = Extract<V2Page, 'explore' | 'home' | 'studio'>;
+type CommunityArea = Extract<V2Area, 'community_feed' | 'community_hot_board' | 'community_detail'>;
+/** Where a post was opened from: the feed, the hot board, or the related posts under an open post. */
+export type CommunityOpenPlace = 'feed' | 'hot_board' | 'related';
+const COMMUNITY_OPEN_AREA: Record<CommunityOpenPlace, CommunityArea> = { feed: 'community_feed', hot_board: 'community_hot_board', related: 'community_detail' };
+const COMMUNITY_STUDIO = { explore: 'none', home: 'super_agent', studio: 'game' } as const;
+const communityCtx = (page: CommunityPage, workType: 'game' | 'none' = 'none') => ({ studio: COMMUNITY_STUDIO[page], workType } as const);
+type CommunityClickExtra = { position?: number; option_value?: V2OptionValue; nav_target?: V2NavTarget; work_id?: string };
+function communityClick(page: CommunityPage, area: CommunityArea, element: V2Element, extra: CommunityClickExtra = {}, workType: 'game' | 'none' = 'none') {
+  try {
+    trackV2ElementClicked({ page, area, element, ...extra }, communityCtx(page, workType));
+  } catch { /* reporting never interrupts the page */ }
+}
+const COMMUNITY_TYPE_OPTIONS: ReadonlySet<string> = new Set(['earnings', 'platform', 'howto', 'trend', 'all']);
+const COMMUNITY_REACTION_OPTIONS: ReadonlySet<string> = new Set(['love', 'unicorn', 'mindblown', 'hands', 'fire', 'money']);
+/** A filter change as one controlled v2 `option_value`. Region, platform and topic ids stay out: only whether one was picked. */
+export function communityFilterOption(kind: 'type' | 'platform' | 'region' | 'topic' | 'board' | 'range', value: string): V2OptionValue {
+  switch (kind) {
+    case 'type': return COMMUNITY_TYPE_OPTIONS.has(value) ? value as V2OptionValue : 'other';
+    case 'board': return value === 'topics' ? 'topics' : 'posts';
+    case 'range': return value === '7' ? 'last_7_days' : 'last_30_days';
+    case 'region': return value === 'all' ? 'region_all' : 'region_selected';
+    case 'platform': return value === 'all' ? 'platform_all' : 'platform_selected';
+    case 'topic': return 'topic_all';
+  }
+}
+
+/** The Community feed was shown; reported once each time the tab is shown, with how many items it holds
  * and how many of them arrived since this browser last opened the tab (0 on a first visit). */
 export function reportCommunityShown(itemCount: number, newCount: number) {
   send('surface_view', { ...studio, area: 'game_community', element: 'library', news_item_count: itemCount, news_new_count: newCount });
 }
 
-/** A Community filter changed. `filter_value` is `<kind>-<value>` from fixed lists (for example `type-earnings`, `region-cn`). */
-export function reportCommunityFilter(kind: 'type' | 'platform' | 'region' | 'scope' | 'topic' | 'board' | 'range', value: string) {
-  send('ui_click', { ...studio, area: 'game_community', element: 'filter_option', ...slugField('filter_value', `${kind}-${value}`) });
+/** Tracking v2 exposure of the feed; the SDK keeps one per visit, so the feed may call it on every show and again once v2 turns on. */
+export function reportCommunityFeedViewed(page: CommunityPage = 'explore') {
+  try {
+    trackV2ElementViewed({ page, area: 'community_feed', element: 'feed' }, communityCtx(page));
+  } catch { /* reporting never interrupts the page */ }
 }
 
-/** The original post of a Community item was opened; `position` is its 1-based place in the filtered feed. */
-export function reportCommunitySourceClick(item: CommunityItem, position: number) {
+/** A Community filter changed. `filter_value` is `<kind>-<value>` from fixed lists (for example `type-earnings`, `region-cn`). */
+export function reportCommunityFilter(kind: 'type' | 'platform' | 'region' | 'scope' | 'topic' | 'board' | 'range', value: string, page: CommunityPage = 'explore') {
+  send('ui_click', { ...studio, area: 'game_community', element: 'filter_option', ...slugField('filter_value', `${kind}-${value}`) });
+  if (kind === 'scope') return;
+  if (kind === 'type' && value === 'reset') { communityClick(page, 'community_feed', 'filter_clear'); return; }
+  communityClick(page, kind === 'board' || kind === 'range' ? 'community_hot_board' : 'community_feed', 'filter', { option_value: communityFilterOption(kind, value) });
+}
+
+/** The original post of a Community item was opened; `position` is its 1-based place in the filtered feed (1 inside an open post). */
+export function reportCommunitySourceClick(item: CommunityItem, position: number, page: CommunityPage = 'explore', place: 'feed' | 'detail' = 'feed') {
   send('ui_click', {
     ...studio, area: 'game_community', element: 'open_news_source', position,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  communityClick(page, place === 'detail' ? 'community_detail' : 'community_feed', 'open_source',
+    { ...(place === 'feed' ? { position } : {}), nav_target: 'external' });
 }
 
 /** "Make one like this" on a Community item seeded the composer. Only the item id and its kind are sent, never the prompt. */
-export function reportCommunityCreateClick(item: CommunityItem, position: number) {
+export function reportCommunityCreateClick(item: CommunityItem, position: number, page: CommunityPage = 'explore', place: 'feed' | 'detail' = 'feed') {
   send('ui_click', {
     ...studio, area: 'game_community', element: 'try_prompt', position,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  communityClick(page, place === 'detail' ? 'community_detail' : 'community_feed', 'make_one_like_this', place === 'feed' ? { position } : {});
 }
 
-/** The next page of the Community feed was requested. */
-export function reportCommunityShowMore() {
+/** The next page of the Community feed was requested. Only the button is a click in v2; the automatic load near the end is not. */
+export function reportCommunityShowMore(page: CommunityPage = 'explore', manual = false) {
   send('ui_click', { ...studio, area: 'game_community', element: 'load_more' });
+  if (manual) communityClick(page, 'community_feed', 'load_more');
 }
 
-/** A hot topic was picked from the ranked list; `position` is its 1-based rank. The topic is a fixed catalogue slug. */
-export function reportCommunityTopicClick(topicId: string, position: number) {
+/** A hot topic was picked from the ranked list (or a #topic on a card); `position` is its 1-based rank or card place. The topic is a fixed catalogue slug. */
+export function reportCommunityTopicClick(topicId: string, position: number, page: CommunityPage = 'explore', place: 'feed' | 'hot_board' = 'hot_board') {
   send('ui_click', { ...studio, area: 'game_community', element: 'open_news_topic', position, ...slugField('filter_value', topicId) });
+  communityClick(page, place === 'feed' ? 'community_feed' : 'community_hot_board', 'open_topic', { position });
 }
 
 /** A community was followed (`selected: true`) or unfollowed. The community is a game platform id from a fixed list. */
@@ -356,33 +400,39 @@ export function reportCommunityFollow(communityId: string, followed: boolean) {
 }
 
 /** A post was liked (`selected: true`) or unliked on OpenGame. Only the item id and its kind are sent. */
-export function reportCommunityLike(item: CommunityItem, position: number, liked: boolean) {
+export function reportCommunityLike(item: CommunityItem, position: number, liked: boolean, page: CommunityPage = 'explore', place: 'feed' | 'detail' = 'feed') {
   send('ui_click', {
     ...studio, area: 'game_community', element: 'like_post', position, selected: liked,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  communityClick(page, place === 'detail' ? 'community_detail' : 'community_feed', 'like',
+    { ...(place === 'feed' ? { position } : {}), option_value: liked ? 'like_add' : 'like_remove' });
 }
 
 /** A post was opened inside the Community tab; `position` is its 1-based place in the list it was opened from. */
-export function reportCommunityPostOpen(item: CommunityItem, position: number) {
+export function reportCommunityPostOpen(item: CommunityItem, position: number, page: CommunityPage = 'explore', place: CommunityOpenPlace = 'feed') {
   send('ui_click', {
     ...studio, area: 'game_community', element: 'open_post', position,
     ...slugField('news_item_id', item.id), news_type: item.type, news_source_type: item.sourceType,
   });
+  communityClick(page, COMMUNITY_OPEN_AREA[place], 'open_post', { position, nav_target: 'none' });
 }
 
 /** An emoji reaction was added (`selected: true`) or removed on a post. The reaction is an id from a fixed list. */
-export function reportCommunityReaction(item: CommunityItem, reaction: string, on: boolean) {
+export function reportCommunityReaction(item: CommunityItem, reaction: string, on: boolean, page: CommunityPage = 'explore', place: 'feed' | 'detail' = 'feed') {
   send('ui_click', {
     ...studio, area: 'game_community', element: 'react_post', selected: on,
     ...slugField('news_item_id', item.id), news_type: item.type, ...slugField('filter_value', reaction),
   });
+  communityClick(page, place === 'detail' ? 'community_detail' : 'community_feed', 'react',
+    { option_value: !on ? 'reaction_remove' : COMMUNITY_REACTION_OPTIONS.has(reaction) ? reaction as V2OptionValue : 'other' });
 }
 
 /** A game suggested beside a post was opened to play; `position` is its 1-based place in the suggestions. */
-export function reportCommunityRelatedGame(item: CommunityItem, game: GameCard, position: number) {
+export function reportCommunityRelatedGame(item: CommunityItem, game: GameCard, position: number, page: CommunityPage = 'explore') {
   send('ui_click', {
     ...studio, area: 'game_community', element: 'open_game', position, ...gameFields(game),
     ...slugField('news_item_id', item.id), news_type: item.type,
   });
+  communityClick(page, 'community_detail', 'play', { position, ...(gameId.test(game.id) ? { work_id: game.id } : {}) }, 'game');
 }

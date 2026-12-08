@@ -27,6 +27,8 @@ export type WorkspaceRouteId =
 export type WorkspaceRouteMatchContext = {
   templatesPage: boolean;
   standaloneMcp: boolean;
+  /** The location is the Community page (/explore/community); only the v2 page arrival reads it. */
+  communityPage?: boolean;
 };
 
 export type WorkspaceRouteDefinition = {
@@ -339,6 +341,16 @@ export function resolveV2PageArrival(
   const route = resolveActiveWorkspaceRoute(page, context);
   switch (route.id) {
     case 'explore':
+      // The Community page shares the Explore route; it is its own arrival so Community visits count on their own.
+      if (context.communityPage) {
+        return {
+          arrivalKey: 'explore:community',
+          page: 'explore',
+          scene: 'community',
+          studio: 'none',
+          workType: 'none',
+        };
+      }
       return {
         arrivalKey: 'explore',
         page: 'explore',

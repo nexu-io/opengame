@@ -17,6 +17,7 @@ import { CommunityLikeButton, regionLabel } from './GameCommunityFeed';
 import { GameCommunityReactions } from './GameCommunityReactions';
 import { useCommunityText } from './gameCommunityText';
 import { reportCommunityRelatedGame, reportCommunitySourceClick } from './gameTracking';
+import { useCommunityTrackingPage } from './communityTrackingPage';
 
 /**
  * Where the post's action bar sits: right above the floating prompt box at the bottom of the screen, moving with it,
@@ -91,7 +92,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
   getGameTitle?: (game: GameCard) => string;
   liked: boolean;
   onBack: () => void;
-  onOpenPost: (item: CommunityFeedItem) => void;
+  onOpenPost: (item: CommunityFeedItem, position: number) => void;
   onToggleLike: () => void;
   onCreate?: () => void;
   onPlayGame?: (game: GameCard) => void;
@@ -99,6 +100,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
   const { t: translate, locale } = useI18n();
   const t = useMemo<Translate>(() => (key, vars) => translate(key, vars, 'game community'), [translate]);
   const text = useCommunityText(locale);
+  const trackingPage = useCommunityTrackingPage();
   const relatedPosts = useMemo(() => relatedCommunityPosts(item, items), [item, items]);
   const relatedGames = useMemo(() => relatedCommunityGames(item, games ?? []), [item, games]);
 
@@ -162,7 +164,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
           href={item.sourceUrl}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={() => reportCommunitySourceClick(item, 1)}
+          onClick={() => reportCommunitySourceClick(item, 1, trackingPage, 'detail')}
         >
           <span>{t('Read the original')}</span>
           <span className="om-game-community-post-source-name">{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: item.sourceName })}</span>
@@ -198,7 +200,7 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
                     <strong>{getGameTitle ? getGameTitle(game) : game.title}</strong>
                     <span>{t(genreLabels[game.genre])}</span>
                   </span>
-                  <Button variant="plain" type="button" className="om-game-community-follow" onClick={() => { reportCommunityRelatedGame(item, game, index + 1); onPlayGame(game); }}>
+                  <Button variant="plain" type="button" className="om-game-community-follow" onClick={() => { reportCommunityRelatedGame(item, game, index + 1, trackingPage); onPlayGame(game); }}>
                     {t('Play now')}
                   </Button>
                 </li>
@@ -211,9 +213,9 @@ export function GameCommunityDetail({ item, items, games, getGameTitle, liked, o
           <section className="om-game-community-panel" aria-label={t('Related posts')}>
             <header className="om-game-community-panel-head"><h3>{t('Related posts')}</h3></header>
             <ul className="om-game-community-topics">
-              {relatedPosts.map(post => (
+              {relatedPosts.map((post, index) => (
                 <li key={post.id}>
-                  <Button variant="plain" type="button" className="om-game-community-topic" data-related-post={post.id} data-text-only={post.images?.[0] ? undefined : true} onClick={() => onOpenPost(post)}>
+                  <Button variant="plain" type="button" className="om-game-community-topic" data-related-post={post.id} data-text-only={post.images?.[0] ? undefined : true} onClick={() => onOpenPost(post, index + 1)}>
                     {post.images?.[0] ? (
                       <span className="om-game-community-topic-thumb" data-leading>
                         <img src={post.images[0]} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"

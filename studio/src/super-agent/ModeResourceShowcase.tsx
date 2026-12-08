@@ -30,6 +30,7 @@ import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData'
 import { cinemaTemplates } from '../motion/cinemaTemplates';
 import { gptImageStory, seedanceStory } from '../motion/exploreModelStories';
 import { GameCommunityFeed } from '../motion/game/GameCommunityFeed';
+import type { CommunityPage } from '../motion/game/gameTracking';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
 import { clearCommunityTabRequest, consumeCommunityTabRequest, hasUnseenCommunityItems } from '../motion/game/gameCommunityFeedData';
@@ -1061,6 +1062,7 @@ function GameTilePoster({ cover, title, register }: {
 
 export function ModeResourceShowcase({
   active = true,
+  communityTrackingPage = 'home',
   browseGameTemplates = false,
   mode,
   attachments,
@@ -1097,6 +1099,8 @@ export function ModeResourceShowcase({
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void | Promise<void>;
   onPreloadGameFeed?: () => void;
+  /** The page the game community tab sits on, for Tracking v2: the home composer or the Game Studio route. */
+  communityTrackingPage?: CommunityPage;
   composer: ReactNode;
   onApplyTemplate: (options?: { remix?: boolean }) => void;
   onFocusComposer?: () => void;
@@ -2044,6 +2048,8 @@ export function ModeResourceShowcase({
   function renderGameNews() {
     return (
       <GameCommunityFeed
+        trackingPage={communityTrackingPage}
+        active={active}
         signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
         onRequireSignIn={communityChrome?.openAccountSettings}
         games={publishedGameTemplates}

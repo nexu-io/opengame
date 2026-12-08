@@ -40,6 +40,7 @@ import {
 } from './gameCommunityFeedData';
 import {
   reportCommunityCreateClick,
+  reportCommunityFeedViewed,
   reportCommunityFilter,
   reportCommunityLike,
   reportCommunityPostOpen,
@@ -47,7 +48,11 @@ import {
   reportCommunityShown,
   reportCommunitySourceClick,
   reportCommunityTopicClick,
+  type CommunityOpenPlace,
+  type CommunityPage,
 } from './gameTracking';
+import { CommunityTrackingPageContext } from './communityTrackingPage';
+import { onTrackingV2Activated } from '../trackingV2';
 import { GameCommunityDetail } from './GameCommunityDetail';
 import { GameCommunityReactions } from './GameCommunityReactions';
 import { canChangeCommunityMarks, saveFollow, communityServerLikes, loadCommunityServer, reloadCommunityForAccountChange, saveLike, useCommunityServer } from './gameCommunityServer';
@@ -100,7 +105,11 @@ export type CommunityCreateRequest = { item: CommunityFeedItem; prompt: string }
  * a reader can follow. Each post is our own short summary linking to the original, with one action that starts a
  * new game from it.
  */
-export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTitle, onPlayGame, signedIn, onRequireSignIn }: {
+export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTitle, onPlayGame, signedIn, onRequireSignIn, trackingPage = 'explore', active = true }: {
+  /** Whether the host page is showing; a hidden kept-alive host reports no exposure. */
+  active?: boolean;
+  /** The page the feed sits on, for Tracking v2: `explore` on /explore/community, `home` in the home composer's game tab, `studio` on the Game Studio route. */
+  trackingPage?: CommunityPage;
   /** Whether the reader is signed in; `false` sends a like or reaction to sign-in first. Unknown is treated as signed in. */
   signedIn?: boolean;
   onRequireSignIn?: () => void;
@@ -176,6 +185,13 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     writeCommunitySeenIds(source);
   }, [typeCounts.all, newIds.size, source, server.version]);
 
+  // v2 exposure: now, and again if the tracking config turns v2 on after the feed is already showing.
+  useEffect(() => {
+    if (!active) return;
+    reportCommunityFeedViewed(trackingPage);
+    return onTrackingV2Activated(() => reportCommunityFeedViewed(trackingPage));
+  }, [trackingPage, active]);
+
   // Likes brought back from the server (or rolled back after a 4xx rejection) replace this browser's copy.
   useEffect(() => {
     const stored = readLikedCommunityItems();
@@ -188,19 +204,19 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   ], [t, source, server.version]);
 
   const resetPage = () => setVisibleCount(PAGE_SIZE);
-  const pickCommunity = (id: string) => { setCommunity(id); resetPage(); reportCommunityFilter('platform', id); };
-  const pickType = (next: CommunityFeedType | 'all') => { setType(next); resetPage(); reportCommunityFilter('type', next); };
+  const pickCommunity = (id: string) => { setCommunity(id); resetPage(); reportCommunityFilter('platform', id, trackingPage); };
+  const pickType = (next: CommunityFeedType | 'all') => { setType(next); resetPage(); reportCommunityFilter('type', next, trackingPage); };
   const pickTopic = (id: string, position: number) => {
     setTopicId(current => (current === id ? 'all' : id));
     resetPage();
-    reportCommunityTopicClick(id, position);
+    reportCommunityTopicClick(id, position, trackingPage);
   };
   const clearFilters = () => {
     setType('all'); setCommunity('all'); setRegion('all'); setTopicId('all'); resetPage();
-    reportCommunityFilter('type', 'reset');
+    reportCommunityFilter('type', 'reset', trackingPage);
   };
-  const openPost = (item: CommunityFeedItem, position: number) => {
-    reportCommunityPostOpen(item, position);
+  const openPost = (item: CommunityFeedItem, position: number, place: CommunityOpenPlace = 'feed') => {
+    reportCommunityPostOpen(item, position, trackingPage, place);
     setOpenId(item.id);
     rootRef.current?.scrollIntoView?.({ block: 'start' });
   };
@@ -235,7 +251,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     if (followList === 'topics') writeFollowedTopics(follows); else writeFollowedCommunities(follows);
     void saveFollow(followList, followId, on);
   };
-  const toggleLike = (item: CommunityFeedItem, position: number) => {
+  const toggleLike = (item: CommunityFeedItem, position: number, place: 'feed' | 'detail' = 'feed') => {
     // Liking is an account action: a signed-out reader is taken to sign-in and the like is not recorded.
     if (signedIn === false || !canChangeCommunityMarks()) { onRequireSignIn?.(); return; }
     const next = readLikedCommunityItems();
@@ -244,7 +260,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     setLiked(next);
     writeLikedCommunityItems(next);
     void saveLike(item.id, like);
-    reportCommunityLike(item, position, like);
+    reportCommunityLike(item, position, like, trackingPage, place);
   };
 
   // The next page loads by itself a little before the reader reaches the end of the list.
@@ -255,7 +271,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
         setVisibleCount(count => count + PAGE_SIZE);
-        reportCommunityShowMore();
+        reportCommunityShowMore(trackingPage);
       }
     }, { rootMargin: '600px 0px' });
     observer.observe(node);
@@ -263,8 +279,8 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
   // The list unmounts while a post is open, so the observer is rebound to the new sentinel when it returns.
   }, [hasMore, visibleCount, openId]);
 
-  const create = (item: CommunityFeedItem, position: number) => {
-    reportCommunityCreateClick(item, position);
+  const create = (item: CommunityFeedItem, position: number, place: 'feed' | 'detail' = 'feed') => {
+    reportCommunityCreateClick(item, position, trackingPage, place);
     const title = text.title(item);
     const platform = platformName(item.gamePlatform, t);
     const prompt = item.type === 'platform' || item.type === 'howto'
@@ -275,6 +291,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
 
 
   return (
+    <CommunityTrackingPageContext.Provider value={trackingPage}>
     <section ref={rootRef} className="om-game-community" aria-label={t('Community')} data-game-community>
       {openItem ? (
         <GameCommunityDetail
@@ -285,9 +302,9 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
           getGameTitle={getGameTitle}
           liked={liked.has(openItem.id)}
           onBack={returnToFeed}
-          onOpenPost={post => openPost(post, 1)}
-          onToggleLike={() => toggleLike(openItem, 1)}
-          onCreate={onCreate ? () => create(openItem, 1) : undefined}
+          onOpenPost={(post, position) => openPost(post, position, 'related')}
+          onToggleLike={() => toggleLike(openItem, 1, 'detail')}
+          onCreate={onCreate ? () => create(openItem, 1, 'detail') : undefined}
           onPlayGame={onPlayGame}
           signedIn={signedIn}
           onRequireSignIn={onRequireSignIn}
@@ -321,14 +338,14 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
               value={region}
               options={regionOptions}
               className="om-game-community-select"
-              onCommit={next => { setRegion(next); resetPage(); reportCommunityFilter('region', next); }}
+              onCommit={next => { setRegion(next); resetPage(); reportCommunityFilter('region', next, trackingPage); }}
             />
           </div>
 
           {(topicId !== 'all' || community !== 'all') && (
             <p className="om-game-community-fresh">
               {topicId !== 'all' && communityTopics[topicId] && (
-                <Button variant="plain" type="button" className="om-game-community-topic-chip" onClick={() => { clearCommunityEntryTarget(); setTopicId('all'); resetPage(); reportCommunityFilter('topic', 'all'); }}>
+                <Button variant="plain" type="button" className="om-game-community-topic-chip" onClick={() => { clearCommunityEntryTarget(); setTopicId('all'); resetPage(); reportCommunityFilter('topic', 'all', trackingPage); }}>
                   <span># {text.topic(topicId)}</span>
                   <RemixIcon name="close-line" size={12} />
                 </Button>
@@ -382,7 +399,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                       <p className="om-game-community-summary">{text.summary(item)}</p>
                       {item.topicId && communityTopics[item.topicId] && (
                         <Button variant="plain" type="button" className="om-game-community-hashtag" data-hashtag={item.topicId}
-                          onClick={() => { setTopicId(item.topicId!); resetPage(); reportCommunityTopicClick(item.topicId!, index + 1); }}>
+                          onClick={() => { setTopicId(item.topicId!); resetPage(); reportCommunityTopicClick(item.topicId!, index + 1, trackingPage, 'feed'); }}>
                           #{text.topic(item.topicId)}
                         </Button>
                       )}
@@ -431,7 +448,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                       href={item.sourceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={() => reportCommunitySourceClick(item, index + 1)}
+                      onClick={() => reportCommunitySourceClick(item, index + 1, trackingPage)}
                     >
                       <RemixIcon name="external-link-line" size={12} />
                       <span>{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: item.sourceName })}</span>
@@ -455,7 +472,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
           {hasMore && (
             <div ref={moreRef} className="om-game-community-more" data-community-more>
               {typeof IntersectionObserver === 'undefined' && (
-                <Button variant="plain" type="button" className="om-game-community-action" onClick={() => { setVisibleCount(count => count + PAGE_SIZE); reportCommunityShowMore(); }}>
+                <Button variant="plain" type="button" className="om-game-community-action" onClick={() => { setVisibleCount(count => count + PAGE_SIZE); reportCommunityShowMore(trackingPage, true); }}>
                   {t('Show more ({count})', { count: items.length - shown.length })}
                 </Button>
               )}
@@ -469,7 +486,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
               <div className="om-game-community-board-tabs" role="tablist">
                 {(['posts', 'topics'] as const).map(id => (
                   <Button key={id} variant="plain" type="button" role="tab" className="om-game-community-board-tab" aria-selected={board === id}
-                    onClick={() => { setBoard(id); reportCommunityFilter('board', id); }}>
+                    onClick={() => { setBoard(id); reportCommunityFilter('board', id, trackingPage); }}>
                     {t(id === 'posts' ? 'Hot posts' : 'Hot topics')}
                   </Button>
                 ))}
@@ -477,7 +494,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
               <div className="om-game-community-board-ranges" role="group" aria-label={t('Time range')}>
                 {([7, 30] as const).map(days => (
                   <Button key={days} variant="plain" type="button" className="om-game-community-board-range" aria-pressed={boardDays === days}
-                    onClick={() => { setBoardDays(days); reportCommunityFilter('range', String(days)); }}>
+                    onClick={() => { setBoardDays(days); reportCommunityFilter('range', String(days), trackingPage); }}>
                     {t(days === 7 ? 'Last 7 days' : 'Last 30 days')}
                   </Button>
                 ))}
@@ -499,7 +516,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                           // The same post as in the feed: a plain click opens its detail here.
                           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                           event.preventDefault();
-                          openPost(item, index + 1);
+                          openPost(item, index + 1, 'hot_board');
                         }}
                       >
                         <span className="om-game-community-topic-rank">{index + 1}</span>
@@ -573,6 +590,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
       </div>
       )}
     </section>
+    </CommunityTrackingPageContext.Provider>
   );
 }
 

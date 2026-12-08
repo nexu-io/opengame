@@ -5,12 +5,24 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { validProperties } from '../../../../tracking/core';
 import { studioEvents } from '../../../../tracking/events';
 import { trackMotion } from '../tracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import { V2_EVENT_SPECS } from '../../../../tracking/v2/contract';
 import { GameCommunityFeed, looksLikeLogo, regionLabel, type CommunityCreateRequest } from './GameCommunityFeed';
 import feedData from '../../../../shared/game-community-feed.json';
 import { requestCommunityFeed, requestCommunityPost } from './gameCommunityFeedData';
 import type { CommunityFeedItem } from './gameCommunityFeedData';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+vi.mock('../trackingV2', async importOriginal => ({
+  ...await importOriginal<typeof import('../trackingV2')>(),
+  trackV2ElementClicked: vi.fn(() => 'queued'),
+  trackV2ElementViewed: vi.fn(() => 'queued'),
+  onTrackingV2Activated: vi.fn((listener: () => void) => {
+    v2ActivationListeners.add(listener);
+    return () => { v2ActivationListeners.delete(listener); };
+  }),
+}));
+const v2ActivationListeners = vi.hoisted(() => new Set<() => void>());
 vi.mock('../../i18n/I18n', () => ({
   useI18n: () => ({
     t: (text: string, vars?: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (_, key) => String(vars?.[key] ?? '')),
@@ -45,6 +57,21 @@ const items = [
   make('unverified', { verified: false, publishedAt: '2026-12-01' }),
 ];
 
+type V2Call = { event: 'element_clicked' | 'element_viewed'; props: Record<string, unknown>; ctx: Record<string, unknown> };
+const v2 = (): V2Call[] => [
+  ...vi.mocked(trackV2ElementViewed).mock.calls.map(([props, ctx]) => ({ event: 'element_viewed' as const, props: props as Record<string, unknown>, ctx: ctx as Record<string, unknown> })),
+  ...vi.mocked(trackV2ElementClicked).mock.calls.map(([props, ctx]) => ({ event: 'element_clicked' as const, props: props as Record<string, unknown>, ctx: ctx as Record<string, unknown> })),
+];
+const v2Clicks = () => v2().filter(row => row.event === 'element_clicked').map(row => row.props);
+/** Every v2 property is a field of its event and every enum value is in the shared dictionary. */
+function expectV2Valid(row: V2Call) {
+  const fields = V2_EVENT_SPECS[row.event].fields as Record<string, { type: string; enumValues?: readonly string[]; required?: boolean }>;
+  for (const [key, value] of Object.entries(row.props)) {
+    expect(fields[key], `${row.event}.${key}`).toBeTruthy();
+    if (fields[key].enumValues) expect(fields[key].enumValues, `${row.event}.${key}=${String(value)}`).toContain(value);
+  }
+  for (const [key, spec] of Object.entries(fields)) if (spec.required) expect(row.props[key], `${row.event}.${key} required`).toBeDefined();
+}
 const packets = () => vi.mocked(trackMotion).mock.calls.map(([event, properties]) => ({ event, properties: properties as Record<string, unknown> }));
 const cards = () => [...document.querySelectorAll('[data-community-item]')].map(node => node.getAttribute('data-community-item'));
 const button = (text: string) => [...document.querySelectorAll('button')].find(node => node.textContent?.includes(text))!;
@@ -57,6 +84,8 @@ const created: CommunityCreateRequest[] = [];
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.mocked(trackMotion).mockClear();
+  vi.mocked(trackV2ElementClicked).mockClear();
+  vi.mocked(trackV2ElementViewed).mockClear();
   created.length = 0;
   container = document.createElement('div');
   document.body.append(container);
@@ -376,4 +405,86 @@ it('leaves modified clicks (including Alt and Meta) to native link navigation in
       expect(document.querySelector('[data-community-detail]')).toBeNull();
     }
   }
+});
+
+it('reports Tracking v2 feed exposure and clicks on the page it sits on, with dictionary values only', () => {
+  expect(v2().filter(row => row.event === 'element_viewed').map(row => row.props)).toEqual([{ page: 'explore', area: 'community_feed', element: 'feed' }]);
+  expect(v2()[0].ctx).toEqual({ studio: 'none', workType: 'none' });
+
+  click(button('Platform programs'));
+  click(document.querySelector('[data-community-item="policy"] a.om-game-community-source')!);
+  const card = document.querySelector('[data-community-item="policy"]')!;
+  click([...card.querySelectorAll('button')].find(node => node.textContent?.includes('Make one like this'))!);
+  click(button('Hot topics'));
+  expect(v2Clicks()).toEqual([
+    { page: 'explore', area: 'community_feed', element: 'filter', option_value: 'platform' },
+    { page: 'explore', area: 'community_feed', element: 'open_source', position: 1, nav_target: 'external' },
+    { page: 'explore', area: 'community_feed', element: 'make_one_like_this', position: 1 },
+    { page: 'explore', area: 'community_hot_board', element: 'filter', option_value: 'topics' },
+  ]);
+  for (const row of v2()) expectV2Valid(row);
+  // No post id, title or link leaves the browser in v2 until a post id field is approved.
+  expect(JSON.stringify(v2())).not.toMatch(/policy|Title|https?:/);
+});
+
+it('tells v2 where a post was opened from: the feed, the hot board, or related posts under an open post', () => {
+  localStorage.removeItem('openmotion.game.community.reactions');
+  click(document.querySelector('[data-community-item="newest"] .om-game-community-open')!);
+  const detail = document.querySelector('[data-community-detail="newest"]')!;
+  click(detail.querySelector('[data-reaction="fire"]')!);
+  click(detail.querySelector('[data-reaction="fire"]')!);
+  click(detail.querySelector('[data-related-post="older"]')!);
+  click(button('Back to the feed'));
+  click(document.querySelector('a[data-board-post="newest"]')!);
+  expect(v2Clicks()).toEqual([
+    { page: 'explore', area: 'community_feed', element: 'open_post', position: 1, nav_target: 'none' },
+    { page: 'explore', area: 'community_detail', element: 'react', option_value: 'fire' },
+    { page: 'explore', area: 'community_detail', element: 'react', option_value: 'reaction_remove' },
+    { page: 'explore', area: 'community_detail', element: 'open_post', position: 1, nav_target: 'none' },
+    { page: 'explore', area: 'community_hot_board', element: 'open_post', position: 1, nav_target: 'none' },
+  ]);
+  for (const row of v2()) expectV2Valid(row);
+  localStorage.removeItem('openmotion.game.community.reactions');
+});
+
+it('reports the home tab as page home, and a filter reset as filter_clear', async () => {
+  act(() => root.unmount());
+  vi.mocked(trackV2ElementClicked).mockClear();
+  vi.mocked(trackV2ElementViewed).mockClear();
+  root = createRoot(container);
+  await act(async () => { root.render(<GameCommunityFeed items={items} trackingPage="home" onCreate={request => created.push(request)} />); });
+  expect(v2()[0]).toMatchObject({ event: 'element_viewed', props: { page: 'home', area: 'community_feed', element: 'feed' }, ctx: { studio: 'super_agent' } });
+  expect(v2ActivationListeners.size).toBe(1);
+  click(document.querySelector('[data-community-item="newest"] .om-game-community-hashtag')!);
+  expect(v2Clicks()).toEqual([{ page: 'home', area: 'community_feed', element: 'open_topic', position: 1 }]);
+  for (const row of v2()) expectV2Valid(row);
+});
+
+it('reports the Game Studio route as page studio with studio game', async () => {
+  act(() => root.unmount());
+  vi.mocked(trackV2ElementViewed).mockClear();
+  root = createRoot(container);
+  await act(async () => { root.render(<GameCommunityFeed items={items} trackingPage="studio" />); });
+  expect(v2()[0]).toMatchObject({ event: 'element_viewed', props: { page: 'studio', area: 'community_feed', element: 'feed' }, ctx: { studio: 'game', workType: 'none' } });
+});
+
+it('reports the feed exposure again once Tracking v2 turns on after the feed is showing, and stops listening when it unmounts', () => {
+  vi.mocked(trackV2ElementViewed).mockClear();
+  expect(v2ActivationListeners.size).toBe(1);
+  act(() => { for (const listener of [...v2ActivationListeners]) listener(); });
+  expect(vi.mocked(trackV2ElementViewed).mock.calls.map(([props]) => props)).toEqual([{ page: 'explore', area: 'community_feed', element: 'feed' }]);
+  act(() => root.unmount());
+  expect(v2ActivationListeners.size).toBe(0);
+  root = createRoot(container);
+});
+
+it('reports no v2 exposure while its host is hidden, and reports it when the host shows again', async () => {
+  act(() => root.unmount());
+  vi.mocked(trackV2ElementViewed).mockClear();
+  root = createRoot(container);
+  await act(async () => { root.render(<GameCommunityFeed items={items} trackingPage="home" active={false} />); });
+  expect(vi.mocked(trackV2ElementViewed)).not.toHaveBeenCalled();
+  expect(v2ActivationListeners.size).toBe(0);
+  await act(async () => { root.render(<GameCommunityFeed items={items} trackingPage="home" active />); });
+  expect(vi.mocked(trackV2ElementViewed).mock.calls.map(([props]) => props)).toEqual([{ page: 'home', area: 'community_feed', element: 'feed' }]);
 });

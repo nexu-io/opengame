@@ -12,6 +12,7 @@ import {
 } from './gameCommunityFeedData';
 import { canChangeCommunityMarks, communityServerReactions, saveReaction, useCommunityServer } from './gameCommunityServer';
 import { reportCommunityReaction } from './gameTracking';
+import { useCommunityTrackingPage } from './communityTrackingPage';
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -26,6 +27,7 @@ export function GameCommunityReactions({ item, t, locale = 'en', signedIn, onReq
   item: CommunityFeedItem; t: Translate; locale?: string;
   signedIn?: boolean; onRequireSignIn?: () => void; compact?: boolean;
 }) {
+  const trackingPage = useCommunityTrackingPage();
   const base = communityReactionBase(item);
   const [mine, setMine] = useState<CommunityReactionId[]>(() => readCommunityReactions()[item.id] ?? []);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -60,7 +62,7 @@ export function GameCommunityReactions({ item, t, locale = 'en', signedIn, onReq
     setMine([...current]);
     if (on) setBurst(previous => ({ id, count: (previous?.count ?? 0) + 1 }));
     void saveReaction(item.id, id, on);
-    reportCommunityReaction(item, id, on);
+    reportCommunityReaction(item, id, on, trackingPage, compact ? 'feed' : 'detail');
   };
 
   const reactionButton = (reaction: typeof COMMUNITY_REACTIONS[number], onPick?: () => void) => (

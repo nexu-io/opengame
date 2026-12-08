@@ -218,6 +218,10 @@ export const V2_AREAS = [
   'banner',
   'card',
   'sidebar',
+  // Game Community feed (/explore/community and the game home tab).
+  'community_feed',
+  'community_hot_board',
+  'community_detail',
 ] as const;
 export type V2Area = (typeof V2_AREAS)[number];
 
@@ -255,6 +259,14 @@ export const V2_ELEMENTS = [
   'pricing_entry',
   'manage_subscription',
   'feedback',
+  // Game Community: the feed itself, a post, its original source, reactions, paging, hashtags and filter reset.
+  'feed',
+  'open_post',
+  'open_source',
+  'react',
+  'load_more',
+  'open_topic',
+  'filter_clear',
   'other',
 ] as const;
 export type V2Element = (typeof V2_ELEMENTS)[number];
@@ -294,6 +306,28 @@ export const V2_OPTION_VALUES = [
   'backdrop',
   'escape_key',
   'manual',
+  // Game Community filters: news types, hot board tabs and ranges, and whether a region / platform / topic was narrowed.
+  'earnings',
+  'platform',
+  'howto',
+  'trend',
+  'posts',
+  'topics',
+  'last_7_days',
+  'last_30_days',
+  'region_all',
+  'region_selected',
+  'platform_all',
+  'platform_selected',
+  'topic_all',
+  // Game Community reactions (added); removing any reaction is reaction_remove.
+  'love',
+  'unicorn',
+  'mindblown',
+  'hands',
+  'fire',
+  'money',
+  'reaction_remove',
   'other',
 ] as const;
 export type V2OptionValue = (typeof V2_OPTION_VALUES)[number];

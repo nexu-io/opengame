@@ -308,6 +308,14 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     expect(exploreAll?.arrivalKey).toBe('explore');
     expect(exploreFiltered?.arrivalKey).toBe(exploreAll?.arrivalKey);
 
+    // The Community page shares the Explore route but is its own arrival, with scene community.
+    const community = resolveV2PageArrival(readWorkspacePage('', '', '/explore/community'), {
+      templatesPage: false,
+      standaloneMcp: false,
+      communityPage: true,
+    });
+    expect(community).toMatchObject({ arrivalKey: 'explore:community', page: 'explore', scene: 'community', studio: 'none', workType: 'none' });
+
     const settingsGeneral = resolveV2PageArrival(readWorkspacePage('?settings=general', '', '/settings'), {
       templatesPage: false,
       standaloneMcp: false,
