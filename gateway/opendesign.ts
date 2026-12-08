@@ -11,7 +11,7 @@ import {
   getAmrSpatialParameters,
   type AmrSpatialParameter,
 } from '../shared/amr-media-contract.ts';
-import { apiJson, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
+import { apiJson, isPreConnectNetworkError, publicProviderFetch, ProviderError, readUpstreamErrorCode, retryIdempotentSubmit, retryRead, withErrorMeta, type Fetcher } from './network.ts';
 import { resolveRemoteTaskUpstreamCode } from '../tracking/tool-fields.ts';
 import type { ProviderAdapter, ProviderContext } from './providers.ts';
 import {
@@ -393,16 +393,44 @@ export async function uploadInputs(
       transport: {
         uploadAttempt: async (prepared, keySuffix) => {
           await ctx.progress('uploading');
-          // Do not auto-retry POST /uploads: AMR allocates a fresh asset_id on every call rather than replaying Idempotency-Key.
-          const created = await apiJson(fetcher, api + '/uploads', {
-            method: 'POST',
-            headers: { ...headers, 'Idempotency-Key': `${jobId}-upload-${index}${keySuffix}` },
-            body: JSON.stringify({ size_bytes: prepared.bytes.length, mime_type: prepared.mimeType }),
-            signal: ctx.signal,
-          });
+          // AMR allocates a fresh asset_id on every POST /uploads call rather than replaying Idempotency-Key.
+          // Only retry pre-connect network failures (where no TCP/TLS connection reached AMR) — never
+          // post-connect drops or HTTP responses.
+          const maxCreateAttempts = 3;
+          let created!: Record<string, unknown>;
+          for (let createAttempt = 1; ; createAttempt++) {
+            try {
+              if (createAttempt > 1) {
+                await ctx.progress('uploading');
+                await retryOptions?.verifyBeforeRetry?.();
+              }
+              created = await apiJson(
+                fetcher,
+                api + '/uploads',
+                {
+                  method: 'POST',
+                  headers: { ...headers, 'Idempotency-Key': `${jobId}-upload-${index}${keySuffix}` },
+                  body: JSON.stringify({ size_bytes: prepared.bytes.length, mime_type: prepared.mimeType }),
+                  signal: ctx.signal,
+                },
+                { timeoutMs: 45_000 },
+              );
+              break;
+            } catch (error) {
+              if (ctx.signal.aborted || !isPreConnectNetworkError(error) || createAttempt >= maxCreateAttempts) {
+                throw error;
+              }
+              await ctx.progress('reconnecting');
+              ctx.signal.throwIfAborted();
+              const baseDelayMs = retryOptions?.baseDelayMs ?? 2000;
+              await delay(Math.min(baseDelayMs * createAttempt, 10_000), undefined, { signal: ctx.signal });
+            }
+          }
           if (typeof created.asset_id !== 'string' || !/^[a-zA-Z0-9_-]{1,180}$/.test(created.asset_id) || typeof created.upload_url !== 'string' || !created.upload_url.startsWith('https://')) {
             throw new Error('OpenDesign Cloud did not return an upload target');
           }
+          const createdAssetId = created.asset_id;
+          const uploadUrl = created.upload_url;
           // Presigned storage PUT is idempotent: retry transient network drops and 5xx/429, never 4xx (e.g. 413/403).
           let putAttempt = 0;
           await retryRead(
@@ -412,7 +440,7 @@ export async function uploadInputs(
                 await ctx.progress('uploading');
                 await retryOptions?.verifyBeforeRetry?.();
               }
-              const put = await fetcher(created.upload_url, {
+              const put = await fetcher(uploadUrl, {
                 method: 'PUT',
                 headers: { 'Content-Type': prepared.mimeType, 'Content-Length': String(prepared.bytes.length) },
                 body: prepared.bytes as unknown as BodyInit,
@@ -440,7 +468,7 @@ export async function uploadInputs(
                 await ctx.progress('uploading');
                 await retryOptions?.verifyBeforeRetry?.();
               }
-              return apiJson(fetcher, api + `/uploads/${created.asset_id}/commit`, {
+              return apiJson(fetcher, api + `/uploads/${createdAssetId}/commit`, {
                 method: 'POST',
                 headers: { ...headers, 'Idempotency-Key': `${jobId}-commit-${index}${keySuffix}` },
                 body: '{}',
@@ -455,7 +483,7 @@ export async function uploadInputs(
             },
           );
           if (committed.status !== 'ready') throw new Error('OpenDesign Cloud did not accept the reference image');
-          return created.asset_id;
+          return createdAssetId;
         },
       },
     });
