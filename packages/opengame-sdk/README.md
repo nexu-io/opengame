@@ -61,8 +61,12 @@ Copy `dist/umd/opengame-sdk.min.js` into `assets/plugins/` (Cocos 2.x, mark **Im
   - `wx-like/`: Shared `createWxLikeDriver` + declarative profiles (`sud`, `tt`, `qq`, `ks`, `bl`, `xhs`, `my`, `swan`, `wx`).
   - `quickgame/`: `createQuickGameDriver` + brand disambiguation for `qg` / `hbs` (OPPO, VIVO, Xiaomi, Huawei).
 - **`src/engines/`**: Zero-engine-dependency adapters (`@opendesignai/game-sdk/cocos`, `@opendesignai/game-sdk/laya`).
-- **`src/modules/`**: Opt-in modules (`ads`, `storage`, `device`, `share`, `ui`, `engagement`).
+- **`src/modules/`**: Opt-in modules (`ads`, `storage`, `device`, `share`, `ui`, `engagement`, `analytics`).
 - **`bin/cli.ts` (`dist/cli.mjs`)**: Standalone CLI (`npx @opendesignai/game-sdk check` for `AD001–AD004` & `SDK001–SDK002` compliance; `npx @opendesignai/game-sdk init --engine <engine>`).
+
+## Contributing & Adding Subpaths
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the decision rules on subpath exports vs. separate npm packages, runtime guardrails, and the step-by-step checklist for adding and integrating new subpaths.
 
 ## Build
 
