@@ -999,7 +999,8 @@ function extractCssCustomPropertiesTransitively(
       emptied.delete(prop);
     }
     for (const prop of extracted.emptied) {
-      if (!nonEmpty.has(prop)) emptied.add(prop);
+      nonEmpty.delete(prop);
+      emptied.add(prop);
     }
   };
 
