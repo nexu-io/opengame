@@ -124,22 +124,22 @@ async function subscribeChatSnapshots(
 }
 
 test('resolveModalityTimeoutMs enforces modality-specific defaults and honors env/config overrides', () => {
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.image, 3 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.audio, 150_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS['3d'], 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.mesh, 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.model3d, 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.world, 12 * 60_000);
-  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.video, 20 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.image, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.audio, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS['3d'], 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.mesh, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.model3d, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.world, 15 * 60_000);
+  assert.equal(DEFAULT_MODALITY_TIMEOUT_MS.video, 30 * 60_000);
 
   // Clean env defaults
-  assert.equal(resolveModalityTimeoutMs('image', {}, {}), 180_000);
-  assert.equal(resolveModalityTimeoutMs('audio', {}, {}), 150_000);
-  assert.equal(resolveModalityTimeoutMs('3d', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('mesh', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('model3d', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('world', {}, {}), 720_000);
-  assert.equal(resolveModalityTimeoutMs('video', {}, {}), 1_200_000);
+  assert.equal(resolveModalityTimeoutMs('image', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('audio', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('3d', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('mesh', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('model3d', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('world', {}, {}), 900_000);
+  assert.equal(resolveModalityTimeoutMs('video', {}, {}), 1_800_000);
 
   // Env overrides (specific modality, 3D family alias, and global fallback)
   assert.equal(
@@ -223,6 +223,73 @@ test('ModelGateway marks timed-out jobs without a live remote handle non-resumab
     /cannot be resumed|Only an existing Cloud or account media task can be resumed/i,
   );
   assert.equal(providerAttempts, 1);
+}));
+
+test('ModelGateway resets the timeout budget once when entering downloading so slow downloads do not abort paid outputs', t => fixture(async store => {
+  const gateway = new ModelGateway(store, {
+    modalityTimeoutsMs: { image: 180 },
+    detect: async () => [],
+  });
+  t.after(() => gateway.close());
+
+  const accountModel: Model = {
+    id: 'account:slow-download-image',
+    provider: 'account',
+    modelId: 'slow-download-image',
+    label: 'Slow Download Test Image',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+  };
+  t.mock.method(gateway.account, 'readLocalSessionState', async () => ({ signedIn: true, identity: 'acct-dl-1' }));
+  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(gateway.account, 'mediaModels', async () => [accountModel]);
+
+  let mode: 'succeed' | 'stall' = 'succeed';
+  t.mock.method(gateway.account, 'generate', async (_job: any, _dir: string, signal: AbortSignal, progress: (phase: string, remoteId?: string) => Promise<void>) => {
+    await progress('submitted', `acct-dl-${mode}`);
+    await delay(120, undefined, { signal });
+    await progress('downloading', `acct-dl-${mode}`);
+    if (mode === 'succeed') {
+      // Total runtime (~240ms) exceeds 180ms, but downloading gets its own fresh 180ms budget.
+      await delay(120, undefined, { signal });
+      return [TINY_PNG];
+    }
+    // Repeated downloading progress callbacks must not extend the budget indefinitely.
+    for (let i = 0; i < 6; i++) {
+      await delay(60, undefined, { signal });
+      await progress('downloading', `acct-dl-${mode}`);
+    }
+    return [TINY_PNG];
+  });
+
+  const okSubmitted = await gateway.submit({
+    library: {},
+    model: 'account:slow-download-image',
+    modality: 'image',
+    prompt: 'Slow download after remote generation',
+    idempotencyKey: 'dl-reset-ok-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+  const completed = await gateway.getJob(okSubmitted.id);
+  assert.equal(completed.state, 'completed', completed.error);
+
+  mode = 'stall';
+  const stalledSubmitted = await gateway.submit({
+    library: {},
+    model: 'account:slow-download-image',
+    modality: 'image',
+    prompt: 'Truly stalled download still times out',
+    idempotencyKey: 'dl-reset-stall-1',
+  });
+  await gateway.tick();
+  await Promise.all([...gateway.active.values()].map(task => task.done));
+  const stalled = await gateway.getJob(stalledSubmitted.id);
+  assert.equal(stalled.state, 'failed');
+  assert.equal(stalled.errorCode, 'GENERATION_TIMED_OUT');
+  assert.equal(stalled.lastErrorCode, 'TIMEOUT');
+  assert.equal(stalled.lastFailurePhase, 'downloading');
 }));
 
 test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId resumable without resubmitting', t => fixture(async store => {

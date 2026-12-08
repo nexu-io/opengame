@@ -96,15 +96,15 @@ type ResultTelemetry = LiveTimings & {
 /** Queued input-image snapshot; the first keeps its historical name for older jobs. */
 const referenceFile = (index: number, mimeType: string) => (index ? `reference-${index}.` : 'reference.') + (mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1]);
 
-/** Modality-specific generation timeouts replacing the legacy flat 15m/30m cap. */
+/** Modality-specific generation timeouts with generous headroom so slow downloads never abort paid outputs. */
 export const DEFAULT_MODALITY_TIMEOUT_MS: Readonly<Record<string, number>> = {
-  image: 3 * 60_000,
-  audio: 2.5 * 60_000,
-  '3d': 12 * 60_000,
-  mesh: 12 * 60_000,
-  model3d: 12 * 60_000,
-  world: 12 * 60_000,
-  video: 20 * 60_000,
+  image: 15 * 60_000,
+  audio: 15 * 60_000,
+  '3d': 15 * 60_000,
+  mesh: 15 * 60_000,
+  model3d: 15 * 60_000,
+  world: 15 * 60_000,
+  video: 30 * 60_000,
 };
 
 export function resolveModalityTimeoutMs(
@@ -2134,7 +2134,14 @@ export class ModelGateway {
       new Error(`Generation timed out after ${Math.round(jobTimeoutMs / 1000)}s (${job.modality})`),
       { code: 'GENERATION_TIMED_OUT' as const, upstreamCode: 'timeout', retryable: false },
     );
-    const timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
+    let timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
+    let downloadBudgetReset = false;
+    const resetTimeoutForDownload = () => {
+      if (downloadBudgetReset || controller.signal.aborted) return;
+      downloadBudgetReset = true;
+      clearTimeout(timeout);
+      timeout = setTimeout(() => controller.abort(timeoutError), jobTimeoutMs);
+    };
     let checking = false;
     let cancelPollFailures = 0;
     const cancelPoll = setInterval(() => {
@@ -2195,6 +2202,7 @@ export class ModelGateway {
       return { key: (await this.credential(job.model.provider)).key };
     };
     const progress = async (phase: string, remoteId?: string, download?: GenerationJob['download']) => {
+      if (phase === 'downloading') resetTimeoutForDownload();
       const now = Date.now();
       await this.store.lock(async () => {
         const current = await this.getJob(job.id);
