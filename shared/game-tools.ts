@@ -63,7 +63,9 @@ export const gameTools = [
     inputSchema:object({ id, action:{enum:['status','set_appid','confirm','confirm_upload','ip_check','preview','upload']},
       appid:{type:'string',pattern:'^wx[0-9a-fA-F]{16}$'}, step:{enum:['account','testers','category','review','filing','release'], description:'Confirmable milestone only (account, testers, category, review, filing, release). Use action="set_appid" for appid, Studio\'s right-hand Publish panel for key, and ip_check/preview/upload for CI steps.'},
       version:{type:'string',pattern:'^\\d+\\.\\d+\\.\\d+$'}, desc:{type:'string',maxLength:200},
-      confirmMissing:{type:'boolean'}, present:{type:'boolean'} },['id','action']), annotations:externalDestructiveActionAnnotations },
+      confirmMissing:{type:'boolean'}, present:{type:'boolean'},
+      rewardedUnitId:{type:'string',maxLength:128}, interstitialUnitId:{type:'string',maxLength:128}, bannerUnitId:{type:'string',maxLength:128},
+      adUnits:{type:'object',additionalProperties:{type:'string',maxLength:128}} },['id','action']), annotations:externalDestructiveActionAnnotations },
   { name:'openmotion_game_tune', title:'OpenMotion · Live Game Tuning',
     description:'Inspect or live-tune numeric and boolean feel parameters declared in a game\'s tuning.json without reloading the preview or rewriting source JS. Use action="get" to inspect schema/current values, action="apply_draft" with patch (and optional focusIds/note) to push live values and render an inline focused tuning card in chat, action="propose_presets" to offer 2–3 named feel presets for instant A/B testing, action="commit" to save tuning.json atomically to disk, or action="reset" to restore saved values. For supported Remix templates or copies, action="mechanic" reads presets and action="mechanic_verify" checks replays and proposed numbers without saving.',
     inputSchema:object({

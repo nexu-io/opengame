@@ -137,38 +137,173 @@ test('douyin_minigame export auto-injects opengame-minigame-bridge.js and execut
   assert.equal(sdk.env.host, 'douyin');
   assert.equal(sdk.platform.id(), 'douyin');
 
+  const events: Array<Record<string, any>> = [];
+  sdk.ads.onEvent((ev: Record<string, any>) => events.push(ev));
   sdk.ads.setPauseHandler({
     onPause: () => pauseLog.push('pause'),
     onResume: () => pauseLog.push('resume'),
   });
 
+  sdk.ads.trackButtonShown('revive');
   const rew = await sdk.ads.showRewarded('revive');
   assert.equal(rew.rewarded, true);
   assert.equal(rew.status, 'rewarded');
   assert.equal(rew.provider, 'douyin');
   assert.deepEqual(pauseLog, ['pause', 'resume']);
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ['button_shown', 'request', 'impression', 'pause', 'resume', 'rewarded'],
+  );
+  assert.equal(events[events.length - 1].placement, 'revive');
+  assert.equal(events[events.length - 1].kind, 'rewarded');
+  assert.equal(events[events.length - 1].provider, 'douyin');
+  assert.equal(events[events.length - 1].rewarded, true);
 
   nextRewardMode = 'dismissed';
   const dis = await sdk.ads.showRewarded('revive');
   assert.equal(dis.rewarded, false);
   assert.equal(dis.status, 'dismissed');
+  assert.equal(events[events.length - 1].type, 'dismissed');
+  assert.equal(events[events.length - 1].rewarded, false);
 
   nextRewardMode = 'nofill_120002';
   const nf = await sdk.ads.showRewarded('revive');
   assert.equal(nf.status, 'unavailable');
   assert.equal(nf.code, '120002');
+  assert.equal(events[events.length - 1].type, 'unavailable');
+  assert.equal(events[events.length - 1].code, '120002');
+
+  // Backoff early-return also emits contract-conformant unavailable event
+  const backoffRes = await sdk.ads.showRewarded('revive');
+  assert.equal(backoffRes.status, 'unavailable');
+  assert.equal(backoffRes.code, '1004');
+  assert.equal(events[events.length - 1].type, 'unavailable');
+  assert.equal(events[events.length - 1].code, '1004');
+
+  // Missing unit early-return also emits unavailable event with NO_AD_UNIT_ID
+  const noBanner = await sdk.ads.showBanner('missing_banner');
+  assert.equal(noBanner.status, 'unavailable');
+  assert.equal(noBanner.code, 'NO_AD_UNIT_ID');
+  assert.equal(events[events.length - 1].type, 'unavailable');
+  assert.equal(events[events.length - 1].kind, 'banner');
+  assert.equal(events[events.length - 1].code, 'NO_AD_UNIT_ID');
 
   // Douyin single-use interstitial destroys and recreates across flights
   const i1 = await sdk.ads.showInterstitial('level_clear');
   const i2 = await sdk.ads.showInterstitial('level_clear');
   assert.equal(i1.status, 'completed');
   assert.equal(i2.status, 'completed');
+  assert.equal(events[events.length - 1].type, 'completed');
+  assert.equal(events[events.length - 1].kind, 'interstitial');
   assert.equal(interstitialCreated, 2);
   assert.equal(interstitialDestroyed, 2);
+
+  // Verify bundled analytics module (from buildStandardSdkModulesSnippet) captured the funnel events
+  if (sdk.analytics && typeof sdk.analytics.getBuffer === 'function') {
+    const analyticsEvents = sdk.analytics.getBuffer().map((e: any) => e.name);
+    assert.ok(analyticsEvents.includes('ad_request'), `expected ad_request in ${JSON.stringify(analyticsEvents)}`);
+    assert.ok(analyticsEvents.includes('ad_rewarded'), `expected ad_rewarded in ${JSON.stringify(analyticsEvents)}`);
+  }
 
   await sdk.storage.set('best', '42');
   assert.equal(await sdk.storage.get('best'), '42');
   assert.equal(sdk.device.getViewport().menuButton?.bottom, 80);
+});
+
+test('opengame-minigame-bridge.js enforces load/show timeouts and emits busy/cooldown events cleanly', async () => {
+  const script = buildMiniGameBridgeScript({
+    platform: 'wechat',
+    defaultRewardedUnitId: 'wx-rew-timeout',
+    defaultInterstitialUnitId: 'wx-int-cd',
+    placements: [
+      { id: 'revive', kind: 'rewarded', label: 'Revive' },
+      { id: 'between_levels', kind: 'interstitial', label: 'Between levels', minIntervalSec: 60 },
+    ],
+    loadTimeoutMs: 60,
+    showTimeoutMs: 70,
+  });
+
+  let rewardMode: 'never_close' | 'never_load' | 'normal' = 'never_close';
+  const wx = {
+    getSystemInfoSync: () => ({ windowWidth: 375, windowHeight: 667, pixelRatio: 2, language: 'zh_CN' }),
+    createRewardedVideoAd: () => {
+      let closeCb: ((res?: { isEnded?: boolean }) => void) | undefined;
+      return {
+        onClose: (cb: (res?: { isEnded?: boolean }) => void) => { closeCb = cb; },
+        onError: () => {},
+        load: () => new Promise(() => {}),
+        show: () => {
+          if (rewardMode === 'never_load') return new Promise(() => {});
+          if (rewardMode === 'never_close') return Promise.resolve();
+          setTimeout(() => closeCb?.({ isEnded: true }), 5);
+          return Promise.resolve();
+        },
+      };
+    },
+    createInterstitialAd: () => {
+      let closeCb: (() => void) | undefined;
+      return {
+        onClose: (cb: () => void) => { closeCb = cb; },
+        onError: () => {},
+        load: () => Promise.resolve(),
+        show: () => {
+          setTimeout(() => closeCb?.(), 5);
+          return Promise.resolve();
+        },
+      };
+    },
+  };
+
+  const gameGlobal: Record<string, any> = { wx };
+  const sandbox: Record<string, any> = { GameGlobal: gameGlobal, wx, setTimeout, clearTimeout, Date, Promise, Set };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(script, sandbox);
+
+  const sdk = gameGlobal.OpenDesignGameSDK;
+  const events: Array<Record<string, any>> = [];
+  const pauseLog: string[] = [];
+  sdk.ads.onEvent((ev: Record<string, any>) => events.push(ev));
+  sdk.ads.setPauseHandler({
+    onPause: () => pauseLog.push('pause'),
+    onResume: () => pauseLog.push('resume'),
+  });
+
+  // 1. Hanging show() that never fires onClose: triggers busy on concurrent call, then settles AD_SHOW_TIMEOUT & resumes
+  const hangingShow = sdk.ads.showRewarded('revive');
+  const concurrentBusy = await sdk.ads.showRewarded('revive');
+  assert.equal(concurrentBusy.status, 'busy');
+  assert.equal(concurrentBusy.code, 'AD_BUSY');
+  assert.ok(events.some((e) => e.type === 'busy' && e.code === 'AD_BUSY'));
+
+  const showTimeoutRes = await hangingShow;
+  assert.equal(showTimeoutRes.status, 'error');
+  assert.equal(showTimeoutRes.code, 'AD_SHOW_TIMEOUT');
+  assert.deepEqual(pauseLog, ['pause', 'resume']);
+  assert.equal(events[events.length - 1].type, 'error');
+  assert.equal(events[events.length - 1].code, 'AD_SHOW_TIMEOUT');
+
+  // 2. Hanging load/show promise: settles AD_LOAD_TIMEOUT without bricking future ads
+  rewardMode = 'never_load';
+  const loadTimeoutRes = await sdk.ads.showRewarded('revive');
+  assert.equal(loadTimeoutRes.status, 'error');
+  assert.equal(loadTimeoutRes.code, 'AD_LOAD_TIMEOUT');
+  assert.equal(events[events.length - 1].type, 'error');
+  assert.equal(events[events.length - 1].code, 'AD_LOAD_TIMEOUT');
+
+  // 3. Subsequent normal ad recovers cleanly
+  rewardMode = 'normal';
+  const recovered = await sdk.ads.showRewarded('revive');
+  assert.equal(recovered.status, 'rewarded');
+  assert.equal(recovered.rewarded, true);
+
+  // 4. Interstitial cooldown emits cooldown event
+  const firstInt = await sdk.ads.showInterstitial('between_levels');
+  assert.equal(firstInt.status, 'completed');
+  const secondInt = await sdk.ads.showInterstitial('between_levels');
+  assert.equal(secondInt.status, 'cooldown');
+  assert.equal(secondInt.code, 'INTERSTITIAL_COOLDOWN');
+  assert.equal(events[events.length - 1].type, 'cooldown');
+  assert.equal(events[events.length - 1].code, 'INTERSTITIAL_COOLDOWN');
 });
 
 test('hasMiniGameBridgeRequire ignores comments and matches CommonJS requires', () => {
@@ -178,26 +313,23 @@ test('hasMiniGameBridgeRequire ignores comments and matches CommonJS requires', 
   assert.equal(hasMiniGameBridgeRequire(`/* require('./opengame-minigame-bridge.js') */\nstart();`), false);
 });
 
-test('WechatMinigame auto-bundles opengame-minigame-bridge.js during preview when game.js requires it', async () => {
+test('WechatMinigame persists ad units passed to preview and auto-bundles opengame-minigame-bridge.js when game.js requires it', async () => {
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'og-wx-bridge-'));
   const gameDir = path.join(tmpRoot, 'games', 'wx-demo');
   const projectDir = path.join(gameDir, 'wechat-minigame');
   const keyDir = path.join(tmpRoot, 'keys');
   try {
-    await fs.mkdir(path.join(gameDir, 'publish'), { recursive: true });
     await fs.mkdir(projectDir, { recursive: true });
     await fs.writeFile(
       path.join(gameDir, 'game.json'),
       JSON.stringify({
         title: 'WX Demo',
-        ads: { placements: [{ id: 'revive', kind: 'rewarded', label: 'Revive' }] },
-      }),
-      'utf8',
-    );
-    await fs.writeFile(
-      path.join(gameDir, 'publish', 'ads-config.json'),
-      JSON.stringify({
-        placements: { revive: { kind: 'rewarded', adUnitId: 'adunit-wx-888' } },
+        ads: {
+          placements: [
+            { id: 'revive', kind: 'rewarded', label: 'Revive' },
+            { id: 'level_clear', kind: 'interstitial', label: 'Level clear', minIntervalSec: 60 },
+          ],
+        },
       }),
       'utf8',
     );
@@ -232,10 +364,24 @@ test('WechatMinigame auto-bundles opengame-minigame-bridge.js during preview whe
       'utf8',
     );
     await wechat.action({ id: 'wx-demo', action: 'set_appid', appid });
-    await wechat.action({ id: 'wx-demo', action: 'preview' });
+    // Supply ad unit IDs through the supported preview action (no hand-written publish/ads-config.json)
+    await wechat.action({
+      id: 'wx-demo',
+      action: 'preview',
+      interstitialUnitId: 'adunit-wx-int-999',
+      adUnits: { revive: 'adunit-wx-888' },
+    });
 
+    const persistedCfg = JSON.parse(await fs.readFile(path.join(gameDir, MINIGAME_ADS_CONFIG_FILE), 'utf8'));
+    assert.equal(persistedCfg.platform, 'wechat');
+    assert.equal(persistedCfg.placements.revive.adUnitId, 'adunit-wx-888');
+    assert.equal(persistedCfg.placements.level_clear.adUnitId, 'adunit-wx-int-999');
+
+    // Subsequent upload without repeating adUnits reuses persisted publish/ads-config.json
+    await wechat.action({ id: 'wx-demo', action: 'upload', version: '1.0.0', desc: 'with ads' });
     const generated = await fs.readFile(path.join(projectDir, MINIGAME_BRIDGE_SCRIPT_FILE), 'utf8');
     assert.ok(generated.includes('adunit-wx-888'), 'generated bridge embeds configured WeChat adUnitId');
+    assert.ok(generated.includes('adunit-wx-int-999'), 'generated bridge embeds persisted WeChat interstitial adUnitId');
 
     // Execute generated bridge in pure GameGlobal + wx VM
     let receivedUnitId = '';

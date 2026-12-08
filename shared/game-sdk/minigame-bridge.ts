@@ -40,6 +40,8 @@ export interface MiniGameBridgeOptions {
   defaultInterstitialUnitId?: string;
   defaultBannerUnitId?: string;
   noFillCooldownMs?: number;
+  loadTimeoutMs?: number;
+  showTimeoutMs?: number;
 }
 
 export interface MiniGameAdsConfigEntry {
@@ -143,6 +145,8 @@ export function buildMiniGameBridgeScript(options: MiniGameBridgeOptions): strin
   const noFillCodes = platform === 'douyin' ? [1004, 120002] : [1004];
   const reuseInterstitial = platform !== 'douyin';
   const noFillCooldownMs = Math.max(0, options.noFillCooldownMs ?? 30_000);
+  const loadTimeoutMs = Math.max(50, options.loadTimeoutMs ?? 15_000);
+  const showTimeoutMs = Math.max(50, options.showTimeoutMs ?? 120_000);
   const audioGuardSnippet = buildStandaloneAudioGuardSnippet();
   const standardModulesSnippet = buildStandardSdkModulesSnippet(platform, {
     namespace,
@@ -203,6 +207,8 @@ export function buildMiniGameBridgeScript(options: MiniGameBridgeOptions): strin
   var NO_FILL_CODES = ${noFillCodesJson};
   var REUSE_INTERSTITIAL = ${reuseInterstitial ? 'true' : 'false'};
   var NO_FILL_COOLDOWN_MS = ${noFillCooldownMs};
+  var LOAD_TIMEOUT_MS = ${loadTimeoutMs};
+  var SHOW_TIMEOUT_MS = ${showTimeoutMs};
 
   var existing = null;
   for (var ni = 0; ni < ALL_NAMES.length; ni++) {
@@ -275,13 +281,34 @@ ${audioGuardSnippet}
   }
 
   function emitAdEvent(type, detail) {
-    var payload = { type: type, provider: PLATFORM, timestamp: Date.now() };
+    var payload = {
+      type: type,
+      placement: (detail && typeof detail.placement === 'string') ? detail.placement : '',
+      kind: (detail && typeof detail.kind === 'string') ? detail.kind : 'rewarded',
+      provider: PLATFORM,
+      timestamp: Date.now()
+    };
     if (detail && typeof detail === 'object') {
-      for (var k in detail) {
-        if (Object.prototype.hasOwnProperty.call(detail, k)) payload[k] = detail[k];
-      }
+      if (detail.code !== undefined && detail.code !== '') payload.code = String(detail.code);
+      if (typeof detail.rewarded === 'boolean') payload.rewarded = detail.rewarded;
+      if (typeof detail.durationMs === 'number') payload.durationMs = detail.durationMs;
     }
     adEventListeners.forEach(function (fn) { try { fn(payload); } catch (_) {} });
+  }
+
+  function unrefTimer(timer) {
+    try {
+      if (timer && typeof timer.unref === 'function') timer.unref();
+    } catch (_) {}
+  }
+
+  function resolvePlacementKind(placement, fallbackKind) {
+    var cfg = getActiveConfig();
+    var pMap = cfg && cfg.placements && typeof cfg.placements === 'object' ? cfg.placements : null;
+    if (pMap && placement && pMap[placement] && typeof pMap[placement].kind === 'string') {
+      return pMap[placement].kind;
+    }
+    return fallbackKind || 'rewarded';
   }
 
   function readLanguage() {
@@ -518,27 +545,52 @@ ${audioGuardSnippet}
 
   function runEntryFlight(entry, kind, placement, hooks) {
     if (activeFlight) {
-      return Promise.resolve({ ok: false, rewarded: false, status: 'busy', provider: PLATFORM, code: 'AD_BUSY' });
+      var busyRes = { ok: false, rewarded: false, status: 'busy', provider: PLATFORM, code: 'AD_BUSY' };
+      emitAdEvent('busy', { kind: kind, placement: placement, code: busyRes.code, rewarded: false });
+      return Promise.resolve(busyRes);
     }
     activeFlight = true;
     var paused = false;
-    emitAdEvent('ad_request', { kind: kind, placement: placement });
+    var startedAt = Date.now();
+    emitAdEvent('request', { kind: kind, placement: placement });
     return new Promise(function (resolve) {
       var settled = false;
+      var loadTimer = null;
+      var showTimer = null;
+
+      function clearTimers() {
+        if (loadTimer !== null) {
+          try { clearTimeout(loadTimer); } catch (_) {}
+          loadTimer = null;
+        }
+        if (showTimer !== null) {
+          try { clearTimeout(showTimer); } catch (_) {}
+          showTimer = null;
+        }
+      }
+
       function finish(res) {
         if (settled) return;
         settled = true;
+        clearTimers();
         if (entry.resolver === finish) entry.resolver = null;
         entry.phase = 'idle';
         if (paused) {
           paused = false;
           invokeResume(hooks);
+          emitAdEvent('resume', { kind: kind, placement: placement });
         }
         activeFlight = false;
         if (kind === 'interstitial' && !REUSE_INTERSTITIAL) {
           disposeInterstitialEntry(entry);
         }
-        emitAdEvent('ad_result', { kind: kind, placement: placement, status: res.status, rewarded: res.rewarded });
+        emitAdEvent(res.status, {
+          kind: kind,
+          placement: placement,
+          rewarded: Boolean(res.rewarded),
+          code: res.code,
+          durationMs: Date.now() - startedAt
+        });
         resolve(res);
       }
 
@@ -557,15 +609,31 @@ ${audioGuardSnippet}
 
       function onShown() {
         if (settled) return;
+        if (loadTimer !== null) {
+          try { clearTimeout(loadTimer); } catch (_) {}
+          loadTimer = null;
+        }
         entry.phase = 'showing';
+        emitAdEvent('impression', { kind: kind, placement: placement });
         if (!paused) {
           paused = true;
           invokePause(hooks);
+          emitAdEvent('pause', { kind: kind, placement: placement });
+        }
+        if (showTimer === null) {
+          showTimer = setTimeout(function () {
+            finish({ ok: false, rewarded: false, status: 'error', provider: PLATFORM, code: 'AD_SHOW_TIMEOUT' });
+          }, SHOW_TIMEOUT_MS);
+          unrefTimer(showTimer);
         }
       }
 
       entry.phase = 'loading';
       entry.resolver = finish;
+      loadTimer = setTimeout(function () {
+        finish({ ok: false, rewarded: false, status: 'error', provider: PLATFORM, code: 'AD_LOAD_TIMEOUT' });
+      }, LOAD_TIMEOUT_MS);
+      unrefTimer(loadTimer);
 
       Promise.resolve()
         .then(function () { return entry.instance.show(); })
@@ -628,23 +696,42 @@ ${audioGuardSnippet}
     },
     showRewarded: function (placement, hooks) {
       var unitId = resolveUnitId(placement, 'rewarded');
-      if (!unitId) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'NO_AD_UNIT_ID' });
-      if (isInBackoff(unitId)) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: '1004' });
+      if (!unitId) {
+        emitAdEvent('unavailable', { kind: 'rewarded', placement: placement, code: 'NO_AD_UNIT_ID', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'NO_AD_UNIT_ID' });
+      }
+      if (isInBackoff(unitId)) {
+        emitAdEvent('unavailable', { kind: 'rewarded', placement: placement, code: '1004', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: '1004' });
+      }
       var entry = getOrCreateRewarded(unitId);
-      if (!entry) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'SDK_UNAVAILABLE' });
+      if (!entry) {
+        emitAdEvent('unavailable', { kind: 'rewarded', placement: placement, code: 'SDK_UNAVAILABLE', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'SDK_UNAVAILABLE' });
+      }
       return runEntryFlight(entry, 'rewarded', placement, hooks);
     },
     showInterstitial: function (placement, hooks) {
       var unitId = resolveUnitId(placement, 'interstitial');
-      if (!unitId) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'NO_AD_UNIT_ID' });
-      if (isInBackoff(unitId)) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: '1004' });
+      if (!unitId) {
+        emitAdEvent('unavailable', { kind: 'interstitial', placement: placement, code: 'NO_AD_UNIT_ID', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'NO_AD_UNIT_ID' });
+      }
+      if (isInBackoff(unitId)) {
+        emitAdEvent('unavailable', { kind: 'interstitial', placement: placement, code: '1004', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: '1004' });
+      }
       var minSec = resolveInterstitialIntervalSec(placement);
       var lastAt = lastInterstitialAt[placement || unitId] || 0;
       if (minSec > 0 && lastAt > 0 && Date.now() - lastAt < minSec * 1000) {
+        emitAdEvent('cooldown', { kind: 'interstitial', placement: placement, code: 'INTERSTITIAL_COOLDOWN', rewarded: false });
         return Promise.resolve({ ok: false, rewarded: false, status: 'cooldown', provider: PLATFORM, code: 'INTERSTITIAL_COOLDOWN' });
       }
       var entry = getOrCreateInterstitial(unitId);
-      if (!entry) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'SDK_UNAVAILABLE' });
+      if (!entry) {
+        emitAdEvent('unavailable', { kind: 'interstitial', placement: placement, code: 'SDK_UNAVAILABLE', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'SDK_UNAVAILABLE' });
+      }
       return runEntryFlight(entry, 'interstitial', placement, hooks).then(function (res) {
         if (res.ok) lastInterstitialAt[placement || unitId] = Date.now();
         return res;
@@ -652,12 +739,21 @@ ${audioGuardSnippet}
     },
     showBanner: function (placement, opts) {
       var unitId = resolveUnitId(placement, 'banner');
-      if (!unitId) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'NO_AD_UNIT_ID' });
-      if (isInBackoff(unitId)) return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: '1004' });
+      if (!unitId) {
+        emitAdEvent('unavailable', { kind: 'banner', placement: placement, code: 'NO_AD_UNIT_ID', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'NO_AD_UNIT_ID' });
+      }
+      if (isInBackoff(unitId)) {
+        emitAdEvent('unavailable', { kind: 'banner', placement: placement, code: '1004', rewarded: false });
+        return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: '1004' });
+      }
       var host = getRawMiniHost();
       if (!host || typeof host.createBannerAd !== 'function') {
+        emitAdEvent('unavailable', { kind: 'banner', placement: placement, code: 'SDK_UNAVAILABLE', rewarded: false });
         return Promise.resolve({ ok: false, rewarded: false, status: 'unavailable', provider: PLATFORM, code: 'SDK_UNAVAILABLE' });
       }
+      var startedAt = Date.now();
+      emitAdEvent('request', { kind: 'banner', placement: placement });
       var banner = bannerPool[unitId];
       if (!banner) {
         var sys = typeof host.getSystemInfoSync === 'function' ? (host.getSystemInfoSync() || {}) : {};
@@ -676,18 +772,25 @@ ${audioGuardSnippet}
       }
       return Promise.resolve()
         .then(function () { return banner.show(); })
-        .then(function () { return { ok: true, rewarded: false, status: 'completed', provider: PLATFORM }; })
+        .then(function () {
+          var res = { ok: true, rewarded: false, status: 'completed', provider: PLATFORM };
+          emitAdEvent('impression', { kind: 'banner', placement: placement });
+          emitAdEvent('completed', { kind: 'banner', placement: placement, rewarded: false, durationMs: Date.now() - startedAt });
+          return res;
+        })
         .catch(function (err) {
           var code = extractErrCode(err);
           var noFill = isNoFill(err, code);
           if (noFill) markBackoff(unitId);
-          return {
+          var res = {
             ok: false,
             rewarded: false,
             status: noFill ? 'unavailable' : 'error',
             provider: PLATFORM,
             code: code !== undefined ? String(code) : (noFill ? '1004' : 'BANNER_SHOW_FAILED')
           };
+          emitAdEvent(res.status, { kind: 'banner', placement: placement, code: res.code, rewarded: false, durationMs: Date.now() - startedAt });
+          return res;
         });
     },
     hideBanner: function (placement) {
@@ -704,8 +807,8 @@ ${audioGuardSnippet}
         }
       }
     },
-    trackButtonShown: function (placement) {
-      emitAdEvent('button_shown', { placement: placement });
+    trackButtonShown: function (placement, kind) {
+      emitAdEvent('button_shown', { placement: placement, kind: kind || resolvePlacementKind(placement, 'rewarded') });
     },
     setPauseHandler: function (handler) {
       globalPauseHandler = handler && typeof handler === 'object'
