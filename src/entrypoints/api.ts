@@ -1059,7 +1059,7 @@ function createCloudMediaJobsPort(deps: {
     }
     const actorUserId = auth.appUserId ?? auth.userId;
     const entrySurface: MediaGenerationEntrySurface =
-      context?.entrySurface ?? (auth.entry === 'mcp' ? 'unknown' : 'studio');
+      context?.entrySurface ?? (auth.entry === 'web' ? 'studio' : 'unknown');
     const hostContext = context?.hostContext && validHostContext(context.hostContext)
       ? context.hostContext
       : undefined;

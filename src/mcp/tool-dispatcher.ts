@@ -950,7 +950,7 @@ export class McpToolDispatcher {
       });
     }
     return this.ports.mediaJobs.handleMediaAction(auth, args, {
-      entrySurface: auth.entry === 'mcp' ? 'mcp_media_use' : 'studio',
+      entrySurface: auth.entry === 'mcp' ? 'mcp_media_use' : auth.entry === 'web' ? 'studio' : 'unknown',
       ...(hostContext ? { hostContext } : {}),
     });
   }
@@ -1110,7 +1110,7 @@ export class McpToolDispatcher {
     }
     return this.ports.assets.handleAssetsUse(auth, args, {
       compatAlias,
-      entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : 'studio',
+      entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : auth.entry === 'web' ? 'studio' : 'unknown',
       ...(hostContext ? { hostContext } : {}),
     });
   }

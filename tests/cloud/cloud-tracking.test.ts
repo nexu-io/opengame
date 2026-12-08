@@ -1796,6 +1796,11 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
       authMethod: 'session_cookie',
       entry: 'web',
     };
+    const patApiAuth: AuthContext = {
+      ...mcpAuth,
+      authMethod: 'pat',
+      entry: 'api',
+    };
 
     // 1. External MCP HTTP session (initialize with Codex clientInfo -> openmotion_assets_use generate)
     const httpHandler = new McpStreamableHttpHandler({
@@ -1880,10 +1885,37 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     );
     assert.notEqual(webAssetsRes.isError, true);
 
-    // 3. Direct POST /generate route (web Studio)
+    const patAssetsRes = await dispatcher.dispatch(
+      'openmotion_assets_use',
+      {
+        action: 'generate',
+        modality: 'image',
+        model: 'opendesign:mock-image-1',
+        prompt: 'pat-api',
+        requestId: crypto.randomUUID(),
+      },
+      { auth: patApiAuth, supportsMcpAppsUi: false, skipMcpToolTracking: true },
+    );
+    assert.notEqual(patAssetsRes.isError, true);
+
+    const patMediaRes = await dispatcher.dispatch(
+      'openmotion_media_use',
+      {
+        action: 'generate',
+        modality: 'audio',
+        model: 'opendesign:mock-music-1',
+        prompt: 'pat-audio',
+        requestId: crypto.randomUUID(),
+      },
+      { auth: patApiAuth, supportsMcpAppsUi: false, skipMcpToolTracking: true },
+    );
+    assert.notEqual(patMediaRes.isError, true);
+
+    // 3. Direct POST /generate route (web Studio vs PAT API automation)
+    let routeAuth: AuthContext = webAuth;
     const modelApp = new Hono<AuthEnv>();
     modelApp.use('*', async (c, next) => {
-      c.set('auth', webAuth);
+      c.set('auth', routeAuth);
       await next();
     });
     modelApp.route(
@@ -1910,7 +1942,15 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     });
     assert.equal(routeRes.status, 202);
 
-    assert.equal(captured.length, 4);
+    routeAuth = patApiAuth;
+    const patRouteRes = await modelApp.request('/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ modality: 'image', model: 'opendesign:mock-image-1', prompt: 'pat-cover' }),
+    });
+    assert.equal(patRouteRes.status, 202);
+
+    assert.equal(captured.length, 7);
     assert.equal(captured[0]?.source, 'assets_use');
     assert.equal(captured[0]?.context?.entrySurface, 'mcp_assets_use');
     assert.equal(captured[0]?.context?.hostContext?.host_agent, 'codex');
@@ -1923,7 +1963,18 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(captured[2]?.context?.entrySurface, 'studio');
     assert.equal(captured[2]?.context?.hostContext, undefined);
 
-    assert.equal(captured[3]?.source, 'models_generate');
-    assert.equal(captured[3]?.context?.entrySurface, 'studio');
+    assert.equal(captured[3]?.source, 'assets_use');
+    assert.equal(captured[3]?.context?.entrySurface, 'unknown');
+    assert.equal(captured[3]?.context?.hostContext, undefined);
+
+    assert.equal(captured[4]?.source, 'media_use');
+    assert.equal(captured[4]?.context?.entrySurface, 'unknown');
+    assert.equal(captured[4]?.context?.hostContext, undefined);
+
+    assert.equal(captured[5]?.source, 'models_generate');
+    assert.equal(captured[5]?.context?.entrySurface, 'studio');
+
+    assert.equal(captured[6]?.source, 'models_generate');
+    assert.equal(captured[6]?.context?.entrySurface, 'unknown');
   });
 });

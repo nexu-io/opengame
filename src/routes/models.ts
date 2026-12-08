@@ -315,7 +315,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
       }
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await deps.mediaJobs.submitGeneration(auth, body, {
-        entrySurface: auth.entry === 'mcp' ? 'unknown' : 'studio',
+        entrySurface: auth.entry === 'web' ? 'studio' : 'unknown',
       });
       return c.json(result, 202);
     } catch (error) {
