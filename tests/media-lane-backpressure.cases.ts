@@ -2084,4 +2084,29 @@ test('free OpenDesign account caps total concurrent account jobs at 3 across mod
   } finally {
     await gwDyn.close();
   }
+
+  // 3. Unrecognized/unknown tiers and stale queued paid jobs after a live downgrade to free both cap at 3.
+  const gwUnknown = new ModelGateway(store, { detect: async () => [], pollMs: 1, fetcher: freeFetcher });
+  try {
+    await seedSignedInGatewayAccount(gwUnknown, freeFetcher, true, { plan: 'mystery_tier' });
+    assert.equal(
+      (gwUnknown as unknown as { accountConcurrencyCap: (job?: { accountPlan?: string }) => number }).accountConcurrencyCap({ accountPlan: 'unknown' }),
+      3,
+      'unknown or unrecognized plan tiers must fall back to the conservative 3-slot cap',
+    );
+    await seedSignedInGatewayAccount(gwUnknown, freeFetcher, true, { plan: 'free' });
+    assert.equal(
+      (gwUnknown as unknown as { accountConcurrencyCap: (job?: { accountPlan?: string }) => number }).accountConcurrencyCap({ accountPlan: 'pro' }),
+      3,
+      'live free billing plan must override a stale queued job.accountPlan="pro" after downgrade',
+    );
+    await seedSignedInGatewayAccount(gwUnknown, freeFetcher, true, { plan: 'max' });
+    assert.equal(
+      (gwUnknown as unknown as { accountConcurrencyCap: (job?: { accountPlan?: string }) => number }).accountConcurrencyCap({ accountPlan: 'free' }),
+      4,
+      'confirmed paid tier (max) keeps the 4-slot cap',
+    );
+  } finally {
+    await gwUnknown.close();
+  }
 }));

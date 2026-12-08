@@ -152,6 +152,7 @@ type Options = {
 const DEFAULT_MAX_CONCURRENT_JOBS = 4;
 const DEFAULT_MAX_CONCURRENT_FREE_ACCOUNT_JOBS = 3;
 const DEFAULT_MAX_CONCURRENT_OTHER_JOBS = 2;
+const KNOWN_PAID_ACCOUNT_PLANS = new Set(['go', 'plus', 'pro', 'max', 'team', 'enterprise']);
 // Game asset batches routinely enqueue dozens of images and audio cues at once while active workers stay bounded by concurrency slots.
 export const DEFAULT_MAX_QUEUE_DEPTH = 100;
 const MAX_CONFIGURED_QUEUE_DEPTH = 500;
@@ -481,10 +482,13 @@ export class ModelGateway {
     if (dynamicLimit !== undefined && Number.isFinite(dynamicLimit) && dynamicLimit >= 1) {
       return Math.min(maxTotal, Math.floor(dynamicLimit));
     }
-    const rawPlan = job?.accountPlan ?? this.account.knownPlan();
-    const normalizedPlan = typeof rawPlan === 'string' ? rawPlan.trim().toLowerCase() : '';
-    const isPaidTier = normalizedPlan !== '' && normalizedPlan !== 'free';
-    return isPaidTier ? maxTotal : Math.min(maxTotal, DEFAULT_MAX_CONCURRENT_FREE_ACCOUNT_JOBS);
+    const livePlan = this.account.knownPlan();
+    const jobPlan = typeof job?.accountPlan === 'string' ? job.accountPlan.trim().toLowerCase() : '';
+    // Prefer the live billing plan over a persisted job snapshot so downgraded accounts cap at 3 immediately,
+    // and only raise to maxTotal for explicitly known paid tiers (leaving 'free', 'unknown', and empty at 3).
+    const effectivePlan = livePlan || jobPlan;
+    const isConfirmedPaid = KNOWN_PAID_ACCOUNT_PLANS.has(effectivePlan);
+    return isConfirmedPaid ? maxTotal : Math.min(maxTotal, DEFAULT_MAX_CONCURRENT_FREE_ACCOUNT_JOBS);
   }
   private defaultLaneConcurrency(provider: ProviderId, job?: Pick<GenerationJob, 'accountPlan'>): number {
     const maxTotal = Math.max(1, Math.min(20, this.options.maxConcurrentJobs ?? DEFAULT_MAX_CONCURRENT_JOBS));
