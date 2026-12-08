@@ -152,3 +152,17 @@ it('reports the earnings news exposure and source clicks without names, amounts 
   ]);
   expectAdmitted();
 });
+
+it('reports same-tab preview auto-refresh and manual refresh actions under game_action_result', () => {
+  const mine = card({ id: '3f1c2a4b-5d6e-4f70-8a9b-0c1d2e3f4a5b', source: 'mine', status: 'ready' });
+  tracking.reportGamePreviewRefresh('preview_auto_refresh', mine);
+  tracking.reportGamePreviewRefresh('preview_manual_refresh', null, mine.id);
+  tracking.reportGamePreviewRefresh('preview_manual_refresh', null, 'invalid/id with spaces');
+  expect(of('game_action_result')).toEqual([
+    expect.objectContaining({ page_name: 'creative_studio', studio_id: 'game', action: 'preview_auto_refresh', outcome: 'success', game_id: mine.id, game_source: 'mine', game_status: 'ready' }),
+    expect.objectContaining({ page_name: 'creative_studio', studio_id: 'game', action: 'preview_manual_refresh', outcome: 'success', game_id: mine.id }),
+    expect.objectContaining({ page_name: 'creative_studio', studio_id: 'game', action: 'preview_manual_refresh', outcome: 'success' }),
+  ]);
+  expect(of('game_action_result')[2]).not.toHaveProperty('game_id');
+  expectAdmitted();
+});

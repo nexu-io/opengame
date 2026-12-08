@@ -289,6 +289,11 @@ export interface CloudTrackingHandle {
     hostContext?: HostContext;
     userId?: string | null;
   }): void;
+  trackWebShareView(params: {
+    publishTarget?: string | null;
+    shareId?: string | null;
+    projectId?: string | null;
+  }): void;
   trackSuperAgentEvent(params: {
     event: CloudSuperAgentEventName;
     properties: Record<string, unknown>;
@@ -333,6 +338,7 @@ function disabledCloudTracking(reason: 'environment' | null): CloudTrackingHandl
     trackMcpOAuthResult: () => {},
     trackMcpInitializeResult: () => {},
     trackMcpPublishApproval: () => {},
+    trackWebShareView: () => {},
     trackSuperAgentEvent: () => {},
     flush: async () => null,
     shutdown: async () => {},
@@ -1346,6 +1352,20 @@ export function createCloudTracking(
           action: normalizeMcpPublishApprovalAction(action),
           decision,
           ...(safeCallerSurface ? { caller_surface: safeCallerSurface } : {}),
+          ...(safeProjectId ? { project_id: safeProjectId } : {}),
+        },
+      });
+    },
+    trackWebShareView({ publishTarget, shareId, projectId }) {
+      const safeShareId = sanitizeEntryId(shareId);
+      const safeProjectId = sanitizeCode(projectId);
+      emitServerEvent({
+        event: 'web_share_view',
+        entrypoint: 'api',
+        tracertEntrypoint: 'api',
+        properties: {
+          publish_target: normalizeMcpPublishApprovalTarget(publishTarget),
+          ...(safeShareId ? { share_id: safeShareId } : {}),
           ...(safeProjectId ? { project_id: safeProjectId } : {}),
         },
       });

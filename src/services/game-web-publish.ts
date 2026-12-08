@@ -159,20 +159,35 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
       externalUrl: `${this.origin}/share/game/${slug}/index.html` };
   }
 
-  async readFile(slug: string, path: string, options?: GameSourceReadOptions) {
+  private async readShareFile(slug: string, path: string, options?: GameSourceReadOptions) {
     const snapshot = await this.getShareSnapshot(slug);
     if (!snapshot || snapshot.status !== 'active' || (options?.revision && snapshot.revision !== options.revision)) return null;
     if (snapshot.location.shelfProjectId && !this.files.shelf) throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.');
     const asset = normalizeGamePlayAssetPath(path);
     if (!isGameWebFile(asset)) throw notFound();
     const data = await this.files.read(snapshot.location, asset, snapshot.revision);
-    return { path: asset, revision: snapshot.revision, mime: gameMimeForPath(asset),
-      data: asset === 'index.html' && snapshot.webSdkFallback ? injectWebFallbackSdkHtml(data, { gameId: snapshot.gameId }) : data };
+    return {
+      path: asset,
+      revision: snapshot.revision,
+      mime: gameMimeForPath(asset),
+      gameId: snapshot.gameId,
+      data: asset === 'index.html' && snapshot.webSdkFallback ? injectWebFallbackSdkHtml(data, { gameId: snapshot.gameId }) : data,
+    };
+  }
+
+  async readFile(slug: string, path: string, options?: GameSourceReadOptions) {
+    const file = await this.readShareFile(slug, path, options);
+    if (!file) return null;
+    return { path: file.path, revision: file.revision, mime: file.mime, data: file.data };
+  }
+
+  async readShareWithMeta(slug: string, path: string) {
+    const file = await this.readShareFile(slug, path);
+    if (!file) throw notFound();
+    return { data: file.data, projectId: file.gameId };
   }
 
   async readShare(slug: string, path: string) {
-    const file = await this.readFile(slug, path);
-    if (!file) throw notFound();
-    return file.data;
+    return (await this.readShareWithMeta(slug, path)).data;
   }
 }

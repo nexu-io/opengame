@@ -194,7 +194,16 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
             applied: true, details: { projectId, versionId: saved.revision }, cause,
           });
         }
-        return { studio: 'game', projectId, versionId: saved.revision, files: puts.map(file => file.path), studioUrl: studioUrl(options.appOrigin, projectId) };
+        const refreshed = await projects.getProject(auth, projectId).catch(() => null);
+        const status = refreshed?.status ?? project.status;
+        return {
+          studio: 'game',
+          projectId,
+          versionId: saved.revision,
+          ...(status ? { status } : {}),
+          files: puts.map(file => file.path),
+          studioUrl: studioUrl(options.appOrigin, projectId),
+        };
       }
       if (name === 'opendesign_file_read' && args.action === 'list') {
         const { revision, files } = await listShelfFilesAt(shelf, location.projectId, undefined, args.versionId === undefined ? undefined : version(args.versionId));

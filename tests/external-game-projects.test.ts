@@ -153,6 +153,7 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
   assert.equal((await studio.get(projectId)).deliveredShelfRevision, undefined);
   const saved = await call(auth, 'opendesign_file_write', write);
   assert.equal(saved.versionId, 'r2');
+  assert.equal(saved.status, 'ready');
   assert.equal(saved.studioUrl, studioUrl);
   const delivered = await studio.get(projectId);
   assert.equal(delivered.status, 'ready');

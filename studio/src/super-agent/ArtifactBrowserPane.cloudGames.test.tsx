@@ -6,6 +6,7 @@ import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../
 import type { GameCard } from '../../../shared/game-contract';
 import { I18nProvider } from '../i18n/I18n';
 import { gameApi } from '../motion/game/gameCatalog';
+import * as gameTracking from '../motion/game/gameTracking';
 import { ArtifactBrowserPane, NEW_VIEWER_TAB_ID } from './ArtifactBrowserPane';
 
 // Keep the real module surface so newly added cloud-runtime exports (such as
@@ -112,6 +113,7 @@ function ownedGamePane(status: GameCard['status'] = 'ready', deliveredShelfRevis
 describe('owned cloud game deliveries in the open preview', () => {
   it('loads a new committed revision automatically and waits for Refresh once the player interacts', async () => {
     const pane = ownedGamePane('ready', 'shelf-a');
+    const refreshSpy = vi.spyOn(gameTracking, 'reportGamePreviewRefresh');
     const card = vi.spyOn(gameApi, 'cloudCard').mockResolvedValue({ ...pane.game, updatedAt: 'new title timestamp' });
     try {
       await pane.render();
@@ -121,6 +123,7 @@ describe('owned cloud game deliveries in the open preview', () => {
       expect(card).toHaveBeenCalledTimes(2);
       expect(pane.frame()).toBe(first);
       expect(pane.signedRevisions).toEqual(['shelf-a']);
+      expect(refreshSpy).not.toHaveBeenCalled();
 
       card.mockResolvedValue({ ...pane.game, deliveredShelfRevision: 'shelf-b' });
       await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -128,6 +131,8 @@ describe('owned cloud game deliveries in the open preview', () => {
       expect(second).not.toBe(first);
       expect(second?.src).toContain('/signed/shelf-b/index.html');
       expect(pane.refresh()).toBeNull();
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(refreshSpy).toHaveBeenNthCalledWith(1, 'preview_auto_refresh', expect.objectContaining({ id: 'owned-runner' }), 'owned-runner');
 
       await act(async () => second!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
       card.mockResolvedValue({ ...pane.game, deliveredShelfRevision: 'shelf-c' });
@@ -136,9 +141,12 @@ describe('owned cloud game deliveries in the open preview', () => {
       expect(pane.frame()?.src).toContain('/signed/shelf-b/index.html');
       expect(pane.signedRevisions).toEqual(['shelf-a', 'shelf-b']);
       expect(pane.refresh()).toBeTruthy();
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
       await act(async () => pane.refresh()!.click());
       expect(pane.frame()?.src).toContain('/signed/shelf-c/index.html');
       expect(pane.refresh()).toBeNull();
+      expect(refreshSpy).toHaveBeenCalledTimes(2);
+      expect(refreshSpy).toHaveBeenNthCalledWith(2, 'preview_manual_refresh', expect.objectContaining({ id: 'owned-runner' }), 'owned-runner');
     } finally {
       await act(async () => pane.root.unmount());
     }

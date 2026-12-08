@@ -121,9 +121,15 @@ export class MotionWebPublishService {
     return { publication, deployment: publication, url: publication.url, updated };
   }
 
-  async readShare(slug: string, name: string) {
+  async readShareWithMeta(slug: string, name: string) {
     const row = isUuid(slug) ? await this.deps.store.bySlug(slug) : null;
     if (row?.targetKind !== 'motion' || row.status !== 'published') throw missing();
-    return this.deps.storage.read(row.frozenRevision, name);
+    const data = await this.deps.storage.read(row.frozenRevision, name);
+    const projectId = row.gameId.endsWith('/project') ? 'project' : row.gameId;
+    return { data, projectId };
+  }
+
+  async readShare(slug: string, name: string) {
+    return (await this.readShareWithMeta(slug, name)).data;
   }
 }

@@ -91,6 +91,17 @@ export function reportGameAction(action: Action, outcome: Outcome, game: GameCar
   send('game_action_result', { ...studio, action, outcome, ...gameFields(game) });
 }
 
+/** Same-tab preview delivery refresh: silent idle swap (`preview_auto_refresh`) or user-accepted refresh pill (`preview_manual_refresh`). */
+export function reportGamePreviewRefresh(
+  action: 'preview_auto_refresh' | 'preview_manual_refresh',
+  game?: GameCard | null,
+  fallbackGameId?: string | null,
+) {
+  rememberGameTemplate(game);
+  const id = fallbackGameId && gameId.test(fallbackGameId) ? { game_id: fallbackGameId } : {};
+  send('game_action_result', { ...studio, action, outcome: 'success', ...(game ? gameFields(game) : id) });
+}
+
 export function reportGameDetailShown(game: GameCard) {
   rememberGameTemplate(game);
   send('surface_view', { ...studio, area: 'game_detail', element: 'detail', ...gameFields(game) });

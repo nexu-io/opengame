@@ -87,7 +87,7 @@ import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPl
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { GameFeedStage } from '../motion/game/GameFeedStage';
-import { reportGameAction, reportGameClick, reportGameDetailShown, type LeaderboardOrigin } from '../motion/game/gameTracking';
+import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitStage } from './GameBuildWait';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
@@ -1374,6 +1374,7 @@ function GameProjectArtifactView({
     reloadKey,
   }));
   const hasInteractedRef = useRef(false);
+  const lastAutoRefreshKeyRef = useRef('');
   const programmaticFocusAtRef = useRef(0);
   const iframeInteractionCleanupRef = useRef<(() => void) | null>(null);
   const markUserInteracted = useCallback(() => {
@@ -1384,13 +1385,19 @@ function GameProjectArtifactView({
     const next = { artifactId: artifact.id, revision: targetPlayableRevision, shelfRevision: deliveredRevision, reloadKey };
     if (mountedState.artifactId !== artifact.id || mountedState.reloadKey !== reloadKey) {
       hasInteractedRef.current = false;
+      lastAutoRefreshKeyRef.current = '';
       setMountedState(next);
       return;
     }
     if (targetPlayableRevision && targetPlayableRevision !== mountedState.revision && !hasInteractedRef.current) {
+      const refreshKey = `${artifact.id}:${mountedState.revision}->${targetPlayableRevision}`;
+      if ((mountedState.revision || deliveredRevision) && lastAutoRefreshKeyRef.current !== refreshKey) {
+        lastAutoRefreshKeyRef.current = refreshKey;
+        reportGamePreviewRefresh('preview_auto_refresh', deliveryCard ?? gameMeta, projectId);
+      }
       setMountedState(next);
     }
-  }, [artifact.id, reloadKey, targetPlayableRevision, deliveredRevision, mountedState]);
+  }, [artifact.id, reloadKey, targetPlayableRevision, deliveredRevision, mountedState, deliveryCard, gameMeta, projectId]);
 
   // A draft becoming ready should request its delivered files on the first playable render.
   const useMountedRevision = mountedState.artifactId === artifact.id && mountedState.reloadKey === reloadKey
@@ -3945,7 +3952,10 @@ export function ArtifactBrowserPane({
         data-state="ready"
         data-compact={compactToolbar || undefined}
         aria-label={t('New version ready · Refresh')}
-        onClick={handleReload}
+        onClick={() => {
+          reportGamePreviewRefresh('preview_manual_refresh', deliveryCard ?? gameMeta?.game, activeGameProjectId);
+          handleReload();
+        }}
       >
         <span className="om-sa-game-update-dot" aria-hidden="true" />
         <RemixIcon name="refresh-line" size={13} />

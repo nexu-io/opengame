@@ -3013,8 +3013,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
     return next();
   });
-  app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin));
-  if (publication) app.route('/share/game', publicPreviewRoutes('game', publication, appOriginUrl.origin));
+  app.route('/share/motion', publicPreviewRoutes('motion', motionPublication, appOriginUrl.origin, cloudTracking));
+  if (publication) app.route('/share/game', publicPreviewRoutes('game', publication, appOriginUrl.origin, cloudTracking));
 
   // 0. Cookie-less Preview Subdomain Isolation Middleware (c5)
   //    Active whenever PREVIEW_PUBLIC_ORIGIN is configured on a distinct host.

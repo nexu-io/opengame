@@ -1165,6 +1165,7 @@ export function gameResultStatusIsLifecycle(tool: string, input?: unknown) {
   if (args.studio !== 'game') return false;
   if (tool === 'opendesign_present' && args.target === 'artifact') return true;
   if (tool === 'opendesign_project_read' && args.action === 'get') return true;
+  if (tool === 'opendesign_file_write' && args.action === 'write') return true;
   if (tool === 'opendesign_project_write' && ['create', 'update_meta', 'set_status', 'duplicate'].includes(String(args.action ?? ''))) {
     return true;
   }

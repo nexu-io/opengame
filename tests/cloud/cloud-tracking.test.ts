@@ -36,7 +36,8 @@ import type { AuthStore } from '../../src/auth/store.ts';
 import { createBrowserSession } from '../../src/auth/session.ts';
 import { createAuthRoutes, InMemoryAuthCache, InMemoryAuthStore } from '../../src/auth/index.ts';
 import { publishApprovalRoutes } from '../../src/routes/publish-approval.ts';
-import { webPublicationRoutes } from '../../src/routes/games/publication.ts';
+import { publicPreviewRoutes, webPublicationRoutes } from '../../src/routes/games/publication.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -2576,5 +2577,157 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(trApproval.id, approvalEventId);
     assert.equal(phApproval.properties.decision, 'approved');
     assert.equal(trApproval.properties.decision, 'approved');
+  });
+
+  it('extracts game_status on opendesign_file_write and tracks anonymous web_share_view only on GET index.html', async () => {
+    const sinks = createMockSinks();
+    const tracker = createCloudTracking(
+      '1.6.0',
+      {
+        ...BASE_ENV,
+        APP_PRODUCT: 'opengame',
+        APP_TRACERT_SPM_A: '11',
+      },
+      {
+        posthogFetch: sinks.posthogFetch,
+        tracertFetch: sinks.tracertFetch,
+        serviceEntrypoint: 'api',
+      },
+    );
+
+    const gameId = crypto.randomUUID();
+    const gameShareSlug = crypto.randomUUID();
+    const motionShareSlug = crypto.randomUUID();
+    const missingSlug = crypto.randomUUID();
+
+    // P1-1: external MCP opendesign_file_write returning post-refresh lifecycle status
+    tracker.trackMcpToolFinished({
+      canonicalToolName: 'opendesign_file_write',
+      publicToolName: 'opendesign_file_write',
+      rawToolName: 'opendesign_file_write',
+      args: { studio: 'game', action: 'write', projectId: gameId },
+      result: { studio: 'game', projectId: gameId, versionId: 'r2', status: 'ready' },
+      callerSurface: 'external_mcp',
+      hostContext: { host_agent: 'codex', host_agent_source: 'mcp_client_info', mcp_client_name: 'codex' },
+      accepted: true,
+      outcome: 'success',
+      durationMs: 120,
+      userId: 'amr_user_p1_01',
+    });
+    tracker.trackMcpToolFinished({
+      canonicalToolName: 'opendesign_file_write',
+      publicToolName: 'opendesign_file_write',
+      rawToolName: 'opendesign_file_write',
+      args: { studio: 'game', action: 'write', projectId: gameId },
+      result: { studio: 'game', projectId: gameId, versionId: 'r1', status: 'draft' },
+      callerSurface: 'external_mcp',
+      accepted: true,
+      outcome: 'success',
+      durationMs: 80,
+      userId: 'amr_user_p1_01',
+    });
+    // Desktop-style write result without status omits game_status cleanly.
+    tracker.trackMcpToolFinished({
+      canonicalToolName: 'opendesign_file_write',
+      publicToolName: 'opendesign_file_write',
+      rawToolName: 'opendesign_file_write',
+      args: { studio: 'game', action: 'write', projectId: gameId },
+      result: { studio: 'game', projectId: gameId, versionId: 'r3' },
+      callerSurface: 'studio_super_agent',
+      accepted: true,
+      outcome: 'success',
+      durationMs: 50,
+      userId: 'amr_user_p1_01',
+    });
+
+    // P1-3: public share entry document visit tracking (cookie-less, anonymous)
+    const shareOrigin = 'https://share.opengame.test';
+    const appOrigin = 'https://app.opengame.test';
+    const gameShareApp = new Hono().route(
+      '/share/game',
+      publicPreviewRoutes(
+        'game',
+        {
+          origin: shareOrigin,
+          async readShare(slug, name) {
+            return (await this.readShareWithMeta!(slug, name)).data;
+          },
+          async readShareWithMeta(slug, name) {
+            if (slug !== gameShareSlug) throw new CloudError('NOT_FOUND', 'Share not found.');
+            if (name === 'index.html') return { data: Buffer.from('<!doctype html><title>Play</title>'), projectId: gameId };
+            if (name === 'game.js') return { data: Buffer.from('console.log("ok");'), projectId: gameId };
+            throw new CloudError('NOT_FOUND', 'Asset not found.');
+          },
+        },
+        appOrigin,
+        tracker,
+      ),
+    );
+    const motionShareApp = new Hono().route(
+      '/share/motion',
+      publicPreviewRoutes(
+        'motion',
+        {
+          origin: shareOrigin,
+          async readShare(slug, name) {
+            return (await this.readShareWithMeta!(slug, name)).data;
+          },
+          async readShareWithMeta(slug, name) {
+            if (slug !== motionShareSlug || name !== 'index.html') throw new CloudError('NOT_FOUND', 'Motion share not found.');
+            return { data: Buffer.from('<!doctype html><title>Motion</title>'), projectId: 'project' };
+          },
+        },
+        appOrigin,
+        tracker,
+      ),
+    );
+
+    const gameIndexRes = await gameShareApp.request(`${shareOrigin}/share/game/${gameShareSlug}/index.html`);
+    assert.equal(gameIndexRes.status, 200);
+    // Sub-assets, HEAD probes, and 404s must NOT emit web_share_view.
+    const gameJsRes = await gameShareApp.request(`${shareOrigin}/share/game/${gameShareSlug}/game.js`);
+    assert.equal(gameJsRes.status, 200);
+    const gameHeadRes = await gameShareApp.request(`${shareOrigin}/share/game/${gameShareSlug}/index.html`, { method: 'HEAD' });
+    assert.equal(gameHeadRes.status, 200);
+    const missingRes = await gameShareApp.request(`${shareOrigin}/share/game/${missingSlug}/index.html`);
+    assert.equal(missingRes.status, 404);
+    const motionIndexRes = await motionShareApp.request(`${shareOrigin}/share/motion/${motionShareSlug}/index.html`);
+    assert.equal(motionIndexRes.status, 200);
+
+    await tracker.flush({ timeoutMs: 3000 });
+    await tracker.shutdown({ timeoutMs: 3000 });
+
+    const phTools = sinks.posthogEvents.filter((ev) => ev.event === 'mcp_tool_finished');
+    const trTools = sinks.tracertEvents.filter((ev) => ev.event === 'mcp_tool_finished');
+    assert.equal(phTools.length, 3);
+    assert.equal(trTools.length, 3);
+    assert.deepEqual(
+      phTools.map((ev) => [ev.properties.tool_name, ev.properties.raw_tool_name, ev.properties.game_id, ev.properties.game_status ?? null]),
+      [
+        ['motion_game_write_files', 'opendesign_file_write', gameId, 'ready'],
+        ['motion_game_write_files', 'opendesign_file_write', gameId, 'draft'],
+        ['motion_game_write_files', 'opendesign_file_write', gameId, null],
+      ],
+    );
+    assert.equal(trTools[0]?.properties.game_status, 'ready');
+    assert.equal(trTools[1]?.properties.game_status, 'draft');
+    assert.equal(trTools[2]?.properties.game_status, undefined);
+
+    const phViews = sinks.posthogEvents.filter((ev) => ev.event === 'web_share_view');
+    const trViews = sinks.tracertEvents.filter((ev) => ev.event === 'web_share_view');
+    assert.equal(phViews.length, 2);
+    assert.equal(trViews.length, 2);
+    assert.equal(phViews[0]?.uuid, trViews[0]?.id);
+    assert.equal(phViews[1]?.uuid, trViews[1]?.id);
+    assert.equal(phViews[0]?.properties.publish_target, 'game');
+    assert.equal(phViews[0]?.properties.share_id, gameShareSlug);
+    assert.equal(phViews[0]?.properties.project_id, gameId);
+    assert.equal(phViews[0]?.properties.entrypoint, 'api');
+    assert.equal(phViews[0]?.properties.user_id, undefined);
+    assert.equal(trViews[0]?.identity.user_id, null);
+    assert.ok(trViews[0]?.identity.anonymous_id);
+    assert.equal(phViews[1]?.properties.publish_target, 'motion');
+    assert.equal(phViews[1]?.properties.share_id, motionShareSlug);
+    assert.equal(phViews[1]?.properties.project_id, 'project');
   });
 });
