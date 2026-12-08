@@ -81,3 +81,16 @@ export {
   type OpenPaaSPortGraphResult,
   type OpenPaaSRuntime3CheckDescriptor,
 } from './openpaas-port.ts';
+export {
+  MINIGAME_BRIDGE_SCRIPT_FILE,
+  MINIGAME_ADS_CONFIG_FILE,
+  buildMiniGameAdsConfig,
+  countConfiguredMiniGameUnits,
+  buildMiniGameBridgeScript,
+  injectMiniGameBridgeHtml,
+  hasMiniGameBridgeRequire,
+  type MiniGameBridgePlatform,
+  type MiniGameBridgeOptions,
+  type MiniGameAdsConfigEntry,
+  type MiniGameAdsConfigFile,
+} from './minigame-bridge.ts';

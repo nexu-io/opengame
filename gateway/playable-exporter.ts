@@ -46,6 +46,14 @@ import {
   restoreOpenPaaSVfsRequires,
   type OpenPaaSRuntime3Status,
 } from '../shared/game-sdk/openpaas-port.ts';
+import {
+  buildMiniGameAdsConfig,
+  buildMiniGameBridgeScript,
+  countConfiguredMiniGameUnits,
+  injectMiniGameBridgeHtml,
+  MINIGAME_ADS_CONFIG_FILE,
+  MINIGAME_BRIDGE_SCRIPT_FILE,
+} from '../shared/game-sdk/minigame-bridge.ts';
 import type { GameAdPlacement } from '../shared/game-sdk/schema.ts';
 import { hasExecutableBridgeScript } from '../packages/opengame-sdk/src/bridges/common.ts';
 
@@ -680,33 +688,109 @@ export async function buildChannelExportPackage(
   const slug = safeAsciiSlug(options.slug);
   const fileMap = new Map<string, Buffer>(entries.map(e => [e.path.replace(/\\/g, '/').replace(/^\/+/, ''), e.data]));
 
-  if (options.format === 'taptap' || options.format === 'douyin_minigame') {
+  if (options.format === 'taptap') {
     const html = fileMap.get('index.html')?.toString('utf8') ?? '';
     const external = scanExternalUrls(html, []);
-    const zipEntries = options.format === 'taptap'
-      ? [...fileMap.entries()].map(([rel, data]) => ({ name: `${slug}/${rel}`, data }))
-      : [...fileMap.entries()].map(([rel, data]) => ({ name: rel, data }));
+    const zipEntries = [...fileMap.entries()].map(([rel, data]) => ({ name: `${slug}/${rel}`, data }));
     const data = buildDeflatedZip(zipEntries);
-    const limitBytes = options.format === 'douyin_minigame' ? 8 * 1024 * 1024 : undefined;
     const checks: ExportCheck[] = [
       {
         id: 'package_size',
         label: 'Package size',
-        tone: !limitBytes || data.length <= limitBytes ? 'ok' : 'fail',
-        detail: limitBytes
-          ? `${data.length} B / ${limitBytes} B (${(limitBytes / (1024 * 1024)).toFixed(0)} MB cap)`
-          : `${data.length} B`,
+        tone: 'ok',
+        detail: `${data.length} B`,
       },
       {
         id: 'entry_layout',
         label: 'Zip entry layout',
         tone: fileMap.has('index.html') ? 'ok' : 'fail',
-        detail: options.format === 'taptap' ? `${slug}/index.html (single ASCII folder)` : 'index.html at zip root',
+        detail: `${slug}/index.html (single ASCII folder)`,
       },
       {
         id: 'external_resources',
         label: 'External resources',
-        tone: external.length === 0 ? 'ok' : options.format === 'taptap' ? 'warn' : 'fail',
+        tone: external.length === 0 ? 'ok' : 'warn',
+        detail: external.length === 0 ? 'None' : `Found external hosts: ${external.join(', ')}`,
+      },
+    ];
+    return {
+      fileName: `${slug}-${options.format}.zip`,
+      mimeType: 'application/zip',
+      data,
+      bytes: data.length,
+      limitBytes: undefined,
+      format: options.format,
+      passed: checks.every(c => c.tone !== 'fail'),
+      checks,
+    };
+  }
+
+  if (options.format === 'douyin_minigame') {
+    const hasIndex = fileMap.has('index.html');
+    const rawHtml = fileMap.get('index.html')?.toString('utf8') ?? '';
+    const rewrittenHtml = hasIndex ? injectMiniGameBridgeHtml(rawHtml) : '';
+    const stageMap = new Map<string, Buffer>(fileMap);
+    if (hasIndex) {
+      stageMap.set('index.html', Buffer.from(rewrittenHtml, 'utf8'));
+    }
+    const bridgeOpts = {
+      platform: 'douyin' as const,
+      gameId: options.gameId || options.slug,
+      placements: options.placements ?? [],
+      defaultRewardedUnitId: options.rewardedUnitId?.trim() || undefined,
+      defaultInterstitialUnitId: options.interstitialUnitId?.trim() || undefined,
+      defaultBannerUnitId: options.bannerUnitId?.trim() || undefined,
+    };
+    const adsConfig = buildMiniGameAdsConfig(bridgeOpts);
+    const configuredUnits = countConfiguredMiniGameUnits(adsConfig);
+    if (!stageMap.has(MINIGAME_BRIDGE_SCRIPT_FILE)) {
+      stageMap.set(MINIGAME_BRIDGE_SCRIPT_FILE, Buffer.from(buildMiniGameBridgeScript(bridgeOpts), 'utf8'));
+    }
+    if (!stageMap.has(MINIGAME_ADS_CONFIG_FILE)) {
+      stageMap.set(MINIGAME_ADS_CONFIG_FILE, Buffer.from(`${JSON.stringify(adsConfig, null, 2)}\n`, 'utf8'));
+    }
+
+    const external = scanExternalUrls(rewrittenHtml, []);
+    const zipEntries = [...stageMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([rel, data]) => ({ name: rel, data }));
+    const data = buildDeflatedZip(zipEntries);
+    const limitBytes = 8 * 1024 * 1024;
+    const bridgeIncluded = stageMap.has(MINIGAME_BRIDGE_SCRIPT_FILE)
+      && (!hasIndex || hasExecutableBridgeScript(rewrittenHtml, `./${MINIGAME_BRIDGE_SCRIPT_FILE}`));
+    const checks: ExportCheck[] = [
+      {
+        id: 'package_size',
+        label: 'Package size',
+        tone: data.length <= limitBytes ? 'ok' : 'fail',
+        detail: `${data.length} B / ${limitBytes} B (8 MB cap)`,
+      },
+      {
+        id: 'entry_layout',
+        label: 'Zip entry layout',
+        tone: hasIndex ? 'ok' : 'fail',
+        detail: 'index.html at zip root',
+      },
+      {
+        id: 'bridge_sdk',
+        label: 'Douyin MiniGame SDK bridge',
+        tone: bridgeIncluded ? 'ok' : 'fail',
+        detail: bridgeIncluded
+          ? `${MINIGAME_BRIDGE_SCRIPT_FILE} and ${MINIGAME_ADS_CONFIG_FILE} bundled`
+          : `Missing ${MINIGAME_BRIDGE_SCRIPT_FILE} injection in index.html`,
+      },
+      {
+        id: 'ad_units',
+        label: 'Douyin ad units',
+        tone: configuredUnits > 0 ? 'ok' : 'warn',
+        detail: configuredUnits > 0
+          ? `${configuredUnits} ad unit ID(s) bound`
+          : 'No adUnitId set yet: ad calls stay disabled until configured',
+      },
+      {
+        id: 'external_resources',
+        label: 'External resources',
+        tone: external.length === 0 ? 'ok' : 'fail',
         detail: external.length === 0 ? 'None' : `Found external hosts: ${external.join(', ')}`,
       },
     ];
