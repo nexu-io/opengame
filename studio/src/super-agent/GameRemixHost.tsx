@@ -23,6 +23,7 @@ import { reportGameRemixClick, reportGameRemixResult, reportGameRemixShown } fro
 import type { GameCard, GameCustomization } from '../../../shared/game-contract';
 import type { SuperAgentActionCard, SuperAgentArtifact } from '../../../shared/super-agent';
 import { GameRemixPanel } from './GameRemixPanel';
+import { useGameReplayGuard } from './GameReplayGuard';
 
 export type GameRemixOverrides = GameCustomization;
 
@@ -298,6 +299,8 @@ export function GameRemixHost({
   // stored until the thumb is let go (the slider's commit), so a drag is not one storage write per step.
   const [preview, setPreview] = useState<{ gameId: string; selection: GameSkinSelection } | null>(null);
   const selection = preview && preview.gameId === gameId && storedSelection ? preview.selection : storedSelection;
+  const replayGuard = useGameReplayGuard(mode && template ? gameId : null, template && selection ? allParams(template, selection) : {});
+  const replayBlocked = replayGuard.blocked;
   const [compare, setCompare] = useState<'mine' | 'original'>('mine');
   const [cleared, setCleared] = useState<GameRemixEvent | null>(null);
   const [makeState, setMakeState] = useState<'idle' | 'busy' | 'error'>('idle');
@@ -365,7 +368,7 @@ export function GameRemixHost({
   }, [cloud, copy, gameId, metadata, template]);
 
   const runMakeMine = useCallback(async () => {
-    if (!template || !selection || !onMakeMine) return;
+    if (!template || !selection || !onMakeMine || replayBlocked) return;
     setMakeState('busy');
     setPendingMakeMine(null);
     try {
@@ -374,11 +377,11 @@ export function GameRemixHost({
     } catch {
       setMakeState('error');
     }
-  }, [onMakeMine, selection, template]);
+  }, [onMakeMine, replayBlocked, selection, template]);
 
   // Sign-in finished while "make it mine" was waiting: continue with the same look and numbers.
   useEffect(() => {
-    if (!pendingHere || makeState === 'busy') return;
+    if (!pendingHere || makeState === 'busy' || replayBlocked || replayGuard.discovering) return;
     if (signedIn) {
       setResumed(true);
       void runMakeMine();
@@ -392,7 +395,7 @@ export function GameRemixHost({
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [forcedSignedOut, makeState, pendingHere, runMakeMine, signedIn]);
+  }, [forcedSignedOut, makeState, pendingHere, replayBlocked, replayGuard.discovering, runMakeMine, signedIn]);
 
   const touchedNow = Boolean(mode && template && selection && !isOriginalSelection(template, selection));
   useEffect(() => { if (touchedNow) setEngagedFor(gameId); }, [gameId, touchedNow]);
@@ -481,7 +484,7 @@ export function GameRemixHost({
   ) : null;
 
   const handleMakeMine = () => {
-    if (!template) return;
+    if (!template || replayBlocked) return;
     reportGameRemixClick('make_mine', templateGame ?? null, selection?.skinId);
     if (!signedIn) {
       setPendingMakeMine(template.id);
@@ -514,6 +517,7 @@ export function GameRemixHost({
           title={artifact.title}
           template={template}
           selection={selection}
+          replayGuard={replayGuard}
           cleared={cleared}
           onPreviewSelection={next => { inPlayRef.current = true; setCompare('mine'); setPreview({ gameId, selection: next }); }}
           onChangeSelection={next => {

@@ -1083,7 +1083,7 @@ export async function dispatchKernelTool(
           });
         }
         if (action === 'tune') {
-          const tuneSubActions = ['get', 'apply_draft', 'propose_presets', 'commit', 'reset'];
+          const tuneSubActions = ['get', 'apply_draft', 'propose_presets', 'commit', 'reset', 'mechanic', 'mechanic_verify'];
           const inferredSub = inferGameTuneSubAction(params);
           const { value: sub, rest } = resolveValidatedSubAction(params, {
             allowedKeys: ['subAction', 'action'],

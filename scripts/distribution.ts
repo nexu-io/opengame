@@ -848,7 +848,7 @@ export async function distributionFiles(profile: string, include: (file: string)
         if (/^studio\/(?:build|public)\//.test(file) && /\.(?:gif|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac|aac)$/i.test(file) && !files.includes(file)) {
           throw new Error(`Unregistered Studio media: ${file}. Host optional previews and load them on demand. Add required offline media to scripts/distribution.ts with its runtime purpose.`);
         }
-        if (file.startsWith('templates/games/') || file.startsWith('templates/game-kits/') || extensions.test(entry.name)) files.push(file);
+        if (file.startsWith('templates/games/') || file.startsWith('templates/game-kits/') || file.startsWith('templates/mechanics/') || extensions.test(entry.name)) files.push(file);
       }
     }
   }

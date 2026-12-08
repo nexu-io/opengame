@@ -112,10 +112,12 @@ export const gameTools = [
   { name:'openmotion_game_set_status',title:'OpenMotion · Set Game Status',description:'Set a workspace game to building, ready or failed. Ready alone does not establish validation or publication.',inputSchema:object({id,status:{enum:['building','ready','failed']}},['id','status']),annotations:{...writes,idempotentHint:true} },
   { name:'openmotion_game_publish',title:'OpenMotion · Publish Game',description:'Revalidate and list a workspace game in the local game market. Requires authorized local publication. Returns three short nextSteps prompts derived from design/plan.md when available, playUrl, non-blocking warnings for a prompt-like title or missing cover and, for multiplayer, roomInviteUrlPattern. Local workspace catalog only (for public HTTPS share links to send teammates or friends, call opendesign_publish(target="cloud_web", action="publish", studio="game", projectId) or openmotion_assets_use(action="web_publish", webPublish={command:"publish", targetKind:"game", targetId})); room simulation is ephemeral in one local process and starts after join/start. Joined messages include a session reconnectToken: return it on join within 30 seconds to reclaim a disconnected seat; running rooms accept late joins up to maxPlayers.',inputSchema:object({id},['id']),annotations:destructiveActionAnnotations },
   { name:'openmotion_game_tune', title:'OpenMotion · Live Game Tuning',
-    description:'Inspect or live-tune numeric and boolean feel parameters declared in a game\'s tuning.json without reloading the preview or rewriting source JS. Use action="get" to inspect schema/current values, action="apply_draft" with patch (and optional focusIds/note) to push live values and render an inline focused tuning card in chat, action="propose_presets" to offer 2–3 named feel presets for instant A/B testing, action="commit" to save tuning.json at the current project revision (include the full intended patch for a Shelf commit), or action="reset" to restore saved values.',
+    description:'Inspect or live-tune numeric and boolean feel parameters declared in a game\'s tuning.json without reloading the preview or rewriting source JS. Use action="get" to inspect schema/current values, action="apply_draft" with patch (and optional focusIds/note) to push live values and render an inline focused tuning card in chat, action="propose_presets" to offer 2–3 named feel presets for instant A/B testing, action="commit" to save tuning.json at the current project revision (include the full intended patch for a Shelf commit), or action="reset" to restore saved values. For supported Remix templates or copies, action="mechanic" reads presets and action="mechanic_verify" checks replays and proposed numbers without saving.',
     inputSchema:object({
       id,
-      action:{enum:['get','apply_draft','propose_presets','commit','reset']},
+      action:{enum:['get','apply_draft','propose_presets','commit','reset','mechanic','mechanic_verify']},
+      params:{type:'object',additionalProperties:{type:'number'},description:'Remix parameter values for mechanic_verify.'},
+      simulateBroken:{type:'boolean',description:'Inject a simulated rule failure into the mechanic report.'},
       patch:{type:'object',additionalProperties:{oneOf:[{type:'number'},{type:'boolean'}]},description:'Parameter id to target value map (clamped to tuning.json min/max).'},
       focusIds:{type:'array',maxItems:8,items:{type:'string',maxLength:64},description:'Focused 2–5 parameter ids to surface in the inline chat tuning card.'},
       presets:{type:'object',additionalProperties:{type:'object',properties:{label:{type:'string',minLength:1,maxLength:48},description:{type:'string',maxLength:160},values:{type:'object',additionalProperties:{oneOf:[{type:'number'},{type:'boolean'}]}}},required:['label','values'],additionalProperties:false},description:'Named feel presets for instant A/B switching.'},
@@ -268,7 +270,7 @@ export function gameToolAnnotations(name: string, args: unknown) {
   if (name === 'openmotion_game_customize') return (args as { subAction?: unknown } | null)?.subAction === 'get' ? reads : destructiveActionAnnotations;
   if (name === 'openmotion_game_tune') {
     const action = (args as { action?: unknown } | null)?.action;
-    return action === 'get' ? reads : destructiveActionAnnotations;
+    return ['get', 'mechanic', 'mechanic_verify'].includes(String(action)) ? reads : destructiveActionAnnotations;
   }
   if (name !== 'openmotion_game_wechat') return undefined;
   const action = (args as { action?: unknown } | null)?.action;

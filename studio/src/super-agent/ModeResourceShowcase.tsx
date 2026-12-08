@@ -30,6 +30,7 @@ import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData'
 import { cinemaTemplates } from '../motion/cinemaTemplates';
 import { gptImageStory, seedanceStory } from '../motion/exploreModelStories';
 import { GameCommunityFeed } from '../motion/game/GameCommunityFeed';
+import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
 import { DesignModuleDeck } from './DesignModuleDeck';
@@ -2063,7 +2064,7 @@ export function ModeResourceShowcase({
     return (
       <GameCommunityFeed
         signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
-        onRequireSignIn={communityChrome?.openAccountSettings}
+        onRequireSignIn={() => void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings)}
         games={publishedGameTemplates}
         getGameTitle={game => localizedGameTitle(game, locale)}
         onPlayGame={game => playShowcaseGame(game)}

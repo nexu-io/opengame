@@ -159,11 +159,20 @@ export function injectGameShareMetadata(
   if (!hasMetaTag(nextHtml, 'property', 'og:title')) {
     tagsToInject.push(`<meta property="og:title" content="${safeOgTitle}" />`);
   }
+  if (!hasMetaTag(nextHtml, 'name', 'description')) {
+    tagsToInject.push(`<meta name="description" content="${safeDescription}" />`);
+  }
   if (!hasMetaTag(nextHtml, 'property', 'og:description')) {
     tagsToInject.push(`<meta property="og:description" content="${safeDescription}" />`);
   }
   if (!hasMetaTag(nextHtml, 'property', 'og:image')) {
     tagsToInject.push(`<meta property="og:image" content="${safeOgImage}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:image:secure_url')) {
+    tagsToInject.push(`<meta property="og:image:secure_url" content="${safeOgImage}" />`);
+  }
+  if (!hasMetaTag(nextHtml, 'property', 'og:image:alt')) {
+    tagsToInject.push(`<meta property="og:image:alt" content="${escapeHtmlAttr(baseTitle)}" />`);
   }
   if (!hasMetaTag(nextHtml, 'name', 'twitter:card')) {
     tagsToInject.push('<meta name="twitter:card" content="summary_large_image" />');

@@ -218,7 +218,7 @@ it('signs in with OpenDesign in-place and automatically deploys and copies the l
 
   expect(fetchCalls).toContain('POST /motion-api/settings/account/login');
   expect(fetchCalls).toContain('POST /motion-api/web-publish/game/g1');
-  expect(writeText).toHaveBeenCalledWith(shareUrl);
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining(shareUrl));
   expect(popover.textContent).toContain(shareUrl);
   expect(popover.textContent).toContain('Share link copied');
   expect(notifications).toContain('Deployed and copied share link');
@@ -567,7 +567,7 @@ it('publishes, copies, updates, closes and reopens a Motion preview with the bro
     await flushUi();
   }
   await click('button', 'Publish preview & copy link');
-  expect(copy).toHaveBeenCalledWith(url);
+  expect(copy).toHaveBeenCalledWith(expect.stringContaining(url));
   expect(document.querySelector('a[aria-label="Open in new window"]')?.getAttribute('href')).toBe(url);
   freshness = 'outdated';
   await click('button[aria-label="Refresh status"]');
@@ -764,7 +764,7 @@ it('does not claim clipboard success when async post-publish copy is rejected, s
   await flushUi();
 
   expect(writeText).toHaveBeenCalledTimes(2);
-  expect(writeText).toHaveBeenNthCalledWith(2, shareUrl);
+  expect(writeText).toHaveBeenNthCalledWith(2, expect.stringContaining(shareUrl));
   expect(copyBtn.textContent).toContain('Share link copied');
   expect(confirmBanner.getAttribute('data-state')).toBe('copied');
   expect(notifications.map(n => n.message)).toContain('Share link copied');

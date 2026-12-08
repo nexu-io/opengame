@@ -92,6 +92,7 @@ import { GameBuildWaitStage } from './GameBuildWait';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { GameRemixHost, type GameRemixOverrides } from './GameRemixHost';
+import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { readRemixSpec } from '../motion/game/gameSkins';
 import type { FeedTransitionDirection } from '../motion/game/gameFeedEngine';
 import { isMultiplayerGameArtifact, isPlayableGameCopy } from '../motion/game/gameSuperAgent';
@@ -5315,7 +5316,7 @@ export function ArtifactBrowserPane({
             onMakeMine={toolbarGameAction ? overrides => toolbarGameAction(activeArtifact, overrides) : undefined}
             onSendPrompt={onSendGamePrompt ? prompt => onSendGamePrompt(activeArtifact, prompt) : undefined}
             onShare={() => viewerRef.current?.querySelector<HTMLButtonElement>('.om-sa-share-trigger')?.click()}
-            onSignIn={onOpenAccountSettings}
+            onSignIn={() => void startDirectAccountSignIn('game_remix_signin', onOpenAccountSettings)}
             onOpenCardSettings={onOpenActionCardSettings}
           >
           <GameProjectArtifactView

@@ -592,7 +592,7 @@ export function getKernelTool(name: string): KernelToolDefinition | undefined {
 const CONTROL_PARAM_KEYS = ['action', 'subAction', 'command', 'operation'] as const;
 
 const GAME_STUDIO_ACTION_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
-  tune: ['subAction', 'patch', 'focusIds', 'presets', 'presetId', 'note'],
+  tune: ['subAction', 'patch', 'focusIds', 'presets', 'presetId', 'note', 'simulateBroken'],
   trailer: ['subAction', 'mode'],
   export: ['format', 'network', 'ios', 'android', 'lang', 'difficulty', 'ctaText', 'startLevel', 'mode', 'outputPath'],
   capture_cover: ['room', 'actions', 'delayMs', 'waitForReadyMs'],

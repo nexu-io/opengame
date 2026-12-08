@@ -442,7 +442,13 @@
     "Design scenarios": "设计场景",
     "High-detail 1K/2K images and edits, up to 5 references": "高细节 1K/2K 出图与改图，最多 5 张参考图",
     "Random inspiration": "随机灵感",
-    "Quick start prompts": "快速开始灵感"
+    "Quick start prompts": "快速开始灵感",
+    "Scan to play on phone": "手机扫码直接玩",
+    "Scan with your phone camera to open directly": "打开手机相机扫一扫，立即在手机上试玩",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "我刚用 OpenDesign 做了一个可玩小游戏《{title}》，点开就能直接玩：{url}",
+    "Play my new game made with OpenDesign: {url}": "我刚用 OpenDesign 做了一个可玩小游戏，点开就能直接玩：{url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "我刚用 OpenDesign 做了《{title}》，点开看看：{url}",
+    "Check out what I made with OpenDesign: {url}": "我刚用 OpenDesign 做了一个新作品，点开看看：{url}"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -887,7 +893,13 @@
     "Design scenarios": "デザインシーン",
     "High-detail 1K/2K images and edits, up to 5 references": "高精細な 1K/2K 画像生成と編集、参照画像は最大 5 枚",
     "Random inspiration": "ランダムなアイデア",
-    "Quick start prompts": "クイックスタートの例"
+    "Quick start prompts": "クイックスタートの例",
+    "Scan to play on phone": "スマホでスキャンしてプレイ",
+    "Scan with your phone camera to open directly": "スマホのカメラで読み取るとそのまま遊べます",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "OpenDesign で遊べるミニゲーム「{title}」を作りました。すぐプレイできます：{url}",
+    "Play my new game made with OpenDesign: {url}": "OpenDesign で遊べるミニゲームを作りました。すぐプレイできます：{url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "OpenDesign で「{title}」を作りました。ぜひ見てみてください：{url}",
+    "Check out what I made with OpenDesign: {url}": "OpenDesign で新しい作品を作りました。ぜひ見てみてください：{url}"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1332,7 +1344,13 @@
     "Design scenarios": "디자인 시나리오",
     "High-detail 1K/2K images and edits, up to 5 references": "고디테일 1K/2K 이미지 생성·편집, 참조 이미지 최대 5장",
     "Random inspiration": "랜덤 아이디어",
-    "Quick start prompts": "빠른 시작 프롬프트"
+    "Quick start prompts": "빠른 시작 프롬프트",
+    "Scan to play on phone": "모바일 QR로 바로 플레이",
+    "Scan with your phone camera to open directly": "휴대폰 카메라로 스캔하면 바로 열립니다",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "OpenDesign으로 플레이 가능한 게임 \"{title}\"을 만들었어요. 바로 플레이해 보세요: {url}",
+    "Play my new game made with OpenDesign: {url}": "OpenDesign으로 플레이 가능한 새 게임을 만들었어요. 바로 플레이해 보세요: {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "OpenDesign으로 만든 \"{title}\"을 확인해 보세요: {url}",
+    "Check out what I made with OpenDesign: {url}": "OpenDesign으로 만든 새 작품을 확인해 보세요: {url}"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1777,7 +1795,13 @@
     "Design scenarios": "Design-Szenarien",
     "High-detail 1K/2K images and edits, up to 5 references": "Detailreiche 1K/2K-Bilder und -Bearbeitung, bis zu 5 Referenzen",
     "Random inspiration": "Zufällige Inspiration",
-    "Quick start prompts": "Schnellstart-Prompts"
+    "Quick start prompts": "Schnellstart-Prompts",
+    "Scan to play on phone": "Auf dem Handy scannen",
+    "Scan with your phone camera to open directly": "Mit der Handykamera scannen, um direkt zu öffnen",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Spiele „{title}“ — ich habe dieses spielbare Spiel mit OpenDesign erstellt: {url}",
+    "Play my new game made with OpenDesign: {url}": "Spiele mein neues Spiel, erstellt mit OpenDesign: {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "Schau dir „{title}“ an, erstellt mit OpenDesign: {url}",
+    "Check out what I made with OpenDesign: {url}": "Schau dir an, was ich mit OpenDesign erstellt habe: {url}"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2222,7 +2246,13 @@
     "Design scenarios": "Scénarios de design",
     "High-detail 1K/2K images and edits, up to 5 references": "Images et retouches 1K/2K très détaillées, jusqu’à 5 références",
     "Random inspiration": "Inspiration aléatoire",
-    "Quick start prompts": "Idées de démarrage rapide"
+    "Quick start prompts": "Idées de démarrage rapide",
+    "Scan to play on phone": "Scanner sur mobile",
+    "Scan with your phone camera to open directly": "Scannez avec votre téléphone pour ouvrir directement",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Jouez à « {title} » — j’ai créé ce jeu jouable avec OpenDesign : {url}",
+    "Play my new game made with OpenDesign: {url}": "Jouez à mon nouveau jeu créé avec OpenDesign : {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "Découvrez « {title} » créé avec OpenDesign : {url}",
+    "Check out what I made with OpenDesign: {url}": "Découvrez ce que j’ai créé avec OpenDesign : {url}"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2667,7 +2697,13 @@
     "Design scenarios": "Сценарии дизайна",
     "High-detail 1K/2K images and edits, up to 5 references": "Детальные изображения и правки 1K/2K, до 5 референсов",
     "Random inspiration": "Случайная идея",
-    "Quick start prompts": "Быстрые идеи для старта"
+    "Quick start prompts": "Быстрые идеи для старта",
+    "Scan to play on phone": "Открыть на телефоне по QR",
+    "Scan with your phone camera to open directly": "Наведите камеру телефона, чтобы сразу запустить",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Сыграйте в «{title}» — я сделал эту игру в OpenDesign: {url}",
+    "Play my new game made with OpenDesign: {url}": "Сыграйте в мою новую игру, созданную в OpenDesign: {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "Посмотрите «{title}», создано в OpenDesign: {url}",
+    "Check out what I made with OpenDesign: {url}": "Посмотрите, что я создал в OpenDesign: {url}"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3112,7 +3148,13 @@
     "Design scenarios": "Escenarios de diseño",
     "High-detail 1K/2K images and edits, up to 5 references": "Imágenes y ediciones 1K/2K muy detalladas, hasta 5 referencias",
     "Random inspiration": "Inspiración aleatoria",
-    "Quick start prompts": "Ideas de inicio rápido"
+    "Quick start prompts": "Ideas de inicio rápido",
+    "Scan to play on phone": "Escanear en el móvil",
+    "Scan with your phone camera to open directly": "Escanea con la cámara del móvil para abrir al instante",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Juega a \"{title}\" — creé este juego jugable con OpenDesign: {url}",
+    "Play my new game made with OpenDesign: {url}": "Juega a mi nuevo juego creado con OpenDesign: {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "Mira \"{title}\", creado con OpenDesign: {url}",
+    "Check out what I made with OpenDesign: {url}": "Mira lo que creé con OpenDesign: {url}"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3557,7 +3599,13 @@
     "Design scenarios": "Cenários de design",
     "High-detail 1K/2K images and edits, up to 5 references": "Imagens e edições 1K/2K com muitos detalhes, até 5 referências",
     "Random inspiration": "Inspiração aleatória",
-    "Quick start prompts": "Ideias de início rápido"
+    "Quick start prompts": "Ideias de início rápido",
+    "Scan to play on phone": "Escanear no celular",
+    "Scan with your phone camera to open directly": "Aponte a câmera do celular para abrir na hora",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Jogue \"{title}\" — criei este jogo jogável com o OpenDesign: {url}",
+    "Play my new game made with OpenDesign: {url}": "Jogue meu novo jogo criado com o OpenDesign: {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "Confira \"{title}\", criado com o OpenDesign: {url}",
+    "Check out what I made with OpenDesign: {url}": "Confira o que eu criei com o OpenDesign: {url}"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4002,7 +4050,13 @@
     "Design scenarios": "Scenari di design",
     "High-detail 1K/2K images and edits, up to 5 references": "Immagini e modifiche 1K/2K ricche di dettagli, fino a 5 riferimenti",
     "Random inspiration": "Ispirazione casuale",
-    "Quick start prompts": "Spunti rapidi"
+    "Quick start prompts": "Spunti rapidi",
+    "Scan to play on phone": "Scansiona su telefono",
+    "Scan with your phone camera to open directly": "Inquadra con la fotocamera per aprire subito",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Gioca a \"{title}\" — ho creato questo gioco giocabile con OpenDesign: {url}",
+    "Play my new game made with OpenDesign: {url}": "Gioca al mio nuovo gioco creato con OpenDesign: {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "Dai un’occhiata a \"{title}\", creato con OpenDesign: {url}",
+    "Check out what I made with OpenDesign: {url}": "Dai un’occhiata a ciò che ho creato con OpenDesign: {url}"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4447,6 +4501,12 @@
     "Design scenarios": "Tasarım senaryoları",
     "High-detail 1K/2K images and edits, up to 5 references": "Yüksek detaylı 1K/2K görsel üretimi ve düzenleme, en fazla 5 referans",
     "Random inspiration": "Rastgele ilham",
-    "Quick start prompts": "Hızlı başlangıç fikirleri"
+    "Quick start prompts": "Hızlı başlangıç fikirleri",
+    "Scan to play on phone": "Telefonda QR ile oyna",
+    "Scan with your phone camera to open directly": "Doğrudan açmak için telefon kamerasıyla tarayın",
+    "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "\"{title}\" oyununu oyna — bunu OpenDesign ile yaptım: {url}",
+    "Play my new game made with OpenDesign: {url}": "OpenDesign ile yaptığım yeni oyunu oyna: {url}",
+    "Check out \"{title}\" made with OpenDesign: {url}": "OpenDesign ile yaptığım \"{title}\" çalışmasına göz at: {url}",
+    "Check out what I made with OpenDesign: {url}": "OpenDesign ile yaptığım çalışmaya göz at: {url}"
   }
 }

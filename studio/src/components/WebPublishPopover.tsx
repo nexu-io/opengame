@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import qrcode from 'qrcode-generator';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type {
@@ -9,7 +10,7 @@ import type {
   WebPublishStatusResponse,
   WebPublishTargetKind,
 } from '../../../shared/web-publish';
-import { useI18n } from '../i18n/I18n';
+import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { buildLoginUrl, useAccountSummary } from '../motion/AccountSettings';
@@ -76,6 +77,34 @@ export function buildShareOnXUrl(
   intent.searchParams.set('text', text);
   intent.searchParams.set('url', url);
   return intent.toString();
+}
+
+export function buildSharePitchText(
+  url: string,
+  options: { title?: string; targetKind: WebPublishTargetKind; t?: Translate },
+): string {
+  const cleanTitle = options.title?.trim();
+  const format: Translate = options.t ?? ((message, values) =>
+    message.replace(/\{(\w+)\}/g, (_match, key: string) => String(values?.[key] ?? '')));
+  if (options.targetKind === 'game') {
+    return cleanTitle
+      ? format('Play "{title}" — I made this playable game with OpenDesign: {url}', { title: cleanTitle, url })
+      : format('Play my new game made with OpenDesign: {url}', { url });
+  }
+  return cleanTitle
+    ? format('Check out "{title}" made with OpenDesign: {url}', { title: cleanTitle, url })
+    : format('Check out what I made with OpenDesign: {url}', { url });
+}
+
+function buildShareQrDataUrl(url: string): string | null {
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    return qr.createDataURL(4, 2);
+  } catch {
+    return null;
+  }
 }
 
 function formatPublishError(err: unknown, fallback: string, t: (key: string) => string): string {
@@ -290,7 +319,12 @@ export function WebPublishPopover({
         if (!navigator.clipboard?.writeText) {
           throw new Error('Clipboard API unavailable');
         }
-        await navigator.clipboard.writeText(url);
+        const shareText = buildSharePitchText(url, {
+          title: title || status?.title || status?.active?.name,
+          targetKind,
+          t,
+        });
+        await navigator.clipboard.writeText(shareText);
         copiedLink = true;
         if (notifyUser) onNotify?.(t('Share link copied'), 'info');
       }
@@ -314,7 +348,7 @@ export function WebPublishPopover({
       onNotify?.(t('Could not copy share link'), 'error');
     }
     return false;
-  }, [onCopyUrl, onNotify, reportPublish, t]);
+  }, [onCopyUrl, onNotify, reportPublish, status?.active?.name, status?.title, t, targetKind, title]);
 
   const runMutation = useCallback(async (op: Exclude<ActiveOp, null>, copyOnSuccess = false) => {
     if (activeOp) return;
@@ -499,6 +533,7 @@ export function WebPublishPopover({
       : 0;
   const triggerLive = isPublished || (!status && typeof triggerPlaysCount === 'number');
   const shareLabel = triggerLabel ?? t('Share');
+  const shareQrUrl = useMemo(() => (isPublished && pub?.url ? buildShareQrDataUrl(pub.url) : null), [isPublished, pub?.url]);
 
   return (
     <Popover
@@ -645,6 +680,22 @@ export function WebPublishPopover({
 
           {showPlayStats && isPublished && pub?.url && (
             <WebPublishStatsStrip stats={pub.stats} isLive />
+          )}
+
+          {shareQrUrl && (
+            <div className="om-web-publish-qr-card">
+              <img
+                className="om-web-publish-qr-img"
+                src={shareQrUrl}
+                alt={t('Scan to play on phone')}
+                width={76}
+                height={76}
+              />
+              <div className="om-web-publish-qr-copy">
+                <strong>{t('Scan to play on phone')}</strong>
+                <span>{t('Scan with your phone camera to open directly')}</span>
+              </div>
+            </div>
           )}
 
           {error && (

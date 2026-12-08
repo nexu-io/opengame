@@ -33,6 +33,8 @@ import { gameCommunityHttp, isCommunityFeedUnavailable, loadCommunityFeed } from
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { buildPublishBundle } from './gateway/web-publish-bundle.ts';
 import { optimizeGamePublishBundle, type GamePublishBundleMode } from './gateway/game-publish-bundler.ts';
+import { getGameMechanic, verifyGameMechanic } from './gateway/game-mechanics.ts';
+import type { MechanicVerifyInput } from './shared/game-mechanic-contract.ts';
 import { buildChannelExportPackage, GAME_CHANNEL_EXPORT_FORMATS, type ChannelExportOptions, type ChannelExportPackage, type GameChannelExportFormat } from './gateway/playable-exporter.ts';
 import { readCachedWebPublishShareStats } from './gateway/web-publish.ts';
 import { WorkspaceStore } from './workspace.ts';
@@ -2662,6 +2664,16 @@ export class GameProjects {
     const trailer = await this.readTrailer(location.resolvedId);
     const shareStats = location.source === 'mine' ? await readCachedWebPublishShareStats(path.dirname(this.root), 'game', location.resolvedId) : undefined;
     return { ...withViewer(card, state), ...(trailer ? { trailer } : {}), ...(shareStats ? { shareStats } : {}) };
+  }
+  async mechanicTemplateId(id: string): Promise<string | null> {
+    const card = await this.locateCard(id).catch(error => {
+      if (error instanceof GameError && error.code === 'GAME_NOT_FOUND') return null;
+      throw error;
+    });
+    if (!card) return null;
+    if (card.source === 'template') return card.resolvedId;
+    const stored = await this.storedGame(card.resolvedId);
+    return stored.remixOf ?? null;
   }
   async gallery(params: URLSearchParams) {
     if (!this.prismEnvironment || (runtimeEnv.deploymentMode() === 'local' && !await this.templateRelease())) {
@@ -6096,10 +6108,29 @@ export async function dispatchGameTool(name: string, args: any, workspace: strin
       }
     }
     case 'wechat': return (await import('./gateway/wechat-minigame.ts')).wechatMinigameFor(workspace).action(args);
-    case 'tune': return (await service.tuning(args.id)).toolAction(args);
+    case 'tune': {
+      if (args.action === 'mechanic') return getGameMechanic(await service.mechanicTemplateId(args.id));
+      if (args.action === 'mechanic_verify') return verifyMechanicForGame(service, args.id, { params: args.params, simulateBroken: args.simulateBroken });
+      return (await service.tuning(args.id)).toolAction(args);
+    }
     default: throw new GameError('Unknown game tool');
   }
 }
+async function verifyMechanicForGame(service: GameProjects, id: string, body: unknown) {
+  if (body !== undefined && (!body || typeof body !== 'object' || Array.isArray(body))) {
+    throw new GameError('Expected a mechanic verification object');
+  }
+  const { params, simulateBroken } = (body ?? {}) as MechanicVerifyInput;
+  if (params !== undefined && (
+    !params || typeof params !== 'object' || Array.isArray(params)
+    || !Object.values(params).every(value => Number.isFinite(value))
+  )) throw new GameError('Mechanic parameters must be finite numbers');
+  if (simulateBroken !== undefined && typeof simulateBroken !== 'boolean') {
+    throw new GameError('simulateBroken must be a boolean');
+  }
+  return verifyGameMechanic(await service.mechanicTemplateId(id), { params, simulateBroken });
+}
+
 async function optionalJsonInput(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   if (!req.headers['content-type']?.startsWith('application/json') || req.headers['content-length'] === '0') {
     return undefined;
@@ -6234,6 +6265,12 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       }
     }
     if (action === 'card' && !rest.length && req.method === 'GET') return json(200, await service.get(id, selectedPin, url.searchParams.get('details') === 'play'));
+    if (!rest.length && action === 'mechanic' && req.method === 'GET') {
+      return json(200, await getGameMechanic(await service.mechanicTemplateId(id)));
+    }
+    if (!rest.length && action === 'mechanic-verify' && req.method === 'POST') {
+      return json(200, await verifyMechanicForGame(service, id, await optionalJsonInput(req, 8 * 1024)));
+    }
     if (action === 'preview-url' && !rest.length && req.method === 'GET') {
       const localPreviewUrl = options.localPreviewUrl;
       const card = await service.get(id);

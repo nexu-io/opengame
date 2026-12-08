@@ -6,6 +6,7 @@ import { localizedGameTitle } from './game/gameSuperAgent';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { getMotionSignedIn } from './trackingContext';
 import { useAccountSummary } from './AccountSettings';
+import { startDirectAccountSignIn } from './directSignIn';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import './homeLanding.css';
 
@@ -24,7 +25,7 @@ export function HomeCommunity({ onOpenGame, onOpenAgent }: { onOpenGame: (gameId
     <div className="om-home-community">
       <GameCommunityFeed
         signedIn={signedIn}
-        onRequireSignIn={chrome?.openAccountSettings}
+        onRequireSignIn={() => void startDirectAccountSignIn('community_signin', chrome?.openAccountSettings)}
         games={communityGames}
         getGameTitle={(game: GameCard) => localizedGameTitle(game, locale)}
         onPlayGame={game => onOpenGame(game.id)}

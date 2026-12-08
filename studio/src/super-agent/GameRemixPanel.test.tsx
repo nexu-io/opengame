@@ -66,10 +66,11 @@ const click = (el: Element | null) => act(() => { el!.dispatchEvent(new MouseEve
 
 describe('GameRemixPanel', () => {
   beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ available: false })));
     sessionStorage.clear(); localStorage.clear(); resetGameSkinsForTest();
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   });
-  afterEach(() => { act(() => root.unmount()); container.remove(); });
+  afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
 
   it('switches the look on one click and keeps a single make-it-mine button', () => {
     const onChangeSelection = vi.fn();
@@ -477,5 +478,108 @@ describe('GameRemixPanel', () => {
   it('shows no strip for a single look', () => {
     act(() => root.render(<I18nProvider initialLocale="en"><GameSkinStrip template={{ ...goldMiner, skins: goldMiner.skins.slice(0, 1) }} onOpen={() => {}} /></I18nProvider>));
     expect(container.querySelector('.om-remix-strip')).toBeNull();
+  });
+});
+
+
+describe('GameRemixPanel replay guard', () => {
+  const template = remixTemplateFor('gate-legion')!;
+  const safeDefaults = { speed: 1, army: 12, foe: 1 };
+  const chill = { speed: .8, army: 20, foe: .75 };
+  const hardcore = { speed: 1.5, army: 8, foe: 1.1 };
+  const preset = (label: string, parameters: typeof safeDefaults) => ({ label, labelZh: label, description: label, descriptionZh: label, parameters });
+  const metadata = {
+    available: true, mechanicId: 'gate-legion', coreLoop: 'Pick a gate and carry survivors forward.',
+    safeDefaults, presets: {
+      chill: preset('Chill', chill), standard: preset('Standard', safeDefaults), hardcore: preset('Hardcore', hardcore),
+    },
+  };
+  const response = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (!init?.method) return Response.json(metadata);
+    const { params, simulateBroken } = JSON.parse(String(init.body));
+    const ok = params.army >= 8 && !simulateBroken;
+    return Response.json({
+      ...metadata, ok, total: 1, passed: Number(ok), failed: Number(!ok),
+      checks: [{
+        id: simulateBroken ? 'simulated-regression' : 'solvable-route',
+        label: simulateBroken ? 'Simulated settlement regression' : 'A route can beat the camp',
+        detail: simulateBroken ? 'The simulated rule edit broke settlement.' : 'The enemy camp is too strong.',
+        expected: '> 443', actual: ok ? '616' : '488', pass: ok,
+      }],
+    });
+  });
+
+  beforeEach(() => {
+    response.mockClear();
+    vi.stubGlobal('fetch', response);
+    sessionStorage.clear(); localStorage.clear(); resetGameSkinsForTest();
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+  });
+  afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
+
+  const trial = { gameId: 'gate-legion', template };
+  const runVerification = () => act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 225));
+  });
+  const load = async (props: Partial<Props> = {}) => {
+    await act(async () => { show({ ...trial, ...props }); });
+    await runVerification();
+  };
+  const button = (name: string) => [...container.querySelectorAll('button')].find(item => item.textContent === name) ?? null;
+
+  it('highlights matching difficulty presets and verifies preset changes live', async () => {
+    const onChangeSelection = vi.fn();
+    await load({ onChangeSelection });
+    expect(q('remix-params')?.textContent).toContain(metadata.coreLoop);
+    expect(button('Standard')?.getAttribute('aria-pressed')).toBe('true');
+    expect(q('remix-replay-guard')?.textContent).toContain('Gameplay checks passed · 1/1');
+    expect(q('remix-replay-guard')?.querySelector('details')?.textContent).toContain('Expected > 443 · Got 616');
+    click(button('Chill'));
+    expect(onChangeSelection).toHaveBeenCalledWith({ skinId: 'original', params: chill });
+    show({ ...trial, selection: { skinId: 'original', params: chill }, onChangeSelection });
+    await runVerification();
+    expect(button('Chill')?.getAttribute('aria-pressed')).toBe('true');
+    expect(JSON.parse(String(response.mock.lastCall?.[1]?.body)).params).toEqual(chill);
+  });
+
+  it.each(['trial', 'copy'] as const)('blocks the %s CTA on a red report and restores safe settings', async mode => {
+    const onChangeSelection = vi.fn();
+    const gameId = mode === 'copy' ? 'workspace-copy' : 'gate-legion';
+    const cta = (mode === 'copy' ? 'remix-share' : 'remix-make-mine');
+    const props = { mode, gameId, onChangeSelection, selection: { skinId: 'original', params: { army: 4, foe: 1.5 } } };
+    await load(props);
+    expect(response.mock.calls[0]?.[0]).toBe(`/motion-api/games/${gameId}/mechanic`);
+    expect(q('remix-replay-guard')?.querySelector('[role="alert"]')?.textContent).toContain('The enemy camp is too strong.');
+    expect((q(cta) as HTMLButtonElement).disabled).toBe(true);
+    expect(q(cta)?.previousElementSibling?.textContent).toContain('Restore safe defaults before continuing.');
+    click(button('Restore safe defaults'));
+    expect(onChangeSelection).toHaveBeenCalledWith({ skinId: 'original', params: safeDefaults });
+    show({ ...trial, ...props, selection: onChangeSelection.mock.lastCall?.[0] });
+    expect((q(cta) as HTMLButtonElement).disabled).toBe(true);
+    await runVerification();
+    expect((q(cta) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('restoring safe defaults clears the simulated regression', async () => {
+    const onChangeSelection = vi.fn();
+    await load({ onChangeSelection });
+    click(button('Simulate broken rule'));
+    await runVerification();
+    expect(q('remix-replay-guard')?.textContent).toContain('The simulated rule edit broke settlement.');
+    expect((q('remix-make-mine') as HTMLButtonElement).disabled).toBe(true);
+    click(button('Restore safe defaults'));
+    await runVerification();
+    expect(JSON.parse(String(response.mock.lastCall?.[1]?.body)).simulateBroken).toBe(false);
+    expect((q('remix-make-mine') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('keeps the legacy panel free of presets and guard UI', async () => {
+    response.mockImplementationOnce(async () => Response.json({ available: false }));
+    await act(async () => { show({}); });
+    await runVerification();
+    expect(q('remix-replay-guard')).toBeNull();
+    expect(container.querySelector('[aria-label="Difficulty presets"]')).toBeNull();
+    expect((q('remix-make-mine') as HTMLButtonElement).disabled).toBe(false);
+    expect(response).toHaveBeenCalledTimes(1);
   });
 });

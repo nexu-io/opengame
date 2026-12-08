@@ -1,6 +1,6 @@
 export const orderReward = pastry => [0, 15, 35, 75, 150][pastry] ?? 0;
 export const ovenReady = cooldown => cooldown <= 0;
-export const goalReached = coins => coins >= 250;
+export const goalReached = (coins, goal = 250) => coins >= goal;
 
 function resolve(pastry, coins, cooldown, elapsed) {
   const score = coins + orderReward(pastry);
