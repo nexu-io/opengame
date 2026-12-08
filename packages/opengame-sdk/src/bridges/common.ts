@@ -3,6 +3,7 @@
  * standard runtime helper snippets for `@opengame/sdk` export bridges.
  * Zero Node or DOM build dependencies.
  */
+import { OPENGAME_SDK_VERSION } from '../core/bridge.ts';
 import { GAME_SDK_ALL_GLOBAL_NAMES, GAME_SDK_CONFIG } from '../core/config.ts';
 
 /** Emits ES5 code that locates an existing SDK global object across configured primary + alias names. */
@@ -1301,7 +1302,7 @@ export function buildStandardSdkModulesSnippet(
     var aBaseProps = {
       product: 'opengame_runtime',
       channel: aCfg.channel || HOST,
-      sdk_version: '0.1.0-next.0',
+      sdk_version: '${OPENGAME_SDK_VERSION}',
       viewport_bucket: aViewportBucket(),
       locale: aLocale()
     };
@@ -1435,7 +1436,7 @@ export function buildStandardSdkModulesSnippet(
             id: it.id,
             occurred_at: it.occurredAt,
             identity: { anonymous_id: aGetAid(), user_id: null, session_id: aSid },
-            context: { environment: aCfg.environment || 'prod', sdk: { name: 'opengame-sdk', version: '0.1.0-next.0', behavior_version: '1' } },
+            context: { environment: aCfg.environment || 'prod', sdk: { name: 'opengame-sdk', version: '${OPENGAME_SDK_VERSION}', behavior_version: '1' } },
             event: it.event,
             event_version: 1,
             properties: it.properties

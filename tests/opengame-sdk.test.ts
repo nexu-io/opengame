@@ -54,6 +54,9 @@ test('OPENGAME_SDK_VERSION, bridge.sdkVersion snippet, and @opendesignai/game-sd
   assert.equal(bridge.sdkVersion, OPENGAME_SDK_VERSION);
   const snippet = buildStandardSdkModulesSnippet('playgama', { preserveExisting: true });
   assert.match(snippet, /bridge\.sdkVersion\s*=\s*'0\.1\.0'/);
+  assert.match(snippet, /sdk_version:\s*'0\.1\.0'/);
+  assert.match(snippet, /name:\s*'opengame-sdk',\s*version:\s*'0\.1\.0'/);
+  assert.doesNotMatch(snippet, /0\.1\.0-next/);
 });
 
 test('detectSdkHostPlatform resolves host priority including playgama and detectSdkEnvironment reports preview/prod mode', () => {
