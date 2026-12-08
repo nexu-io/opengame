@@ -579,6 +579,9 @@ export function SuperAgentWorkspace({
   onChatIdChange,
   onOpenDesignProject,
   onOpenMotionProject,
+  onOpenMotionEditor,
+  motionEditorDisabled = false,
+  onStartMotionScenario,
   onOpenGameStudio,
   onPlayCommunityGame,
   onOpenAsset,
@@ -606,6 +609,9 @@ export function SuperAgentWorkspace({
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
   onOpenDesignProject: (projectId: string) => void;
   onOpenMotionProject: (projectId: string) => void;
+  onOpenMotionEditor?: () => void;
+  motionEditorDisabled?: boolean;
+  onStartMotionScenario?: () => void;
   onOpenGameStudio?: (gameId?: string) => void;
   /** Opens a community game on the game templates page (used by "play while you wait"). */
   onPlayCommunityGame?: (gameId: string) => void;
@@ -3889,6 +3895,9 @@ export function SuperAgentWorkspace({
             onOpenActionCardSettings={handleOpenActionCardSettings}
             onOpenInDesignStudio={onOpenDesignProject}
             onOpenInMotionStudio={onOpenMotionProject}
+            onOpenMotionEditor={onOpenMotionEditor}
+            motionEditorDisabled={motionEditorDisabled}
+            onStartMotionScenario={onStartMotionScenario}
             onOpenInAssets={onOpenAsset}
             onOpenInBrandKit={onOpenBrandKit}
             onOpenAgentSettings={onOpenAgentSettings}

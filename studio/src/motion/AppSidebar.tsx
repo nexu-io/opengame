@@ -1421,24 +1421,7 @@ export function AppCollapsedTopBar({
   variant = 'bar',
   overDarkHero = false,
   onExpand,
-  onNewTask,
-  onSelectChat,
-  onNavigate,
-  onChooseStudio,
-  onOpenScenario,
-  onOpenScenarioHub,
   openSettings,
-  openAsset,
-  onCommunity,
-  onSkill,
-  onOpenDesignScene,
-  onOpenDesignProject,
-  onOpenMotionProject,
-  onOpenGame,
-  onOpenBrandKit,
-  onOpenMcp,
-  onNotify,
-  destination,
   settings,
   trackingPage,
   pageTitle,
@@ -1474,7 +1457,6 @@ export function AppCollapsedTopBar({
   pageTitle?: string;
 }) {
   const { t } = useI18n();
-  const { openAssets } = useWorkspaceChrome();
   const isOverlay = variant === 'overlay';
 
   return (
@@ -1497,38 +1479,6 @@ export function AppCollapsedTopBar({
                 icon={<RemixIcon name="side-bar-line" size={16} />}
               />
             </Tooltip>
-            <Tooltip label={t('New task')} side="bottom">
-              <IconButton
-                variant="ghost"
-                type="button"
-                className="motion-icon-button"
-                aria-label={t('New task')}
-                onClick={onNewTask}
-                icon={<RemixIcon name="edit-line" size={16} />}
-              />
-            </Tooltip>
-            <WorkspaceSearchTrigger
-              onSkill={onSkill}
-              destination={destination}
-              onLibrary={openAssets}
-              onAccount={() => openSettings('account')}
-              onAsset={openAsset}
-              onScene={onNavigate}
-              onStudio={onChooseStudio}
-              onCommunity={onCommunity}
-              onNewAgentChat={onNewTask}
-              onAgentChat={onSelectChat}
-              onOpenDesignScene={onOpenDesignScene}
-              onOpenDesignProject={onOpenDesignProject}
-              onOpenMotionProject={onOpenMotionProject}
-              onOpenGame={onOpenGame}
-              onOpenBrandKit={onOpenBrandKit}
-              onOpenMcp={onOpenMcp}
-              onOpenSettings={openSettings}
-              onOpenScenario={onOpenScenario}
-              onOpenScenarioHub={onOpenScenarioHub}
-              onNotify={onNotify}
-            />
           </div>
         )}
         {!isOverlay && sidebarCollapsed && <span className="om-app-collapsed-divider" aria-hidden="true" />}

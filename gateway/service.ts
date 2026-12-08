@@ -143,10 +143,16 @@ type Options = {
   modalityTimeoutsMs?: Partial<Record<string, number>>;
   jobTimeoutMs?: number;
 };
-// 4 keeps OpenDesign Cloud/account batches 2x faster than the previous cap of 2 while staying below Cloud's 5-concurrent per-tier limit.
+// Verified against AMR prod `public.membership_entitlements.concurrency_limit`:
+// free = 3, go = 10, plus = 20, pro = 30, max = 30.
+// Paid OpenDesign tiers stay capped at 4 (2x faster than the legacy cap of 2);
+// free or unconfirmed account tiers stay capped at 3 across all concurrent account jobs
+// so local batches queue cleanly instead of colliding with the 3-slot free-tier limit.
 // Other providers (local Codex CLI and BYOK APIs without verified higher concurrency limits) remain capped at 2.
 const DEFAULT_MAX_CONCURRENT_JOBS = 4;
+const DEFAULT_MAX_CONCURRENT_FREE_ACCOUNT_JOBS = 3;
 const DEFAULT_MAX_CONCURRENT_OTHER_JOBS = 2;
+const KNOWN_PAID_ACCOUNT_PLANS = new Set(['go', 'plus', 'pro', 'max', 'team', 'enterprise']);
 // Game asset batches routinely enqueue dozens of images and audio cues at once while active workers stay bounded by concurrency slots.
 export const DEFAULT_MAX_QUEUE_DEPTH = 100;
 const MAX_CONFIGURED_QUEUE_DEPTH = 500;
@@ -470,8 +476,23 @@ export class ModelGateway {
     }
     return laneCooldown;
   }
-  private defaultLaneConcurrency(provider: ProviderId): number {
+  private accountConcurrencyCap(job?: Pick<GenerationJob, 'accountPlan'>): number {
     const maxTotal = Math.max(1, Math.min(20, this.options.maxConcurrentJobs ?? DEFAULT_MAX_CONCURRENT_JOBS));
+    const dynamicLimit = this.account.concurrencyLimit();
+    if (dynamicLimit !== undefined && Number.isFinite(dynamicLimit) && dynamicLimit >= 1) {
+      return Math.min(maxTotal, Math.floor(dynamicLimit));
+    }
+    const livePlan = this.account.knownPlan();
+    const jobPlan = typeof job?.accountPlan === 'string' ? job.accountPlan.trim().toLowerCase() : '';
+    // Prefer the live billing plan over a persisted job snapshot so downgraded accounts cap at 3 immediately,
+    // and only raise to maxTotal for explicitly known paid tiers (leaving 'free', 'unknown', and empty at 3).
+    const effectivePlan = livePlan || jobPlan;
+    const isConfirmedPaid = KNOWN_PAID_ACCOUNT_PLANS.has(effectivePlan);
+    return isConfirmedPaid ? maxTotal : Math.min(maxTotal, DEFAULT_MAX_CONCURRENT_FREE_ACCOUNT_JOBS);
+  }
+  private defaultLaneConcurrency(provider: ProviderId, job?: Pick<GenerationJob, 'accountPlan'>): number {
+    const maxTotal = Math.max(1, Math.min(20, this.options.maxConcurrentJobs ?? DEFAULT_MAX_CONCURRENT_JOBS));
+    if (provider === 'account') return this.accountConcurrencyCap(job);
     return isOpenDesignConcurrencyProvider(provider) ? maxTotal : Math.min(maxTotal, DEFAULT_MAX_CONCURRENT_OTHER_JOBS);
   }
   private getActiveLaneThrottle(lane: string, now: number): LaneThrottleState | undefined {
@@ -517,14 +538,14 @@ export class ModelGateway {
     });
     return cooldownUntil;
   }
-  private recordLaneSuccess(job: Pick<GenerationJob, 'model' | 'modality'>, claimSeq: number) {
+  private recordLaneSuccess(job: Pick<GenerationJob, 'model' | 'modality' | 'accountPlan'>, claimSeq: number) {
     const lane = jobLane(job);
     const throttle = this.laneThrottle.get(lane);
     if (!throttle) return;
     // Only relax backpressure after a job claimed under the throttled regime succeeds,
     // so an already-in-flight job from the prior burst wave cannot clear a fresh cooldown.
     if (claimSeq <= throttle.triggeredAfterSeq) return;
-    const defaultCap = this.defaultLaneConcurrency(job.model.provider);
+    const defaultCap = this.defaultLaneConcurrency(job.model.provider, job);
     if (throttle.consecutiveHits <= 1 || throttle.maxConcurrent + 1 >= defaultCap) {
       this.laneThrottle.delete(lane);
       return;
@@ -2015,6 +2036,7 @@ export class ModelGateway {
           const maxOther = Math.min(maxTotal, DEFAULT_MAX_CONCURRENT_OTHER_JOBS);
           let totalSlots = Math.max(0, maxTotal - running.length);
           let otherSlots = Math.max(0, maxOther - running.filter(j => !isOpenDesignConcurrencyProvider(j.model.provider)).length);
+          let runningAccount = running.filter(j => j.model.provider === 'account').length;
           const runningByLane = new Map<string, number>();
           for (const job of running) {
             const lane = jobLane(job);
@@ -2047,12 +2069,15 @@ export class ModelGateway {
               const candidate = bucket[0];
               const isOpenDesign = isOpenDesignConcurrencyProvider(candidate.model.provider);
               if (!isOpenDesign && otherSlots <= 0) continue;
+              const accountCap = candidate.model.provider === 'account' ? this.accountConcurrencyCap(candidate) : undefined;
+              if (accountCap !== undefined && runningAccount >= accountCap) continue;
               const throttle = this.getActiveLaneThrottle(lane, now);
               if (throttle && throttle.cooldownUntil > now) {
                 noteWake(throttle.cooldownUntil);
                 continue;
               }
-              const laneCap = throttle ? throttle.maxConcurrent : (isOpenDesign ? maxTotal : maxOther);
+              const defaultCap = accountCap ?? (isOpenDesign ? maxTotal : maxOther);
+              const laneCap = throttle ? Math.min(throttle.maxConcurrent, defaultCap) : defaultCap;
               const inLane = runningByLane.get(lane) ?? 0;
               if (inLane >= laneCap) continue;
               if (inLane < chosenRunning || (inLane === chosenRunning && candidate.createdAt < chosenCreatedAt)) {
@@ -2066,6 +2091,7 @@ export class ModelGateway {
             next.push(job);
             totalSlots--;
             if (!isOpenDesignConcurrencyProvider(job.model.provider)) otherSlots--;
+            if (job.model.provider === 'account') runningAccount++;
             runningByLane.set(chosenLane, (runningByLane.get(chosenLane) ?? 0) + 1);
           }
           if (this.closed) return { claimed: [] as GenerationJob[], earliestWakeAt: undefined as number | undefined };

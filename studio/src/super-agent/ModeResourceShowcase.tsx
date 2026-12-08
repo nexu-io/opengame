@@ -32,6 +32,9 @@ import { gptImageStory, seedanceStory } from '../motion/exploreModelStories';
 import { GameCommunityFeed } from '../motion/game/GameCommunityFeed';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
+import { DesignModuleDeck } from './DesignModuleDeck';
+import { MotionSceneDeck, MOTION_SCENES, type MotionSceneId } from './MotionSceneDeck';
+import { reportCreativeClick } from '../motion/exploreTracking';
 import { clearCommunityTabRequest, consumeCommunityTabRequest, hasUnseenCommunityItems } from '../motion/game/gameCommunityFeedData';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
@@ -1065,6 +1068,7 @@ export function ModeResourceShowcase({
   browseGameNews = false,
   mode,
   attachments,
+  composerText = '',
   modeOptions,
   playingGameId = null,
   onChangeModeOptions,
@@ -1080,6 +1084,9 @@ export function ModeResourceShowcase({
   onPickPrompt,
   onOpenAllResources,
   onOpenGameStudio,
+  onOpenMotionEditor,
+  motionEditorDisabled = false,
+  onStartMotionScenario,
   onClose,
 }: {
   active?: boolean;
@@ -1087,6 +1094,7 @@ export function ModeResourceShowcase({
   browseGameNews?: boolean;
   mode: SuperAgentModeSpec;
   attachments: SuperAgentResourceAttachment[];
+  composerText?: string;
   modeOptions?: ModeComposerOptions;
   playingGameId?: string | null;
   onChangeModeOptions?: (patch: Partial<ModeComposerOptions>) => void;
@@ -1105,6 +1113,9 @@ export function ModeResourceShowcase({
   onPickPrompt: (prompt: string, meta?: PickPromptMeta) => void;
   onOpenAllResources: (category: ResourceCategoryTab) => void;
   onOpenGameStudio?: () => void;
+  onOpenMotionEditor?: () => void;
+  motionEditorDisabled?: boolean;
+  onStartMotionScenario?: () => void;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -1154,6 +1165,11 @@ export function ModeResourceShowcase({
   // A request that has been answered must not steer the next visit (e.g. Explore → "View all" a few seconds later).
   useEffect(() => { if (!active || mode.id !== 'game') clearCommunityTabRequest(); }, [active, mode.id]);
   const [activeSkillCategory, setActiveSkillCategory] = useState<SkillCategory | 'all'>('all');
+  const activeMotionSceneId = useMemo<MotionSceneId | null>(() => {
+    const trimmed = composerText.trim();
+    if (!trimmed) return null;
+    return MOTION_SCENES.find(scene => t(scene.prompt).trim() === trimmed)?.id ?? null;
+  }, [composerText, t]);
   const [designQuery, setDesignQuery] = useState('');
   const [gameQuery, setGameQuery] = useState('');
   const [committedGameQuery, setCommittedGameQuery] = useState('');
@@ -2160,7 +2176,7 @@ export function ModeResourceShowcase({
     >
       <h2>{t(mode.id === 'game' ? GAME_HERO_TITLES[gameTheme] : effectiveHeroMode.title)}</h2>
       {mode.id === 'game' && <PublishTargets />}
-      {effectiveHeroMode.subtitle && <p className="om-muted">{t(effectiveHeroMode.subtitle)}</p>}
+      {mode.id !== 'design' && mode.id !== 'motion' && effectiveHeroMode.subtitle && <p className="om-muted">{t(effectiveHeroMode.subtitle)}</p>}
     </div>
   );
 
@@ -2170,7 +2186,7 @@ export function ModeResourceShowcase({
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
       >
-        {mode.id !== 'game' && (
+        {mode.id !== 'game' && mode.id !== 'motion' && (
           <div className="om-sa-mode-hero-close">
             <IconButton
               variant="ghost"
@@ -2213,9 +2229,11 @@ export function ModeResourceShowcase({
           </div>
         ) : (
           <>
-            <span className="om-creation-icon om-sa-mode-hero-icon" data-tone={effectiveHeroMode.tone} aria-hidden="true">
-              <RemixIcon name={effectiveHeroMode.icon} size={22} />
-            </span>
+            {mode.id !== 'design' && mode.id !== 'motion' && (
+              <span className="om-creation-icon om-sa-mode-hero-icon" data-tone={effectiveHeroMode.tone} aria-hidden="true">
+                <RemixIcon name={effectiveHeroMode.icon} size={22} />
+              </span>
+            )}
             {heroCopy}
           </>
         )}
@@ -2249,53 +2267,6 @@ export function ModeResourceShowcase({
             })}
           </div>
         )}
-
-        {mode.id === 'design' && (() => {
-          const isHtml = modeOptions?.designFormat !== 'image';
-          const activeScenario = modeOptions?.designScenario ?? 'prototype';
-          return (
-            <div className="om-sa-design-module-strip" role="group" aria-label={t('Design module')}>
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-design-module-card"
-                aria-pressed={!isHtml}
-                data-active={!isHtml || undefined}
-                onClick={() => {
-                  onChangeModeOptions?.({ designFormat: 'image' });
-                  setActiveFilter('all-image');
-                }}
-              >
-                <span className="om-sa-design-module-icon" aria-hidden="true">
-                  <RemixIcon name="image-line" size={15} />
-                </span>
-                <span>{t('Image design')}</span>
-              </Button>
-              {designScenarios.map(sc => {
-                const selected = isHtml && activeScenario === sc.id;
-                return (
-                  <Button
-                    key={sc.id}
-                    variant="plain"
-                    type="button"
-                    className="om-sa-design-module-card"
-                    aria-pressed={selected}
-                    data-active={selected || undefined}
-                    onClick={() => {
-                      onChangeModeOptions?.(designScenarioOptionsPatch(sc.id));
-                      setActiveFilter(sc.id);
-                    }}
-                  >
-                    <span className="om-sa-design-module-icon" aria-hidden="true">
-                      <RemixIcon name={sc.icon} size={15} />
-                    </span>
-                    <span>{t(sc.label)}</span>
-                  </Button>
-                );
-              })}
-            </div>
-          );
-        })()}
 
         {mode.id === 'research' && (() => {
           const activeFormat = modeOptions?.researchFormat ?? 'report';
@@ -2359,29 +2330,91 @@ export function ModeResourceShowcase({
 
       </div>}
       <div className="om-sa-mode-composer-group">
+        {mode.id === 'design' && (
+          <DesignModuleDeck
+            isHtml={modeOptions?.designFormat !== 'image'}
+            activeScenario={modeOptions?.designScenario ?? 'prototype'}
+            onSelectImage={() => {
+              onChangeModeOptions?.({ designFormat: 'image' });
+              setActiveFilter('all-image');
+            }}
+            onSelectScenario={scenario => {
+              onChangeModeOptions?.(designScenarioOptionsPatch(scenario));
+              setActiveFilter(scenario);
+            }}
+          />
+        )}
+        {mode.id === 'motion' && isMotionGraphicsView && (
+          <MotionSceneDeck
+            selectedSceneId={activeMotionSceneId}
+            onSelectScene={scene => {
+              reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
+              onPickPrompt(t(scene.prompt), { referenceImage: null });
+            }}
+          />
+        )}
         {composer}
-        {mode.id !== 'game' && (
-        <div className="om-sa-mode-ideas" data-composer-source>
-          {mode.id === 'design' ? (
-            DESIGN_MODULE_QUICK_IDEAS[
-              modeOptions?.designFormat === 'image' ? 'image' : (modeOptions?.designScenario ?? 'prototype')
-            ].map(idea => (
+        {mode.id === 'motion' && (onOpenMotionEditor || onStartMotionScenario) && (
+          <div className="om-sa-motion-landing-actions">
+            {onOpenMotionEditor && (
               <Button
-                key={idea.title}
                 variant="plain"
                 type="button"
-                className="om-sa-idea-chip"
-                onClick={() => onPickPrompt(t(idea.prompt), {
-                  ...(idea.optionsPatch ? { optionsPatch: idea.optionsPatch } : {}),
-                  referenceImage: null,
-                })}
+                className="om-sa-motion-landing-link"
+                disabled={motionEditorDisabled}
+                onClick={() => {
+                  reportCreativeClick('creative_studio', 'studio_bar', 'open_editor', { studio: 'motion' });
+                  onOpenMotionEditor();
+                }}
               >
-                <span className="om-sa-tone-icon" data-tone={mode.tone} aria-hidden="true">
-                  <RemixIcon name="sparkling-line" size={12} />
-                </span>
-                <span>{t(idea.title)}</span>
+                <span>{t('Open Motion Editor')}</span>
+                <RemixIcon name="arrow-right-line" size={14} />
               </Button>
-            ))
+            )}
+            {onStartMotionScenario && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-motion-landing-link"
+                onClick={() => {
+                  reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: 'workflows' });
+                  onStartMotionScenario();
+                }}
+              >
+                <span>{t('Start workflow')}</span>
+                <RemixIcon name="arrow-right-line" size={14} />
+              </Button>
+            )}
+          </div>
+        )}
+        {mode.id !== 'game' && !(mode.id === 'motion' && isMotionGraphicsView) && (
+        <div
+          className="om-sa-mode-ideas"
+          data-composer-source
+          data-design-strip={mode.id === 'design' ? 'true' : undefined}
+        >
+          {mode.id === 'design' ? (
+            <>
+              <span className="om-sa-design-ideas-label">{t('Try:')}</span>
+              <div className="om-sa-design-ideas-row">
+                {DESIGN_MODULE_QUICK_IDEAS[
+                  modeOptions?.designFormat === 'image' ? 'image' : (modeOptions?.designScenario ?? 'prototype')
+                ].map(idea => (
+                  <Button
+                    key={idea.title}
+                    variant="plain"
+                    type="button"
+                    className="om-sa-idea-chip"
+                    onClick={() => onPickPrompt(t(idea.prompt), {
+                      ...(idea.optionsPatch ? { optionsPatch: idea.optionsPatch } : {}),
+                      referenceImage: null,
+                    })}
+                  >
+                    <span>{t(idea.title)}</span>
+                  </Button>
+                ))}
+              </div>
+            </>
           ) : (
             effectiveHeroMode.quickIdeas.map(idea => (
               <Button

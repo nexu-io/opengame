@@ -51,29 +51,28 @@ export function ChipRail({ className, trackRef, children, ...rest }: ChipRailPro
     el.scrollBy({ left: direction * Math.max(160, el.clientWidth * 0.7) });
   };
 
-  const scrollable = overflow.start || overflow.end;
   return (
     <div className="om-chip-rail" data-overflow-start={overflow.start || undefined} data-overflow-end={overflow.end || undefined}>
+      {overflow.start && (
+        <IconButton
+          variant="plain"
+          className="om-chip-rail-arrow"
+          data-edge="start"
+          aria-label={t('Scroll left')}
+          onClick={() => page(-1)}
+          icon={<RemixIcon name="arrow-left-s-line" size={18} />}
+        />
+      )}
       <div ref={setTrack} className={`${className} om-chip-rail-track`} {...rest}>{children}</div>
-      {scrollable && (
-        <div className="om-chip-rail-arrows">
-          <IconButton
-            variant="plain"
-            className="om-chip-rail-arrow"
-            aria-label={t('Scroll left')}
-            disabled={!overflow.start}
-            onClick={() => page(-1)}
-            icon={<RemixIcon name="arrow-left-s-line" size={16} />}
-          />
-          <IconButton
-            variant="plain"
-            className="om-chip-rail-arrow"
-            aria-label={t('Scroll right')}
-            disabled={!overflow.end}
-            onClick={() => page(1)}
-            icon={<RemixIcon name="arrow-right-s-line" size={16} />}
-          />
-        </div>
+      {overflow.end && (
+        <IconButton
+          variant="plain"
+          className="om-chip-rail-arrow"
+          data-edge="end"
+          aria-label={t('Scroll right')}
+          onClick={() => page(1)}
+          icon={<RemixIcon name="arrow-right-s-line" size={18} />}
+        />
       )}
     </div>
   );
