@@ -41,6 +41,8 @@ export interface EntitlementModalRequest {
    * double-replaying or racing with an in-flight popup attempt.
    */
   pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
+  /** Persist caller-owned state only when a full-page sign-in is unavoidable. */
+  onBeforeAuthRedirect?: () => void;
   /** Called in place after popup sign-in refreshes the session, before closing the modal. */
   onAuthSuccess?: () => void | Promise<void>;
   /** Called when the user dismisses the guest sign-in prompt without signing in. */

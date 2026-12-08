@@ -30,6 +30,8 @@ import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
+import type { OmTracking } from '../shared/tracking.ts';
+import type { HostContext } from '../tracking/host.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 
 type ServerModule = typeof import('../server.ts');
@@ -85,7 +87,57 @@ export type CloudBridgeOptions = {
   };
   /** The Motion Skill and template catalog of the api's MCP tools (OPEND-6350); attached Skills and templates are checked against it. */
   motionCatalog?: PilotCatalog;
+  /** Cloud telemetry sink for per-owner Super Agent turn, feedback, and approval outcomes. */
+  tracking?: CloudBridgeTracking;
 };
+
+export type CloudBridgeSuperAgentEvent =
+  | 'super_agent_turn_result'
+  | 'super_agent_turn_feedback'
+  | 'super_agent_approval_result';
+
+export type CloudBridgeTracking = {
+  isEnabled(): boolean;
+  /** Optional resolver mapping an owner to their canonical analytics userId (e.g. `appUserId ?? userId`). */
+  resolveUserId?(owner: CloudDataOwner): Promise<string | null | undefined>;
+  trackSuperAgentEvent(params: {
+    event: CloudBridgeSuperAgentEvent;
+    properties: Record<string, unknown>;
+    userId?: string | null;
+    eventId?: string;
+    hostContext?: HostContext;
+  }): void;
+};
+
+function createCloudSuperAgentTracking(sink: CloudBridgeTracking, getUserId: () => string): OmTracking {
+  return {
+    track(event, properties, eventId, _entrypoint, host) {
+      if (!sink.isEnabled()) return 'disabled';
+      if (
+        event !== 'super_agent_turn_result'
+        && event !== 'super_agent_turn_feedback'
+        && event !== 'super_agent_approval_result'
+      ) {
+        return 'invalid';
+      }
+      sink.trackSuperAgentEvent({
+        event,
+        properties: properties as Record<string, unknown>,
+        userId: getUserId(),
+        eventId,
+        hostContext: host,
+      });
+      return 'queued';
+    },
+    ingest: () => 'disabled',
+    flush: async () => 'empty',
+    setEnabled: () => {},
+    reset: () => {},
+    enabled: () => sink.isEnabled(),
+    pending: () => 0,
+    close: () => {},
+  };
+}
 
 export type CloudBridge = {
   createOwnedGame(owner: CloudDataOwner, title: string, requestId: string): Promise<{ projectId: string; versionId: string }>;
@@ -94,7 +146,7 @@ export type CloudBridge = {
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
   /** Runs one request through `server.ts` against the signed-in person's own data directory. */
-  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession): Promise<void>;
+  handleRequest(req: IncomingMessage, res: ServerResponse, owner: CloudDataOwner, session?: AmrPilotSession, trackingUserId?: string): Promise<void>;
   stopPilotSession(sessionKey: string): Promise<void>;
   /**
    * True while the Pilot turn the token names is still running for that chat and game. Throws a 503
@@ -182,6 +234,7 @@ export async function createCloudBridge(
   // the lifetime of the process. The store is created synchronously so concurrent first
   // requests of the same person share it.
   const stores = new Map<string, WorkspaceStore>();
+  const trackingUserIds = new Map<string, string>();
   const storeFor = async (owner: CloudDataOwner): Promise<WorkspaceStore> => {
     const key = cloudDataKey(owner);
     let store = stores.get(key);
@@ -189,6 +242,12 @@ export async function createCloudBridge(
       store = new workspace.WorkspaceStore(cloudDataDir(dataDir, owner));
       if (options.turns) superAgent.setPilotTurnStore(store.directory, options.turns.forOwner(owner));
       if (options.conversations) superAgent.setConversationStores(store.directory, options.conversations.forOwner(owner));
+      if (options.tracking) {
+        superAgent.setSuperAgentTracking(
+          store,
+          createCloudSuperAgentTracking(options.tracking, () => trackingUserIds.get(key) ?? owner.userId),
+        );
+      }
       if (shelf) {
         const projects = games.gameProjectsFor(store.directory);
         projects.setShelfClient(shelf, dataDir);
@@ -208,6 +267,11 @@ export async function createCloudBridge(
         });
       }
       stores.set(key, store);
+    }
+    if (options.tracking?.resolveUserId && !trackingUserIds.has(key)) {
+      const resolved = await options.tracking.resolveUserId(owner).catch(() => undefined);
+      const trimmed = typeof resolved === 'string' ? resolved.trim() : '';
+      if (trimmed) trackingUserIds.set(key, trimmed);
     }
     await mkdir(store.directory, { recursive: true });
     return store;
@@ -284,7 +348,7 @@ export async function createCloudBridge(
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).getShelfBinding(gameId);
     },
-    async handleRequest(req, res, owner, session) {
+    async handleRequest(req, res, owner, session, trackingUserId) {
       if (closing) {
         res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"code":"SHUTTING_DOWN"}');
         return;
@@ -292,6 +356,10 @@ export async function createCloudBridge(
       if (!isCloudDataOwner(owner)) {
         res.writeHead(400, { 'Content-Type': 'application/json' }).end('{"code":"INVALID_WORKSPACE"}');
         return;
+      }
+      const trimmedTrackingUserId = typeof trackingUserId === 'string' ? trackingUserId.trim() : '';
+      if (trimmedTrackingUserId) {
+        trackingUserIds.set(cloudDataKey(owner), trimmedTrackingUserId);
       }
       const store = await storeFor(owner);
       // `server.ts` only accepts its own host and requires Origin to match Host on writes.

@@ -215,8 +215,8 @@ test('pilot failure messages follow Pilot\'s reason', () => {
   for (const reason of ['model_not_found', 'no_model']) {
     assert.equal(pilotFailureMessage(reason), PILOT_MESSAGES.modelUnavailable, reason);
   }
-  // Account problems are not fixed by another model or by sending again.
-  assert.equal(pilotFailureMessage('auth_failed', false), PILOT_MESSAGES.authFailed);
+  // A model service authorization failure does not establish that the browser session expired.
+  assert.equal(pilotFailureMessage('auth_failed', false), 'The cloud model could not be authorized. Contact support if the problem persists.');
   assert.equal(pilotFailureMessage('quota_exceeded', false), PILOT_MESSAGES.quotaExceeded);
   assert.equal(pilotFailureMessage('model_not_entitled', false), PILOT_MESSAGES.modelNotEntitled);
   assert.equal(pilotFailureMessage('turn_limit'), PILOT_MESSAGES.stepLimit);

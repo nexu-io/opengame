@@ -8,10 +8,11 @@ import { pluginRoot } from '../hyperframes.ts';
 import { Phase1Service } from '../phase1.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
+import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../shared/pilot-errors.ts';
 import { createTracker, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
 import { superAgentHostContext } from '../tracking/host.ts';
-import { superAgentError } from '../tracking/tool-fields.ts';
+import { superAgentError, superAgentErrorAttribution } from '../tracking/tool-fields.ts';
 import { classifyAgentCloseError, type AssetAgentRpc } from '../gateway/asset-chat.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { runCliFallbackAdapter } from '../gateway/super-agent-adapters.ts';
@@ -402,6 +403,14 @@ test('Super Agent attribution, 1-based turn_index, provider_setup_opened, intern
     tracking.close();
   }
 }));
+
+test('Pilot model authorization failures do not imply local Agent sign-in failure', () => {
+  assert.deepEqual(superAgentErrorAttribution(new Error(PILOT_MODEL_AUTH_FAILED_MESSAGE)), {
+    error_code: 'TURN_FAILED', error_domain: 'unknown', error_detail: 'unknown',
+  });
+  assert.equal(superAgentError(new Error('HTTP 401 unauthorized')), 'AUTH_ERROR');
+  assert.equal(superAgentError(PILOT_MODEL_AUTH_FAILED_MESSAGE, true), 'ABORTED');
+});
 
 test('asset-chat word boundaries and superAgentError network-before-abort & model-before-runtime precedence', () => {
   // 1) asset-chat word boundaries prevent numeric port/pid false positives.

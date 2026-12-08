@@ -10,6 +10,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { gameProjectsFor } from '../game-projects.ts';
 import { createCloudBridge } from '../gateway/cloud-bridge.ts';
+import { createCloudTracking } from '../src/cloud-tracking.ts';
 import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
 import { AmrPilotAuthClient } from '../src/auth/amr-pilot-auth.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
@@ -479,6 +480,187 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     assert.ok(secondGrant.some(([method, path]) => method === 'GET' && path === '/v1/sessions/s-1/events'), 'the turn reads its events with the same grant');
     assert.equal(pilot.requests[0].authorization, `Bearer ${ticket(1)}`);
     assert.ok(pilot.requests.every(call => call.authorization?.startsWith('Bearer amr-grant-')));
+  } finally {
+    await bridge.close();
+    await new Promise<void>(resolve => app.close(() => resolve()));
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+    process.env = saved;
+  }
+}));
+
+test('cloud bridge emits per-owner Pilot turn and feedback telemetry to PostHog and TracertNode', () => fixture(async store => {
+  const saved = { ...process.env };
+  const workspaceId = '00000000-0000-4000-8000-00000000000a';
+  const user1 = '00000000-0000-4000-8000-000000000001';
+  const user1AppId = 'amr_app_user_0001';
+  const user2 = '00000000-0000-4000-8000-000000000002';
+  const publicOrigin = 'http://app.example.test';
+  const serviceToken = 'dummy-service-token-'.repeat(2);
+  let grants = 0;
+  let complete = true;
+  const ticket = (number: number) => `amr-grant-${String(number).padStart(43, '0')}`;
+  const amrPilotAuth = new AmrPilotAuthClient({
+    baseUrl: 'https://amr.example.test',
+    serviceToken,
+    fetch: async (_url, init) => {
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      grants += 1;
+      const body = JSON.parse(String(init?.body)) as { actor: string; workspace: string };
+      return Response.json({
+        ...body, id: `grant-${grants}`, token: ticket(grants), expires: '9999-01-01T00:00:00Z',
+      }, { status: 201 });
+    },
+  });
+
+  const posthogEvents: Array<{ event: string; uuid?: string; properties: Record<string, unknown> }> = [];
+  const tracertEvents: Array<{ id?: string; event: string; identity?: { user_id?: string | null }; properties: Record<string, unknown> }> = [];
+  const cloudTracking = createCloudTracking(
+    '1.6.0',
+    {
+      APP_PRODUCT: 'opengame',
+      APP_TRACKING_ENABLED: '1',
+      APP_PUBLIC_ORIGIN: publicOrigin,
+      APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+      APP_POSTHOG_TOKEN: 'phc_testToken1234567890',
+      APP_TRACERT_ENDPOINT: 'https://tracert.example.test/collect',
+      APP_TRACERT_SPM_A: '11',
+      APP_TRACKING_ENV: 'test',
+      APP_TRACKING_TEST_RUN_ID: '11111111-2222-4333-8444-555555555555',
+    },
+    {
+      serviceEntrypoint: 'api',
+      posthogFetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { batch?: typeof posthogEvents };
+        for (const item of body.batch ?? []) posthogEvents.push(item);
+        return new Response(JSON.stringify({ status: 1 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+      tracertFetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { batch?: Array<Record<string, unknown>> };
+        const batch = body.batch ?? [];
+        for (const item of batch) {
+          tracertEvents.push({
+            id: typeof item.id === 'string' ? item.id : undefined,
+            event: String(item.event ?? ''),
+            identity: item.identity as { user_id?: string | null } | undefined,
+            properties: (item.properties as Record<string, unknown>) ?? {},
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            schema_version: 1,
+            request_id: `req-${tracertEvents.length}`,
+            results: batch.map((ev, index) => ({ index, id: ev.id, status: 'accepted' })),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    },
+  );
+
+  const pilot = startPilot(async () => null, () => complete);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+  const bridge = await createCloudBridge({ dataDir: store.directory, publicOrigin, amrPilotAuth, tracking: cloudTracking });
+  const app = createServer((req, res) => {
+    const userId = String(req.headers['x-test-user'] ?? user1);
+    const trackingUserId = userId === user1 ? user1AppId : undefined;
+    const session = {
+      key: `session-${userId}`,
+      readIdentity: async () => ({ actor: `amr-${userId}`, workspace: 'amr-workspace' }),
+    };
+    void bridge.handleRequest(req, res, { workspaceId, userId }, session, trackingUserId).catch(error => {
+      res.writeHead(500).end(String(error));
+    });
+  });
+  await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  const requestAs = (userId: string, reqPath: string, body?: object) => fetch(`${base}/cloud-api/${reqPath}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { origin: publicOrigin, 'content-type': 'application/json', 'x-test-user': userId },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const expectOk = async (response: Response) => {
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const waitFor = async (predicate: () => Promise<boolean> | boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!await predicate()) {
+      assert.ok(Date.now() < deadline, 'timed out waiting for cloud Pilot turn');
+      await delay(20);
+    }
+  };
+  try {
+    const { conversation: chat1 } = await expectOk(await requestAs(user1, 'super-agent/chats', {}));
+    await expectOk(await requestAs(user1, `super-agent/chats/${chat1.id}/turn`, { requestId: 'turn-complete', text: 'Make a small arcade game' }));
+    await waitFor(async () => (await expectOk(await requestAs(user1, `super-agent/chats/${chat1.id}`))).conversation.state === 'idle');
+
+    complete = false;
+    await expectOk(await requestAs(user1, `super-agent/chats/${chat1.id}/turn`, { requestId: 'turn-cancel', text: 'Add a boss fight' }));
+    await waitFor(() => pilot.requests.some(call => call.method === 'GET' && call.path.endsWith('/inputs') && call.authorization === `Bearer ${ticket(2)}`));
+    assert.equal((await expectOk(await requestAs(user1, `super-agent/chats/${chat1.id}/stop`, {}))).conversation.state, 'cancelled');
+
+    await expectOk(await requestAs(user1, 'super-agent/feedback', {
+      chatId: chat1.id,
+      turnId: 'turn-complete',
+      rating: 'positive',
+      scene: 'game',
+    }));
+
+    // A second user in the same workspace must emit telemetry under their own userId.
+    const { conversation: chat2 } = await expectOk(await requestAs(user2, 'super-agent/chats', {}));
+    await expectOk(await requestAs(user2, 'super-agent/feedback', {
+      chatId: chat2.id,
+      turnId: 'user2-turn',
+      rating: 'negative',
+      reasons: ['other'],
+      scene: 'general',
+    }));
+
+    await cloudTracking.flush({ timeoutMs: 3000 });
+    await cloudTracking.shutdown({ timeoutMs: 3000 });
+
+    const phTurns = posthogEvents.filter(ev => ev.event === 'super_agent_turn_result');
+    const trTurns = tracertEvents.filter(ev => ev.event === 'super_agent_turn_result');
+    assert.equal(phTurns.length, 2);
+    assert.equal(trTurns.length, 2);
+
+    const completedPh = phTurns.find(ev => ev.properties.outcome === 'completed');
+    const completedTr = trTurns.find(ev => ev.properties.outcome === 'completed');
+    assert.ok(completedPh && completedTr);
+    assert.equal(completedPh.uuid, completedTr.id);
+    assert.equal(completedPh.properties.distinct_id, user1AppId);
+    assert.equal(completedPh.properties.user_id, user1AppId);
+    assert.equal(completedPh.properties.channel, 'cloud_web');
+    assert.equal(completedPh.properties.entrypoint, 'worker');
+    assert.equal(completedPh.properties.runtime_kind, 'remote-service');
+    assert.equal(completedPh.properties.engine, 'pilot');
+    assert.equal(completedPh.properties.model_id, 'vela/claude-haiku-5.5');
+    assert.equal(completedPh.properties.input_tokens, 1);
+    assert.equal(completedPh.properties.output_tokens, 1);
+    assert.equal(completedTr.identity?.user_id, user1AppId);
+    assert.equal(completedTr.properties.runtime_kind, 'remote-service');
+    assert.equal(completedTr.properties.engine, 'pilot');
+
+    const cancelledPh = phTurns.find(ev => ev.properties.outcome === 'cancelled');
+    assert.ok(cancelledPh);
+    assert.equal(cancelledPh.properties.user_id, user1AppId);
+    assert.equal(cancelledPh.properties.error_domain, 'user_cancelled');
+
+    const phFeedbacks = posthogEvents.filter(ev => ev.event === 'super_agent_turn_feedback');
+    const trFeedbacks = tracertEvents.filter(ev => ev.event === 'super_agent_turn_feedback');
+    assert.equal(phFeedbacks.length, 2);
+    assert.equal(trFeedbacks.length, 2);
+
+    const fb1 = phFeedbacks.find(ev => ev.properties.user_id === user1AppId);
+    const fb2 = phFeedbacks.find(ev => ev.properties.user_id === user2);
+    assert.ok(fb1 && fb2);
+    assert.equal(fb1.properties.runtime_kind, 'remote-service');
+    assert.equal(fb1.properties.engine, 'pilot');
+    assert.equal(fb1.properties.rating, 'positive');
+    assert.equal(fb2.properties.distinct_id, user2);
+    assert.equal(fb2.properties.rating, 'negative');
+    assert.equal(trFeedbacks.find(ev => ev.id === fb2.uuid)?.identity?.user_id, user2);
   } finally {
     await bridge.close();
     await new Promise<void>(resolve => app.close(() => resolve()));

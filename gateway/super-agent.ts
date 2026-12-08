@@ -9935,14 +9935,30 @@ export class SuperAgentConversations {
 }
 
 const services = new WeakMap<WorkspaceStore, SuperAgentConversations>();
+const defaultTrackingByStore = new WeakMap<WorkspaceStore, OmTracking>();
+
+export function setSuperAgentTracking(store: WorkspaceStore, tracking: OmTracking | undefined): void {
+  const root = store.workspaceStore ?? store;
+  if (tracking) {
+    defaultTrackingByStore.set(root, tracking);
+  } else {
+    defaultTrackingByStore.delete(root);
+  }
+  const existing = services.get(root);
+  if (existing) {
+    existing.options.tracking = tracking;
+  }
+}
+
 export function superAgentConversations(store: WorkspaceStore, tracking?: OmTracking): SuperAgentConversations {
   const root = store.workspaceStore ?? store;
+  const resolvedTracking = tracking ?? defaultTrackingByStore.get(root);
   let service = services.get(root);
   if (!service) {
-    service = new SuperAgentConversations(root, tracking ? { tracking } : {});
+    service = new SuperAgentConversations(root, resolvedTracking ? { tracking: resolvedTracking } : {});
     services.set(root, service);
-  } else if (tracking) {
-    service.options.tracking = tracking;
+  } else if (resolvedTracking) {
+    service.options.tracking = resolvedTracking;
   }
   return service;
 }

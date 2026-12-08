@@ -2373,4 +2373,144 @@ describe('cloud tracking allowlist (shared PostHog & Tracert strict filtering)',
     assert.equal(phApproved.properties.user_id, 'amr_user_funnel_01');
     assert.equal(phApproved.uuid, trApproved.id);
   });
+
+  it('dual-writes allowlisted cloud Super Agent events with user attribution and drops unallowlisted or invalid payloads', async () => {
+    const sinks = createMockSinks();
+    const tracker = createCloudTracking(
+      '1.6.0',
+      {
+        ...BASE_ENV,
+        APP_PRODUCT: 'opengame',
+        APP_TRACERT_SPM_A: '11',
+      },
+      {
+        posthogFetch: sinks.posthogFetch,
+        tracertFetch: sinks.tracertFetch,
+        serviceEntrypoint: 'api',
+      },
+    );
+
+    const userId = '00000000-0000-4000-8000-000000000042';
+    const hostContext = {
+      host_agent: 'other' as const,
+      host_agent_source: 'mcp_client_info' as const,
+      mcp_client_name: 'openmotion_super_agent',
+    };
+    const turnEventId = crypto.randomUUID();
+    const feedbackEventId = crypto.randomUUID();
+    const approvalEventId = crypto.randomUUID();
+
+    tracker.trackSuperAgentEvent({
+      event: 'super_agent_turn_result',
+      eventId: turnEventId,
+      userId,
+      hostContext,
+      properties: {
+        runtime_kind: 'remote-service',
+        engine: 'pilot',
+        model_id: 'claude-sonnet-4-5',
+        permission_mode: 'auto',
+        intent: 'game',
+        outcome: 'completed',
+        duration_ms: 4200,
+        tool_call_count: 3,
+        approval_count: 0,
+        artifact_count: 1,
+        turn_artifact_count: 1,
+        game_ready_after_turn: true,
+        turn_index: 1,
+        is_resume: false,
+        resumed_from_stale: false,
+        changed_file_count: 2,
+        input_tokens: 1200,
+        output_tokens: 450,
+      },
+    });
+    tracker.trackSuperAgentEvent({
+      event: 'super_agent_turn_feedback',
+      eventId: feedbackEventId,
+      userId,
+      hostContext,
+      properties: {
+        runtime_kind: 'remote-service',
+        engine: 'pilot',
+        intent: 'game',
+        feedback_scene: 'game',
+        action: 'rate',
+        rating: 'positive',
+        previous_rating: 'none',
+        reason_count: 0,
+        has_note: false,
+        has_artifact: true,
+        artifact_kind: 'game-project',
+      },
+    });
+    tracker.trackSuperAgentEvent({
+      event: 'super_agent_approval_result',
+      eventId: approvalEventId,
+      userId,
+      hostContext,
+      properties: {
+        runtime_kind: 'remote-service',
+        approval_kind: 'tool',
+        decision: 'approved',
+        always_allow: false,
+        wait_ms: 900,
+      },
+    });
+    // Non-allowlisted event and invalid properties must fail closed without throwing.
+    tracker.trackSuperAgentEvent({
+      event: 'provider_setup_opened' as unknown as 'super_agent_turn_result',
+      userId,
+      properties: { entry_from: 'mcp', presentation: 'now', embedded: false },
+    });
+    tracker.trackSuperAgentEvent({
+      event: 'super_agent_turn_result',
+      userId,
+      properties: { runtime_kind: 'remote-service', engine: 'pilot' },
+    });
+
+    await tracker.flush({ timeoutMs: 3000 });
+    await tracker.shutdown({ timeoutMs: 3000 });
+
+    const phEvents = sinks.posthogEvents.filter((ev) => ev.event.startsWith('super_agent_'));
+    const trEvents = sinks.tracertEvents.filter((ev) => ev.event.startsWith('super_agent_'));
+    assert.equal(phEvents.length, 3);
+    assert.equal(trEvents.length, 3);
+    assert.equal(sinks.posthogEvents.some((ev) => ev.event === 'provider_setup_opened'), false);
+
+    const phTurn = phEvents.find((ev) => ev.event === 'super_agent_turn_result');
+    const trTurn = trEvents.find((ev) => ev.event === 'super_agent_turn_result');
+    assert.ok(phTurn && trTurn);
+    assert.equal(phTurn.uuid, turnEventId);
+    assert.equal(trTurn.id, turnEventId);
+    assert.equal(phTurn.properties.distinct_id, userId);
+    assert.equal(phTurn.properties.user_id, userId);
+    assert.equal(phTurn.properties.channel, 'cloud_web');
+    assert.equal(phTurn.properties.entrypoint, 'worker');
+    assert.equal(phTurn.properties.runtime_kind, 'remote-service');
+    assert.equal(phTurn.properties.engine, 'pilot');
+    assert.equal(phTurn.properties.game_ready_after_turn, true);
+    assert.equal(phTurn.properties.mcp_client_name, 'openmotion_super_agent');
+    assert.equal(trTurn.identity.user_id, userId);
+    assert.equal(trTurn.properties.entrypoint, 'worker');
+    assert.equal(trTurn.properties.runtime_kind, 'remote-service');
+    assert.equal(trTurn.properties.engine, 'pilot');
+
+    const phFeedback = phEvents.find((ev) => ev.event === 'super_agent_turn_feedback');
+    const trFeedback = trEvents.find((ev) => ev.event === 'super_agent_turn_feedback');
+    assert.ok(phFeedback && trFeedback);
+    assert.equal(phFeedback.uuid, feedbackEventId);
+    assert.equal(trFeedback.id, feedbackEventId);
+    assert.equal(phFeedback.properties.rating, 'positive');
+    assert.equal(trFeedback.properties.rating, 'positive');
+
+    const phApproval = phEvents.find((ev) => ev.event === 'super_agent_approval_result');
+    const trApproval = trEvents.find((ev) => ev.event === 'super_agent_approval_result');
+    assert.ok(phApproval && trApproval);
+    assert.equal(phApproval.uuid, approvalEventId);
+    assert.equal(trApproval.id, approvalEventId);
+    assert.equal(phApproval.properties.decision, 'approved');
+    assert.equal(trApproval.properties.decision, 'approved');
+  });
 });

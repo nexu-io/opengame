@@ -996,7 +996,11 @@ export function ConversationStream({
   const canSubmit = hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const [pendingGuestAutoSend, setPendingGuestAutoSend] = useState(false);
-  const pendingGuestAutoSendRef = useRef<{ text: string } | null>(null);
+  const pendingGuestAutoSendRef = useRef<{ text: string; scopeKey: string; draftIdentity?: string } | null>(null);
+  const guestSignInIntentRef = useRef<string | null>(null);
+  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id]);
+  const guestDraftIdentityRef = useRef(guestDraftIdentity);
+  guestDraftIdentityRef.current = guestDraftIdentity;
   const clearPendingGuestAutoSend = useCallback(() => {
     if (!pendingGuestAutoSendRef.current) return;
     pendingGuestAutoSendRef.current = null;
@@ -1023,23 +1027,47 @@ export function ConversationStream({
       savedAt: Date.now(),
     };
     const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate);
-    try {
-      if (hasSavedDraft) sessionStorage.setItem(GUEST_SEND_DRAFT_KEY, JSON.stringify(draft));
-    } catch { /* storage unavailable: sign in without keeping the draft */ }
+    const serializedDraft = JSON.stringify(draft);
+    const saveRedirectDraft = () => {
+      try {
+        if (hasSavedDraft) sessionStorage.setItem(GUEST_SEND_DRAFT_KEY, serializedDraft);
+      } catch { /* storage unavailable: sign in without keeping the draft */ }
+    };
     if (hasEntitlementModalListeners()) {
+      guestSignInIntentRef.current = entryId;
+      const isCurrentDraft = () => mountedRef.current && activeRef.current
+        && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
       openEntitlementModal({
         mode: 'guest',
         hookId,
         entryId,
         returnTo: currentReturnToPath(),
+        preferPopup: true,
         ...(studioId ? { attribution: { studioId } } : {}),
         autoSendDraft: hasSavedDraft,
+        onBeforeAuthRedirect: () => {
+          if (isCurrentDraft()) saveRedirectDraft();
+        },
+        onAuthSuccess: () => {
+          // The popup keeps this composer alive. Arm the same one-shot submit
+          // as a redirect return, but only for the draft that requested sign-in.
+          if (!isCurrentDraft()) return;
+          guestSignInIntentRef.current = null;
+          if (hasSavedDraft) {
+            pendingGuestAutoSendRef.current = { text: draft.text, scopeKey: effectiveScopeKey, draftIdentity: guestDraftIdentity };
+            setPendingGuestAutoSend(true);
+          }
+        },
         onAuthCancel: () => {
-          try { sessionStorage.removeItem(GUEST_SEND_DRAFT_KEY); } catch { /* ignore */ }
+          if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
+          try {
+            if (sessionStorage.getItem(GUEST_SEND_DRAFT_KEY) === serializedDraft) sessionStorage.removeItem(GUEST_SEND_DRAFT_KEY);
+          } catch { /* ignore */ }
         },
       });
       return;
     }
+    saveRedirectDraft();
     setStartingSignIn(true);
     try {
       await startAccountLogin({ hookId, entryId, ...(studioId ? { studioId } : {}) });
@@ -1260,7 +1288,7 @@ export function ConversationStream({
     const fresh = typeof saved.savedAt !== 'number'
       || Date.now() - saved.savedAt <= GUEST_SEND_DRAFT_TTL_MS;
     if (saved.autoSend && fresh && !authCancelled && !cloudGuest && (picked || restoredText.trim())) {
-      pendingGuestAutoSendRef.current = { text: restoredText };
+      pendingGuestAutoSendRef.current = { text: restoredText, scopeKey: effectiveScopeKey };
       setPendingGuestAutoSend(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
@@ -2197,14 +2225,16 @@ export function ConversationStream({
   }, [autoSendPromptTick, canSubmit]);
   useEffect(() => {
     if (!pendingGuestAutoSend) return;
-    if (cloudGuest || chat?.messages.length) {
+    const pending = pendingGuestAutoSendRef.current;
+    if (chat?.messages.length || pending?.scopeKey !== effectiveScopeKey
+      || (pending.draftIdentity && pending.draftIdentity !== guestDraftIdentity)) {
       clearPendingGuestAutoSend();
       return;
     }
-    if (!active || !canSubmit || submittingRef.current) return;
+    if (cloudGuest || !active || !canSubmit || submittingRef.current) return;
     clearPendingGuestAutoSend();
     void handleSubmitRef.current();
-  }, [pendingGuestAutoSend, active, cloudGuest, chat?.messages.length, canSubmit, clearPendingGuestAutoSend]);
+  }, [pendingGuestAutoSend, active, cloudGuest, chat?.messages.length, canSubmit, effectiveScopeKey, guestDraftIdentity, clearPendingGuestAutoSend]);
 
   /**
    * Uploads picked or dropped files. Only as many as still fit the message are added, and one failed file does

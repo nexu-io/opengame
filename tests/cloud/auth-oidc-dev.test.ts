@@ -2007,6 +2007,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
       trackMcpOAuthResult: () => {},
       trackMcpInitializeResult: () => {},
       trackMcpPublishApproval: () => {},
+      trackSuperAgentEvent: () => {},
       flush: async () => null,
       shutdown: async () => {},
     });

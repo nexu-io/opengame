@@ -4,10 +4,21 @@ import { resolve } from 'node:path';
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { EntitlementPromoModal } from './EntitlementPromoModal';
+import { EntitlementPromoModal, type EntitlementPromoModalProps } from './EntitlementPromoModal';
+
+const openAuthPopup = vi.hoisted(() => vi.fn<typeof import('./popupAuth').openAuthPopup>());
+const probeHostedAccountAfterSignIn = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+const syncHostedAccountAfterSignIn = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ state: 'signed-in' })));
+vi.mock('./popupAuth', async importOriginal => ({
+  ...(await importOriginal<typeof import('./popupAuth')>()), openAuthPopup,
+}));
+vi.mock('./AccountSettings', async importOriginal => ({
+  ...(await importOriginal<typeof import('./AccountSettings')>()),
+  probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn,
+}));
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, locale: 'en' }) }));
-vi.mock('./tracking', () => ({ trackMotion: vi.fn() }));
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(), isBrowserTrackingSuppressed: () => true }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -17,11 +28,16 @@ let motion: EventTarget & { matches: boolean };
 let connection: EventTarget & { saveData: boolean };
 let finishDecode: () => void;
 
-function render(open = true) {
-  act(() => root.render(<StrictMode><EntitlementPromoModal open={open} mode="guest" hookId="header_pricing" onClose={() => {}} /></StrictMode>));
+function render(open = true, props: Partial<EntitlementPromoModalProps> = {}) {
+  act(() => root.render(<StrictMode><EntitlementPromoModal open={open} mode="guest" hookId="header_pricing" onClose={() => {}} {...props} /></StrictMode>));
 }
 
 beforeEach(() => {
+  openAuthPopup.mockReset();
+  probeHostedAccountAfterSignIn.mockReset();
+  probeHostedAccountAfterSignIn.mockResolvedValue(null);
+  syncHostedAccountAfterSignIn.mockReset();
+  syncHostedAccountAfterSignIn.mockResolvedValue({ state: 'signed-in' });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -43,6 +59,91 @@ beforeEach(() => {
     observe() {}
     disconnect() {}
   });
+});
+
+const clickSignIn = async () => {
+  await act(async () => { host.querySelector<HTMLButtonElement>('.om-epm-cta')!.click(); });
+};
+
+it.each([true, false])('joins the close probe before completing correlated popup sign-in (probe signed in: %s)', async probeSignedIn => {
+  let finishProbe!: (value: unknown) => void;
+  probeHostedAccountAfterSignIn.mockImplementation(() => new Promise(resolve => { finishProbe = resolve; }));
+  openAuthPopup.mockImplementation(async (_url, options) => {
+    void options!.verifySessionOnClose!();
+    return { kind: 'success' };
+  });
+  const onAuthSuccess = vi.fn();
+  const onBeforeAuthRedirect = vi.fn();
+  const listener = vi.fn();
+  window.addEventListener('motion:account-changed', listener);
+  try {
+    render(true, { preferPopup: true, autoSendDraft: true, onAuthSuccess, onBeforeAuthRedirect });
+    await clickSignIn();
+    expect(openAuthPopup).toHaveBeenCalledWith(expect.stringContaining('popup=1'), expect.any(Object));
+    expect(syncHostedAccountAfterSignIn).not.toHaveBeenCalled();
+    expect(onAuthSuccess).not.toHaveBeenCalled();
+    await act(async () => { finishProbe(probeSignedIn ? { state: 'signed-in' } : null); });
+    expect(syncHostedAccountAfterSignIn).toHaveBeenCalledTimes(probeSignedIn ? 0 : 1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(onAuthSuccess).toHaveBeenCalledTimes(1);
+    expect(onBeforeAuthRedirect).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('motion:account-changed', listener);
+  }
+});
+
+it('persists caller state only when a blocked popup falls back to full-page sign-in', async () => {
+  openAuthPopup.mockResolvedValue({ kind: 'blocked' });
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const onBeforeAuthRedirect = vi.fn();
+  render(true, { preferPopup: true, onBeforeAuthRedirect });
+  expect(onBeforeAuthRedirect).not.toHaveBeenCalled();
+  await clickSignIn();
+  expect(onBeforeAuthRedirect).toHaveBeenCalledTimes(1);
+  expect(assign).toHaveBeenCalledTimes(1);
+});
+
+it('allows retry after disconnect and ignores the abandoned popup timeout', async () => {
+  let finishPopup!: (outcome: { kind: 'timeout' }) => void;
+  openAuthPopup.mockImplementation((_url, options) => new Promise(resolve => {
+    finishPopup = resolve;
+    options?.onPopupDisconnected?.();
+  }));
+  const onAuthSuccess = vi.fn();
+  render(true, { preferPopup: true, onAuthSuccess });
+  await clickSignIn();
+  expect(host.querySelector<HTMLButtonElement>('.om-epm-cta')!.disabled).toBe(false);
+  await act(async () => { finishPopup({ kind: 'timeout' }); });
+  expect(document.body.textContent).not.toContain('Sign-in failed. Please try again or choose another sign-in method.');
+  expect(onAuthSuccess).not.toHaveBeenCalled();
+});
+
+it('announces a late verified session after unmount without replaying the cancelled prompt', async () => {
+  let finishProbe!: (value: unknown) => void;
+  let verify!: Promise<boolean>;
+  probeHostedAccountAfterSignIn.mockImplementation(() => new Promise(resolve => { finishProbe = resolve; }));
+  openAuthPopup.mockImplementation((_url, options) => new Promise(resolve => {
+    verify = options!.verifySessionOnClose!();
+    options?.signal?.addEventListener('abort', () => resolve({ kind: 'closed' }), { once: true });
+  }));
+  const onAuthSuccess = vi.fn();
+  const listener = vi.fn();
+  window.addEventListener('motion:account-changed', listener);
+  try {
+    render(true, { preferPopup: true, onAuthSuccess });
+    await clickSignIn();
+    const signal = openAuthPopup.mock.calls[0]![1]!.signal!;
+    act(() => root.render(null));
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      finishProbe({ state: 'signed-in' });
+      expect(await verify).toBe(true);
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(onAuthSuccess).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('motion:account-changed', listener);
+  }
 });
 
 afterEach(() => {
