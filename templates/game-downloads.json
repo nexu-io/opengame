@@ -395,30 +395,6 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/dc38d0a747d67d8e7e10ce1edc33c7cfe64b0ae7ed2b96a05b3421271bc1b102"
     },
-    "merge-dream-home": {
-      "sha256": "ea04b668e6d8b485e9e9cb98e29722a6e282b4ceb5fe9d0e5a5a354d594e66ad",
-      "bytes": 11083957
-    },
-    "merge-fight-td": {
-      "sha256": "4071be21d3cdc30271e3916e9648f027755e7409c1ceaf034a730b03342ada6e",
-      "bytes": 19805624
-    },
-    "merge-plants-zombies": {
-      "sha256": "53f7445b0a0c4934405efa79c784c7bd33da0467f2cec26bd11a2eea982a0622",
-      "bytes": 8325390
-    },
-    "merge-to-ten": {
-      "sha256": "fa8689d1a757dec8728a0807bedc23b4a229371dbc34ea932668cfef496b5176",
-      "bytes": 1657989
-    },
-    "merge-tower-defense": {
-      "sha256": "8dcf4da0b82ad7831a243bd78cfdb0dc3052c22ffe4cfcc8ca0667ea538cee6e",
-      "bytes": 6291102
-    },
-    "mermaid-pin-rescue": {
-      "sha256": "52ddfa618570dfe306834ffa498975714309cc3770980b9828deb867292270d3",
-      "bytes": 3332996
-    },
     "milk-for-cat": {
       "sha256": "9340f292b8e519bf0aef799ca2dddcb1b43497003c3a78b0fb50c494f179d3ac",
       "bytes": 4421076,
@@ -430,18 +406,6 @@
       "bytes": 1956404,
       "format": "html",
       "url": "https://r.open-design.ai/files/da1971a82929800524902727d043cfc47ff83813343482d99417f245553abcde"
-    },
-    "model-jigsaw-3d": {
-      "sha256": "895391e3fe9cae41b8ada326ae112e960268608a70c5bdb4753034be3607c810",
-      "bytes": 13793964
-    },
-    "monkey-dash-3d": {
-      "sha256": "c4ba201dbd9820aa7e41753ade6e0832084beeffc6ace564984218615657ff00",
-      "bytes": 10088283
-    },
-    "monkey-mart-idle": {
-      "sha256": "31009a5ff0f898964b286ebaaa126334ea9f21b304c6438b3be621d191a4bf5a",
-      "bytes": 5457090
     },
     "moto-trap": {
       "sha256": "f825db0a7ece593e1f0bd787e48cb99c80cc182625a2af7028080daf17dd2a17",
@@ -466,14 +430,6 @@
       "bytes": 7312108,
       "format": "html",
       "url": "https://r.open-design.ai/files/63c4476727d956de49ffc26dffbed2d28ce831c1dc557d53d9656a86a9a45f56"
-    },
-    "music-ball-3d": {
-      "sha256": "c0e898c6e6856287b2747cba596eba38dcd1e89eac057f071b49cc7c26e09b98",
-      "bytes": 3995877
-    },
-    "my-burger-bistro": {
-      "sha256": "e53db059c24fd5ebc41d39a9786e6eb7ee088d8e09bc804f072cf74f6c9d2808",
-      "bytes": 26938421
     },
     "n2itqfitdhkxnjx0qw8trf-sv": {
       "sha256": "f504ebaea20a291f4b7ff2f149908e187b1d496932df49fa292fbf192ea98476",
@@ -505,19 +461,11 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/675a67ad6d91355e87da6bbf5c2eb9d0af47c1679619e55c2a67d41cbead927d"
     },
-    "number-link-2248": {
-      "sha256": "4893c6c7056f7ab166d5df3fed56164444f89b24d497f94cb04cf2152731425c",
-      "bytes": 10297503
-    },
     "nuts-and-bolts-2": {
       "sha256": "22e64ae08dc70cc1a61c508f81984a3daad8ec70b83e5c4d3f587c0aa76d3b38",
       "bytes": 5537569,
       "format": "html",
       "url": "https://r.open-design.ai/files/22e64ae08dc70cc1a61c508f81984a3daad8ec70b83e5c4d3f587c0aa76d3b38"
-    },
-    "ocean-fish-match": {
-      "sha256": "17b82550698e028f956bd3b72decc40d6ce6557b19e639730db3fc27ba86114d",
-      "bytes": 8336074
     },
     "olby2zob1sqdgtqnu3mlj0-sv": {
       "sha256": "673da3d2d7d5d5df76dbba6bda876ba63a77930d727c2b2fb1fbae7ec3d05667",
@@ -525,47 +473,11 @@
       "format": "html",
       "url": "https://r.open-design.ai/files/673da3d2d7d5d5df76dbba6bda876ba63a77930d727c2b2fb1fbae7ec3d05667"
     },
-    "one-stroke-dots": {
-      "sha256": "5706e15dd636ae8fc3a1222327704001c4d96c16f2f517bd665ab3920f1b5fb2",
-      "bytes": 8584844
-    },
     "onet-fish": {
       "sha256": "bdc018bd60bf2253cf5a312dcc7f5e0297274402747849ba8799fa5bb7280765",
       "bytes": 4134508,
       "format": "html",
       "url": "https://r.open-design.ai/files/bdc018bd60bf2253cf5a312dcc7f5e0297274402747849ba8799fa5bb7280765"
-    },
-    "panda-bubble-pop": {
-      "sha256": "f5af96c0f7695c555242c5417fe07dd9e6838e5f7721d7ea1f02b58dfd231e1c",
-      "bytes": 3674117
-    },
-    "paper-cut-master": {
-      "sha256": "00d44834a6cc992c0eefcaca48d5f716ccda702ba33d77c1be9ec353758cebf9",
-      "bytes": 3617290
-    },
-    "paper-maze-klotski": {
-      "sha256": "79686188221253ed9d9d738c735a9de797887363979be42d853f1c43ab7e82aa",
-      "bytes": 11407075
-    },
-    "parking-jam-hero": {
-      "sha256": "91f24e8c94a5a5824ff5a1a5295ccacb666b45340b59f4fa781eb1fa332dbb19",
-      "bytes": 16439379
-    },
-    "phantom-shooter": {
-      "sha256": "afe2f2f2bbc331a97952fa0454aee66995a0f5fbca6b10b96e1be034c1b0e7ce",
-      "bytes": 19142857
-    },
-    "piggy-escape-jam": {
-      "sha256": "5fb54a3c2ef69838523812abc4dfc87705d3b9391553a5a7e300cdf21682da26",
-      "bytes": 7493602
-    },
-    "pill-syringe-sort": {
-      "sha256": "a3b4cc0961266d2891ab92987b48d8f596d89d7e76d9dd1f2531cf6c592a3436",
-      "bytes": 3439277
-    },
-    "pinball-bricks-2999": {
-      "sha256": "17c725821ee595c59b26c27af809a19404e265f04891afcce39bc499c425acc3",
-      "bytes": 16492924
     },
     "pinball-rush": {
       "sha256": "22101948da5d9e793d5164caf70e9730a1dc9006394ca570fad6b084df899429",
@@ -578,14 +490,6 @@
       "bytes": 1564962,
       "format": "html",
       "url": "https://r.open-design.ai/files/d1d8ec1c158a5a66e7638f88dbe5e3125b273050fe8c24613fae51fc837b46f9"
-    },
-    "pipe-ball-sort": {
-      "sha256": "6b6d851fa7d96154c7793d6339ae6654ee66d01694344a060b9c617a13e7440c",
-      "bytes": 5802797
-    },
-    "pipe-twist-flow": {
-      "sha256": "f546d2dd11418920d8923387a57ee107c5bf252708478a0941fdc3c7c6f00a04",
-      "bytes": 7792360
     },
     "pixel-air-strike": {
       "sha256": "4fbfa1b581d7e687fe3f0eee6853ea0c4462b143ed717b60dfa40ec8d47b72ef",

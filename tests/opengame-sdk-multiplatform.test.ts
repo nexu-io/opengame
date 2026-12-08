@@ -164,7 +164,7 @@ test('QuickGameDriver maps VIVO posId ads, modal dialog, and host lifecycle', as
 
 test('Host-First getOrCreateGameBridge reuses preinstalled host bridge and installs standalone otherwise', () => {
   const preinstalled = {
-    sdkVersion: '0.1.0-next.0',
+    sdkVersion: '0.1.0-next.1',
     ads: { provider: 'playgama' },
     lifecycle: { ready: () => {} },
   };

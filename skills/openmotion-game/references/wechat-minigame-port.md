@@ -82,7 +82,7 @@ The local service measures the main package without declared subpackage roots, `
 - **Input:** `wx.onTouchStart` (and `wx.onTouchEnd` / `wx.onTouchMove` when the game needs them). Map keyboard controls to on-canvas touch controls.
 - **Size:** `wx.getSystemInfoSync()` windowWidth / windowHeight and pixelRatio; scale the canvas by pixelRatio.
 - **Safe area:** read `wx.getMenuButtonBoundingClientRect()` and keep the HUD below the capsule button in the top-right corner.
-- **Storage:** `wx.getStorageSync` / `wx.setStorageSync` for best score and settings (same keys as the web game).
+- **Storage:** `wx.getStorageSync` / `wx.setStorageSync` for best score and settings (same keys as the web game). If the game integrates cross-platform `OpenDesignGameSDK` ads/storage/device hooks, you may bundle `@opendesignai/game-sdk` (or its single-file `dist/umd/opengame-sdk.min.js`), which detects `wx` and mounts onto `GameGlobal.OpenDesignGameSDK`.
 - **Audio:** `wx.createWebAudioContext()` when available; stay silent when it is not.
 - **Images:** `wx.createImage()` with files under `wechat-minigame/images/` (or a subpackage folder), compressed as in Package size; draw simple shapes in code instead of shipping them as images.
 - **Same game:** keep rules, numbers, colors, copy and win/lose/restart exactly as in the web game.
