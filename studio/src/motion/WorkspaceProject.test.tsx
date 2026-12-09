@@ -252,4 +252,65 @@ describe('WorkspaceProject header rename conflict chooser (OPEND-6425 / LOCK-04)
     expect(document.querySelector('[data-testid="rename-conflict-local"]')?.textContent).toBe('Offline Draft');
     expect(document.querySelector('[data-testid="rename-conflict-cloud"]')?.textContent).toBe('Cloud V2');
   });
+
+  it('shows Loading… and disables conflict actions until refreshed cloud title arrives when conflict response omits currentTitle', async () => {
+    const rename = vi.fn();
+    let setTitleOnWorkspace!: (title: string) => void;
+
+    function Harness() {
+      const [project, setProject] = useState<SavedProject>({
+        id: 'proj-1',
+        title: 'Server V1',
+        persistedTitle: 'Server V1',
+      });
+      setTitleOnWorkspace = (title: string) => setProject({ id: 'proj-1', title, persistedTitle: title });
+      const chrome = {
+        workspace: {
+          projects: [project],
+          status: { projectId: 'proj-1', projectTitle: project.title, revision: 'r1', exportJob: null },
+          busy: false,
+          rename,
+        },
+        switchingDisabled: false,
+      } as unknown as WorkspaceChrome;
+      return (
+        <I18nProvider initialLocale="en">
+          <WorkspaceChromeContext.Provider value={chrome}>
+            <WorkspaceProject />
+          </WorkspaceChromeContext.Provider>
+        </I18nProvider>
+      );
+    }
+
+    rename.mockImplementationOnce(async (
+      id: string,
+      title: string,
+      options?: { expectedTitle?: string; onConflict?: (info: RenameConflictInfo) => void },
+    ) => {
+      options?.onConflict?.({
+        projectId: id,
+        localTitle: title,
+        cloudTitle: null,
+        expectedTitle: options.expectedTitle,
+      });
+      return false;
+    });
+
+    act(() => { root!.render(<Harness />); });
+    const input = container!.querySelector<HTMLInputElement>('input.motion-project-name-input')!;
+    act(() => { input.focus(); });
+    act(() => { changeInput(input, 'Local Draft A'); });
+    await act(async () => { input.blur(); });
+
+    // Stale baseline 'Server V1' must NOT be labeled as Cloud version; both buttons wait for refresh.
+    expect(document.querySelector('[data-testid="rename-conflict-cloud"]')?.textContent).toBe('Loading…');
+    expect(findDialogButton('Use cloud version')?.disabled).toBe(true);
+    expect(findDialogButton('Keep local version')?.disabled).toBe(true);
+
+    // Once catalog refresh arrives with the real cloud title, both buttons unlock.
+    act(() => { setTitleOnWorkspace('Cloud V2'); });
+    expect(document.querySelector('[data-testid="rename-conflict-cloud"]')?.textContent).toBe('Cloud V2');
+    expect(findDialogButton('Use cloud version')?.disabled).toBe(false);
+    expect(findDialogButton('Keep local version')?.disabled).toBe(false);
+  });
 });

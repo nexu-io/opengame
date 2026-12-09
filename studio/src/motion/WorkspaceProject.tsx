@@ -60,23 +60,20 @@ export function WorkspaceProject() {
     finally { savingRef.current = false; }
   };
 
+  const refreshedProjectTitle = project?.persistedTitle ?? project?.title ?? '';
   const resolvedCloudTitle = conflict
-    ? conflict.cloudTitle ?? project?.persistedTitle ?? project?.title ?? ''
+    ? (conflict.cloudTitle ?? (refreshedProjectTitle && refreshedProjectTitle !== conflict.expectedTitle ? refreshedProjectTitle : ''))
     : '';
-  const canKeepLocal = Boolean(
-    conflict
-    && resolvedCloudTitle
-    && (conflict.cloudTitle !== null || resolvedCloudTitle !== conflict.expectedTitle),
-  );
+  const hasKnownCloudTitle = Boolean(conflict && resolvedCloudTitle);
 
   const handleUseCloud = () => {
-    if (resolvingRef.current) return;
+    if (resolvingRef.current || !hasKnownCloudTitle) return;
     workspace.clearError?.();
     finishEditing();
   };
 
   const handleKeepLocal = async () => {
-    if (!conflict || !canKeepLocal || resolvingRef.current) return;
+    if (!conflict || !hasKnownCloudTitle || resolvingRef.current) return;
     resolvingRef.current = true;
     setResolving(true);
     try {
@@ -158,7 +155,7 @@ export function WorkspaceProject() {
             variant="ghost"
             type="button"
             className="om-button h-auto"
-            disabled={resolving}
+            disabled={resolving || !hasKnownCloudTitle}
             onClick={handleUseCloud}
           >{t('Use cloud version')}</Button>
           <Button
@@ -166,7 +163,7 @@ export function WorkspaceProject() {
             type="button"
             className="om-button h-auto"
             data-primary
-            disabled={resolving || !canKeepLocal}
+            disabled={resolving || !hasKnownCloudTitle}
             onClick={() => void handleKeepLocal()}
           >{t(resolving ? 'Saving…' : 'Keep local version')}</Button>
         </div>
