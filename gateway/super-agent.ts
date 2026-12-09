@@ -10786,13 +10786,18 @@ export class SuperAgentConversations {
           active.chat.intent = 'game';
           const games = gameProjectsFor(this.store.directory);
           let gameValidationFailed = false;
-          const current = await games.get(gameId).catch(() => gameCard);
+          let promotedToReady = false;
+          let current = await games.get(gameId).catch(() => gameCard);
           if (current && current.source === 'mine' && current.status === 'building') {
             const validation = await games.validate(gameId).catch(() => null);
             const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
               || await games.isUntouchedDraft(gameId).catch(() => false);
             if (validation?.passed && !isUnmodifiedStarter) {
-              await games.status(gameId, 'ready').catch(() => {});
+              const promoted = await games.status(gameId, 'ready').catch(() => null);
+              if (promoted) {
+                current = promoted;
+                promotedToReady = true;
+              }
               (active.mutatedGameIds ??= new Set()).add(gameId);
             } else {
               gameValidationFailed = true;
@@ -10801,7 +10806,7 @@ export class SuperAgentConversations {
           if (isPendingPilotDelivery) {
             (active.mutatedGameIds ??= new Set()).add(gameId);
             const resolvedCurrent = current ?? gameCard;
-            const currentReady = resolvedCurrent.status === 'ready' || resolvedCurrent.status === 'published';
+            const currentReady = promotedToReady || resolvedCurrent.status === 'ready' || resolvedCurrent.status === 'published';
             if (!gameValidationFailed && currentReady) {
               const rawUrl = typeof resolvedCurrent.playUrl === 'string' && resolvedCurrent.playUrl.startsWith('/')
                 ? resolvedCurrent.playUrl

@@ -147,11 +147,19 @@ function normalizePilotMediaState(rawState: unknown): PilotMediaJobState | undef
   return undefined;
 }
 
-function normalizePilotMediaStage(state: PilotMediaJobState, phase: unknown, modality: SuperAgentLiveMediaModality): string {
+function normalizePilotMediaStage(
+  state: PilotMediaJobState,
+  phase: unknown,
+  modality: SuperAgentLiveMediaModality,
+  context?: { capabilityId?: string; kind?: string },
+): string {
   if (state === 'completed') return 'completed';
   if (state === 'cancelled') return 'cancelled';
   if (state === 'failed') return 'failed';
   const raw = typeof phase === 'string' ? phase.trim().toLowerCase() : '';
+  if (raw === 'rigging') return 'rig';
+  if (raw === 'retargeting') return 'retarget';
+  if (raw === 'postprocessing') return 'postprocess';
   if (
     raw === 'queued'
     || raw === 'queued_busy'
@@ -170,7 +178,12 @@ function normalizePilotMediaStage(state: PilotMediaJobState, phase: unknown, mod
     return raw;
   }
   if (state === 'queued') return 'queued';
-  if (modality === '3d') return 'base';
+  if (modality === '3d') {
+    const cap = context?.capabilityId?.trim().toLowerCase() ?? '';
+    const kind = context?.kind?.trim().toLowerCase() ?? '';
+    if (cap === '3d-world' || kind === 'world_generations') return 'world';
+    return 'base';
+  }
   return 'generating';
 }
 
@@ -197,7 +210,11 @@ function jobRecordToUpdate(
     capabilityId,
     assetPath ?? targetFilename,
   );
-  const stage = normalizePilotMediaStage(state, rec.stage ?? rec.phase, modality);
+  const rawKind = nonEmptyString(rec.kind) ?? nonEmptyString(args?.kind);
+  const stage = normalizePilotMediaStage(state, rec.stage ?? rec.phase, modality, {
+    capabilityId,
+    kind: rawKind,
+  });
   const rawProgress = finiteNumber(rec.progress);
   const progress = rawProgress !== undefined ? Math.max(0, Math.min(100, Math.round(rawProgress))) : undefined;
   const previewUrl = assetPath ? pilotGameAssetPlayUrl(gameId, assetPath) : undefined;

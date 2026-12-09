@@ -858,3 +858,88 @@ test('cloud turn: remote opendesign_present presents non-game artifact directly 
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }
 }));
+
+test('cloud turn: opendesign_present promotes a validated building Shelf-backed game and immediately transitions the right pane to playable_preview', t => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  const games = gameProjectsFor(store.directory);
+  const { game } = await games.create({ prompt: 'Orbital Blaster', multiplayer: false });
+  // Attach a Shelf binding and place the game in building status with validated playable content.
+  await games.status(game.id, 'building');
+  t.mock.method(games, 'get', async (id: string) => {
+    const base = await Object.getPrototypeOf(games).get.call(games, id);
+    return id === game.id ? { ...base, shelfProjectId: 'shelf-orb-1', shelfRevision: 'rev-live-1' } : base;
+  });
+  t.mock.method(games, 'validate', async () => ({ passed: true, errors: [], warnings: [] } as any));
+  t.mock.method(games, 'isUntouchedDraft', async () => false);
+  const statusOrig = Object.getPrototypeOf(games).status;
+  t.mock.method(games, 'status', async (id: string, nextStatus: any) => {
+    const updated = await statusOrig.call(games, id, nextStatus);
+    return id === game.id ? { ...updated, shelfProjectId: 'shelf-orb-1', shelfRevision: 'rev-live-1' } : updated;
+  });
+
+  const observedPhases: Array<{ id: string; buildPhase?: string }> = [];
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: 'c-present-game', name: 'opendesign_present', arguments: { target: 'artifact', studio: 'game', projectId: game.id } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: 'c-present-game',
+      name: 'opendesign_present',
+      outcome: 'ok',
+      text: JSON.stringify({
+        presented: true,
+        target: 'artifact',
+        studio: 'game',
+        projectId: game.id,
+        artifact: { id: `game:${game.id}`, kind: 'game-project', title: 'Orbital Blaster', projectId: game.id, url: `/motion-api/games/${game.id}/play/index.html` },
+      }),
+    },
+  ]);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'game' });
+    const unsub = await observeChatStream(service, chat.id, snapshot => {
+      for (const art of snapshot.artifacts) {
+        if (art.kind === 'game-project' && art.projectId === game.id) {
+          observedPhases.push({ id: art.id, buildPhase: art.buildPhase });
+        }
+      }
+    });
+    try {
+      await service.start(chat.id, {
+        requestId: 'req-promote-present',
+        text: 'Finish and present Orbital Blaster',
+        attachments: [{ id: game.id, kind: 'game-project', title: 'Orbital Blaster' }],
+      }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+
+      // Right pane started in building wait, then transitioned to playable_preview on opendesign_present promotion.
+      assert.ok(observedPhases.some(p => p.id === `game:${game.id}` && p.buildPhase === 'building'), 'initial building wait stage opened');
+      assert.ok(observedPhases.some(p => p.id === `game:${game.id}` && p.buildPhase === 'playable_preview'), 'opendesign_present promotion transitioned right pane to playable_preview');
+      const finalCard = finished.artifacts.find(a => a.kind === 'game-project' && a.projectId === game.id);
+      assert.equal(finalCard?.id, `game:${game.id}@rev-live-1`, 'turn end replaces unversioned preview with single pinned revision card');
+      assert.equal(finalCard?.buildPhase, 'ready');
+    } finally {
+      unsub();
+    }
+  } finally {
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));

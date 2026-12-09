@@ -612,3 +612,49 @@ test('pilot delivery: excludes hidden dot-prefixed paths like .pilot-tmp from di
   );
   assert.deepEqual(indexed[0]?.files.map(file => file.path), ['assets/ship.png']);
 });
+
+test('pilot progress: maps Pilot 3D rigging, retargeting, and 3d-world phases onto Studio live media stage labels', async () => {
+  const mediaSnapshots: Array<{ source: string; jobs: PilotMediaJobUpdate[] }> = [];
+  const translator = createPilotEventTranslator(
+    () => {},
+    'turn-3d-stages',
+    undefined,
+    {
+      getGameId: () => 'g-3d',
+      onMediaJobs: (jobs, source) => { mediaSnapshots.push({ source, jobs: [...jobs] }); },
+    },
+  );
+
+  await translator.apply({
+    kind: 'draft',
+    text: '',
+    tools: [{
+      callId: 'c-wait-3d',
+      name: 'opendesign_job_read',
+      status: 'running',
+      text: 'Waiting for 3D jobs',
+      details: {
+        kind: 'media_job_progress',
+        jobs: [
+          { id: 'j-rig', state: 'running', phase: 'rigging', modality: '3d', kind: '3d_generations', capabilityId: '3d-asset', targetFilename: 'assets/hero.glb' },
+          { id: 'j-ret', state: 'running', phase: 'retargeting', modality: '3d', kind: '3d_generations', capabilityId: '3d-asset', targetFilename: 'assets/hero-walk.glb' },
+          { id: 'j-world', state: 'running', phase: 'running', modality: '3d', kind: 'world_generations', capabilityId: '3d-world', targetFilename: 'assets/arena.spz' },
+          { id: 'j-mesh', state: 'running', phase: 'running', modality: '3d', kind: '3d_generations', capabilityId: '3d-asset', targetFilename: 'assets/prop.glb' },
+        ],
+      },
+    }],
+    reset: false,
+  } as StreamUpdate);
+
+  const progress = mediaSnapshots.find(s => s.source === 'progress');
+  assert.ok(progress);
+  assert.deepEqual(
+    progress.jobs.map(job => [job.id, job.modality, job.stage]),
+    [
+      ['j-rig', '3d', 'rig'],
+      ['j-ret', '3d', 'retarget'],
+      ['j-world', '3d', 'world'],
+      ['j-mesh', '3d', 'base'],
+    ],
+  );
+});
