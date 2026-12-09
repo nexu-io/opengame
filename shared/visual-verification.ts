@@ -760,8 +760,10 @@ export async function composeNodePngContactSheet(
   let chosen: { buffer: Buffer; width: number; height: number } | null = null;
   for (const scale of [1, 0.75, 0.55, 0.4, 0.3]) {
     const attempt = renderGridAtScale(scale);
-    chosen = attempt;
-    if (attempt.buffer.length <= maxBytes && attempt.width <= maxWidth) break;
+    if (attempt.buffer.length <= maxBytes && attempt.width <= maxWidth) {
+      chosen = attempt;
+      break;
+    }
   }
   if (!chosen) return null;
 
@@ -827,12 +829,10 @@ export function isVisualVerifyTool(toolName: string, args: unknown): boolean {
     const params = (input.params && typeof input.params === 'object' && !Array.isArray(input.params)
       ? input.params
       : {}) as Record<string, unknown>;
-    return input.entry !== undefined
-      || input.viewports !== undefined
+    return input.viewports !== undefined
       || input.steps !== undefined
       || input.checkExportedPptx !== undefined
       || input.exportId !== undefined
-      || params.entry !== undefined
       || params.viewports !== undefined
       || params.steps !== undefined
       || params.checkExportedPptx !== undefined

@@ -30,6 +30,7 @@ import {
   VISUAL_CONTACT_SHEET_MAX_WIDTH,
   VISUAL_FIX_PASS_LIMIT,
   buildVisualVerifyToolResult,
+  composeNodePngContactSheet,
   decodePngPixels,
   downscalePngBufferToFit,
   encodeRgbaPng,
@@ -917,4 +918,122 @@ test('shared/visual-verification.ts is registered in distributionFiles for all r
     const selected = await distributionFiles(profile, file => file === 'shared/visual-verification.ts');
     assert.deepEqual(selected, ['shared/visual-verification.ts'], `Missing shared/visual-verification.ts in ${profile}`);
   }
+});
+
+test('composeNodePngContactSheet returns null instead of emitting an over-budget sheet', async () => {
+  await withTempWorkspace(async ({ dir }) => {
+    const width = 480;
+    const height = 270;
+    const rgba = new Uint8Array(width * height * 4);
+    // Deterministic high-entropy noise so even 0.3x PNG exceeds a 512-byte budget.
+    let state = 0x12345678;
+    for (let i = 0; i < rgba.length; i += 4) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      rgba[i] = state & 0xff;
+      rgba[i + 1] = (state >>> 8) & 0xff;
+      rgba[i + 2] = (state >>> 16) & 0xff;
+      rgba[i + 3] = 255;
+    }
+    const shotPath = path.join(dir, 'noisy.png');
+    await writeFile(shotPath, encodeRgbaPng(width, height, rgba, true));
+    const outputPath = path.join(dir, 'over-budget-sheet.png');
+    const sheet = await composeNodePngContactSheet(
+      [{ label: 'initial', path: shotPath }],
+      outputPath,
+      { maxBytes: 512, maxWidth: 1024 },
+    );
+    assert.equal(sheet, null);
+    assert.equal(existsSync(outputPath), false);
+  });
+});
+
+test('isVisualVerifyTool does not treat static Design check with entry as visual verification', () => {
+  assert.equal(
+    isVisualVerifyTool('opendesign_verify', { studio: 'design', verifier: 'check', entry: 'index.html' }),
+    false,
+  );
+  assert.equal(
+    isVisualVerifyTool('opendesign_verify', { studio: 'design', verifier: 'check', params: { entry: 'index.html' } }),
+    false,
+  );
+  assert.equal(
+    isVisualVerifyTool('opendesign_verify', { studio: 'design', verifier: 'verify', entry: 'index.html' }),
+    true,
+  );
+  assert.equal(
+    isVisualVerifyTool('opendesign_verify', { studio: 'design', verifier: 'check', viewports: ['desktop'] }),
+    true,
+  );
+  assert.equal(
+    isVisualVerifyTool('opendesign_verify', { studio: 'design', verifier: 'check', params: { checkExportedPptx: true } }),
+    true,
+  );
+});
+
+test('Game playtest binds visualVerification to the inspected revision and invalidates on visual metadata edits', async t => {
+  await withTempWorkspace(async ({ dir }) => {
+    const games = gameProjectsFor(dir);
+    const created = await games.create({ prompt: 'Revision Bound Verification Game', multiplayer: false });
+    const game = created.game;
+    await games.write(game.id, [{ path: 'index.html', content: '<canvas id="game" width="800" height="600"></canvas>' }]);
+
+    // 1. Concurrent playable source edit while default playtest is running MUST NOT mark the newer revision verified.
+    let releaseBrowser!: () => void;
+    let browserStarted!: () => void;
+    const startedPromise = new Promise<void>(resolve => { browserStarted = resolve; });
+    const releasePromise = new Promise<void>(resolve => { releaseBrowser = resolve; });
+    const runBrowserMock = t.mock.method(games as any, 'runBrowser', async () => {
+      browserStarted();
+      await releasePromise;
+      return {
+        room: 'test-room',
+        viewport: { width: 1280, height: 720 },
+        durationMs: 120,
+        visualVerification: 'verified',
+        contactSheetPath: path.join(dir, 'stale-sheet.png'),
+        clients: [{ id: 1, consoleErrors: [], pageErrors: [], failedRequests: [], screenshots: [], probes: [] }],
+      };
+    });
+    const pendingPlaytest = games.playtest(game.id);
+    await startedPromise;
+    await games.write(game.id, [{ path: 'index.html', content: '<canvas id="game" width="900" height="600"></canvas>' }]);
+    releaseBrowser();
+    await pendingPlaytest;
+    assert.equal(await games.getVisualVerification(game.id), null);
+
+    // 2. Clean default playtest persists verified status bound to current visual revision.
+    runBrowserMock.mock.mockImplementationOnce(async () => ({
+      room: 'test-room-2',
+      viewport: { width: 1280, height: 720 },
+      durationMs: 120,
+      visualVerification: 'verified',
+      contactSheetPath: path.join(dir, 'fresh-sheet.png'),
+      clients: [{ id: 1, consoleErrors: [], pageErrors: [], failedRequests: [], screenshots: [], probes: [] }],
+    }));
+    await games.playtest(game.id);
+    const verified = await games.getVisualVerification(game.id);
+    assert.equal(verified?.status, 'verified');
+    assert.ok(verified?.revision);
+
+    // 3. Visual metadata edit (orientation change) invalidates visualVerification.
+    await games.updateMeta(game.id, { orientation: 'portrait' });
+    assert.equal(await games.getVisualVerification(game.id), null);
+
+    // 4. Concurrent playable source edit while Chromium fails degraded MUST NOT mark the newer revision degraded.
+    let releaseDegraded!: () => void;
+    let degradedStarted!: () => void;
+    const degradedStartedPromise = new Promise<void>(resolve => { degradedStarted = resolve; });
+    const releaseDegradedPromise = new Promise<void>(resolve => { releaseDegraded = resolve; });
+    runBrowserMock.mock.mockImplementationOnce(async () => {
+      degradedStarted();
+      await releaseDegradedPromise;
+      throw new GameError('Headless game browser failed to launch: No usable sandbox!', 500, 'GAME_BROWSER_LAUNCH_FAILED', false);
+    });
+    const pendingDegraded = games.playtest(game.id);
+    await degradedStartedPromise;
+    await games.write(game.id, [{ path: 'index.html', content: '<canvas id="game" width="960" height="600"></canvas>' }]);
+    releaseDegraded();
+    await assert.rejects(pendingDegraded, { code: 'GAME_BROWSER_LAUNCH_FAILED' });
+    assert.equal(await games.getVisualVerification(game.id), null);
+  });
 });

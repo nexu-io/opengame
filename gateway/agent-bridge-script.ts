@@ -1248,7 +1248,7 @@ async function runMcpRelay() {
         });
         const data = await res.json();
         const verifyParams = toolArgs.params && typeof toolArgs.params === 'object' ? toolArgs.params : {};
-        const hasDesignVerifyOpts = toolArgs.entry !== undefined || toolArgs.viewports !== undefined || toolArgs.steps !== undefined || toolArgs.checkExportedPptx !== undefined || toolArgs.exportId !== undefined || verifyParams.entry !== undefined || verifyParams.viewports !== undefined || verifyParams.steps !== undefined || verifyParams.checkExportedPptx !== undefined || verifyParams.exportId !== undefined;
+        const hasDesignVerifyOpts = toolArgs.viewports !== undefined || toolArgs.steps !== undefined || toolArgs.checkExportedPptx !== undefined || toolArgs.exportId !== undefined || verifyParams.viewports !== undefined || verifyParams.steps !== undefined || verifyParams.checkExportedPptx !== undefined || verifyParams.exportId !== undefined;
         const isVisualVerify = (toolName === 'opendesign_verify' && ((toolArgs.studio === 'game' && toolArgs.verifier === 'playtest') || (toolArgs.studio === 'design' && (toolArgs.verifier === 'verify' || hasDesignVerifyOpts))))
           || toolName === 'openmotion_game_playtest'
           || toolName === 'openmotion_design_verify';

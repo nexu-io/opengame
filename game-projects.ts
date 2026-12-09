@@ -2114,13 +2114,18 @@ export async function startGameBrowserPage(
 
 export type StoredGameVisualVerification = {
   status: 'verified' | 'degraded';
+  revision?: string;
   reason?: string;
   checkedAt: string;
   contactSheetPath?: string;
 };
 
+function currentGameVisualRevision(game: Pick<StoredGame, 'visualRevision' | 'createdAt'>): string {
+  return game.visualRevision ?? game.createdAt;
+}
+
 type TemplateBrief = Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'>;
-type StoredGame = GameCard & { originSurface?: 'studio' | 'external_mcp'; sidebarHidden?: boolean; rawPrompt?: string; kit?: 'coop-3d' | 'arcade-2d' | 'starter'; pristineTemplateCopy?: boolean; metadataEdited?: boolean; templateBrief?: TemplateBrief; shelfRemixReceiptKey?: string; shelfFiles?: string; createRequest?: string; selfTestVerification?: { checkId: string; passed: boolean }; visualVerification?: StoredGameVisualVerification };
+type StoredGame = GameCard & { originSurface?: 'studio' | 'external_mcp'; sidebarHidden?: boolean; rawPrompt?: string; kit?: 'coop-3d' | 'arcade-2d' | 'starter'; pristineTemplateCopy?: boolean; metadataEdited?: boolean; templateBrief?: TemplateBrief; shelfRemixReceiptKey?: string; shelfFiles?: string; createRequest?: string; selfTestVerification?: { checkId: string; passed: boolean }; visualRevision?: string; visualVerification?: StoredGameVisualVerification };
 export type ShelfRemixWriter = (input: { requestId: string; title: string; files: ReadonlyMap<string, Buffer> }) => Promise<{ projectId: string; revision: string }>;
 type ShelfFileReader = (projectId: string, path: string, revision?: string) => Promise<Buffer>;
 type ShelfFileList = { revision: string; files: Array<{ path: string; bytes: number }> };
@@ -2301,7 +2306,7 @@ async function galleryCard(metadata: StoredGame, dir: string, id: string, source
   const api = runtimeEnv.deploymentMode() === 'cloud' ? '/motion-api' : '/api';
   const urls = gameCardUrls(id, api, metadata.cover, cleanGamePath, templatePublicationId);
   const shelfProjectId = await verifyShelf?.(metadata);
-  const { rawPrompt: _rawPrompt, kit: _kit, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, selfTestVerification: _selfTestVerification, visualVerification: _visualVerification, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
+  const { rawPrompt: _rawPrompt, kit: _kit, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, selfTestVerification: _selfTestVerification, visualRevision: _visualRevision, visualVerification: _visualVerification, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
   if (stored.i18n?.['pt-br']) stored.i18n['pt-BR'] ??= stored.i18n['pt-br'];
   const editableKind = shelfProjectId ? stored.editableKind : await detectGameEditableKindFromDir(dir);
   return { ...stored, editableKind: editableKind ?? stored.editableKind ?? 'source', id, source, ...(templatePublicationId ? { templatePublicationId } : {}),
@@ -2667,10 +2672,13 @@ export class GameProjects {
   }
   async getVisualVerification(id: string): Promise<StoredGameVisualVerification | null> {
     try {
-      const { dir, source } = await this.locateCard(id);
+      const { source, resolvedId } = await this.locateCard(id);
       if (source !== 'mine') return null;
-      const stored = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
-      return stored.visualVerification ?? null;
+      const stored = await this.storedGame(resolvedId);
+      const verification = stored.visualVerification;
+      if (!verification) return null;
+      if (verification.revision && verification.revision !== currentGameVisualRevision(stored)) return null;
+      return verification;
     } catch {
       return null;
     }
@@ -3022,6 +3030,8 @@ export class GameProjects {
     if (stored.shelfFiles === filesDigest) return;
     if (playable && revision === stored.shelfRevision && (stored.status === 'draft' || stored.status === 'building')) return;
     stored.shelfFiles = filesDigest;
+    stored.visualRevision = randomUUID();
+    delete stored.visualVerification;
     if (playable) {
       stored.deliveredShelfRevision = revision;
       if (stored.status !== 'published') stored.status = 'ready';
@@ -3135,6 +3145,8 @@ export class GameProjects {
       updatedAt: now,
     };
     if (!nextPlayableAd) delete updated.playableAd;
+    updated.visualRevision = randomUUID();
+    delete updated.visualVerification;
     await this.save(id, updated, stored);
     return {
       game: await this.get(id),
@@ -3889,7 +3901,14 @@ export class GameProjects {
     if (typeof expectedRevision !== 'string' || !expectedRevision) throw new GameError('A Shelf revision is required');
     if (!this.shelfClient) throw new GameError('Shelf remix editing is unavailable', 503);
     const customization = remixSelectionInput(raw);
-    return shelfRemixState(this.shelfClient, card.shelfProjectId, card, { customization, expectedRevision }).catch(error => { throw shelfError(error); });
+    const updated = await shelfRemixState(this.shelfClient, card.shelfProjectId, card, { customization, expectedRevision }).catch(error => { throw shelfError(error); });
+    await this.mutate(async () => {
+      const stored = await this.storedGame(card.id);
+      stored.visualRevision = randomUUID();
+      delete stored.visualVerification;
+      await this.save(card.id, stored);
+    }).catch(() => {});
+    return updated;
   }
 
   async tuning(id: string, revision?: string) {
@@ -4420,6 +4439,8 @@ server.listen(port, '127.0.0.1', () => {
         const full = await safeFile(dir, rel, true);
         if (await lstat(full).catch(() => null)) removals.push({ rel, full });
       }
+      stored.visualRevision = randomUUID();
+      delete stored.visualVerification;
       stored.updatedAt = new Date().toISOString();
       return this.commitSourceChanges(id, dir, stored, targets, removals, () => this.get(id));
     });
@@ -4598,6 +4619,7 @@ server.listen(port, '127.0.0.1', () => {
       if (options.requireSelfTests || stored.selfTestVerification) {
         stored.selfTestVerification = { checkId: randomUUID(), passed: false };
       }
+      stored.visualRevision = randomUUID();
       delete stored.visualVerification;
       delete stored.pristineTemplateCopy;
       delete stored.editableKind;
@@ -4739,6 +4761,9 @@ server.listen(port, '127.0.0.1', () => {
     }
     const prePatchPrompt = game.rawPrompt ?? game.description;
     const formatChanged = Object.hasOwn(changes, 'orientation') || Object.hasOwn(changes, 'playableAd');
+    const visualMetaChanged = (Object.hasOwn(changes, 'orientation') && changes.orientation !== (game.orientation ?? 'landscape'))
+      || (Object.hasOwn(changes, 'cover') && changes.cover !== game.cover)
+      || clearMismatchedCover;
     game.rawPrompt ??= game.description;
     // Merge locale fields so updating Chinese controls does not erase other translations.
     if (changes.i18n) {
@@ -4750,6 +4775,10 @@ server.listen(port, '127.0.0.1', () => {
     Object.assign(game,changes);
     if (clearAds) delete game.ads;
     if (clearMismatchedCover) game.cover = null;
+    if (visualMetaChanged) {
+      game.visualRevision = randomUUID();
+      delete game.visualVerification;
+    }
     if (formatChanged) {
       game.rawPrompt = formatGameBriefPrompt(stripGameBriefPromptSuffixes(prePatchPrompt), {
         orientation: game.orientation,
@@ -5331,8 +5360,16 @@ server.listen(port, '127.0.0.1', () => {
       const checkId = randomUUID();
       game.selfTestVerification = { checkId, passed: false };
       await this.save(id, game);
-      return { checkId, revision: game.updatedAt };
+      return { checkId, revision: game.updatedAt, visualRevision: currentGameVisualRevision(game) };
     }) : null;
+    const beforeVisualRevision = started
+      ? started.visualRevision
+      : current.source === 'mine' && persistVerification
+        ? await this.locate(id, true)
+          .then(({ resolvedId }) => this.storedGame(resolvedId))
+          .then(game => currentGameVisualRevision(game))
+          .catch(() => current.createdAt)
+        : undefined;
     let result: Awaited<ReturnType<GameProjects['runBrowser']>>;
     try {
       result = await this.runBrowser(id,clients,scripts,duration,options.room,false,{...options,queryParams,viewport,explicitScriptInputs});
@@ -5344,12 +5381,14 @@ server.listen(port, '127.0.0.1', () => {
           ? 'GAME_BROWSER_UNAVAILABLE'
           : 'GAME_BROWSER_LAUNCH_FAILED';
         const status = error instanceof GameError ? error.status : 500;
-        if (current.source === 'mine' && persistVerification) {
+        if (current.source === 'mine' && persistVerification && beforeVisualRevision) {
           await this.mutate(async () => {
             const { resolvedId } = await this.locate(id, true);
             const game = await this.storedGame(resolvedId);
+            if (currentGameVisualRevision(game) !== beforeVisualRevision) return;
             game.visualVerification = {
               status: 'degraded',
+              revision: beforeVisualRevision,
               reason,
               checkedAt: new Date().toISOString(),
             };
@@ -5375,23 +5414,30 @@ server.listen(port, '127.0.0.1', () => {
       await this.mutate(async () => {
         const { resolvedId } = await this.locate(id, true);
         const game = await this.storedGame(resolvedId);
-        if (game.selfTestVerification?.checkId !== started.checkId || game.updatedAt !== started.revision) {
+        if (
+          game.selfTestVerification?.checkId !== started.checkId
+          || game.updatedAt !== started.revision
+          || currentGameVisualRevision(game) !== started.visualRevision
+        ) {
           throw new GameError('The game changed or a newer playtest started. Pass playtest with requireSelfTests=true on the latest version.', 409, 'GAME_SELF_TEST_FAILED', false);
         }
         game.selfTestVerification.passed = true;
         game.visualVerification = {
           status: 'verified',
+          revision: started.visualRevision,
           checkedAt: new Date().toISOString(),
           ...(primaryContactSheetPath ? { contactSheetPath: primaryContactSheetPath } : {}),
         };
         await this.save(id, game);
       });
-    } else if (current.source === 'mine' && persistVerification) {
+    } else if (current.source === 'mine' && persistVerification && beforeVisualRevision) {
       await this.mutate(async () => {
         const { resolvedId } = await this.locate(id, true);
         const game = await this.storedGame(resolvedId);
+        if (currentGameVisualRevision(game) !== beforeVisualRevision) return;
         game.visualVerification = {
           status: 'verified',
+          revision: beforeVisualRevision,
           checkedAt: new Date().toISOString(),
           ...(primaryContactSheetPath ? { contactSheetPath: primaryContactSheetPath } : {}),
         };
