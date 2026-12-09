@@ -61,6 +61,7 @@ export type McpPhase1Invoker = (payload: {
   trackingContext?: string;
   channel?: 'mcp_stdio' | 'mcp_http';
   callerSurface?: McpCallerSurface;
+  readOnly?: boolean;
 }) => Promise<any>;
 
 function sha256Hex(value: string): string {
@@ -484,6 +485,7 @@ export class McpHttpGateway {
         }
       },
       transport: 'http',
+      ...(auth.scope === 'read' ? { readOnly: true } : {}),
       ...(callerSurface ? { callerSurface } : {}),
       previewOrigin: options.previewOrigin,
       callPhase1: options.invokePhase1,

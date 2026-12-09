@@ -99,6 +99,20 @@ import {
   formatPlaytestLabeledFilename,
 } from './shared/playtest-screenshots.ts';
 import { gameCreateInput, isGameCatalogListId, isValidGamePlaytestClickSelector, normalizePlaytestActions, normalizePlaytestScripts, PLAYTEST_VALID_ACTION_EXAMPLE } from './shared/game-tools.ts';
+import {
+  buildDegradedVisualReview,
+  composeNodePngContactSheet,
+  decodePngPixels,
+  DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
+  isChromiumDegradedError,
+  readImageMeta,
+  renderContactSheetWithBrowser,
+  VISUAL_CONTACT_SHEET_MAX_BYTES,
+  VISUAL_CONTACT_SHEET_MAX_WIDTH,
+  VISUAL_MAX_KEYFRAMES,
+  type DecodedPngPixels,
+  type VisualReviewGuidance,
+} from './shared/visual-verification.ts';
 import { normalizeToolInput, validateInput } from './shared/phase1-tools.ts';
 import { gameShelf, shelfProjectRequestId, type ShelfClient } from './gateway/cloud/shelf/client.ts';
 import { shelfRemixFileList, shelfRemixFileReader, shelfRemixWriter } from './gateway/cloud/shelf-remix.ts';
@@ -138,6 +152,9 @@ export class GameError extends Error {
   status: number;
   code?: string;
   applied?: boolean;
+  visualVerification?: 'degraded';
+  visualVerificationReason?: string;
+  visualReview?: VisualReviewGuidance;
   constructor(message: string, status = 400, code?: string, applied?: boolean) {
     super(message);
     this.status = status;
@@ -1109,44 +1126,82 @@ export function validateGameScript(
   return value;
 }
 
-/** Composite 2–8 playtest diagnostic captures into one labeled row-major contact sheet when ffmpeg is available. */
+/**
+ * Composite 2-8 playtest diagnostic captures into one bounded labeled row-major contact sheet
+ * (<= 1024px wide, <= 150KB target) WITHOUT requiring ffmpeg.
+ * Uses the active Chromium browser when supplied, and falls back to pure-Node PNG composition.
+ */
 export async function buildPlaytestContactSheet(
   shots: Array<{ label: string; path: string }>,
   outputPath: string,
-  options: { ffmpeg?: string; viewport?: Pick<GameViewport, 'width' | 'height'> } = {},
-): Promise<{ path: string; legend: string; grid: { cols: number; rows: number } } | null> {
-  if (shots.length < 2) return null;
-  const cols = shots.length <= 4 ? 2 : 3;
-  const rows = Math.ceil(shots.length / cols);
+  options: {
+    ffmpeg?: string;
+    browser?: Browser;
+    viewport?: Pick<GameViewport, 'width' | 'height'>;
+    maxWidth?: number;
+    maxBytes?: number;
+  } = {},
+): Promise<{
+  path: string;
+  legend: string;
+  grid: { cols: number; rows: number };
+  width?: number;
+  height?: number;
+  bytes?: number;
+  mimeType?: 'image/jpeg' | 'image/png';
+} | null> {
+  const bounded = shots.slice(0, VISUAL_MAX_KEYFRAMES);
+  if (bounded.length < 2) return null;
   const portrait = Boolean(options.viewport && options.viewport.height > options.viewport.width);
-  const cellW = portrait ? (cols === 2 ? 360 : 270) : (cols === 2 ? 640 : 480);
-  const cellH = portrait ? (cols === 2 ? 640 : 480) : (cols === 2 ? 360 : 270);
-  const pad = 6;
-  const margin = 6;
-  const ffmpegBin = options.ffmpeg ?? verificationBinaries().ffmpeg;
-  const args: string[] = ['-v', 'error', '-nostdin'];
-  const filters: string[] = [];
-  for (let idx = 0; idx < shots.length; idx++) {
-    args.push('-i', shots[idx].path);
-    filters.push(
-      `[${idx}:v]format=rgba,scale=w=${cellW}:h=${cellH}:force_original_aspect_ratio=decrease,pad=${cellW}:${cellH}:(ow-iw)/2:(oh-ih)/2:color=0x1c1e24,setpts=PTS-STARTPTS[c${idx}]`,
-    );
+  const maxWidth = options.maxWidth ?? VISUAL_CONTACT_SHEET_MAX_WIDTH;
+  const maxBytes = options.maxBytes ?? VISUAL_CONTACT_SHEET_MAX_BYTES;
+
+  if (options.browser) {
+    const tiles: Array<{ label: string; dataUri: string }> = [];
+    for (const shot of bounded) {
+      const bytes = await readFile(shot.path).catch(() => null);
+      if (!bytes || bytes.length === 0) continue;
+      const meta = readImageMeta(bytes);
+      const mimeType = meta?.mimeType ?? 'image/png';
+      tiles.push({ label: shot.label, dataUri: `data:${mimeType};base64,${bytes.toString('base64')}` });
+    }
+    if (tiles.length >= 2) {
+      const rendered = await renderContactSheetWithBrowser(options.browser, tiles, outputPath, {
+        portrait,
+        maxWidth,
+        maxBytes,
+      });
+      if (rendered) {
+        return {
+          path: rendered.path,
+          legend: rendered.legend,
+          grid: rendered.grid,
+          width: rendered.width,
+          height: rendered.height,
+          bytes: rendered.bytes,
+          mimeType: rendered.mimeType,
+        };
+      }
+    }
   }
-  const inputs = shots.map((_, idx) => `[c${idx}]`).join('');
-  filters.push(`${inputs}concat=n=${shots.length}:v=1:a=0,tile=${cols}x${rows}:padding=${pad}:margin=${margin}:color=0x111318[out]`);
-  args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-frames:v', '1', '-y', outputPath);
+
+  // Pure-Node ffmpeg-free fallback (works standalone without Chromium or ffmpeg).
   try {
-    await mkdir(path.dirname(outputPath), { recursive: true });
-    const res = await execute(ffmpegBin, args, path.dirname(outputPath), 20_000);
-    if (res.code !== 0) return null;
-    const info = await lstat(outputPath).catch(() => null);
-    if (!info?.isFile() || info.size <= 0) return null;
-    const legend = `Grid ${cols}x${rows} (row-major): ` + shots.map((s, idx) => {
-      const r = Math.floor(idx / cols) + 1;
-      const c = (idx % cols) + 1;
-      return `[${idx + 1}] r${r}c${c}=${s.label}`;
-    }).join(', ');
-    return { path: outputPath, legend, grid: { cols, rows } };
+    const composed = await composeNodePngContactSheet(bounded, outputPath, {
+      portrait,
+      maxWidth,
+      maxBytes,
+    });
+    if (!composed) return null;
+    return {
+      path: composed.path,
+      legend: composed.legend,
+      grid: composed.grid,
+      width: composed.width,
+      height: composed.height,
+      bytes: composed.bytes,
+      mimeType: composed.mimeType,
+    };
   } catch {
     return null;
   }
@@ -1196,7 +1251,7 @@ export function assertGameCoverSize(
 
 export const BLANK_SCREEN_UNIFORMITY_THRESHOLD = 0.995;
 
-export type DecodedPngPixels = { width: number; height: number; rgba: Uint8Array };
+export { decodePngPixels, type DecodedPngPixels };
 
 export type PngFrameAnalysis = {
   dominantRatio: number;
@@ -1209,134 +1264,6 @@ export type PngFrameDiff = {
   changedRatio: number;
   hasVisualChange: boolean;
 };
-
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-
-/** Pure-Node PNG decoder (8-bit non-interlaced Gray/RGB/Palette/GrayA/RGBA) for headless visual quality checks. */
-export function decodePngPixels(bytes: Buffer): DecodedPngPixels | null {
-  if (bytes.length < 33 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
-  let width = 0;
-  let height = 0;
-  let bitDepth = 0;
-  let colorType = -1;
-  let compression = 0;
-  let filter = 0;
-  let interlace = 0;
-  let palette: Buffer | null = null;
-  let transparency: Buffer | null = null;
-  const idatChunks: Buffer[] = [];
-  let offset = 8;
-  while (offset + 12 <= bytes.length) {
-    const length = bytes.readUInt32BE(offset);
-    const type = bytes.toString('ascii', offset + 4, offset + 8);
-    const dataStart = offset + 8;
-    const dataEnd = dataStart + length;
-    if (dataEnd + 4 > bytes.length) return null;
-    if (type === 'IHDR') {
-      if (length < 13) return null;
-      width = bytes.readUInt32BE(dataStart);
-      height = bytes.readUInt32BE(dataStart + 4);
-      bitDepth = bytes[dataStart + 8];
-      colorType = bytes[dataStart + 9];
-      compression = bytes[dataStart + 10];
-      filter = bytes[dataStart + 11];
-      interlace = bytes[dataStart + 12];
-    } else if (type === 'PLTE') {
-      palette = bytes.subarray(dataStart, dataEnd);
-    } else if (type === 'tRNS') {
-      transparency = bytes.subarray(dataStart, dataEnd);
-    } else if (type === 'IDAT') {
-      idatChunks.push(bytes.subarray(dataStart, dataEnd));
-    } else if (type === 'IEND') {
-      break;
-    }
-    offset = dataEnd + 4;
-  }
-  if (!width || !height || width * height > 16_000_000) return null;
-  if (bitDepth !== 8 || compression !== 0 || filter !== 0 || interlace !== 0 || idatChunks.length === 0) return null;
-  const bpp = colorType === 0 || colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 2 ? 3 : colorType === 6 ? 4 : 0;
-  if (!bpp || (colorType === 3 && !palette)) return null;
-  const stride = width * bpp;
-  const expectedLength = height * (1 + stride);
-  let raw: Buffer;
-  try {
-    raw = inflateSync(Buffer.concat(idatChunks), { maxOutputLength: expectedLength + 64 });
-  } catch {
-    return null;
-  }
-  if (raw.length < expectedLength) return null;
-  const rgba = new Uint8Array(width * height * 4);
-  const prevRow = new Uint8Array(stride);
-  const curRow = new Uint8Array(stride);
-  for (let y = 0; y < height; y++) {
-    const rowStart = y * (1 + stride);
-    const filterType = raw[rowStart];
-    if (filterType > 4) return null;
-    for (let x = 0; x < stride; x++) {
-      const rawByte = raw[rowStart + 1 + x];
-      const a = x >= bpp ? curRow[x - bpp] : 0;
-      const b = y > 0 ? prevRow[x] : 0;
-      const c = y > 0 && x >= bpp ? prevRow[x - bpp] : 0;
-      let val: number;
-      if (filterType === 0) val = rawByte;
-      else if (filterType === 1) val = (rawByte + a) & 0xff;
-      else if (filterType === 2) val = (rawByte + b) & 0xff;
-      else if (filterType === 3) val = (rawByte + ((a + b) >>> 1)) & 0xff;
-      else {
-        const p = a + b - c;
-        const pa = Math.abs(p - a);
-        const pb = Math.abs(p - b);
-        const pc = Math.abs(p - c);
-        const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-        val = (rawByte + pr) & 0xff;
-      }
-      curRow[x] = val;
-    }
-    const outRow = y * width * 4;
-    if (colorType === 6) {
-      rgba.set(curRow, outRow);
-    } else if (colorType === 2) {
-      for (let x = 0; x < width; x++) {
-        const s = x * 3;
-        const d = outRow + x * 4;
-        rgba[d] = curRow[s];
-        rgba[d + 1] = curRow[s + 1];
-        rgba[d + 2] = curRow[s + 2];
-        rgba[d + 3] = 255;
-      }
-    } else if (colorType === 0) {
-      for (let x = 0; x < width; x++) {
-        const v = curRow[x];
-        const d = outRow + x * 4;
-        rgba[d] = v;
-        rgba[d + 1] = v;
-        rgba[d + 2] = v;
-        rgba[d + 3] = 255;
-      }
-    } else if (colorType === 4) {
-      for (let x = 0; x < width; x++) {
-        const v = curRow[x * 2];
-        const d = outRow + x * 4;
-        rgba[d] = v;
-        rgba[d + 1] = v;
-        rgba[d + 2] = v;
-        rgba[d + 3] = curRow[x * 2 + 1];
-      }
-    } else if (colorType === 3 && palette) {
-      for (let x = 0; x < width; x++) {
-        const idx = curRow[x];
-        const pIdx = idx * 3;
-        const d = outRow + x * 4;
-        rgba[d] = pIdx + 2 < palette.length ? palette[pIdx] : 0;
-        rgba[d + 1] = pIdx + 2 < palette.length ? palette[pIdx + 1] : 0;
-        rgba[d + 2] = pIdx + 2 < palette.length ? palette[pIdx + 2] : 0;
-        rgba[d + 3] = transparency && idx < transparency.length ? transparency[idx] : 255;
-      }
-    }
-    prevRow.set(curRow);
-  }
-  return { width, height, rgba };
-}
 
 function packRgbaPixel(rgba: Uint8Array, offset: number): number {
   const a = rgba[offset + 3];
@@ -1760,6 +1687,16 @@ export function isTerminalGameState(state: { result?: unknown; phase?: unknown }
   return Boolean(state?.result || (typeof state?.phase === 'string' && (TERMINAL_GAME_PHASES as readonly string[]).includes(state.phase)));
 }
 
+const PLAYTEST_END_PHASE_RE = /^(?:win|won|loss|lost|over|game[_-]?over|victory|defeat|ended|cleared|complete|completed|finish|finished)$/i;
+
+/** Detect terminal or end-state gameplay phases so default playtests persist an `end-state` keyframe when reached. */
+export function isPlaytestEndState(state: { result?: unknown; phase?: unknown; gameOver?: unknown; over?: unknown } | null | undefined): boolean {
+  if (!state || typeof state !== 'object') return false;
+  if (isTerminalGameState(state)) return true;
+  if (state.gameOver === true || state.over === true) return true;
+  return typeof state.phase === 'string' && PLAYTEST_END_PHASE_RE.test(state.phase.trim());
+}
+
 export function gamePlaytestAssertions(input: {
   before:any;
   after:any;
@@ -2175,8 +2112,15 @@ export async function startGameBrowserPage(
   }
 }
 
+export type StoredGameVisualVerification = {
+  status: 'verified' | 'degraded';
+  reason?: string;
+  checkedAt: string;
+  contactSheetPath?: string;
+};
+
 type TemplateBrief = Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'playableAd'>;
-type StoredGame = GameCard & { originSurface?: 'studio' | 'external_mcp'; sidebarHidden?: boolean; rawPrompt?: string; kit?: 'coop-3d' | 'arcade-2d' | 'starter'; pristineTemplateCopy?: boolean; metadataEdited?: boolean; templateBrief?: TemplateBrief; shelfRemixReceiptKey?: string; shelfFiles?: string; createRequest?: string; selfTestVerification?: { checkId: string; passed: boolean } };
+type StoredGame = GameCard & { originSurface?: 'studio' | 'external_mcp'; sidebarHidden?: boolean; rawPrompt?: string; kit?: 'coop-3d' | 'arcade-2d' | 'starter'; pristineTemplateCopy?: boolean; metadataEdited?: boolean; templateBrief?: TemplateBrief; shelfRemixReceiptKey?: string; shelfFiles?: string; createRequest?: string; selfTestVerification?: { checkId: string; passed: boolean }; visualVerification?: StoredGameVisualVerification };
 export type ShelfRemixWriter = (input: { requestId: string; title: string; files: ReadonlyMap<string, Buffer> }) => Promise<{ projectId: string; revision: string }>;
 type ShelfFileReader = (projectId: string, path: string, revision?: string) => Promise<Buffer>;
 type ShelfFileList = { revision: string; files: Array<{ path: string; bytes: number }> };
@@ -2293,7 +2237,6 @@ export function diskGameStore(root: string): GameStore {
     withDeliveryLock: (gameId, work) => withProcessLock(path.join(root, `.delivery-${idPart(gameId)}.lock`), work),
   };
 }
-
 function assertGameSelfTestsPassed(game: StoredGame) {
   if (game.selfTestVerification?.passed === false) {
     throw new GameError('Pass playtest with requireSelfTests=true on the changed game before delivering it. Fix any failed checks and rerun playtest.', 409, 'GAME_SELF_TEST_FAILED', false);
@@ -2358,7 +2301,7 @@ async function galleryCard(metadata: StoredGame, dir: string, id: string, source
   const api = runtimeEnv.deploymentMode() === 'cloud' ? '/motion-api' : '/api';
   const urls = gameCardUrls(id, api, metadata.cover, cleanGamePath, templatePublicationId);
   const shelfProjectId = await verifyShelf?.(metadata);
-  const { rawPrompt: _rawPrompt, kit: _kit, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, selfTestVerification: _selfTestVerification, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
+  const { rawPrompt: _rawPrompt, kit: _kit, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, selfTestVerification: _selfTestVerification, visualVerification: _visualVerification, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
   if (stored.i18n?.['pt-br']) stored.i18n['pt-BR'] ??= stored.i18n['pt-br'];
   const editableKind = shelfProjectId ? stored.editableKind : await detectGameEditableKindFromDir(dir);
   return { ...stored, editableKind: editableKind ?? stored.editableKind ?? 'source', id, source, ...(templatePublicationId ? { templatePublicationId } : {}),
@@ -2721,6 +2664,16 @@ export class GameProjects {
     const templates = official.map(card => withViewer(card, state)).sort(compareGameCatalogOrder);
     const page = gameGalleryPage([...communityGames, ...templates, ...mine], params);
     return { ...page, publicationId: release?.publicationId, issues: release?.issues ?? issues };
+  }
+  async getVisualVerification(id: string): Promise<StoredGameVisualVerification | null> {
+    try {
+      const { dir, source } = await this.locateCard(id);
+      if (source !== 'mine') return null;
+      const stored = await jsonFile<StoredGame>(path.join(dir, 'game.json'));
+      return stored.visualVerification ?? null;
+    } catch {
+      return null;
+    }
   }
   async catalog(): Promise<GameCatalog> {
     const games: GameCard[] = [], issues: GameCatalogIssue[] = [];
@@ -4583,11 +4536,8 @@ server.listen(port, '127.0.0.1', () => {
     }
     stored.updatedAt = new Date().toISOString();
     const modifiesPlayableSource = replaceAll
-      || files.some(file => {
-        const clean = cleanGamePath(file.path);
-        return !nonPlayableAuxiliaryPath.test(clean) && !isGameTuningFilePath(clean);
-      })
-      || removals.some(removal => !nonPlayableAuxiliaryPath.test(removal.rel) && !isGameTuningFilePath(removal.rel));
+      || files.some(file => !isLightweightNonVisualGamePath(file.path))
+      || removals.some(removal => !isLightweightNonVisualGamePath(removal.rel));
 
     // Non-blocking write-time semantic preservation check on follow-up playable edits BEFORE writing.
     let preservationWarnings: PreservationWarning[] = [];
@@ -4644,11 +4594,11 @@ server.listen(port, '127.0.0.1', () => {
         }
       }
     }
-
     if (title === undefined && modifiesPlayableSource) {
       if (options.requireSelfTests || stored.selfTestVerification) {
         stored.selfTestVerification = { checkId: randomUUID(), passed: false };
       }
+      delete stored.visualVerification;
       delete stored.pristineTemplateCopy;
       delete stored.editableKind;
       if (replaceAll) {
@@ -5353,7 +5303,7 @@ server.listen(port, '127.0.0.1', () => {
     const game=await this.updateMeta(id,{cover:'assets/cover.png'});
     return {game,cover:'assets/cover.png',screenshotPath:result.clients[0].screenshotPath,width:viewport.width,height:viewport.height,diagnostics:result.clients[0]};
   }
-  async playtest(id: string, options: {clients?:number;scripts?:GameBrowserAction[][]|GameBrowserAction[];durationMs?:number;room?:string;movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;query?:string|Record<string,string|number|boolean>;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}) {
+  async playtest(id: string, options: {clients?:number;scripts?:GameBrowserAction[][]|GameBrowserAction[];durationMs?:number;room?:string;movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;persistVerification?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;query?:string|Record<string,string|number|boolean>;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}) {
     const clients=options.clients??1,duration=options.durationMs??3000;
     if(!Number.isInteger(clients)||clients<1||clients>4)throw new GameError('clients must be 1–4', 400, 'GAME_SCRIPT_INVALID', false);
     if(!Number.isInteger(duration)||duration<0||duration>60000)throw new GameError('durationMs must be 0–60000', 400, 'GAME_SCRIPT_INVALID', false);
@@ -5373,7 +5323,8 @@ server.listen(port, '127.0.0.1', () => {
     const explicitScriptInputs = Array.from({ length: clients }, (_, i) =>
       Boolean(normalizedScripts?.[i]?.some(a => a.type === 'key' || a.type === 'mouse' || a.type === 'action')),
     );
-    const started = options.requireSelfTests && current.source === 'mine' ? await this.mutate(async () => {
+    const persistVerification = options.persistVerification !== false;
+    const started = options.requireSelfTests && current.source === 'mine' && persistVerification ? await this.mutate(async () => {
       const { resolvedId } = await this.locate(id, true);
       const game = await this.storedGame(resolvedId);
       if (!game.selfTestVerification) return null;
@@ -5382,17 +5333,71 @@ server.listen(port, '127.0.0.1', () => {
       await this.save(id, game);
       return { checkId, revision: game.updatedAt };
     }) : null;
-    const result = await this.runBrowser(id,clients,scripts,duration,options.room,false,{...options,queryParams,viewport,explicitScriptInputs});
-    await this.keepPlaytestFiles(id, result.clients);
-    if (started) await this.mutate(async () => {
-      const { resolvedId } = await this.locate(id, true);
-      const game = await this.storedGame(resolvedId);
-      if (game.selfTestVerification?.checkId !== started.checkId || game.updatedAt !== started.revision) {
-        throw new GameError('The game changed or a newer playtest started. Pass playtest with requireSelfTests=true on the latest version.', 409, 'GAME_SELF_TEST_FAILED', false);
+    let result: Awaited<ReturnType<GameProjects['runBrowser']>>;
+    try {
+      result = await this.runBrowser(id,clients,scripts,duration,options.room,false,{...options,queryParams,viewport,explicitScriptInputs});
+    } catch (error) {
+      if (isChromiumDegradedError(error)) {
+        const rawMessage = error instanceof Error ? error.message : String(error);
+        const reason = rawMessage.slice(0, 400);
+        const code = (error as { code?: string })?.code === 'GAME_BROWSER_UNAVAILABLE'
+          ? 'GAME_BROWSER_UNAVAILABLE'
+          : 'GAME_BROWSER_LAUNCH_FAILED';
+        const status = error instanceof GameError ? error.status : 500;
+        if (current.source === 'mine' && persistVerification) {
+          await this.mutate(async () => {
+            const { resolvedId } = await this.locate(id, true);
+            const game = await this.storedGame(resolvedId);
+            game.visualVerification = {
+              status: 'degraded',
+              reason,
+              checkedAt: new Date().toISOString(),
+            };
+            await this.save(id, game);
+          }).catch(() => {});
+        }
+        const degraded = new GameError(
+          `${rawMessage} [visualVerification=degraded] ${DEGRADED_VISUAL_VERIFICATION_INSTRUCTION}`,
+          status,
+          code,
+          false,
+        );
+        degraded.visualVerification = 'degraded';
+        degraded.visualVerificationReason = reason;
+        degraded.visualReview = buildDegradedVisualReview(reason);
+        throw degraded;
       }
-      game.selfTestVerification.passed = true;
-      await this.save(id, game);
-    });
+      throw error;
+    }
+    await this.keepPlaytestFiles(id, result.clients);
+    const primaryContactSheetPath = result?.contactSheetPath ?? result?.clients?.[0]?.contactSheetPath;
+    if (started) {
+      await this.mutate(async () => {
+        const { resolvedId } = await this.locate(id, true);
+        const game = await this.storedGame(resolvedId);
+        if (game.selfTestVerification?.checkId !== started.checkId || game.updatedAt !== started.revision) {
+          throw new GameError('The game changed or a newer playtest started. Pass playtest with requireSelfTests=true on the latest version.', 409, 'GAME_SELF_TEST_FAILED', false);
+        }
+        game.selfTestVerification.passed = true;
+        game.visualVerification = {
+          status: 'verified',
+          checkedAt: new Date().toISOString(),
+          ...(primaryContactSheetPath ? { contactSheetPath: primaryContactSheetPath } : {}),
+        };
+        await this.save(id, game);
+      });
+    } else if (current.source === 'mine' && persistVerification) {
+      await this.mutate(async () => {
+        const { resolvedId } = await this.locate(id, true);
+        const game = await this.storedGame(resolvedId);
+        game.visualVerification = {
+          status: 'verified',
+          checkedAt: new Date().toISOString(),
+          ...(primaryContactSheetPath ? { contactSheetPath: primaryContactSheetPath } : {}),
+        };
+        await this.save(id, game);
+      }).catch(() => {});
+    }
     const bridge = getCloudTrackingBridge(this.root);
     if (bridge && Array.isArray(result.clients) && result.clients.length > 0) {
       if (didPlaytestClientsPass(result.clients)) {
@@ -5694,9 +5699,14 @@ server.listen(port, '127.0.0.1', () => {
       }));
       // Wait for every multiplayer join before starting; each solo page starts independently.
       const startTargets = game.multiplayer ? [0] : pages.map((_, idx) => idx);
+      const preStartFrames: Array<Buffer | null> = pages.map(() => null);
       await Promise.all(startTargets.map(async idx => {
         const page = pages[idx];
         await waitForGameReady(page, waitForReadyMs);
+        if (!cover && !recording) {
+          await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))).catch(() => {});
+          preStartFrames[idx] = await page.screenshot({ type: 'png' }).then(buf => Buffer.from(buf)).catch(() => null);
+        }
         const startTimeout = recording ? Math.max(timeouts.startTimeoutMs, GAME_RECORDING_READY_TIMEOUT_MS) : timeouts.startTimeoutMs;
         const startResult = await startGameBrowserPage(page, !!recording, viewport, startTimeout);
         if (startResult.autoStartTimedOut) reports[idx].autoStartTimedOut = true;
@@ -6093,6 +6103,9 @@ server.listen(port, '127.0.0.1', () => {
           }).catch(() => undefined)
           : undefined;
         const authoritative=await readHook(page);
+        const finalPageFrame: Buffer | null = !cover && !recording
+          ? await page.screenshot({ type: 'png' }).then(buf => Buffer.from(buf)).catch(() => null)
+          : null;
         const selfTests = cover ? null : await runSelfTests(page);
         const selected = await selectVisibleCaptureTarget(page);
         if (!selected) throw new GameError('Game has no visible canvas or root container to capture', 422, 'GAME_ROOT_NOT_FOUND', false);
@@ -6200,16 +6213,68 @@ server.listen(port, '127.0.0.1', () => {
             }
           }
         }
-        let contactSheet: { path: string; legend: string; grid: { cols: number; rows: number } } | null = null;
-        if (!cover && clientScreenshots[i].length >= 2) {
-          const sheetFilename = formatPlaytestContactSheetFilename({ room, clientNumber: i + 1, token: randomUUID() });
+        let contactSheetFallback: 'keyframes_only' | undefined;
+        if (!cover && !recording && clientScreenshots[i].length === 0 && playtestDir) {
+          const persistDefaultFrame = async (label: string, bytes: Buffer | null | undefined) => {
+            if (!bytes || bytes.length === 0) return;
+            const filename = formatPlaytestLabeledFilename({
+              room,
+              clientNumber: i + 1,
+              label,
+              token: randomUUID(),
+            });
+            const shotPath = await safeFile(playtestDir, filename, true);
+            await mkdir(path.dirname(shotPath), { recursive: true });
+            await writeFile(shotPath, bytes);
+            clientScreenshots[i].push({ label, path: shotPath });
+          };
+          const endStateFrame = finalPageFrame ?? finalBytes;
+          const preStart = preStartFrames[i];
+          const preStartNonBlank = preStart && !analyzePngFrame(preStart)?.isBlank ? preStart : null;
+          const initialFrame = preStartNonBlank ?? initialFrames[i] ?? endStateFrame;
+          const reachedEndState = isPlaytestEndState(authoritative?.state);
+          let activeFrame = postInputFrames[i] ?? endStateFrame;
+          if (
+            reachedEndState
+            && preStartNonBlank
+            && initialFrames[i]
+            && !analyzePngFrame(initialFrames[i]!)?.isBlank
+            && postInputFrames[i]
+            && !comparePngFrames(postInputFrames[i]!, endStateFrame)?.hasVisualChange
+            && comparePngFrames(preStartNonBlank, initialFrames[i]!)?.hasVisualChange
+          ) {
+            // Game already reached end-state by postInputFrames[i]; use the active post-start gameplay frame.
+            activeFrame = initialFrames[i]!;
+          }
+          await persistDefaultFrame('initial', initialFrame);
+          await persistDefaultFrame('post-input', activeFrame);
+          if (reachedEndState) {
+            await persistDefaultFrame('end-state', endStateFrame);
+          }
+        }
+        let contactSheet: Awaited<ReturnType<typeof buildPlaytestContactSheet>> = null;
+        if (!cover && !recording && clientScreenshots[i].length >= 2) {
+          const sheetFilename = formatPlaytestContactSheetFilename({
+            room,
+            clientNumber: i + 1,
+            token: randomUUID(),
+            extension: 'jpg',
+          });
           const sheetPath = await safeFile(playtestDir!, sheetFilename, true);
-          contactSheet = await buildPlaytestContactSheet(clientScreenshots[i], sheetPath, { viewport });
+          contactSheet = await buildPlaytestContactSheet(clientScreenshots[i], sheetPath, {
+            browser: browser!,
+            viewport,
+            maxWidth: VISUAL_CONTACT_SHEET_MAX_WIDTH,
+            maxBytes: VISUAL_CONTACT_SHEET_MAX_BYTES,
+          });
+          if (!contactSheet) contactSheetFallback = 'keyframes_only';
         }
         const { autoStartTimedOut, captureRootFallback, criticalAssetFailures: _criticalAssetFailures, ...baseReport } = reports[i];
-        return {...baseReport,...(autoStartTimedOut?{autoStartTimedOut:true}:{}),...(captureRootFallback?{captureRootFallback:true}:{}),...(warnings.length?{warnings}:{}),...(visualCheck?{visualCheck}:{}),...(audioAudit?{audioAudit}:{}),screenshotPath,...(clientScreenshots[i].length?{screenshots:clientScreenshots[i]}:{}),...(contactSheet?{contactSheetPath:contactSheet.path,contactSheetLegend:contactSheet.legend}:{}),...(selfTests!==null?{selfTests}:{}),authoritative,assertions,metrics:{fpsEstimate:+((metrics.frames-initial[i])*1000/Math.max(1,elapsed)).toFixed(1),roomJoined:metrics.roomJoined,playerCount:metrics.playerCount,frames:metrics.frames-initial[i]}};
+        return {...baseReport,...(autoStartTimedOut?{autoStartTimedOut:true}:{}),...(captureRootFallback?{captureRootFallback:true}:{}),...(warnings.length?{warnings}:{}),...(visualCheck?{visualCheck}:{}),...(audioAudit?{audioAudit}:{}),screenshotPath,...(clientScreenshots[i].length?{screenshots:clientScreenshots[i]}:{}),...(contactSheet?{contactSheetPath:contactSheet.path,contactSheetLegend:contactSheet.legend}:{}),...(contactSheetFallback?{contactSheetFallback}:{}),...(selfTests!==null?{selfTests}:{}),authoritative,assertions,metrics:{fpsEstimate:+((metrics.frames-initial[i])*1000/Math.max(1,elapsed)).toFixed(1),roomJoined:metrics.roomJoined,playerCount:metrics.playerCount,frames:metrics.frames-initial[i]}};
       }));
-      return {recordedClips,recordedWithAudio,room,viewport:{width:viewport.width,height:viewport.height},durationMs:Math.round(elapsed),...(expectations.queryParams?.toString()?{query:expectations.queryParams.toString()}:{}),...(containerAuditResult?{containerAudit:containerAuditResult}:{}),...(personaReportResult?{personaReport:personaReportResult}:{}),clients:output,scope:'Each run has its own temporary room server; the room name does not attach to live user rooms. Isolated server-owned headless Chrome; canvas/root screenshots only; offline requests; no user profile. Client visibility is forced for concurrent rendering; background suspension is not tested unless containerAudit=true. FPS is requestAnimationFrame pacing, not GPU performance acceptance.'};
+      const primaryContactSheetPath = output[0]?.contactSheetPath;
+      const primaryContactSheetLegend = output[0]?.contactSheetLegend;
+      return {recordedClips,recordedWithAudio,room,viewport:{width:viewport.width,height:viewport.height},durationMs:Math.round(elapsed),...(!cover && !recording ? { visualVerification: 'verified' as const } : {}),...(primaryContactSheetPath ? { contactSheetPath: primaryContactSheetPath } : {}),...(primaryContactSheetLegend ? { contactSheetLegend: primaryContactSheetLegend } : {}),...(expectations.queryParams?.toString()?{query:expectations.queryParams.toString()}:{}),...(containerAuditResult?{containerAudit:containerAuditResult}:{}),...(personaReportResult?{personaReport:personaReportResult}:{}),clients:output,scope:'Each run has its own temporary room server; the room name does not attach to live user rooms. Isolated server-owned headless Chrome; canvas/root screenshots only; offline requests; no user profile. Client visibility is forced for concurrent rendering; background suspension is not tested unless containerAudit=true. FPS is requestAnimationFrame pacing, not GPU performance acceptance.'};
     } finally {
       try {
         try { if (browser) await browser.close(); } catch {}
@@ -6462,6 +6527,16 @@ function normalizeGameArtifactPath(relative: string) {
 }
 /** Canonical lowercase non-playable auxiliary directories excluded from web exports and status downgrades on write. */
 const nonPlayableAuxiliaryPath = /^(?:trailer|design|exports|wechat-minigame|openpaas-minigame|assets\/playtests|assets-raw)(?:\/|$)/;
+/** Clearly safe non-visual audio/copy metadata and docs that should not invalidate visual/self-test verification gates. */
+const lightweightNonVisualMetaPath = /^(?:(?:assets\/)?(?:audio|sound|sfx|music|bgm)(?:\/[^/]+)?(?:[-_.]?(?:config|manifest|map|bank|meta|metadata|settings))?\.json|(?:assets\/)?(?:locales|i18n|lang|copy|strings)\/[^/]+\.json|(?:i18n|locales|strings|copy|metadata|credits)\.json|[^/]+\.(?:md|markdown|txt))$/i;
+
+/** Returns true when a game file path is a lightweight non-visual or auxiliary edit (tuning, audio/copy metadata, docs). */
+export function isLightweightNonVisualGamePath(filePath: string): boolean {
+  const clean = cleanGamePath(filePath);
+  return nonPlayableAuxiliaryPath.test(clean)
+    || isGameTuningFilePath(clean)
+    || lightweightNonVisualMetaPath.test(clean);
+}
 /** publish/ holds this computer's publish records (WeChat AppID, preview code): never served, exported or remixed. */
 function isPublishRecord(relative: string) { return /^publish(?:\/|$)/i.test(normalizeGameArtifactPath(relative)); }
 /** Derived WeChat ports, local publish records and playtest captures do not belong to a new game. */
@@ -6494,7 +6569,7 @@ export async function queryGameCommunityFeed(query: CommunityFeedQuery) {
   }
 }
 
-export async function dispatchGameTool(name: string, args: any, workspace: string, runtimeRoot?: string, options?: { requireSelfTests?: boolean }) {
+export async function dispatchGameTool(name: string, args: any, workspace: string, runtimeRoot?: string, options?: { requireSelfTests?: boolean; persistVerification?: boolean }) {
   // The community feed is workspace-independent: answer before any game service is created.
   if (/^(?:openmotion|motion)_game_community$/.test(name)) return queryGameCommunityFeed(args ?? {});
   const service = gameProjectsFor(workspace, runtimeRoot);
@@ -6532,7 +6607,13 @@ export async function dispatchGameTool(name: string, args: any, workspace: strin
     case 'capture_cover': return service.captureCover(args.id,args);
     case 'trailer': if(args.action==='start')return service.startTrailer(args.id,{mode:args.mode});if(args.action==='status')return service.trailer(args.id);throw new GameError('Trailer action must be start or status');
     case 'simulate': return service.simulate(args.id,args);
-    case 'playtest': return service.playtest(args.id,args);
+    case 'playtest': {
+      const { persistVerification: _ignored, ...playtestArgs } = args ?? {};
+      return service.playtest(args.id, {
+        ...playtestArgs,
+        ...(options?.persistVerification !== undefined ? { persistVerification: options.persistVerification } : {}),
+      });
+    }
     case 'update_meta': { const { id, ...patch } = args; return service.updateMeta(id,patch); }
     case 'validate': return service.validate(args.id);
     case 'compliance_audit': return service.complianceAuditReport(args.id, args);
@@ -6942,7 +7023,17 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
   } catch (e) {
     return json(
       e instanceof GameError || e instanceof GameTuningError ? e.status : (e as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 400,
-      { error: (e as Error).message, ...((e instanceof GameError || e instanceof GameTuningError) && e.code ? { code: e.code } : {}) },
+      {
+        error: (e as Error).message,
+        ...((e instanceof GameError || e instanceof GameTuningError) && e.code ? { code: e.code } : {}),
+        ...(e instanceof GameError && e.visualVerification === 'degraded'
+          ? {
+              visualVerification: e.visualVerification,
+              visualVerificationReason: e.visualVerificationReason,
+              ...(e.visualReview ? { visualReview: e.visualReview } : {}),
+            }
+          : {}),
+      },
     );
   }
 }

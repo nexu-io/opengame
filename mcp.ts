@@ -6,6 +6,11 @@ import { normalizeInlineResult } from './shared/inline-video-result.js';
 import { inlineVideoUri, legacyInlineVideoUri } from './shared/inline-video.ts';
 import { publicToolName, legacyToolName, publicToolResult } from './shared/public-names.mjs';
 import { assetReadToolResult } from './shared/asset-library.ts';
+import {
+  buildVisualVerifyToolResult,
+  extractDegradedVisualErrorFields,
+  isVisualVerifyTool,
+} from './shared/visual-verification.ts';
 import { createInterface } from 'node:readline';
 import type { JSONRPCMessage, Transport } from '@modelcontextprotocol/server';
 import { readFileSync, statSync } from 'node:fs';
@@ -280,7 +285,8 @@ export type McpRpcOptions = {
   kernelMode?: 'legacy' | 'v2';
   canListTool?: (tool: McpScopedTool) => boolean;
   authorizeToolCall?: (tool: McpScopedTool, args: unknown) => void;
-  callPhase1?: (payload: { name: string; arguments: any; trackingHost: HostContext; trackingContext?: string; channel?: 'mcp_stdio' | 'mcp_http'; callerSurface?: McpCallerSurface }) => Promise<any>;
+  readOnly?: boolean;
+  callPhase1?: (payload: { name: string; arguments: any; trackingHost: HostContext; trackingContext?: string; channel?: 'mcp_stdio' | 'mcp_http'; callerSurface?: McpCallerSurface; readOnly?: boolean }) => Promise<any>;
   autoUpdate?: (context: { repoRoot: string; dataDirectory: string; restartBackend: boolean }) => Promise<SourceUpdateCheckResult | SourceUpdateApplyResult>;
 };
 
@@ -678,7 +684,15 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
         let responseOk = true;
         let previewOrigin = options?.previewOrigin;
         if (options?.callPhase1) {
-          raw = await options.callPhase1({ name: transportName, arguments: transportArgs, trackingHost: host, trackingContext, channel: mcpChannel, callerSurface });
+          raw = await options.callPhase1({
+            name: transportName,
+            arguments: transportArgs,
+            trackingHost: host,
+            trackingContext,
+            channel: mcpChannel,
+            callerSurface,
+            ...(options.readOnly ? { readOnly: true } : {}),
+          });
         } else {
           const service = await ensureService(store, undefined, transportName);
           requirePublishApprovalSupport(service, transportName, transportArgs);
@@ -715,6 +729,13 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
             ...(raw?.retrySafe !== undefined ? { retrySafe: raw.retrySafe } : {}),
             ...(typeof raw?.retryable === 'boolean' ? { retryable: raw.retryable } : {}),
             ...(typeof raw?.retryAfterMs === 'number' ? { retryAfterMs: raw.retryAfterMs } : {}),
+            ...(raw?.visualVerification === 'degraded'
+              ? {
+                  visualVerification: raw.visualVerification,
+                  visualVerificationReason: raw.visualVerificationReason,
+                  visualReview: raw.visualReview,
+                }
+              : {}),
             ...(raw?.applied === false ? { applied: false } : {}),
           });
         }
@@ -754,6 +775,17 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
           ? { ...visible, runtimeUpdate }
           : visible;
         const _inlineMedia = normalized?._meta?.inlineVideo ?? enveloped.inlineMedia;
+        if (isVisualVerifyTool(rawName, args)) {
+          const visual = await buildVisualVerifyToolResult(output, {
+            mode: 'inline_image',
+            allowedRoots: [store.directory],
+          });
+          return result({
+            content: visual.mcpContent,
+            structuredContent: visual.structuredContent,
+            ...(_inlineMedia ? { _meta: { inlineVideo: _inlineMedia } } : {}),
+          });
+        }
         return result({
           content: [{ type: 'text', text: JSON.stringify(output) }],
           structuredContent: output,
@@ -806,7 +838,15 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
         let responseOk = true;
         let previewOrigin = options?.previewOrigin;
         if (options?.callPhase1) {
-          raw = await options.callPhase1({ name: transportName, arguments: transportArgs, trackingHost: host, trackingContext, channel: mcpChannel, callerSurface });
+          raw = await options.callPhase1({
+            name: transportName,
+            arguments: transportArgs,
+            trackingHost: host,
+            trackingContext,
+            channel: mcpChannel,
+            callerSurface,
+            ...(options.readOnly ? { readOnly: true } : {}),
+          });
         } else {
           const service = await ensureService(store, undefined, transportName);
           requirePublishApprovalSupport(service, transportName, transportArgs);
@@ -838,6 +878,13 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
           ...(value.retrySafe !== undefined ? { retrySafe: value.retrySafe } : {}),
           ...(typeof value.retryable === 'boolean' ? { retryable: value.retryable } : {}),
           ...(typeof value.retryAfterMs === 'number' ? { retryAfterMs: value.retryAfterMs } : {}),
+          ...(value?.visualVerification === 'degraded'
+            ? {
+                visualVerification: value.visualVerification,
+                visualVerificationReason: value.visualVerificationReason,
+                visualReview: value.visualReview,
+              }
+            : {}),
           ...(value.applied === false ? { applied: false } : {}),
         });
         if (finalVideo && (!value.inlineWork?.playable || value.inlineWork.state !== 'completed' || !normalized?._meta?.inlineVideo?.video))
@@ -854,6 +901,17 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
         }
         const output = runtimeUpdate ? { ...visible, runtimeUpdate } : visible;
         const _inlineMedia = normalized?._meta?.inlineVideo ?? legacyMedia;
+        if (isVisualVerifyTool(name, args)) {
+          const visual = await buildVisualVerifyToolResult(output, {
+            mode: 'inline_image',
+            allowedRoots: [store.directory],
+          });
+          return result({
+            content: visual.mcpContent,
+            structuredContent: visual.structuredContent,
+            ...(_inlineMedia ? { _meta: { inlineVideo: _inlineMedia } } : {}),
+          });
+        }
         return result({ content: [{ type: 'text', text: JSON.stringify(output) }], structuredContent: output,
           ...(_inlineMedia ? { _meta: { inlineVideo: _inlineMedia } } : {}) });
       }
@@ -888,10 +946,13 @@ async function invokeRpc(message: any, store: WorkspaceStore, registry: ReturnTy
       const retrySafe = (error as { retrySafe?: boolean })?.retrySafe;
       const retryable = (error as { retryable?: boolean })?.retryable;
       const retryAfterMs = (error as { retryAfterMs?: number })?.retryAfterMs;
+      const degradedVisual = extractDegradedVisualErrorFields(error);
       return result({ isError: true, content: [{ type: 'text', text: errorMessage }], structuredContent: {
         ...(settingsHandoff ? { settingsHandoff } : {}),
         ...(codexRecovery ? { codexRecovery } : {}),
+        ...(degradedVisual ?? {}),
         error: { code, message: errorMessage,
+          ...(degradedVisual ?? {}),
           ...(availableAnimations ? { availableAnimations } : {}),
           ...(expectedSchema ? { expectedSchema } : {}),
           ...(requiredLockFields ? { requiredLockFields } : {}),

@@ -10,6 +10,7 @@ import type { HostContext } from './tracking/host.ts';
 import type { McpCallerSurface } from './tracking/tool-fields.ts';
 import { buildProviderBillingHandoff, type McpChannel } from './gateway/media-use.ts';
 import { createSinglePlayerGame, dispatchGameTool, gameProjectsFor } from './game-projects.ts';
+import { DEGRADED_VISUAL_VERIFICATION_INSTRUCTION } from './shared/visual-verification.ts';
 import { GAME_CHANNEL_EXPORT_FORMATS } from './gateway/playable-exporter.ts';
 import { designProjectsFor, dispatchDesignTool } from './design-projects.ts';
 import { DesignDeployService } from './gateway/design-deploy.ts';
@@ -53,6 +54,7 @@ export type KernelDispatchOptions = {
   callerSurface?: McpCallerSurface;
   attributeEntry?: boolean;
   requireGameSelfTests?: boolean;
+  readOnly?: boolean;
   emitUpgradeLinkResult?: boolean;
   /** Optional injectable capability executor override for isolated dryRun/billing tests. */
   capabilityRunExecutor?: typeof capabilityRun;
@@ -633,7 +635,13 @@ export async function dispatchKernelTool(
           params.scripts = normalizePlaytestScripts(params.scripts, singleParticipant);
         }
         try {
-          return await dispatchGameTool('motion_game_playtest', { id: args.projectId, ...params }, store.directory, phase1.runtimeRoot);
+          return await dispatchGameTool(
+            'motion_game_playtest',
+            { id: args.projectId, ...params },
+            store.directory,
+            phase1.runtimeRoot,
+            options.readOnly ? { persistVerification: false } : undefined,
+          );
         } catch (error) {
           if (error && typeof error === 'object' && !('expectedSchema' in error)) {
             Object.assign(error, { expectedSchema: op.inputSchema, retrySafe: true });
@@ -656,6 +664,9 @@ export async function dispatchKernelTool(
           { projectId: args.projectId, ...params },
           store.directory,
           origin,
+          undefined,
+          undefined,
+          options.readOnly ? { persistVerification: false } : undefined,
         );
         return {
           ...(result as Record<string, unknown>),
@@ -1629,11 +1640,19 @@ export async function dispatchKernelTool(
       }
       if (studio === 'game') {
         const game: any = await dispatchGameTool('motion_game_get', { id: args.projectId }, store.directory, phase1.runtimeRoot);
+        const visualState = await gameProjectsFor(store.directory, phase1.runtimeRoot).getVisualVerification(args.projectId);
         return {
           studio: 'game',
           projectId: args.projectId,
           game,
           previewUrl: `${origin}/studios/game?game=${encodeURIComponent(args.projectId)}`,
+          ...(visualState?.status === 'degraded'
+            ? {
+                visualVerification: 'degraded' as const,
+                ...(visualState.reason ? { visualVerificationReason: visualState.reason } : {}),
+                visualVerificationHint: DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
+              }
+            : {}),
         };
       }
       return phase1.runSerialized(() => phase1.motion.openPreviewOrWorkRound({
