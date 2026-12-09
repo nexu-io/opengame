@@ -15,6 +15,7 @@ import {
   PROJECT_AGENT_ACTIVE_MESSAGE,
   PROJECT_AGENT_ACTIVE_RENAME_MESSAGE,
 } from '../studio/agent-turn-lock.ts';
+import { isPhase1MotionWriteTool } from '../../shared/phase1-motion-write-tools.ts';
 import { readMcpProjectFile, type ProjectFileQuery } from '../mcp/project-file-read.ts';
 import {
   createCloudTracking,
@@ -2976,32 +2977,6 @@ export interface Phase1CallHandlerDeps {
   /** Active Super Agent turn lookup; write tools fail closed when the lookup rejects. */
   readonly resolveActiveAgentTurn?: (auth: AuthContext, projectId: string) => Promise<ActiveProjectAgentTurn | null>;
   readonly dispatch: McpToolDispatcher['dispatch'];
-}
-
-/** Phase-1 Motion tools that write into a project and therefore obey the Super Agent soft lock. */
-const PHASE1_MOTION_WRITE_TOOLS = new Set([
-  'openmotion_edit_project',
-  'openmotion_restore_version',
-  'openmotion_import_assets',
-]);
-const PHASE1_MOTION_MANAGE_WRITE_ACTIONS = new Set(['rename', 'trash', 'restore', 'delete']);
-/** Canonical asset tools plus the `openmotion_assets` compatibility alias both reach the same handler. */
-const PHASE1_MOTION_ASSETS_TOOLS = new Set(['openmotion_assets_use', 'openmotion_assets']);
-/**
- * Asset actions that commit project files: `import_to_project` calls `importAssets.importItems` (the action
- * Studio's asset-library import sends) and `install_component` calls `installMotionComponent`.
- */
-const PHASE1_MOTION_ASSETS_WRITE_ACTIONS = new Set(['import_to_project', 'install_component']);
-
-/**
- * Decides whether a phase-1 call mutates a Motion project. The name must already be normalized with
- * `publicToolName` so legacy `motion_*` aliases from an older Studio bundle cannot skip the lock.
- */
-export function isPhase1MotionWriteTool(toolName: string, toolArgs: Record<string, unknown>): boolean {
-  if (PHASE1_MOTION_WRITE_TOOLS.has(toolName)) return true;
-  const action = typeof toolArgs.action === 'string' ? toolArgs.action : '';
-  if (PHASE1_MOTION_ASSETS_TOOLS.has(toolName)) return PHASE1_MOTION_ASSETS_WRITE_ACTIONS.has(action);
-  return toolName === 'openmotion_manage_project' && PHASE1_MOTION_MANAGE_WRITE_ACTIONS.has(action);
 }
 
 /** POST /motion-api/phase1/call — Studio bridge delegating directly to the canonical MCP tool dispatcher. */

@@ -41,6 +41,16 @@ import { assetHttp } from './gateway/asset-http.ts';
 import { capabilityDiscover, capabilityRun, loadCapabilityCatalog, syncCapabilityRemoteConfig } from './gateway/capability-center.ts';
 import { extractRequestReferenceMeta, isMediaTelemetryModality, recordPreGatewayRejection, spatialKindForCapability } from './gateway/media-telemetry.ts';
 import { findCapability } from './shared/capability-registry.ts';
+import {
+  isPhase1MotionWriteTool,
+  phase1MotionToolArguments,
+  phase1MotionToolName,
+  phase1MotionWriteMessage,
+  phase1MotionWriteProjectId,
+  projectAgentActiveBody,
+  PROJECT_AGENT_ACTIVE_MESSAGE,
+  PROJECT_AGENT_ACTIVE_RENAME_MESSAGE,
+} from './shared/phase1-motion-write-tools.ts';
 import { getWorkflow } from './shared/workflow.ts';
 import { attachmentDisposition } from './shared/http-header.ts';
 import { isMain } from './shared/entry.ts';
@@ -1697,6 +1707,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (motionRequest && url.pathname === '/api/phase1/call' && req.method === 'POST') {
       const data = await input(req);
+      // Local Super Agent turns never reach this route: `superAgentRuntimeFor(...).phase1()` and the
+      // loopback MCP server it hands to the Agent CLI both call the in-process phase-1 service, so the
+      // Agent keeps writing while it holds the turn. Every request that arrives here is a Studio window
+      // or an external MCP bridge (`mcp.ts` calling /motion-api/phase1/call), and those obey the same
+      // soft lock the cloud phase-1 bridge enforces (OPEND-6424).
+      const toolName = phase1MotionToolName(data.name);
+      const argsObj = phase1MotionToolArguments(data.arguments);
+      if (isPhase1MotionWriteTool(toolName, argsObj)) {
+        const targetProjectId = phase1MotionWriteProjectId(argsObj, store.projectId);
+        const activeAgentTurn = superAgentConversations(store, context.tracking).findActiveMotionProjectTurn(targetProjectId);
+        if (activeAgentTurn) return json(res, 409, projectAgentActiveBody(activeAgentTurn, phase1MotionWriteMessage(argsObj)));
+      }
       try {
         // Preserve metadata only across the local RPC bridge; public HTTP and WebMCP do not record it.
         const rpcBridge = validHostContext(data.trackingHost) && uuid.test(data.trackingContext);
@@ -2144,14 +2166,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     const renameProject = motionRequest ? url.pathname.match(/^\/api\/projects\/([a-z0-9-]+)$/) : null;
     if (renameProject && req.method === 'PATCH') {
       const activeAgentTurn = superAgentConversations(store, context.tracking).findActiveMotionProjectTurn(renameProject[1]);
-      if (activeAgentTurn) {
-        return json(res, 409, {
-          code: 'PROJECT_AGENT_ACTIVE',
-          error: 'Super Agent is updating this project. Wait for the run to finish before renaming.',
-          applied: false,
-          activeAgentTurn,
-        });
-      }
+      if (activeAgentTurn) return json(res, 409, projectAgentActiveBody(activeAgentTurn, PROJECT_AGENT_ACTIVE_RENAME_MESSAGE));
       const data = await input(req);
       const expectedTitle = typeof data.expectedTitle === 'string' ? data.expectedTitle : undefined;
       const requestId = typeof data.requestId === 'string' && data.requestId.trim()
@@ -2190,14 +2205,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     if (url.pathname === '/api/project' && req.method === 'GET') return json(res, 200, await store.get());
     if (url.pathname === '/api/project' && req.method === 'PUT') {
       const activeAgentTurn = superAgentConversations(store, context.tracking).findActiveMotionProjectTurn(store.projectId);
-      if (activeAgentTurn) {
-        return json(res, 409, {
-          code: 'PROJECT_AGENT_ACTIVE',
-          error: 'Super Agent is updating this project. Wait for the run to finish before editing.',
-          applied: false,
-          activeAgentTurn,
-        });
-      }
+      if (activeAgentTurn) return json(res, 409, projectAgentActiveBody(activeAgentTurn, PROJECT_AGENT_ACTIVE_MESSAGE));
       const data = await input(req); revision(data.expectedRevision);
       return json(res, 200, await store.writeFiles(data.expectedRevision, data.files));
     }

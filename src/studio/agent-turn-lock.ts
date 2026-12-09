@@ -1,10 +1,11 @@
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { ActiveProjectAgentTurn } from '../services/agent-turns.ts';
+import { PROJECT_AGENT_ACTIVE_MESSAGE, PROJECT_AGENT_ACTIVE_RENAME_MESSAGE } from '../../shared/phase1-motion-write-tools.ts';
 
-export const PROJECT_AGENT_ACTIVE_MESSAGE =
-  'Super Agent is updating this project. Wait for the run to finish before editing.';
-export const PROJECT_AGENT_ACTIVE_RENAME_MESSAGE =
-  'Super Agent is updating this project. Wait for the run to finish before renaming.';
+// Re-exported from the shared soft-lock contract so the local server bridge and this cloud path
+// cannot drift on copy.
+export { PROJECT_AGENT_ACTIVE_MESSAGE, PROJECT_AGENT_ACTIVE_RENAME_MESSAGE };
+
 export const AGENT_TURN_CHECK_UNAVAILABLE_MESSAGE =
   'Could not verify active agent turn status; please retry.';
 
