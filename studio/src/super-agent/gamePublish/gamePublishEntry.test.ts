@@ -72,7 +72,7 @@ describe('historical game delivery revision pinning (SA-09)', () => {
       kind: 'game-project',
       title: 'Neon Runner R1',
       projectId: 'g-sa09',
-      url: 'https://preview.opengame-cloud.powerformer.net/motion-api/games/g-sa09/play/index.html?revision=4',
+      url: 'https://preview.opengame.test/motion-api/games/g-sa09/play/index.html?revision=4',
       createdAt: 1,
       updatedAt: 2,
     };

@@ -3993,11 +3993,11 @@ export class GameProjects {
       ...(assetManifest ? { assetManifest } : {}),
     };
   }
-  async files(id: string) {
+  async files(id: string, revision?: string) {
     const location = await this.locateCard(id);
     const dir = location.source === 'template' && !location.templatePublicationId ? await this.hosted.directory(location.resolvedId, location.dir) : location.dir;
     const projectId = location.source === 'mine' ? await this.getShelfBinding(location.resolvedId) : undefined;
-    return projectId ? (await this.listShelfFiles(projectId)).files : inventory(dir);
+    return projectId ? (await this.listShelfFiles(projectId, revision)).files : inventory(dir);
   }
   async getRemixState(id: string): Promise<GameCard> {
     const card = await this.cardWithViewer(await this.locateCard(id, true));
@@ -6570,7 +6570,7 @@ server.listen(port, '127.0.0.1', () => {
     return game.shelfProjectId;
   }
 
-  async staticFile(id: string, relative: string, pin?: string): Promise<{ data: Buffer; mime: string; templateAssetMtimeMs?: number }> {
+  async staticFile(id: string, relative: string, pin?: string, revision?: string): Promise<{ data: Buffer; mime: string; templateAssetMtimeMs?: number }> {
     if (relative.toLowerCase() === 'game.json' || relative.toLowerCase()==='trailer/job.json' || isPublishRecord(relative)) throw new GameError('Private game metadata', 404);
     cleanGamePath(relative);
     if (pin !== undefined) return this.withPublication(id, pin, async dir => {
@@ -6584,7 +6584,7 @@ server.listen(port, '127.0.0.1', () => {
     if (card.source === 'mine' && !relative.startsWith('trailer/') && !/^assets\/playtests\/[^/]+\.png$/i.test(relative)) {
       const projectId = await this.getShelfBinding(card.resolvedId);
       if (projectId) {
-        const data = await this.readShelfFile(projectId, relative);
+        const data = await this.readShelfFile(projectId, relative, revision);
         return { data, mime: mime[path.extname(relative).toLowerCase()] ?? 'application/octet-stream' };
       }
     }
@@ -7099,13 +7099,21 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         return json(200, result.state);
       }
     }
-    if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
-    if (action === 'files' && !rest.length && req.method==='GET')return json(200,{ files: await service.files(id) });
-    if (action === 'export' && !rest.length && req.method === 'GET') {
-      const rawRevision = url.searchParams.get('revision')?.trim() || undefined;
-      if (rawRevision && !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(rawRevision)) {
-        return json(400, { error: 'Invalid revision parameter' });
+    const parseOptionalRevision = (): string | undefined => {
+      const raw = url.searchParams.get('revision')?.trim() || undefined;
+      if (!raw) return undefined;
+      if (raw.length > 128 || /[\x00-\x1f\x7f\s]/.test(raw)) {
+        throw new GameError('Invalid revision parameter', 400);
       }
+      return raw;
+    };
+    if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
+    if (action === 'files' && !rest.length && req.method==='GET') {
+      const rawRevision = parseOptionalRevision();
+      return json(200, { files: await service.files(id, rawRevision) });
+    }
+    if (action === 'export' && !rest.length && req.method === 'GET') {
+      const rawRevision = parseOptionalRevision();
       const format = url.searchParams.get('format') as GameChannelExportFormat | null;
       if (format && format !== 'zip') {
         const exported = await service.exportChannel(id, {
@@ -7181,9 +7189,10 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         res.writeHead(302,{'Location':target.pathname+target.search,'Cache-Control':'no-store','Access-Control-Allow-Origin':'*'});res.end();return true;
       }
       const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
+      const playRevision = parseOptionalRevision();
       let file;
       try {
-        file = await service.staticFile(id,relative,pin);
+        file = await service.staticFile(id, relative, pin, playRevision);
       } catch (error) {
         if (!studioEntry) throw error;
         console.error(`[opengame] Failed to load game ${id}:`, error instanceof Error ? error.message : error);

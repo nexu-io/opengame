@@ -1261,6 +1261,10 @@ test('gameHttp GET /:id/export?revision= exports the requested Shelf revision in
     '5': {
       'index.html': Buffer.from('<!doctype html><body data-rev="5">R2</body>'),
       'game.js': Buffer.from('console.log("R2");'),
+      'extra.txt': Buffer.from('head-only'),
+    },
+    'r1+a/b=c@2': {
+      'index.html': Buffer.from('<!doctype html><body data-rev="opaque">Opaque</body>'),
     },
   };
   service.setShelfClient({
@@ -1315,6 +1319,25 @@ test('gameHttp GET /:id/export?revision= exports the requested Shelf revision in
   assert.equal(r2Zip.get('index.html')?.toString('utf8'), revisions['5']['index.html'].toString('utf8'));
   assert.equal(r2Zip.get('game.js')?.toString('utf8'), revisions['5']['game.js'].toString('utf8'));
 
-  const badRev = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/export?revision=../etc`);
+  // Sibling /files and /play routes honor ?revision= and opaque non-alphanumeric Shelf revisions.
+  const filesR1 = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/files?revision=4`);
+  assert.equal(filesR1.status, 200);
+  const filesR1Json = JSON.parse(filesR1.body.toString('utf8')) as { files: Array<{ path: string }> };
+  assert.deepEqual(filesR1Json.files.map(f => f.path), ['game.js', 'index.html']);
+
+  const playR1 = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/play/index.html?revision=4`);
+  assert.equal(playR1.status, 200);
+  assert.match(playR1.body.toString('utf8'), /data-rev="4"/);
+
+  const playR1Js = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/play/game.js?revision=4`);
+  assert.equal(playR1Js.status, 200);
+  assert.equal(playR1Js.body.toString('utf8'), revisions['4']['game.js'].toString('utf8'));
+
+  const opaqueExport = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/export?revision=${encodeURIComponent('r1+a/b=c@2')}`);
+  assert.equal(opaqueExport.status, 200);
+  const opaqueZip = readProjectZip(opaqueExport.body);
+  assert.equal(opaqueZip.get('index.html')?.toString('utf8'), revisions['r1+a/b=c@2']['index.html'].toString('utf8'));
+
+  const badRev = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/export?revision=${encodeURIComponent('rev\nbad')}`);
   assert.equal(badRev.status, 400);
 });
