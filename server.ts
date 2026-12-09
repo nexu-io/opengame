@@ -1462,7 +1462,10 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const queueId = rawQueueId ? decodeURIComponent(rawQueueId) : undefined;
         await superAgent.resumePilot(id, superAgentRuntime());
         if (!queueId && req.method === 'POST') {
-          return json(res, 200, { conversation: await superAgent.enqueueMessage(id, await input(req, 512 * 1024), pilotAccess) });
+          const payload = await input(req, 512 * 1024);
+          return json(res, 200, {
+            conversation: await superAgent.start(id, { ...payload, followUpBehavior: 'queue' }, superAgentRuntime()),
+          });
         }
         if (queueId && !action) {
           if (req.method === 'PATCH') {

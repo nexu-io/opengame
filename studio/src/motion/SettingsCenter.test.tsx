@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import readme from '../../../README.md?raw';
 import chineseReadme from '../../../README.zh-CN.md?raw';
 import { I18nProvider } from '../i18n/I18n';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   savedAutoMultimodalGeneration,
   savedFollowUpBehavior,
@@ -18,6 +19,7 @@ import { SettingsCenter } from './SettingsCenter';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  setCachedCloudDisklessMode(null);
   localStorage.removeItem('hf-studio-ui-preferences');
   setFollowUpBehavior('steer');
   setCachedAutoMultimodalGeneration(true);
@@ -78,6 +80,19 @@ it('renders Follow-up behavior in General settings defaulting to Steer and persi
     act(() => root.unmount());
     container.remove();
   }
+});
+
+it('defaults Follow-up behavior to Queue in cloud-diskless mode while honoring an explicit Steer override', () => {
+  localStorage.removeItem('hf-studio-ui-preferences');
+  setCachedCloudDisklessMode(true);
+  expect(savedFollowUpBehavior()).toBe('queue');
+
+  setFollowUpBehavior('steer');
+  expect(savedFollowUpBehavior()).toBe('steer');
+
+  localStorage.removeItem('hf-studio-ui-preferences');
+  setCachedCloudDisklessMode(false);
+  expect(savedFollowUpBehavior()).toBe('steer');
 });
 
 it('renders Auto-generate multimodal assets toggle in General settings defaulting to ON and syncs updates with backend', async () => {

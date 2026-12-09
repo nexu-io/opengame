@@ -1876,7 +1876,9 @@ export function SuperAgentWorkspace({
           const result = await enqueueSuperAgentMessage(activeChat.id, turnPayload);
           applyChatSnapshot(result.conversation, false);
           if (!meta?.keepDraftAttachments) setAttachments([]);
-          showToast(t('Queued for next turn'), 'info', 'feedback');
+          if (result.conversation.queuedMessages?.some(item => item.requestId === turnPayload.requestId)) {
+            showToast(t('Queued for next turn'), 'info', 'feedback');
+          }
           return true;
         }
         const result = await startSuperAgentTurn(activeChat.id, {

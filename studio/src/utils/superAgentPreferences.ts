@@ -5,7 +5,7 @@ import {
   type SuperAgentPermissionMode,
 } from '../../../shared/super-agent';
 import { getSuperAgentPreferences, updateSuperAgentPreferences } from '../super-agent/superAgentClient';
-import { isKnownCloudGuest } from './cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from './cloudRuntime';
 import { readStudioUiPreferences, writeStudioUiPreferences } from './studioUiPreferences';
 
 const FOLLOW_UP_EVENT = 'motion:super-agent-follow-up-change';
@@ -63,10 +63,15 @@ export function saveLastCloudModel(value: string): void {
   void updateSuperAgentPreferences({ cloudModel: value }).catch(() => {});
 }
 
-/** Reads the persisted default follow-up behavior (`steer` by default, or `queue`). */
+function defaultFollowUpBehavior(): SuperAgentFollowUpMode {
+  return getCachedCloudDisklessMode() ? 'queue' : DEFAULT_FOLLOW_UP_BEHAVIOR;
+}
+
+/** Reads the persisted default follow-up behavior (`queue` by default in cloud mode, `steer` locally). */
 export function savedFollowUpBehavior(): SuperAgentFollowUpMode {
   const value = readStudioUiPreferences().superAgentFollowUpBehavior;
-  return value === 'queue' ? 'queue' : DEFAULT_FOLLOW_UP_BEHAVIOR;
+  if (value === 'queue' || value === 'steer') return value;
+  return defaultFollowUpBehavior();
 }
 
 /** Updates the persisted default follow-up behavior and notifies active listeners. */
@@ -85,9 +90,11 @@ function subscribe(listener: () => void): () => void {
   };
   window.addEventListener(FOLLOW_UP_EVENT, listener);
   window.addEventListener('storage', onStorage);
+  const unsubscribeCloud = subscribeCloudDisklessMode(() => listener());
   return () => {
     window.removeEventListener(FOLLOW_UP_EVENT, listener);
     window.removeEventListener('storage', onStorage);
+    unsubscribeCloud();
   };
 }
 

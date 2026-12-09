@@ -2241,3 +2241,26 @@ test('multi-replica (OPEND-6159): graceful replica close broadcasts turn-detache
       }
     });
   })));
+
+test('OPEND-6456: cloud steer rejects before appending a follow-up when Pilot has not confirmed stopping the earlier turn', () => fixture(async store => {
+  const pilot = new FakePilot();
+  pilot.obeysCancel = false;
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: 'Dog Battle' });
+    await service().start(chat.id, { requestId: 'turn-1', text: 'Make a dog battle game' }, runtime);
+    const req1 = pilotInputRequestId(chat.id, 'turn-1');
+    await until(() => pilot.inputs.has(req1), 'Pilot received turn 1');
+
+    await assert.rejects(
+      () => service().start(chat.id, { requestId: 'turn-2', text: '1', followUpBehavior: 'steer' }, runtime),
+      { message: PILOT_MESSAGES.previousTurnRunning },
+    );
+
+    const saved = await service().get(chat.id);
+    assert.notEqual(saved.state, 'failed');
+    assert.deepEqual(
+      saved.messages.filter(msg => msg.role === 'user').map(msg => msg.text),
+      ['Make a dog battle game'],
+    );
+  });
+}));
