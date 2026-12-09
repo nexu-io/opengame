@@ -255,6 +255,7 @@ export type CompactModelParameterField = {
   max?: number;
   choices?: Array<string | number>;
   choicesTotal?: number;
+  requires?: Record<string, Record<string, string | number>>;
 };
 
 export type CompactModelParameterSummary = {
@@ -328,9 +329,16 @@ function compactFieldsFromSchema(schema: GenerationOptions, maxChoices: number):
     if (field.min !== undefined) entry.min = field.min;
     if (field.max !== undefined) entry.max = field.max;
     if (Array.isArray(field.choices) && field.choices.length > 0) {
-      const values = field.choices.map(c => (c && typeof c === 'object' ? c.value : c)) as Array<string | number>;
-      entry.choices = values.slice(0, maxChoices);
-      if (values.length > maxChoices) entry.choicesTotal = values.length;
+      const sliced = field.choices.slice(0, maxChoices);
+      entry.choices = sliced.map(c => (c && typeof c === 'object' ? c.value : c)) as Array<string | number>;
+      if (field.choices.length > maxChoices) entry.choicesTotal = field.choices.length;
+      const reqMap: Record<string, Record<string, string | number>> = {};
+      for (const c of sliced) {
+        if (c && typeof c === 'object' && c.requires && Object.keys(c.requires).length > 0) {
+          reqMap[String(c.value)] = { ...c.requires };
+        }
+      }
+      if (Object.keys(reqMap).length > 0) entry.requires = reqMap;
     }
     return entry;
   });

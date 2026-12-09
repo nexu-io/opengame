@@ -729,7 +729,7 @@ export async function mediaUse(
         largest.nextOffset = largest.hasMore ? requestedOffset + largest.models.length : null;
       }
       if (Buffer.byteLength(JSON.stringify(response), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
-        // Pathological single oversized model: shed optional detail (constraints -> generationOptions -> defaults -> description)
+        // Pathological single oversized model: shed optional detail (constraints -> generationOptions -> limits -> recommendedCapabilities -> defaults -> description)
         // and exit immediately as soon as the serialized response fits under the MCP byte cap.
         shedOversized: for (const cat of response.catalogs as any[]) {
           for (const m of (cat.models ?? []) as any[]) {
@@ -741,13 +741,11 @@ export async function mediaUse(
               delete m.generationOptions;
               if (Buffer.byteLength(JSON.stringify(response), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break shedOversized;
             }
-            if (m?.defaults) {
-              delete m.defaults;
-              if (Buffer.byteLength(JSON.stringify(response), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break shedOversized;
-            }
-            if (m?.description) {
-              delete m.description;
-              if (Buffer.byteLength(JSON.stringify(response), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break shedOversized;
+            for (const optionalKey of ['limits', 'recommendedCapabilities', 'defaults', 'description'] as const) {
+              if (m?.[optionalKey] !== undefined) {
+                delete m[optionalKey];
+                if (Buffer.byteLength(JSON.stringify(response), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break shedOversized;
+              }
             }
           }
         }
@@ -781,6 +779,26 @@ export async function mediaUse(
             }
           }
         }
+      }
+      if (Buffer.byteLength(JSON.stringify(response), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        // Guaranteed final fallback: reduce remaining entries to minimal stubs so the MCP byte cap always holds.
+        const firstCat = response.catalogs[0] as any;
+        const firstModel = Array.isArray(firstCat?.models) ? firstCat.models[0] : undefined;
+        response.providers = response.providers.slice(0, 1);
+        response.catalogs = firstCat
+          ? [{
+              provider: firstCat.provider,
+              models: firstModel
+                ? [{ id: String(firstModel.id ?? '').slice(0, 160), label: String(firstModel.label ?? '').slice(0, 160), truncated: true }]
+                : [],
+              total: typeof firstCat.total === 'number' ? firstCat.total : (firstModel ? 1 : 0),
+              hasMore: true,
+              nextOffset: requestedOffset,
+              truncated: true,
+            }]
+          : [];
+        response.truncated = true;
+        response.hint = 'Response truncated to stay within MCP payload budget; filter by provider or modality.';
       }
     }
     return response;

@@ -755,6 +755,29 @@ export async function capabilityDiscover(
           if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
         }
       }
+      if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        for (let i = listResponse.capabilities.length - 1; i >= 0; i--) {
+          const capEntry = listResponse.capabilities[i] as Record<string, unknown>;
+          if ('summary' in capEntry) {
+            delete capEntry.summary;
+            if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+          }
+        }
+      }
+      while (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES && listResponse.capabilities.length > 1) {
+        listResponse.capabilities.pop();
+        listResponse.hasMore = true;
+      }
+      if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        const mutableList = listResponse as Record<string, unknown>;
+        for (const optionalKey of ['paidGenerationNote', 'defaults', 'providers'] as const) {
+          if (optionalKey in mutableList) {
+            delete mutableList[optionalKey];
+            mutableList.truncated = true;
+            if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+          }
+        }
+      }
     }
     return listResponse;
   }
@@ -882,10 +905,32 @@ export async function capabilityDiscover(
         (describeResponse.capability as Record<string, unknown>).hasMoreModels = true;
       }
       if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
-        // Pathological single oversized entry: shed optional parameter summaries to stay under the MCP byte cap.
+        // Pathological single oversized entry: shed optional detail progressively so the MCP byte cap always holds.
         delete (describeResponse.capability as Record<string, unknown>).recommendedModelParameters;
-        for (const m of describeResponse.capability.compatibleModels as Record<string, unknown>[]) {
-          delete m.supportedParameters;
+        shedDescribe: for (const m of describeResponse.capability.compatibleModels as Record<string, unknown>[]) {
+          for (const optionalKey of ['supportedParameters', 'limits', 'recommendedCapabilities', 'description', 'operations', 'parameterKeys'] as const) {
+            if (m[optionalKey] !== undefined) {
+              delete m[optionalKey];
+              if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break shedDescribe;
+            }
+          }
+        }
+        if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+          (describeResponse.capability as Record<string, unknown>).compatibleModels = (describeResponse.capability.compatibleModels as Record<string, unknown>[])
+            .slice(0, 1)
+            .map(m => ({
+              id: String(m.id ?? '').slice(0, 160),
+              provider: String(m.provider ?? '').slice(0, 64),
+              modelId: String(m.modelId ?? '').slice(0, 160),
+              label: String(m.label ?? '').slice(0, 160),
+              mode: String(m.mode ?? '').slice(0, 64),
+              truncated: true,
+            }));
+          (describeResponse.capability as Record<string, unknown>).truncated = true;
+          if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+            delete (describeResponse.capability as Record<string, unknown>).summary;
+            delete (describeResponse.capability.input as Record<string, unknown>).optionsSchema;
+          }
         }
       }
     }

@@ -1627,7 +1627,26 @@ test('MCP discovery is operation-aware (referenceCount), canonicalizes asymmetri
 
   t.mock.method(gateway.account, 'mediaModels', async () => [hugeDefaultsModel]);
   const hugeResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
-  assert.ok(Buffer.byteLength(JSON.stringify(hugeResp), 'utf8') < 12_000, 'Expected oversized single model with 13KB defaults to stay <12KB');
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeResp), 'utf8') <= 11_500, 'Expected oversized single model with 13KB defaults to stay <= 11.5KB');
+
+  // Single pathological model with 13KB limits and oversized recommendedCapabilities still respects hard MCP byte cap in both media_use and capability_discover
+  const hugeLimitsModel = {
+    id: 'account:huge-limits',
+    provider: 'account',
+    modelId: 'huge-limits',
+    label: 'Huge Limits',
+    modality: 'image',
+    mode: 'text-to-image',
+    available: true,
+    source: 'live',
+    limits: { note: 'z'.repeat(13_000) },
+    recommendedCapabilities: Array.from({ length: 400 }, (_, i) => `cap-tag-${i}-${'y'.repeat(25)}`),
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [hugeLimitsModel]);
+  const hugeLimitsResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeLimitsResp), 'utf8') <= 11_500, 'Expected oversized single model with 13KB limits to stay <= 11.5KB in media_use');
+  const hugeDescribeResp = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeDescribeResp), 'utf8') <= 11_500, 'Expected oversized single model with 13KB limits to stay <= 11.5KB in capability_discover describe');
 }));
 
 test('Single-owner prompt slimming removes cross-layer contradictions and keeps key reference docs below truncation budgets', async () => {
