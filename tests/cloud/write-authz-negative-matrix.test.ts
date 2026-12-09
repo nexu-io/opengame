@@ -577,7 +577,7 @@ describe('Write authz negative matrix and /share/game header contract', () => {
         method: 'DELETE',
         headers,
       });
-      assert.notEqual(deleteRes.status, 500, `Unexpected 500 for ${label} DELETE`);
+      assert.equal(deleteRes.status, 404, `Expected 404 for ${label} DELETE, got ${deleteRes.status}`);
     }
 
     const ownerChatCheck = await fetch(`${base}/cloud-api/super-agent/chats/${chatId}`, {

@@ -247,6 +247,20 @@ describe('cloud bridge requests', () => {
       body: JSON.stringify({ text: 'hello', requestId: 'r-teammate' }),
     });
     assert.notEqual(turn.status, 200, 'a teammate cannot send to the conversation');
+    const delByTeammate = await asUser(USER_2, `/cloud-api/super-agent/chats/${conversation.id}`, {
+      method: 'DELETE',
+    });
+    assert.equal(delByTeammate.status, 404, 'a teammate cannot delete another user conversation');
+    const delByOtherWorkspace = await request(WORKSPACE_B, `/cloud-api/super-agent/chats/${conversation.id}`, {
+      method: 'DELETE',
+      headers: { 'x-test-user': USER_2 },
+    });
+    assert.equal(delByOtherWorkspace.status, 404, 'another workspace cannot delete a private conversation');
+    assert.equal(
+      (await asUser(USER_1, `/cloud-api/super-agent/chats/${conversation.id}`)).status,
+      200,
+      'owner conversation remains intact after cross-user and cross-workspace DELETE attempts',
+    );
     assert.ok(existsSync(cloudDataDir(dataDir, { workspaceId: WORKSPACE_A, userId: USER_2 })));
 
     const made = await asUser(USER_1, '/cloud-api/games', {

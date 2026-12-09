@@ -4311,6 +4311,11 @@ export class SuperAgentConversations {
   }
 
   async remove(id: string, pilotAccess?: Pick<PilotAccess, 'discard'>): Promise<void> {
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    // Verify the conversation exists in this owner's scope before cancelling queues,
+    // stopping turns, or clearing cluster state so cross-tenant DELETE returns 404
+    // with zero side effects.
+    const existingBeforeDelete = await this.readChat(id, false);
     this.startingPilot.get(id)?.abort.abort();
     for (const [queueId, queued] of this.queuedPilot) {
       if (queued.chatId === id) this.queuedPilot.delete(queueId);
@@ -4329,7 +4334,7 @@ export class SuperAgentConversations {
         await Promise.allSettled([...live.inFlightTools]);
       }
       await live.writes.catch(() => {});
-    } else if (this.cluster && isSuperAgentId(id) && await this.turns.heldElsewhere(id).catch(() => false)) {
+    } else if (this.cluster && await this.turns.heldElsewhere(id).catch(() => false)) {
       const ack = await this.requestRemoteChatControl(id, { kind: 'remove' });
       if (ack && !ack.ok) throw this.controlResultError(ack);
       if (!ack && await this.turns.heldElsewhere(id).catch(() => false)) {
@@ -4347,8 +4352,6 @@ export class SuperAgentConversations {
       await pilotAccess!.discard(stored.grant);
       await this.turns.removeGrant(id, stored.grant.id);
     }
-    const existingBeforeDelete = await this.readChat(id, false).catch(() => null);
-    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
     const set = this.listeners.get(id);
     if (set) {
       for (const res of set) res.end();

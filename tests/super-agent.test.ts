@@ -724,6 +724,10 @@ test('HTTP /motion-api/super-agent/* routes serve resources, CRUD chats, SSE ini
   const delRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
   assert.equal(delRes.status, 200);
   assert.equal((await req(`/motion-api/super-agent/chats/${created.id}`)).status, 404);
+  const delAgainRes = await req(`/motion-api/super-agent/chats/${created.id}`, { method: 'DELETE' });
+  assert.equal(delAgainRes.status, 404);
+  const delUnknownUuidRes = await req('/motion-api/super-agent/chats/00000000-0000-4000-8000-000000000000', { method: 'DELETE' });
+  assert.equal(delUnknownUuidRes.status, 404);
 
   // Standalone preview browser & preview annotation endpoints work without an active chat
   const browserReq = transport(store, { runtimeRoot: pluginRoot });
