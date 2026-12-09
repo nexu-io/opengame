@@ -202,7 +202,7 @@ describe('per-locale lazy i18n loading', () => {
 
     const genres = Object.values(gameGenreLabels);
     const translated = genres.map(label => translate('zh-CN', label, undefined, 'game genre'));
-    const badges = [...host.querySelectorAll('.om-feed-card-label')];
+    const badges = [...host.querySelectorAll('.om-fable-marquee-chip')];
     expect(badges.length).toBeGreaterThan(0);
     for (const badge of badges) {
       expect(translated).toContain(badge.textContent);

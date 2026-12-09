@@ -1240,15 +1240,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       <div className="om-app-shell" data-unified-nav={unifiedTopNav || undefined}>
         {unifiedTopNav && (
           <Suspense fallback={<div className="om-home-topnav-placeholder" aria-hidden="true" />}>
-            <LazyHomeTopNav
-              {...appNavProps}
-              sidebarDocked={dockWorkspaceRail}
-              sidebarOpen={dockWorkspaceRail ? appSidebarOpen : appSidebarDrawerOpen}
-              onOpenSidebar={() => {
-                if (dockWorkspaceRail) updateAppSidebarOpen(!appSidebarOpen);
-                else setAppSidebarDrawerOpen(open => !open);
-              }}
-            />
+            <LazyHomeTopNav {...appNavProps} />
           </Suspense>
         )}
         {unifiedTopNav && bfBannerVisible && (
@@ -1270,7 +1262,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               />
             </div>
           )}
-          {!hostChrome && (narrow || !dockWorkspaceRail) && (
+          {!hostChrome && narrow && (
             <Dialog.Root open={appSidebarDrawerOpen} onOpenChange={setAppSidebarDrawerOpen}>
               <Dialog.Portal>
                 <Dialog.Backdrop className="hf-overlay-backdrop" />
@@ -1282,7 +1274,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   <AppSidebar
                     {...appNavProps}
                     inDrawer
-                    workspaceOnly={unifiedTopNav}
                     onPricingCheckout={markPricingCheckout}
                     onCollapse={() => setAppSidebarDrawerOpen(false)}
                     onAfterNavigate={() => setAppSidebarDrawerOpen(false)}

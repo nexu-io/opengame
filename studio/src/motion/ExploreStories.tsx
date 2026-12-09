@@ -246,7 +246,7 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
         <span className="om-fable-marquee-play" aria-hidden="true">{playLabel}</span>
         <span className="om-fable-marquee-caption">
           <strong>{title}</strong>
-          <span className="om-fable-marquee-chip">{t(genreLabels[game.genre])}</span>
+          <span className="om-fable-marquee-chip">{t(genreLabels[game.genre], undefined, 'game genre')}</span>
         </span>
       </Button>
     );
@@ -512,7 +512,7 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
   return (
     <section ref={sectionRef} className="om-fable-marquee-banner" data-theme="seedance" aria-labelledby="explore-seedance-banner">
       <div className="om-fable-marquee-grid-bg" aria-hidden="true" />
-      <header ref={bannerRef} data-collection-banner={FABLE_5_2_HUB_ID} className="om-fable-marquee-head">
+      <header className="om-fable-marquee-head">
         <div className="om-fable-marquee-center">
           <h2 id="explore-seedance-banner" tabIndex={-1} className="sr-only">Seedance 2.5</h2>
           <div className="om-fable-marquee-emblem" lang="en" aria-hidden="true">

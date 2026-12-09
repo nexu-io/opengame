@@ -2553,10 +2553,9 @@ body:has(.om-hub-lightbox-backdrop) .om-explore { overflow: hidden; }
   height: 36px;
   padding: 0;
   border-radius: var(--motion-radius-pill);
-  border: 1px solid color-mix(in srgb, var(--motion-overlay-ink) 22%, transparent);
-  background: color-mix(in srgb, var(--motion-game-hero-night) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-overlay-ink) 28%, transparent);
+  background: var(--motion-game-hero-night);
   color: var(--motion-overlay-ink);
-  backdrop-filter: blur(8px);
   cursor: pointer;
   transition: background var(--motion-duration-fast) var(--motion-ease-out), border-color var(--motion-duration-fast) var(--motion-ease-out);
 }

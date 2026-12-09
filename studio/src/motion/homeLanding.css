@@ -22,10 +22,6 @@
 [data-desktop='true'] .om-home-topnav :is(button, a, input, [role='button'], [role='menuitem'], .om-nav-item, .om-desktop-window-controls) {
   -webkit-app-region: no-drag;
 }
-.om-home-topnav-sidebar-toggle[data-active='true'] {
-  color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
-}
 .om-home-topnav-brand { flex: none; }
 .om-home-topnav-links { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .om-home-topnav-link {

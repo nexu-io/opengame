@@ -34,8 +34,8 @@ const PRIMARY_STUDIOS = ['game', 'motion', 'design'] as const;
 
 /**
  * Persistent global horizontal navigation bar across Explore, Studios, media editors, Community, and MCP.
- * Left sidebar toggle opens the workspace drawer on full-bleed browse pages, or toggles the docked
- * workspace utility rail (New task · Library · Tasks) inside Studios and workspaces.
+ * Full-width browse pages keep the bar standalone; Studio and workspace routes dock the collapsible
+ * workspace utility rail (New task · Library · Tasks) directly beneath it.
  */
 export function HomeTopNav({
   currentPage,
@@ -68,11 +68,7 @@ export function HomeTopNav({
   onOpenBrandKit,
   onOpenMcp,
   onNotify,
-}: AppNavigationProps & {
-  onOpenSidebar?: () => void;
-  sidebarDocked?: boolean;
-  sidebarOpen?: boolean;
-}) {
+}: AppNavigationProps) {
   const { t } = useI18n();
   const { openAssets, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
