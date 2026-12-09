@@ -1872,6 +1872,7 @@ export function SuperAgentWorkspace({
         ...(meta?.contextTags?.length ? { contextTags: meta.contextTags } : {}),
         ...(meta?.mode ? { mode: meta.mode } : {}),
         ...(meta?.workingDir ? { workingDir: meta.workingDir } : {}),
+        ...(viewerOpen && activeTabId ? { activeArtifactId: activeTabId } : {}),
         ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
         engine: meta?.engine ?? selection.engine,
         model: meta?.engine && meta.engine !== selection.engine ? 'default' : turnModel,

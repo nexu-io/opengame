@@ -1297,6 +1297,9 @@ function validateTurnInput(
   if (input.failFastOnApproval !== undefined && typeof input.failFastOnApproval !== 'boolean') {
     throw new Error('failFastOnApproval must be boolean');
   }
+  if (input.activeArtifactId !== undefined && (typeof input.activeArtifactId !== 'string' || input.activeArtifactId.length > 200)) {
+    throw new Error('Invalid activeArtifactId');
+  }
   return sanitizeContextTags(input.contextTags);
 }
 
@@ -4718,6 +4721,10 @@ export class SuperAgentConversations {
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      if (typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
+        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
+        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;

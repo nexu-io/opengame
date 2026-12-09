@@ -1001,6 +1001,8 @@ export type SuperAgentTurnInput = {
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
+  /** Currently visible artifact tab in the viewer when the user sends this turn (OPEND-6599). */
+  activeArtifactId?: string;
   followUpBehavior?: SuperAgentFollowUpMode;
   /** Optional per-turn override for approval wait timeout (ms). */
   approvalTimeoutMs?: number;

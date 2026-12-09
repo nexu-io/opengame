@@ -528,6 +528,38 @@ test('pilot turn: feeds game selfTest/screenshots and design artifact scenario +
   assert.match(send.text, /<screenshots>\/workspace\/refs\/g-ref\/assets\/cover\.png, \/workspace\/refs\/g-ref\/assets\/playtest-shot-1\.png<\/screenshots>/);
 });
 
+test('pilot turn: keeps visible G1 as writable active_project over G2 across both empty-cover and distinct-cover dual-game chats (OPEND-6599)', async () => {
+  for (const covers of [
+    { g1: undefined, g2: undefined },
+    { g1: 'assets/cover-g1.png', g2: 'assets/cover-g2.png' },
+  ]) {
+    const projects = [
+      { studio: 'game' as const, projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw' as const, addedAt: 1 },
+      { studio: 'game' as const, projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw' as const, addedAt: 2 },
+    ];
+    const { pilot, turn, deps } = setup({
+      session: { game: { gameId: 'g2', shelfProjectId: 'shelf-g2' }, projects },
+    });
+    turn.chat.artifacts.push(
+      { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Alpha Star', createdAt: 1, updatedAt: 1 },
+      { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Beta Drift', createdAt: 2, updatedAt: 2 },
+    );
+    turn.chat.activeArtifactId = 'game:g1@4';
+    deps.readGame = async gameId => ({
+      ...game,
+      title: gameId === 'g1' ? 'Alpha Star' : 'Beta Drift',
+      cover: gameId === 'g1' ? covers.g1 : covers.g2,
+    });
+    await runPilotTurn(turn, { requestId: `req-cover-${covers.g1 ?? 'empty'}`, text: 'Only update the cover for Alpha Star (g1)' }, deps);
+    const [send] = pilot.sends;
+    assert.match(send.text, /<active_project studio="game" category="game" id="g1">[^]*<title>Alpha Star<\/title>[^]*<mount writable="true">\/workspace\/projects\/g1\/<\/mount>/);
+    assert.match(send.text, /<referenced_projects>[^]*<project studio="game" category="game" id="g2">[^]*<title>Beta Drift<\/title>/);
+    if (covers.g2) {
+      assert.match(send.text, /<screenshots>\/workspace\/projects\/g2\/assets\/cover-g2\.png<\/screenshots>/);
+    }
+  }
+});
+
 test('pilot turn: a completed input reports the revisions Pilot committed for each project', async () => {
   const { pilot, turn, deps } = setup();
   pilot.final = { ...(pilot.final as object), revisions: { 'shelf-1': 'r-9', 'shelf-2': ' ', 'shelf-3': 4 } } as unknown as typeof pilot.final;

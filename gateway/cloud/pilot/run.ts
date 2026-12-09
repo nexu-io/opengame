@@ -860,16 +860,23 @@ export async function runPilotTurn(
     // The turn context lists the active project first, then the conversation's most recently added other projects.
     const turnContext = async (current: PilotSession): Promise<string> => {
       const activeId = current.game?.gameId;
-      let activeRecord: ChatProjectRecord | undefined = activeId
-        ? current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
-          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 }
-        : undefined;
-      if (!activeRecord && chat.activeArtifactId) {
+      let activeRecord: ChatProjectRecord | undefined;
+      if (chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const activeStudio = activeArtifact?.kind === 'design-project' ? 'design' : activeArtifact?.kind === 'motion-project' ? 'motion' : undefined;
+        const activeStudio = activeArtifact?.kind === 'game-project'
+          ? 'game'
+          : activeArtifact?.kind === 'design-project'
+            ? 'design'
+            : activeArtifact?.kind === 'motion-project'
+              ? 'motion'
+              : undefined;
         if (activeStudio && activeArtifact?.projectId) {
           activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId && item.access === 'rw');
         }
+      }
+      if (!activeRecord && activeId) {
+        activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
+          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
       }
       const others = current.projects
         .filter(item => !(activeRecord && item.studio === activeRecord.studio && item.projectId === activeRecord.projectId))
