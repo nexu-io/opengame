@@ -73,6 +73,20 @@ export interface GameBridgeAnalytics {
   readonly provider: string;
   /** Custom business event: snake_case eventName (<= 48 chars), flat primitive properties (<= 16 keys). */
   track(eventName: string, properties?: Record<string, unknown>): void;
+  /**
+   * Genre-agnostic funnel step (`funnel_step`): tracks onboarding, shop, progression, or milestone funnels
+   * without coupling to level-based games.
+   * - `funnelName`: snake_case (<= 48 chars, e.g. `'onboarding'`, `'score_milestone'`, `'shop_checkout'`)
+   * - `stepIndex`: integer in `1..100`
+   * - `stepName`: optional human-readable step label (<= 48 chars); may be omitted to pass `properties` as 3rd arg
+   * - `properties`: optional flat primitive properties (<= 12 keys)
+   */
+  trackFunnel(
+    funnelName: string,
+    stepIndex: number,
+    stepName?: string | Record<string, unknown>,
+    properties?: Record<string, unknown>,
+  ): void;
   /** Flush queued events and pending delta usage/session summaries. */
   flush(options?: { urgent?: boolean }): Promise<void>;
   /** Runtime privacy opt-in/opt-out toggle. */

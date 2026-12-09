@@ -21,6 +21,7 @@ import {
   generateUuidV4,
   isDoNotTrackEnabled,
   resolveAnonymousId,
+  sanitizeFunnelStepName,
   sanitizeProperties,
   sanitizeShortCode,
   validateEventName,
@@ -680,6 +681,51 @@ export function createAnalyticsModule(
             }
             const cleanProps = sanitizeProperties(properties);
             enqueue(validName, 'custom', cleanProps);
+          } catch {
+            // Never throw into game code.
+          }
+        },
+        trackFunnel(
+          funnelName: string,
+          stepIndex: number,
+          stepNameOrProps?: string | Record<string, unknown>,
+          maybeProps?: Record<string, unknown>,
+        ) {
+          try {
+            if (!enabled || disposed) return;
+            const validFunnel = validateEventName(funnelName, false);
+            if (!validFunnel) {
+              if (ctx.env.mode === 'preview' && typeof console !== 'undefined' && typeof console.warn === 'function') {
+                console.warn(`[OpenDesignGameSDK.analytics] Ignored invalid funnel name: ${String(funnelName)}`);
+              }
+              return;
+            }
+            if (typeof stepIndex !== 'number' || !Number.isInteger(stepIndex) || stepIndex < 1 || stepIndex > 100) {
+              if (ctx.env.mode === 'preview' && typeof console !== 'undefined' && typeof console.warn === 'function') {
+                console.warn(`[OpenDesignGameSDK.analytics] Ignored invalid funnel stepIndex (expected integer 1..100): ${String(stepIndex)}`);
+              }
+              return;
+            }
+            let cleanStepName: string | undefined;
+            let rawProps: Record<string, unknown> | undefined = maybeProps;
+            if (typeof stepNameOrProps === 'string') {
+              cleanStepName = sanitizeFunnelStepName(stepNameOrProps, 48);
+            } else if (
+              stepNameOrProps
+              && typeof stepNameOrProps === 'object'
+              && !Array.isArray(stepNameOrProps)
+              && rawProps === undefined
+            ) {
+              rawProps = stepNameOrProps;
+            }
+            const cleanProps = sanitizeProperties(rawProps, { maxKeys: 12 });
+            const funnelProps: AnalyticsProperties = {
+              ...cleanProps,
+              funnel_name: validFunnel,
+              step_index: stepIndex,
+              ...(cleanStepName ? { step_name: cleanStepName } : {}),
+            };
+            enqueue('funnel_step', 'funnel', funnelProps);
           } catch {
             // Never throw into game code.
           }

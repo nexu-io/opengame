@@ -676,3 +676,158 @@ test('Tracert Collector v1 places scope_id at top-level CollectRequest (sibling 
     assert.equal(utf8ByteLength(body) <= TRACERT_MAX_BATCH_BYTES, true);
   }
 });
+
+test('analytics.trackFunnel emits validated genre-agnostic funnel_step across TS module, ES5 Tracert, Playgama, and Preview mock', async () => {
+  const captured: Array<{ event: string; source: string; properties: Record<string, unknown> }> = [];
+  const bridge = createGameBridge({ mode: 'production', host: 'web', globalScope: {} }).use(
+    createAnalyticsModule({
+      gameId: 'funnel-game-1',
+      channel: 'web_publish',
+      flushIntervalMs: 0,
+      flushBatchSize: 50,
+      transport: {
+        provider: 'capture',
+        send(events) {
+          for (const e of events) captured.push({ event: e.event, source: e.source, properties: { ...e.properties } });
+          return { ok: true };
+        },
+      },
+    }),
+  );
+
+  // Valid calls: 4-arg, 3-arg shorthand (props without stepName), 2-arg minimal
+  bridge.analytics.trackFunnel('onboarding', 1, 'select_hero\n\t', {
+    hero: 'cat',
+    funnel_name: 'spoofed',
+    step_index: 99,
+    step_name: 'spoofed_step',
+    email: 'nope@example.com',
+  });
+  bridge.analytics.trackFunnel('score_milestone', 2, { milestone: 512, fast: true });
+  bridge.analytics.trackFunnel('onboarding', 3);
+
+  // Invalid calls: silently ignored
+  bridge.analytics.trackFunnel('BadFunnel', 1, 'bad');
+  bridge.analytics.trackFunnel('sdk_reserved', 1, 'bad');
+  bridge.analytics.trackFunnel('onboarding', 0, 'zero');
+  bridge.analytics.trackFunnel('onboarding', 101, 'too_high');
+  bridge.analytics.trackFunnel('onboarding', 1.5, 'float');
+  bridge.analytics.trackFunnel('onboarding', Number.NaN, 'nan');
+
+  // Caller calling track() cannot spoof funnel schema keys
+  bridge.analytics.track('custom_event', {
+    funnel_name: 'spoofed',
+    step_index: 1,
+    step_name: 'spoofed',
+    ok: true,
+  });
+
+  await bridge.analytics.flush();
+  bridge.dispose();
+
+  const funnelEvents = captured.filter((e) => e.event === 'funnel_step');
+  assert.equal(funnelEvents.length, 3);
+  assert.equal(funnelEvents[0].source, 'funnel');
+  assert.equal(funnelEvents[0].properties.funnel_name, 'onboarding');
+  assert.equal(funnelEvents[0].properties.step_index, 1);
+  assert.equal(funnelEvents[0].properties.step_name, 'select_hero');
+  assert.equal(funnelEvents[0].properties.hero, 'cat');
+  assert.equal(funnelEvents[0].properties.email, undefined);
+
+  assert.equal(funnelEvents[1].properties.funnel_name, 'score_milestone');
+  assert.equal(funnelEvents[1].properties.step_index, 2);
+  assert.equal(funnelEvents[1].properties.step_name, undefined);
+  assert.equal(funnelEvents[1].properties.milestone, 512);
+  assert.equal(funnelEvents[1].properties.fast, true);
+
+  assert.equal(funnelEvents[2].properties.funnel_name, 'onboarding');
+  assert.equal(funnelEvents[2].properties.step_index, 3);
+  assert.equal(funnelEvents[2].properties.step_name, undefined);
+
+  const customEv = captured.find((e) => e.event === 'custom_event')!;
+  assert.equal(customEv.properties.funnel_name, undefined);
+  assert.equal(customEv.properties.step_index, undefined);
+  assert.equal(customEv.properties.step_name, undefined);
+  assert.equal(customEv.properties.ok, true);
+
+  // ES5 Web Fallback (Tracert) + top-level scope_id
+  const webHtml = buildWebFallbackSdkScript({
+    gameId: 'es5-funnel-game',
+    analytics: { endpoint: '/t/events', spmA: 5, environment: 'test' },
+  });
+  const webDom = new JSDOM(`<!doctype html><html><head>${webHtml}</head><body></body></html>`, {
+    runScripts: 'dangerously',
+    url: 'https://play.open-design.app/share/game/f1/index.html',
+  });
+  try {
+    const posted: Array<Record<string, any>> = [];
+    const win = webDom.window as unknown as Record<string, any>;
+    win.fetch = async (_url: string, init: RequestInit) => {
+      posted.push(JSON.parse(String(init.body)));
+      return { ok: true, status: 204 };
+    };
+    win.OpenDesignGameSDK.analytics.trackFunnel('onboarding', 1, 'enter_lobby', { mode: 'endless', funnel_name: 'spoof' });
+    win.OpenDesignGameSDK.analytics.trackFunnel('onboarding', 2, { reached: true });
+    win.OpenDesignGameSDK.analytics.trackFunnel('onboarding', 0, 'invalid');
+    await win.OpenDesignGameSDK.analytics.flush();
+    assert.equal(posted.length >= 1, true);
+    assert.equal(posted[0].scope_id, 'es5-funnel-game');
+    const es5Funnels = posted.flatMap((p) => p.batch).filter((e: any) => e.event === 'funnel_step');
+    assert.equal(es5Funnels.length, 2);
+    assert.equal(es5Funnels[0].properties.funnel_name, 'onboarding');
+    assert.equal(es5Funnels[0].properties.step_index, 1);
+    assert.equal(es5Funnels[0].properties.step_name, 'enter_lobby');
+    assert.equal(es5Funnels[0].properties.mode, 'endless');
+    assert.equal(es5Funnels[1].properties.funnel_name, 'onboarding');
+    assert.equal(es5Funnels[1].properties.step_index, 2);
+    assert.equal(es5Funnels[1].properties.step_name, undefined);
+    assert.equal(es5Funnels[1].properties.reached, true);
+  } finally {
+    webDom.window.close();
+  }
+
+  // Playgama bridge forwards funnel_step (must not be skipped)
+  const pgScript = buildPlaygamaOpenGameBridgeScript({ gameId: 'pg-funnel-1' });
+  const pgDom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+    runScripts: 'dangerously',
+    url: 'https://games.example/index.html',
+  });
+  try {
+    const sent: Array<{ name: string; data: Record<string, unknown> }> = [];
+    const win = pgDom.window as unknown as Record<string, any>;
+    win.bridge = {
+      initialize: () => Promise.resolve(),
+      platform: { id: 'yandex', language: 'en', isAudioEnabled: true, isExternalCallsSupported: false, sendMessage: () => Promise.resolve(), on: () => {} },
+      analytics: { send: (name: string, data: Record<string, unknown>) => sent.push({ name, data }) },
+      advertisement: { isRewardedSupported: false, isInterstitialSupported: false, on: () => {} },
+    };
+    win.eval(pgScript);
+    win.OpenDesignGameSDK.analytics.trackFunnel('shop_checkout', 1, 'open_shop', { currency: 'gold' });
+    await win.OpenDesignGameSDK.analytics.flush();
+    const pgFunnel = sent.find((e) => e.name === 'funnel_step');
+    assert.ok(pgFunnel);
+    assert.equal(pgFunnel.data.funnel_name, 'shop_checkout');
+    assert.equal(pgFunnel.data.step_index, 1);
+    assert.equal(pgFunnel.data.step_name, 'open_shop');
+    assert.equal(pgFunnel.data.currency, 'gold');
+  } finally {
+    pgDom.window.close();
+  }
+
+  // Studio preview mock captures funnel_step in __OM_ANALYTICS_TEST__
+  const mockDom = new JSDOM(
+    `<!doctype html><html><head>${buildGameAdsMockScript({ gameId: 'preview-funnel' })}</head><body></body></html>`,
+    { runScripts: 'dangerously', url: 'http://127.0.0.1:4100/api/games/preview-funnel/play/index.html' },
+  );
+  try {
+    const win = mockDom.window as unknown as Record<string, any>;
+    win.OpenDesignGameSDK.analytics.trackFunnel('tutorial', 1, 'move');
+    const mockEvents = win.__OM_ANALYTICS_TEST__.getEvents();
+    assert.equal(
+      mockEvents.some((e: any) => e.event === 'funnel_step' && e.properties.funnel_name === 'tutorial' && e.properties.step_index === 1 && e.properties.step_name === 'move'),
+      true,
+    );
+  } finally {
+    mockDom.window.close();
+  }
+});
