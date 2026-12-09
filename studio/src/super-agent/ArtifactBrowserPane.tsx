@@ -1126,7 +1126,7 @@ function useIframePreviewBridge({
         const timer = setTimeout(() => {
           captureResolversRef.current.delete(requestId);
           resolve(null);
-        }, 450);
+        }, 2000);
         captureResolversRef.current.set(requestId, dataUrl => {
           clearTimeout(timer);
           resolve(dataUrl);
@@ -3200,7 +3200,14 @@ export function ArtifactBrowserPane({
       const screenshotPath = uploaded.screenshotPath;
       const safePageUrl = sanitizeGamePreviewPageUrl(pageUrl);
       const safePageTitle = pageTitle ? sanitizeGamePreviewText(pageTitle) : undefined;
-      const resolvedRevision = activeArtifact.playableRevision || activeArtifact.revision;
+      const resolvedProjectId = activeArtifact.projectId
+        || (activeArtifact.kind === 'game-project' && activeArtifact.id.startsWith('game:')
+          ? activeArtifact.id.slice('game:'.length).split('@')[0]
+          : undefined);
+      const artifactIdRevision = activeArtifact.id.includes('@')
+        ? activeArtifact.id.slice(activeArtifact.id.indexOf('@') + 1)
+        : undefined;
+      const resolvedRevision = activeArtifact.playableRevision || activeArtifact.revision || artifactIdRevision;
       onAttachBrowserAnnotation({
         id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         kind: 'browser-annotation',
@@ -3216,7 +3223,7 @@ export function ArtifactBrowserPane({
           ...(screenshotPath ? { screenshotPath } : {}),
           artifactId: activeArtifact.id,
           artifactKind: activeArtifact.kind,
-          ...(activeArtifact.projectId ? { projectId: activeArtifact.projectId } : {}),
+          ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
           ...(resolvedRevision ? { revision: resolvedRevision } : {}),
         },
       }, false);

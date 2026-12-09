@@ -599,4 +599,91 @@ describe('SC-4 ArtifactBrowserPane cross-origin preview bridge hardening', () =>
     expect(decoded.readUInt32BE(16)).toBe(1600);
     expect(decoded.readUInt32BE(20)).toBe(900);
   });
+
+  it('waits past 450ms for isolated preview capture responses without falling back to cloud-absent preview-snapshot', async () => {
+    const gameA = makeGameArtifact('game:proj-slow-shot@rev-slow', 'proj-slow-shot', 'Slow Capture Game', 'rev-slow');
+    const onAttach = vi.fn();
+    const onNotify = vi.fn();
+    let snapshotCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/games/proj-slow-shot/preview-url')) {
+          return new Response(
+            JSON.stringify({
+              url: `${PREVIEW_ORIGIN}/motion-api/games/proj-slow-shot/play/~t/om_gpt_slow.sig/index.html?rev=rev-slow`,
+              expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url.includes('/games/proj-slow-shot/card')) {
+          return new Response(JSON.stringify({ id: 'proj-slow-shot', title: 'Slow Capture Game', source: 'mine', status: 'ready' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes('/annotations') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              id: 'shot-slow',
+              screenshotUrl: '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-slow.png',
+              screenshotPath: '/tmp/shot-slow.png',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url.includes('/preview-snapshot')) {
+          snapshotCalls += 1;
+          return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+
+    await renderPane({
+      artifacts: [gameA],
+      activeTabId: gameA.id,
+      onAttachBrowserAnnotation: onAttach,
+      onNotify,
+    });
+    await flush(6);
+
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Slow Capture Game"]')!;
+    const token = new URL(iframe.getAttribute('src')!).searchParams.get('omBridge')!;
+    vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation((message: unknown) => {
+      const msg = message as { type?: string; requestId?: string };
+      if (msg?.type === 'om:preview-capture' && msg.requestId) {
+        setTimeout(() => {
+          window.dispatchEvent(new MessageEvent('message', {
+            source: iframe.contentWindow,
+            origin: PREVIEW_ORIGIN,
+            data: { type: 'om:preview-capture-result', token, requestId: msg.requestId, dataUrl: TINY_PNG_DATA_URL, width: 640, height: 360 },
+          }));
+        }, 600);
+      }
+    });
+
+    const captureBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Capture screenshot to chat"]')!;
+    await act(async () => {
+      captureBtn.click();
+      await new Promise(resolve => setTimeout(resolve, 700));
+    });
+    await flush(6);
+
+    expect(snapshotCalls).toBe(0);
+    expect(onNotify).not.toHaveBeenCalled();
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    const shotAttachment = onAttach.mock.calls[0]![0] as SuperAgentResourceAttachment;
+    expect(shotAttachment.annotation).toMatchObject({
+      mode: 'screenshot',
+      artifactId: 'game:proj-slow-shot@rev-slow',
+      artifactKind: 'game-project',
+      projectId: 'proj-slow-shot',
+      revision: 'rev-slow',
+      screenshotUrl: '/cloud-api/super-agent/chats/chat-sc4/annotations/shot-slow.png',
+    });
+  });
 });
