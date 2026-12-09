@@ -849,4 +849,82 @@ describe('ArtifactDeliverableCard', () => {
     act(() => root.unmount());
     container.remove();
   });
+
+  it('uses updatedAt instead of rev for timestamp game cover cache-busting and preserves pinned Shelf revision', async () => {
+    let allowManualError = false;
+    vi.spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, ev: Event) {
+      if (ev.type === 'error' && !allowManualError) return false;
+      return EventTarget.prototype.dispatchEvent.call(this, ev);
+    });
+
+    const timestamp = '2026-12-09T03:45:12.345Z';
+    const unpinned: SuperAgentArtifact = {
+      id: 'game:g-cover-ts',
+      kind: 'game-project',
+      title: 'Cover Test',
+      projectId: 'g-cover-ts',
+      revision: timestamp,
+      url: '/motion-api/games/g-cover-ts/play/index.html',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const first = renderCard(unpinned, { layout: 'hero' });
+    const img1 = first.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    const url1 = new URL(img1.getAttribute('src')!, 'http://localhost');
+    expect(url1.pathname).toBe('/motion-api/games/g-cover-ts/play/assets/cover.png');
+    expect(url1.searchParams.get('rev')).toBeNull();
+    expect(url1.searchParams.get('revision')).toBeNull();
+    expect(url1.searchParams.get('updatedAt')).toBe(timestamp);
+
+    allowManualError = true;
+    await act(async () => {
+      img1.dispatchEvent(new Event('error'));
+    });
+    allowManualError = false;
+    const imgFallback = first.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    const urlFallback = new URL(imgFallback.getAttribute('src')!, 'http://localhost');
+    expect(urlFallback.pathname).toBe('/motion-api/games/g-cover-ts/play/cover.webp');
+    expect(urlFallback.searchParams.get('rev')).toBeNull();
+    expect(urlFallback.searchParams.get('revision')).toBeNull();
+    expect(urlFallback.searchParams.get('updatedAt')).toBe(timestamp);
+    act(() => first.root.unmount());
+    first.container.remove();
+
+    const pinned: SuperAgentArtifact = {
+      id: 'game:g-cover-ts@18',
+      kind: 'game-project',
+      title: 'Cover Test V1',
+      projectId: 'g-cover-ts',
+      revision: timestamp,
+      url: '/motion-api/games/g-cover-ts/play/index.html?revision=18',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const second = renderCard(pinned, { layout: 'hero' });
+    const img2 = second.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    const url2 = new URL(img2.getAttribute('src')!, 'http://localhost');
+    expect(url2.pathname).toBe('/motion-api/games/g-cover-ts/play/assets/cover.png');
+    expect(url2.searchParams.get('rev')).toBeNull();
+    expect(url2.searchParams.get('revision')).toBe('18');
+    expect(url2.searchParams.get('updatedAt')).toBe(timestamp);
+    act(() => second.root.unmount());
+    second.container.remove();
+
+    const externalCdnCover: SuperAgentArtifact = {
+      id: 'game:g-cdn-cover',
+      kind: 'game-project',
+      title: 'CDN Cover',
+      projectId: 'g-cdn-cover',
+      revision: timestamp,
+      previewUrl: 'https://r.open-design.ai/files/' + 'a'.repeat(64),
+      url: '/motion-api/games/g-cdn-cover/play/index.html?revision=18',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const third = renderCard(externalCdnCover, { layout: 'hero' });
+    const img3 = third.container.querySelector<HTMLImageElement>('.om-sa-deliverable-stage-img')!;
+    expect(img3.src).toBe('https://r.open-design.ai/files/' + 'a'.repeat(64));
+    act(() => third.root.unmount());
+    third.container.remove();
+  });
 });

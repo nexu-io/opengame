@@ -100,11 +100,51 @@ function extractPlayPath(requestUrl: string): { base: string; relativePath: stri
  * - `GET  /:id/load-status`
  * - `POST /:id/load-reset`
  */
+function shelfErrorToCloudError(error: unknown): CloudError | null {
+  if (!error || typeof error !== 'object') return null;
+  const { name, code } = error as { name?: unknown; code?: unknown };
+  if (name !== 'ShelfError' || typeof code !== 'string') return null;
+  if (code === 'not_found') {
+    return new CloudError('NOT_FOUND', 'Game file or revision was not found.', {
+      status: 404,
+      applied: false,
+      cause: error,
+    });
+  }
+  if (code === 'invalid_path') {
+    return new CloudError('INVALID_PATH', 'Invalid game asset path.', {
+      status: 400,
+      applied: false,
+      cause: error,
+    });
+  }
+  if (code === 'invalid_argument' || code === 'invalid_revision') {
+    return new CloudError('INVALID_ARGUMENT', 'Invalid game file revision or path.', {
+      status: 400,
+      applied: false,
+      cause: error,
+    });
+  }
+  if (code === 'unavailable') {
+    return new CloudError('SERVICE_UNAVAILABLE', 'Game storage is temporarily unavailable.', {
+      status: 503,
+      applied: false,
+      cause: error,
+    });
+  }
+  return new CloudError('STORAGE_ERROR', 'Game storage could not complete the request.', {
+    status: 502,
+    applied: false,
+    cause: error,
+  });
+}
+
 export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
   const router = new Hono<AuthEnv>();
   router.onError((error, c) => {
-    if (isCloudError(error)) {
-      return c.json(error.toJSON(), error.status as ContentfulStatusCode);
+    const mapped = shelfErrorToCloudError(error) ?? error;
+    if (isCloudError(mapped)) {
+      return c.json(mapped.toJSON(), mapped.status as ContentfulStatusCode, { 'Cache-Control': 'no-store' });
     }
     deps.logger?.error('Unhandled game play route error', {
       error,
@@ -276,11 +316,12 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
         headers: served.headers,
       });
     } catch (error) {
-      if (!pin && !verifiedToken && !reqUrl.searchParams.has('revision') && !reqUrl.searchParams.has('rev') && shouldFallthrough(error, isolatedPreview)) {
+      const mapped = shelfErrorToCloudError(error) ?? error;
+      if (!pin && !verifiedToken && !reqUrl.searchParams.has('revision') && !reqUrl.searchParams.has('rev') && shouldFallthrough(mapped, isolatedPreview)) {
         await next();
         return;
       }
-      throw error;
+      throw mapped;
     }
   };
 
