@@ -13,7 +13,7 @@ Follow this workflow whenever the user asks to generate or redraw an AI theme sk
 ## 2. Generate theme or hero artwork into `assets/remix/`
 
 1. Use the session's live image generation capability to write PNG, JPEG, or WebP files of **at most 4 MiB** (decoded bytes) inside the mounted game directory under `assets/remix/`:
-   - **Full theme**: write one image per `remix.themeAi.parts` entry under `assets/remix/<themeId>/` using a fresh kebab-case ID (for example `ai-candy-volcano`), unified in one cohesive visual style derived from the user's request.
+   - **Full theme**: choose a fresh `<themeId>` that **must start with `ai-` followed by 1–76 `[a-zA-Z0-9_-]` characters** (`/^ai-[a-zA-Z0-9_-]{1,76}$/`, for example `ai-candy-volcano`; IDs without the `ai-` prefix fail validation with `Invalid drawn theme`), and write one image per `remix.themeAi.parts` entry under `assets/remix/<themeId>/`, unified in one cohesive visual style derived from the user's request.
    - **Hero only**: write one cutout image under `assets/remix/` matching `remix.heroAi`.
 2. Match each part's `describe`, `role`, and `width × height`:
    - `scene` and `sky` parts must fill the entire frame edge-to-edge.
