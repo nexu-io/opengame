@@ -558,7 +558,8 @@
             "palette",
             "open_palette",
             "section_select",
-            "open_collection"
+            "open_collection",
+            "open_external"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -611,6 +612,8 @@
             "settings",
             "library",
             "external",
+            "nano3",
+            "happywan",
             "none"
           ],
           "maxLength": 128,
@@ -913,7 +916,8 @@
             "palette",
             "open_palette",
             "section_select",
-            "open_collection"
+            "open_collection",
+            "open_external"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",

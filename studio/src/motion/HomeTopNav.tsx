@@ -1,14 +1,19 @@
 import { Button } from 'open-design-ui/button';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
+import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
 import { brand } from '../../../packages/design-system/index.js';
+import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
 import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { CommunityLink } from './CommunityLink';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
+import { reportCreativeClick } from './exploreTracking';
+import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
 import { send, slugField } from './reporting';
 import { GitHubLink } from './GitHubLink';
 import { useLocation } from 'react-router';
@@ -69,7 +74,7 @@ export function HomeTopNav({
   onOpenMcp,
   onNotify,
 }: AppNavigationProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { openAssets, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
   const pathname = useLocation().pathname.replace(/\/$/, '');
@@ -170,6 +175,58 @@ export function HomeTopNav({
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcp ? 'page' : undefined} onClick={() => { click('nav_mcp', 'mcp'); onOpenPage('mcp'); }}>
           MCP
         </Button>
+        {EXTERNAL_PRODUCT_LINKS.map((link, index) => {
+          const href = externalProductHref(link, locale);
+          const hint = t('Open {value0} in a new tab', { value0: link.label });
+          const hintId = `om-home-topnav-external-hint-${link.id}`;
+          const reportExternalClick = () => {
+            reportCreativeClick(
+              trackingPage,
+              'creative_nav',
+              'open_external',
+              { navTarget: link.id, position: index + 1, inOverflow: false },
+              undefined,
+              { v2Only: true },
+            );
+          };
+          return (
+            <a
+              key={link.id}
+              className="om-home-topnav-link om-home-topnav-external"
+              data-external-product={link.id}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={hint}
+              aria-label={link.label}
+              aria-describedby={hintId}
+              onClick={event => {
+                reportExternalClick();
+                if (isDesktopApp()) {
+                  event.preventDefault();
+                  void openExternalUrl(href);
+                }
+              }}
+              onAuxClick={event => {
+                if (event.button !== 1) return;
+                reportExternalClick();
+                if (isDesktopApp()) {
+                  event.preventDefault();
+                  void openExternalUrl(href);
+                }
+              }}
+            >
+              <span className="om-home-topnav-external-mark" aria-hidden="true">
+                {link.id === 'nano3' ? <NanoBananaMark width={16} height={16} /> : <HappyWanMark width={16} height={16} />}
+              </span>
+              <span className="om-home-topnav-external-label" lang="en">{link.label}</span>
+              <span className="om-home-topnav-external-arrow" aria-hidden="true">
+                <RemixIcon name="arrow-right-up-line" size={12} />
+              </span>
+              <span className="sr-only" id={hintId}>{hint}</span>
+            </a>
+          );
+        })}
       </nav>
       <div className="om-home-topnav-actions">
         <WorkspaceSearchTrigger

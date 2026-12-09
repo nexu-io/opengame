@@ -13,6 +13,7 @@ import {
 } from '../../../shared/studio-catalog';
 import type { SuperAgentChatSummary, SuperAgentExternalTaskSummary } from '../../../shared/super-agent';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
+import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
 import { brand } from '../../../packages/design-system/index.js';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -29,7 +30,7 @@ import {
   ExternalTaskRowContent,
   externalTaskTooltip,
 } from '../super-agent/ConversationSidebar';
-import { getDesktopBridge, useDesktopChrome } from '../utils/platformHost';
+import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
@@ -42,6 +43,7 @@ import {
   type StudioDestination,
 } from './studioDestinations';
 import { destinationTarget, reportCreativeClick, type CreativePage } from './exploreTracking';
+import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
 import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
@@ -670,7 +672,7 @@ export function AppSidebar({
   inDrawer?: boolean;
   workspaceOnly?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const designEnabled = useCloudFeatureEnabled('designStudio');
@@ -1564,6 +1566,59 @@ export function AppSidebar({
                 </Button>
               )}
             </div>
+            {EXTERNAL_PRODUCT_LINKS.map((link, index) => {
+              const href = externalProductHref(link, locale);
+              const hint = t('Open {value0} in a new tab', { value0: link.label });
+              const hintId = `om-app-sidebar-external-hint-${link.id}-${inDrawer ? 'drawer' : 'rail'}`;
+              const reportExternalClick = () => {
+                reportCreativeClick(
+                  trackingPage,
+                  'creative_nav',
+                  'open_external',
+                  { navTarget: link.id, position: index + 1, inOverflow: inDrawer },
+                  undefined,
+                  { v2Only: true },
+                );
+              };
+              return (
+                <a
+                  key={link.id}
+                  className="om-app-sidebar-item om-app-sidebar-external"
+                  data-external-product={link.id}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={hint}
+                  aria-label={link.label}
+                  aria-describedby={hintId}
+                  onClick={event => {
+                    reportExternalClick();
+                    if (isDesktopApp()) {
+                      event.preventDefault();
+                      void openExternalUrl(href);
+                    }
+                    onAfterNavigate?.();
+                  }}
+                  onAuxClick={event => {
+                    if (event.button !== 1) return;
+                    reportExternalClick();
+                    if (isDesktopApp()) {
+                      event.preventDefault();
+                      void openExternalUrl(href);
+                    }
+                  }}
+                >
+                  <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                    {link.id === 'nano3' ? <NanoBananaMark width={16} height={16} /> : <HappyWanMark width={16} height={16} />}
+                  </span>
+                  <span className="om-app-sidebar-item-label" lang="en">{link.label}</span>
+                  <span className="om-app-sidebar-external-arrow" aria-hidden="true">
+                    <RemixIcon name="arrow-right-up-line" size={12} />
+                  </span>
+                  <span className="sr-only" id={hintId}>{hint}</span>
+                </a>
+              );
+            })}
           </div>
             </>
           )}

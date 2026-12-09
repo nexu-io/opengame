@@ -362,12 +362,15 @@ export const V2_ELEMENTS = [
   'open_palette',
   'section_select',
   'open_collection',
+  'open_external',
 ] as const;
 export type V2Element = string;
 
 export const V2_NAV_TARGETS = [
   ...V2_PAGES,
   'external',
+  'nano3',
+  'happywan',
   'none',
 ] as const;
 export type V2NavTarget = string;

@@ -303,6 +303,31 @@
   white-space: nowrap;
 }
 
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-external {
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-external[data-external-product='nano3']:is(:hover, :focus-visible) {
+  color: var(--motion-nav-banana-hover-ink);
+  background: var(--motion-nav-banana-hover-bg);
+  border-color: var(--motion-nav-banana-hover-border);
+}
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-external[data-external-product='happywan']:is(:hover, :focus-visible) {
+  color: var(--motion-nav-happywan-hover-ink);
+  background: var(--motion-nav-happywan-hover-bg);
+  border-color: var(--motion-nav-happywan-hover-border);
+}
+.om-app-sidebar-external-arrow {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--motion-muted);
+  opacity: 0.56;
+}
+.om-app-sidebar-external:is(:hover, :focus-visible) .om-app-sidebar-external-arrow {
+  opacity: 0.92;
+}
+
 .om-app-sidebar-chevron {
   flex-shrink: 0;
   color: var(--motion-muted);
