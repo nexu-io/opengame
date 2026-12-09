@@ -37,7 +37,7 @@ export const FORBIDDEN_SKILL_PATTERNS: ReadonlyArray<{ label: string; regex: Reg
   { label: 'hardcoded opendesign_* tool', regex: /\bopendesign_[a-z0-9_]+\b/gi },
   { label: 'legacy openmotion:// URI', regex: /openmotion:\/\//gi },
   { label: 'legacy opendesign:// URI', regex: /opendesign:\/\//gi },
-  { label: 'Pilot internal tool name', regex: /\b(?:generate_media|read_skill|list_skills)\b/g },
+  { label: 'Pilot internal tool name', regex: /\b(?:generate_media|list_media_models|read_skill|list_skills)\b/g },
   { label: 'host browser tool name', regex: /\b(?:ego-browser|agent-browser)\b/gi },
   { label: 'host API route leak', regex: /\/motion-api\//gi },
   { label: 'local loopback URL', regex: /\b(?:127\.0\.0\.1|localhost:\d+)\b/gi },
@@ -297,6 +297,10 @@ export async function checkSkillsV2(options: { quiet?: boolean } = {}): Promise<
   const legacyToolMatches = fullInstructions.match(/\bopenmotion_[a-z0-9_]+\b/gi);
   if (legacyToolMatches?.length) {
     errors.push(`gateway/cloud/pilot/instructions.ts: contains legacy openmotion_* tool names: ${[...new Set(legacyToolMatches)].join(', ')}`);
+  }
+  const legacyPilotMediaMatches = fullInstructions.match(/\b(?:generate_media|list_media_models)\b/g);
+  if (legacyPilotMediaMatches?.length) {
+    errors.push(`gateway/cloud/pilot/instructions.ts: contains retired Pilot media tool names: ${[...new Set(legacyPilotMediaMatches)].join(', ')}`);
   }
   const legacySkillMatches = fullInstructions.match(/\bopenmotion-(?:game|design|video|media)\b/gi);
   if (legacySkillMatches?.length) {

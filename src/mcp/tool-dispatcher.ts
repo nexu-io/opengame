@@ -21,6 +21,13 @@ import {
   type PilotGameCreation,
 } from './pilot-game-kernel.ts';
 import {
+  handlePilotAssetRead,
+  handlePilotAssetWrite,
+  handlePilotGameProjectReadExtra,
+  handlePilotPresent,
+  handlePilotPublishCloudWeb,
+} from './pilot-kernel-extras.ts';
+import {
   dispatchCloudCatalog,
   handleDesignCatalog,
   normalizeCloudCatalogArgs,
@@ -126,6 +133,18 @@ export interface McpDomainPorts {
         hostContext?: HostContext;
       },
     ): Promise<Record<string, unknown>>;
+    importFromPublicUrl?(
+      auth: AuthContext,
+      input: {
+        url: string;
+        name: string;
+        requestId: string;
+        expectedModality?: 'image' | 'video' | 'audio';
+        targetProjectId?: string;
+        targetAssetId?: string;
+        parentVersionId?: string;
+      },
+    ): Promise<Record<string, unknown>>;
   };
   archive?: {
     handleProjectArchive(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -155,6 +174,20 @@ export interface McpDomainPorts {
     createGame(claims: PilotTurnClaims, call: PilotGameCreation): Promise<unknown>;
     /** Creates a design project, records it for the conversation and mounts it into the Pilot session. */
     createDesign?(claims: PilotTurnClaims, call: PilotDesignCreation): Promise<unknown>;
+    /** Lists the games mounted in the current Pilot conversation. */
+    listGames?(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+    /** Returns current Shelf revision metadata for a mounted game. */
+    getGameVersions?(
+      claims: PilotTurnClaims,
+      call: { gameId: string; revisions: PilotShelfRevisions },
+    ): Promise<Record<string, unknown>>;
+    /** Reads metadata for a design project mounted in the current Pilot conversation. */
+    getDesign?(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+    /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+    indexGameAssets?(
+      claims: PilotTurnClaims,
+      call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions },
+    ): Promise<Record<string, unknown>>;
   };
 }
 
@@ -407,8 +440,15 @@ export class McpToolDispatcher {
       return { code: 'internal_error', category: 'infra' };
     };
 
-    // Kernel v2 calls name their studio; a cloud Pilot turn defaults to the game studio (OPEND-6489).
-    const isPilotGameCall = Boolean(pilotTurn && name !== 'opendesign_catalog' && (argsObj.studio ?? 'game') === 'game');
+    // Kernel v2 calls name their studio; a cloud Pilot turn defaults game-scoped calls to the game studio (OPEND-6489).
+    const isPilotGameCall = Boolean(
+      pilotTurn
+      && name !== 'opendesign_catalog'
+      && name !== 'opendesign_asset_read'
+      && name !== 'opendesign_asset_write'
+      && !(name === 'opendesign_present' && argsObj.studio !== 'game')
+      && (argsObj.studio ?? 'game') === 'game',
+    );
     const traceId =
       ctx.traceId ??
       (typeof argsObj.requestId === 'string' ? sanitizeV2EntityId(argsObj.requestId) : undefined) ??
@@ -557,6 +597,99 @@ export class McpToolDispatcher {
           };
         }
 
+        const claims = { workspaceId: ctx.auth.workspaceId, userId: ctx.auth.userId, ...pilotTurn };
+
+        if (name === 'opendesign_present') {
+          accepted = true;
+          const { result: rawResult, workId } = await handlePilotPresent(
+            ctx,
+            this.ports,
+            this.config.APP_PUBLIC_ORIGIN,
+            argsObj,
+            claims,
+            pilotGameToolError,
+          );
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success', { ...(workId ? { workId } : {}) });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+
+        if (name === 'opendesign_asset_read') {
+          accepted = true;
+          const { result: rawResult, isMultimodalRead } = await handlePilotAssetRead(ctx, this.ports, argsObj);
+          if (isMultimodalRead && Array.isArray(rawResult.content)) {
+            emitToolFinished('success');
+            return assetReadToolResult(rawResult as unknown as AssetReadResult) as McpToolCallResponse;
+          }
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success');
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+
+        if (name === 'opendesign_asset_write') {
+          accepted = true;
+          const { result: rawResult, workId } = await handlePilotAssetWrite(
+            ctx,
+            this.ports,
+            argsObj,
+            claims,
+            pilotGameToolError,
+          );
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success', {
+            replayed: Boolean(result.replayed),
+            ...(workId ? { workId } : {}),
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+
+        if (
+          name === 'opendesign_project_read'
+          && argsObj.studio === 'game'
+          && (argsObj.action === 'list' || argsObj.action === 'versions')
+        ) {
+          accepted = true;
+          const { result: rawResult, workId } = await handlePilotGameProjectReadExtra(
+            ctx,
+            this.ports,
+            argsObj,
+            claims,
+            pilotGameToolError,
+          );
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success', { ...(workId ? { workId } : {}) });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+
+        if (name === 'opendesign_publish' && argsObj.target === 'cloud_web') {
+          accepted = true;
+          const { result: rawResult, workId } = await handlePilotPublishCloudWeb(
+            ctx,
+            this.ports,
+            argsObj,
+            claims,
+            pilotGameToolError,
+          );
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success', { ...(workId ? { workId } : {}) });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+
         assertNotSandboxMountedFileTool(name, argsObj);
         if (name === 'opendesign_file_read' || name === 'opendesign_file_write') {
           validateInput(pilotToolDef.inputSchema, normalizeMotionKernelArgs(name, argsObj));
@@ -597,7 +730,6 @@ export class McpToolDispatcher {
           };
         }
 
-        const claims = { workspaceId: ctx.auth.workspaceId, userId: ctx.auth.userId, ...pilotTurn };
         // The Agent creates design projects itself too; the new project joins the conversation's projects (OPEND-6489).
         const designCreation = pilotDesignCreation(name, argsObj);
         if (designCreation) {

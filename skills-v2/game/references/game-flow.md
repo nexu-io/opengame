@@ -23,7 +23,7 @@ A game is a local HTML/ESM project under workspace `games/<id>/`. HTTP and MCP o
 | `assets-raw/` | Optional 4K raw masters/working files (excluded from publish/export) | Local files only |
 | `game.json`, `trailer/` | Service-owned metadata & trailer outputs | Never via `write_files` |
 
-**Media & `.glb` wiring:** Embed generated or imported library media by its complete literal `<host-served-asset-url><assetId>/versions/<versionId>/media` URL (never dynamic string concatenation, or `web_publish` and `exportZip` cannot rewrite it). Local `.glb` models can be imported into the library via asset library management / multimodal asset generation (`action:"import"`, `sourcePath:"/abs/path/model.glb"`) — validated with `scripts/game-glb-inspect.mjs` automatically.
+**Media & `.glb` wiring:** On mounted sandbox workspaces, place generated or imported media under `assets/` and reference files via relative paths (`./assets/hero.png`, `./assets/theme.mp3`); on local workspace library hosts, embed generated or imported library media by its complete literal `<host-served-asset-url><assetId>/versions/<versionId>/media` URL (never dynamic string concatenation, or `web_publish` and `exportZip` cannot rewrite it). Submit independent reusable assets concurrently while authoring core playable code, await them in batch (`wait_all`), and never treat queued jobs as completed files. Local `.glb` models can be imported into the library via asset library management (validated with `scripts/game-glb-inspect.mjs` automatically on local hosts).
 
 ## 2. Adaptive Validation & Simulation
 
