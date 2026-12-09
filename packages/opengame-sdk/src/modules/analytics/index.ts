@@ -13,6 +13,7 @@ export {
   isDoNotTrackEnabled,
   isForbiddenPropertyKey,
   resolveAnonymousId,
+  sanitizeFunnelStepName,
   sanitizeProperties,
   sanitizeScopeId,
   sanitizeShortCode,

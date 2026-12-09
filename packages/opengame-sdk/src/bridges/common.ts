@@ -1245,7 +1245,8 @@ export function buildStandardSdkModulesSnippet(
       appid: 1, app_id: 1, stack: 1, email: 1, phone: 1, token: 1, cookie: 1,
       password: 1, secret: 1, ownermemberid: 1, owner_member_id: 1, workspaceid: 1, workspace_id: 1, filepath: 1, file_path: 1,
       product: 1, game_id: 1, publication_id: 1, publish_version: 1, channel: 1, sdk_version: 1, viewport_bucket: 1, locale: 1,
-      scope_id: 1, scopeid: 1
+      scope_id: 1, scopeid: 1,
+      funnel_name: 1, step_index: 1, step_name: 1
     };
     var A_PG_SKIP = {
       game_first_frame: 1, game_ready: 1, game_round_start: 1, game_round_end: 1,
@@ -1316,12 +1317,13 @@ export function buildStandardSdkModulesSnippet(
     if (aCfg.publicationId) aBaseProps.publication_id = aCfg.publicationId;
     if (aCfg.publishVersion) aBaseProps.publish_version = aCfg.publishVersion;
 
-    function aSanitizeProps(raw) {
+    function aSanitizeProps(raw, maxKeys) {
       var out = {};
       if (!raw || typeof raw !== 'object') return out;
+      var limit = typeof maxKeys === 'number' && maxKeys > 0 ? maxKeys : 16;
       var ks = Object.keys(raw);
       var cnt = 0;
-      for (var i = 0; i < ks.length && cnt < 16; i += 1) {
+      for (var i = 0; i < ks.length && cnt < limit; i += 1) {
         var k = String(ks[i]).trim();
         if (!k || k.length > 64 || A_FORBIDDEN[k.toLowerCase()]) continue;
         var v = raw[ks[i]];
@@ -1621,6 +1623,26 @@ export function buildStandardSdkModulesSnippet(
           var clean = eventName.trim();
           if (!A_EVENT_RE.test(clean) || clean.indexOf('sdk_') === 0 || clean.indexOf('__') === 0) return;
           aEnqueue(clean, 'custom', aSanitizeProps(properties));
+        } catch (_) {}
+      },
+      trackFunnel: function (funnelName, stepIndex, stepNameOrProps, maybeProps) {
+        try {
+          if (!aEnabled || typeof funnelName !== 'string') return;
+          var cleanFunnel = funnelName.trim();
+          if (!A_EVENT_RE.test(cleanFunnel) || cleanFunnel.indexOf('sdk_') === 0 || cleanFunnel.indexOf('__') === 0) return;
+          if (typeof stepIndex !== 'number' || !Number.isFinite(stepIndex) || Math.floor(stepIndex) !== stepIndex || stepIndex < 1 || stepIndex > 100) return;
+          var cleanStepName = '';
+          var rawProps = maybeProps;
+          if (typeof stepNameOrProps === 'string') {
+            cleanStepName = stepNameOrProps.replace(/[\\u0000-\\u001f\\u007f]+/g, '').trim().slice(0, 48);
+          } else if (stepNameOrProps && typeof stepNameOrProps === 'object' && !Array.isArray(stepNameOrProps) && rawProps === undefined) {
+            rawProps = stepNameOrProps;
+          }
+          var fp = aSanitizeProps(rawProps, 12);
+          fp.funnel_name = cleanFunnel;
+          fp.step_index = stepIndex;
+          if (cleanStepName) fp.step_name = cleanStepName;
+          aEnqueue('funnel_step', 'funnel', fp);
         } catch (_) {}
       },
       flush: function (opts) { return aFlush(opts); },
