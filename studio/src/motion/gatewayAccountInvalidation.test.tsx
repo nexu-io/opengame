@@ -130,6 +130,20 @@ it('reloads an open media catalog when the account changes in place', async () =
   expect(probe().dataset.gatewayModels).toBe('model-plus');
 });
 
+it('persists sessionStorage Frame-0 prefill scoped by auth state and clears it on account change', async () => {
+  signedIn = true;
+  setCloudAuthHint('authenticated');
+  const loaded = await loadGateway();
+  expect(loaded.models[0]?.id).toBe('model-plus');
+  const raw = window.sessionStorage.getItem('om_gateway_cache_v1');
+  expect(raw).toBeTruthy();
+
+  // Switching auth scope to guest invalidates the cached signed-in snapshot immediately.
+  setCloudAuthHint('guest');
+  expect(peekCachedGateway()).toBeUndefined();
+  expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();
+});
+
 it('resolves the new account billing before publishing its available account models', async () => {
   // The sign-in and upgrade guidance is rendered from the catalog and owns the plan resolution of
   // an account that signed in in place. Publishing the reloaded catalog while the account provider

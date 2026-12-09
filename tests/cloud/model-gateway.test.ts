@@ -885,4 +885,73 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.equal(billB.plan, 'plus');
     assert.equal(billB.mediaEntitlement, 'included');
   });
+
+  it('caches valid getBillingSummary responses for 30s, bypasses on refresh, and never caches unavailable errors', async () => {
+    const store = new Map<string, { value: string; ttlSec: number }>();
+    let billingRequests = 0;
+    let mode: 'unavailable' | 'free' | 'plus' = 'unavailable';
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      cache: {
+        async get(key) {
+          return store.get(key)?.value ?? null;
+        },
+        async set(key, value, ttlSec) {
+          store.set(key, { value, ttlSec });
+        },
+        async del(key) {
+          store.delete(key);
+        },
+      },
+      fetcher: async () => {
+        billingRequests++;
+        if (mode === 'unavailable') {
+          return new Response(JSON.stringify({ error: 'upstream_down' }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            membershipTier: mode,
+            balanceUsd: mode === 'plus' ? '20.00' : '0',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const ctx = { workspaceId: 'ws-bill-cache', appUserId: 'usr-bill-cache' };
+
+    // 1. Unavailable responses are never cached.
+    const first = await gateway.getBillingSummary(ctx);
+    assert.equal(first.unavailable, true);
+    assert.equal(billingRequests, 1);
+    assert.equal(store.size, 0);
+
+    // 2. Valid responses are cached for 30s and reused on subsequent reads.
+    mode = 'free';
+    const second = await gateway.getBillingSummary(ctx);
+    assert.equal(second.plan, 'free');
+    assert.equal(second.mediaEntitlement, 'not-included');
+    assert.equal(billingRequests, 2);
+    assert.equal(store.size, 1);
+    assert.equal([...store.values()][0]?.ttlSec, 30);
+
+    const third = await gateway.getBillingSummary(ctx);
+    assert.equal(third.plan, 'free');
+    assert.equal(billingRequests, 2);
+
+    // 3. Explicit refresh bypasses cache and updates it with the upgraded tier.
+    mode = 'plus';
+    const refreshed = await gateway.getBillingSummary(ctx, { refresh: true });
+    assert.equal(refreshed.plan, 'plus');
+    assert.equal(refreshed.mediaEntitlement, 'included');
+    assert.equal(billingRequests, 3);
+
+    const fourth = await gateway.getBillingSummary(ctx);
+    assert.equal(fourth.plan, 'plus');
+    assert.equal(billingRequests, 3);
+  });
 });

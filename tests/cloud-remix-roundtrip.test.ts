@@ -304,18 +304,24 @@ test('cloud routes play the selected publication, copy it to Shelf once and play
   assert.deepEqual((await mine()).map((row: {id: string}) => row.id), [id]);
   assert.deepEqual(shelfRequests, ['POST /v1/projects 201']);
   assert.deepEqual(await bytes(created.game.cover), cover);
-  const catalogCoverUrl = `/motion-api/games/sort-stack/catalog-cover/${b.id}`;
+  const catalogCoverUrl = `/motion-api/games/sort-stack/catalog-cover/${b.id}.webp`;
+  const legacyCatalogCoverUrl = `/motion-api/games/sort-stack/catalog-cover/${b.id}`;
   const coverRes = await app.request(`${origin}${catalogCoverUrl}`);
   assert.equal(coverRes.status, 200);
   assert.equal(coverRes.headers.get('cache-control'), 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
   const coverEtag = coverRes.headers.get('etag');
   assert.match(coverEtag ?? '', /^"[a-f0-9]{64}"$/);
   const coverNotModified = await app.request(`${origin}${catalogCoverUrl}`, {
-    headers: { 'if-none-match': coverEtag! },
+    headers: { 'if-none-match': `W/${coverEtag!}` },
   });
   assert.equal(coverNotModified.status, 304);
   assert.equal(coverNotModified.headers.get('etag'), coverEtag);
   assert.equal(coverNotModified.headers.get('cache-control'), 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
+  const legacyCoverRes = await app.request(`${origin}${legacyCatalogCoverUrl}`);
+  assert.equal(legacyCoverRes.status, 200);
+  assert.equal(legacyCoverRes.headers.get('etag'), coverEtag);
+  const invalidExtCoverRes = await app.request(`${origin}/motion-api/games/sort-stack/catalog-cover/${b.id}.txt`);
+  assert.equal(invalidExtCoverRes.status, 404);
 
   await t.test('guests can browse and play the public gallery while workspace reads and writes stay scoped', async () => {
     const prefix = '/cloud-api/games';
@@ -331,6 +337,7 @@ test('cloud routes play the selected publication, copy it to Shelf once and play
     assert.equal(current.templatePublicationId, b.id);
     assert.equal(current.favorite, false);
     assert.equal(current.reaction, 0);
+    assert.equal(current.cover, `/motion-api/games/sort-stack/catalog-cover/${b.id}.webp`);
     assert.deepEqual(Buffer.from(await (await guest(current.cover)).arrayBuffer()), cover);
 
     assert.equal(current.genreId, 'puzzle');

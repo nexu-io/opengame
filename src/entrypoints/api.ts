@@ -5127,26 +5127,20 @@ export function createApiApp(deps: CreateApiAppDeps): {
   });
   gallery.get('/:id/catalog-cover/:pin', async c => {
     if (!prismEnvActive) return c.notFound();
-    const cover = await prismGameCover(runtimeEnv.get('prismEnv')!, cloudPrismGameCacheDir(), c.req.param('id'), c.req.param('pin'));
+    const pin = c.req.param('pin').replace(/\.(?:webp|png|jpe?g|avif|gif)$/i, '');
+    const cover = await prismGameCover(runtimeEnv.get('prismEnv')!, cloudPrismGameCacheDir(), c.req.param('id'), pin);
     if (!cover) return c.notFound();
     const etag = `"${cover.digest}"`;
     const cacheControl = 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400';
-    const ifNoneMatch = c.req.header('if-none-match');
-    if (ifNoneMatch) {
-      const matched = ifNoneMatch.split(',').some(token => {
-        const normalized = token.trim().replace(/^W\//, '');
-        return normalized === '*' || normalized === etag;
+    if (matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          'Cache-Control': cacheControl,
+          'X-Content-Type-Options': 'nosniff',
+        },
       });
-      if (matched) {
-        return new Response(null, {
-          status: 304,
-          headers: {
-            ETag: etag,
-            'Cache-Control': cacheControl,
-            'X-Content-Type-Options': 'nosniff',
-          },
-        });
-      }
     }
     return new Response(new Uint8Array(cover.data), {
       headers: {

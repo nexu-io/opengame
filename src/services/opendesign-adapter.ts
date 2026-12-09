@@ -37,6 +37,7 @@ const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
 const MODEL_CACHE_TTL_SEC = 300;
+const BILLING_SUMMARY_CACHE_TTL_SEC = 30;
 const DEFAULT_MAX_REF_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export interface ModelCatalogCache {
@@ -861,6 +862,28 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       : ctx.externalWorkspaceId
         ? `/api/v1/workspaces/${encodeURIComponent(ctx.externalWorkspaceId)}/billing/snapshot`
         : '/api/v1/billing/summary';
+    const billingKey = `om:gateway:billing:${modelCatalogCacheKey(ctx)}:${path}`;
+    if (this.cache && !options?.refresh) {
+      const cached = await this.cache.get(billingKey);
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached) as GatewayBillingSummary;
+          if (
+            parsed &&
+            typeof parsed === 'object' &&
+            typeof parsed.plan === 'string' &&
+            (parsed.mediaEntitlement === 'included' ||
+              parsed.mediaEntitlement === 'not-included' ||
+              parsed.mediaEntitlement === 'unknown') &&
+            !parsed.unavailable
+          ) {
+            return parsed;
+          }
+        } catch {
+          // Cache corrupt; fall through to live fetch.
+        }
+      }
+    }
     const fetchBilling = async (upstreamSignal: AbortSignal): Promise<GatewayBillingSummary> => {
       try {
         const body = await this.requestJson(`${this.apiUrl}${path}`, {
@@ -883,14 +906,21 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           hasKnownBalance: balanceStr !== null,
           subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
         });
-        return {
+        const summary: GatewayBillingSummary = {
           plan: tier.plan,
           mediaEntitlement: tier.mediaEntitlement,
           hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
           balanceUsd: balanceStr,
         };
+        if (this.cache) {
+          await this.cache.set(billingKey, JSON.stringify(summary), BILLING_SUMMARY_CACHE_TTL_SEC);
+        }
+        return summary;
       } catch (error) {
         const errorStatus = error instanceof GatewayError ? error.status : undefined;
+        if (options?.refresh && this.cache) {
+          await this.cache.del?.(billingKey);
+        }
         return {
           plan: 'unknown',
           mediaEntitlement: 'unknown',
@@ -904,7 +934,6 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       return fetchBilling(ctx.signal ?? new AbortController().signal);
     }
 
-    const billingKey = `${modelCatalogCacheKey(ctx)}:${path}`;
     let pending = this.inFlightBillingSummary.get(billingKey);
     if (!pending) {
       pending = fetchBilling(new AbortController().signal).finally(() => {
@@ -912,6 +941,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           this.inFlightBillingSummary.delete(billingKey);
         }
       });
+      pending.catch(() => {});
       this.inFlightBillingSummary.set(billingKey, pending);
     }
     try {

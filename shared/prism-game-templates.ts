@@ -586,7 +586,7 @@ async function publishedGalleryCard(id: string, card: Card, rows: Map<string, Ca
     style: gameStyles.find(style => style === card.style?.toLowerCase()) ?? styleAliases[card.style ?? ''] ?? fallback?.style ?? null,
     setting: fallback?.setting ?? null, tags: fallback?.tags, playableAd: fallback?.playableAd, remix: card.remix ?? fallback?.remix,
     maxPlayers: card.playerCount ?? 1, multiplayer: (card.playerCount ?? 1) > 1, orientation: card.orientation,
-    cover: cover ? '/motion-api/games/' + id + '/catalog-cover/' + publicationId : null,
+    cover: cover ? '/motion-api/games/' + id + '/catalog-cover/' + publicationId + '.webp' : null,
     playUrl: base + 'index.html', status: 'published', source: 'template', templatePublicationId: publicationId,
     createdAt: card.createdAt ?? fallback?.createdAt ?? '', updatedAt: card.updatedAt ?? fallback?.updatedAt ?? '',
     plays: card.plays ?? fallback?.plays ?? 0, likes: card.likes ?? fallback?.likes ?? 0, dislikes: card.dislikes ?? fallback?.dislikes ?? 0, favorite: false, reaction: 0, remixOf: null,
