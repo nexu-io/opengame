@@ -26,7 +26,11 @@ import {
   GatewayError,
   createPlatformModelGateway,
 } from '../../src/services/model-gateway.ts';
-import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
+import {
+  OpenDesignModelGateway,
+  modelCatalogCacheKey,
+  type ModelCatalogCache,
+} from '../../src/services/opendesign-adapter.ts';
 
 async function streamToBuffer(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
   const reader = stream.getReader();
@@ -379,7 +383,9 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
       inputs: [{ remoteAssetId: 'od_asset_123' }],
     });
     assert.equal(imgSubmitted.remoteTaskId, 'img_task_99');
-    const editPayload = JSON.parse(calls[4].body!) as { output?: { aspect_ratio: string; resolution: string }; images?: string[] };
+    const editCall = calls.find((c) => c.method === 'POST' && c.url.endsWith('/images/edits'));
+    assert.ok(editCall, 'expected POST /images/edits call');
+    const editPayload = JSON.parse(editCall.body!) as { output?: { aspect_ratio: string; resolution: string }; images?: string[] };
     assert.deepEqual(editPayload.output, { aspect_ratio: '16:9', resolution: '1K' });
     assert.deepEqual(editPayload.images, ['od_asset_123']);
 
@@ -1026,5 +1032,928 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.deepEqual([legacyUnbound.plan, legacyUnbound.mediaEntitlement], ['plus', 'included']);
     assert.match(requestedUrls.at(-1) ?? '', /\/api\/v1\/workspaces\/amr-ws-6571\/billing\/snapshot$/);
     assert.ok(requestedUrls.slice(0, -1).every((url) => url.endsWith('/api/internal/billing/summary/usr-6571')));
+  });
+});
+
+describe('OpenDesignModelGateway Image Model Metadata Backfill (OPEND-6733)', () => {
+  const MULTI_PROFILE_MODELS = [
+    {
+      model: 'seedream-5.5',
+      label: 'Seedream 5.5',
+      kind: 'image',
+      enabled: true,
+      capabilities: {
+        edits: true,
+        max_input_images: 10,
+        profiles: {
+          generations: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '1K' },
+              { aspect_ratio: '16:9', resolution: '2K' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '1K' },
+          },
+          edits: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '1K' },
+              { aspect_ratio: '16:9', resolution: '2K' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '1K' },
+          },
+        },
+      },
+    },
+    {
+      model: 'seedream-5.0-flash',
+      label: 'Seedream 5.0 Flash',
+      kind: 'image',
+      enabled: true,
+      capabilities: {
+        edits: true,
+        max_input_images: 10,
+        profiles: {
+          generations: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '2K' },
+              { aspect_ratio: '9:16', resolution: '1.5K' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '2K' },
+          },
+          edits: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '2K' },
+              { aspect_ratio: '9:16', resolution: '1.5K' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '2K' },
+          },
+        },
+      },
+    },
+    {
+      model: 'gpt-image-2.6-flare',
+      label: 'GPT Image 2.6 Flare',
+      kind: 'image',
+      enabled: true,
+      capabilities: {
+        edits: true,
+        max_input_images: 16,
+        quality: ['low', 'medium', 'high'],
+        profiles: {
+          generations: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '1024x1024' },
+              { aspect_ratio: '3:2', resolution: '1536x1024' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '1024x1024' },
+          },
+          edits: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '1024x1024' },
+              { aspect_ratio: '3:2', resolution: '1536x1024' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '1024x1024' },
+          },
+        },
+      },
+    },
+    {
+      model: 'gpt-image-2.6-sunburst',
+      label: 'GPT Image 2.6 Sunburst',
+      kind: 'image',
+      enabled: true,
+      capabilities: {
+        edits: true,
+        max_input_images: 16,
+        quality: ['low', 'medium', 'high'],
+        profiles: {
+          generations: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '1024x1024' },
+              { aspect_ratio: '2:3', resolution: '1024x1536' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '1024x1024' },
+          },
+          edits: {
+            profiles: [
+              { aspect_ratio: '1:1', resolution: '1024x1024' },
+              { aspect_ratio: '2:3', resolution: '1024x1536' },
+            ],
+            default: { aspect_ratio: '1:1', resolution: '1024x1024' },
+          },
+        },
+      },
+    },
+  ];
+
+  function createMemoryCache(): { cache: ModelCatalogCache; store: Map<string, string> } {
+    const store = new Map<string, string>();
+    return {
+      store,
+      cache: {
+        async get(key) {
+          return store.get(key) ?? null;
+        },
+        async set(key, value) {
+          store.set(key, value);
+        },
+        async del(key) {
+          store.delete(key);
+        },
+      },
+    };
+  }
+
+  it('backfills image model metadata for all 4 models across text-to-image, reference edits, cutout, and relighting', async () => {
+    const { cache } = createMemoryCache();
+    let catalogFetches = 0;
+    const submitted: Array<{ endpoint: string; payload: Record<string, unknown>; headers: Record<string, string> }> = [];
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      cache,
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input, init = {}) => {
+        const url = new URL(String(input));
+        const headers = Object.fromEntries(new Headers(init.headers).entries());
+        if (url.pathname === '/api/v1/media/models') {
+          catalogFetches += 1;
+          assert.equal(headers['x-workspace-team-id'], 'ext-ws-1');
+          assert.equal(headers['x-workspace-member-id'], 'mem-1');
+          assert.equal(headers['x-workspace-role'], 'owner');
+          assert.equal(headers['x-workspace-lifecycle-state'], 'active');
+          assert.equal(headers['x-opendesign-user-id'], 'ext-user-1');
+          return Response.json({ models: MULTI_PROFILE_MODELS });
+        }
+        if (url.pathname === '/api/v1/media/images/generations' || url.pathname === '/api/v1/media/images/edits') {
+          submitted.push({
+            endpoint: url.pathname,
+            payload: JSON.parse(String(init.body)) as Record<string, unknown>,
+            headers,
+          });
+          return Response.json({ task_id: `task_${submitted.length}` }, { status: 202 });
+        }
+        return Response.json({ error: { code: 'not_found' } }, { status: 404 });
+      },
+    });
+
+    const ctx = {
+      workspaceId: randomUUID(),
+      externalWorkspaceId: 'ext-ws-1',
+      externalUserId: 'ext-user-1',
+      appUserId: 'app-user-1',
+      amrWorkspaceMemberId: 'mem-1',
+      amrWorkspaceRole: 'owner' as const,
+      amrWorkspaceLifecycleState: 'active',
+    };
+
+    const cases: Array<{
+      name: string;
+      modelId: string;
+      parameters: Record<string, unknown>;
+      inputs: Array<{ remoteAssetId: string }>;
+      expectedEndpoint: string;
+      expectedOutput: { aspect_ratio: string; resolution: string };
+      expectedExtra?: Record<string, unknown>;
+    }> = [
+      {
+        name: 'Seedream 5.5 text-to-image',
+        modelId: 'seedream-5.5',
+        parameters: { aspect_ratio: '1:1', resolution: '1K' },
+        inputs: [],
+        expectedEndpoint: '/api/v1/media/images/generations',
+        expectedOutput: { aspect_ratio: '1:1', resolution: '1K' },
+      },
+      {
+        name: 'Seedream 5.5 reference edit',
+        modelId: 'seedream-5.5',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        inputs: [{ remoteAssetId: 'ref_mug_1' }],
+        expectedEndpoint: '/api/v1/media/images/edits',
+        expectedOutput: { aspect_ratio: '16:9', resolution: '2K' },
+      },
+      {
+        name: 'Seedream 5.0 Flash text-to-image',
+        modelId: 'seedream-5.0-flash',
+        parameters: { aspect_ratio: '1:1', resolution: '2K' },
+        inputs: [],
+        expectedEndpoint: '/api/v1/media/images/generations',
+        expectedOutput: { aspect_ratio: '1:1', resolution: '2K' },
+      },
+      {
+        name: 'Seedream 5.0 Flash reference edit',
+        modelId: 'seedream-5.0-flash',
+        parameters: { aspect_ratio: '9:16', resolution: '1.5K' },
+        inputs: [{ remoteAssetId: 'ref_mug_2' }],
+        expectedEndpoint: '/api/v1/media/images/edits',
+        expectedOutput: { aspect_ratio: '9:16', resolution: '1.5K' },
+      },
+      {
+        name: 'GPT Image 2.6 Flare text-to-image',
+        modelId: 'gpt-image-2.6-flare',
+        parameters: { aspect_ratio: '1:1', resolution: '1024x1024', quality: 'medium' },
+        inputs: [],
+        expectedEndpoint: '/api/v1/media/images/generations',
+        expectedOutput: { aspect_ratio: '1:1', resolution: '1024x1024' },
+        expectedExtra: { quality: 'medium' },
+      },
+      {
+        name: 'GPT Image 2.6 Flare relighting edit',
+        modelId: 'gpt-image-2.6-flare',
+        parameters: { aspect_ratio: '3:2', resolution: '1536x1024', quality: 'high' },
+        inputs: [{ remoteAssetId: 'ref_relight_1' }],
+        expectedEndpoint: '/api/v1/media/images/edits',
+        expectedOutput: { aspect_ratio: '3:2', resolution: '1536x1024' },
+        expectedExtra: { quality: 'high' },
+      },
+      {
+        name: 'GPT Image 2.6 Sunburst text-to-image',
+        modelId: 'gpt-image-2.6-sunburst',
+        parameters: { aspect_ratio: '2:3', resolution: '1024x1536', quality: 'low' },
+        inputs: [],
+        expectedEndpoint: '/api/v1/media/images/generations',
+        expectedOutput: { aspect_ratio: '2:3', resolution: '1024x1536' },
+        expectedExtra: { quality: 'low' },
+      },
+      {
+        name: 'GPT Image 2.6 Sunburst remove-background cutout edit',
+        modelId: 'gpt-image-2.6-sunburst',
+        parameters: { aspect_ratio: '1:1', resolution: '1024x1024', quality: 'high', background: 'transparent' },
+        inputs: [{ remoteAssetId: 'ref_cutout_1' }],
+        expectedEndpoint: '/api/v1/media/images/edits',
+        expectedOutput: { aspect_ratio: '1:1', resolution: '1024x1024' },
+        expectedExtra: { quality: 'high', background: 'transparent' },
+      },
+    ];
+
+    for (const [idx, tc] of cases.entries()) {
+      const result = await gateway.submitTask(
+        { ...ctx, idempotencyKey: `idem-6733-${idx}` },
+        {
+          jobId: `job-6733-${idx}`,
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: tc.modelId,
+          prompt: `Prompt for ${tc.name}`,
+          parameters: tc.parameters,
+          inputs: tc.inputs,
+        },
+      );
+      assert.equal(result.remoteTaskId, `task_${idx + 1}`, tc.name);
+      const call = submitted[idx];
+      assert.equal(call.endpoint, tc.expectedEndpoint, tc.name);
+      assert.equal(call.payload.model, tc.modelId, tc.name);
+      assert.deepEqual(call.payload.output, tc.expectedOutput, tc.name);
+      assert.equal(call.payload.aspect_ratio, undefined, `${tc.name}: aspect_ratio should be mapped to output`);
+      assert.equal(call.payload.resolution, undefined, `${tc.name}: resolution should be mapped to output`);
+      if (tc.inputs.length > 0) {
+        assert.deepEqual(
+          call.payload.images,
+          tc.inputs.map((entry) => entry.remoteAssetId),
+          tc.name,
+        );
+      } else {
+        assert.equal(call.payload.images, undefined, tc.name);
+      }
+      if (tc.expectedExtra) {
+        for (const [key, value] of Object.entries(tc.expectedExtra)) {
+          assert.equal(call.payload[key], value, `${tc.name}: expected ${key}`);
+        }
+      }
+    }
+
+    assert.equal(catalogFetches, 1, 'cached catalog should be reused across subsequent image submissions');
+  });
+
+  it('rejects invalid aspect_ratio and resolution combinations before submitting upstream', async () => {
+    let submitCalls = 0;
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/media/models') {
+          return Response.json({
+            models: [
+              {
+                model: 'seedream-5.5',
+                kind: 'image',
+                enabled: true,
+                capabilities: {
+                  edits: true,
+                  profiles: {
+                    generations: {
+                      profiles: [
+                        { aspect_ratio: '1:1', resolution: '1K' },
+                        { aspect_ratio: '16:9', resolution: '2K' },
+                      ],
+                    },
+                    edits: {
+                      profiles: [{ aspect_ratio: '1:1', resolution: '1K' }],
+                    },
+                  },
+                },
+              },
+            ],
+          });
+        }
+        submitCalls += 1;
+        return Response.json({ task_id: 'should_not_run' }, { status: 202 });
+      },
+    });
+
+    const ctx = { workspaceId: randomUUID(), appUserId: 'usr-invalid-profiles' };
+
+    // Unsupported aspect ratio
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-bad-ratio',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '21:9', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'invalid_request' &&
+        err.status === 400 &&
+        err.retryable === false &&
+        /Aspect ratio 21:9 is not available/i.test(err.message),
+    );
+
+    // Valid aspect ratio + valid resolution individually, but incompatible pair (16:9 only allows 2K)
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-bad-pair',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '16:9', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'invalid_request' &&
+        err.status === 400 &&
+        err.retryable === false &&
+        /Resolution 1K is not available for aspect ratio 16:9/i.test(err.message),
+    );
+
+    // Edit operation rejects generation-only profile (16:9 / 2K not in edits)
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-bad-edit-pair',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'mug edit',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+          inputs: [{ remoteAssetId: 'ref_1' }],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'invalid_request' &&
+        err.status === 400 &&
+        err.retryable === false,
+    );
+
+    assert.equal(submitCalls, 0, 'invalid parameters must never POST to upstream generation endpoints');
+  });
+
+  it('refreshes the catalog once on cache miss, hits on refresh, and returns non-retryable model_unavailable when still absent', async () => {
+    const { cache, store } = createMemoryCache();
+    let catalogFetches = 0;
+    let submitCalls = 0;
+    let upstreamModels: Record<string, unknown>[] = [MULTI_PROFILE_MODELS[0]];
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      cache,
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/media/models') {
+          catalogFetches += 1;
+          return Response.json({ models: upstreamModels });
+        }
+        submitCalls += 1;
+        return Response.json({ task_id: `refreshed_task_${submitCalls}` }, { status: 202 });
+      },
+    });
+
+    const ctx = {
+      workspaceId: randomUUID(),
+      externalWorkspaceId: 'ext-ws-miss',
+      appUserId: 'usr-miss',
+    };
+
+    // Seed stale cache with a wrong-modality row sharing the same modelId plus an unrelated image model.
+    store.set(
+      modelCatalogCacheKey(ctx),
+      JSON.stringify([
+        {
+          id: 'opendesign:seedream-5.5',
+          provider: 'opendesign',
+          modelId: 'seedream-5.5',
+          label: 'Wrong Modality',
+          modality: 'video',
+          mode: 'text-to-video',
+          source: 'live',
+        },
+        {
+          id: 'opendesign:other-image',
+          provider: 'opendesign',
+          modelId: 'other-image',
+          label: 'Other Image',
+          modality: 'image',
+          mode: 'text-to-image',
+          source: 'live',
+        },
+      ]),
+    );
+
+    // 1. Miss in cached catalog -> refreshes once -> finds exact image seedream-5.5 -> submits
+    const ok = await gateway.submitTask(ctx, {
+      jobId: 'job-miss-hit',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'red mug',
+      parameters: { aspect_ratio: '16:9', resolution: '2K' },
+      inputs: [],
+    });
+    assert.equal(ok.remoteTaskId, 'refreshed_task_1');
+    assert.equal(catalogFetches, 1, 'should refresh catalog exactly once on cache miss');
+    assert.equal(submitCalls, 1);
+
+    // 2. Subsequent submission hits refreshed cache with zero additional catalog fetches
+    const cachedHit = await gateway.submitTask(ctx, {
+      jobId: 'job-cached-hit',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'blue mug',
+      parameters: { aspect_ratio: '1:1', resolution: '1K' },
+      inputs: [],
+    });
+    assert.equal(cachedHit.remoteTaskId, 'refreshed_task_2');
+    assert.equal(catalogFetches, 1);
+
+    // 3. Model missing in cache AND still missing after refresh -> explicit non-retryable model_unavailable
+    upstreamModels = [
+      // Even if a video model shares the modelId, modality must match strictly.
+      { model: 'retired-image-model', kind: 'video', enabled: true },
+      MULTI_PROFILE_MODELS[0],
+    ];
+    catalogFetches = 0;
+    submitCalls = 0;
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-missing-after-refresh',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'retired-image-model',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'model_unavailable' &&
+        err.status === 400 &&
+        err.retryable === false &&
+        err.outcomeUnknown === false &&
+        /opendesign:retired-image-model/i.test(err.message),
+    );
+    assert.equal(catalogFetches, 1, 'should perform one refresh before failing model_unavailable');
+    assert.equal(submitCalls, 0, 'must never submit when model is unavailable');
+  });
+
+  it('surfaces retryable errors on transient catalog fetch or refresh failures without misclassifying as model_unavailable', async () => {
+    const ctx = { workspaceId: randomUUID(), externalWorkspaceId: 'ext-ws-transient', appUserId: 'usr-transient' };
+
+    // 1. Initial catalog fetch returns 503
+    let postCalls = 0;
+    const gw503 = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          return new Response(JSON.stringify({ error: { code: 'provider_error' } }), { status: 503 });
+        }
+        postCalls += 1;
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        gw503.submitTask(ctx, {
+          jobId: 'job-503',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 503 &&
+        err.retryable === true &&
+        err.outcomeUnknown === false,
+    );
+    assert.equal(postCalls, 0);
+
+    // 2. Initial catalog fetch throws network error (TypeError: fetch failed)
+    const gwNet = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          throw new TypeError('fetch failed');
+        }
+        postCalls += 1;
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        gwNet.submitTask(ctx, {
+          jobId: 'job-net-err',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 503 &&
+        err.retryable === true &&
+        err.outcomeUnknown === false,
+    );
+    assert.equal(postCalls, 0);
+
+    // 3. Stale cache miss triggers refresh which fails with 503 -> must surface retryable error (not model_unavailable)
+    const { cache, store } = createMemoryCache();
+    store.set(
+      modelCatalogCacheKey(ctx),
+      JSON.stringify([
+        {
+          id: 'opendesign:other-image',
+          provider: 'opendesign',
+          modelId: 'other-image',
+          label: 'Other Image',
+          modality: 'image',
+          mode: 'text-to-image',
+          source: 'live',
+        },
+      ]),
+    );
+    const gwRefresh503 = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      cache,
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          return new Response(JSON.stringify({ error: { code: 'provider_error' } }), { status: 503 });
+        }
+        postCalls += 1;
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        gwRefresh503.submitTask(ctx, {
+          jobId: 'job-refresh-503',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 503 &&
+        err.retryable === true &&
+        err.outcomeUnknown === false,
+    );
+    assert.equal(postCalls, 0);
+  });
+
+  it('keeps real fixed-size models on the fixed-size validation branch', async () => {
+    const submitted: Array<Record<string, unknown>> = [];
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input, init = {}) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/media/models') {
+          return Response.json({
+            models: [
+              {
+                model: 'seedream-5.5',
+                kind: 'image',
+                enabled: true,
+                capabilities: { sizes: ['1K', '2K'] },
+              },
+              {
+                model: 'gpt-image-2.6-flare',
+                kind: 'image',
+                enabled: true,
+                capabilities: { edits: true, quality: ['low', 'medium', 'high'] },
+              },
+            ],
+          });
+        }
+        submitted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json({ task_id: `fixed_task_${submitted.length}` }, { status: 202 });
+      },
+    });
+
+    const ctx = { workspaceId: randomUUID(), appUserId: 'usr-fixed-size' };
+
+    // Fixed-size Seedream 5.5 still rejects aspect_ratio / resolution
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-fixed-seedream-bad',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'invalid_request' &&
+        err.retryable === false &&
+        /does not support aspect_ratio, resolution\. Supported parameters: size \(1K\|2K\)/i.test(err.message),
+    );
+
+    // Fixed-size GPT Image 2.6 Flare still rejects aspect_ratio / resolution
+    await assert.rejects(
+      () =>
+        gateway.submitTask(ctx, {
+          jobId: 'job-fixed-gpt-bad',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'gpt-image-2.6-flare',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1024x1024' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'invalid_request' &&
+        err.retryable === false &&
+        /does not support aspect_ratio, resolution\. Supported parameters: quality/i.test(err.message),
+    );
+    assert.equal(submitted.length, 0);
+
+    // Valid fixed-size parameters pass cleanly without output mapping
+    const seedreamOk = await gateway.submitTask(ctx, {
+      jobId: 'job-fixed-seedream-ok',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'mug',
+      parameters: { size: '2K' },
+      inputs: [],
+    });
+    assert.equal(seedreamOk.remoteTaskId, 'fixed_task_1');
+    assert.equal(submitted[0].size, '2K');
+    assert.equal(submitted[0].output, undefined);
+
+    const gptOk = await gateway.submitTask(ctx, {
+      jobId: 'job-fixed-gpt-ok',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'gpt-image-2.6-flare',
+      prompt: 'cutout mug',
+      parameters: { quality: 'medium', background: 'transparent' },
+      inputs: [{ remoteAssetId: 'ref_1' }],
+    });
+    assert.equal(gptOk.remoteTaskId, 'fixed_task_2');
+    assert.equal(submitted[1].quality, 'medium');
+    assert.equal(submitted[1].background, 'transparent');
+    assert.equal(submitted[1].output, undefined);
+  });
+
+  it('retries Node https.request AbortError(TimeoutError) catalog timeouts across bounded read attempts without retrying caller cancellation', async () => {
+    const makeHttpsTimeoutAbort = () =>
+      Object.assign(new Error('The operation was aborted'), {
+        name: 'AbortError',
+        code: 'ABORT_ERR',
+        cause: new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+      });
+
+    const ctx = { workspaceId: randomUUID(), appUserId: 'usr-timeout-retry' };
+
+    // 1. Attempt 1 rejects with Node's https.request AbortError(TimeoutError), attempt 2 succeeds.
+    let recoveryAttempts = 0;
+    const gwRecover = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          recoveryAttempts += 1;
+          if (recoveryAttempts === 1) {
+            throw makeHttpsTimeoutAbort();
+          }
+          return Response.json({ models: [MULTI_PROFILE_MODELS[0]] });
+        }
+        return Response.json({ task_id: 'task_after_timeout_retry' }, { status: 202 });
+      },
+    });
+    const recovered = await gwRecover.submitTask(ctx, {
+      jobId: 'job-timeout-recover',
+      modality: 'image',
+      mode: 'text-to-image',
+      modelId: 'seedream-5.5',
+      prompt: 'red mug',
+      parameters: { aspect_ratio: '16:9', resolution: '2K' },
+      inputs: [],
+    });
+    assert.equal(recovered.remoteTaskId, 'task_after_timeout_retry');
+    assert.equal(recoveryAttempts, 2, 'should retry once after Node https.request timeout AbortError');
+
+    // 2. All 3 attempts time out -> exhausts all 3 bounded read attempts and surfaces retryable 503.
+    let exhaustedAttempts = 0;
+    let postCalls = 0;
+    const gwExhausted = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          exhaustedAttempts += 1;
+          throw makeHttpsTimeoutAbort();
+        }
+        postCalls += 1;
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        gwExhausted.submitTask(ctx, {
+          jobId: 'job-timeout-exhausted',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'red mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'provider_error' &&
+        err.status === 503 &&
+        err.retryable === true &&
+        err.outcomeUnknown === false,
+    );
+    assert.equal(exhaustedAttempts, 3, 'should exhaust all 3 bounded catalog read attempts');
+    assert.equal(postCalls, 0);
+
+    // 3. Caller abort is NOT retried and propagates cancellation rather than 503.
+    const abortController = new AbortController();
+    let cancelAttempts = 0;
+    const gwCancel = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          cancelAttempts += 1;
+          abortController.abort(new DOMException('Caller cancelled', 'AbortError'));
+          throw makeHttpsTimeoutAbort();
+        }
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        gwCancel.submitTask(
+          { ...ctx, signal: abortController.signal },
+          {
+            jobId: 'job-caller-cancel',
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'red mug',
+            parameters: { aspect_ratio: '1:1', resolution: '1K' },
+            inputs: [],
+          },
+        ),
+      (err: unknown) => !(err instanceof GatewayError),
+    );
+    assert.equal(cancelAttempts, 1, 'caller cancellation must not retry catalog reads');
+  });
+
+  it('skips redundant second catalog GET when the initial fetch was already live (uncached or cold cache)', async () => {
+    const ctx = { workspaceId: randomUUID(), appUserId: 'usr-no-cache-miss' };
+
+    // 1. Uncached gateway (production worker-media default): absent model triggers exactly 1 live GET.
+    let uncachedGets = 0;
+    let uncachedPosts = 0;
+    const uncachedGw = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          uncachedGets += 1;
+          return Response.json({ models: [MULTI_PROFILE_MODELS[0]] });
+        }
+        uncachedPosts += 1;
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        uncachedGw.submitTask(ctx, {
+          jobId: 'job-uncached-missing',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'absent-model',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'model_unavailable' &&
+        err.status === 400 &&
+        err.retryable === false,
+    );
+    assert.equal(uncachedGets, 1, 'uncached live catalog miss must not issue a redundant second GET');
+    assert.equal(uncachedPosts, 0);
+
+    // 2. Cold cache (empty store): initial live GET already refreshed the catalog -> single GET only.
+    const { cache } = createMemoryCache();
+    let coldCacheGets = 0;
+    const coldCacheGw = new OpenDesignModelGateway({
+      apiUrl: 'https://amr-api.open-design.ai',
+      linkUrl: 'https://amr-link.open-design.ai',
+      internalToken: 'test-token',
+      cache,
+      catalogRetryBaseDelayMs: 0,
+      fetcher: async (input) => {
+        if (String(input).includes('/media/models')) {
+          coldCacheGets += 1;
+          return Response.json({ models: [MULTI_PROFILE_MODELS[0]] });
+        }
+        return Response.json({ task_id: 'never' }, { status: 202 });
+      },
+    });
+    await assert.rejects(
+      () =>
+        coldCacheGw.submitTask(ctx, {
+          jobId: 'job-cold-cache-missing',
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'absent-model',
+          prompt: 'mug',
+          parameters: { aspect_ratio: '1:1', resolution: '1K' },
+          inputs: [],
+        }),
+      (err: unknown) =>
+        err instanceof GatewayError &&
+        err.code === 'model_unavailable' &&
+        err.status === 400 &&
+        err.retryable === false,
+    );
+    assert.equal(coldCacheGets, 1, 'cold cache live fetch miss must not issue a redundant second GET');
   });
 });
