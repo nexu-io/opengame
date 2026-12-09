@@ -1,6 +1,6 @@
 /* Stateless Turn 1 Creative Alignment Choice Card.
  * Architectural monochrome surface elevation with equal-width CSS grids,
- * real sliding switch, restrained tactile feedback, and full dark/light parity. */
+ * restrained tactile feedback, streaming placeholder, and full dark/light parity. */
 
 .om-sa-choice-card {
   display: flex;
@@ -252,130 +252,6 @@
   opacity: 0.94;
 }
 
-/* Optional concept art setting row separated by a quiet hairline */
-.om-sa-choice-concept-section {
-  padding-top: var(--motion-space-12);
-  border-top: 1px solid color-mix(in srgb, var(--motion-text) 7%, transparent);
-}
-
-.om-sa-choice-concept-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--motion-space-12);
-  width: calc(100% + var(--motion-space-16));
-  padding: var(--motion-space-8) var(--motion-space-8);
-  margin: 0 calc(var(--motion-space-8) * -1);
-  border: 0;
-  border-radius: var(--motion-radius-lg);
-  background: transparent;
-  color: var(--motion-text);
-  text-align: left;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition:
-    background-color var(--motion-duration-fast) cubic-bezier(0.23, 1, 0.32, 1),
-    transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .om-sa-choice-concept-toggle:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--motion-text) 5%, transparent);
-  }
-}
-
-.om-sa-choice-concept-toggle:active:not(:disabled) {
-  transform: scale(0.99);
-}
-
-.om-sa-choice-concept-toggle:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.om-sa-choice-concept-left {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--motion-space-10);
-  min-width: 0;
-}
-
-.om-sa-choice-concept-icon {
-  color: var(--motion-muted);
-  flex-shrink: 0;
-  margin-top: 2px;
-  transition: color var(--motion-duration-fast) cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.om-sa-choice-concept-toggle[data-checked="true"] .om-sa-choice-concept-icon {
-  color: var(--motion-strong);
-}
-
-.om-sa-choice-concept-copy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--motion-space-2);
-  min-width: 0;
-}
-
-.om-sa-choice-concept-label {
-  font-size: var(--motion-text-sm);
-  font-weight: var(--motion-weight-medium);
-  color: var(--motion-strong);
-  line-height: var(--motion-leading-tight);
-}
-
-.om-sa-choice-concept-desc {
-  font-size: var(--motion-text-xs);
-  color: var(--motion-muted);
-  opacity: 0.82;
-  line-height: var(--motion-leading-body);
-}
-
-/* Genuine sliding switch matching Studio's .om-switch geometry */
-.om-sa-choice-switch-track {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  width: 32px;
-  height: 18px;
-  padding: 2px;
-  border-radius: var(--motion-radius-full);
-  background: color-mix(in srgb, var(--motion-text) 20%, transparent);
-  flex-shrink: 0;
-  box-sizing: border-box;
-  transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.om-sa-choice-switch-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: var(--motion-radius-full);
-  background: var(--motion-strong);
-  opacity: 0.85;
-  transform: translateX(0);
-  transition:
-    transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    background-color 160ms cubic-bezier(0.23, 1, 0.32, 1),
-    opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-:root[data-theme="paper"] .om-sa-choice-switch-thumb {
-  background: var(--motion-bg);
-  opacity: 1;
-  box-shadow: var(--motion-shadow-xs);
-}
-
-.om-sa-choice-concept-toggle[data-checked="true"] .om-sa-choice-switch-track {
-  background: var(--motion-action);
-}
-
-.om-sa-choice-concept-toggle[data-checked="true"] .om-sa-choice-switch-thumb {
-  background: var(--motion-on-action);
-  opacity: 1;
-  transform: translateX(14px);
-}
-
 /* Single high-contrast primary CTA with optional quiet reset on the left */
 .om-sa-choice-foot {
   display: flex;
@@ -510,6 +386,44 @@
   line-height: var(--motion-leading-body);
 }
 
+/* Lightweight tonal placeholder while Choice Card JSON is streaming */
+.om-sa-choice-streaming {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  margin-top: var(--motion-space-8);
+  padding: var(--motion-space-12) var(--motion-space-14);
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-inset);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-text) 6%, transparent);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-muted);
+  line-height: var(--motion-leading-tight);
+}
+
+:root[data-theme="paper"] .om-sa-choice-streaming {
+  background: color-mix(in srgb, var(--motion-inset) 52%, var(--motion-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--motion-text) 7%, transparent);
+}
+
+.om-sa-choice-streaming-icon {
+  color: var(--motion-muted);
+  flex-shrink: 0;
+  animation: om-sa-choice-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes om-sa-choice-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
 /* Container-responsive collapse: never produce ragged 2+1 orphan rows */
 @container (max-width: 560px) {
   .om-sa-choice-options[data-count="3"],
@@ -542,17 +456,17 @@
   .om-sa-choice-card,
   .om-sa-choice-option,
   .om-sa-choice-option-check,
-  .om-sa-choice-concept-toggle,
-  .om-sa-choice-concept-icon,
-  .om-sa-choice-switch-track,
-  .om-sa-choice-switch-thumb,
   .om-sa-choice-btn-reset,
   .om-sa-choice-btn-primary {
     transition-duration: 0ms;
   }
 
+  .om-sa-choice-streaming-icon {
+    animation: none;
+    opacity: 0.78;
+  }
+
   .om-sa-choice-option:active:not(:disabled),
-  .om-sa-choice-concept-toggle:active:not(:disabled),
   .om-sa-choice-btn-reset:active:not(:disabled),
   .om-sa-choice-btn-primary:active:not(:disabled) {
     transform: none;

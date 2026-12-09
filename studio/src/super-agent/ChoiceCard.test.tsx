@@ -6,7 +6,7 @@ import { SUPER_AGENT_API, summarizeSuperAgentChat, type SuperAgentChat, type Sup
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleLoaded, translate } from '../i18n/messages';
-import { ChoiceCard } from './ChoiceCard';
+import { ChoiceCard, type SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { ExecutionTimeline } from './ExecutionTimeline';
 import { SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -74,65 +74,73 @@ function makeChoiceCard(overrides: Partial<SuperAgentChoiceCard> = {}): SuperAge
         defaultOptionIds: ['upgrades'],
       },
     ],
-    conceptArtOption: {
-      enabled: true,
-      defaultChecked: false,
-      label: 'Generate 1 concept art anchor first',
-    },
     defaultActionLabel: 'Start with defaults',
     ...overrides,
   };
 }
 
 describe('ChoiceCard', () => {
-  it('renders ODUI controls with pre-selected defaults, opt-in concept art unchecked by default, and prevents double-submit', async () => {
+  it('renders ODUI controls with pre-selected defaults, omits retired concept art toggle even on legacy payloads, reports dirty draft, and prevents double-submit', async () => {
     let resolveSubmit!: (ok: boolean) => void;
     const onSubmit = vi.fn(
       () => new Promise<boolean>(resolve => { resolveSubmit = resolve; }),
     );
-    const card = makeChoiceCard();
+    const drafts: Array<SuperAgentChoiceCardDraft | null> = [];
+    const card = makeChoiceCard({
+      conceptArtOption: {
+        enabled: true,
+        defaultChecked: false,
+        label: 'Generate 1 concept art anchor first',
+      },
+    });
 
     mount(
       <I18nProvider initialLocale="en">
-        <ChoiceCard card={card} isLatestTurn={true} onSubmit={onSubmit} />
+        <ChoiceCard
+          card={card}
+          isLatestTurn={true}
+          onSubmit={onSubmit}
+          onDraftChange={draft => { drafts.push(draft); }}
+        />
       </I18nProvider>,
     );
     await flush();
 
     // Every button must come from shared ODUI Button (zero raw native <button>).
     const buttons = [...container!.querySelectorAll('button')];
-    expect(buttons.length).toBeGreaterThanOrEqual(6);
+    expect(buttons.length).toBeGreaterThanOrEqual(5);
     for (const btn of buttons) {
       expect(btn.getAttribute('data-odui-component')).toBe('button');
     }
 
-    // Pre-selected defaults are active on mount.
+    // Retired concept art switch must never render.
+    expect(container!.querySelector('[data-choice-concept-art="true"]')).toBeNull();
+
+    // Pre-selected defaults are active on mount and draft starts clean.
     const wavesBtn = container!.querySelector<HTMLButtonElement>('[data-choice-option-id="waves"]')!;
     const exploreBtn = container!.querySelector<HTMLButtonElement>('[data-choice-option-id="explore"]')!;
     const bossesBtn = container!.querySelector<HTMLButtonElement>('[data-choice-option-id="bosses"]')!;
     expect(wavesBtn.getAttribute('aria-checked')).toBe('true');
     expect(exploreBtn.getAttribute('aria-checked')).toBe('false');
-
-    // Concept art toggle starts strictly unchecked.
-    const conceptBtn = container!.querySelector<HTMLButtonElement>('[data-choice-concept-art="true"]')!;
-    expect(conceptBtn).toBeTruthy();
-    expect(conceptBtn.getAttribute('aria-checked')).toBe('false');
+    expect(drafts.at(-1)?.isDirty).toBe(false);
 
     // Clean resting state: single primary CTA ("Start with defaults"), zero reset button.
     expect(container!.querySelector('[data-choice-action="reset"]')).toBeNull();
     expect(container!.querySelector('[data-choice-action="defaults"]')?.textContent).toContain('Start with defaults');
 
-    // Change single-select, add multi-select option, and opt in to concept art.
+    // Change single-select and add multi-select option.
     await act(async () => {
       exploreBtn.click();
       bossesBtn.click();
-      conceptBtn.click();
     });
     expect(exploreBtn.getAttribute('aria-checked')).toBe('true');
     expect(wavesBtn.getAttribute('aria-checked')).toBe('false');
     expect(bossesBtn.getAttribute('aria-checked')).toBe('true');
-    expect(conceptBtn.getAttribute('aria-checked')).toBe('true');
     expect(container!.querySelector('[data-choice-action="reset"]')).toBeTruthy();
+    expect(drafts.at(-1)).toMatchObject({
+      isDirty: true,
+      selections: { loop: ['explore'], extras: ['upgrades', 'bosses'] },
+    });
 
     // Rapid double-click on "Confirm & start" MUST submit strictly once.
     const confirmBtn = container!.querySelector<HTMLButtonElement>('[data-choice-action="confirm"]')!;
@@ -145,14 +153,14 @@ describe('ChoiceCard', () => {
     expect(callArg.response).toEqual({
       cardId: 'card-align-1',
       selections: { loop: ['explore'], extras: ['upgrades', 'bosses'] },
-      generateConceptArt: true,
+      generateConceptArt: false,
       usedDefaults: false,
     });
     expect(callArg.text).toContain('Dungeon crawl');
     expect(callArg.text).toContain('Boss rounds');
-    expect(callArg.text).toContain('concept art style anchor');
+    expect(callArg.text).not.toContain('concept art');
 
-    // Resolve submission -> transitions into compact resolved state with zero submit buttons.
+    // Resolve submission -> transitions into compact resolved state with zero submit buttons and clears draft.
     await act(async () => {
       resolveSubmit(true);
     });
@@ -162,13 +170,13 @@ describe('ChoiceCard', () => {
     expect(resolved).toBeTruthy();
     expect(resolved.textContent).toContain('Direction confirmed');
     expect(resolved.textContent).toContain('Dungeon crawl');
-    expect(resolved.textContent).toContain('Concept art anchor');
     expect(container!.querySelector('[data-choice-action="confirm"]')).toBeNull();
+    expect(drafts.at(-1)).toBeNull();
   });
 
-  it('supports resetting edits back to defaults, 1-click default submit, and hides concept art toggle when omitted', async () => {
+  it('supports resetting edits back to defaults and 1-click default submit', async () => {
     const onSubmit = vi.fn(async () => true);
-    const card = makeChoiceCard({ conceptArtOption: undefined });
+    const card = makeChoiceCard();
 
     mount(
       <I18nProvider initialLocale="en">
@@ -176,9 +184,6 @@ describe('ChoiceCard', () => {
       </I18nProvider>,
     );
     await flush();
-
-    // Concept art toggle must not render when omitted (forbid / unavailable).
-    expect(container!.querySelector('[data-choice-concept-art="true"]')).toBeNull();
 
     // Edit an option -> quiet Reset appears and primary switches to Confirm; clicking Reset restores defaults cleanly.
     const exploreBtn = container!.querySelector<HTMLButtonElement>('[data-choice-option-id="explore"]')!;
@@ -223,7 +228,6 @@ describe('ChoiceCard', () => {
 
     const active = container!.querySelector('[data-choice-card-active="true"]')!;
     expect(active.textContent).toContain('按默认开始');
-    expect(active.textContent).toContain('先生成 1 张概念图定画风');
 
     // Editing reveals localized Reset and switches primary CTA to Confirm.
     const exploreBtn = active.querySelector<HTMLButtonElement>('[data-choice-option-id="explore"]')!;
@@ -306,7 +310,7 @@ describe('ChoiceCard', () => {
     expect(onSubmitChoiceCard.mock.calls[0][0].response.cardId).toBe('card-align-1');
   });
 
-  it('strips streaming partial choice-card fences from live commentary and progress notes in ExecutionTimeline', async () => {
+  it('strips streaming partial choice-card fences and renders the streaming placeholder while a Choice Card streams', async () => {
     const now = Date.now();
     const chat: SuperAgentChat = {
       id: 'chat-streaming-fence',
@@ -352,13 +356,14 @@ describe('ChoiceCard', () => {
           phase: 'commentary',
           status: 'streaming',
           text: 'Almost ready:\n\n```opendesign-choice',
+          choiceCardStreaming: true,
           createdAt: now + 15,
         },
       ],
     };
 
     mount(
-      <I18nProvider initialLocale="en">
+      <I18nProvider initialLocale="zh-CN">
         <ExecutionTimeline
           chat={chat}
           busy={true}
@@ -378,9 +383,12 @@ describe('ChoiceCard', () => {
     expect(textContent).not.toContain('opendesign-choice');
     expect(textContent).not.toContain('"leak"');
     expect(textContent).not.toContain('Hidden');
+    const streamingPlaceholder = container!.querySelector('[data-choice-card-streaming="true"]');
+    expect(streamingPlaceholder).toBeTruthy();
+    expect(streamingPlaceholder?.textContent).toContain('正在整理方向选项…');
   });
 
-  it('preserves originating Turn 1 Studio mode, contextTags, and hiddenInstructions in SuperAgentWorkspace Turn 2 startSuperAgentTurn payload', async () => {
+  it('preserves originating Turn 1 Studio mode, contextTags, and hiddenInstructions on card submit AND merges dirty card choices when user types in bottom composer', async () => {
     const now = Date.now();
     const chatId = 'chat-choice-mode-preserve';
     const turn1Tags = [
@@ -439,10 +447,16 @@ describe('ChoiceCard', () => {
         capturedTurnPayloads.push(body);
         return json({ conversation: { ...turn1Chat, state: 'running', interactionTrack: 'direct', supportsChoiceCard: false } });
       }
-      if (url.includes(`${SUPER_AGENT_API}/agents`)) {
+      if (url.startsWith('/motion-api/settings/agents') || url.includes(`${SUPER_AGENT_API}/agents`)) {
         return json({
           agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [{ id: 'gpt-5', label: 'GPT-5', reasoning: ['medium'] }] }],
-          runtimes: [],
+        });
+      }
+      if (url.includes('/motion-api/settings/agent-runtimes')) {
+        return json({
+          localDirectAvailable: true,
+          defaultRuntimeId: 'local:direct',
+          runtimes: [{ id: 'local:direct', kind: 'local-direct', label: 'This computer', status: 'online', runnableAgentIds: ['codex'] }],
         });
       }
       if (url.includes(`${SUPER_AGENT_API}/resources`)) {
@@ -474,11 +488,44 @@ describe('ChoiceCard', () => {
 
     const activeCard = container!.querySelector('[data-choice-card-active="true"]');
     expect(activeCard).toBeTruthy();
-    const primaryBtn = activeCard!.querySelector<HTMLButtonElement>('[data-choice-action="defaults"]');
-    expect(primaryBtn).toBeTruthy();
 
+    // User tweaks an option on the Choice Card, then types an extra note in the bottom composer and sends.
+    const exploreBtn = activeCard!.querySelector<HTMLButtonElement>('[data-choice-option-id="explore"]')!;
     await act(async () => {
-      primaryBtn!.click();
+      exploreBtn.click();
+    });
+    await flush();
+
+    const editor = container!.querySelector<HTMLElement>('.om-sa-composer .om-sa-composer-editor')!;
+    expect(editor).toBeTruthy();
+    await act(async () => {
+      editor.focus();
+      await Promise.resolve();
+      const doc = editor.ownerDocument;
+      const sel = doc.getSelection();
+      if (sel) {
+        const p = editor.querySelector('p:last-of-type') ?? editor;
+        const range = doc.createRange();
+        range.setStart(p, p.childNodes.length);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        doc.dispatchEvent(new Event('selectionchange'));
+      }
+      editor.dispatchEvent(new InputEvent('input', {
+        inputType: 'insertText',
+        data: 'Add mobile touch controls too',
+        bubbles: true,
+      }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-composer .om-sa-send-btn')!;
+    expect(sendBtn).toBeTruthy();
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => {
+      sendBtn.click();
     });
     await flush();
 
@@ -491,11 +538,141 @@ describe('ChoiceCard', () => {
       supportsChoiceCard: false,
       choiceCardResponse: {
         cardId: 'card-align-1',
-        selections: { loop: ['waves'], extras: ['upgrades'] },
+        selections: { loop: ['explore'], extras: ['upgrades'] },
         generateConceptArt: false,
-        usedDefaults: true,
+        usedDefaults: false,
       },
     });
+    expect(String(capturedTurnPayloads[0].text)).toContain('Add mobile touch controls too');
+    expect(String(capturedTurnPayloads[0].text)).toContain('Dungeon crawl');
+  });
+
+  it('does NOT attach choiceCardResponse when user skips an untouched Choice Card and sends a fresh prompt from the bottom composer', async () => {
+    const now = Date.now();
+    const chatId = 'chat-choice-skip-untouched';
+    const turn1Chat: SuperAgentChat = {
+      id: chatId,
+      title: 'Cat cafe',
+      engine: 'codex',
+      intent: 'game',
+      permissionMode: 'auto',
+      interactionTrack: 'creative-align',
+      supportsChoiceCard: true,
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          text: 'Make a cozy cat cafe game',
+          createdAt: now,
+          mode: 'game',
+          interactionTrack: 'creative-align',
+          supportsChoiceCard: true,
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: 'Pick a quick direction before I build:',
+          status: 'completed',
+          createdAt: now + 10,
+          choiceCard: makeChoiceCard(),
+        },
+      ],
+    };
+
+    const capturedTurnPayloads: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url === `${SUPER_AGENT_API}/chats` && (!init?.method || init.method === 'GET')) {
+        return json({ conversations: [summarizeSuperAgentChat(turn1Chat)] });
+      }
+      if (url === `${SUPER_AGENT_API}/chats/${chatId}` && (!init?.method || init.method === 'GET')) {
+        return json({ conversation: turn1Chat });
+      }
+      if (url === `${SUPER_AGENT_API}/chats/${chatId}/turn` && init?.method === 'POST') {
+        capturedTurnPayloads.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>);
+        return json({ conversation: { ...turn1Chat, state: 'running', interactionTrack: 'direct', supportsChoiceCard: false } });
+      }
+      if (url.startsWith('/motion-api/settings/agents')) {
+        return json({
+          agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [{ id: 'gpt-5', label: 'GPT-5', reasoning: ['medium'] }] }],
+        });
+      }
+      if (url.includes('/motion-api/settings/agent-runtimes')) {
+        return json({
+          localDirectAvailable: true,
+          defaultRuntimeId: 'local:direct',
+          runtimes: [{ id: 'local:direct', kind: 'local-direct', label: 'This computer', status: 'online', runnableAgentIds: ['codex'] }],
+        });
+      }
+      if (url.includes(`${SUPER_AGENT_API}/resources`)) {
+        return json({ counts: { projects: 0, assets: 0, games: 0, designs: 0, brandKits: 0 } });
+      }
+      if (url.includes(`${SUPER_AGENT_API}/preferences`)) {
+        return json({ preferences: {} });
+      }
+      return json({});
+    }));
+
+    mount(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace
+          active
+          chatId={chatId}
+          onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+    await flush();
+
+    // Do NOT click any option on the card; type a completely different prompt in the bottom composer.
+    const editor = container!.querySelector<HTMLElement>('.om-sa-composer .om-sa-composer-editor')!;
+    await act(async () => {
+      editor.focus();
+      await Promise.resolve();
+      const doc = editor.ownerDocument;
+      const sel = doc.getSelection();
+      if (sel) {
+        const p = editor.querySelector('p:last-of-type') ?? editor;
+        const range = doc.createRange();
+        range.setStart(p, p.childNodes.length);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        doc.dispatchEvent(new Event('selectionchange'));
+      }
+      editor.dispatchEvent(new InputEvent('input', {
+        inputType: 'insertText',
+        data: 'Actually make a minimalist Tetris clone instead',
+        bubbles: true,
+      }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-composer .om-sa-send-btn')!;
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => {
+      sendBtn.click();
+    });
+    await flush();
+
+    expect(capturedTurnPayloads).toHaveLength(1);
+    expect(capturedTurnPayloads[0].choiceCardResponse).toBeUndefined();
+    expect(capturedTurnPayloads[0].text).toBe('Actually make a minimalist Tetris clone instead');
   });
 
   it('does not override shared super-agent Reset to defaults translations in choice-card-ui.json', async () => {

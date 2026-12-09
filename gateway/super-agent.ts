@@ -139,6 +139,7 @@ import {
   resolvePaidGenerationPolicy,
   resolveSuperAgentTurnTrack,
   resolveTurnContextClarification,
+  hasStreamingChoiceCardFence,
   sanitizeChoiceCardSelections,
   stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
@@ -2596,10 +2597,15 @@ export class SuperAgentConversations {
     const messages = snapshot.messages.map(msg => {
       if (msg.role !== 'assistant' || !msg.text) return msg;
       if (!isLiveTurn && msg.status !== 'streaming') return msg;
+      const streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(msg.text);
       const sanitized = stripStreamingChoiceCardFence(msg.text);
-      if (sanitized === msg.text) return msg;
+      if (sanitized === msg.text && !streamingCard) return msg;
       mutated = true;
-      return { ...msg, text: sanitized };
+      return {
+        ...msg,
+        text: sanitized,
+        ...(streamingCard ? { choiceCardStreaming: true } : {}),
+      };
     });
     return mutated ? { ...snapshot, messages } : snapshot;
   }
@@ -3552,12 +3558,18 @@ export class SuperAgentConversations {
       const messages = snapshot.messages.map(msg => {
         if (msg.role !== 'assistant' || !msg.text) return msg;
         let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
+        let streamingCard = false;
         if (isLiveTurn || msg.status === 'streaming') {
+          streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
           sanitized = stripStreamingChoiceCardFence(sanitized);
         }
-        if (sanitized === msg.text) return msg;
+        if (sanitized === msg.text && !streamingCard) return msg;
         mutated = true;
-        return { ...msg, text: sanitized };
+        return {
+          ...msg,
+          text: sanitized,
+          ...(streamingCard ? { choiceCardStreaming: true } : {}),
+        };
       });
       if (mutated) outgoing = { ...snapshot, messages };
     }

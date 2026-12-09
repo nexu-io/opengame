@@ -1,8 +1,9 @@
 /**
  * Stateless Turn 1 Creative Alignment Choice Card rendered at the bottom of an
- * assistant message in `creative-align` track. Uses borderless tonal elevation,
- * aligned responsive CSS grids, a real sliding switch for opt-in concept art,
- * and a single high-contrast primary CTA built on shared ODUI Button primitives.
+ * assistant message. Uses borderless tonal elevation, aligned responsive CSS
+ * grids, and a single high-contrast primary CTA built on shared ODUI Button
+ * primitives. Reports dirty draft selections to the parent composer so typing
+ * extra notes in the bottom composer merges cleanly with card choices.
  */
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -15,7 +16,7 @@ import {
   type SuperAgentChoiceCardSubmission,
 } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
-import { Check, CheckCircleIcon, Palette, Sparkle } from '../icons/RemixIcons';
+import { Check, CheckCircleIcon, Sparkle } from '../icons/RemixIcons';
 import './choiceCard.css';
 
 export type SuperAgentChoiceCardSubmit = {
@@ -23,11 +24,18 @@ export type SuperAgentChoiceCardSubmit = {
   response: SuperAgentChoiceCardResponse;
 };
 
+export type SuperAgentChoiceCardDraft = {
+  card: SuperAgentChoiceCard;
+  selections: Record<string, string[]>;
+  isDirty: boolean;
+};
+
 export interface ChoiceCardProps {
   card: SuperAgentChoiceCard;
   isLatestTurn: boolean;
   disabled?: boolean;
   onSubmit?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
+  onDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
 }
 
 function selectionsMatchDefaults(
@@ -50,6 +58,7 @@ export function ChoiceCard({
   isLatestTurn,
   disabled = false,
   onSubmit,
+  onDraftChange,
 }: ChoiceCardProps) {
   const { t } = useI18n();
   const defaultSelections = useMemo(
@@ -57,29 +66,38 @@ export function ChoiceCard({
     [card],
   );
   const [selections, setSelections] = useState<Record<string, string[]>>(defaultSelections);
-  // Strictly opt-in: concept art generation always starts unchecked.
-  const [generateConceptArt, setGenerateConceptArt] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [localSubmitted, setLocalSubmitted] = useState<SuperAgentChoiceCardSubmission | null>(null);
   const submittingRef = useRef(false);
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
 
   useEffect(() => {
     setSelections(resolveChoiceCardDefaultSelections(card));
-    setGenerateConceptArt(false);
     setSubmitting(false);
     setLocalSubmitted(null);
     submittingRef.current = false;
   }, [card.id]);
 
   const resolvedSubmission = card.submitted ?? localSubmitted;
-  const conceptArtVisible = card.conceptArtOption?.enabled === true;
+  const isDirty = !selectionsMatchDefaults(card, selections, defaultSelections);
+
+  useEffect(() => {
+    if (!onDraftChangeRef.current) return;
+    if (resolvedSubmission || !isLatestTurn) {
+      onDraftChangeRef.current(null);
+      return;
+    }
+    onDraftChangeRef.current({ card, selections, isDirty });
+  }, [card, selections, isDirty, resolvedSubmission, isLatestTurn]);
+
+  useEffect(() => () => {
+    onDraftChangeRef.current?.(null);
+  }, [card.id]);
 
   if (resolvedSubmission) {
     const summaryParts = summarizeChoiceCardSelections(card, resolvedSubmission.selections)
       .map(item => `${item.groupLabel}: ${item.optionLabels.join(', ')}`);
-    if (resolvedSubmission.generateConceptArt) {
-      summaryParts.push(t('Concept art anchor'));
-    }
     return (
       <div
         className="om-sa-choice-resolved"
@@ -122,8 +140,6 @@ export function ChoiceCard({
   }
 
   const isLocked = disabled || submitting || !onSubmit;
-  const isDirty = (conceptArtVisible && generateConceptArt)
-    || !selectionsMatchDefaults(card, selections, defaultSelections);
 
   const handleToggleOption = (groupId: string, optionId: string, mode: 'single' | 'multi') => {
     if (isLocked) return;
@@ -144,7 +160,6 @@ export function ChoiceCard({
   const handleReset = () => {
     if (isLocked || !isDirty) return;
     setSelections(resolveChoiceCardDefaultSelections(card));
-    setGenerateConceptArt(false);
   };
 
   const handleSubmit = async () => {
@@ -154,30 +169,27 @@ export function ChoiceCard({
 
     const useDefaults = !isDirty;
     const chosenSelections = useDefaults ? resolveChoiceCardDefaultSelections(card) : selections;
-    const chosenConceptArt = useDefaults ? false : (conceptArtVisible && generateConceptArt);
     const summaryItems = summarizeChoiceCardSelections(card, chosenSelections);
     const header = useDefaults ? t('Start with defaults:') : t('Proceed with these choices:');
     const lines = [
       header,
       ...summaryItems.map(item => `- ${item.groupLabel}: ${item.optionLabels.join(', ')}`),
-      ...(chosenConceptArt
-        ? [`- ${t('Generate 1 concept art style anchor first, then reuse it as the visual reference.')}`]
-        : []),
     ];
     const messageText = lines.join('\n');
     const response: SuperAgentChoiceCardResponse = {
       cardId: card.id,
       selections: chosenSelections,
-      generateConceptArt: chosenConceptArt,
+      generateConceptArt: false,
       usedDefaults: useDefaults,
     };
 
     try {
       const ok = await onSubmit({ text: messageText, response });
       if (ok !== false) {
+        onDraftChangeRef.current?.(null);
         setLocalSubmitted({
           selections: chosenSelections,
-          generateConceptArt: chosenConceptArt,
+          generateConceptArt: false,
           usedDefaults: useDefaults,
           submittedAt: Date.now(),
         });
@@ -196,10 +208,6 @@ export function ChoiceCard({
     : card.defaultActionLabel;
   const confirmButtonLabel = card.confirmActionLabel || t('Confirm & start');
   const primaryButtonLabel = isDirty ? confirmButtonLabel : defaultButtonLabel;
-  // Fixed product capability toggle: always render canonical localized copy
-  // so LLM-authored phrasing never leaks internal jargon (e.g. "style anchor").
-  const conceptLabel = t('Generate 1 concept art anchor first');
-  const conceptDescription = t('Creates one style-anchor image before generating other visuals.');
 
   return (
     <section
@@ -271,35 +279,6 @@ export function ChoiceCard({
           );
         })}
       </div>
-
-      {conceptArtVisible && (
-        <div className="om-sa-choice-concept-section">
-          <Button
-            variant="plain"
-            type="button"
-            role="switch"
-            aria-checked={generateConceptArt}
-            disabled={isLocked}
-            className="om-sa-choice-concept-toggle"
-            data-checked={generateConceptArt ? 'true' : undefined}
-            data-choice-concept-art="true"
-            onClick={() => {
-              if (!isLocked) setGenerateConceptArt(prev => !prev);
-            }}
-          >
-            <span className="om-sa-choice-concept-left">
-              <Palette size={15} className="om-sa-choice-concept-icon" aria-hidden="true" />
-              <span className="om-sa-choice-concept-copy">
-                <span className="om-sa-choice-concept-label">{conceptLabel}</span>
-                <span className="om-sa-choice-concept-desc">{conceptDescription}</span>
-              </span>
-            </span>
-            <span className="om-sa-choice-switch-track" aria-hidden="true">
-              <span className="om-sa-choice-switch-thumb" />
-            </span>
-          </Button>
-        </div>
-      )}
 
       <div className="om-sa-choice-foot">
         <div className="om-sa-choice-foot-left">

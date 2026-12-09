@@ -131,8 +131,8 @@ export function isClearClassicGenrePrompt(text: string): boolean {
   return CLASSIC_GENRE_EN_RE.test(trimmed) || CLASSIC_GENRE_ZH_RE.test(trimmed);
 }
 
-const CREATIVE_ALIGN_MODES = new Set(['game', 'design', 'website', 'deck', 'document']);
-const CREATIVE_ALIGN_INTENTS = new Set(['game', 'design', 'website', 'slides']);
+const CREATIVE_ALIGN_MODES = new Set(['game', 'design', 'website', 'deck', 'document', 'motion']);
+const CREATIVE_ALIGN_INTENTS = new Set(['game', 'design', 'website', 'slides', 'video']);
 
 export type ResolveTurnTrackInput = {
   requestedTrack?: SuperAgentInteractionTrack;
@@ -388,6 +388,15 @@ export function sanitizeSuperAgentChoiceCard(
 const CHOICE_CARD_FENCE_TAGS = ['opendesign-choice-card', 'openmotion-choice-card', 'choice-card'] as const;
 const CHOICE_CARD_COMPLETE_FENCE_RE = /```(?:opendesign-choice-card|openmotion-choice-card|choice-card)[ \t]*\r?\n([\s\S]*?)```/gi;
 const CHOICE_CARD_OPEN_TAIL_RE = /```(?:opendesign-choice-card|openmotion-choice-card|choice-card)(?:[ \t]*\r?\n[\s\S]*)?$/i;
+const CHOICE_CARD_FENCE_START_RE = /```(?:opendesign-choice-card|openmotion-choice-card|choice-card)(?:[ \t]*\r?\n|$)/i;
+
+/**
+ * Returns true when `text` contains a complete or actively streaming choice-card fence
+ * (`opendesign-choice-card`, `openmotion-choice-card`, or `choice-card`).
+ */
+export function hasStreamingChoiceCardFence(text: string): boolean {
+  return Boolean(text && text.includes('```') && CHOICE_CARD_FENCE_START_RE.test(text));
+}
 
 function isChoiceCardFenceTagPrefix(rawTag: string): boolean {
   const lower = rawTag.toLowerCase();

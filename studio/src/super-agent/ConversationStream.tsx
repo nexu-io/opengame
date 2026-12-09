@@ -11,6 +11,7 @@ import type { LocalAgent } from '../../../shared/local-agents';
 import {
   findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
+  summarizeChoiceCardSelections,
   superAgentChatPresentation,
   superAgentIntentMeta,
   type SuperAgentActionCard,
@@ -38,6 +39,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
+import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { getRemixState } from '../motion/game/gameSkins';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
 import { uploadSuperAgentFile } from './superAgentClient';
@@ -534,6 +536,11 @@ export function ConversationStream({
 }) {
   /** Per conversation: the last game its remix note followed (see the note below the timeline). */
   const lastNoteGameRef = useRef(new Map<string, string>());
+  /** Latest active unresolved Choice Card draft so typing in the bottom composer preserves dirty selections. */
+  const activeChoiceCardDraftRef = useRef<SuperAgentChoiceCardDraft | null>(null);
+  useEffect(() => {
+    activeChoiceCardDraftRef.current = null;
+  }, [chat?.id]);
   /** A share asked for from the remix note while its game was not in the viewer. */
   const pendingShareRef = useRef<{ chatId: string; artifactId: string; at: number } | null>(null);
   useEffect(() => {
@@ -1996,13 +2003,15 @@ export function ConversationStream({
       const isPickedQuickStart = Boolean(
         quickStartPromptRef.current && rawBody.trim() === quickStartPromptRef.current,
       );
-      const isBlankDesignHtmlMode =
-        (activeMode?.id === 'design' && activeModeOptions.designFormat === 'html')
+      const isBlankDesignMode =
+        activeMode?.id === 'design'
         || activeMode?.id === 'website'
         || activeMode?.id === 'deck'
         || activeMode?.id === 'document';
       const isBlankGameMode = activeMode?.id === 'game' && !activeModeOptions.gameTemplate;
-      const isEligibleCreativeAlignMode = isBlankGameMode || isBlankDesignHtmlMode || activeMode === null;
+      const isBlankMotionMode = activeMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model';
+      const isEligibleCreativeAlignMode =
+        isBlankGameMode || isBlankDesignMode || isBlankMotionMode || activeMode === null;
       const enableCreativeAlign =
         isFirstTurnBlankChat
         && outgoingAttachments.length === 0
@@ -2010,36 +2019,80 @@ export function ConversationStream({
         && !isPickedQuickStart
         && !pendingHiddenInstructionsRef.current
         && isEligibleCreativeAlignMode;
+      const activeCardDraft =
+        !isRunning && !editingQueuedId && activeChoiceCardDraftRef.current?.isDirty
+          ? activeChoiceCardDraftRef.current
+          : null;
+      const matchedCardOrigin = activeCardDraft && chat?.messages.length
+        ? findChoiceCardOriginTurn(chat.messages, activeCardDraft.card.id)
+        : {};
+      const canMergeChoiceCardDraft = Boolean(
+        activeCardDraft
+        && matchedCardOrigin.cardMessage?.choiceCard
+        && !matchedCardOrigin.cardMessage.choiceCard.submitted,
+      );
+      let outgoingBody = rawBody;
+      let mergedChoiceCardResponse: SuperAgentChoiceCardResponse | undefined;
+      let effectiveModeId = activeMode?.id;
+      let effectiveContextTags = contextTags;
+      let effectiveHiddenInstructions = hiddenInstructions;
+      if (canMergeChoiceCardDraft && activeCardDraft) {
+        const summaryLines = summarizeChoiceCardSelections(activeCardDraft.card, activeCardDraft.selections)
+          .map(item => `- ${item.groupLabel}: ${item.optionLabels.join(', ')}`);
+        if (summaryLines.length > 0) {
+          outgoingBody = `${rawBody}\n\n${t('Proceed with these choices:')}\n${summaryLines.join('\n')}`;
+        }
+        mergedChoiceCardResponse = {
+          cardId: activeCardDraft.card.id,
+          selections: activeCardDraft.selections,
+          generateConceptArt: false,
+          usedDefaults: false,
+        };
+        if (!effectiveModeId && matchedCardOrigin.originUser?.mode) {
+          effectiveModeId = matchedCardOrigin.originUser.mode;
+        }
+        if (!effectiveContextTags?.length && matchedCardOrigin.originUser?.contextTags?.length) {
+          effectiveContextTags = matchedCardOrigin.originUser.contextTags;
+        }
+        if (!effectiveHiddenInstructions && matchedCardOrigin.originUser?.hiddenInstructions?.trim()) {
+          effectiveHiddenInstructions = matchedCardOrigin.originUser.hiddenInstructions;
+        }
+        activeChoiceCardDraftRef.current = null;
+      }
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
       if (isImmediateTurn) {
         setPendingSubmission({
           id: `optimistic-${Date.now()}`,
-          text: rawBody,
+          text: outgoingBody,
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           attachments: outgoingAttachments,
-          contextTags,
+          contextTags: effectiveContextTags,
           startedAt: Date.now(),
         });
         followRef.current = true;
       }
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
-        const ok = await onSend(rawBody, {
+        const ok = await onSend(outgoingBody, {
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           overrideAttachments: outgoingAttachments,
-          ...(hiddenInstructions ? { hiddenInstructions } : {}),
-          ...(contextTags?.length ? { contextTags } : {}),
-          ...(activeMode ? { mode: activeMode.id } : {}),
+          ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+          ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
+          ...(effectiveModeId ? { mode: effectiveModeId } : {}),
           ...(activeMode?.id === 'coding' && activeModeOptions.codingWorkdir.trim()
             ? { workingDir: activeModeOptions.codingWorkdir.trim() }
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
+          ...(mergedChoiceCardResponse ? { choiceCardResponse: mergedChoiceCardResponse } : {}),
           interactionTrack: enableCreativeAlign ? 'creative-align' : 'direct',
           supportsChoiceCard: enableCreativeAlign,
         });
         if (!ok) {
+          if (canMergeChoiceCardDraft && activeCardDraft) {
+            activeChoiceCardDraftRef.current = activeCardDraft;
+          }
           restoreComposerDraft(draftSnapshot);
         }
       } finally {
@@ -2558,6 +2611,7 @@ export function ConversationStream({
                 keepDraftAttachments: true,
               })}
               onSubmitChoiceCard={submission => {
+                activeChoiceCardDraftRef.current = null;
                 const { originUser } = findChoiceCardOriginTurn(displayChat.messages, submission.response.cardId);
                 return onSend(submission.text, {
                   ...(originUser?.mode ? { mode: originUser.mode } : {}),
@@ -2568,6 +2622,9 @@ export function ConversationStream({
                   choiceCardResponse: submission.response,
                   keepDraftAttachments: true,
                 });
+              }}
+              onChoiceCardDraftChange={draft => {
+                activeChoiceCardDraftRef.current = draft;
               }}
               agentRecovery={authRecovery}
               onSignInAgent={signInTarget ? () => setSignInAgentId(signInTarget.id) : undefined}

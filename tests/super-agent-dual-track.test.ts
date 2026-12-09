@@ -11,6 +11,7 @@ import {
 import {
   extractSuperAgentChoiceCardFromText,
   hasReferenceUrl,
+  hasStreamingChoiceCardFence,
   isClearClassicGenrePrompt,
   resolveSuperAgentTurnTrack,
   sanitizeSuperAgentChoiceCard,
@@ -67,7 +68,11 @@ test('dual-track resolver locks eval/failFast/template/remix/follow-up/handoff/U
   assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, hasExternalHandoff: true }).interactionTrack, 'direct');
   assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, promptText: 'Make a game like https://example.com/demo' }).interactionTrack, 'direct');
   assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, isCoding: true, mode: 'coding' }).interactionTrack, 'direct');
-  assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, mode: 'motion', resolvedIntent: 'video' }).interactionTrack, 'direct');
+  assert.equal(resolveSuperAgentTurnTrack({ ...blankGameBase, mode: 'audio', resolvedIntent: 'audio' }).interactionTrack, 'direct');
+  assert.deepEqual(resolveSuperAgentTurnTrack({ ...blankGameBase, mode: 'motion', resolvedIntent: 'video' }), {
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
 
   // Clear classic genres lock direct (both EN and ZH), while open-ended genres remain creative-align.
   for (const classic of [
@@ -623,7 +628,10 @@ test('SuperAgentConversations strips streaming choice-card fences from live read
   const liveAssistant = liveSnapshot.messages.find(m => m.role === 'assistant');
   assert.ok(liveAssistant);
   assert.equal(liveAssistant.text, 'Pick a direction before I build:');
+  assert.equal(liveAssistant.choiceCardStreaming, true);
   assert.doesNotMatch(liveAssistant.text, /opendesign-choice-card|stream-card-1/);
+  assert.equal(hasStreamingChoiceCardFence('Intro\n```opendesign-choice-card\n{"id":"x"'), true);
+  assert.equal(hasStreamingChoiceCardFence('Plain code:\n```ts\nconst x = 1;\n```'), false);
 
   releaseMidStream();
   const completed = await manager.waitForChat(chat.id);
@@ -631,6 +639,7 @@ test('SuperAgentConversations strips streaming choice-card fences from live read
   assert.equal(completed.state, 'idle');
   assert.equal(finalAssistant?.text, 'Pick a direction before I build:');
   assert.equal(finalAssistant?.choiceCard?.id, 'stream-card-1');
+  assert.equal(finalAssistant?.choiceCardStreaming, undefined);
 
   // 2) Interrupted/truncated Turn 1 strips unclosed choice-card JSON from persisted message text.
   mode = 'truncated-error';

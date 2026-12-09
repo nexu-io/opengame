@@ -5,6 +5,7 @@ import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import {
   describeSuperAgentApproval,
   gameValidationPassed,
+  hasStreamingChoiceCardFence,
   matchesSuperAgentMonetizationError,
   normalizeOpenMotionToolName,
   resolveCanonicalGameToolAction,
@@ -29,7 +30,7 @@ import {
 } from '../../../shared/super-agent';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RemixIcon, Sparkle } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
@@ -50,10 +51,10 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
-import { ChoiceCard, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
+import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
 
-export type { SuperAgentChoiceCardSubmit };
+export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
   id: string;
@@ -67,6 +68,7 @@ type TurnGroup = {
   actionCards: SuperAgentActionCard[];
   tuningCards: SuperAgentTuningCard[];
   hasRunning: boolean;
+  hasStreamingChoiceCard: boolean;
   hasFailure: boolean;
   durationMs?: number;
 };
@@ -233,8 +235,10 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
     const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
     const workItems = group.rest.filter(isWorkItem);
     const allAssistant = group.rest.filter(
-      m => m.role === 'assistant' && (m.text.trim() || Boolean(m.choiceCard) || !m.artifactIds?.length),
+      m => m.role === 'assistant' && (m.text.trim() || Boolean(m.choiceCard) || Boolean(m.choiceCardStreaming) || !m.artifactIds?.length),
     );
+    const hasStreamingChoiceCard = isCurrentRunningTurn
+      && allAssistant.some(m => !m.choiceCard && (Boolean(m.choiceCardStreaming) || hasStreamingChoiceCardFence(m.text)));
 
     let lastWorkIdx = -1;
     for (let i = group.rest.length - 1; i >= 0; i -= 1) {
@@ -384,6 +388,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       actionCards,
       tuningCards,
       hasRunning,
+      hasStreamingChoiceCard,
       hasFailure: hasUnrecoveredFailure,
       durationMs,
     };
@@ -2234,6 +2239,7 @@ export function ExecutionTimeline({
   onApprove,
   onContinue,
   onSubmitChoiceCard,
+  onChoiceCardDraftChange,
   agentRecovery,
   onSignInAgent,
   onSwitchAgent,
@@ -2267,6 +2273,7 @@ export function ExecutionTimeline({
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
+  onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
   agentRecovery?: SuperAgentAuthRecovery;
   onSignInAgent?: () => void;
@@ -2642,12 +2649,25 @@ export function ExecutionTimeline({
                               isLatestTurn={isLastTurn}
                               disabled={busy || sending || Boolean(chat.approvals?.length)}
                               onSubmit={onSubmitChoiceCard}
+                              onDraftChange={isLastTurn ? onChoiceCardDraftChange : undefined}
                             />
                           )}
                         </div>
                       </article>
                     );
                   })}
+
+                  {isActiveTurn && turn.hasStreamingChoiceCard && !turn.assistantItems.some(m => Boolean(m.choiceCard)) && (
+                    <div
+                      className="om-sa-choice-streaming"
+                      data-choice-card-streaming="true"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <Sparkle size={14} className="om-sa-choice-streaming-icon" aria-hidden="true" />
+                      <span>{t('Preparing direction choices…')}</span>
+                    </div>
+                  )}
 
                   {isLastTurn && lastTurnActionCards.length > 0 && (!isActiveTurn || turn.assistantItems.length > 0) && (
                     <div className="om-sa-action-cards">
