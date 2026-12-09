@@ -3,6 +3,8 @@ import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type 
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
 import { parseWebMcpTrackingReport } from '../routes/webmcp-tracking.ts';
 import { RedisPublishApprovalStore } from '../services/publish-approval.ts';
+import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
+import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
@@ -5866,6 +5868,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const catalogFilmstripBakeState = new RedisCatalogFilmstripBakeState(redisCmd);
   // Replicas keep separate Prism caches; share how to restore a publication pinned by a peer.
   setPrismPublicationIndex(new RedisPrismPublicationIndex(redisCmd));
+  // Share weighted 3D generation budget reservations across all cloud replicas and rolling restarts (OPEND-6572).
+  set3dSpendBudgetStore(new RedisSpend3dBudgetStore(redisCmd, { dataDir: cloudDataRoot(config) }));
   const rateLimiter = new RateLimiter(redisCmd);
   const authStore = createPgAuthStore(dbHandle.db);
   const authCache = createRedisAuthCache(redisCmd);

@@ -253,15 +253,15 @@ import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
 import {
   build3dBudgetCapResponse,
-  commit3dSpendSlot,
+  commit3dSpendSlotAsync,
   compute3dSpendWeight,
-  is3dSpendSlotCommitted,
+  is3dSpendSlotCommittedAsync,
   loadCapabilityCatalog,
-  reserve3dSpendSlot,
-  reset3dSpendLedger,
+  reserve3dSpendSlotAsync,
+  reset3dSpendLedgerAsync,
   resolve3dBudgetCapUnits,
   resolve3dBudgetScopeId,
-  rollback3dSpendSlot,
+  rollback3dSpendSlotAsync,
   subscribeCapabilityProgress,
 } from './capability-center.ts';
 import { resolveLocalAgent } from './local-agents.ts';
@@ -3668,7 +3668,7 @@ export class SuperAgentConversations {
       clearTimeout(timer);
       this.emitTimers.delete(id);
     }
-    reset3dSpendLedger(this.store.directory, `conv:${id}`);
+    void reset3dSpendLedgerAsync(this.store.directory, `conv:${id}`).catch(() => {});
     await this.stores.chats.remove(id);
     if (existingBeforeDelete) {
       const handoffGameId = existingBeforeDelete.externalHandoff?.projectId;
@@ -8825,7 +8825,7 @@ export class SuperAgentConversations {
         const scopeId = resolve3dBudgetScopeId(args) ?? `conv:${active.chat.id}`;
         const requestId = String(args.requestId);
         const capUnits = resolve3dBudgetCapUnits(this.options.budget3dCapUnits);
-        const slot = reserve3dSpendSlot({
+        const slot = await reserve3dSpendSlotAsync({
           workspaceDir,
           scopeId,
           requestId,
@@ -8877,7 +8877,7 @@ export class SuperAgentConversations {
       );
       if (decision.accepted === false) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
         }
         if (decision.reason === 'budget_cap_fail_fast' && budget3dCapExceeded) {
           return build3dBudgetCapResponse({
@@ -8909,12 +8909,12 @@ export class SuperAgentConversations {
       }
       if (active.stopped) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
         }
         throw new Error('Conversation stopped');
       }
       if (budget3dCapExceeded) {
-        const approvedSlot = reserve3dSpendSlot({
+        const approvedSlot = await reserve3dSpendSlotAsync({
           workspaceDir: budget3dCapExceeded.workspaceDir,
           scopeId: budget3dCapExceeded.scopeId,
           requestId: budget3dCapExceeded.requestId,
@@ -9209,12 +9209,12 @@ export class SuperAgentConversations {
             );
           }
           if (reserved3dBudget) {
-            commit3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+            await commit3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
           }
         }
       } catch (error) {
-        if (reserved3dBudget?.owned && !is3dSpendSlotCommitted(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId)) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+        if (reserved3dBudget?.owned && !(await is3dSpendSlotCommittedAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId))) {
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
         }
         if (isKernelTool && error && typeof error === 'object' && 'settingsHandoff' in error) {
           const rewritten = rewriteKernelSettingsHandoff({ settingsHandoff: (error as { settingsHandoff?: unknown }).settingsHandoff }) as { settingsHandoff?: unknown };
