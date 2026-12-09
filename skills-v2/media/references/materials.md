@@ -55,7 +55,7 @@ For newly assigned names, use this order:
 
 Supply a BCP 47 language tag, such as `zh-CN` or `en`, when creating the project. For an existing project without a saved language, set it with the guarded project-edit operation before assigning names. Change a saved language only on explicit user instruction; a single-asset exception does not change it. Later conversation or interface language changes do not change the project's naming language or translate existing names.
 
-Keep established brand, product and font spellings. Write added descriptions in the selected language: `Dia 参考视频－原声` in Chinese, `Dia reference – original audio` in English. Preserve meaningful existing names in any language unless translation is requested. For standalone assets outside a project, use the explicit naming instruction, otherwise the current request's language, then the interface language.
+Keep established brand, product and font spellings. Write added descriptions in the selected language (for example, `Dia reference – original audio` in English, or the natural equivalent in the target language). Preserve meaningful existing names in any language unless translation is requested. For standalone assets outside a project, use the explicit naming instruction, otherwise the current request's language, then the interface language.
 
 ### 3. Write a recognizable name
 
@@ -64,7 +64,7 @@ Keep established brand, product and font spellings. Write added descriptions in 
 - Keep meaningful dates, version numbers, segment ranges and other distinguishing details.
 - For a derived asset, use **source name – segment or transformation**, such as `Founder interview – 00:12–00:20` or `Product photo – transparent background`.
 - For an unnamed font, use its parsed family and distinguishing weight/style, such as `Inter 700` or `EB Garamond Italic`. Do not infer the family from a UUID.
-- If content cannot be identified confidently, use the localized media type and a short sequence, such as `音频 1` or `Audio 1`. Do not infer narration, music or a subject from the extension alone.
+- If content cannot be identified confidently, use the localized media type and a short sequence, such as `Audio 1` (or its equivalent in the target language). Do not infer narration, music or a subject from the extension alone.
 
 ### 4. Save and confirm
 
@@ -87,7 +87,6 @@ Apply this pipeline whenever the same product, person or recurring setting spans
 3. **Verify every first frame as action-ready before I2V**: inspect each prepared still before submitting video generation — confirm subject identity and key details match the anchor, aspect ratio matches the film canvas (omitting `ratio` or using `"adaptive"` where I2V follows the first frame), the subject starts in the **beginning pose** of the requested action rather than an already-finished state, and every moving part has clear space inside the frame.
 4. **Reuse one visual style anchor and plan cut bridges**: carry one concise lighting, color-temperature, lens and texture description across all shots, changing only framing, pose and action per shot. Connect shots intentionally with continuation frames, motion cuts, clean hard cuts or native transitions.
 5. **Cross-check frames side-by-side before delivery**: inspect the anchor still alongside each clip's start, mid and end frames to confirm shape, details, palette and cut continuity before polishing or exporting.
-
 ## Replacing existing shots
 
 Apply this when a template adaptation, recreation, or edit generates media to replace shots that already exist in the source film:

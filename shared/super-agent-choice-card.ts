@@ -1,3 +1,5 @@
+import type { TurnContextClarification } from './agent-turn-context.ts';
+
 export type SuperAgentInteractionTrack = 'direct' | 'creative-align';
 
 export function isSuperAgentInteractionTrack(value: unknown): value is SuperAgentInteractionTrack {
@@ -165,9 +167,6 @@ export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): Resolv
   if (input.failFastOnApproval === true) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'fail_fast_on_approval' };
   }
-  if (input.requestedSupportsChoiceCard !== true) {
-    return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'client_no_choice_card' };
-  }
   if (input.requestedTrack === 'direct') {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'explicit_direct' };
   }
@@ -201,13 +200,33 @@ export function resolveSuperAgentTurnTrack(input: ResolveTurnTrackInput): Resolv
   if (input.mode && !CREATIVE_ALIGN_MODES.has(input.mode)) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'ineligible_mode' };
   }
-  if (!input.mode && (!input.resolvedIntent || !CREATIVE_ALIGN_INTENTS.has(input.resolvedIntent))) {
+  if (
+    !input.mode
+    && input.resolvedIntent
+    && input.resolvedIntent !== 'chat'
+    && !CREATIVE_ALIGN_INTENTS.has(input.resolvedIntent)
+  ) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'ineligible_intent' };
   }
   if (isClearClassicGenrePrompt(input.promptText)) {
     return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'classic_genre' };
   }
+  if (input.requestedSupportsChoiceCard !== true) {
+    return { interactionTrack: 'direct', supportsChoiceCard: false, lockReason: 'client_no_choice_card' };
+  }
   return { interactionTrack: 'creative-align', supportsChoiceCard: true };
+}
+
+/**
+ * Maps a resolved turn track into the minimal L4 `<clarification>` guard:
+ * - omitted (`undefined`) on normal card-capable Turn 1 so the Agent decides freely per L1;
+ * - `no_card` when the client cannot render Choice Cards;
+ * - `forbid` for all hard-locked direct turns (evals, follow-ups, templates/remixes, attachments, classic genres).
+ */
+export function resolveTurnContextClarification(resolved: ResolvedTurnTrack): TurnContextClarification | undefined {
+  if (resolved.interactionTrack === 'creative-align' && resolved.supportsChoiceCard) return undefined;
+  if (resolved.lockReason === 'client_no_choice_card') return 'no_card';
+  return 'forbid';
 }
 
 function cleanText(value: unknown, maxLen: number): string | undefined {

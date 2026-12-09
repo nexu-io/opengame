@@ -51,9 +51,11 @@ test('OpenDesign 2.0 L1-L3 architecture keeps L1 tool-agnostic, isolates local h
   assert.match(l1, /editable Motion videos/);
   assert.match(l1, /Brand Kits/);
   assert.match(l1, /standalone multimodal assets \(images, video, audio, 3D\)/);
-  assert.match(l1, /Act immediately on any category cue/);
-  assert.match(l1, /without asking clarifying questions/);
+  assert.match(l1, /Skills & default-first build/);
+  assert.match(l1, /Default to building immediately/);
+  assert.match(l1, /Honor `<clarification>` in `<opendesign_turn_context>`/);
   assert.match(l1, /Bounded clarification \(max 1 turn\)/);
+  assert.match(l1, /1 recommended default pre-selected/);
   assert.match(l1, /Never ask a second clarifying round/);
   // L1 has zero hardcoded tool names and zero static deliverable routing table
   assert.doesNotMatch(l1, /\bopenmotion_[a-z0-9_]+\b/);

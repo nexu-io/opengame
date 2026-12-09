@@ -38,7 +38,7 @@ Supply JSON in this shape, replacing the example copy, dimensions, roles and can
   "displayWidth": 360,
   "roles": [{
     "name": "Opening claim — direct invitation",
-    "text": "Actual supplied words\n真实文案",
+    "text": "Actual supplied words\nSecond line of target-language copy",
     "fontSize": 180,
     "weight": 400,
     "width": 1600,

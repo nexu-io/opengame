@@ -24,9 +24,7 @@ format. Freeze type, color, page grid, margins, chart language, imagery, and
 section rhythm in the Design Spec. Record the chosen narrative structure in
 the Task Profile.
 
-Never silently omit a missing field: decide per the general orchestration
-Skill whether to enter the clarification stage, or convert the gap into an
-explicit assumption with its risk disclosed in prose.
+Fill unspecified minor profile fields with tasteful defaults and note adjustable choices at delivery; pause for clarification only when L1's bounded clarification rules apply.
 
 Quality focus: narrative coherence, one clear point per slide, readability,
 truthful data, layout fitted to content, and consistency across the deck.

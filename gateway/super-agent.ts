@@ -4,6 +4,7 @@ import {
   TURN_CONTEXT_MAX_REFERENCES,
   TURN_CONTEXT_MAX_SCREENSHOTS,
   renderTurnContext,
+  type TurnContextClarification,
   type TurnContextProject,
 } from '../shared/agent-turn-context.ts';
 import {
@@ -137,6 +138,7 @@ import {
   resolveCanonicalGameToolAction,
   resolvePaidGenerationPolicy,
   resolveSuperAgentTurnTrack,
+  resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
   stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
@@ -288,6 +290,7 @@ interface ActiveSuperAgentChat {
   failFastOnApproval?: boolean;
   interactionTrack?: SuperAgentInteractionTrack;
   supportsChoiceCard?: boolean;
+  clarificationLockReason?: string;
   allowConceptArt?: boolean;
   turnConceptArtOptedIn?: boolean;
   turnApprovalCount?: number;
@@ -3906,6 +3909,7 @@ export class SuperAgentConversations {
         ...(input.failFastOnApproval !== undefined ? { failFastOnApproval: input.failFastOnApproval } : {}),
         interactionTrack: resolvedTrack.interactionTrack,
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
+        clarificationLockReason: resolvedTrack.lockReason,
         done,
         finish,
         turnStartedAt: startedAt,
@@ -4854,6 +4858,7 @@ export class SuperAgentConversations {
       manifestAttachments: readonly SuperAgentResourceAttachment[];
       carriedDraftGameId?: string;
       shouldDetachTemplateForRemake?: boolean;
+      clarification?: TurnContextClarification;
     },
   ): Promise<string> {
     const entryMode = resolveLocalEntryMode(input.mode, active.chat.intent);
@@ -5075,6 +5080,7 @@ export class SuperAgentConversations {
 
     return renderTurnContext({
       entryMode,
+      ...(options.clarification ? { clarification: options.clarification } : {}),
       ...(turnOptions.length ? { options: turnOptions } : {}),
       ...(activeProject ? { active: activeProject } : {}),
       ...(referenceProjects.length ? { references: referenceProjects } : {}),
@@ -5268,6 +5274,7 @@ export class SuperAgentConversations {
     if (activeGameIsTemplateCopy || Boolean(carriedDraftGame) || shouldInjectRemakeDirective || Boolean(active.chat.externalHandoff)) {
       active.interactionTrack = 'direct';
       active.supportsChoiceCard = false;
+      active.clarificationLockReason = 'late_direct_guard';
       active.chat.interactionTrack = 'direct';
       active.chat.supportsChoiceCard = false;
       if (active.turnUserMessageId) {
@@ -5278,29 +5285,13 @@ export class SuperAgentConversations {
         }
       }
     }
-    active.allowConceptArt =
-      active.interactionTrack === 'creative-align' && active.supportsChoiceCard === true
-        ? await this.isConceptArtMediaAvailable(active)
-        : false;
-    if (!isCoding) {
-      if (active.interactionTrack === 'creative-align' && active.supportsChoiceCard === true) {
-        const conceptClause = active.allowConceptArt
-          ? 'You may include an optional `conceptArtOption: { "enabled": true, "defaultChecked": false, "label": "..." }` for generating 1 low-cost style-anchor image first.'
-          : 'You MUST OMIT `conceptArtOption` because paid image generation is forbidden or unavailable.';
-        taskDirectiveParts.push(
-          `Session interaction track: creative-align (supportsChoiceCard=true, conceptArtOptionAllowed=${active.allowConceptArt ? 'true' : 'false'}). If this 0->1 brief already specifies a clear gameplay loop + visual style (Game) or concrete JTBD + user flow (Design), skip the Choice Card and build immediately. Only if genuinely under-specified, respond with 1 brief intro sentence and ONE fenced \`\`\`opendesign-choice-card JSON block (1–3 groups with pre-selected defaultOptionIds, plus defaultActionLabel; ${conceptClause}) and end Turn 1 cleanly without creating or writing project files yet.`,
-        );
-      } else {
-        taskDirectiveParts.push(
-          'Session interaction track: direct (supportsChoiceCard=false). Ask ZERO upfront preference questions and do NOT emit an opendesign-choice-card block; infer unspecified defaults and execute immediately.',
-        );
-      }
-      if (active.turnConceptArtOptedIn === true && await this.isConceptArtMediaAvailable(active)) {
-        taskDirectiveParts.push(
-          'Turn 2 concept art style anchor opted in: generate 1 low-cost concept art style-anchor image via opendesign_capability_run(modality="image", ...) before other focal visuals, inspect it once, and pass its {assetId, versionId} in references for subsequent focal art so the visual direction stays unified.',
-        );
-      }
-    }
+    // Concept art opt-in switch is retired from Choice Cards; keep disabled on all new turns.
+    active.allowConceptArt = false;
+    const turnClarification = resolveTurnContextClarification({
+      interactionTrack: active.interactionTrack ?? 'direct',
+      supportsChoiceCard: active.supportsChoiceCard === true,
+      ...(active.clarificationLockReason ? { lockReason: active.clarificationLockReason } : {}),
+    });
     if (taskDirectiveParts.length > 0) {
       blocks.push(`<openmotion-task-instructions>\n${taskDirectiveParts.join('\n\n')}\n</openmotion-task-instructions>`);
     }
@@ -5322,6 +5313,7 @@ export class SuperAgentConversations {
         manifestAttachments,
         carriedDraftGameId: carriedDraftGame?.id,
         shouldDetachTemplateForRemake: shouldInjectRemakeDirective && activeGameIsTemplateCopy,
+        clarification: turnClarification,
       }));
     }
     if (active.stopped) return;

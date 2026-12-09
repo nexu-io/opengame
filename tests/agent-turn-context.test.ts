@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isMountableProjectId, projectMountPath } from '../shared/agent-projects.ts';
-import { renderTurnContext, TURN_CONTEXT_MAX_BYTES, type TurnContextProject } from '../shared/agent-turn-context.ts';
+import { renderTurnContext, resolveTurnClarificationGuard, TURN_CONTEXT_MAX_BYTES, type TurnContextProject } from '../shared/agent-turn-context.ts';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
 
@@ -121,4 +121,36 @@ test('over budget, descriptions are cut first and controls next; everything else
   assert.match(block, /<title>(标){40}<\/title>/);
   assert.ok((block.match(/<controls>(c+)<\/controls>/)?.[1].length ?? 160) <= 160);
   assert.ok(!block.includes('<description>' + '长'.repeat(2000)));
+});
+
+test('optional <clarification> guard renders only when set and survives over-budget trimming', () => {
+  assert.equal(renderTurnContext({ entryMode: 'game' }), '<opendesign_turn_context><entry_mode>game</entry_mode></opendesign_turn_context>');
+  assert.equal(
+    renderTurnContext({ entryMode: 'super-agent', clarification: 'no_card' }),
+    '<opendesign_turn_context><entry_mode>super-agent</entry_mode><clarification>no_card</clarification></opendesign_turn_context>',
+  );
+  const overBudget = renderTurnContext({
+    entryMode: 'game',
+    clarification: 'forbid',
+    references: ['a', 'b', 'c', 'd', 'e'].map(id => game(id, { controls: 'c'.repeat(200), description: 'd'.repeat(2000) })),
+  });
+  assert.ok(bytes(overBudget) <= TURN_CONTEXT_MAX_BYTES);
+  assert.match(overBudget, /<entry_mode>game<\/entry_mode>\n  <clarification>forbid<\/clarification>/);
+});
+
+test('resolveTurnClarificationGuard locks eval, coding, publish, project, attachment, compaction, and follow-up turns to forbid', () => {
+  assert.equal(resolveTurnClarificationGuard({ supportsChoiceCard: true }), undefined);
+  assert.equal(resolveTurnClarificationGuard({ supportsChoiceCard: false }), 'no_card');
+  assert.equal(resolveTurnClarificationGuard({}), 'no_card');
+  for (const guard of [
+    { isEval: true },
+    { isCoding: true },
+    { isPublishTurn: true },
+    { hasActiveOrReferencedProjects: true },
+    { hasAttachments: true },
+    { isFollowUpTurn: true },
+    { hasCompactedHistory: true },
+  ]) {
+    assert.equal(resolveTurnClarificationGuard({ ...guard, supportsChoiceCard: true }), 'forbid');
+  }
 });

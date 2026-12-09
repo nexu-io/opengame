@@ -1,13 +1,13 @@
 > Written for OpenMotion; see [source and execution notes](../PROVENANCE.md).
 
-# Clean-Room Original Remake (`原创商业重制`)
+# Clean-Room Original Remake
 
 Use this workflow whenever a creator wants to transform a built-in template or reference genre into an **independent, high-craft, store-ready original game** (such as WeChat Mini Game, Douyin, TapTap H5, or software-copyright filing preparation) while preserving full gameplay enjoyment and interactive polish.
 
 ## 1. Positioning & Non-Negotiable Red Lines
 
-- **Official framing:** Always present this process as **Clean-Room Original Remake (`原创商业重制`)** — rebuilding an original title from abstract gameplay mechanics with freshly authored code, art, audio, and verifiable asset provenance.
-- **Forbidden framing:** Never call, position, or describe this workflow as "copyright laundering", "anti-plagiarism", "evading similarity checks", or `洗版权 / 防查重`.
+- **Official framing:** Always present this process as **Clean-Room Original Remake** — rebuilding an original title from abstract gameplay mechanics with freshly authored code, art, audio, and verifiable asset provenance.
+- **Forbidden framing:** Never call, position, or describe this workflow as "copyright laundering", "anti-plagiarism", or "evading similarity checks".
 - **No legal guarantee:** OpenGame is an AI authoring tool and does **not** provide legal advice, copyright clearance, or commercial compliance warranties. Every generated `COMMERCIAL_AUDIT.md` must state clearly that automated checks are technical pre-submission aids only and do not constitute legal assurance.
 - **Mandatory Fast-Path Break (All Built-In Template Copies):** Built-in templates may ship compiled third-party engine exports (e.g., Cocos Creator `cocos-js/`, `src/settings.json`, sharded `.ttf.part*` fonts, or bundled SDKs) or unmodified shared starter code/art that triggers store reskin rejections. Whenever explicit commercial release, store submission, IP hygiene, de-templating, or original remake intent is expressed on a built-in template copy, **never** deliver the template copy as-is and **never** edit copied template files in place. Start a detached project via game project creation with zero files carried over from the reference package.
 
@@ -17,12 +17,12 @@ Use this workflow whenever a creator wants to transform a built-in template or r
 - **Keep read-only Q&A read-only:** If the creator only asks whether a template carries copyright/review risk, answer honestly (optionally running read-only originality compliance audit with `triage: true` on an existing workspace project) without creating or editing game files, and offer Clean-Room Original Remake as an explicit opt-in.
 - **Audit-first triage before rewriting existing workspace games (run originality compliance audit with `triage: true` and `chinaStore` as needed):**
   - **Green (`status="clean"`, zero template/IP/font/store findings):** Do **not** rewrite; proceed directly to Studio's platform export/publish panel. (Triage mode skips failing solely on a missing `provenance.json` for already-clean scratch games, matching Studio's Publish panel.)
-  - **Yellow (`status="needs-compliance"`, clean source and art, missing only lightweight store UI/hygiene such as opening `健康游戏忠告`, CADPA `8+/12+/16+` modal, Simplified Chinese strings, or size/runtime hygiene):** Patch surgically in place **without** altering gameplay or replacing the creator's art, re-run static validation and originality compliance audit (with `triage: true` and `chinaStore: true`), and restore status via game status update (`status: "ready"`).
+  - **Yellow (`status="needs-compliance"`, clean source and art, missing only lightweight store UI/hygiene such as opening China Health Gaming Advisory, CADPA `8+/12+/16+` modal, Simplified Chinese localization when targeting China stores, or size/runtime hygiene):** Patch surgically in place **without** altering gameplay or replacing the creator's art, re-run static validation and originality compliance audit (with `triage: true` and `chinaStore: true`), and restore status via game status update (`status: "ready"`).
   - **Red (`status="template-risk"`, compiled engine residue, high template overlap, unlicensed fonts, external CDNs, or protected IP):** Warn clearly with the specific audit `reasons`, **never silently overwrite the existing project**, and after explicit user confirmation detach into a new project via game project creation while **preserving the creator's intentional theme/balance customizations and original user-uploaded art**.
 - **Honest platform alignment scope:**
   - *Universal clean-room foundation (covered):* Independent modular code, original art/audio, `provenance.json`, 8-pillar (9-pillar with `chinaStore: true`) server-side automated self-audit, and Studio's built-in publish/export flows.
-  - *WeChat Mini Game (partial — sandbox verified, real DevTools submission still required):* DOM-free `wechat-minigame/game.js`, capsule clearance, `wx.onHide`/`wx.onAudioInterruptionBegin` lifecycle, and `WXImage` readiness checks align with public WeChat developer docs; real device testing, official `游戏深度保护`, WeChat DevTools upload, ICP filing, and human review remain mandatory via Game Studio's Publish → WeChat Mini Game flow.
-  - *Douyin Mini Game (adapter not yet included):* Shares the universal clean-room base, but Douyin's `tt.*` runtime, mandatory sidebar revisit (`tt.navigateToScene`), exact-title software copyright (`软著`), and strict manual anti-reskin review require dedicated Douyin adaptation beyond this base workflow.
+  - *WeChat Mini Game (partial — sandbox verified, real DevTools submission still required):* DOM-free `wechat-minigame/game.js`, capsule clearance, `wx.onHide`/`wx.onAudioInterruptionBegin` lifecycle, and `WXImage` readiness checks align with public WeChat developer docs; real device testing, official Game Deep Protection, WeChat DevTools upload, ICP filing, and human review remain mandatory via Game Studio's Publish → WeChat Mini Game flow.
+  - *Douyin Mini Game (adapter not yet included):* Shares the universal clean-room base, but Douyin's `tt.*` runtime, mandatory sidebar revisit (`tt.navigateToScene`), exact-title software copyright registration, and strict manual anti-reskin review require dedicated Douyin adaptation beyond this base workflow.
 
 ## 2. Five-Stage Clean-Room Pipeline (Quality × Review Readiness)
 
@@ -40,7 +40,7 @@ Enforce a strict **Clean-Room Wall** between reference study and production **wh
 
 ### Stage 2 — Four-Axis Anti-Reskin Blueprint & Asset Plan (`design/remake-plan.md`, `design/style.md`, `design/assets.csv`)
 
-To pass human platform review without looking like a thin reskin ("同质化/换皮"), explicitly lock **all four divergence axes** in `design/remake-plan.md`:
+To pass human platform review without looking like a thin reskin or clone, explicitly lock **all four divergence axes** in `design/remake-plan.md`:
 
 1. **Cross-theme world & character silhouettes:** Reject near-clone swaps. Pick a visually unmistakable fantasy, cast, and enemy roster.
 2. **Distinct palette & lighting hierarchy:** Write `design/style.md` with an unmistakably different color temperature, ground-to-signal contrast, and art medium.
@@ -65,14 +65,14 @@ Build the playable game from scratch inside a newly created workspace project (g
 3. **Store-safe technical hygiene:**
    - Keep total publishable bundle **≤ 4 MB** (WeChat Mini Game main package ceiling).
    - **Zero direct or indirect `eval()`, `(0, eval)()`, `new Function()`, or `document.write()`**.
-   - **Zero dead/placeholder buttons:** Never leave fake store/leaderboard/share buttons or `敬请期待` / `coming soon` / `TODO` / `alert()` stubs.
+   - **Zero dead/placeholder buttons:** Never leave fake store/leaderboard/share buttons or `"coming soon"` / `"TODO"` / localized placeholder / `alert()` stubs.
    - **Top-right capsule safe zone:** On portrait views, keep interactive HUD controls clear of the top-right `104×48` logical-px WeChat capsule area.
    - **Commercial-safe typography:** Default to OS system font stacks (`system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`). Only bundle custom font files if verified free-commercial open-source (e.g., SIL OFL 1.1 / Apache 2.0) with an included `LICENSE`/`OFL.txt` file and `provenance.json` declaration.
    - **Zero unauthorized external links:** No third-party CDNs, external font stylesheets, ad networks, or tracking beacons.
    - **China Store Splash & Lifecycle Compliance (mandatory when targeting WeChat / TapTap China / Douyin):**
-     - Render visible heading `健康游戏忠告` + exact 48-character notice (`抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。`) on the opening/title screen (both Web and WeChat Canvas).
-     - Render a clickable **CADPA age-rating badge (`8+` / `12+` / `16+`)** on the opening screen that opens a modal displaying the official age-rating notice (`适龄提示说明` + `周岁` copy).
-     - Localize primary UI, buttons, HUD, and settlement screens into **Simplified Chinese**; never use real currency symbols (`￥`/`¥`/`RMB`/`USD`/`$X.XX`) or inducement-share / advertising-law superlative copy (`分享到群`, `提现`, `折版`, `最高级`).
+     - Render the visible official **China Health Gaming Advisory** heading and exact statutory 48-character Simplified Chinese notice on the opening/title screen (both Web and WeChat Canvas).
+     - Render a clickable **CADPA age-rating badge (`8+` / `12+` / `16+`)** on the opening screen that opens a modal displaying the official Simplified Chinese age-rating notice (with age-eligibility copy).
+     - Localize primary UI, buttons, HUD, and settlement screens into **Simplified Chinese**; never use real currency symbols (`RMB`/`USD`/`$X.XX` or currency glyphs) or inducement-share / advertising-law superlative copy (such as "share to group", "cash out", "discounted build", or "best/top-tier").
      - In WeChat Mini Game ports (`wechat-minigame/game.js`), wire `wx.onHide`, `wx.onShow`, `wx.onAudioInterruptionBegin`, and `wx.onAudioInterruptionEnd`, and guard `wx.createImage()` draws with `(img.naturalWidth || img.width) > 0 && img.complete !== false`.
 
 ### Stage 4 — Provenance Manifest & Server-Side Automated Compliance Audit
@@ -82,7 +82,7 @@ Maintain `provenance.json` at project root covering **100% of publishable client
 ```json
 {
   "schemaVersion": 1,
-  "project": { "id": "my-original-slug", "title": "Original Title", "titleZh": "原创中文名", "remakeMethod": "clean-room-original-remake" },
+  "project": { "id": "my-original-slug", "title": "Original Title", "titleZh": "<Original Simplified Chinese Title>", "remakeMethod": "clean-room-original-remake" },
   "fonts": [{ "family": "system-ui, sans-serif", "type": "system-safe", "license": "OS-provided system font stack" }],
   "files": [
     { "path": "index.html", "category": "code", "origin": "original-authored", "license": "Proprietary-Creator-Original", "authorOrTool": "Clean-room scratch authorship", "sha256": "<64-hex>", "notes": "9:16 entry shell" }
@@ -104,8 +104,8 @@ Require **8/8 PASS** (or **9/9 PASS** with `chinaStore: true`), zero blocking fi
 5. **Provenance coverage (`provenance-coverage`):** 100% publishable file coverage in `provenance.json` with valid clean origins, licenses, and matching 64-hex SHA-256 digests.
 6. **JS AST / Token structural similarity (`ast-code-similarity`):** Normalized Acorn token-shingle check (< 20% structural overlap).
 7. **Perceptual image similarity (`image-perceptual-dedup`):** 64-bit dHash perceptual check via local `sharp` (Hamming distance > 6/64).
-8. **Platform & store review readiness (`platform-review-readiness`):** Publishable size ≤ 4 MB, valid `index.html`, zero `eval`/`new Function`/`document.write`, zero `敬请期待`/`coming soon`/`TODO`/bare `alert()` UI stubs, and zero raw OS emoji sprite slop.
-9. **China store compliance (`china-store-readiness`, when `chinaStore: true`):** Opening `健康游戏忠告` + 48 chars, clickable CADPA badge/modal, Simplified Chinese title & UI (DOM + Canvas), zero real-currency/inducement copy, and WeChat lifecycle handlers.
+8. **Platform & store review readiness (`platform-review-readiness`):** Publishable size ≤ 4 MB, valid `index.html`, zero `eval`/`new Function`/`document.write`, zero `"coming soon"`/`"TODO"`/localized placeholder/bare `alert()` UI stubs, and zero raw OS emoji sprite slop.
+9. **China store compliance (`china-store-readiness`, when `chinaStore: true`):** Opening China Health Gaming Advisory heading + statutory 48-character notice, clickable CADPA badge/modal, Simplified Chinese title & UI (DOM + Canvas), zero real-currency/inducement copy, and WeChat lifecycle handlers.
 
 ### Stage 5 — Feel Parity Verification, Visual Polish & Delivery
 
@@ -117,5 +117,5 @@ Require **8/8 PASS** (or **9/9 PASS** with `chinaStore: true`), zero blocking fi
 3. Capture the game-only cover via cover capture, update localized metadata (`en` + `zh-CN`) via game metadata update, call game status update (`status: "ready"`), and present the finished game via preview opening.
 4. **Publishing & Platform Guidance:**
    - Direct the creator to Game Studio's right-hand **Publish** panel for platform packaging and submission (WeChat Mini Game, TapTap H5, Douyin Mini Game, or OpenDesign web share link).
-   - Recommended China indie launch order: **WeChat Mini Game ≈ TapTap H5 → Douyin Mini Game** (Douyin requires exact-title software copyright `软著` before review, zero external traffic diversion, zero fake ad stubs). For WeChat uploads, recommend WeChat DevTools' official **Game Deep Protection (`游戏深度保护`)**.
+   - Recommended China indie launch order: **WeChat Mini Game ≈ TapTap H5 → Douyin Mini Game** (Douyin requires exact-title software copyright registration before review, zero external traffic diversion, zero fake ad stubs). For WeChat uploads, recommend WeChat DevTools' official **Game Deep Protection**.
 5. In the final handoff, summarize the original theme, preserved gameplay & Signature Twist, `COMMERCIAL_AUDIT.md` pass summary, and restate clearly that the audit assists technical pre-checks without constituting legal counsel or compliance guarantees.
