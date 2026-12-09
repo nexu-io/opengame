@@ -823,3 +823,77 @@ test('pilot turn: NUL characters are removed from what Pilot receives; a NUL-onl
   assert.deepEqual(await runPilotTurn(empty.turn, { requestId: 'req-1', text: '\0' }, empty.deps), { state: 'failed', error: PILOT_MESSAGES.emptyMessage });
   assert.equal(empty.pilot.sends.length, 0);
 });
+
+test('pilot turn: explicit game attachment outranks visible activeArtifactId in turnContext and publish guard honors visible dual-game target (OPEND-6599)', async () => {
+  const { pilot, turn, deps } = setup({
+    session: {
+      game: { gameId: 'g1', shelfProjectId: 'shelf-g1' },
+      projects: [
+        { studio: 'game', projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw', addedAt: 1 },
+        { studio: 'game', projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw', addedAt: 2 },
+      ],
+    },
+  });
+  turn.chat.artifacts.push(
+    { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+    { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+  );
+  turn.chat.activeArtifactId = 'game:g2@2';
+  turn.chat.messages.push({
+    id: turn.turnUserMessageId,
+    role: 'user',
+    text: 'Update cover for Game One',
+    createdAt: 1,
+    attachments: [{ id: 'g1', kind: 'game-project', title: 'Game One' }],
+  });
+  deps.readGame = async gameId => ({ ...game, title: gameId === 'g1' ? 'Game One' : 'Game Two' });
+
+  const result = await runPilotTurn(turn, { requestId: 'req-attach-g1', text: 'Update cover for Game One' }, deps);
+  assert.equal(result.state, 'idle');
+  const sent = pilot.sends[0].text;
+  const activeBlock = /<active_project[\s\S]*?<\/active_project>/.exec(sent)?.[0] ?? '';
+  assert.match(activeBlock, /\bg1\b/);
+  assert.doesNotMatch(activeBlock, /\bg2\b/);
+
+  // Publish selection for visible g1 succeeds even if stale session.gameId still points to g2.
+  const publishOk = setup({
+    session: {
+      game: { gameId: 'g1', shelfProjectId: 'shelf-g1' },
+      projects: [
+        { studio: 'game', projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw', addedAt: 1 },
+        { studio: 'game', projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw', addedAt: 2 },
+      ],
+    },
+  });
+  publishOk.turn.chat.artifacts.push(
+    { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+    { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+  );
+  publishOk.turn.chat.remote = { session: { seq: 1, gameId: 'g2', modelProvider: 'vela', modelId: 'm', instructionsVersion: 1, mounts: [] } };
+  publishOk.turn.chat.activeArtifactId = 'game:g1@4';
+  publishOk.turn.chat.messages.push({
+    id: publishOk.turn.turnUserMessageId,
+    role: 'user',
+    text: 'Publish Game One',
+    createdAt: 2,
+    attachments: [{ id: 'g1', kind: 'game-project', title: 'Game One', publishTarget: 'taptap' }],
+  });
+  publishOk.deps.appOrigin = 'https://app.opengame.test';
+  publishOk.deps.readGame = async gameId => ({ ...game, title: gameId === 'g1' ? 'Game One' : 'Game Two' });
+  assert.equal((await runPilotTurn(publishOk.turn, { requestId: 'req-pub-g1', text: 'Publish Game One' }, publishOk.deps)).state, 'idle');
+
+  // Publishing an unrelated game outside the conversation is still rejected.
+  const publishForeign = setup();
+  publishForeign.turn.chat.remote = { session: { seq: 1, gameId: 'g2', modelProvider: 'vela', modelId: 'm', instructionsVersion: 1, mounts: [] } };
+  publishForeign.turn.chat.messages.push({
+    id: publishForeign.turn.turnUserMessageId,
+    role: 'user',
+    text: 'Publish Foreign',
+    createdAt: 3,
+    attachments: [{ id: 'g-foreign', kind: 'game-project', title: 'Foreign', publishTarget: 'taptap' }],
+  });
+  assert.deepEqual(
+    await runPilotTurn(publishForeign.turn, { requestId: 'req-pub-foreign', text: 'Publish Foreign' }, publishForeign.deps),
+    { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' },
+  );
+});

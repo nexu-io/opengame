@@ -1321,6 +1321,7 @@ function queuedItemToTurnInput(
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
+    ...(item.activeArtifactId ? { activeArtifactId: item.activeArtifactId } : {}),
     ...(followUpBehavior ? { followUpBehavior } : {}),
   };
 }
@@ -4721,7 +4722,12 @@ export class SuperAgentConversations {
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
-      if (typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
+      const hasExplicitProjectAttachment = Boolean(
+        input.attachments?.some(
+          item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+        ),
+      );
+      if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
         const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
         if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
       }
@@ -5164,6 +5170,7 @@ export class SuperAgentConversations {
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+          ...(input.activeArtifactId?.trim() ? { activeArtifactId: input.activeArtifactId.trim() } : {}),
           createdAt: now,
           updatedAt: now,
         };

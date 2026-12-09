@@ -719,6 +719,7 @@ export type SuperAgentQueuedMessage = {
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
+  activeArtifactId?: string;
   createdAt: number;
   updatedAt: number;
 };
