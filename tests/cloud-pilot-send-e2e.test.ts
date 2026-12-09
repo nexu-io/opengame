@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { gameProjectsFor } from '../game-projects.ts';
 import { createCloudBridge } from '../gateway/cloud-bridge.ts';
@@ -14,6 +15,8 @@ import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
 import { AmrPilotAuthClient } from '../src/auth/amr-pilot-auth.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
+import type { SuperAgentChat } from '../shared/super-agent.ts';
+import { applyChatPatch } from '../shared/super-agent-stream.ts';
 import { fixture } from './fixtures.ts';
 
 /** A Pilot authorization that hands every turn the same client and a grant that needs no AMR. */
@@ -23,7 +26,7 @@ const testPilotAccess = (client: unknown) => {
   return { sessionKey: 'session-test', open: async () => lease(), adopt: async () => lease(), discard: async () => {} };
 };
 
-type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any };
+type Received = { sessionId: string; requestId: string; text: string; mediaPolicy?: unknown; recordOnDisk: any };
 type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
 type Mount = { name: string; shelfProjectId: string; path: string; writable: boolean };
 type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; projects?: ProjectInput[] };
@@ -123,7 +126,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     if (req.method === 'POST') {
       const body = await readBody(req);
       if (typeof body.text !== 'string' || body.text.includes('\0')) return reply(res, 400, { error: { code: 'invalid_request' } });
-      received.push({ sessionId, requestId: body.requestId, text: body.text, recordOnDisk: await readRecord() });
+      received.push({ sessionId, requestId: body.requestId, text: body.text, mediaPolicy: body.mediaPolicy, recordOnDisk: await readRecord() });
       if (!inputs.has(body.requestId)) inputs.set(body.requestId, body.text);
       return reply(res, 200, { commandId: `cmd-${body.requestId}` });
     }
@@ -542,5 +545,401 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     await new Promise<void>(resolve => app.close(() => resolve()));
     await new Promise<void>(resolve => pilot.server.close(() => resolve()));
     process.env = saved;
+  }
+}));
+
+/** Subscribes to a SuperAgentConversations SSE stream in-memory and replays full + patched snapshots. */
+async function observeChatStream(service: SuperAgentConversations, chatId: string, onChat: (chat: SuperAgentChat) => void): Promise<() => void> {
+  let current: SuperAgentChat | undefined;
+  const fakeRes = Object.assign(new EventEmitter(), {
+    destroyed: false,
+    writableEnded: false,
+    writableLength: 0,
+    writeHead() {},
+    end() {
+      this.writableEnded = true;
+      this.destroyed = true;
+    },
+    write(chunk: string) {
+      for (const frame of String(chunk).split('\n\n')) {
+        const event = /^event: (.+)$/m.exec(frame)?.[1];
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        if (!data) continue;
+        let parsed: unknown;
+        try { parsed = JSON.parse(data); } catch { continue; }
+        if (event === 'chat-patch') {
+          const next = current && applyChatPatch(current, parsed as Parameters<typeof applyChatPatch>[1]);
+          if (!next) continue;
+          current = next;
+        } else {
+          current = parsed as SuperAgentChat;
+        }
+        onChat(current);
+      }
+      return true;
+    },
+  });
+  await service.subscribe(chatId, fakeRes as unknown as ServerResponse);
+  return () => {
+    fakeRes.writableEnded = true;
+    fakeRes.destroyed = true;
+    fakeRes.emit('close');
+  };
+}
+
+test('cloud turn: mediaPolicy reaches Pilot via compat client and PAID_GENERATION_FORBIDDEN yields no action card or stuck media job', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store, { paidGenerationPolicy: 'forbid' });
+  const observedLiveJobs: unknown[][] = [];
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{
+        id: 'cap-forbid',
+        name: 'opendesign_capability_run',
+        arguments: { requestId: 'req-forbid-1', capabilityId: 'text-to-image', modality: 'image', filename: 'assets/hero.png', prompt: 'Hero' },
+      }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: 'cap-forbid',
+      name: 'opendesign_capability_run',
+      outcome: 'failed',
+      text: JSON.stringify({
+        ok: false,
+        category: 'policy',
+        code: 'PAID_GENERATION_FORBIDDEN',
+        error: 'Paid media generation is disabled for this turn.',
+      }),
+    },
+  ]);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({});
+    const unsub = await observeChatStream(service, chat.id, snapshot => {
+      if (snapshot.turnActivity?.liveMediaJobs) {
+        observedLiveJobs.push(snapshot.turnActivity.liveMediaJobs);
+      }
+    });
+    try {
+      await service.start(chat.id, { requestId: 'req-forbid', text: 'Create a game without paid assets' }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+      assert.deepEqual(pilot.received[0]?.mediaPolicy, { paidGeneration: 'forbid' });
+      const toolCard = finished.messages.find(m => m.id === 'tool:cap-forbid')?.toolEvent;
+      assert.ok(toolCard);
+      assert.equal(toolCard.status, 'failed');
+      assert.equal(toolCard.actionCard, undefined, 'policy-forbidden generation must not trigger a top-up or setup card');
+      const lastLive = observedLiveJobs.at(-1);
+      if (lastLive) {
+        assert.equal(lastLive.length, 0, 'policy-forbidden generation must clear its provisional live media job');
+      }
+    } finally {
+      unsub();
+    }
+  } finally {
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: auto-opens GameBuildWait for bound draft game, streams live media cards, saves supporting assets, and maps insufficient_quota to top_up', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  const { game: { id: gameId } } = await gameProjectsFor(store.directory).create({ prompt: 'Neon dungeon crawler', multiplayer: false });
+  const observedStates: Array<{ buildPhase?: string; liveJobs: Array<{ id: string; state: string; modality: string }> }> = [];
+
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{
+        id: 'cap-img',
+        name: 'opendesign_capability_run',
+        arguments: { requestId: 'req-hero', capabilityId: 'text-to-image', modality: 'image', filename: 'assets/hero.png', prompt: 'Neon hero' },
+      }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: 'cap-img',
+      name: 'opendesign_capability_run',
+      outcome: 'ok',
+      text: JSON.stringify({
+        ok: true,
+        job: { id: 'job-hero', requestId: 'req-hero', state: 'queued', phase: 'queued', modality: 'image', title: 'Neon hero', targetFilename: 'assets/hero.png' },
+      }),
+    },
+    {
+      progress: {
+        text: '',
+        tools: [{
+          callId: 'wait-1',
+          name: 'opendesign_job_read',
+          status: 'running',
+          text: '{"kind":"media_job_progress"}',
+          details: {
+            kind: 'media_job_progress',
+            jobs: [{ id: 'job-hero', requestId: 'req-hero', state: 'running', phase: 'generating', modality: 'image', title: 'Neon hero', targetFilename: 'assets/hero.png' }],
+          },
+        }],
+      },
+    },
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: 'wait-1', name: 'opendesign_job_read', arguments: { action: 'wait_all', jobIds: ['job-hero'] } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: 'wait-1',
+      name: 'opendesign_job_read',
+      outcome: 'ok',
+      text: JSON.stringify({
+        ok: true,
+        jobs: [{
+          id: 'job-hero',
+          requestId: 'req-hero',
+          state: 'completed',
+          phase: 'completed',
+          modality: 'image',
+          capabilityId: 'text-to-image',
+          title: 'Neon hero',
+          path: 'assets/hero.png',
+          bytes: 2048,
+          mimeType: 'image/png',
+        }],
+      }),
+    },
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{
+        id: 'cap-sfx',
+        name: 'opendesign_capability_run',
+        arguments: { requestId: 'req-sfx', capabilityId: 'sound-effects', modality: 'audio', filename: 'assets/hit.wav', prompt: 'Laser hit' },
+      }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: 'cap-sfx',
+      name: 'opendesign_capability_run',
+      outcome: 'failed',
+      text: JSON.stringify({
+        ok: false,
+        category: 'insufficient_quota',
+        code: 'insufficient_quota',
+        error: 'Insufficient credits for audio generation.',
+      }),
+    },
+  ]);
+
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'game' });
+    const unsub = await observeChatStream(service, chat.id, snapshot => {
+      const gameArt = snapshot.artifacts.find(a => a.id === `game:${gameId}`);
+      observedStates.push({
+        buildPhase: gameArt?.buildPhase,
+        liveJobs: (snapshot.turnActivity?.liveMediaJobs ?? []).map(j => ({ id: j.id, state: j.state, modality: j.modality })),
+      });
+    });
+    try {
+      await service.start(chat.id, {
+        requestId: 'req-game-media',
+        text: 'Build the neon dungeon crawler with sprites and sound effects',
+        attachments: [{ id: gameId, kind: 'game-project', title: 'Neon dungeon crawler' }],
+      }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+
+      // Server-driven build wait stage opened automatically on bound draft game without set_status("building").
+      assert.ok(observedStates.some(s => s.buildPhase === 'building'), 'build wait stage opened automatically for bound draft game');
+      assert.equal(finished.activeArtifactId, `game:${gameId}`, 'supporting image asset must not steal focus from the game');
+
+      // Live media job progressed queued -> running -> completed.
+      assert.ok(observedStates.some(s => s.liveJobs.some(j => j.modality === 'image' && j.state === 'running')));
+      assert.ok(observedStates.some(s => s.liveJobs.some(j => j.modality === 'image' && j.state === 'completed')));
+
+      // Completed asset registered as a supporting artifact served from the game play route.
+      const supporting = finished.artifacts.find(a => a.id === `pilot-asset:${gameId}:assets/hero.png`);
+      assert.ok(supporting);
+      assert.equal(supporting.kind, 'asset-image');
+      assert.equal(supporting.url, `/motion-api/games/${gameId}/play/assets/hero.png`);
+
+      // Kernel v2 insufficient_quota maps cleanly to agent_media_balance_low top_up action card.
+      const sfxCard = finished.messages.find(m => m.id === 'tool:cap-sfx')?.toolEvent;
+      assert.equal(sfxCard?.actionCard?.kind, 'top_up');
+      assert.equal(sfxCard?.actionCard?.entry, 'agent_media_balance_low');
+    } finally {
+      unsub();
+    }
+  } finally {
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: remote opendesign_present presents non-game artifact directly into chat artifacts and activeArtifactId', () => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  const presentedArtifact = {
+    id: 'design:d-remote-1',
+    kind: 'design-project',
+    title: 'Launch Landing Page',
+    projectId: 'd-remote-1',
+    scenario: 'prototype',
+    url: '/api/design/projects/d-remote-1/raw/index.html',
+  };
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: 'c-pres', name: 'opendesign_present', arguments: { target: 'artifact', studio: 'design', projectId: 'd-remote-1' } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: 'c-pres',
+      name: 'opendesign_present',
+      outcome: 'ok',
+      text: JSON.stringify({ presented: true, target: 'artifact', studio: 'design', projectId: 'd-remote-1', artifact: presentedArtifact }),
+    },
+  ]);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({});
+    await service.start(chat.id, { requestId: 'req-remote-present', text: 'Show the design' }, runtime);
+    const finished = await service.waitForChat(chat.id);
+    assert.equal(finished.state, 'idle', finished.error);
+    assert.equal(finished.activeArtifactId, 'design:d-remote-1');
+    const stored = finished.artifacts.find(a => a.id === 'design:d-remote-1');
+    assert.ok(stored);
+    assert.equal(stored.title, 'Launch Landing Page');
+    assert.ok(typeof stored.presentedAt === 'number');
+  } finally {
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud turn: opendesign_present promotes a validated building Shelf-backed game and immediately transitions the right pane to playable_preview', t => fixture(async store => {
+  const saved = { ...process.env };
+  const service = new SuperAgentConversations(store);
+  const games = gameProjectsFor(store.directory);
+  const { game } = await games.create({ prompt: 'Orbital Blaster', multiplayer: false });
+  // Attach a Shelf binding and place the game in building status with validated playable content.
+  await games.status(game.id, 'building');
+  t.mock.method(games, 'get', async (id: string) => {
+    const base = await Object.getPrototypeOf(games).get.call(games, id);
+    return id === game.id ? { ...base, shelfProjectId: 'shelf-orb-1', shelfRevision: 'rev-live-1' } : base;
+  });
+  t.mock.method(games, 'validate', async () => ({ passed: true, errors: [], warnings: [] } as any));
+  t.mock.method(games, 'isUntouchedDraft', async () => false);
+  const statusOrig = Object.getPrototypeOf(games).status;
+  t.mock.method(games, 'status', async (id: string, nextStatus: any) => {
+    const updated = await statusOrig.call(games, id, nextStatus);
+    return id === game.id ? { ...updated, shelfProjectId: 'shelf-orb-1', shelfRevision: 'rev-live-1' } : updated;
+  });
+
+  const observedPhases: Array<{ id: string; buildPhase?: string }> = [];
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
+    {
+      type: 'assistant',
+      text: '',
+      calls: [{ id: 'c-present-game', name: 'opendesign_present', arguments: { target: 'artifact', studio: 'game', projectId: game.id } }],
+      usage: { input: 1, output: 1, total: 2, cost: 0 },
+      outcome: 'toolUse',
+    },
+    {
+      type: 'tool',
+      callId: 'c-present-game',
+      name: 'opendesign_present',
+      outcome: 'ok',
+      text: JSON.stringify({
+        presented: true,
+        target: 'artifact',
+        studio: 'game',
+        projectId: game.id,
+        artifact: { id: `game:${game.id}`, kind: 'game-project', title: 'Orbital Blaster', projectId: game.id, url: `/motion-api/games/${game.id}/play/index.html` },
+      }),
+    },
+  ]);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ intent: 'game' });
+    const unsub = await observeChatStream(service, chat.id, snapshot => {
+      for (const art of snapshot.artifacts) {
+        if (art.kind === 'game-project' && art.projectId === game.id) {
+          observedPhases.push({ id: art.id, buildPhase: art.buildPhase });
+        }
+      }
+    });
+    try {
+      await service.start(chat.id, {
+        requestId: 'req-promote-present',
+        text: 'Finish and present Orbital Blaster',
+        attachments: [{ id: game.id, kind: 'game-project', title: 'Orbital Blaster' }],
+      }, runtime);
+      const finished = await service.waitForChat(chat.id);
+      assert.equal(finished.state, 'idle', finished.error);
+
+      // Right pane started in building wait, then transitioned to playable_preview on opendesign_present promotion.
+      assert.ok(observedPhases.some(p => p.id === `game:${game.id}` && p.buildPhase === 'building'), 'initial building wait stage opened');
+      assert.ok(observedPhases.some(p => p.id === `game:${game.id}` && p.buildPhase === 'playable_preview'), 'opendesign_present promotion transitioned right pane to playable_preview');
+      const finalCard = finished.artifacts.find(a => a.kind === 'game-project' && a.projectId === game.id);
+      assert.equal(finalCard?.id, `game:${game.id}@rev-live-1`, 'turn end replaces unversioned preview with single pinned revision card');
+      assert.equal(finalCard?.buildPhase, 'ready');
+    } finally {
+      unsub();
+    }
+  } finally {
+    await service.close();
+    process.env = saved;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
   }
 }));
