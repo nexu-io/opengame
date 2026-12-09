@@ -70,7 +70,7 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
         defaultSkillsVersion: string | null;
       };
       assert.equal(capsDisabled.deploymentMode, 'cloud');
-      assert.deepEqual(capsDisabled.studios, ['game']);
+      assert.deepEqual(capsDisabled.studios, ['game', 'design', 'motion']);
       assert.equal(capsDisabled.features.gameArchiveImport, false);
       assert.equal(capsDisabled.features.gameArchiveExport, true);
       assert.equal(capsDisabled.features.candidateSkillsOverride, false);
@@ -136,7 +136,7 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
       // Verify effectivePilotSkills and createPilotSessions forward the candidate version to Pilot.createSession.
       assert.equal(isEvalSkillOverrideAllowed(new RuntimeEnv({})), false);
       assert.equal(isGameArchiveImportEnabled(new RuntimeEnv({})), false);
-      assert.deepEqual(CLOUD_PILOT_ENABLED_STUDIOS, ['game']);
+      assert.deepEqual(CLOUD_PILOT_ENABLED_STUDIOS, ['game', 'design', 'motion']);
       const baseSkills = configuredPilotSkills(
         new RuntimeEnv({ APP_PILOT_SKILLS_VERSION: '2026.12.05-stable' }),
       );
