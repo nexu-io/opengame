@@ -4,6 +4,7 @@ import {
   type DesktopHandoffPlanTier,
 } from '../../shared/desktop-auth-handoff.ts';
 import {
+  normalizeEffectiveWriteAccess,
   type AmrWorkspaceRole,
   type AuthContext,
   type EffectiveWriteAccess,
@@ -506,11 +507,12 @@ export class AmrIdentityClient {
     // browser sessions get full role scopes; tokens strictly intersect with live AMR role ceiling.
     // Fail-closed: when AMR reports the workspace is not writable (read_only / unknown),
     // cap effective scopes to viewer so all write/billing/export/admin scopes are stripped.
-    const isWritable = ws.effectiveWriteAccess === 'writable';
+    const effectiveWriteAccess = normalizeEffectiveWriteAccess(ws.effectiveWriteAccess);
+    const isWritable = effectiveWriteAccess === 'writable';
     const scopeRoleCeiling: WorkspaceRole = isWritable ? mappedRole : 'viewer';
     const writeAccessBlockedReason = isWritable
       ? undefined
-      : ws.effectiveWriteAccess === 'read_only'
+      : effectiveWriteAccess === 'read_only'
         ? ('workspace_read_only' as const)
         : ('workspace_write_access_unknown' as const);
     const effectiveScopes: PatScope[] =
@@ -530,7 +532,7 @@ export class AmrIdentityClient {
       amrWorkspaceMemberId: ws.workspaceMemberId,
       amrWorkspaceRole: ws.role,
       amrWorkspaceLifecycleState: ws.lifecycleState,
-      effectiveWriteAccess: ws.effectiveWriteAccess,
+      effectiveWriteAccess,
       ...(writeAccessBlockedReason ? { writeAccessBlockedReason } : {}),
       email: lookup.data.email ?? localAuth.email ?? null,
       displayName: lookup.data.name ?? localAuth.displayName,

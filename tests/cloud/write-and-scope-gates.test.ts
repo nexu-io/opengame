@@ -15,10 +15,13 @@ import {
   assertWorkspaceWritable,
   hasScope,
   isWorkspaceWritable,
+  normalizeEffectiveWriteAccess,
   type AuthContext,
   type EffectiveWriteAccess,
   type PatScope,
 } from '../../src/contracts/auth.ts';
+import { createApiApp } from '../../src/entrypoints/api.ts';
+import { createPat } from '../../src/auth/pat.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
@@ -75,12 +78,31 @@ function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
 }
 
 describe('OPEND-6663: AMR effectiveWriteAccess write gate & defense-in-depth 403 FORBIDDEN', () => {
-  it('verifyAndEnrichAuthContext caps scopes to viewer and records writeAccessBlockedReason for read_only and unknown workspaces', async () => {
-    for (const effectiveWriteAccess of ['read_only', 'unknown'] as const) {
+  it('verifyAndEnrichAuthContext normalizes missing effectiveWriteAccess to unknown, caps scopes to viewer, and records writeAccessBlockedReason', async () => {
+    assert.equal(normalizeEffectiveWriteAccess('writable'), 'writable');
+    assert.equal(normalizeEffectiveWriteAccess('read_only'), 'read_only');
+    assert.equal(normalizeEffectiveWriteAccess('unknown'), 'unknown');
+    assert.equal(normalizeEffectiveWriteAccess(undefined), 'unknown');
+    assert.equal(normalizeEffectiveWriteAccess('unexpected'), 'unknown');
+
+    for (const rawWriteAccess of ['read_only', 'unknown', undefined] as const) {
+      const expectedWriteAccess: EffectiveWriteAccess = rawWriteAccess ?? 'unknown';
       const store = new InMemoryAuthStore();
       const cache = new InMemoryAuthCache();
       const tenant = store.seedWorkspace({ displayName: 'Owner', role: 'owner' });
       (tenant.workspace as { externalWorkspaceId: string | null }).externalWorkspaceId = 'amr-ws-1';
+
+      const workspacePayload: Record<string, unknown> = {
+        workspaceId: 'amr-ws-1',
+        workspaceName: 'Team Workspace',
+        workspaceType: 'team',
+        workspaceMemberId: 'member-1',
+        role: 'owner',
+        lifecycleState: rawWriteAccess === 'read_only' ? 'frozen' : 'active',
+      };
+      if (rawWriteAccess !== undefined) {
+        workspacePayload.effectiveWriteAccess = rawWriteAccess;
+      }
 
       const client = new AmrIdentityClient({
         apiUrl: 'https://amr.example.test',
@@ -97,15 +119,7 @@ describe('OPEND-6663: AMR effectiveWriteAccess write gate & defense-in-depth 403
               email: 'owner@example.test',
               name: 'Owner',
               image: null,
-              workspace: {
-                workspaceId: 'amr-ws-1',
-                workspaceName: 'Team Workspace',
-                workspaceType: 'team',
-                workspaceMemberId: 'member-1',
-                role: 'owner',
-                lifecycleState: effectiveWriteAccess === 'read_only' ? 'frozen' : 'active',
-                effectiveWriteAccess,
-              },
+              workspace: workspacePayload,
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           ),
@@ -122,10 +136,10 @@ describe('OPEND-6663: AMR effectiveWriteAccess write gate & defense-in-depth 403
 
       const enriched = await client.verifyAndEnrichAuthContext(store, localAuth);
       assert.equal(enriched.role, 'owner');
-      assert.equal(enriched.effectiveWriteAccess, effectiveWriteAccess);
+      assert.equal(enriched.effectiveWriteAccess, expectedWriteAccess);
       assert.equal(
         enriched.writeAccessBlockedReason,
-        effectiveWriteAccess === 'read_only' ? 'workspace_read_only' : 'workspace_write_access_unknown',
+        expectedWriteAccess === 'read_only' ? 'workspace_read_only' : 'workspace_write_access_unknown',
       );
       assert.equal(isWorkspaceWritable(enriched), false);
       assert.throws(() => assertWorkspaceWritable(enriched), (err: unknown) => {
@@ -146,7 +160,11 @@ describe('OPEND-6663: AMR effectiveWriteAccess write gate & defense-in-depth 403
         'media:generate',
         'workspace:admin',
       ] as PatScope[]) {
-        assert.equal(hasScope(enriched, writeScope), false, `expected ${writeScope} stripped for ${effectiveWriteAccess}`);
+        assert.equal(
+          hasScope(enriched, writeScope),
+          false,
+          `expected ${writeScope} stripped for ${String(rawWriteAccess)}`,
+        );
       }
     }
   });
@@ -214,6 +232,61 @@ describe('OPEND-6663: AMR effectiveWriteAccess write gate & defense-in-depth 403
 
     const modelReadRes = await modelsApp.request('/motion-api/models/status');
     assert.equal(modelReadRes.status, 200);
+
+    // 2b. Legacy Studio media cancel alias: POST /motion-api/generations/:id/cancel -> 403 FORBIDDEN (defense-in-depth)
+    const cancelAuthStore = new InMemoryAuthStore();
+    const cancelTenant = cancelAuthStore.seedWorkspace({ displayName: 'Owner', role: 'owner' });
+    const pat = await createPat(
+      cancelAuthStore,
+      makeAuth({
+        workspaceId: cancelTenant.workspace.id,
+        userId: cancelTenant.user.id,
+        role: 'owner',
+        scopes: [...PAT_SCOPES],
+      }),
+      {
+        name: 'cancel-test',
+        scopes: [...PAT_SCOPES],
+      },
+    );
+    const { app: apiApp } = createApiApp({
+      config: makeConfig(),
+      db: {} as never,
+      storage: {} as never,
+      queues: {
+        enqueueExport: async () => ({}),
+        enqueueMedia: async () => ({}),
+      } as never,
+      eventBus: {
+        publish: async () => {},
+        subscribe: () => () => {},
+      } as never,
+      authStore: cancelAuthStore,
+      authCache: new InMemoryAuthCache(),
+      disableWelcomeBootstrap: true,
+      logger: SILENT_LOGGER,
+      amrIdentity: {
+        isOneTapConfigured: () => false,
+        verifyAndEnrichAuthContext: async (_store: unknown, auth: AuthContext) => ({
+          ...auth,
+          role: 'owner' as const,
+          // Deliberately retain full PAT_SCOPES to verify the route's defense-in-depth writable gate.
+          scopes: [...PAT_SCOPES],
+          effectiveWriteAccess: 'read_only' as const,
+          writeAccessBlockedReason: 'workspace_read_only' as const,
+        }),
+      } as never,
+    });
+    const legacyCancelRes = await apiApp.request('/motion-api/generations/job-1/cancel', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${pat.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(legacyCancelRes.status, 403);
+    assert.equal(((await legacyCancelRes.json()) as { code: string }).code, 'FORBIDDEN');
 
     // 3. Assets route: POST /uploads/tickets -> 403 FORBIDDEN, GET / -> 200
     const assetsApp = new Hono<AuthEnv>();
@@ -484,6 +557,54 @@ describe('OPEND-6666: Pilot Turn Token scope narrowing & restricted PAT private-
       headers: { Authorization: `Bearer ${bannedHarness.token}` },
     });
     assert.equal(bannedInspect.status, 401);
+
+    // Case D: AMR omits effectiveWriteAccess (undefined) -> normalized to unknown, write scopes stripped, writes blocked
+    const omittedHarness = setupPilotTurnHarness({
+      role: 'editor',
+      amr: async () => ({
+        kind: 'ok',
+        data: {
+          active: true,
+          status: 'active',
+          authUserId: 'auth-1',
+          appUserId: 'app-1',
+          email: null,
+          name: null,
+          image: null,
+          workspace: {
+            workspaceId: 'amr-ws-1',
+            workspaceName: 'Team',
+            workspaceType: 'team',
+            workspaceMemberId: 'm-1',
+            role: 'member',
+            lifecycleState: 'active',
+            effectiveWriteAccess: undefined as unknown as EffectiveWriteAccess,
+          },
+        },
+      }),
+    });
+    const omittedInspect = await omittedHarness.app.request('/mcp/inspect-auth', {
+      headers: { Authorization: `Bearer ${omittedHarness.token}` },
+    });
+    assert.equal(omittedInspect.status, 200);
+    const { auth: omittedAuth } = (await omittedInspect.json()) as { auth: AuthContext };
+    assert.equal(omittedAuth.effectiveWriteAccess, 'unknown');
+    assert.equal(omittedAuth.writeAccessBlockedReason, 'workspace_write_access_unknown');
+    assert.equal(isWorkspaceWritable(omittedAuth), false);
+    assert.equal(hasScope(omittedAuth, 'projects:read'), true);
+    assert.equal(hasScope(omittedAuth, 'projects:write'), false);
+    assert.equal(hasScope(omittedAuth, 'assets:write'), false);
+    assert.equal(hasScope(omittedAuth, 'exports:write'), false);
+    assert.equal(hasScope(omittedAuth, 'media:generate'), false);
+
+    const omittedMcpWrite = await omittedHarness.dispatcher.dispatch(
+      'opendesign_project_write',
+      { studio: 'game', action: 'create', requestId: 'req-omitted-1', prompt: 'Pop balloons' },
+      { auth: omittedAuth, supportsMcpAppsUi: false },
+    );
+    assert.equal(omittedMcpWrite.isError, true);
+    assert.equal((omittedMcpWrite.structuredContent?.error as { status?: number; code?: string })?.status, 403);
+    assert.equal((omittedMcpWrite.structuredContent?.error as { status?: number; code?: string })?.code, 'FORBIDDEN');
   });
 
   it('blocks restricted PAT (assets:read only) from private game search and preview while keeping public templates accessible', async () => {

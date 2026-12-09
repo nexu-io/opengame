@@ -264,7 +264,7 @@ import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-
 import { PREVIEW_BRIDGE_ASSET_RE, PREVIEW_BRIDGE_PATH } from '../studio/engine/preview-bridge.ts';
 import { BROWSER_EXPORT_VENDOR_PATH } from '../studio/routes/preview.ts';
 import { isAssetLease, renewAssetLease, resolveAssetWorkspace } from '../auth/preview-asset-lease.ts';
-import { hasMinRole, hasScope, isWorkspaceWritable, requireProgrammaticEdit, type AuthContext } from '../contracts/auth.ts';
+import { assertWorkspaceWritable, hasMinRole, hasScope, isWorkspaceWritable, requireProgrammaticEdit, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import type { PilotTurnStores } from '../contracts/pilot-turns.ts';
 import type { StoragePort } from '../contracts/storage.ts';
@@ -4975,6 +4975,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   app.post('/motion-api/generations/:id/cancel', authWithWelcome, async (c) => {
     const auth = getAuthContext(c);
+    assertWorkspaceWritable(auth);
     if (!hasScope(auth, 'media:generate')) {
       throw new CloudError('INSUFFICIENT_SCOPE', 'Missing required scope: media:generate', {
         status: 403,

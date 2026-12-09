@@ -100,6 +100,13 @@ export function isWriteScope(scope: PatScope): boolean {
   return WRITE_PAT_SCOPES.has(scope);
 }
 
+export function normalizeEffectiveWriteAccess(raw: unknown): EffectiveWriteAccess {
+  if (raw === 'writable' || raw === 'read_only' || raw === 'unknown') {
+    return raw;
+  }
+  return 'unknown';
+}
+
 export function isWorkspaceWritable(ctx: Pick<AuthContext, 'effectiveWriteAccess'>): boolean {
   return ctx.effectiveWriteAccess === undefined || ctx.effectiveWriteAccess === 'writable';
 }
