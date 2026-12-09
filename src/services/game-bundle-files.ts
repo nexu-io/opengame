@@ -258,7 +258,7 @@ export class GameBundleFiles {
     const entries = [];
     for (const file of files) {
       const data = await this.read(game, file.path, revision, limit - bytes, limit);
-      if (revision && data.length !== file.bytes) throw new CloudError('STORAGE_ERROR', 'Game file size differs from the listed revision.');
+      if (data.length !== file.bytes) throw new CloudError('STORAGE_ERROR', 'Game file size differs from the listed revision.');
       bytes += data.length;
       checkSize(bytes, limit);
       entries.push({ name: file.path, data });
@@ -317,7 +317,7 @@ export class GameBundleFiles {
   }
 
   async export(auth: AuthContext, game: GameFileLocation, revision?: string, mode: GamePublishBundleMode = 'default', limit = GAME_ZIP_LIMIT) {
-    if (mode === 'es2017' && !revision && !(this.shelf && game.shelfProjectId)) {
+    if (!revision && !(this.shelf && game.shelfProjectId)) {
       revision = (await this.inspect(game, true, 'web', limit)).revision;
     }
     const { entries } = await this.exportEntries(auth, game, revision, 'web', limit);

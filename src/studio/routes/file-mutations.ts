@@ -308,6 +308,7 @@ export function createStudioFileMutationsRoutes(
     const filePath = readTargetPath(c.req.url, '/file-mutations/patch-elements-batch/');
     const body = (await c.req.json().catch(() => null)) as {
       edits?: Array<{ target: SourceMutationTarget; ops: PatchOperation[]; fontFaceCss?: string }>;
+      expectedVersion?: string;
     } | null;
 
     if (!body || !Array.isArray(body.edits)) {
@@ -321,6 +322,12 @@ export function createStudioFileMutationsRoutes(
     const before = virtual.readText(filePath);
     if (before === null) {
       return c.json({ error: 'Target file not found', path: filePath }, 404);
+    }
+
+    const currentVersion = virtual.getFileVersion(filePath)!;
+    const shownVersion = c.req.header('if-match') ?? body.expectedVersion;
+    if (shownVersion !== undefined && shownVersion !== currentVersion) {
+      return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath, durable: false }, 409);
     }
 
     let after = before;
@@ -346,15 +353,22 @@ export function createStudioFileMutationsRoutes(
     let version = virtual.getFileVersion(filePath)!;
 
     if (changed) {
-      const committed = await deps.files.commitChanges(auth, {
-        projectId,
-        ops: [{ op: 'upsert_text', path: filePath, content: after, stampHfIds: true }],
-        filePreconditions: [{ path: filePath, ifMatch: version }],
-        source: 'studio',
-        ...studioWriteHistory(c.req.raw.headers, `Batch patched ${matchedCount} elements in ${filePath}`),
-        writeToken,
-      });
-      version = committed.versionsByPath[filePath] ?? version;
+      try {
+        const committed = await deps.files.commitChanges(auth, {
+          projectId,
+          ops: [{ op: 'upsert_text', path: filePath, content: after, stampHfIds: true }],
+          filePreconditions: [{ path: filePath, ifMatch: version }],
+          source: 'studio',
+          ...studioWriteHistory(c.req.raw.headers, `Batch patched ${matchedCount} elements in ${filePath}`),
+          writeToken,
+        });
+        version = committed.versionsByPath[filePath] ?? version;
+      } catch (error) {
+        if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+          return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath }, 409);
+        }
+        throw error;
+      }
     }
 
     c.header('ETag', version);
@@ -375,7 +389,7 @@ export function createStudioFileMutationsRoutes(
     const auth = await getSemanticEditAuth(c, deps);
     const projectId = c.req.param('id');
     const filePath = readTargetPath(c.req.url, '/file-mutations/remove-element/');
-    const body = (await c.req.json().catch(() => null)) as { target?: SourceMutationTarget } | null;
+    const body = (await c.req.json().catch(() => null)) as { target?: SourceMutationTarget; expectedVersion?: string } | null;
     if (!body?.target) {
       throw new CloudError('INVALID_ARGUMENT', 'Body must contain "target".', { status: 400, applied: false });
     }
@@ -383,21 +397,33 @@ export function createStudioFileMutationsRoutes(
     const current = await deps.files.readTextFile(auth, projectId, filePath);
     if (!current) return c.json({ error: 'Target file not found', path: filePath }, 404);
 
+    const shownVersion = c.req.header('if-match') ?? body.expectedVersion;
+    if (shownVersion !== undefined && shownVersion !== current.version) {
+      return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath, durable: false }, 409);
+    }
+
     const nextHtml = canvasEdit(() => applyCanvasCommand(current.content, { kind: 'deleteCanvasElements', targets: [body.target!] }));
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
     let version = current.version;
     const removed = nextHtml !== current.content;
 
     if (removed) {
-      const committed = await deps.files.commitChanges(auth, {
-        projectId,
-        ops: [{ op: 'upsert_text', path: filePath, content: nextHtml, stampHfIds: true }],
-        filePreconditions: [{ path: filePath, ifMatch: current.version }],
-        source: 'studio',
-        ...studioWriteHistory(c.req.raw.headers, `Removed element from ${filePath}`),
-        writeToken,
-      });
-      version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(nextHtml));
+      try {
+        const committed = await deps.files.commitChanges(auth, {
+          projectId,
+          ops: [{ op: 'upsert_text', path: filePath, content: nextHtml, stampHfIds: true }],
+          filePreconditions: [{ path: filePath, ifMatch: current.version }],
+          source: 'studio',
+          ...studioWriteHistory(c.req.raw.headers, `Removed element from ${filePath}`),
+          writeToken,
+        });
+        version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(nextHtml));
+      } catch (error) {
+        if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+          return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath }, 409);
+        }
+        throw error;
+      }
     }
 
     c.header('ETag', version);
@@ -473,6 +499,7 @@ export function createStudioFileMutationsRoutes(
       playbackStart?: number;
       playbackRate?: number;
       track?: number;
+      expectedVersion?: string;
     } | null;
 
     if (!body?.target || typeof body.splitTime !== 'number' || !Number.isFinite(body.splitTime)) {
@@ -484,6 +511,11 @@ export function createStudioFileMutationsRoutes(
 
     const current = await deps.files.readTextFile(auth, projectId, filePath);
     if (!current) return c.json({ error: 'Target file not found', path: filePath }, 404);
+
+    const shownVersion = c.req.header('if-match') ?? body.expectedVersion;
+    if (shownVersion !== undefined && shownVersion !== current.version) {
+      return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath, durable: false }, 409);
+    }
 
     try {
       assertSplittableElementInHtml(current.content, body.target);
@@ -514,15 +546,22 @@ export function createStudioFileMutationsRoutes(
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
     let version = current.version;
     if (splitRes.matched && splitRes.html !== current.content) {
-      const committed = await deps.files.commitChanges(auth, {
-        projectId,
-        ops: [{ op: 'upsert_text', path: filePath, content: splitRes.html, stampHfIds: true }],
-        filePreconditions: [{ path: filePath, ifMatch: current.version }],
-        source: 'studio',
-        ...studioWriteHistory(c.req.raw.headers, `Split element in ${filePath}`),
-        writeToken,
-      });
-      version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(splitRes.html));
+      try {
+        const committed = await deps.files.commitChanges(auth, {
+          projectId,
+          ops: [{ op: 'upsert_text', path: filePath, content: splitRes.html, stampHfIds: true }],
+          filePreconditions: [{ path: filePath, ifMatch: current.version }],
+          source: 'studio',
+          ...studioWriteHistory(c.req.raw.headers, `Split element in ${filePath}`),
+          writeToken,
+        });
+        version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(splitRes.html));
+      } catch (error) {
+        if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+          return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath }, 409);
+        }
+        throw error;
+      }
     }
 
     c.header('ETag', version);
@@ -657,6 +696,7 @@ export function createStudioFileMutationsRoutes(
       groupId?: string;
       bbox?: { left: number; top: number; width: number; height: number };
       rebases?: ElementRebase[];
+      expectedVersion?: string;
     } | null;
     if (!body || !Array.isArray(body.targets)) {
       throw new CloudError('INVALID_ARGUMENT', 'Body must contain "targets" array.', { status: 400, applied: false });
@@ -664,6 +704,11 @@ export function createStudioFileMutationsRoutes(
 
     const current = await deps.files.readTextFile(auth, projectId, filePath);
     if (!current) return c.json({ error: 'Target file not found', path: filePath }, 404);
+
+    const shownVersion = c.req.header('if-match') ?? body.expectedVersion;
+    if (shownVersion !== undefined && shownVersion !== current.version) {
+      return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath, durable: false }, 409);
+    }
 
     const wrapped = canvasEdit(() => groupCanvasElements(
       current.content,
@@ -676,15 +721,22 @@ export function createStudioFileMutationsRoutes(
     let version = current.version;
 
     if (wrapped.matched && wrapped.html !== current.content) {
-      const committed = await deps.files.commitChanges(auth, {
-        projectId,
-        ops: [{ op: 'upsert_text', path: filePath, content: wrapped.html, stampHfIds: true }],
-        filePreconditions: [{ path: filePath, ifMatch: current.version }],
-        source: 'studio',
-        ...studioWriteHistory(c.req.raw.headers, `Grouped elements in ${filePath}`),
-        writeToken,
-      });
-      version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(wrapped.html));
+      try {
+        const committed = await deps.files.commitChanges(auth, {
+          projectId,
+          ops: [{ op: 'upsert_text', path: filePath, content: wrapped.html, stampHfIds: true }],
+          filePreconditions: [{ path: filePath, ifMatch: current.version }],
+          source: 'studio',
+          ...studioWriteHistory(c.req.raw.headers, `Grouped elements in ${filePath}`),
+          writeToken,
+        });
+        version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(wrapped.html));
+      } catch (error) {
+        if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+          return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath }, 409);
+        }
+        throw error;
+      }
     }
 
     c.header('ETag', version);
@@ -709,6 +761,7 @@ export function createStudioFileMutationsRoutes(
     const body = (await c.req.json().catch(() => null)) as {
       target?: SourceMutationTarget;
       childTracks?: UnwrapChildTrack[];
+      expectedVersion?: string;
     } | null;
     if (!body?.target) {
       throw new CloudError('INVALID_ARGUMENT', 'Body must contain "target".', { status: 400, applied: false });
@@ -717,20 +770,32 @@ export function createStudioFileMutationsRoutes(
     const current = await deps.files.readTextFile(auth, projectId, filePath);
     if (!current) return c.json({ error: 'Target file not found', path: filePath }, 404);
 
+    const shownVersion = c.req.header('if-match') ?? body.expectedVersion;
+    if (shownVersion !== undefined && shownVersion !== current.version) {
+      return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath, durable: false }, 409);
+    }
+
     const res = canvasEdit(() => unwrapGroupWithGsapCleanup(current.content, body.target!, body.childTracks));
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
     let version = current.version;
 
     if (res.unwrapped && res.changed) {
-      const committed = await deps.files.commitChanges(auth, {
-        projectId,
-        ops: [{ op: 'upsert_text', path: filePath, content: res.html, stampHfIds: true }],
-        filePreconditions: [{ path: filePath, ifMatch: current.version }],
-        source: 'studio',
-        ...studioWriteHistory(c.req.raw.headers, `Ungrouped elements in ${filePath}`),
-        writeToken,
-      });
-      version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(res.html));
+      try {
+        const committed = await deps.files.commitChanges(auth, {
+          projectId,
+          ops: [{ op: 'upsert_text', path: filePath, content: res.html, stampHfIds: true }],
+          filePreconditions: [{ path: filePath, ifMatch: current.version }],
+          source: 'studio',
+          ...studioWriteHistory(c.req.raw.headers, `Ungrouped elements in ${filePath}`),
+          writeToken,
+        });
+        version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(res.html));
+      } catch (error) {
+        if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+          return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath }, 409);
+        }
+        throw error;
+      }
     }
 
     c.header('ETag', version);
@@ -784,6 +849,7 @@ export function createStudioFileMutationsRoutes(
       target?: SourceMutationTarget;
       newId?: string;
       delta?: number;
+      expectedVersion?: string;
     } | null;
     if (!body?.target) {
       throw new CloudError('INVALID_ARGUMENT', 'Body must contain "target".', { status: 400, applied: false });
@@ -792,6 +858,12 @@ export function createStudioFileMutationsRoutes(
     const virtual = await deps.files.loadVirtualProject(auth, projectId);
     const currentText = virtual.readText(filePath);
     if (currentText === null) return c.json({ error: 'Target file not found', path: filePath }, 404);
+
+    const currentVersion = virtual.getFileVersion(filePath)!;
+    const shownVersion = c.req.header('if-match') ?? body.expectedVersion;
+    if (shownVersion !== undefined && shownVersion !== currentVersion) {
+      return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath, durable: false }, 409);
+    }
 
     const htmlByPath = new Map<string, string>();
     for (const f of virtual.listFiles()) {
@@ -810,15 +882,22 @@ export function createStudioFileMutationsRoutes(
     let version = virtual.getFileVersion(filePath)!;
 
     if (dup.matched && dup.html !== currentText) {
-      const committed = await deps.files.commitChanges(auth, {
-        projectId,
-        ops: [{ op: 'upsert_text', path: filePath, content: dup.html, stampHfIds: true }],
-        filePreconditions: [{ path: filePath, ifMatch: version }],
-        source: 'studio',
-        ...studioWriteHistory(c.req.raw.headers, `Duplicated element in ${filePath}`),
-        writeToken,
-      });
-      version = committed.versionsByPath[filePath] ?? version;
+      try {
+        const committed = await deps.files.commitChanges(auth, {
+          projectId,
+          ops: [{ op: 'upsert_text', path: filePath, content: dup.html, stampHfIds: true }],
+          filePreconditions: [{ path: filePath, ifMatch: version }],
+          source: 'studio',
+          ...studioWriteHistory(c.req.raw.headers, `Duplicated element in ${filePath}`),
+          writeToken,
+        });
+        version = committed.versionsByPath[filePath] ?? version;
+      } catch (error) {
+        if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+          return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath }, 409);
+        }
+        throw error;
+      }
     }
 
     c.header('ETag', version);
@@ -908,7 +987,7 @@ export function createStudioFileMutationsRoutes(
     const auth = await getSemanticEditAuth(c, deps);
     const projectId = c.req.param('id');
     const filePath = readTargetPath(c.req.url, '/file-mutations/relink-split-halves/');
-    const body = (await c.req.json().catch(() => null)) as { rightHalfIds?: string[] } | null;
+    const body = (await c.req.json().catch(() => null)) as { rightHalfIds?: string[]; expectedVersion?: string } | null;
     if (!body || !Array.isArray(body.rightHalfIds)) {
       throw new CloudError('INVALID_ARGUMENT', 'Body must contain "rightHalfIds" array.', {
         status: 400,
@@ -919,20 +998,32 @@ export function createStudioFileMutationsRoutes(
     const current = await deps.files.readTextFile(auth, projectId, filePath);
     if (!current) return c.json({ error: 'Target file not found', path: filePath }, 404);
 
+    const shownVersion = c.req.header('if-match') ?? body.expectedVersion;
+    if (shownVersion !== undefined && shownVersion !== current.version) {
+      return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath, durable: false }, 409);
+    }
+
     const updated = relinkSplitHalvesInHtml(current.content, body.rightHalfIds);
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
     let version = current.version;
 
     if (updated !== current.content) {
-      const committed = await deps.files.commitChanges(auth, {
-        projectId,
-        ops: [{ op: 'upsert_text', path: filePath, content: updated, stampHfIds: true }],
-        filePreconditions: [{ path: filePath, ifMatch: current.version }],
-        source: 'studio',
-        ...studioWriteHistory(c.req.raw.headers, `Relinked split halves in ${filePath}`),
-        writeToken,
-      });
-      version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(updated));
+      try {
+        const committed = await deps.files.commitChanges(auth, {
+          projectId,
+          ops: [{ op: 'upsert_text', path: filePath, content: updated, stampHfIds: true }],
+          filePreconditions: [{ path: filePath, ifMatch: current.version }],
+          source: 'studio',
+          ...studioWriteHistory(c.req.raw.headers, `Relinked split halves in ${filePath}`),
+          writeToken,
+        });
+        version = committed.versionsByPath[filePath] ?? formatVersionFromSha256(sha256Hex(updated));
+      } catch (error) {
+        if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+          return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', path: filePath }, 409);
+        }
+        throw error;
+      }
     }
 
     c.header('ETag', version);
@@ -945,8 +1036,10 @@ export function createStudioFileMutationsRoutes(
     const projectId = c.req.param('id');
     await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => null)) as {
-      files?: Array<{ path: string; content?: string; delete?: boolean }>;
+      files?: Array<{ path: string; content?: string; delete?: boolean; expectedVersion?: string; ifMatch?: string }>;
       summary?: string;
+      expectedRevision?: string;
+      expectedVersionId?: string;
     } | null;
     if (!body || !Array.isArray(body.files) || body.files.length === 0) {
       throw new CloudError('INVALID_ARGUMENT', 'Body must contain non-empty "files" array.', {
@@ -966,14 +1059,31 @@ export function createStudioFileMutationsRoutes(
           },
     );
 
+    const filePreconditions = body.files
+      .filter((item) => typeof (item.ifMatch ?? item.expectedVersion) === 'string')
+      .map((item) => ({ path: item.path, ifMatch: (item.ifMatch ?? item.expectedVersion)! }));
+    const rawIfMatch = c.req.header('if-match')?.trim();
+    const expectedRevision = body.expectedRevision ?? (rawIfMatch && rawIfMatch !== '*' ? rawIfMatch : undefined);
+
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
-    const committed = await deps.files.commitChanges(auth, {
-      projectId,
-      ops,
-      source: 'studio',
-      ...studioWriteHistory(c.req.raw.headers, body.summary ?? `Batch updated ${ops.length} files`),
-      writeToken,
-    });
+    let committed;
+    try {
+      committed = await deps.files.commitChanges(auth, {
+        projectId,
+        ops,
+        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        ...(body.expectedVersionId !== undefined ? { expectedVersionId: body.expectedVersionId } : {}),
+        ...(filePreconditions.length > 0 ? { filePreconditions } : {}),
+        source: 'studio',
+        ...studioWriteHistory(c.req.raw.headers, body.summary ?? `Batch updated ${ops.length} files`),
+        writeToken,
+      });
+    } catch (error) {
+      if (isCloudError(error) && error.code === 'VERSION_CONFLICT') {
+        return c.json({ error: 'file conflict', code: 'VERSION_MISMATCH', durable: false }, 409);
+      }
+      throw error;
+    }
 
     return c.json({
       ok: true,

@@ -187,7 +187,15 @@ export async function freezeProjectSnapshot(
 ): Promise<string> {
   const id = randomUUID();
   const projectId = project.id, workspaceId = project.workspaceId;
-  const versionNumber = project.currentVersionNumber + 1;
+  // After Undo, projects.current_version_number points back to an earlier version while higher
+  // project_versions.version_number rows remain for Redo; allocate strictly above MAX(...) to
+  // avoid uq_project_versions_number unique-constraint collisions.
+  const maxVerRow = await tx
+    .select({ maxVer: sql<number>`COALESCE(MAX(${projectVersions.versionNumber}), 0)` })
+    .from(projectVersions)
+    .where(and(eq(projectVersions.workspaceId, workspaceId), eq(projectVersions.projectId, projectId)));
+  const versionNumber =
+    Math.max(Number(project.currentVersionNumber ?? 0), Number(maxVerRow[0]?.maxVer ?? 0)) + 1;
   const now = new Date();
   await tx.insert(projectVersions).values(asInsert(projectVersions, {
     id, workspaceId, projectId, versionNumber, revision: project.revision, source: 'studio', summary, createdAt: now,

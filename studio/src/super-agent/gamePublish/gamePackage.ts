@@ -511,6 +511,9 @@ async function loadOpenPaaSPortDirectory(gameId: string, fetchImpl: typeof fetch
   try { payload = await listRes.json(); } catch { return null; }
   const listed = (payload as { files?: unknown })?.files;
   if (!Array.isArray(listed)) return null;
+  const listedRevision = typeof (payload as { revision?: unknown })?.revision === 'string'
+    ? (payload as { revision: string }).revision.trim()
+    : '';
 
   const targets: Array<{ full: string; rel: string }> = [];
   for (const item of listed) {
@@ -544,7 +547,7 @@ async function loadOpenPaaSPortDirectory(gameId: string, fetchImpl: typeof fetch
     while (cursor < targets.length) {
       const next = targets[cursor++];
       try {
-        const res = await fetchImpl(`${base}${encodeGameRelPath(next.full)}`, { cache: 'no-store' });
+        const res = await fetchImpl(atRevision(`${base}${encodeGameRelPath(next.full)}`, listedRevision || undefined), { cache: 'no-store' });
         if (!res.ok) { missing.push(next.full); continue; }
         files.set(next.rel, new Uint8Array(await res.arrayBuffer()));
       } catch {
@@ -651,7 +654,7 @@ type LoaderArgs = [revision?: string, fetchImpl?: typeof fetch] | [fetchImpl?: t
 
 export function gameReader(gameId: string, ...[first, second]: LoaderArgs) {
   const base = `/motion-api/games/${encodeURIComponent(gameId)}`;
-  const revision = typeof first === 'string' ? first : typeof second === 'string' ? second : undefined;
+  let pinnedRevision = typeof first === 'string' ? first : typeof second === 'string' ? second : undefined;
   const fetchImpl = typeof first === 'function' ? first : typeof second === 'function' ? second : fetch;
   const play = new URL(base + '/play/', location.origin);
   const readAsset = async (ref: string) => {
@@ -659,12 +662,16 @@ export function gameReader(gameId: string, ...[first, second]: LoaderArgs) {
     if (url.origin !== play.origin || !url.pathname.startsWith(play.pathname)) {
       throw new Error(`File is outside the game directory: ${ref}`);
     }
-    return fetchImpl(atRevision(url.pathname + url.search, revision), { cache: 'no-store' });
+    return fetchImpl(atRevision(url.pathname + url.search, pinnedRevision), { cache: 'no-store' });
   };
   async function inventory(): Promise<Array<{ path: string; bytes: number }>> {
-    const response = await fetchImpl(atRevision(base + '/files', revision), { cache: 'no-store' });
+    const response = await fetchImpl(atRevision(base + '/files', pinnedRevision), { cache: 'no-store' });
     if (!response.ok) throw loadError('game directory', response.status);
-    return (await response.json()).files;
+    const payload = (await response.json()) as { files: Array<{ path: string; bytes: number }>; revision?: string };
+    if (!pinnedRevision && typeof payload.revision === 'string' && payload.revision.trim()) {
+      pinnedRevision = payload.revision.trim();
+    }
+    return payload.files;
   }
   async function readFile(path: string) {
     const response = await readAsset(path.split('/').map(encodeURIComponent).join('/'));
@@ -1287,6 +1294,9 @@ export async function loadGameDirectory(gameId: string, ...args: LoaderArgs): Pr
   try { payload = await listRes.json(); } catch { return null; }
   const listed = (payload as { files?: unknown })?.files;
   if (!Array.isArray(listed)) return null;
+  const listedRevision = typeof (payload as { revision?: unknown })?.revision === 'string'
+    ? (payload as { revision: string }).revision.trim()
+    : '';
   const paths = listed
     .map(item => (typeof item === 'object' && item && typeof (item as { path?: unknown }).path === 'string' ? (item as { path: string }).path : ''))
     .filter(rel => Boolean(rel) && !EXCLUDED_GAME_PATH.test(rel));
