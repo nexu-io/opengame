@@ -6,7 +6,8 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadLibrarySkills } from '../../shared/library-skill-catalog.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
-import { motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../../src/services/motion-attachment-catalog.ts';
+import { randomUUID } from 'node:crypto';
+import { findAttachableMotionProject, motionAttachmentCatalog, type MotionAttachmentCatalogSource } from '../../src/services/motion-attachment-catalog.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -57,5 +58,40 @@ describe('Skill and template lookup for cloud turn attachments (OPEND-6350)', ()
     const prodBase = dockerfile.slice(dockerfile.indexOf('AS prod-base'));
     assert.match(prodBase, /^COPY studio\/src\/motion\/skillCatalog\.ts \.\/studio\/src\/motion\/skillCatalog\.ts$/m);
     assert.match(prodBase, /^COPY library\/skills\/ \.\/library\/skills\/$/m);
+  });
+});
+
+describe('Motion project lookup for cloud turn attachments (OPEND-6673)', () => {
+  const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL;
+
+  it('finds only a project of the workspace that is not in the trash', { skip: !connectionString }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    await runMigrations({ connectionString });
+    const { pool, db, close } = createDbHandle({ connectionString: connectionString! });
+    const user = randomUUID(), workspace = randomUUID(), other = randomUUID(), session = randomUUID(), otherSession = randomUUID();
+    const live = randomUUID(), trashed = randomUUID(), theirs = randomUUID();
+    try {
+      await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2)', [user, user]);
+      for (const [id, sessionId] of [[workspace, session], [other, otherSession]]) {
+        await pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$3)', [id, id, user]);
+        await pool.query("INSERT INTO sessions(id,workspace_id,title) VALUES ($1,$2,'test')", [sessionId, id]);
+      }
+      const insert = (id: string, workspaceId: string, sessionId: string, title: string, isTrashed = false) => pool.query(
+        'INSERT INTO projects(id,workspace_id,session_id,title,revision,trashed,trashed_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [id, workspaceId, sessionId, title, '0'.repeat(64), isTrashed, isTrashed ? new Date() : null],
+      );
+      await insert(live, workspace, session, 'Promo cut');
+      await insert(trashed, workspace, session, 'Old cut', true);
+      await insert(theirs, other, otherSession, 'Their cut');
+
+      assert.deepEqual(await findAttachableMotionProject(db, workspace, live), { title: 'Promo cut' });
+      assert.equal(await findAttachableMotionProject(db, workspace, trashed), null, 'a project in the trash');
+      assert.equal(await findAttachableMotionProject(db, workspace, theirs), null, 'a project of another workspace');
+      assert.equal(await findAttachableMotionProject(db, workspace, randomUUID()), null, 'a project that does not exist');
+      assert.equal(await findAttachableMotionProject(db, workspace, 'not-a-uuid'), null, 'a malformed ID');
+    } finally {
+      await close();
+    }
   });
 });

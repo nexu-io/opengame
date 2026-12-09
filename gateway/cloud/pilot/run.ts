@@ -131,8 +131,13 @@ export type PilotTurnDeps = {
   readGame(gameId: string): Promise<PilotGame>;
   /** Optional metadata lookup for mounted projects (design scenario, title, status, or reference ownership). */
   readProjectMeta?: (record: ChatProjectRecord) => Promise<Omit<PilotContextProject, 'record'> | undefined>;
-  /** Writes the conversation record to disk and resolves once it is durable. */
+  /** Writes the conversation record. A failed write is retried with the record's next write, so the turn goes on. */
   persist(): Promise<unknown>;
+  /**
+   * Writes what must be stored before Pilot is sent an input, and throws when it could not be stored: an input the
+   * stored record does not have cannot be picked up or cancelled after a restart. Defaults to `persist`.
+   */
+  record?(): Promise<void>;
   /** Aborted when the user stops the turn or the conversation closes. */
   signal: AbortSignal;
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
@@ -745,6 +750,7 @@ export async function runPilotTurn(
   const log: Log = deps.log ?? (() => {});
   const requestId = pilotInputRequestId(chat.id, input.requestId);
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
+  const recordBeforeSend = () => (deps.record ? deps.record() : deps.persist());
 
   /** One send attempt; a deadline overrun counts as an uncertain result. */
   const attempt = async (
@@ -981,7 +987,7 @@ export async function runPilotTurn(
       activeInput: record,
       ...(typeof after === 'string' ? { cursor: { sessionId: session.sessionId, value: after } } : {}),
     };
-    await deps.persist();
+    await recordBeforeSend();
 
     let result = await deliver(client, session, built.text, requestId, built.attachments);
     if (result.kind === 'session-missing') {
@@ -995,7 +1001,7 @@ export async function runPilotTurn(
       checkStopped();
       record.sessionId = session.sessionId;
       after = null;
-      await deps.persist();
+      await recordBeforeSend();
       try {
         built = await buildInput(session);
       } catch (error) {

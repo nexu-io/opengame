@@ -33,7 +33,7 @@ export const RenderQueuePanel = memo(function RenderQueuePanel() {
         onRetry={renderQueue.recheckFfmpeg}
         pendingImport={fileManager?.pendingImport ? { count: fileManager.pendingImport.files.length, retry: () => { void fileManager.retryPendingImport(); } } : undefined}
       />
-      <ExportCompositionSelect value={composition} onChange={path => setChosen({ projectId, path })} disabled={renderQueue.isRendering} />
+      <ExportCompositionSelect value={composition} onChange={path => setChosen({ projectId, path })} disabled={renderQueue.exportBusy} />
       <div className="min-h-0 flex-1">
         <RenderQueue
           jobs={renderQueue.jobs as RenderJob[]}
@@ -69,7 +69,7 @@ export const RenderQueuePanel = memo(function RenderQueuePanel() {
             });
           }}
           compositionDimensions={current ? compositionDimensions : null}
-          isRendering={renderQueue.isRendering}
+          isRendering={renderQueue.exportBusy}
           emptyComposition={current && renderQueue.emptyComposition}
           canBrowserExport={current}
         />

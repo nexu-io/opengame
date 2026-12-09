@@ -41,21 +41,38 @@ export function shelfRemixFileReader(client: Pick<ShelfClient, 'read'>) {
 }
 
 export function shelfRemixFileList(client: Pick<ShelfClient, 'list'>) {
-  return async (projectId: string) => {
+  return async (projectId: string, requestedRevision?: string) => {
     const files: Array<{ path: string; bytes: number }> = [];
     const seen = new Set<string>();
-    let revision: string | undefined, cursor: string | undefined;
-    do {
-      const page = await client.list({ projectId, recursive: true, cursor });
-      if (revision && revision !== page.revision) throw Object.assign(new Error('Shelf project changed during listing'), { status: 409 });
-      revision = page.revision;
-      for (const entry of page.entries) if (entry.kind === 'file') files.push({ path: entry.path, bytes: entry.size });
-      cursor = page.nextCursor;
-      if (cursor) {
-        if (seen.has(cursor)) throw Object.assign(new Error('Shelf returned a repeated cursor'), { status: 502 });
-        seen.add(cursor);
+    let revision: string | undefined = requestedRevision, cursor: string | undefined;
+    try {
+      do {
+        const page = await client.list({
+          projectId,
+          recursive: true,
+          cursor,
+          ...(requestedRevision ? { revision: requestedRevision } : {}),
+        });
+        if (revision && revision !== page.revision) {
+          throw Object.assign(
+            new Error(requestedRevision ? 'Requested Shelf revision was not found' : 'Shelf project changed during listing'),
+            { status: requestedRevision ? 404 : 409 },
+          );
+        }
+        revision = page.revision;
+        for (const entry of page.entries) if (entry.kind === 'file') files.push({ path: entry.path, bytes: entry.size });
+        cursor = page.nextCursor;
+        if (cursor) {
+          if (seen.has(cursor)) throw Object.assign(new Error('Shelf returned a repeated cursor'), { status: 502 });
+          seen.add(cursor);
+        }
+      } while (cursor);
+    } catch (error) {
+      if (error instanceof loadShelfSdk().ShelfError && error.code === 'not_found') {
+        throw Object.assign(new Error('Requested Shelf revision was not found'), { code: 'ENOENT', status: 404 });
       }
-    } while (cursor);
+      throw error;
+    }
     return { revision, files };
   };
 }

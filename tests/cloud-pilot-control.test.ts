@@ -938,6 +938,60 @@ test('cloud turn: a restart leaves the turn running and the next request picks i
   });
 }));
 
+test('cloud turn: a turn whose end could not be saved is picked up by the next request, which stores its result (OPEND-6664)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime, grants }) => {
+    const internals = service() as unknown as {
+      options: { turnSaveRetryMs?: number };
+      stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
+      broadcast: (id: string, snapshot: SuperAgentChat) => void;
+    };
+    internals.options.turnSaveRetryMs = 1;
+    const shown: SuperAgentChat[] = [];
+    const realBroadcast = internals.broadcast.bind(internals);
+    internals.broadcast = (id, snapshot) => { shown.push(structuredClone(snapshot)); realBroadcast(id, snapshot); };
+    const chats = internals.stores.chats;
+    const realSave = chats.save.bind(chats);
+    let storeDown = false;
+    chats.save = (...args) => storeDown ? Promise.reject(new Error('connection terminated')) : realSave(...args);
+
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    await service().start(chat.id, { requestId: 'req-1', text: 'Make a runner' }, runtime);
+    const first = pilotInputRequestId(chat.id, 'req-1');
+    await until(() => pilot.inputs.has(first), 'Pilot holds the input');
+    pilot.emit(reply('1', 'Building the runner.'));
+    await until(async () => (await onDisk(service(), chat.id)).remote?.cursor?.value === '1', 'the first reply is stored');
+
+    storeDown = true;
+    pilot.emit(reply('2', 'The runner is ready.'));
+    pilot.finish(first, 'completed');
+    await service().waitForChat(chat.id);
+    const failed = shown.at(-1);
+    assert.equal(failed?.state, 'failed', 'the turn is shown as failed, not finished');
+    assert.match(failed?.error ?? '', /could not be saved/);
+    assert.equal(grants.revoked, 1, 'the ended turn revokes its grant');
+
+    // The stored conversation still says the turn is running; a read does not turn it into an interruption.
+    storeDown = false;
+    const stored = await service().get(chat.id);
+    assert.equal(stored.state, 'running');
+    assert.equal(stored.remote?.activeInput?.requestId, first);
+
+    // The next request picks the turn up with a new grant, and Pilot's answer gives it the result that was lost.
+    await service().resumePilot(chat.id, runtime);
+    assert.equal(grants.opened, 2, 'a new grant is issued for the turn whose grant was revoked');
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.state, 'idle', done.error);
+    const saved = await onDisk(service(), chat.id);
+    assert.equal(saved.state, 'idle');
+    assert.deepEqual(
+      saved.messages.filter(message => message.role === 'assistant').map(message => message.text),
+      ['Building the runner.', 'The runner is ready.'],
+      'the last reply is stored',
+    );
+  });
+}));
+
 test('cloud turn: while Pilot is unreachable a picked-up turn stays running, and Stop still ends it', () => fixture(async store => {
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, restart, runtime }) => {

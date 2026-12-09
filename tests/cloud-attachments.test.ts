@@ -17,6 +17,7 @@ import {
   attachedGameId,
   libraryAttachmentPath,
   preparePilotAttachments,
+  withMotionTitles,
   type PilotAttachmentSources,
 } from '../gateway/cloud/pilot/attachments.ts';
 import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
@@ -580,6 +581,77 @@ test('a design Skill and a catalog Brand Kit reach the Agent by ID; the user\'s 
   await rejects({ id: 'design-gone', kind: 'design-project', title: 'Deck' }, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
   // A catalog this deployment does not have refuses the attachment rather than calling it missing.
   await rejects({ id: 'brand-promo', kind: 'skill', title: 'Brand promo' }, 'attachment_unsupported', PILOT_ATTACHMENT_MESSAGES.unsupported);
+});
+
+test('a Motion project and a Motion editor annotation name the project by ID for the Agent\'s Motion tools, with or without a game (OPEND-6673)', async () => {
+  const MOTION_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const project: SuperAgentResourceAttachment = { id: MOTION_ID, kind: 'motion-project', title: 'Promo cut' };
+  const selection = annotation({
+    mode: 'motion-selection',
+    pageUrl: `/motion-api/editor/${MOTION_ID}`,
+    region: undefined,
+    viewport: undefined,
+    screenshotUrl: undefined,
+    comment: 'Shorten the intro',
+    filePath: 'index.html',
+    artifactId: `motion:${MOTION_ID}`,
+    artifactKind: 'motion-project',
+    projectId: MOTION_ID,
+    revision: undefined,
+  });
+  for (const projectId of ['game-p', undefined]) {
+    copied.length = 0;
+    const { text, attachments } = await handOver([project, selection], { projectId });
+    const [projectEntry, selectionEntry] = parse(text);
+    assert.deepEqual(projectEntry, { type: 'motion-project', studio: 'motion', projectId: MOTION_ID, title: 'Promo cut' });
+    assert.equal(selectionEntry.type, 'preview-annotation');
+    assert.equal(selectionEntry.studio, 'motion');
+    assert.equal(selectionEntry.projectId, MOTION_ID);
+    assert.equal(selectionEntry.gameId, undefined);
+    assert.equal(selectionEntry.comment, 'Shorten the intro');
+    assert.deepEqual(attachments, []);
+    assert.deepEqual(copied, [], 'nothing is copied into the game');
+  }
+  const untitled = await handOver([{ ...project, title: '' }]);
+  assert.deepEqual(parse(untitled.text), [{ type: 'motion-project', studio: 'motion', projectId: MOTION_ID }]);
+  const refused = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], sources()),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.message === PILOT_ATTACHMENT_MESSAGES.unsupported,
+  );
+  await refused({ ...project, id: '' });
+  await refused({ ...project, id: `${MOTION_ID}${'x'.repeat(20000)}` });
+  const legacy = await handOver([annotation({ artifactKind: 'motion-project', projectId: 'not-a-project-id', screenshotUrl: undefined })]);
+  const [legacyEntry] = parse(legacy.text);
+  assert.equal(legacyEntry.type, 'preview-annotation', 'an annotation without a valid project ID is still handed over');
+  assert.equal(legacyEntry.projectId, undefined);
+});
+
+test('a Motion project the workspace does not have, or keeps in the trash, stops the send; its title is the workspace\'s (OPEND-6673)', async () => {
+  const LIVE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const GONE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const asked: string[] = [];
+  const withMotion = sources({
+    motionProject: async projectId => { asked.push(projectId); return projectId === LIVE ? { title: 'Promo cut' } : null; },
+  });
+  const sent: SuperAgentResourceAttachment[] = [{ id: LIVE, kind: 'motion-project', title: 'Stale title' }, { id: 'game-1', kind: 'game-project', title: 'Game' }];
+  const { text } = await handOver(sent, { sources: withMotion });
+  assert.deepEqual(parse(text), [{ type: 'motion-project', studio: 'motion', projectId: LIVE, title: 'Promo cut' }]);
+  // The conversation keeps the workspace title too, so later turn contexts list the same name.
+  const prepared = await preparePilotAttachments(sent, withMotion);
+  assert.deepEqual(withMotionTitles(sent, prepared?.motionTitles), [{ id: LIVE, kind: 'motion-project', title: 'Promo cut' }, sent[1]]);
+  const unchecked = await preparePilotAttachments(sent, sources());
+  assert.deepEqual(withMotionTitles(sent, unchecked?.motionTitles), sent, 'a title nothing checked stays as sent');
+  const notFound = (attachment: SuperAgentResourceAttachment) => assert.rejects(
+    preparePilotAttachments([attachment], withMotion),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'motion_project_not_found'
+      && error.message === PILOT_ATTACHMENT_MESSAGES.motionProjectNotFound,
+  );
+  await notFound({ id: GONE, kind: 'motion-project', title: 'Deleted' });
+  await notFound(annotation({ artifactKind: 'motion-project', projectId: GONE, screenshotUrl: undefined }));
+  assert.deepEqual(asked, [LIVE, LIVE, GONE, GONE]);
+  const failing = sources({ motionProject: async () => { throw new Error('database down'); } });
+  await assert.rejects(preparePilotAttachments([{ id: LIVE, kind: 'motion-project', title: 'x' }], failing),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 503 && error.code === 'motion_projects_unavailable');
 });
 
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {

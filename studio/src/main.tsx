@@ -14,6 +14,7 @@ import {
 } from "./utils/rejectionTelemetry";
 import { prefetchPreviewForHash } from "./utils/previewPrefetch";
 // Core Studio shell styles; route-specific surface sheets load lazily with their chunks.
+import "../../packages/design-system/fonts.css";
 import "./styles/studio.css";
 import "./motion/theme.css";
 import "./motion/workspace.css";

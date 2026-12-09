@@ -4,10 +4,13 @@
  * Skills come from the same library `openmotion_get_skill` reads; a Skills page technique card without a library
  * SKILL.md resolves to its technique instead. Templates come from the catalog `openmotion_get_template` reads.
  * Returns null for an ID that is not there; throws a 503 when the catalog is not bound yet or cannot be read.
+ * An attached Motion project is looked up in the workspace's projects (OPEND-6673).
  */
 import { loadLibrarySkills, loadSkillCards } from '../../shared/library-skill-catalog.ts';
 import { CloudError } from '../contracts/errors.ts';
+import type { DbExecutor } from '../db/client.ts';
 import type { CatalogPort } from './catalog-service.ts';
+import { loadProjectOrThrow } from './project-files-service.ts';
 
 export type MotionAttachmentCatalogSource = { catalog: Pick<CatalogPort, 'getTemplate'>; runtimeRoot: string };
 
@@ -43,4 +46,17 @@ export function motionAttachmentCatalog(source: () => MotionAttachmentCatalogSou
       }
     },
   };
+}
+
+/**
+ * A Motion project a cloud turn can attach (OPEND-6673): its title when the workspace has it outside the trash, else
+ * null. Any other failure is the database's and is thrown.
+ */
+export async function findAttachableMotionProject(db: DbExecutor, workspaceId: string, projectId: string): Promise<{ title: string } | null> {
+  try {
+    return { title: (await loadProjectOrThrow(db, workspaceId, projectId)).title };
+  } catch (error) {
+    if (error instanceof CloudError && (error.code === 'PROJECT_NOT_FOUND' || error.code === 'PROJECT_TRASHED' || error.code === 'INVALID_ARGUMENT')) return null;
+    throw error;
+  }
 }

@@ -220,6 +220,21 @@ export function currentReturnToPath(): string {
   return target.startsWith('/') ? target : '/';
 }
 
+/** A sign-in draft belongs to the page that originally requested authentication. */
+export function matchesAuthReturnPath(returnTo: string): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const origin = window.location.origin;
+    const expected = new URL(returnTo, origin);
+    const actual = new URL(window.location.href);
+    if (expected.origin !== origin) return false;
+    for (const url of [expected, actual]) url.searchParams.delete('auth_cancelled');
+    return expected.pathname === actual.pathname && expected.search === actual.search && expected.hash === actual.hash;
+  } catch {
+    return false;
+  }
+}
+
 export function saveAuthPendingDraft(
   input: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'> & {
     returnTo?: string;
@@ -259,7 +274,7 @@ export function saveAuthPendingDraft(
     ...(input.reactionValue !== undefined ? { reactionValue: input.reactionValue } : {}),
     ...(input.favoriteValue !== undefined ? { favoriteValue: input.favoriteValue } : {}),
     ...(homeDraftSnapshot !== undefined ? { homeDraftSnapshot } : {}),
-    ...(input.autoResume ? { autoResume: true } : {}),
+    ...(input.autoResume && input.action !== 'create_game' ? { autoResume: true } : {}),
     savedAt: Date.now(),
   };
   if (typeof window !== 'undefined') {
@@ -304,7 +319,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
       ...(validReactionValue !== undefined ? { reactionValue: validReactionValue } : {}),
       ...(typeof parsed.favoriteValue === 'boolean' ? { favoriteValue: parsed.favoriteValue } : {}),
       ...(parsed.homeDraftSnapshot !== undefined ? { homeDraftSnapshot: parsed.homeDraftSnapshot } : {}),
-      ...(parsed.autoResume === true ? { autoResume: true } : {}),
+      ...(parsed.autoResume === true && parsed.action !== 'create_game' ? { autoResume: true } : {}),
       savedAt: parsed.savedAt,
     };
   } catch {

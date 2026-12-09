@@ -5261,7 +5261,10 @@ test('resolveGameArtifactPreviewUrl normalizes game cover paths and zero-edit at
   const done = await service.get(chat.id);
   assert.equal(done.state, 'idle');
   assert.equal(done.artifacts.length, 1);
-  assert.equal(done.artifacts[0]?.previewUrl, '/motion-api/games/remix-mahjong/play/cover.webp');
+  assert.equal(
+    done.artifacts[0]?.previewUrl,
+    `/motion-api/games/remix-mahjong/play/cover.webp?updatedAt=${encodeURIComponent('2026-11-25T00:00:01.000Z')}`,
+  );
   assert.equal(Object.keys(done.turnChangedFiles ?? {}).length, 0);
   await service.close();
 }));

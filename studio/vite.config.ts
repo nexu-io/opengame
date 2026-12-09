@@ -24,7 +24,8 @@ const modelHubPreviewUrls = Object.fromEntries(
 );
 
 function openmotionBootLoadingPlugin() {
-  return {
+  let bootCss = '';
+  return [{
     name: 'openmotion-boot-loading',
     apply: 'build' as const,
     transformIndexHtml: {
@@ -41,13 +42,39 @@ function openmotionBootLoadingPlugin() {
           loader: { '.svg': 'dataurl' },
         });
         const code = result.outputFiles[0]?.text ?? '';
+        const [tokensCss, loadingCss] = await Promise.all([
+          readFile(local('../packages/design-system/tokens.css'), 'utf8'),
+          readFile(local('../packages/design-system/loading.css'), 'utf8'),
+        ]);
+        const styles = await esbuild({
+          stdin: {
+            // The pixel-scan script already embeds its wordmark. Keep the CSS
+            // fallback on the package-owned asset path instead of duplicating it.
+            contents: tokensCss + '\n' + loadingCss.replaceAll("url('./brand/", "url('/design-system/brand/"),
+            loader: 'css',
+          },
+          minify: true,
+          write: false,
+        });
+        bootCss = styles.outputFiles[0]?.text ?? '';
+        // Inject after Vite's HTML transform so the browser can paint the
+        // shared startup shell without waiting for any external stylesheet.
         return html
-          // Keep the shared tokens in the initial HTML stylesheet: loading.css
-          // uses them before the dynamically imported main Studio CSS arrives.
-          .replace(tag, `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+          .replace('<link rel="stylesheet" href="/design-system/tokens.css" />', '<!-- openmotion:boot-css -->')
+          .replace('<link rel="stylesheet" href="/design-system/loading.css" />', '')
+          .replace(tag, () => `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
       },
     },
-  };
+  }, {
+    name: 'openmotion-inline-boot-css',
+    apply: 'build' as const,
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string) {
+        return html.replace('<!-- openmotion:boot-css -->', () => `<style>${bootCss}</style>`);
+      },
+    },
+  }];
 }
 
 function openmotionLexicalScanFormattingPlugin() {

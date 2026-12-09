@@ -325,28 +325,6 @@ class InMemoryPgClient {
         }
       }
 
-      // Enforce unique partial index uq_jobs_active_export_per_project.
-      if (
-        tableName === 'jobs' &&
-        newRow.kind === 'export_render' &&
-        newRow.project_id &&
-        ['queued', 'running', 'cancelling'].includes(String(newRow.state))
-      ) {
-        const dup = tableRows.find(
-          (r) =>
-            r.kind === 'export_render' &&
-            r.project_id === newRow.project_id &&
-            ['queued', 'running', 'cancelling'].includes(String(r.state)),
-        );
-        if (dup) {
-          const err = new Error('duplicate key value violates unique constraint "uq_jobs_active_export_per_project"') as Error & {
-            code: string;
-          };
-          err.code = '23505';
-          throw err;
-        }
-      }
-
       if (conflictTarget) {
         const existing = tableRows.find((r) => conflictTarget.every((k) => r[k] === newRow[k]));
         if (existing) {

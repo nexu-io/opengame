@@ -1270,7 +1270,7 @@ test('captureCover preserves an existing valid assets/cover.png and metadata whe
       const expectedCoverUrl = `/api/games/${created.id}/play/assets/cover.png`;
       const originalBytes = await readFile(coverFile);
       assert.deepEqual(gameCoverDimensions(originalBytes, '.png'), { width: 1280, height: 720 });
-      assert.equal((await service.get(created.id)).cover, expectedCoverUrl);
+      { const card = await service.get(created.id); assert.equal(card.cover, `${expectedCoverUrl}?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
       assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).cover, 'assets/cover.png');
 
       // 1. Blank re-capture throws GAME_BLANK_SCREEN while leaving the original valid cover and game.json untouched.
@@ -1291,7 +1291,7 @@ test('captureCover preserves an existing valid assets/cover.png and metadata whe
         },
       );
       assert.equal(Buffer.compare(await readFile(coverFile), originalBytes), 0);
-      assert.equal((await service.get(created.id)).cover, expectedCoverUrl);
+      { const card = await service.get(created.id); assert.equal(card.cover, `${expectedCoverUrl}?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
       assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).cover, 'assets/cover.png');
       const assetsAfterBlank = await readdir(path.dirname(coverFile));
       assert.deepEqual(assetsAfterBlank.filter(name => name.startsWith('.cover-capture-')), []);
@@ -1307,7 +1307,7 @@ test('captureCover preserves an existing valid assets/cover.png and metadata whe
         },
       );
       assert.equal(Buffer.compare(await readFile(coverFile), originalBytes), 0);
-      assert.equal((await service.get(created.id)).cover, expectedCoverUrl);
+      { const card = await service.get(created.id); assert.equal(card.cover, `${expectedCoverUrl}?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
       assert.equal(JSON.parse(await readFile(metaFile, 'utf8')).cover, 'assets/cover.png');
       const assetsAfterSize = await readdir(path.dirname(coverFile));
       assert.deepEqual(assetsAfterSize.filter(name => name.startsWith('.cover-capture-')), []);
@@ -1336,13 +1336,13 @@ test('orientation changes in updateMeta and remix clear incompatible stored cove
       { path: 'assets/cover-landscape.svg', content: landscapeSvg },
     ]);
     await service.updateMeta(portrait.id, { cover: 'assets/cover-portrait.svg' });
-    assert.equal((await service.get(portrait.id)).cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg`);
+    { const card = await service.get(portrait.id); assert.equal(card.cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg?updatedAt=${encodeURIComponent(card.updatedAt)}`); }
 
     // 1. Remixing with the same orientation preserves the valid portrait cover.
     const sameOrientationRemix = await service.remix(portrait.id, { orientation: 'portrait' });
     assert.equal(
       sameOrientationRemix.game.cover,
-      `/api/games/${sameOrientationRemix.game.id}/play/assets/cover-portrait.svg`,
+      `/api/games/${sameOrientationRemix.game.id}/play/assets/cover-portrait.svg?updatedAt=${encodeURIComponent(sameOrientationRemix.game.updatedAt)}`,
     );
 
     // 2. Remixing a portrait game into landscape clears the incompatible 720x1280 cover.
@@ -1361,6 +1361,6 @@ test('orientation changes in updateMeta and remix clear incompatible stored cove
       cover: 'assets/cover-portrait.svg',
     });
     assert.equal(updatedWithCover.orientation, 'portrait');
-    assert.equal(updatedWithCover.cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg`);
+    assert.equal(updatedWithCover.cover, `/api/games/${portrait.id}/play/assets/cover-portrait.svg?updatedAt=${encodeURIComponent(updatedWithCover.updatedAt)}`);
   });
 });

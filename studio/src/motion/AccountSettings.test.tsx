@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { AccountSettings, fetchAccountSummary, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { AccountSettings, fetchAccountSummary, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { openPlansDialogWith } from './upgradeRouting';
 import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
@@ -15,6 +15,7 @@ import { trackMotion } from './tracking';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
 import { peekUpgradeIntent, resetUpgradeIntent } from './upgradeIntent';
+import { setPrivateSwrIdentity } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ account: undefined as unknown, request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
@@ -466,6 +467,92 @@ it('coalesces simultaneous cold-start settings/account reads without caching set
   expect(await afterBilling).toEqual(freshAccount);
   resolveStale(initialAccount);
   await stalePending;
+});
+
+it('coalesces only overlapping automatic hosted billing refreshes', async () => {
+  resetAccountSummaryCacheForTest();
+  const summary = { authenticated: true, user: { id: 'test-user' }, billing: { plan: 'free' } };
+  let complete!: (value: typeof summary) => void;
+  hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+  const first = readHostedAccountSummary(true, true);
+  const second = readHostedAccountSummary(true, true);
+  const ordinary = readHostedAccountSummary(false, true);
+  expect(hooks.request).toHaveBeenCalledTimes(1);
+  hooks.request.mockResolvedValueOnce(summary);
+  expect((await readHostedAccountSummary(true, false)).state).toBe('signed-in');
+  expect(hooks.request).toHaveBeenCalledTimes(2);
+  complete(summary);
+  expect((await first).state).toBe('signed-in');
+  expect((await second).state).toBe('signed-in');
+  expect((await ordinary).state).toBe('signed-in');
+  hooks.request.mockResolvedValueOnce(summary);
+  expect((await readHostedAccountSummary(true, true)).state).toBe('signed-in');
+  expect(hooks.request).toHaveBeenCalledTimes(3);
+  resetAccountSummaryCacheForTest();
+});
+
+it('publishes one verified cold account read to all consumers without refetching on its own identity event', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  const accounts: Array<ReturnType<typeof useAccountSummary>['account']> = [];
+  const Subscriber = ({ index }: { index: number }) => {
+    accounts[index] = useAccountSummary().account;
+    return null;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  const announce = vi.fn();
+  window.addEventListener('motion:account-changed', announce);
+  try {
+    hooks.request.mockResolvedValue({ authenticated: true, user: { id: 'fresh-session' }, activeWorkspace: { id: 'workspace' }, billing: { plan: 'free' } });
+    await act(async () => root!.render(<><Subscriber index={0} /><Subscriber index={1} /></>));
+    expect(accounts.map(account => account?.userId)).toEqual(['fresh-session', 'fresh-session']);
+    expect(hooks.request.mock.calls.filter(([route]) => route === 'account/summary')).toHaveLength(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener('motion:account-changed', announce);
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('does not publish an automatic billing read from before an account-change event', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  let model!: ReturnType<typeof useAccountSummary>;
+  const Subscriber = () => { model = useAccountSummary({ eager: false }); return null; };
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    await act(async () => root!.render(<Subscriber />));
+    const previous = { authenticated: true, user: { id: 'previous' }, billing: { plan: 'free' } };
+    const next = { authenticated: true, user: { id: 'next' }, billing: { plan: 'go' } };
+    let complete!: (value: typeof previous) => void;
+    hooks.request.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    let pending!: Promise<unknown>;
+    act(() => { pending = model.refresh(true, true); });
+    hooks.request.mockResolvedValue(next);
+    await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+    expect(model.account?.userId).toBe('next');
+    const billingReads = () => hooks.request.mock.calls.filter(([route]) => route === 'account/summary?refresh=true').length;
+    const before = billingReads();
+    const fresh = await readHostedAccountSummary(true, true);
+    expect(fresh.userId).toBe('next');
+    expect(billingReads()).toBe(before + 1);
+    await act(async () => { complete(previous); await pending; });
+    expect(model.account?.userId).toBe('next');
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+  }
 });
 
 it('clears remembered template attribution on sign-out and cross-account identity switches while preserving guest-to-sign-in attribution', async () => {

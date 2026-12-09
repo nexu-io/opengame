@@ -2214,7 +2214,7 @@ export function validateSelfTestReportInput(raw: unknown): {
 export type ShelfRemixWriter = (input: { requestId: string; title: string; files: ReadonlyMap<string, Buffer> }) => Promise<{ projectId: string; revision: string }>;
 type ShelfFileReader = (projectId: string, path: string, revision?: string) => Promise<Buffer>;
 type ShelfFileList = { revision: string; files: Array<{ path: string; bytes: number }> };
-type ShelfFileLister = (projectId: string) => Promise<ShelfFileList>;
+type ShelfFileLister = (projectId: string, revision?: string) => Promise<ShelfFileList>;
 
 function internalShelfPath(name: string) {
   return /^(?:game\.json|trailer|publish|assets\/playtests)(?:\/|$)/i.test(name) || name.split('/').some(part => part.startsWith('.'));
@@ -2389,7 +2389,7 @@ async function readGalleryCard(dir: string, id: string, source: 'template' | 'mi
 
 async function galleryCard(metadata: StoredGame, dir: string, id: string, source: 'template' | 'mine', templatePublicationId?: string, verifyShelf?: (stored: StoredGame) => string | undefined | Promise<string | undefined>): Promise<GameCard> {
   const api = runtimeEnv.deploymentMode() === 'cloud' ? '/motion-api' : '/api';
-  const urls = gameCardUrls(id, api, metadata.cover, cleanGamePath, templatePublicationId);
+  const urls = gameCardUrls(id, api, metadata.cover, cleanGamePath, templatePublicationId, source === 'mine' ? metadata.updatedAt : undefined);
   const shelfProjectId = await verifyShelf?.(metadata);
   const { rawPrompt: _rawPrompt, kit: _kit, trailer: _storedTrailer, pristineTemplateCopy: _pristineTemplateCopy, localSelfTestGate: _localSelfTestGate, selfTestVerification: rawSelfTest, visualRevision: _visualRevision, visualVerification: _visualVerification, gameplayScreenshots: rawScreenshots, metadataEdited: _metadataEdited, shareStats: _storedShareStats, templateBrief: _templateBrief, templatePublicationId: _claimedPin, shelfProjectId: _claimedProject, shelfRevision, deliveredShelfRevision, shelfRemixReceiptKey: _receiptKey, shelfFiles: _filesDigest, createRequest: _createRequest, originSurface: _originSurface, sidebarHidden: _sidebarHidden, ...stored } = metadata;
   if (stored.i18n?.['pt-br']) stored.i18n['pt-BR'] ??= stored.i18n['pt-br'];
@@ -3993,11 +3993,11 @@ export class GameProjects {
       ...(assetManifest ? { assetManifest } : {}),
     };
   }
-  async files(id: string) {
+  async files(id: string, revision?: string) {
     const location = await this.locateCard(id);
     const dir = location.source === 'template' && !location.templatePublicationId ? await this.hosted.directory(location.resolvedId, location.dir) : location.dir;
     const projectId = location.source === 'mine' ? await this.getShelfBinding(location.resolvedId) : undefined;
-    return projectId ? (await this.listShelfFiles(projectId)).files : inventory(dir);
+    return projectId ? (await this.listShelfFiles(projectId, revision)).files : inventory(dir);
   }
   async getRemixState(id: string): Promise<GameCard> {
     const card = await this.cardWithViewer(await this.locateCard(id, true));
@@ -4036,12 +4036,13 @@ export class GameProjects {
     if (!this.shelfClient) throw new GameError('Shelf tuning is unavailable', 503);
     return shelfGameTuning(this, this.shelfClient, projectId, revision);
   }
-  private async listShelfFiles(projectId: string): Promise<ShelfFileList> {
+  private async listShelfFiles(projectId: string, revision?: string): Promise<ShelfFileList> {
     const shelf = this.shelfClient;
     const list = this.shelfFileLister ?? (shelf && shelfRemixFileList(shelf));
     if (!list) throw new GameError('Shelf file listing is unavailable', 503);
-    const snapshot = await list(projectId).catch(error => { throw shelfError(error); });
+    const snapshot = await list(projectId, revision).catch(error => { throw shelfError(error); });
     if (!snapshot || typeof snapshot.revision !== 'string' || !snapshot.revision.trim() || !Array.isArray(snapshot.files)) throw new GameError('Invalid Shelf file listing', 502);
+    if (revision && snapshot.revision !== revision) throw new GameError('Requested game revision was not found', 404);
     if (snapshot.files.length > maxGameFiles) throw new GameError('Too many game files', 413);
     const files: ShelfFileList['files'] = [], names = new Set<string>();
     for (const item of snapshot.files) {
@@ -4069,8 +4070,8 @@ export class GameProjects {
     if (!Buffer.isBuffer(data)) throw new GameError('Invalid Shelf file response', 502);
     return data;
   }
-  private async shelfArchiveEntries(projectId: string, maxBytes: number, mode?: GamePublishBundleMode, selected?: ShelfFileList) {
-    const snapshot = selected ?? await this.listShelfFiles(projectId);
+  private async shelfArchiveEntries(projectId: string, maxBytes: number, mode?: GamePublishBundleMode, selected?: ShelfFileList, revision?: string) {
+    const snapshot = selected ?? await this.listShelfFiles(projectId, revision);
     const files = snapshot.files.filter(item => exportableGamePath(item.path));
     const originalBytes = files.reduce((sum, item) => sum + item.bytes, 0);
     if (originalBytes > maxBytes) throw gameExportTooLarge(maxBytes);
@@ -4246,7 +4247,7 @@ export class GameProjects {
       ...(options.includeMarkdown !== false ? { markdownReport: renderAuditMarkdown(report) } : {}),
     };
   }
-  async exportZip(id: string, options: { maxBytes?: number; bundle?: GamePublishBundleMode } = {}): Promise<{ filename: string; data: Buffer }> {
+  async exportZip(id: string, options: { maxBytes?: number; bundle?: GamePublishBundleMode; revision?: string } = {}): Promise<{ filename: string; data: Buffer }> {
     const offlineServeScript = `import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -4310,7 +4311,7 @@ server.listen(port, '127.0.0.1', () => {
     const projectId = source === 'mine' ? await this.getShelfBinding(id) : undefined;
     const maxBytes = options.maxBytes ?? maxGameExportBytes;
     const entries = projectId
-      ? await this.shelfArchiveEntries(projectId, maxBytes, options.bundle)
+      ? await this.shelfArchiveEntries(projectId, maxBytes, options.bundle, undefined, options.revision)
       : await this.localArchiveEntries(id, dir, maxBytes, { bundleMode: options.bundle });
     const existing = new Set(entries.map(e => e.name.split('/')[0].toLowerCase()));
     for (const [name, content] of [
@@ -4330,7 +4331,7 @@ server.listen(port, '127.0.0.1', () => {
   }
   async exportChannel(
     id: string,
-    rawOptions: Partial<Omit<ChannelExportOptions, 'slug'>> & { format?: GameChannelExportFormat; outputPath?: string } = {},
+    rawOptions: Partial<Omit<ChannelExportOptions, 'slug'>> & { format?: GameChannelExportFormat; outputPath?: string; revision?: string } = {},
   ): Promise<ChannelExportPackage & { id: string; outputPath: string }> {
     const format: GameChannelExportFormat = rawOptions.format ?? 'playable';
     if (!(GAME_CHANNEL_EXPORT_FORMATS as readonly string[]).includes(format)) {
@@ -4364,7 +4365,7 @@ server.listen(port, '127.0.0.1', () => {
     const slug = game.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || game.id;
     let pkg: ChannelExportPackage;
     if (format === 'zip') {
-      const archive = await this.exportZip(id);
+      const archive = await this.exportZip(id, rawOptions.revision ? { revision: rawOptions.revision } : undefined);
       pkg = { format, fileName: archive.filename, mimeType: 'application/zip', data: archive.data, bytes: archive.data.length, passed: true, checks: [] };
     } else {
       let staged: Array<{ path: string; data: Buffer }> = [];
@@ -4373,7 +4374,7 @@ server.listen(port, '127.0.0.1', () => {
       // Playgama accepts its own (larger) archive budget; other channels keep the 64 MiB cap.
       const stagingMaxBytes = format === 'playgama' ? PLAYGAMA_MAX_ARCHIVE_MB * 1024 * 1024 : maxGameExportBytes;
       const projectId = source === 'mine' ? await this.getShelfBinding(id) : undefined;
-      const selected = projectId ? await this.listShelfFiles(projectId) : undefined;
+      const selected = projectId ? await this.listShelfFiles(projectId, rawOptions.revision) : undefined;
       const inventoryFiles = format === 'openpaas' ? selected?.files ?? await inventory(dir) : undefined;
       if (inventoryFiles?.some(item => item.path === 'openpaas-minigame/main.js')) {
         openpaasPortFiles = [];
@@ -6569,7 +6570,7 @@ server.listen(port, '127.0.0.1', () => {
     return game.shelfProjectId;
   }
 
-  async staticFile(id: string, relative: string, pin?: string): Promise<{ data: Buffer; mime: string; templateAssetMtimeMs?: number }> {
+  async staticFile(id: string, relative: string, pin?: string, revision?: string): Promise<{ data: Buffer; mime: string; templateAssetMtimeMs?: number }> {
     if (relative.toLowerCase() === 'game.json' || relative.toLowerCase()==='trailer/job.json' || isPublishRecord(relative)) throw new GameError('Private game metadata', 404);
     cleanGamePath(relative);
     if (pin !== undefined) return this.withPublication(id, pin, async dir => {
@@ -6583,7 +6584,7 @@ server.listen(port, '127.0.0.1', () => {
     if (card.source === 'mine' && !relative.startsWith('trailer/') && !/^assets\/playtests\/[^/]+\.png$/i.test(relative)) {
       const projectId = await this.getShelfBinding(card.resolvedId);
       if (projectId) {
-        const data = await this.readShelfFile(projectId, relative);
+        const data = await this.readShelfFile(projectId, relative, revision);
         return { data, mime: mime[path.extname(relative).toLowerCase()] ?? 'application/octet-stream' };
       }
     }
@@ -7098,13 +7099,26 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         return json(200, result.state);
       }
     }
+    const parseOptionalRevision = (): string | undefined => {
+      const raw = url.searchParams.get('revision')?.trim() || undefined;
+      if (!raw) return undefined;
+      if (raw.length > 128 || /[\x00-\x1f\x7f\s]/.test(raw)) {
+        throw new GameError('Invalid revision parameter', 400);
+      }
+      return raw;
+    };
     if (action === 'handoff' && !rest.length && req.method==='GET')return json(200,await service.handoff(id));
-    if (action === 'files' && !rest.length && req.method==='GET')return json(200,{ files: await service.files(id) });
+    if (action === 'files' && !rest.length && req.method==='GET') {
+      const rawRevision = parseOptionalRevision();
+      return json(200, { files: await service.files(id, rawRevision) });
+    }
     if (action === 'export' && !rest.length && req.method === 'GET') {
+      const rawRevision = parseOptionalRevision();
       const format = url.searchParams.get('format') as GameChannelExportFormat | null;
       if (format && format !== 'zip') {
         const exported = await service.exportChannel(id, {
           format,
+          revision: rawRevision,
           network: url.searchParams.get('network') ?? undefined,
           ios: url.searchParams.get('ios') ?? undefined,
           android: url.searchParams.get('android') ?? undefined,
@@ -7135,6 +7149,7 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       const maxExportBytes = target === 'playgama' ? PLAYGAMA_MAX_ARCHIVE_MB * 1024 * 1024 : maxGameExportBytes;
       const archive = await service.exportZip(id, {
         maxBytes: maxExportBytes,
+        ...(rawRevision ? { revision: rawRevision } : {}),
         ...(rawBundle === 'es2017' ? { bundle: 'es2017' as const } : {}),
       });
       res.writeHead(200, {
@@ -7174,9 +7189,10 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         res.writeHead(302,{'Location':target.pathname+target.search,'Cache-Control':'no-store','Access-Control-Allow-Origin':'*'});res.end();return true;
       }
       const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
+      const playRevision = parseOptionalRevision();
       let file;
       try {
-        file = await service.staticFile(id,relative,pin);
+        file = await service.staticFile(id, relative, pin, playRevision);
       } catch (error) {
         if (!studioEntry) throw error;
         console.error(`[opengame] Failed to load game ${id}:`, error instanceof Error ? error.message : error);

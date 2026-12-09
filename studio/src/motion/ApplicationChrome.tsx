@@ -87,15 +87,16 @@ export function ApplicationAccountMenu({
     if (previousState.current === 'authorizing' && accountState !== 'signed-in' && account?.errorCode && trackingPage) openSettings('account');
     previousState.current = accountState;
   }, [accountState, account?.errorCode, trackingPage, openSettings]);
-  // Plan and balance load with a billing refresh, once per sign-in.
-  useEffect(() => { if (trackingPage && accountState === 'signed-in') void refresh(true); }, [trackingPage, accountState, refresh]);
+  // Plan and balance load once per sign-in, not again on every SPA route.
+  const showAccountBilling = Boolean(trackingPage);
+  useEffect(() => { if (showAccountBilling && accountState === 'signed-in') void refresh(true, true); }, [showAccountBilling, accountState, refresh]);
   // Top-ups happen in the browser: read the balance again when the visitor comes back to Studio.
   useEffect(() => {
-    if (!trackingPage || accountState !== 'signed-in') return;
-    const onReturn = () => { if (document.visibilityState === 'visible') void refresh(true); };
+    if (!showAccountBilling || accountState !== 'signed-in') return;
+    const onReturn = () => { if (document.visibilityState === 'visible') void refresh(true, true); };
     window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn);
     return () => { window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn); };
-  }, [trackingPage, accountState, refresh]);
+  }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   async function signOut() {

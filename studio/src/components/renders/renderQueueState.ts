@@ -13,6 +13,18 @@ export function blocksProjectWork(job: Pick<RenderJob, "status" | "workerActive"
   return job.status === "rendering" || job.status === "cancelling";
 }
 
+/**
+ * Whether an active job stops another export from starting. Cloud exports are
+ * independent server tasks that queue on the render workers, so only an in-tab
+ * browser render blocks a new one there; local hosts render one export at a time.
+ */
+export function blocksNewExport(
+  job: Pick<RenderJob, "status" | "workerActive" | "browserLocal">,
+  parallelServerExports: boolean,
+): boolean {
+  return blocksProjectWork(job) && (!parallelServerExports || job.browserLocal === true);
+}
+
 export function readRenderStatus(value: unknown): RenderJob["status"] | undefined {
   return ["rendering", "cancelling", "unknown", "complete", "failed", "cancelled"].includes(String(value))
     ? value as RenderJob["status"] : undefined;

@@ -354,6 +354,14 @@ test('pilot turn: records the send ID before sending, then sends user text with 
   assert.equal((writes.at(-1) as any).activeInput, undefined);
 });
 
+test('pilot turn: does not send an input whose record could not be stored (OPEND-6664)', async () => {
+  const { pilot, turn, deps } = setup();
+  const saveFailed = Object.assign(new Error('The conversation could not be saved.'), { code: 'CONVERSATION_SAVE_FAILED' });
+  deps.record = async () => { throw saveFailed; };
+  await assert.rejects(runPilotTurn(turn, turnInput, deps), saveFailed);
+  assert.equal(pilot.sends.length, 0);
+});
+
 const WORKSPACE_ID = '0f0c3b8e-1d2a-4c5b-9e7f-1234567890ab';
 const USER_ID = '7a6b5c4d-3e2f-4a1b-8c9d-abcdef012345';
 const SECRET = 'pilot-turn-token-test-secret-0123456789';

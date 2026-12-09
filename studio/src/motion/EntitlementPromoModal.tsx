@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Button } from 'open-design-ui/button';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -99,7 +101,30 @@ export function EntitlementPromoModal({
   const [entryId, setEntryId] = useState(() => initialEntryId ?? newCampaignEntryId());
   const mountedKeyRef = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const playable = usePromoPlayback(dialogRef, open);
+  const [redirecting, setRedirecting] = useState(false);
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setRedirecting(false);
+        setBusy(false);
+      }
+    };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
+  const redirectForSignIn = (url: string) => {
+    // Commit the existing shared loading surface before starting a document
+    // navigation, including when the browser blocks an attempted popup.
+    flushSync(() => setRedirecting(true));
+    try {
+      window.location.assign(url);
+    } catch {
+      setRedirecting(false);
+      setBusy(false);
+      toast.showToast(t('Sign-in failed. Please try again or choose another sign-in method.'), 'error');
+    }
+  };
+  const playable = usePromoPlayback(dialogRef, open && !redirecting);
   const attrFields = entitlementAttributionFields(attribution);
 
   useEffect(() => {
@@ -127,6 +152,7 @@ export function EntitlementPromoModal({
     if (!open) {
       mountedKeyRef.current = null;
       setBusy(false);
+      setRedirecting(false);
       return;
     }
     const openKey = `${mode}:${hookId}:${initialEntryId ?? ''}`;
@@ -276,7 +302,7 @@ export function EntitlementPromoModal({
               });
             }
             onBeforeAuthRedirect?.();
-            window.location.assign(fullPageUrl);
+            redirectForSignIn(fullPageUrl);
             return;
           }
           if (outcome.kind === 'success') {
@@ -331,7 +357,7 @@ export function EntitlementPromoModal({
         });
       }
       onBeforeAuthRedirect?.();
-      window.location.assign(fullPageUrl);
+      redirectForSignIn(fullPageUrl);
       return;
     }
     markExternalCheckoutPending(hookId, entryId, attribution);
@@ -371,9 +397,22 @@ export function EntitlementPromoModal({
     <dialog
       ref={dialogRef}
       className="om-epm-dialog"
-      onCancel={e => { e.preventDefault(); handleClose('escape_key'); }}
+      onCancel={e => {
+        e.preventDefault();
+        if (redirecting) {
+          // Escape may cancel a pending browser navigation. Keep the saved
+          // draft in case the document still reaches the login page.
+          setRedirecting(false);
+          setBusy(false);
+        } else handleClose('escape_key');
+      }}
     >
-      <div className="om-epm-mask" onClick={e => { if (e.target === e.currentTarget) handleClose('backdrop'); }}>
+      {redirecting ? (
+        <div className="motion-loading" data-full-page role="status">
+          <OpenDesignLoadingMark height={32} className="motion-loading-mark" />
+          <span className="motion-loading-label">{t('Connecting…')}</span>
+        </div>
+      ) : <div className="om-epm-mask" onClick={e => { if (e.target === e.currentTarget) handleClose('backdrop'); }}>
         <div className="om-epm-modal" role="dialog" aria-modal="true" aria-labelledby="om-epm-title">
           {renderSide(LEFT_TILES, 'left')}
           <div className="om-epm-main">
@@ -491,7 +530,7 @@ export function EntitlementPromoModal({
               </div>
               {renderSide(RIGHT_TILES, 'right')}
         </div>
-      </div>
+      </div>}
     </dialog>
     </>
   );

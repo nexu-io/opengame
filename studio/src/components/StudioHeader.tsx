@@ -64,7 +64,7 @@ export const StudioHeader = memo(function StudioHeader({
   const { rightCollapsed, setRightCollapsed, setRightPanelTab } = usePanelLayoutContext();
   const fileManager = useFileManagerContextOptional();
   const fileTreeError = Boolean(fileManager?.fileTreeError && fileManager.fileTree.length === 0);
-  const isRendering = renderQueue.isRendering;
+  const exportBusy = renderQueue.exportBusy;
   const ffmpegMissing = renderQueue.ffmpegMissing;
   useEffect(() => setExportOpen(false), [projectId]);
 
@@ -168,7 +168,7 @@ export const StudioHeader = memo(function StudioHeader({
                 ? t("Export")
                 : ffmpegMissing
                   ? renderQueue.ffmpeg?.runtime ? t("Video components are not ready. Check preparation status.") : t("FFmpeg is not installed. Opens the Renders panel with the install command.")
-                  : isRendering
+                  : exportBusy
                     ? t("A render is already in progress")
                     : t("Render and export this composition")
           }
@@ -182,14 +182,14 @@ export const StudioHeader = memo(function StudioHeader({
             onPointerEnter={() => void warmStudioPanel("renders")}
             onFocus={() => void warmStudioPanel("renders")}
             aria-haspopup={host?.mvpEditor ? "dialog" : undefined}
-            disabled={fileTreeError || (!host?.mvpEditor && isRendering)}
+            disabled={fileTreeError || (!host?.mvpEditor && exportBusy)}
             onClick={(event) => {
               if (host?.mvpEditor) {
                 trackStudioClick("header", "export", projectId, clickMethod(event));
                 setExportOpen(true);
                 return;
               }
-              if (isRendering) return;
+              if (exportBusy) return;
               trackStudioClick("header", "export", projectId, clickMethod(event));
               setRightPanelTab("renders");
               setRightCollapsed(false);
@@ -202,7 +202,7 @@ export const StudioHeader = memo(function StudioHeader({
               onExport?.();
             }}
           >
-            {isRendering ? t("Rendering…") : t("Export")}
+            {exportBusy ? t("Rendering…") : t("Export")}
           </Button>
         </Tooltip>
         </div>

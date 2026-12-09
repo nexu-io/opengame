@@ -22,7 +22,7 @@ test('the built startup shell is themed and centered before the Studio JavaScrip
         await page.evaluateOnNewDocument(preference => {
           localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: preference }));
         }, theme);
-        // Exercise only the compiled HTML and its initial stylesheet(s), without
+        // Exercise only the compiled HTML alone, without
         // any main JS/CSS chunks, remote hosts, account or project requests.
         await page.setRequestInterception(true);
         let requestError: unknown;
@@ -32,10 +32,6 @@ test('the built startup shell is themed and centered before the Studio JavaScrip
           if (url.pathname === '/') {
             return void await request.respond({ status: 200, contentType: 'text/html', body: html });
           }
-          if (request.resourceType() === 'stylesheet' && /^\/editor-assets\/[\w.-]+\.css$/.test(url.pathname)) {
-            const stylesheet = await readFile(new URL('.' + url.pathname, buildDir));
-            return void await request.respond({ status: 200, contentType: 'text/css', body: stylesheet });
-          }
           // Simulate a main chunk that has not yet arrived; the HTML boot mark
           // and its own CSS must not depend on the main entrypoint.
           await request.abort();
@@ -44,7 +40,7 @@ test('the built startup shell is themed and centered before the Studio JavaScrip
           if (!request.isInterceptResolutionHandled()) await request.abort().catch(() => undefined);
         }));
         await page.goto('http://studio.test/', { waitUntil: 'domcontentloaded' });
-        assert.equal(requestError, undefined, 'startup stylesheet requests should succeed');
+        assert.equal(requestError, undefined, 'startup HTML requests should succeed');
         const state = await page.$eval('#root > .motion-loading', element => {
           const style = getComputedStyle(element);
           const box = element.getBoundingClientRect();

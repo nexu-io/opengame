@@ -1,7 +1,7 @@
-import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
+import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
-import { clearAuthPendingDraft, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -518,22 +518,28 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
-    saveAuthPendingDraft({
+    const draftOnly = intent.action === 'create_game';
+    const persistDraft = () => saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
       idempotencyKey: intent.idempotencyKey,
       returnTo,
-      autoResume: true,
+      autoResume: !draftOnly,
     });
     if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
+      // Home Send only saves the draft when the user actually starts sign-in.
+      // Returning from the login page must not start a billable generation.
+      if (!draftOnly) persistDraft();
       openEntitlementModal({
         mode: 'guest',
-        hookId: intent.action === 'create_game' ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
+        hookId: draftOnly ? 'studio_generate' : intent.action === 'use_template' ? 'template_use' : 'header_signin',
         returnTo,
+        ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
       return;
     }
+    persistDraft();
     const loginUrl = buildLoginUrl(returnTo);
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl, returnTo });
@@ -542,13 +548,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
-    if (draft.action === 'create_game') {
-      if (draft.instruction) {
-        queueSuperAgentHandoff(gameBriefHandoff(draft.instruction, draft.idempotencyKey));
-        navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', templates: false });
-      }
-      return true;
-    }
+    // Home drafts are restored by the original composer, never replayed.
+    if (draft.action === 'create_game') return false;
     if (draft.action === 'game_reaction' || draft.action === 'game_favorite') {
       const GAME_INTERACTION_RESUME_TTL_MS = 5 * 60_000;
       if (Date.now() - draft.savedAt > GAME_INTERACTION_RESUME_TTL_MS) return true;
@@ -591,6 +592,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         return false;
       }
     }
+    if (!matchesAuthReturnPath(draft.returnTo)) return false;
     if (draft.action === 'use_template' && draft.templateId) {
       return sessionId
         ? workspace.createArtifact(sessionId, draft.templateId, draft.idempotencyKey)
@@ -627,13 +629,21 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     const pending = readAuthPendingDraft();
     if (!pending?.autoResume) return;
-    const isGameDraft = pending.action === 'create_game' || pending.action === 'game_reaction' || pending.action === 'game_favorite';
+    const isGameDraft = pending.action === 'game_reaction' || pending.action === 'game_favorite';
     const hostedSignedOut =
       hostedAccount?.state === 'signed-out' || hostedAccount?.state === 'reauth-required';
     if (isGameDraft) {
       if (guestMode || hostedSignedOut || (hostedAccount?.state !== 'signed-in' && !workspace.status)) return;
     } else {
       if (!workspace.status || guestMode || workspace.busy) return;
+      if (!matchesAuthReturnPath(pending.returnTo)) {
+        // Desktop sign-in can finish after the user leaves the source page.
+        // Preserve the draft for an explicit Continue on that page, never replay it here.
+        window.clearTimeout(autoResumeTimer.current);
+        autoResumeRef.current = null;
+        saveAuthPendingDraft({ ...pending, autoResume: false });
+        return;
+      }
       if (pending.action === 'open_editor' && !workspace.catalogLoaded) return;
     }
     const previous = autoResumeRef.current?.key === pending.idempotencyKey ? autoResumeRef.current : null;
@@ -651,6 +661,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       if (ok) {
         release();
         clearAuthPendingDraft();
+      } else if (!isGameDraft && !matchesAuthReturnPath(latest.returnTo)) {
+        release();
+        if (latest.autoResume) saveAuthPendingDraft({ ...latest, autoResume: false });
       } else if (latest.autoResume && attempt.failures < AUTO_RESUME_RETRY_DELAYS_MS.length) {
         // A sign-in failure replaces the intent without autoResume, so only other failures retry here.
         autoResumeTimer.current = window.setTimeout(() => {
@@ -664,9 +677,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           clearAuthPendingDraft();
           return;
         }
+        // Closing the inert template dialog is an intentional route change.
+        // Bind the manual retry to its parent so the Continue prompt is usable there.
+        const retryReturnTo = readWorkspacePage(location.search, location.hash, location.pathname).template
+          ? workspacePageHref(location.href, { template: null })
+          : latest.returnTo;
         saveAuthPendingDraft({
           action: latest.action,
-          returnTo: latest.returnTo,
+          returnTo: retryReturnTo,
           idempotencyKey: latest.idempotencyKey,
           templateId: latest.templateId,
           instruction: latest.instruction,
@@ -675,12 +693,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           autoResume: false,
         });
         // The template detail is a modal dialog that makes the Continue prompt behind it inert.
-        if (readWorkspacePage(location.search, location.hash, location.pathname).template) {
-          writeWorkspaceHistory(workspacePageHref(location.href, { template: null }), true);
-        }
+        if (retryReturnTo !== latest.returnTo) writeWorkspaceHistory(retryReturnTo, true);
       }
     });
-  }, [workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry]);
+  }, [workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
   const libraryBusy = workspace.busy || blocked || Boolean(editorState?.blocked);
   const switchingDisabled = libraryBusy || (!workspace.status && !guestMode);
   const canReturnToBlockedEditor = Boolean(editorState?.blocked && projectId && !workspace.busy && !blocked);

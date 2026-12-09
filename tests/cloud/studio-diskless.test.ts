@@ -3202,13 +3202,37 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     assert.equal(listBody.renders[0]?.status, 'rendering');
     assert.equal(listBody.renders[0]?.workerActive, true);
 
-    // 2. Starting a duplicate export is still blocked (409 EXPORT_BUSY) even after >60s because the worker is alive.
-    const dupRes = await env.studioApp.request(`/api/projects/${created.projectId}/render`, {
+    // 2. A second explicit export becomes its own queued task (OPEND-6731) and leaves the live render untouched,
+    //    while a retry of that request answers with the same task instead of creating a third.
+    const secondRequest = { format: 'mp4', fps: 30, quality: 'standard', requestId: 'second-export-request' };
+    const secondRes = await env.studioApp.request(`/api/projects/${created.projectId}/render`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: 'mp4', fps: 30, quality: 'standard' }),
+      body: JSON.stringify(secondRequest),
     });
-    assert.equal(dupRes.status, 409);
+    assert.equal(secondRes.status, 200);
+    const secondBody = (await secondRes.json()) as { jobId: string; state: string };
+    assert.notEqual(secondBody.jobId, drainingJobId);
+    assert.equal(secondBody.state, 'queued');
+    const retryRes = await env.studioApp.request(`/api/projects/${created.projectId}/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(secondRequest),
+    });
+    assert.equal(retryRes.status, 200);
+    const retryBody = (await retryRes.json()) as { jobId: string; replayed?: boolean };
+    assert.equal(retryBody.jobId, secondBody.jobId);
+    assert.equal(retryBody.replayed, true);
+    const projectExports = env.pgClient
+      .rows('jobs')
+      .filter((row) => row.project_id === created.projectId && row.kind === 'export_render');
+    assert.deepEqual(
+      projectExports.map((row) => [row.id, row.state]).sort(),
+      [
+        [drainingJobId, 'running'],
+        [secondBody.jobId, 'queued'],
+      ].sort(),
+    );
 
     // 3. Cancel stays cooperative ('cancelling') instead of finalizing prematurely while the draining worker is live.
     const cancelRes = await env.studioApp.request(`/api/render/${drainingJobId}/cancel`, { method: 'POST' });
@@ -3253,13 +3277,15 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     assert.equal(noWorkerQueuedList.renders[0]?.state, 'queued');
     assert.equal(noWorkerQueuedList.renders[0]?.workerActive, undefined);
 
-    // Queued export still holds the active-export slot consistently and keeps its progress stream open until cancelled/completed.
-    const queuedBusyRes = await env.studioApp.request(`/api/projects/${queuedProject.projectId}/render`, {
+    // Another export queues behind the waiting one instead of being refused, and the waiting export
+    // keeps its progress stream open until cancelled/completed.
+    const queuedBehindRes = await env.studioApp.request(`/api/projects/${queuedProject.projectId}/render`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ format: 'mp4', fps: 30, quality: 'standard' }),
     });
-    assert.equal(queuedBusyRes.status, 409);
+    assert.equal(queuedBehindRes.status, 200);
+    assert.notEqual(((await queuedBehindRes.json()) as { jobId: string }).jobId, queuedJobId);
 
     const queuedStreamRes = await env.studioApp.request(`/api/render/${queuedJobId}/progress`);
     assert.equal(queuedStreamRes.status, 200);

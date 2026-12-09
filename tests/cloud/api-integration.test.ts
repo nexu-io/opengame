@@ -2213,6 +2213,80 @@ describe('Cloud media generation and library save', () => {
     assert.equal(recovered.failureStage, undefined);
   });
 
+  it('OPEND-6614 replays a retry_save request while it saves and after it completes without a 409', async (t) => {
+    const { app, db, gateway, config, storage, library, eventBus, queues, pgClient } = createApiFixture();
+    const enqueue = t.mock.method(queues, 'enqueueMediaGenerate');
+    const realPut = library.put.bind(library);
+    let releaseSave!: () => void;
+    const saveGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+    let markSaving!: () => void;
+    const saving = new Promise<void>((resolve) => { markSaving = resolve; });
+    let putCalls = 0;
+    t.mock.method(library, 'put', async (...args: Parameters<typeof realPut>) => {
+      putCalls += 1;
+      if (putCalls === 1) throw new Error('Shelf unreachable');
+      markSaving();
+      await saveGate;
+      return realPut(...args);
+    });
+    const worker = {
+      db, storage, library, eventBus, gateway, logger: SILENT_LOGGER, workerId: 'media-test',
+      generateThumbnailBuffer: async () => null,
+    };
+    const retrySave = (requestId: string) => app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'openmotion_assets_use', arguments: { action: 'retry_save', jobId, requestId } }),
+    });
+
+    const submitted = await app.request('/motion-api/models/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'image', model: 'opendesign:mock-image-1', prompt: 'Copper kite',
+        requestId: 'generate-replay-retry-save',
+      }),
+    });
+    assert.equal(submitted.status, 202);
+    const { job: { id: jobId } } = (await submitted.json()) as { job: { id: string } };
+    const payload = { jobId, workspaceId: config.DEV_WORKSPACE_ID };
+    await assert.rejects(processMediaGenerateJob(worker, 'generate_media', payload), /Shelf unreachable/);
+
+    const first = await retrySave('retry-after-response-loss');
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.equal(enqueue.mock.callCount(), 2);
+
+    // In flight: the worker has claimed the retry and is writing to Shelf.
+    const running = processMediaGenerateJob(worker, 'retry_save_generation', payload);
+    await saving;
+    const inFlightReplay = await retrySave('retry-after-response-loss');
+    assert.equal(inFlightReplay.status, 200, await inFlightReplay.clone().text());
+    const { job: inFlightJob } = (await inFlightReplay.json()) as { job: { id: string; state: string; savePending: boolean } };
+    assert.equal(inFlightJob.id, jobId);
+    assert.equal(inFlightJob.state, 'running');
+    assert.equal(inFlightJob.savePending, true);
+    assert.equal(enqueue.mock.callCount(), 2, 'an in-flight replay must not enqueue another save');
+    // A different request for the same job is still a conflict.
+    assert.equal((await retrySave('retry-someone-else')).status, 409);
+
+    releaseSave();
+    assert.equal((await running).state, 'completed');
+
+    // Completed: the replay returns the saved result instead of a conflict.
+    const completedReplay = await retrySave('retry-after-response-loss');
+    assert.equal(completedReplay.status, 200, await completedReplay.clone().text());
+    const { job: completedJob } = (await completedReplay.json()) as {
+      job: { state: string; savePending: boolean; libraryAssets: Array<{ assetId: string; versionId: string }> };
+    };
+    assert.equal(completedJob.state, 'completed');
+    assert.equal(completedJob.savePending, false);
+    assert.equal(completedJob.libraryAssets.length, 1);
+    assert.deepEqual(pgClient.rows('assets').map((asset) => asset.id), [completedJob.libraryAssets[0].assetId]);
+    assert.deepEqual(pgClient.rows('asset_versions').map((version) => version.id), [completedJob.libraryAssets[0].versionId]);
+    assert.equal(enqueue.mock.callCount(), 2, 'a completed replay must not enqueue another save');
+    assert.equal((await retrySave('retry-someone-else')).status, 409);
+  });
+
   it('OPEND-6234 accepts a page capabilityId and applies the shared capability checks', async (t) => {
     const { app, queues, pgClient } = createApiFixture();
     t.mock.method(queues, 'enqueueMediaGenerate', async () => undefined);

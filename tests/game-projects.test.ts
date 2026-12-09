@@ -208,7 +208,7 @@ test('templates are optional, read-only and remix into independent owned files',
   await assert.rejects(service.delete('racer'),/not found/); await assert.rejects(service.publish('racer'),/not found/);
   const remix=await service.remix('racer'); await service.write(remix.game.id,[{path:'index.html',content:'<title>Remixed</title>'}]);
   assert.equal((await service.read('racer','index.html')).content,'<title>Template</title>');
-  assert.equal(remix.game.cover,`/api/games/${remix.game.id}/play/cover.png`);
+  assert.equal(remix.game.cover,`/api/games/${remix.game.id}/play/cover.png?updatedAt=${encodeURIComponent(remix.game.updatedAt)}`);
   assert.equal(remix.game.tags,undefined);
   assert.equal(remix.game.source,'mine'); assert.equal(remix.game.status,'draft');
   await service.interact('racer','favorite',true); assert.equal((await service.get('racer')).favorite,true);
@@ -822,7 +822,7 @@ test('metadata tool persists safe owned fields and locale merges, preserves coun
   const tool=gameTools.find(t=>t.name==='openmotion_game_update_meta')!;validateInput(tool.inputSchema,patch);
   assert.throws(()=>validateInput(tool.inputSchema,{...patch,i18n:{'zh-CN':{unknown:'bad'}}}));
   const updated:any=await dispatchGameTool(tool.name,patch,workspace);assert.equal(updated.title,patch.title);assert.equal(updated.plays,1);
-  assert.equal(updated.cover,`/api/games/${game.id}/play/assets/cover.svg`);assert.deepEqual(updated.i18n,patch.i18n);assert.equal(updated.rawPrompt,undefined);
+  assert.equal(updated.cover,`/api/games/${game.id}/play/assets/cover.svg?updatedAt=${encodeURIComponent(updated.updatedAt)}`);assert.deepEqual(updated.i18n,patch.i18n);assert.equal(updated.rawPrompt,undefined);
   const stored=JSON.parse(await readFile(path.join(service.root,game.id,'game.json'),'utf8'));assert.equal(stored.cover,'assets/cover.svg');assert.equal(stored.rawPrompt,brief.prompt);
   await service.publish(game.id);
   const translated=await dispatchGameTool('motion_game_update_meta',{id:game.id,i18n:{'zh-CN':{controls:'触控移动'},en:{title:'Orbit Guard'}}},workspace) as any;

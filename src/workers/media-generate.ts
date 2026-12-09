@@ -28,7 +28,7 @@ import type {
 } from '../../tracking/v2/enums.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
-import type { MediaGenerateJobName, MediaGeneratePayloadMap } from '../contracts/jobs.ts';
+import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
@@ -593,6 +593,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       return { skipped: true, jobId };
     }
     claimedJob = claimedRows[0];
+    const retrySaveRequestId = retrySave ? readRetrySaveRequestId(claimedJob.resultJson) : null;
 
     // Subscribe to Redis cancellation notifications (`om:cancel:{jobId}`).
     unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
@@ -1029,6 +1030,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         remoteId,
         libraryAssets,
         ...(pollResult?.metadata ? { providerResult: pollResult.metadata } : {}),
+        // Keep the retry_save request identity so the API can answer a replay of that request
+        // with this saved result instead of a conflict.
+        ...(retrySaveRequestId ? { retrySaveRequestId } : {}),
       };
 
       await tx

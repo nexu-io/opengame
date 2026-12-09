@@ -216,8 +216,9 @@ import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delive
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
+import { motionProjectLookupFor } from './cloud/motion-projects.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
-import { preparePilotAttachments, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
@@ -254,15 +255,15 @@ import { readBrandCatalog } from './brand-catalog.ts';
 import { brandKitsFor } from './brand-kits.ts';
 import {
   build3dBudgetCapResponse,
-  commit3dSpendSlot,
+  commit3dSpendSlotAsync,
   compute3dSpendWeight,
-  is3dSpendSlotCommitted,
+  is3dSpendSlotCommittedAsync,
   loadCapabilityCatalog,
-  reserve3dSpendSlot,
-  reset3dSpendLedger,
+  reserve3dSpendSlotAsync,
+  reset3dSpendLedgerAsync,
   resolve3dBudgetCapUnits,
   resolve3dBudgetScopeId,
-  rollback3dSpendSlot,
+  rollback3dSpendSlotAsync,
   subscribeCapabilityProgress,
 } from './capability-center.ts';
 import { resolveLocalAgent } from './local-agents.ts';
@@ -350,6 +351,10 @@ interface ActiveSuperAgentChat {
   deleted?: boolean;
   timer: NodeJS.Timeout;
   writes: Promise<unknown>;
+  /** Set while stop() saves how the turn ended; the turn's hold is still renewed. */
+  savingEnd?: boolean;
+  /** The hold renewals in flight, which stop() lets finish before letting go of the hold. */
+  renewal?: Promise<void>;
   persistTimer?: NodeJS.Timeout;
   persistDirty?: boolean;
   inFlightTools: Set<Promise<unknown>>;
@@ -2446,6 +2451,18 @@ function normalizePreferences(record: Record<string, unknown> | null): SuperAgen
 const TURN_HELD_ELSEWHERE = 'This task is running in another window. Control it from that window or wait until it finishes.';
 /** How many times a change to a conversation is applied when other requests keep saving it first. */
 const CHAT_SAVE_ATTEMPTS = 5;
+/** How a queued save of a running turn ended. */
+type TurnSaveResult = 'saved' | 'released' | 'failed';
+/** Attempts at saving a running turn's conversation before the failure is reported, and the first retry's delay. */
+const TURN_SAVE_ATTEMPTS = 4;
+const TURN_SAVE_RETRY_MS = 250;
+const TURN_END_NOT_SAVED = 'The result of this turn could not be saved. Send the message again.';
+/** Ends a turn's work here once its saves were released; the turn is already being let go, so it is never shown. */
+const TURN_NO_LONGER_HERE = 'This task no longer runs here: another process took it over or its conversation was deleted.';
+
+function conversationSaveFailed(): CloudTurnError {
+  return new CloudTurnError(503, 'CONVERSATION_SAVE_FAILED', 'The conversation could not be saved. Try again in a moment.');
+}
 
 /** A conversation as the store had it at a version: what a running turn merges another process's changes against. */
 interface StoredChatBase {
@@ -2678,6 +2695,8 @@ export class SuperAgentConversations {
     pilotSessions?: PilotSessions;
     /** How long Stop waits for Pilot's answer; defaults to `PILOT_STOP_CONFIRM_MS`. */
     pilotStopConfirmMs?: number;
+    /** The first delay before a failed conversation save of a running turn is retried; tests shorten it. */
+    turnSaveRetryMs?: number;
   };
 
   constructor(store: WorkspaceStore, options: SuperAgentConversations['options'] = {}) {
@@ -2831,7 +2850,13 @@ export class SuperAgentConversations {
   private async renewHolds(): Promise<void> {
     const renewals: Promise<unknown>[] = [];
     for (const [id, active] of this.active) {
-      if (!active.stopped && !active.deleted) renewals.push(this.renewHold(id, active));
+      if ((!active.stopped || active.savingEnd) && !active.deleted) {
+        const renewal = this.renewHold(id, active);
+        // A store slower than the heartbeat leaves earlier renewals in flight; stop() waits for all of them.
+        const earlier = active.renewal;
+        active.renewal = earlier ? Promise.allSettled([earlier, renewal]).then(() => {}) : renewal;
+        renewals.push(renewal);
+      }
     }
     // A hold lost while preparing is found when the turn's grant is saved or the turn is created, which then fail.
     for (const id of this.preparing) {
@@ -3197,7 +3222,12 @@ export class SuperAgentConversations {
       }
       if (changed === false) return live ? structuredClone(live.chat) : chat;
       if (live) {
-        if (!(await this.persist(live, true)) && !live.deleted) return structuredClone(live.chat);
+        // A change the running turn could not save yet stays with the turn, whose next save stores it; the turn is
+        // not shown as finished before its end is stored.
+        const saved = await this.persist(live, true);
+        // An ending turn saves nothing more, so a change it could not save is lost.
+        if (saved === 'failed' && live.stopped) throw conversationSaveFailed();
+        if (saved !== 'released' && !live.deleted) return structuredClone(live.chat);
         fromStore = true;
         continue;
       }
@@ -3669,7 +3699,7 @@ export class SuperAgentConversations {
       clearTimeout(timer);
       this.emitTimers.delete(id);
     }
-    reset3dSpendLedger(this.store.directory, `conv:${id}`);
+    void reset3dSpendLedgerAsync(this.store.directory, `conv:${id}`).catch(() => {});
     await this.stores.chats.remove(id);
     if (existingBeforeDelete) {
       const handoffGameId = existingBeforeDelete.externalHandoff?.projectId;
@@ -4406,28 +4436,83 @@ export class SuperAgentConversations {
 
   /**
    * Saves the turn's conversation after the saves queued before; the conversation is copied when its save starts,
-   * so it has what earlier saves merged in. Resolves to true when the turn no longer saves here: another process
-   * took it over, or the conversation was deleted.
+   * so it has what earlier saves merged in. Resolves to 'released' when the turn no longer saves here (another
+   * process took it over, or the conversation was deleted) and to 'failed' when the store kept rejecting the save.
+   * It never rejects, so saves queued after it and saves nobody awaits keep working.
    */
-  private enqueuePersistWrite(active: ActiveSuperAgentChat): Promise<unknown> {
-    if (active.deleted) return active.writes;
+  private enqueuePersistWrite(active: ActiveSuperAgentChat): Promise<TurnSaveResult> {
+    if (active.deleted) return active.writes.then(() => 'released' as const, () => 'released' as const);
     const next = active.writes
       .catch(() => {})
-      .then(async () => {
-        if (active.deleted) return true;
-        trimChatArtifacts(active.chat);
-        return this.saveTurnChat(active, structuredClone(active.chat));
-      })
-      .catch(error => {
-        console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, error instanceof Error ? error.message : error);
-        return false;
-      });
+      .then(() => this.saveTurnWithRetry(active));
     active.writes = next;
     return next;
   }
 
-  private persist(active: ActiveSuperAgentChat, immediate = false) {
-    if (active.deleted) return active.writes;
+  /** Saves the turn's conversation, retrying with a growing delay when the store fails. */
+  private async saveTurnWithRetry(active: ActiveSuperAgentChat): Promise<TurnSaveResult> {
+    for (let attempt = 1; ; attempt += 1) {
+      if (active.deleted) return 'released';
+      trimChatArtifacts(active.chat);
+      try {
+        return (await this.saveTurnChat(active, structuredClone(active.chat))) ? 'released' : 'saved';
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // Conflicts are retried by saveTurnChat; only a failing store is retried here.
+        if (message === CHAT_SAVE_CONFLICT || attempt >= TURN_SAVE_ATTEMPTS) {
+          console.error(`[super-agent] Failed to persist chat ${active.chat.id}:`, message);
+          return 'failed';
+        }
+        console.warn('[super-agent] Retrying a failed conversation save', { chatId: active.chat.id, attempt, error: message });
+        await delay((this.options.turnSaveRetryMs ?? TURN_SAVE_RETRY_MS) * 2 ** (attempt - 1));
+      }
+    }
+  }
+
+  /**
+   * Saves the turn's conversation now; throws unless it was stored, so what depends on it is not done. A save that
+   * was released (another process holds the turn, or the conversation was deleted) is not stored either: the turn is
+   * being let go, and Pilot must not be sent what this process no longer records.
+   */
+  private async persistOrThrow(active: ActiveSuperAgentChat): Promise<void> {
+    const saved = await this.persist(active, true);
+    if (saved === 'failed') throw conversationSaveFailed();
+    if (saved === 'released') throw new Error(TURN_NO_LONGER_HERE);
+  }
+
+  /**
+   * Saves how a turn ended, then shows it. When the end cannot be stored, the turn is shown as failed rather than
+   * finished, and the stored conversation still says it is running. A cloud turn whose input is recorded there is
+   * picked up by the next request for the conversation, which asks Pilot how the input ended and stores that result;
+   * any other turn is shown as interrupted when the conversation is read.
+   */
+  private async saveTurnEnd(active: ActiveSuperAgentChat): Promise<void> {
+    const id = active.chat.id;
+    clearTimeout(this.emitTimers.get(id));
+    this.emitTimers.delete(id);
+    active.chat.updatedAt = Date.now();
+    // The hold is renewed while the end is saved, so a slow store does not let another process pick the turn up.
+    active.savingEnd = true;
+    let saved: TurnSaveResult;
+    try {
+      saved = await this.enqueuePersistWrite(active);
+    } finally {
+      active.savingEnd = false;
+    }
+    // Another process holds the turn now, or the conversation was deleted: what it shows is not this process's to say.
+    if (saved === 'released') return;
+    if (saved === 'failed') {
+      active.chat.state = 'failed';
+      active.chat.error = TURN_END_NOT_SAVED;
+      active.chat.errorCode = undefined;
+    }
+    this.scheduleNotify(active, true);
+  }
+
+  private persist(active: ActiveSuperAgentChat, immediate: true): Promise<TurnSaveResult>;
+  private persist(active: ActiveSuperAgentChat, immediate?: boolean): Promise<unknown>;
+  private persist(active: ActiveSuperAgentChat, immediate = false): Promise<unknown> {
+    if (active.deleted) return immediate ? this.enqueuePersistWrite(active) : active.writes;
     active.chat.updatedAt = Date.now();
     this.scheduleNotify(active, immediate);
     if (immediate) {
@@ -4731,6 +4816,7 @@ export class SuperAgentConversations {
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;
       let pilotAttachmentList: PilotTurnDeps['attachments'];
+      let motionTitles: ReadonlyMap<string, string> | undefined;
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
         const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id));
@@ -4770,6 +4856,7 @@ export class SuperAgentConversations {
           const showImages = preparedAttachments.hasImages
             && await this.cloudModelTakesImages(client ?? pilotClient(), chat.model, startingPilot?.abort.signal);
           pilotAttachmentList = { handOver: projectId => preparedAttachments.handOver({ projectId, showImages }) };
+          motionTitles = preparedAttachments.motionTitles;
         }
       } else {
         const rawRuntimeId = typeof input.runtimeId === 'string' && input.runtimeId.trim()
@@ -5050,7 +5137,8 @@ export class SuperAgentConversations {
       active.touchedMotionIds = new Set();
       this.syncProjectDir(chat);
       const sanitizedSegments = sanitizePromptSegments(input.segments);
-      const sanitizedAttachments = sanitizeSuperAgentAttachments(input.attachments);
+      // An attached Motion project is stored under its workspace title, which the turn context lists (OPEND-6673).
+      const sanitizedAttachments = withMotionTitles(sanitizeSuperAgentAttachments(input.attachments), motionTitles);
       const runInput = sanitizedAttachments ? { ...input, attachments: sanitizedAttachments } : input;
       this.pushMessage(active, {
         id: userMessageId,
@@ -6575,6 +6663,7 @@ export class SuperAgentConversations {
       ...(libraryAccessFor(this.store.directory)
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
+      ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
@@ -6610,6 +6699,7 @@ export class SuperAgentConversations {
     const makeSessions = (grant?: PilotGrantLease) => createPilotSessions({
       workspaceDir: this.store.directory,
       persist: turn => this.persist(turn as ActiveSuperAgentChat, true),
+      record: turn => this.persistOrThrow(turn as ActiveSuperAgentChat),
       ...(grant ? { client: () => grant.client } : {}),
       skills: configuredPilotSkills(),
       mcpUrl: pilotMcpUrl(),
@@ -6627,6 +6717,7 @@ export class SuperAgentConversations {
       sessions: this.pilotSessionsFor(active),
       readGame: gameId => gameProjectsFor(this.store.directory).get(gameId),
       persist: () => this.persist(active, true),
+      record: () => this.persistOrThrow(active),
       signal: active.abortController!.signal,
       onEvent: this.runEventHandler(active, runtime).handle,
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
@@ -8837,7 +8928,7 @@ export class SuperAgentConversations {
         const scopeId = resolve3dBudgetScopeId(args) ?? `conv:${active.chat.id}`;
         const requestId = String(args.requestId);
         const capUnits = resolve3dBudgetCapUnits(this.options.budget3dCapUnits);
-        const slot = reserve3dSpendSlot({
+        const slot = await reserve3dSpendSlotAsync({
           workspaceDir,
           scopeId,
           requestId,
@@ -8889,7 +8980,10 @@ export class SuperAgentConversations {
       );
       if (decision.accepted === false) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] approval-denied rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         if (decision.reason === 'budget_cap_fail_fast' && budget3dCapExceeded) {
           return build3dBudgetCapResponse({
@@ -8921,12 +9015,15 @@ export class SuperAgentConversations {
       }
       if (active.stopped) {
         if (reserved3dBudget?.owned) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] stopped rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         throw new Error('Conversation stopped');
       }
       if (budget3dCapExceeded) {
-        const approvedSlot = reserve3dSpendSlot({
+        const approvedSlot = await reserve3dSpendSlotAsync({
           workspaceDir: budget3dCapExceeded.workspaceDir,
           scopeId: budget3dCapExceeded.scopeId,
           requestId: budget3dCapExceeded.requestId,
@@ -9220,13 +9317,25 @@ export class SuperAgentConversations {
               },
             );
           }
-          if (reserved3dBudget) {
-            commit3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          const isBudgetCapResult = Boolean(
+            result && typeof result === 'object' && (result as { code?: unknown }).code === 'BUDGET_3D_CAP_REACHED',
+          );
+          if (reserved3dBudget && !isBudgetCapResult) {
+            await commit3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent commit failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
           }
         }
       } catch (error) {
-        if (reserved3dBudget?.owned && !is3dSpendSlotCommitted(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId)) {
-          rollback3dSpendSlot(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+        if (reserved3dBudget?.owned) {
+          const committed = await is3dSpendSlotCommittedAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(() => false);
+          if (!committed) {
+            await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent rollback failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
+          }
         }
         if (isKernelTool && error && typeof error === 'object' && 'settingsHandoff' in error) {
           const rewritten = rewriteKernelSettingsHandoff({ settingsHandoff: (error as { settingsHandoff?: unknown }).settingsHandoff }) as { settingsHandoff?: unknown };
@@ -10843,9 +10952,7 @@ export class SuperAgentConversations {
       && !options?.skipAutoDequeue;
     const runtimeCtx = active.runtime;
     try {
-      if (!active.deleted) {
-        await this.persist(active, true);
-      }
+      if (!active.deleted) await this.saveTurnEnd(active);
     } finally {
       await Promise.all([rpcClosePromise, revocation]);
       if (active.rpc && active.rpc !== initialRpc) {
@@ -10859,6 +10966,8 @@ export class SuperAgentConversations {
       // Saves queued after the last one, such as a change made as the turn ended, are kept before letting go.
       await active.writes.catch(() => {});
       if (releaseControl) await releaseControl().catch(() => {});
+      // A renewal still in flight would hold the turn again after it was let go.
+      await active.renewal?.catch(() => {});
       await this.turns.release(id, active.holdToken).catch(() => {});
       active.finish();
     }

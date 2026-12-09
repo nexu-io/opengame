@@ -42,6 +42,7 @@ import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
 import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
 import { setLibraryAccess, type LibraryIndexInput, type LibraryVersionFile } from './cloud/shelf/library-index.ts';
+import { setMotionProjectLookup } from './cloud/motion-projects.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
@@ -124,6 +125,11 @@ export type CloudBridgeOptions = {
   };
   /** The Motion Skill and template catalog of the api's MCP tools (OPEND-6350); attached Skills and templates are checked against it. */
   motionCatalog?: PilotCatalog;
+  /**
+   * The workspace's Motion projects, which the api keeps in PostgreSQL (OPEND-6673): one that is not in the trash, by
+   * its ID, or null. Attached Motion projects are checked against it before a cloud turn starts.
+   */
+  motionProjects?: { find(workspaceId: string, projectId: string): Promise<{ title: string } | null> };
   /** Tracking v2 cloud hooks (work_created, work_usable_reached, turn_finished, feedback_submitted). */
   trackingHooks?: CloudTrackingBridgeHooks;
   /** Resolves tracking actor identity for an owner during background Pilot turn recovery after restart. */
@@ -314,6 +320,8 @@ export async function createCloudBridge(
           throw new games.GameError('Shelf storage for template remixes is not configured', 503);
         });
       }
+      const motionProjects = options.motionProjects;
+      if (motionProjects) setMotionProjectLookup(store.directory, projectId => motionProjects.find(owner.workspaceId, projectId));
       const library = options.library;
       if (library) {
         setLibraryAccess(store.directory, {

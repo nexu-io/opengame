@@ -163,6 +163,32 @@ describe('authRecovery (A01 / A03)', () => {
     clearAuthPendingDraft();
   });
 
+  it('only shows a manual Continue prompt on the saved return route', async () => {
+    const original = location.pathname + location.search + location.hash;
+    saveAuthPendingDraft({ action: 'create_project', returnTo: '/motion' });
+    const onResume = vi.fn(async () => true);
+    try {
+      history.replaceState(null, '', '/explore');
+      await act(async () => root.render(
+        <I18nProvider initialLocale="en"><AuthRecoveryNotice onResumePendingDraft={onResume} /></I18nProvider>,
+      ));
+      expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+      await act(async () => {
+        history.replaceState(null, '', '/motion');
+        window.dispatchEvent(new Event(WORKSPACE_LOCATION_CHANGED));
+      });
+      expect(host.querySelector('[data-kind="pending_draft"]')).not.toBeNull();
+      await act(async () => {
+        history.replaceState(null, '', '/explore');
+        window.dispatchEvent(new Event(WORKSPACE_LOCATION_CHANGED));
+      });
+      expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+      expect(onResume).not.toHaveBeenCalled();
+    } finally {
+      history.replaceState(null, '', original);
+    }
+  });
+
   it('localizes zh-CN recovery banners, distinguishes guest vs expired session, and only mentions drafts when present (OPEND-5650)', async () => {
     await act(async () => {
       root.render(
