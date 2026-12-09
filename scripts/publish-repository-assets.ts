@@ -52,6 +52,10 @@ export async function gameCleanupChanges(root: string, files: TreeFile[], games:
     indexChanged = true;
   }
   for (const id of hostedIds) {
+    // Hosted single-file HTML templates read game.json and covers from the repo card,
+    // while buildGameTemplateBundles repacks them into ZIPs for Prism delivery; keep
+    // their html pin in templates/game-downloads.json intact.
+    if (hosted[id].format === 'html') continue;
     const next = games[id];
     if (!next || sameGameBundle(hosted[id], next)) continue;
     hosted[id] = next;

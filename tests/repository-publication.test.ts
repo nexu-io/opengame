@@ -7,7 +7,7 @@ import test from 'node:test';
 import { GameProjects } from '../game-projects.ts';
 import { TemplateCatalog } from '../prism-templates.ts';
 import { mediaDigest } from '../shared/repository-media.ts';
-import { gameBundleUrl } from '../shared/hosted-game-templates.ts';
+import { gameBundleUrl, hostedHtmlOrigin } from '../shared/hosted-game-templates.ts';
 import { buildGameTemplateBundles } from '../scripts/game-template-publication.ts';
 import { prepareMediaCleanup } from '../scripts/repository-media-publication.ts';
 import { applyCleanup, assertPublicationContext, commitPublishedCleanup, gameCleanupChanges, openCleanupPullRequest, repositoryTree } from '../scripts/publish-repository-assets.ts';
@@ -170,14 +170,28 @@ test('cleaned games keep offline cards and licenses while play and remix use ver
   assert.deepEqual(await gameCleanupChanges(state.root, await repositoryTree(state.root), games), []);
 });
 
-test('hosted card-only cover edit reconciles bundle and updates game-downloads.json', async context => {
+test('hosted card-only cover edit reconciles zip bundle and preserves unedited html-format entries in game-downloads.json', async context => {
   const state = await fixture(context), archives = new Map<string, Buffer>();
   const root = path.join(state.root, 'templates/games');
   const initialGames = await buildGameTemplateBundles(root, async (lock, bytes) => { archives.set(gameBundleUrl(lock.sha256), bytes); });
   const initialChanges = await gameCleanupChanges(state.root, await repositoryTree(state.root), initialGames);
   await applyCleanup(state.root, initialChanges);
-  state.git(['add', '-A']); state.git(['commit', '-qm', 'Hosted card-only baseline']);
-  const oldLock = JSON.parse(await readFile(path.join(state.root, 'templates/game-downloads.json'), 'utf8')).games.arcade;
+
+  const htmlBytes = Buffer.from('<!doctype html><title>Single File</title><canvas></canvas>');
+  const htmlSha = mediaDigest(htmlBytes);
+  const htmlUrl = `${hostedHtmlOrigin}/files/${htmlSha}`;
+  const htmlLock = { sha256: htmlSha, bytes: htmlBytes.length, format: 'html' as const, url: htmlUrl };
+  archives.set(htmlUrl, htmlBytes);
+  await state.save('templates/games/single-file-html/game.json', JSON.stringify({
+    id: 'single-file-html', title: 'Single File', description: 'Fixture', genre: 'casual', status: 'published',
+    cover: `${hostedHtmlOrigin}/files/${'a'.repeat(64)}`,
+  }));
+  const indexPath = path.join(state.root, 'templates/game-downloads.json');
+  const baselineIndex = JSON.parse(await readFile(indexPath, 'utf8'));
+  baselineIndex.games['single-file-html'] = htmlLock;
+  await state.save('templates/game-downloads.json', JSON.stringify(baselineIndex, null, 2) + '\n');
+  state.git(['add', '-A']); state.git(['commit', '-qm', 'Hosted card-only baseline with html template']);
+  const oldLock = JSON.parse(await readFile(indexPath, 'utf8')).games.arcade;
   assert.equal(oldLock.sha256, initialGames.arcade.sha256);
 
   await state.save('templates/games/arcade/cover.webp', 'updated-hosted-cover');
@@ -190,10 +204,12 @@ test('hosted card-only cover edit reconciles bundle and updates game-downloads.j
     archives.set(gameBundleUrl(lock.sha256), bytes);
   }, { reconcileHostedCards: true, includeOffline: true });
   assert.notEqual(reconciled.arcade.sha256, oldLock.sha256);
+  assert.equal(reconciled['single-file-html'].format, undefined, 'reconcileHostedCards still packs a ZIP for Prism delivery');
   const coverChanges = await gameCleanupChanges(state.root, await repositoryTree(state.root), reconciled);
   assert.deepEqual(coverChanges.map(change => change.path), ['templates/game-downloads.json']);
   const nextIndex = JSON.parse(Buffer.from(coverChanges[0].content!, 'base64').toString('utf8'));
   assert.deepEqual(nextIndex.games.arcade, reconciled.arcade);
+  assert.deepEqual(nextIndex.games['single-file-html'], htmlLock);
   assert.equal(Object.hasOwn(nextIndex.games, 'tidebreaker'), false);
   await applyCleanup(state.root, coverChanges);
   assert.deepEqual(await gameCleanupChanges(state.root, await repositoryTree(state.root), reconciled), []);
