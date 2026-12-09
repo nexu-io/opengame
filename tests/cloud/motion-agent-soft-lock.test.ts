@@ -446,6 +446,108 @@ test('OPEND-6424: write guards fail closed with a retryable 503 when the active-
   assert.equal(dispatched.length, 0);
 });
 
+test('OPEND-6424: /phase1/call guards project-writing openmotion_assets_use actions', async () => {
+  let activeTurn: ActiveProjectAgentTurn | null = { chatId: 'chat-motion-1', state: 'running' };
+  let currentAuth = makeAuth('session_cookie');
+  const { call, dispatched } = createPhase1BridgeApp({
+    getCurrentAuth: () => currentAuth,
+    resolveActiveAgentTurn: async (_auth, projectId) => (projectId === PROJECT_ID ? activeTurn : null),
+  });
+
+  // `import_to_project` and `install_component` commit project files, so they obey the lock under both the
+  // canonical `openmotion_assets_use` name and the legacy `motion_assets_use` / `openmotion_assets` names.
+  const projectWritingCalls: Array<[string, Record<string, unknown>, string]> = [
+    ['openmotion_assets_use', { action: 'import_to_project', assetId: 'asset-1', versionId: 'ver-1' }, 'import_to_project'],
+    ['motion_assets_use', { action: 'import_to_project', assetId: 'asset-1', versionId: 'ver-1' }, 'legacy import_to_project'],
+    ['openmotion_assets', { action: 'import_to_project', assetId: 'asset-1', versionId: 'ver-1' }, 'compat import_to_project'],
+    ['openmotion_assets_use', { action: 'install_component', name: 'hero-title' }, 'install_component'],
+    ['openmotion_assets', { action: 'install_component', name: 'hero-title' }, 'compat install_component'],
+  ];
+  for (const [toolName, args, label] of projectWritingCalls) {
+    const blocked = await call(toolName, { ...args, projectId: PROJECT_ID, requestId: 'req-assets-1' });
+    assert.equal(blocked.status, 409, label);
+    const body = await blocked.json();
+    assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', label);
+    assert.equal(body.applied, false, label);
+    assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-motion-1', state: 'running' }, label);
+  }
+  assert.equal(dispatched.length, 0, 'blocked asset writes must never reach the tool dispatcher');
+
+  // Asset actions that do not write project files stay available while the Super Agent holds the turn.
+  for (const action of ['list', 'read', 'status']) {
+    const allowed = await call('openmotion_assets_use', { action, assetId: 'asset-1', versionId: 'ver-1' });
+    assert.equal(allowed.status, 200, action);
+  }
+  assert.deepEqual(dispatched.map((entry) => entry.name), [
+    'openmotion_assets_use',
+    'openmotion_assets_use',
+    'openmotion_assets_use',
+  ]);
+
+  // Pilot's own turn auth keeps importing into the project while it holds the turn.
+  currentAuth = makeAuth('pilot_turn');
+  const pilotImport = await call('openmotion_assets_use', {
+    action: 'import_to_project',
+    projectId: PROJECT_ID,
+    assetId: 'asset-1',
+    versionId: 'ver-1',
+  });
+  assert.equal(pilotImport.status, 200);
+  assert.equal(dispatched.at(-1)?.name, 'openmotion_assets_use');
+
+  // Once the turn ends, the same browser import reaches the dispatcher again.
+  activeTurn = null;
+  currentAuth = makeAuth('session_cookie');
+  const unlocked = await call('openmotion_assets_use', {
+    action: 'import_to_project',
+    projectId: PROJECT_ID,
+    assetId: 'asset-1',
+    versionId: 'ver-1',
+  });
+  assert.equal(unlocked.status, 200);
+});
+
+test('OPEND-6424: asset write actions use the catalog active project and fail closed when unverifiable', async () => {
+  // Without an explicit projectId the guard resolves the caller's active project, so the lock still applies.
+  const { call, dispatched } = createPhase1BridgeApp({
+    getCurrentAuth: () => makeAuth('session_cookie'),
+    resolveActiveAgentTurn: async (_auth, projectId) =>
+      projectId === PROJECT_ID ? { chatId: 'chat-assets-1', state: 'waiting' } : null,
+    activeProjectId: PROJECT_ID,
+  });
+  for (const action of ['import_to_project', 'install_component']) {
+    const blocked = await call('openmotion_assets_use', { action, assetId: 'asset-1', versionId: 'ver-1', name: 'hero-title' });
+    assert.equal(blocked.status, 409, action);
+    const body = await blocked.json();
+    assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', action);
+    assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-assets-1', state: 'waiting' }, action);
+  }
+  assert.equal(dispatched.length, 0);
+
+  // An unverifiable lookup fails closed with a retryable 503 instead of letting the import through.
+  const failing = createPhase1BridgeApp({
+    getCurrentAuth: () => makeAuth('session_cookie'),
+    resolveActiveAgentTurn: async () => {
+      throw new Error('connection terminated unexpectedly');
+    },
+  });
+  for (const action of ['import_to_project', 'install_component']) {
+    const unavailable = await failing.call('openmotion_assets_use', {
+      action,
+      projectId: PROJECT_ID,
+      assetId: 'asset-1',
+      versionId: 'ver-1',
+      name: 'hero-title',
+    });
+    assert.equal(unavailable.status, 503, action);
+    const body = await unavailable.json();
+    assert.equal(body.code, 'AGENT_TURN_CHECK_UNAVAILABLE', action);
+    assert.equal(body.retryable, true, action);
+    assert.equal(body.applied, false, action);
+  }
+  assert.equal(failing.dispatched.length, 0);
+});
+
 test('OPEND-6424: read-only status projections stay fail-open when the active-turn lookup throws', async () => {
   let renameCalls = 0;
   const workspace = {

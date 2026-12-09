@@ -7870,6 +7870,74 @@ describe('Cloud API Entrypoint — Motion active-turn soft lock (OPEND-6424)', (
     const status = await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`);
     assert.equal(status.status, 200);
     assert.equal(((await status.json()) as { activeAgentTurn: unknown }).activeAgentTurn, null);
+
+    // Project-writing asset actions fail closed the same way and never reach the dispatcher.
+    for (const action of ['import_to_project', 'install_component']) {
+      const assetResponse = await callPhase1(app, 'openmotion_assets_use', {
+        action,
+        projectId: project.projectId,
+        assetId: 'asset-1',
+        versionId: 'ver-1',
+        name: 'hero-title',
+      });
+      assert.equal(assetResponse.status, 503, action);
+      const assetBody = (await assetResponse.json()) as { code: string; retryable: boolean; applied: boolean };
+      assert.equal(assetBody.code, 'AGENT_TURN_CHECK_UNAVAILABLE', action);
+      assert.equal(assetBody.retryable, true, action);
+      assert.equal(assetBody.applied, false, action);
+    }
+  });
+
+  it('guards project-writing openmotion_assets_use actions while an agent turn is active', async () => {
+    const activeTurns = new Map<string, { chatId: string; state: 'running' | 'waiting' }>();
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: { resolveActiveAgentTurn: async (_auth, projectId) => activeTurns.get(projectId) ?? null },
+    });
+    const project = await createProject(app, 'Assets Soft Lock');
+    const projectRevision = async () =>
+      (
+        (await (
+          await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`)
+        ).json()) as { revision: string }
+      ).revision;
+    const revisionBefore = await projectRevision();
+    activeTurns.set(project.projectId, { chatId: 'chat-assets-1', state: 'running' });
+
+    // Studio's asset-library import and component install both commit project files, so both are locked.
+    for (const [name, action] of [
+      ['openmotion_assets_use', 'import_to_project'],
+      ['motion_assets_use', 'import_to_project'],
+      ['openmotion_assets_use', 'install_component'],
+    ] as const) {
+      const response = await callPhase1(app, name, {
+        action,
+        projectId: project.projectId,
+        assetId: 'asset-1',
+        versionId: 'ver-1',
+        name: 'hero-title',
+        requestId: 'req-assets-1',
+      });
+      assert.equal(response.status, 409, `${name}:${action}`);
+      const body = (await response.json()) as { code: string; applied: boolean; details: { activeAgentTurn: unknown } };
+      assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', `${name}:${action}`);
+      assert.equal(body.applied, false, `${name}:${action}`);
+      assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-assets-1', state: 'running' }, `${name}:${action}`);
+    }
+    assert.equal(await projectRevision(), revisionBefore, 'a blocked asset write must not change the project');
+
+    // Asset actions that only read or generate stay available under the lock.
+    const list = await callPhase1(app, 'openmotion_assets_use', { action: 'list' });
+    assert.equal(list.status, 200);
+
+    activeTurns.clear();
+    const unlocked = await callPhase1(app, 'openmotion_assets_use', {
+      action: 'import_to_project',
+      projectId: project.projectId,
+      assetId: 'asset-1',
+      versionId: 'ver-1',
+    });
+    assert.notEqual(unlocked.status, 409);
   });
 });
 

@@ -2985,6 +2985,13 @@ const PHASE1_MOTION_WRITE_TOOLS = new Set([
   'openmotion_import_assets',
 ]);
 const PHASE1_MOTION_MANAGE_WRITE_ACTIONS = new Set(['rename', 'trash', 'restore', 'delete']);
+/** Canonical asset tools plus the `openmotion_assets` compatibility alias both reach the same handler. */
+const PHASE1_MOTION_ASSETS_TOOLS = new Set(['openmotion_assets_use', 'openmotion_assets']);
+/**
+ * Asset actions that commit project files: `import_to_project` calls `importAssets.importItems` (the action
+ * Studio's asset-library import sends) and `install_component` calls `installMotionComponent`.
+ */
+const PHASE1_MOTION_ASSETS_WRITE_ACTIONS = new Set(['import_to_project', 'install_component']);
 
 /**
  * Decides whether a phase-1 call mutates a Motion project. The name must already be normalized with
@@ -2992,8 +2999,9 @@ const PHASE1_MOTION_MANAGE_WRITE_ACTIONS = new Set(['rename', 'trash', 'restore'
  */
 export function isPhase1MotionWriteTool(toolName: string, toolArgs: Record<string, unknown>): boolean {
   if (PHASE1_MOTION_WRITE_TOOLS.has(toolName)) return true;
-  const manageAction = typeof toolArgs.action === 'string' ? toolArgs.action : '';
-  return toolName === 'openmotion_manage_project' && PHASE1_MOTION_MANAGE_WRITE_ACTIONS.has(manageAction);
+  const action = typeof toolArgs.action === 'string' ? toolArgs.action : '';
+  if (PHASE1_MOTION_ASSETS_TOOLS.has(toolName)) return PHASE1_MOTION_ASSETS_WRITE_ACTIONS.has(action);
+  return toolName === 'openmotion_manage_project' && PHASE1_MOTION_MANAGE_WRITE_ACTIONS.has(action);
 }
 
 /** POST /motion-api/phase1/call — Studio bridge delegating directly to the canonical MCP tool dispatcher. */
@@ -3026,7 +3034,7 @@ export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
         body.arguments && typeof body.arguments === 'object' && !Array.isArray(body.arguments)
           ? (body.arguments as Record<string, unknown>)
           : {};
-      const manageAction = typeof argsObj.action === 'string' ? argsObj.action : '';
+      const toolAction = typeof argsObj.action === 'string' ? argsObj.action : '';
       if (isPhase1MotionWriteTool(toolName, argsObj)) {
         let targetProjectId =
           typeof argsObj.projectId === 'string' && argsObj.projectId.trim()
@@ -3042,7 +3050,7 @@ export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
               ? (projectId) => deps.resolveActiveAgentTurn!(auth, projectId)
               : undefined,
             targetProjectId,
-            manageAction === 'rename' ? PROJECT_AGENT_ACTIVE_RENAME_MESSAGE : PROJECT_AGENT_ACTIVE_MESSAGE,
+            toolAction === 'rename' ? PROJECT_AGENT_ACTIVE_RENAME_MESSAGE : PROJECT_AGENT_ACTIVE_MESSAGE,
           );
         }
       }
