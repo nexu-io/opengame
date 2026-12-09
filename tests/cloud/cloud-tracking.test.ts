@@ -273,6 +273,49 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
     assert.equal(capture.events[0]!.properties.app_commit, 'abcdef1');
   });
 
+  it('allows apps.open-design.ai by default in production hostname allowlist', async () => {
+    const capture = createPosthogCapture();
+    const handle = createCloudTracking(
+      '1.2.3',
+      {
+        APP_TRACKING_ENABLED: '1',
+        APP_POSTHOG_TOKEN: 'phc_prod_valid_key',
+        APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+        APP_TRACKING_ENV: 'production',
+        APP_COMMIT: 'abcdef1',
+      },
+      { posthogFetch: capture.fetchFn },
+    );
+
+    const deviceId = randomUUID();
+    const visitId = randomUUID();
+    const makePacket = () => ({
+      event_name: 'page_viewed',
+      event_id: randomUUID(),
+      occurred_at: new Date().toISOString(),
+      visit_id: visitId,
+      properties: { page: 'explore' },
+    });
+
+    assert.equal(
+      handle.acceptBrowserBatch(
+        { device_id: deviceId, events: [makePacket()] },
+        { origin: 'https://apps.open-design.ai', userAgent: 'Mozilla/5.0 Chrome/130.0.0.0' },
+      ),
+      1,
+    );
+    assert.equal(
+      handle.acceptBrowserBatch(
+        { device_id: deviceId, events: [makePacket()] },
+        { origin: 'https://test.open-design.ai', userAgent: 'Mozilla/5.0 Chrome/130.0.0.0' },
+      ),
+      0,
+    );
+
+    await handle.shutdown({ timeoutMs: 2000 });
+    assert.equal(capture.events.length, 1);
+  });
+
   it('exposes protocol: v2 in browserConfig and rejects all legacy v1 event names in cloud allowlist', () => {
     const handle = createCloudTracking('2.0.0', baseTestEnv());
     const cfg = handle.browserConfig();

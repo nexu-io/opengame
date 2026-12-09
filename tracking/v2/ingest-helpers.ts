@@ -198,6 +198,7 @@ export const DEFAULT_PROD_HOST_ALLOWLIST: readonly string[] = [
   'open-design.ai',
   'www.open-design.ai',
   'app.open-design.ai',
+  'apps.open-design.ai',
   'cloud.open-design.ai',
   'console.open-design.ai',
   'api.open-design.ai',
