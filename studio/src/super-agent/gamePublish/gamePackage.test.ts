@@ -1539,4 +1539,70 @@ describe('gamePackage', () => {
     expect(entries.has('openpaas-ads-bridge.js')).toBe(true);
     expect(decoder.decode(entries.get('index.html')!)).toContain('src="./openpaas-ads-bridge.js"');
   });
+
+  it('builds a Douyin Mini Game package with opengame-minigame-bridge.js, publish/ads-config.json, and 8 MB limit', async () => {
+    const disk: Record<string, string> = {
+      'index.html': '<!DOCTYPE html><html><head><title>Dy</title></head><body><script src="./app.js"></script></body></html>',
+      'app.js': 'console.log("douyin");',
+    };
+    const fetchMock: typeof fetch = async input => {
+      const url = String(input);
+      if (url.endsWith('/motion-api/games/g-dy')) {
+        return new Response(JSON.stringify({
+          id: 'g-dy',
+          ads: {
+            placements: [
+              { id: 'revive', kind: 'rewarded', label: 'Revive' },
+              { id: 'between_levels', kind: 'interstitial', label: 'Between levels' },
+            ],
+          },
+        }));
+      }
+      if (url.endsWith('/export')) return new Response('', { status: 404 });
+      if (url.endsWith('/files')) return new Response(JSON.stringify({ files: Object.keys(disk).map(path => ({ path })) }));
+      const rel = decodeURIComponent(url.split('/play/')[1] ?? '');
+      return rel in disk ? new Response(disk[rel]) : new Response('', { status: 404 });
+    };
+
+    const pkg = await buildPlatformPackage('g-dy', 'douyin-minigame', 'star-dodge', fetchMock, {
+      minigameUnits: {
+        defaultRewardedUnitId: 'dy-rew-001',
+        defaultInterstitialUnitId: 'dy-int-002',
+      },
+    });
+    expect(pkg.fileName).toBe('star-dodge-douyin-minigame.zip');
+    expect(pkg.limitBytes).toBe(8 * 1024 * 1024);
+    expect(pkg.checks.some(check => check.tone === 'fail')).toBe(false);
+    expect(pkg.checks.find(check => check.label === 'Douyin SDK bridge')).toMatchObject({
+      tone: 'ok',
+      value: 'opengame-minigame-bridge.js and publish/ads-config.json included',
+    });
+    expect(pkg.checks.find(check => check.label === 'Douyin ad units')).toMatchObject({
+      tone: 'ok',
+      value: '{count} ad unit ID(s) bound',
+      vars: { count: 2 },
+    });
+
+    const entries = await unzipArchive(new Uint8Array(await pkg.blob.arrayBuffer()));
+    const decoder = new TextDecoder('utf-8');
+    expect(entries.has('opengame-minigame-bridge.js')).toBe(true);
+    expect(entries.has('publish/ads-config.json')).toBe(true);
+    const html = decoder.decode(entries.get('index.html')!);
+    expect(html).toContain('src="./opengame-minigame-bridge.js"');
+    const adsConfig = JSON.parse(decoder.decode(entries.get('publish/ads-config.json')!));
+    expect(adsConfig.platform).toBe('douyin');
+    expect(adsConfig.placements.revive.adUnitId).toBe('dy-rew-001');
+    expect(adsConfig.placements.between_levels.adUnitId).toBe('dy-int-002');
+    const bridge = decoder.decode(entries.get('opengame-minigame-bridge.js')!);
+    expect(bridge).toContain('dy-rew-001');
+    expect(bridge).toContain('dy-int-002');
+
+    // Blank ad units still produce a valid test-mode package with a warn notice
+    const blankPkg = await buildPlatformPackage('g-dy', 'douyin-minigame', 'star-dodge', fetchMock);
+    expect(blankPkg.checks.some(check => check.tone === 'fail')).toBe(false);
+    expect(blankPkg.checks.find(check => check.label === 'Douyin ad units')).toMatchObject({
+      tone: 'warn',
+      value: 'No adUnitId set yet: ad calls stay disabled until configured',
+    });
+  });
 });

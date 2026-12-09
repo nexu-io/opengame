@@ -10,6 +10,7 @@ import {
   updateManualSteps,
   validateWechatAction,
   wechatPublishStatus,
+  type WechatAdsConfigSummary,
   type WechatAdUnitInput,
 } from '../../shared/wechat-publish.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
@@ -128,16 +129,21 @@ export class WechatCloudPublishService {
     throw new PublishError(502, 'WECHAT_CI_ERROR', 'WeChat did not confirm the operation.');
   }
 
-  private async resolveBridgeOptions(
+  private async readWechatAdsState(
     game: GameFileLocation,
     revision: string | undefined,
-    adInput: WechatAdUnitInput,
-  ): Promise<WechatMaterializeBridgeOptions> {
+  ): Promise<{
+    placements: GameAdPlacement[];
+    units: Record<string, string>;
+    defaultRewardedUnitId?: string;
+    defaultInterstitialUnitId?: string;
+    defaultBannerUnitId?: string;
+  }> {
     let placements: GameAdPlacement[] = [];
     try {
       const rawCard = await this.options.files.readPrivateMetadataFile(game, 'game.json', revision, 256 * 1024);
       const card = JSON.parse(rawCard.toString('utf8'));
-      const manifest = readGameAdsManifest(card?.ads);
+      const manifest = readGameAdsManifest(card);
       if (manifest) placements = manifest.placements;
     } catch { /* game.json or ads manifest is optional */ }
 
@@ -165,12 +171,25 @@ export class WechatCloudPublishService {
       }
     } catch { /* optional publish/ads-config.json */ }
 
-    if (adInput.rewardedUnitId) defaultRewardedUnitId = adInput.rewardedUnitId;
-    if (adInput.interstitialUnitId) defaultInterstitialUnitId = adInput.interstitialUnitId;
-    if (adInput.bannerUnitId) defaultBannerUnitId = adInput.bannerUnitId;
+    return { placements, units, defaultRewardedUnitId, defaultInterstitialUnitId, defaultBannerUnitId };
+  }
+
+  private async resolveBridgeOptions(
+    game: GameFileLocation,
+    revision: string | undefined,
+    adInput: WechatAdUnitInput,
+  ): Promise<WechatMaterializeBridgeOptions> {
+    const state = await this.readWechatAdsState(game, revision);
+    const { placements, units } = state;
+    let { defaultRewardedUnitId, defaultInterstitialUnitId, defaultBannerUnitId } = state;
+
+    if (adInput.rewardedUnitId !== undefined) defaultRewardedUnitId = adInput.rewardedUnitId || undefined;
+    if (adInput.interstitialUnitId !== undefined) defaultInterstitialUnitId = adInput.interstitialUnitId || undefined;
+    if (adInput.bannerUnitId !== undefined) defaultBannerUnitId = adInput.bannerUnitId || undefined;
     if (adInput.adUnits) {
       for (const [k, v] of Object.entries(adInput.adUnits)) {
         if (typeof v === 'string' && v.trim()) units[k] = v.trim();
+        else delete units[k];
       }
     }
 
@@ -216,14 +235,27 @@ export class WechatCloudPublishService {
       if (legacyAppid) updateManualSteps(state, { id, action: 'set_appid', appid: legacyAppid }, now());
       const project = await inspectWechatProject(this.options.files, game);
       let credential = state.appid ? await access.credential(state.appid) : undefined;
-      const status = () => wechatPublishStatus(id, state, project.status, game, Boolean(credential),
-        Boolean(credential && state.keyRejected && credential.updatedAt.getTime() <= Date.parse(state.keyRejected.at)));
-      if (action === 'status') return status();
+      const buildAdsConfig = async (): Promise<WechatAdsConfigSummary> => {
+        const adsState = await this.readWechatAdsState(game, project.revision);
+        return {
+          rewardedUnitId: adsState.defaultRewardedUnitId ?? '',
+          interstitialUnitId: adsState.defaultInterstitialUnitId ?? '',
+          bannerUnitId: adsState.defaultBannerUnitId ?? '',
+          declaredPlacements: adsState.placements.map(p => ({
+            id: p.id,
+            kind: p.kind,
+            ...(p.label ? { label: p.label } : {}),
+          })),
+        };
+      };
+      const status = (adsConfig?: WechatAdsConfigSummary) => wechatPublishStatus(id, state, project.status, game, Boolean(credential),
+        Boolean(credential && state.keyRejected && credential.updatedAt.getTime() <= Date.parse(state.keyRejected.at)), adsConfig);
+      if (action === 'status') return status(await buildAdsConfig());
       if (action === 'set_appid' || action === 'confirm' || action === 'confirm_upload') {
         const result = updateManualSteps(state, input, now());
         credential = state.appid ? await access.credential(state.appid) : undefined;
         await access.write(state, credential);
-        return { ...status(), ...(result && { result }) };
+        return { ...status(await buildAdsConfig()), ...(result && { result }) };
       }
       const appid = state.appid;
       if (!appid) throw new PublishError(400, 'APPID_REQUIRED', 'Set the game AppID first.');
@@ -318,7 +350,19 @@ export class WechatCloudPublishService {
         if (state.upload?.state === 'done') return { appid, version, uploadedAt: state.upload.at };
         throw new PublishError(502, 'WECHAT_CI_ERROR', state.upload?.error ?? 'WeChat did not confirm the upload.');
       }
-      return { ...status(), result };
+      const finalAdsConfig: WechatAdsConfigSummary = bridgeOptions
+        ? {
+          rewardedUnitId: bridgeOptions.defaultRewardedUnitId ?? '',
+          interstitialUnitId: bridgeOptions.defaultInterstitialUnitId ?? '',
+          bannerUnitId: bridgeOptions.defaultBannerUnitId ?? '',
+          declaredPlacements: (bridgeOptions.placements ?? []).map(p => ({
+            id: p.id,
+            kind: p.kind,
+            ...(p.label ? { label: p.label } : {}),
+          })),
+        }
+        : await buildAdsConfig();
+      return { ...status(finalAdsConfig), result };
     };
     if (action === 'status') return run(this.options.store.access(actor, id));
     const lock = actor.workspaceId + ':' + id;

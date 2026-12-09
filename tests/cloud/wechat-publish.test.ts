@@ -180,19 +180,30 @@ test('WechatCloudPublishService persists ad units to Shelf and auto-bundles open
     runner: ci,
   });
 
-  // 1. action('preview') with ad units persists publish/ads-config.json to Shelf and injects units into bridge.
-  await service.action(writeActor, {
+  // 1. action('preview') with ad units persists publish/ads-config.json to Shelf, injects units into bridge, and returns adsConfig.
+  const previewResult = await service.action(writeActor, {
     id: 'game-wx',
     action: 'preview',
     rewardedUnitId: 'adunit-wx-default',
     adUnits: { revive: 'adunit-wx-revive' },
-  });
+  }) as { adsConfig?: { rewardedUnitId: string; interstitialUnitId: string; bannerUnitId: string; declaredPlacements: Array<{ id: string; kind: string }> } };
   assert.equal(observedBridges.length, 1);
   assert.ok(observedBridges[0].includes('adunit-wx-default'));
   assert.ok(observedBridges[0].includes('adunit-wx-revive'));
+  assert.equal(previewResult.adsConfig?.rewardedUnitId, 'adunit-wx-default');
+  assert.equal(previewResult.adsConfig?.declaredPlacements[0]?.id, 'revive');
   const persisted = JSON.parse(data.get(MINIGAME_ADS_CONFIG_FILE) ?? '{}');
   assert.equal(persisted.defaults?.rewarded, 'adunit-wx-default');
   assert.equal(persisted.placements?.revive?.adUnitId, 'adunit-wx-revive');
+
+  // 1b. action('status') returns persisted adsConfig and declaredPlacements; whitespace in unit IDs is rejected.
+  const statusAfterSave = await service.action(writeActor, { id: 'game-wx', action: 'status' }) as typeof previewResult;
+  assert.equal(statusAfterSave.adsConfig?.rewardedUnitId, 'adunit-wx-default');
+  assert.equal(statusAfterSave.adsConfig?.declaredPlacements[0]?.id, 'revive');
+  await assert.rejects(
+    service.action(writeActor, { id: 'game-wx', action: 'preview', rewardedUnitId: 'adunit with space' }),
+    /cannot contain spaces/,
+  );
 
   // 2. Subsequent action('upload') without adUnit args reuses persisted publish/ads-config.json from Shelf.
   await service.action(writeActor, { id: 'game-wx', action: 'upload', version: '1.0.0', desc: 'Release 1' });
@@ -207,4 +218,14 @@ test('WechatCloudPublishService persists ad units to Shelf and auto-bundles open
   });
   assert.equal(observedBridges.length, 3);
   assert.ok(observedBridges[2].includes('adunit-wx-legacy'));
+
+  // 4. Passing an explicit empty string clears the previously saved default ad unit ID.
+  const clearedResult = await service.action(writeActor, {
+    id: 'game-wx',
+    action: 'preview',
+    rewardedUnitId: '',
+  }) as typeof previewResult;
+  assert.equal(clearedResult.adsConfig?.rewardedUnitId, '');
+  const clearedPersisted = JSON.parse(data.get(MINIGAME_ADS_CONFIG_FILE) ?? '{}');
+  assert.equal(clearedPersisted.defaults?.rewarded, undefined);
 });

@@ -2314,7 +2314,11 @@ async function openDouyinPublishPanel(lookup: 'linked' | 'empty' | 'failed', loo
   const chatPath = `${SUPER_AGENT_API}/chats`;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url === '/cloud-api/games') return Response.json({ games: [game] });
+    if (url === '/cloud-api/games' || url === '/motion-api/games') return Response.json({ games: [game] });
+    if (url === `/cloud-api/games/${game.id}` || url === `/motion-api/games/${game.id}`) return Response.json({ id: game.id });
+    if (url.startsWith(`/cloud-api/games/${game.id}/export`) || url.startsWith(`/motion-api/games/${game.id}/export`)) return new Response('', { status: 404 });
+    if (url === `/cloud-api/games/${game.id}/files` || url === `/motion-api/games/${game.id}/files`) return Response.json({ files: [{ path: 'index.html' }] });
+    if (url === `/cloud-api/games/${game.id}/play/index.html` || url === `/motion-api/games/${game.id}/play/index.html`) return new Response('<!DOCTYPE html><html><head><title>Sling Castle</title></head><body></body></html>', { headers: { 'content-type': 'text/html' } });
     if (url === '/motion-api/settings/account') return Response.json({ state: 'signed-out' });
     if (url.startsWith(chatPath) && init?.method === 'POST') {
       postToChat(url, JSON.parse(String(init.body)));
@@ -2609,11 +2613,11 @@ it('completes Douyin Mini Game publishing directly inside the right-hand panel w
   expect(onChatIdChange).not.toHaveBeenCalled();
   expect(postToChat).not.toHaveBeenCalled();
   expect(panel()?.querySelector('h2')?.textContent).toBe('Douyin Mini Game');
-  expect(panel()?.textContent).toContain('Get a Mini Game AppID');
-  const nextStep = [...panel()!.querySelectorAll('button')].find(button => button.textContent === 'Next step');
-  expect(nextStep).toBeTruthy();
-  await act(async () => nextStep!.click());
-  expect(panel()?.textContent).toContain('I uploaded it');
+  expect(panel()?.textContent).toContain('Configure Douyin ad unit IDs');
+  const buildBtn = [...panel()!.querySelectorAll('button')].find(button => button.textContent === 'Build package');
+  expect(buildBtn).toBeTruthy();
+  await act(async () => buildBtn!.click());
+  expect(panel()?.textContent).toContain('Download the Douyin Mini Game package');
   expect(postToChat).not.toHaveBeenCalled();
 });
 
