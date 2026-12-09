@@ -451,14 +451,14 @@ test('cloud routes play the selected publication, copy it to Shelf once and play
   assert.equal(shelfRequests.length, beforeDenied);
   const ownerPreview = (await (await request(`${games}/${id}/preview-url`, 200)).json()).url;
   const peerCopy = (await (await request(game + '/remix', 201, options, 'teammate')).json()).game;
-  assert.equal(peerCopy.id, id, 'both users submitted the same deterministic request ID');
+  assert.notEqual(peerCopy.id, id, 'tenant-salted deterministic request IDs must not collide across users (OPEND-6667)');
   assert.notEqual(peerCopy.shelfProjectId, projectId);
   const peerCover = await readFile(new URL('../templates/games/sky-runner/cover.webp', import.meta.url));
   assert.notDeepEqual(cover, peerCover);
   await shelf.commit({ projectId: peerCopy.shelfProjectId, baseRevision: peerCopy.shelfRevision, requestId: randomUUID(), puts: [
     { path: imagePath, body: peerCover },
   ] });
-  const peerPreview = (await (await request(`${games}/${id}/preview-url`, 200, undefined, 'teammate')).json()).url;
+  const peerPreview = (await (await request(`${games}/${peerCopy.id}/preview-url`, 200, undefined, 'teammate')).json()).url;
   assert.equal(new URL(ownerPreview).origin, previewOrigin);
   assert.equal(new URL(peerPreview).origin, previewOrigin);
   await t.test('isolated preview aliases resolve the game in the signed owner directory', async () => {
@@ -649,7 +649,7 @@ test('cloud routes play the selected publication, copy it to Shelf once and play
     const ownerStatus = await (await request(`/motion-api/web-publish/game/${id}`, 200)).json();
     assert.equal(ownerStatus.active.url, published.url);
     const beforeStatus = shelfRequests.length;
-    await request(`/motion-api/web-publish/game/${id}`, 403, undefined, 'teammate');
+    await request(`/motion-api/web-publish/game/${id}`, 404, undefined, 'teammate');
     assert.equal(shelfRequests.length, beforeStatus);
     assert.equal(await (await app.request(published.url)).text(), injectWebFallbackSdkHtml(entry, { gameId: id }).toString());
     const sharedArt = await app.request(new URL(imagePath, published.url).href);
