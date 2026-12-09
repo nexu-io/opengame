@@ -1034,18 +1034,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 88%, var(--motion-yearend-arcade-violet) 12%);
+  background: var(--motion-yearend-arcade-prompt-bg);
   border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 28%, color-mix(in srgb, var(--motion-yearend-arcade-white) 18%, transparent));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 14%, transparent),
     0 0 22px color-mix(in srgb, var(--motion-yearend-arcade-neon) 16%, transparent),
     0 8px 24px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 52%, transparent);
-  backdrop-filter: blur(12px);
   transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .arcadePromptForm[data-ideas-open="true"] {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 92%, var(--motion-yearend-arcade-violet) 8%);
+  background: var(--motion-yearend-arcade-prompt-focus);
   border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 58%, var(--motion-yearend-arcade-white));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--motion-yearend-arcade-white) 22%, transparent),
@@ -1120,9 +1119,9 @@
   min-height: 0 !important;
   padding: 0 10px !important;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-white) 14%, transparent) !important;
-  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 66%, transparent) !important;
-  color: color-mix(in srgb, var(--motion-yearend-arcade-white) 90%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 22%, var(--motion-yearend-arcade-card-bg)) !important;
+  background: var(--motion-yearend-arcade-card-bg) !important;
+  color: var(--motion-yearend-arcade-headline) !important;
   font-family: var(--motion-font-sans);
   font-size: 11.5px;
   font-weight: 500;
@@ -1132,23 +1131,22 @@
   gap: 4px;
   white-space: nowrap;
   cursor: pointer;
-  backdrop-filter: blur(10px);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 36%, transparent);
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
 .arcadeIdeaChip:hover,
 .arcadeIdeaChip:focus-visible {
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 34%, color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 74%, transparent)) !important;
-  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 52%, transparent) !important;
+  background: var(--motion-yearend-arcade-prompt-btn-hover) !important;
+  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 52%, var(--motion-yearend-arcade-card-bg)) !important;
   color: var(--motion-yearend-arcade-white) !important;
   transform: translateY(-1px);
   outline: none;
 }
 
 .arcadeIdeaChipSurprise {
-  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 30%, transparent) !important;
-  background: color-mix(in srgb, var(--motion-yearend-arcade-violet) 22%, color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 68%, transparent)) !important;
+  border-color: color-mix(in srgb, var(--motion-yearend-arcade-orchid-bright) 34%, var(--motion-yearend-arcade-spot)) !important;
+  background: var(--motion-yearend-arcade-spot) !important;
   color: var(--motion-yearend-arcade-orchid-bright) !important;
 }
 
@@ -1693,8 +1691,7 @@
   justify-content: center;
   gap: var(--motion-space-12);
   padding: var(--motion-space-16);
-  background: color-mix(in srgb, var(--motion-yearend-arcade-ink-deep) 84%, transparent);
-  backdrop-filter: blur(6px);
+  background: var(--motion-yearend-arcade-ink-deep);
   text-align: center;
 }
 

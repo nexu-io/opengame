@@ -50,6 +50,7 @@ export async function designTokens(checkOnly = false) {
     ['fonts/NOTICES.txt', '../../web/design-system/fonts/NOTICES.txt'],
     ['fonts/Albert-Sans-OFL.txt', '../../web/design-system/fonts/Albert-Sans-OFL.txt'],
     ['fonts/Instrument-Serif-OFL.txt', '../../web/design-system/fonts/Instrument-Serif-OFL.txt'],
+    ['fonts/Unbounded-OFL.txt', '../../web/design-system/fonts/Unbounded-OFL.txt'],
     ['fonts/IBM-Plex-Mono-OFL.txt', '../../web/design-system/fonts/IBM-Plex-Mono-OFL.txt'],
   ];
   for (const [source, target] of mirrors) {

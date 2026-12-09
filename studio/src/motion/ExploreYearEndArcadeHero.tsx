@@ -1217,6 +1217,9 @@ export function ExploreYearEndArcadeHero({
               onPointerEnter={handleJoystickPointerEnter}
               onPointerLeave={handleJoystickPointerLeave}
               onPointerDown={handleJoystickPointerDown}
+              onClick={event => {
+                if (event.detail === 0) launchEasterEgg();
+              }}
             />
 
             {/* Whisper-quiet hover invite label right below the joystick base (hidden at rest & while playing) */}

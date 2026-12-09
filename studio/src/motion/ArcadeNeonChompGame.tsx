@@ -323,6 +323,9 @@ export function ArcadeNeonChompGame({
         return;
       }
       if ((key === ' ' || key === 'Enter') && stateRef.current.phase !== 'playing') {
+        if (target?.closest('a, button, input, textarea, select, [role="button"], [role="link"]')) {
+          return;
+        }
         event.preventDefault();
         restart();
       }
