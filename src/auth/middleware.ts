@@ -3,12 +3,14 @@ import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.
 import {
   hasMinRole,
   hasScope,
+  normalizeEffectiveWriteAccess,
   ROLE_RANK,
   type AuthContext,
   type AuthEntry,
   type EffectiveWriteAccess,
   type PatScope,
   type WorkspaceRole,
+  type WriteAccessBlockedReason,
 } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -33,7 +35,7 @@ import {
   resolveBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
-import type { AuthKeyValueCache, AuthStore } from './store.ts';
+import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from './store.ts';
 
 export type AuthEnv = {
   Variables: {
@@ -201,19 +203,30 @@ async function resolvePilotTurnAuth(
   // The person's current role and whether the workspace accepts writes, as for a browser request (60s AMR cache).
   let role: WorkspaceRole = membership.role;
   let effectiveWriteAccess: EffectiveWriteAccess | undefined;
-  if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity && membership.workspace.externalWorkspaceId) {
+  let writeAccessBlockedReason: WriteAccessBlockedReason | undefined;
+  if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity) {
     try {
       const lookup = await deps.amrIdentity.lookupIdentity(membership.user.oidcSub, {
-        externalWorkspaceId: membership.workspace.externalWorkspaceId,
+        ...(membership.workspace.externalWorkspaceId
+          ? { externalWorkspaceId: membership.workspace.externalWorkspaceId }
+          : {}),
       });
-      if (lookup.kind !== 'ok' || !lookup.data.workspace) return 'invalid';
-      // AMR has no viewer role, so the lower of the two roles counts.
-      const amrRole = mapAmrRoleToMotionRole(lookup.data.workspace.role);
-      if (ROLE_RANK[amrRole] < ROLE_RANK[role]) role = amrRole;
-      effectiveWriteAccess = lookup.data.workspace.effectiveWriteAccess;
+      if (lookup.kind !== 'ok') return 'invalid';
+      if (membership.workspace.externalWorkspaceId) {
+        if (!lookup.data.workspace) return 'invalid';
+        // AMR has no viewer role, so the lower of the two roles counts.
+        const amrRole = mapAmrRoleToMotionRole(lookup.data.workspace.role);
+        if (ROLE_RANK[amrRole] < ROLE_RANK[role]) role = amrRole;
+        effectiveWriteAccess = normalizeEffectiveWriteAccess(lookup.data.workspace.effectiveWriteAccess);
+        if (effectiveWriteAccess !== 'writable') {
+          writeAccessBlockedReason =
+            effectiveWriteAccess === 'read_only' ? 'workspace_read_only' : 'workspace_write_access_unknown';
+        }
+      }
     } catch {
       // AMR cannot be asked now: reads go on, writes wait until it answers.
       effectiveWriteAccess = 'unknown';
+      writeAccessBlockedReason = 'workspace_write_access_unknown';
     }
   }
   // Files the Agent edits in its sandbox reach Shelf without a tool call, so a turn whose person can no longer write
@@ -227,13 +240,17 @@ async function resolvePilotTurnAuth(
       });
     });
   }
+  // The Agent acts as the person, never above editor: a viewer's turn or read-only/unknown workspace cannot write.
+  const cappedRole: WorkspaceRole = ROLE_RANK[role] < ROLE_RANK.editor ? role : 'editor';
+  const writable = effectiveWriteAccess === undefined || effectiveWriteAccess === 'writable';
+  const scopeRoleCeiling: WorkspaceRole = writable ? cappedRole : 'viewer';
   return {
     workspaceId: membership.workspace.id,
     userId: membership.user.id,
-    // The Agent acts as the person, never above editor: a viewer's turn cannot write.
-    role: ROLE_RANK[role] < ROLE_RANK.editor ? role : 'editor',
+    role: cappedRole,
     ...(effectiveWriteAccess !== undefined ? { effectiveWriteAccess } : {}),
-    scopes: PILOT_TURN_SCOPES,
+    ...(writeAccessBlockedReason ? { writeAccessBlockedReason } : {}),
+    scopes: intersectScopesWithRole(PILOT_TURN_SCOPES, scopeRoleCeiling),
     authMode: deps.config.AUTH_MODE,
     authMethod: 'pilot_turn',
     entry: 'mcp',

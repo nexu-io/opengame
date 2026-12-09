@@ -2,8 +2,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { invalidateGatewayCache, loadGateway, peekCachedGateway } from './gatewayClient';
+import { invalidateGatewayCache, loadGateway, peekCachedGateway, prefetchGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
+import { getGatewayCacheGeneration, peekCachedMediaGateway, saveCachedGateway } from './gatewayCache';
+import { resolveCapabilityCatalog } from '../../../shared/capability-registry';
+import { readWorkspacePage } from './workspacePageRouting';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 
@@ -176,4 +179,83 @@ it('resolves the new account billing before publishing its available account mod
   expect((host.firstElementChild as HTMLElement).dataset.accountEntitlement).toBe('included');
   expect(published).toContain('available:included');
   expect(published).not.toContain('available:unknown');
+});
+
+it('rechecks cloud membership on the next read and never prefills a stale upgrade gate (OPEND-6714)', async () => {
+  setCloudAuthHint('authenticated');
+  let plan = 'free';
+  let fail = false;
+  const requests: string[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), location.origin).pathname;
+    requests.push(path);
+    if (path.endsWith('/models/status')) {
+      if (fail) return Response.json({ error: 'unavailable' }, { status: 503 });
+      return Response.json({ providers: [{
+        id: 'opendesign', label: 'OpenDesign', configured: true, enabled: true,
+        credentialSource: 'environment', available: plan !== 'free', plan,
+        mediaEntitlement: plan === 'free' ? 'not-included' : 'included',
+      }], routes: {} });
+    }
+    return Response.json({ models: [] });
+  });
+
+  const free = await loadGateway();
+  expect(free.status.providers[0]?.plan).toBe('free');
+  expect(peekCachedMediaGateway()).toBeUndefined();
+  // Routing must still be able to resolve a runtime-promoted scene using
+  // cached metadata, independently of the unavailable billing hint.
+  const capabilities = resolveCapabilityCatalog([
+    { id: 'upscale-4k', status: 'live', channels: { gui: true, mcp: true } },
+  ]);
+  saveCachedGateway({ ...free, capabilities }, getGatewayCacheGeneration());
+  expect(peekCachedMediaGateway()).toBeUndefined();
+  expect(readWorkspacePage('', '', '/create/upscale-4k', peekCachedGateway()?.capabilities).studio?.scene.id).toBe('upscale-4k');
+  // Repeated route warmup should not add requests; actual reads revalidate.
+  prefetchGateway();
+  expect(requests.filter(path => path.endsWith('/models/status'))).toHaveLength(1);
+  plan = 'pro';
+  // No browser reload, checkout callback, manual refresh or 30-second wait.
+  expect((await loadGateway()).status.providers[0]?.plan).toBe('pro');
+  plan = 'plus';
+  expect((await loadGateway()).status.providers[0]?.plan).toBe('plus');
+  expect(requests.filter(path => path.endsWith('/models/status'))).toHaveLength(3);
+
+  function CatalogProbe() {
+    const { catalog, failed } = useMediaCatalog(true);
+    return <div data-plan={catalog?.status.providers[0]?.plan ?? ''} data-failed={String(failed)} />;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  plan = 'free';
+  invalidateGatewayCache();
+  await act(async () => root!.render(<CatalogProbe />));
+  await flush();
+  expect(host.firstElementChild?.getAttribute('data-plan')).toBe('free');
+
+  // A failed focus refresh is recoverable by another live read.
+  fail = true;
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await flush();
+  expect(host.firstElementChild?.getAttribute('data-failed')).toBe('true');
+  fail = false;
+  // The user returns from the AMR pricing tab without an OpenGame event.
+  plan = 'pro';
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await flush();
+  expect(host.firstElementChild?.getAttribute('data-plan')).toBe('pro');
+  expect(host.firstElementChild?.getAttribute('data-failed')).toBe('false');
+});
+
+it('discards an incompatible stored cloud gateway snapshot before checking its entitlement', () => {
+  setCloudAuthHint('authenticated');
+  window.sessionStorage.setItem('om_gateway_cache_v1', JSON.stringify({
+    value: { status: {} },
+    prefillUntil: Date.now() + 60_000,
+    cloud: true,
+    authScope: 'signed-in',
+  }));
+  expect(peekCachedGateway()).toBeUndefined();
+  expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();
 });

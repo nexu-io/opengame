@@ -55,6 +55,16 @@ export type AmrWorkspaceRole = (typeof AMR_WORKSPACE_ROLES)[number];
 export const EFFECTIVE_WRITE_ACCESS_VALUES = ['writable', 'read_only', 'unknown'] as const;
 export type EffectiveWriteAccess = (typeof EFFECTIVE_WRITE_ACCESS_VALUES)[number];
 
+export type WriteAccessBlockedReason = 'workspace_read_only' | 'workspace_write_access_unknown';
+
+export const WRITE_PAT_SCOPES: ReadonlySet<PatScope> = new Set<PatScope>([
+  'projects:write',
+  'assets:write',
+  'exports:write',
+  'media:generate',
+  'workspace:admin',
+]);
+
 export interface AuthContext {
   readonly workspaceId: string;
   readonly userId: string;
@@ -72,6 +82,7 @@ export interface AuthContext {
   readonly amrWorkspaceRole?: AmrWorkspaceRole | null;
   readonly amrWorkspaceLifecycleState?: string | null;
   readonly effectiveWriteAccess?: EffectiveWriteAccess;
+  readonly writeAccessBlockedReason?: WriteAccessBlockedReason;
   readonly sessionId?: string;
   readonly tokenId?: string;
   readonly email?: string | null;
@@ -83,6 +94,34 @@ export interface AuthContext {
 
 export function hasScope(ctx: Pick<AuthContext, 'scopes'>, required: PatScope): boolean {
   return ctx.scopes.includes('workspace:admin') || ctx.scopes.includes(required);
+}
+
+export function isWriteScope(scope: PatScope): boolean {
+  return WRITE_PAT_SCOPES.has(scope);
+}
+
+export function normalizeEffectiveWriteAccess(raw: unknown): EffectiveWriteAccess {
+  if (raw === 'writable' || raw === 'read_only' || raw === 'unknown') {
+    return raw;
+  }
+  return 'unknown';
+}
+
+export function isWorkspaceWritable(ctx: Pick<AuthContext, 'effectiveWriteAccess'>): boolean {
+  return ctx.effectiveWriteAccess === undefined || ctx.effectiveWriteAccess === 'writable';
+}
+
+export function assertWorkspaceWritable(
+  ctx: Pick<AuthContext, 'effectiveWriteAccess'>,
+  message = 'Workspace is currently read-only and does not permit write operations.',
+): void {
+  if (!isWorkspaceWritable(ctx)) {
+    throw new CloudError('FORBIDDEN', message, {
+      status: 403,
+      applied: false,
+      details: { effectiveWriteAccess: ctx.effectiveWriteAccess },
+    });
+  }
 }
 
 /** Hosted Studio prepares the edited file locally. Headless integrations can send an intent. */

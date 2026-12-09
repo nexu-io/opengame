@@ -264,6 +264,23 @@ function reportsMount(reported: readonly SessionMountSnapshot[], mount: SuperAge
 }
 
 /**
+ * Legacy single-project Pilot responses omit `status.mounts` and report only `status.project.shelfProjectId`
+ * for a single writable project mount. Accept that fallback only when `status.mounts` is absent and the
+ * sole expected mount is writable with the exact same `shelfProjectId`.
+ */
+function matchesLegacyProjectBinding(
+  status: { readonly mounts?: readonly SessionMountSnapshot[]; readonly project?: { readonly shelfProjectId?: unknown } | null },
+  expected: readonly SuperAgentPilotMount[],
+): boolean {
+  if (status.mounts !== undefined) return false;
+  if (expected.length !== 1) return false;
+  const [only] = expected;
+  if (only.access !== 'rw') return false;
+  const reportedShelfId = status.project?.shelfProjectId;
+  return typeof reportedShelfId === 'string' && reportedShelfId === only.shelfProjectId;
+}
+
+/**
  * Checks that Pilot mounted each expected project where the contract says, and returns every mount Pilot reports.
  * Pilot is asked only when a project is expected or `always` is set.
  */
@@ -276,11 +293,20 @@ async function verifyMounts(
 ): Promise<SessionMountSnapshot[]> {
   if (!expected.length && !always) return [];
   const status = await observePilotRequest('get_session', () => client.getSession(sessionId, signal));
-  const mounted = status.sessionId === sessionId ? status.mounts ?? [] : [];
-  if (!expected.every(mount => reportsMount(mounted, mount))) {
+  if (status.sessionId !== sessionId) {
     throw new PilotSessionError('project_binding_unverified', 'The cloud Agent could not confirm the projects mounted for this conversation.');
   }
-  return mounted;
+  const legacyStatus = status as typeof status & { readonly project?: { readonly shelfProjectId?: unknown } | null };
+  if (Array.isArray(status.mounts)) {
+    if (!expected.every(mount => reportsMount(status.mounts, mount))) {
+      throw new PilotSessionError('project_binding_unverified', 'The cloud Agent could not confirm the projects mounted for this conversation.');
+    }
+    return status.mounts;
+  }
+  if (expected.length === 0 || matchesLegacyProjectBinding(legacyStatus, expected)) {
+    return [];
+  }
+  throw new PilotSessionError('project_binding_unverified', 'The cloud Agent could not confirm the projects mounted for this conversation.');
 }
 
 /** Whether Pilot no longer has the session; false when it has it or cannot say. */

@@ -1,16 +1,29 @@
 import { readLocale } from './i18n/localePreference';
 import { importLocaleChunk } from './i18n/importLocaleChunk';
 import { bindVitePreloadErrorReload, warmModule } from './utils/chunkLoadRecovery';
+import { showStartupFailure } from './utils/startupFailure';
 import { initialLandingPage } from './router/initialExplore';
 import { loadExplorePage, loadSuperAgentPage } from './router/pageImports';
 
-const unbindPreloadErrorReload = bindVitePreloadErrorReload();
+let reloadInitiated = false;
+const unbindPreloadErrorReload = bindVitePreloadErrorReload(window, undefined, () => { reloadInitiated = true; });
 import.meta.hot?.dispose(unbindPreloadErrorReload);
 
 // Discover the shell, selected dictionary and confirmed landing route together.
 // Mount still waits for localization; the page uses its normal Suspense boundary.
-void import('./main');
 const locale = readLocale();
+const initialShell = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('#root > .motion-loading');
+void import('./main').catch(error => {
+  // Vite already attempts a bounded reload for stale chunks. If the required
+  // import still rejects, expose recovery instead of leaving the static spinner.
+  // A speculative warm import defers Vite's required-chunk retry to the next
+  // task. Let that decision finish before replacing the loading surface.
+  setTimeout(() => {
+    if (reloadInitiated) return;
+    showStartupFailure(initialShell, locale);
+    console.error('[Studio] Startup failed:', error);
+  }, 0);
+});
 if (locale !== 'en') void importLocaleChunk(locale).catch(() => {});
 const landing = initialLandingPage(location);
 if (landing) void warmModule(landing === 'agent' ? loadSuperAgentPage : loadExplorePage);

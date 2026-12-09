@@ -48,7 +48,8 @@ describe('chunkReload', () => {
   it('keeps a failed speculative import from refreshing the editor, while a simultaneous required failure still recovers', async () => {
     vi.useFakeTimers();
     const reload = vi.fn();
-    const dispose = bindVitePreloadErrorReload(window, { storage: memoryStorage(), reload });
+    const onReloadInitiated = vi.fn();
+    const dispose = bindVitePreloadErrorReload(window, { storage: memoryStorage(), reload }, onReloadInitiated);
     const raise = (error: Error) => window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: error }));
     try {
       await warmModule(async () => {
@@ -58,12 +59,28 @@ describe('chunkReload', () => {
       });
       await vi.runAllTimersAsync();
       expect(reload).not.toHaveBeenCalled();
+      expect(onReloadInitiated).not.toHaveBeenCalled();
       await warmModule(async () => { raise(new Error('failed required download')); });
       await vi.runAllTimersAsync();
       expect(reload).toHaveBeenCalledOnce();
+      expect(onReloadInitiated).toHaveBeenCalledOnce();
     } finally {
       dispose();
       vi.useRealTimers();
+    }
+  });
+
+  it('does not attempt automatic reload without functioning session storage', () => {
+    const reload = vi.fn();
+    expect(attemptChunkReload({ storage: null, reload })).toBe(false);
+    const storageGetter = vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Storage blocked', 'SecurityError');
+    });
+    try {
+      expect(attemptChunkReload({ reload })).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      storageGetter.mockRestore();
     }
   });
 

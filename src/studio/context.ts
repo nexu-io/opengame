@@ -1,8 +1,11 @@
 import type { Context } from 'hono';
 import {
+  ROLE_RANK,
+  assertWorkspaceWritable,
   hasMinRole,
   requireProgrammaticEdit,
   hasScope,
+  isWriteScope,
   type AuthContext,
   type PatScope,
   type WorkspaceRole,
@@ -101,6 +104,12 @@ export function assertAuthAccess(
   auth: AuthContext,
   requirements: { scope: PatScope; minRole?: WorkspaceRole },
 ): void {
+  const requiresWrite =
+    isWriteScope(requirements.scope) ||
+    (requirements.minRole !== undefined && ROLE_RANK[requirements.minRole] >= ROLE_RANK.editor);
+  if (requiresWrite) {
+    assertWorkspaceWritable(auth);
+  }
   if (requirements.minRole && !hasMinRole(auth, requirements.minRole)) {
     throw new CloudError(
       'FORBIDDEN',

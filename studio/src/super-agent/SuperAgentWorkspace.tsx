@@ -2382,6 +2382,16 @@ export function SuperAgentWorkspace({
         void handleOpenArtifactId(item.annotation.artifactId);
         return;
       }
+      if (item.annotation?.projectId) {
+        const matched = viewerArtifacts.find(a =>
+          a.projectId === item.annotation!.projectId
+          && (!item.annotation!.revision || a.playableRevision === item.annotation!.revision || a.revision === item.annotation!.revision),
+        ) ?? viewerArtifacts.find(a => a.projectId === item.annotation!.projectId);
+        if (matched) {
+          void handleOpenArtifactId(matched.id);
+          return;
+        }
+      }
       if (item.annotation?.pageUrl && /^https?:\/\//i.test(item.annotation.pageUrl)) {
         void handleOpenWebUrl(item.annotation.pageUrl);
         return;

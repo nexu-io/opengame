@@ -37,7 +37,7 @@ export function invalidateGatewayCache(): void {
 /** Warms the gateway catalog cache in the background when missing or expired. */
 export function prefetchGateway(): void {
   if (!isClientCacheEnabled()) return;
-  if (getFreshCachedGateway()) return;
+  if (getFreshCachedGateway({ prefetch: true })) return;
   void loadGateway().catch(() => {});
 }
 

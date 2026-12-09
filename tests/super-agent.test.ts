@@ -2127,6 +2127,126 @@ test('shared preview-bridge injects safely under strict CSP on Design/Game previ
   assert.equal(fallback4k.posted[0]?.msg.width, 3840);
   assert.equal(fallback4k.posted[0]?.msg.height, 2160);
 
+  // Verify emitted preview-bridge enables preserveDrawingBuffer on WebGL contexts and falls back
+  // to DOM viewport compositing for pure-DOM or canvas+HUD games while keeping blank pages null.
+  assert.ok(scriptMatch![1].includes('preserveDrawingBuffer = true'), 'bridge must preserve WebGL drawing buffers');
+  const domCaptureBlockMatch = /function isNonTransparentColor\(color\) \{[\s\S]*?function captureLargestCanvas\(requestId\) \{[\s\S]*?\n  \}/.exec(scriptMatch![1]);
+  assert.ok(domCaptureBlockMatch?.[0], 'emitted script must include DOM viewport capture helpers');
+  const runDomCapture = (opts: { includeButton: boolean }) => {
+    const posted: Array<{ msg: any; origin: string }> = [];
+    const paintedText: string[] = [];
+    const buttonEl = {
+      tagName: 'BUTTON',
+      childNodes: [{ nodeType: 3, nodeValue: '+1 Score' }],
+      children: [],
+      getBoundingClientRect: () => ({ left: 40, top: 80, right: 200, bottom: 130, width: 160, height: 50 }),
+    };
+    const bodyEl = {
+      tagName: 'BODY',
+      childNodes: [],
+      children: opts.includeButton ? [buttonEl] : [],
+      querySelectorAll: () => (opts.includeButton ? [buttonEl] : []),
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360 }),
+    };
+    const fakeDocument = {
+      documentElement: { clientWidth: 640, clientHeight: 360 },
+      body: bodyEl,
+      querySelectorAll: () => [],
+      createElement: () => {
+        const offscreen = {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            save: () => {},
+            restore: () => {},
+            scale: () => {},
+            fillRect: () => {},
+            beginPath: () => {},
+            rect: () => {},
+            moveTo: () => {},
+            lineTo: () => {},
+            quadraticCurveTo: () => {},
+            closePath: () => {},
+            fill: () => {},
+            stroke: () => {},
+            fillText: (txt: string) => paintedText.push(txt),
+          }),
+          toDataURL: () => `data:image/png;base64,DOM_${offscreen.width}x${offscreen.height}`,
+        };
+        return offscreen;
+      },
+    };
+    const fakeComputedStyle = (el: unknown) => {
+      if (el === buttonEl) {
+        return {
+          display: 'inline-block',
+          visibility: 'visible',
+          opacity: '1',
+          backgroundColor: 'rgb(255, 102, 0)',
+          backgroundImage: 'none',
+          borderRadius: '8px',
+          borderTopWidth: '1px',
+          borderTopStyle: 'solid',
+          borderTopColor: 'rgb(255, 255, 255)',
+          fontSize: '16px',
+          fontStyle: 'normal',
+          fontWeight: '700',
+          fontFamily: 'sans-serif',
+          color: 'rgb(255, 255, 255)',
+          textAlign: 'center',
+          paddingLeft: '8px',
+          paddingRight: '8px',
+        };
+      }
+      return {
+        display: 'block',
+        visibility: 'visible',
+        opacity: '1',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        backgroundImage: 'none',
+        borderRadius: '0px',
+        borderTopWidth: '0px',
+        borderTopStyle: 'none',
+        borderTopColor: 'rgba(0, 0, 0, 0)',
+      };
+    };
+    const fn = new Function(
+      'TOKEN',
+      'TARGET_ORIGIN',
+      'innerWidth',
+      'innerHeight',
+      'devicePixelRatio',
+      'window',
+      'document',
+      'box',
+      'getComputedStyle',
+      'requestAnimationFrame',
+      'canvasHasVisiblePixels',
+      `${domCaptureBlockMatch![0]}; return captureLargestCanvas;`,
+    )(
+      'omb_valid1234',
+      'https://app.opengame.test',
+      640,
+      360,
+      1,
+      { parent: { postMessage: (msg: any, origin: string) => posted.push({ msg, origin }) } },
+      fakeDocument,
+      null,
+      fakeComputedStyle,
+      (cb: () => void) => cb(),
+      () => false,
+    ) as (requestId: string) => void;
+    fn('req-dom');
+    return { posted, paintedText };
+  };
+
+  const domButtonCapture = runDomCapture({ includeButton: true });
+  assert.equal(domButtonCapture.posted[0]?.msg.dataUrl, 'data:image/png;base64,DOM_640x360');
+  assert.deepEqual(domButtonCapture.paintedText, ['+1 Score']);
+
+  const blankPageCapture = runDomCapture({ includeButton: false });
+  assert.equal(blankPageCapture.posted[0]?.msg.dataUrl, null);
+
   const formattedCtx = formatBrowserAnnotationsContext([
     {
       id: 'annot-sc4',

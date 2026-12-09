@@ -432,6 +432,88 @@ describe('Pilot session management', () => {
     assert.deepEqual(pilot.calls.at(-1)!.config.projects, [{ shelfProjectId: 'shelf-game-a', name: 'game-a', access: 'rw' }]);
   });
 
+  it('confirms project binding from #1630 status.mounts and legacy status.project while rejecting mismatched, read-only, or empty mounts (OPEND-6605)', async () => {
+    // 1. #1630 status.mounts with matching writable project mount passes
+    {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      const origGetSession = pilot.client.getSession.bind(pilot.client);
+      pilot.client.getSession = async sessionId => {
+        const base = await origGetSession(sessionId);
+        return { ...base, mounts: [mounted({ name: 'game-a', shelfProjectId: 'shelf-a', access: 'rw' })] };
+      };
+      const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+      assert.equal(session.sessionId, 'session-1');
+    }
+
+    // 2. Legacy status.project.shelfProjectId (without status.mounts) passes for a single writable project
+    {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        skills: [],
+        project: { shelfProjectId: 'shelf-a' },
+      } as unknown as Awaited<ReturnType<PilotSessionsClient['getSession']>>);
+      const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+      assert.equal(session.sessionId, 'session-1');
+    }
+
+    // 3. Rejects status.mounts containing only another project or mismatched shelfProjectId or wrong access (ro instead of rw)
+    for (const badMounts of [
+      [mounted({ name: 'game-b', shelfProjectId: 'shelf-b', access: 'rw' })],
+      [mounted({ name: 'game-a', shelfProjectId: 'shelf-wrong', access: 'rw' })],
+      [mounted({ name: 'game-a', shelfProjectId: 'shelf-a', access: 'ro' })],
+      [],
+    ]) {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        mounts: badMounts,
+        skills: [],
+      });
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a')), 'project_binding_unverified');
+      assert.equal(chat.threadId, undefined);
+    }
+
+    // 4. Rejects legacy status.project with wrong shelfProjectId or when read-only mount is expected
+    {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        skills: [],
+        project: { shelfProjectId: 'shelf-other' },
+      } as unknown as Awaited<ReturnType<PilotSessionsClient['getSession']>>);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a')), 'project_binding_unverified');
+    }
+    {
+      const { pilot, chat, sessions } = setup({
+        locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }),
+        canWrite: async () => false,
+      });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        skills: [],
+        project: { shelfProjectId: 'shelf-a' },
+      } as unknown as Awaited<ReturnType<PilotSessionsClient['getSession']>>);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Look', 'game-a')), 'project_binding_unverified');
+    }
+  });
+
   it('takes the next session number once when Pilot reports a request conflict', async () => {
     const { pilot, chat, sessions } = setup();
     pilot.failures.push('request_conflict');

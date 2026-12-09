@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { gatewayRequest, invalidateGatewayCache, loadGateway } from './gatewayClient';
-import { getFreshCachedGateway, peekCachedGateway } from './gatewayCache';
+import { getFreshCachedGateway, peekCachedMediaGateway } from './gatewayCache';
 
 let pendingAccountCatalog: ReturnType<typeof loadGateway> | undefined;
 function resolveAccountCatalog() {
@@ -17,7 +17,7 @@ function resolveAccountCatalog() {
 /** Both navigation and generation read the executable gateway catalog. */
 export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadGateway>> | undefined>(() =>
-    active ? peekCachedGateway() : undefined,
+    active ? peekCachedMediaGateway() : undefined,
   );
   const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   const sequence = useRef(0);
@@ -50,7 +50,7 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
       setCatalog(undefined);
       return;
     }
-    const cached = attempt === 0 ? peekCachedGateway() : undefined;
+    const cached = attempt === 0 ? peekCachedMediaGateway() : undefined;
     if (cached) {
       setCatalog(cached);
     } else {
@@ -74,6 +74,7 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
         const resolved = needsPlan ? await resolveAccountCatalog().catch(() => value) : value;
         if (sequence.current !== request) return;
         setCatalog(resolved);
+        setFailed(false);
         // If the backend returned cached rows while refreshing Cloud models in the background,
         // re-read once shortly after so open pickers pick up removed or added models without reloading.
         if (allowFollowUp && resolved.catalogRefreshing && typeof window !== 'undefined') {

@@ -35,29 +35,29 @@ export function attemptChunkReload(deps: ReloadDeps = {}): boolean {
     try {
       storage = window.sessionStorage;
     } catch {
-      storage = null;
+      // A failed storage getter cannot guarantee a bounded reload.
+      return false;
     }
   }
 
-  if (storage) {
-    try {
-      const raw = storage.getItem(RELOAD_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { href?: unknown; at?: unknown };
-        if (
-          parsed.href === href &&
-          typeof parsed.at === 'number' &&
-          now - parsed.at >= 0 &&
-          now - parsed.at < RELOAD_COOLDOWN_MS
-        ) {
-          return false;
-        }
+  if (!storage) return false;
+  try {
+    const raw = storage.getItem(RELOAD_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { href?: unknown; at?: unknown };
+      if (
+        parsed.href === href &&
+        typeof parsed.at === 'number' &&
+        now - parsed.at >= 0 &&
+        now - parsed.at < RELOAD_COOLDOWN_MS
+      ) {
+        return false;
       }
-      storage.setItem(RELOAD_STORAGE_KEY, JSON.stringify({ href, at: now }));
-    } catch {
-      // If sessionStorage is blocked, avoid an unguarded infinite reload loop.
-      return false;
     }
+    storage.setItem(RELOAD_STORAGE_KEY, JSON.stringify({ href, at: now }));
+  } catch {
+    // If sessionStorage is blocked, avoid an unguarded infinite reload loop.
+    return false;
   }
 
   reload();
@@ -85,16 +85,22 @@ export async function warmModule(load: () => Promise<unknown>): Promise<void> {
 export function bindVitePreloadErrorReload(
   target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window,
   deps?: ReloadDeps,
+  onReloadInitiated?: () => void,
 ): () => void {
+  const reload = () => {
+    if (!attemptChunkReload(deps)) return false;
+    onReloadInitiated?.();
+    return true;
+  };
   const onPreloadError = (event: Event) => {
     const error = (event as Event & { payload?: Error }).payload;
     if (warming && error && typeof error === "object") {
       // Vite emits this before rejecting import(). Let the caller identify the
       // actual rejection, even if another, required import failed concurrently.
-      setTimeout(() => { if (!warmFailures.has(error)) attemptChunkReload(deps); }, 0);
+      setTimeout(() => { if (!warmFailures.has(error)) reload(); }, 0);
       return;
     }
-    if (attemptChunkReload(deps)) {
+    if (reload()) {
       event.preventDefault();
     }
   };

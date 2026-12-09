@@ -278,7 +278,7 @@ import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-
 import { PREVIEW_BRIDGE_ASSET_RE, PREVIEW_BRIDGE_PATH } from '../studio/engine/preview-bridge.ts';
 import { BROWSER_EXPORT_VENDOR_PATH } from '../studio/routes/preview.ts';
 import { isAssetLease, renewAssetLease, resolveAssetWorkspace } from '../auth/preview-asset-lease.ts';
-import { hasMinRole, hasScope, requireProgrammaticEdit, type AuthContext } from '../contracts/auth.ts';
+import { assertWorkspaceWritable, hasMinRole, hasScope, isWorkspaceWritable, requireProgrammaticEdit, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import type { PilotTurnStores } from '../contracts/pilot-turns.ts';
 import type { StoragePort } from '../contracts/storage.ts';
@@ -5041,6 +5041,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   app.post('/motion-api/generations/:id/cancel', authWithWelcome, async (c) => {
     const auth = getAuthContext(c);
+    assertWorkspaceWritable(auth);
     if (!hasScope(auth, 'media:generate')) {
       throw new CloudError('INSUFFICIENT_SCOPE', 'Missing required scope: media:generate', {
         status: 403,
@@ -5305,26 +5306,34 @@ export function createApiApp(deps: CreateApiAppDeps): {
     const auth = getAuthContext(c);
     const write = isMutatingMethod(c.req.method);
     const requiredScope = write ? 'projects:write' : 'projects:read';
+    if (write && (!hasMinRole(auth, 'editor') || !isWorkspaceWritable(auth))) {
+      return c.json({ code: 'FORBIDDEN', error: 'Editor access in a writable workspace is required.' }, 403);
+    }
     if (!hasScope(auth, requiredScope)) {
       return c.json({ code: 'INSUFFICIENT_SCOPE', error: `Missing required scope: ${requiredScope}` }, 403);
-    }
-    if (write && (!hasMinRole(auth, 'editor') || (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable'))) {
-      return c.json({ code: 'FORBIDDEN', error: 'Editor access in a writable workspace is required.' }, 403);
     }
     return toCloudBridge(c);
   };
   const writeBridgeArtifact = async (c: Context<AuthEnv>) => {
     const auth = getAuthContext(c);
-    if (!hasMinRole(auth, 'editor') || (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable')) {
+    if (!hasMinRole(auth, 'editor') || !isWorkspaceWritable(auth)) {
       throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { status: 403, applied: false });
+    }
+    if (!hasScope(auth, 'projects:write')) {
+      throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'projects:write'", {
+        status: 403,
+        applied: false,
+        details: { requiredScope: 'projects:write' },
+      });
     }
     return toCloudBridge(c);
   };
   const gallery = new Hono<AuthEnv>();
   gallery.get('/:id/remix-state', authMiddleware, requireScope('projects:read'), toCloudBridge);
-  gallery.post('/:id/remix-state', authMiddleware, requireScope('projects:write'), writeBridgeArtifact);
+  gallery.post('/:id/remix-state', authMiddleware, writeBridgeArtifact);
   gallery.post('/random-trial', optionalGameAuth(authMiddleware), async (c, next) => {
-    if (c.get('auth')) return toCloudBridge(c);
+    const auth = c.get('auth');
+    if (auth && hasScope(auth, 'projects:read')) return toCloudBridge(c);
     return next();
   }, bodyLimit({ maxSize: 256 * 1024 }), async c => {
     const request = await c.req.json().catch(() => null);
@@ -5333,7 +5342,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json(await pickGameTrials(() => templateGames.catalog(), request));
   });
   gallery.get('/', optionalGameAuth(authMiddleware), async c => {
-    if (c.get('auth')) return toCloudBridge(c);
+    const auth = c.get('auth');
+    if (auth && hasScope(auth, 'projects:read')) return toCloudBridge(c);
     c.header('Cache-Control', 'private, no-store');
     const { games, publicationId, templateSource, issues } = await templateGames.catalog();
     const params = new URL(c.req.url).searchParams;
@@ -5375,13 +5385,18 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   });
   gallery.get('/:id/card', optionalGameAuth(authMiddleware), async c => {
-    if (c.get('auth')) return toCloudBridge(c);
+    const auth = c.get('auth');
+    if (auth && hasScope(auth, 'projects:read')) return toCloudBridge(c);
     c.header('Cache-Control', 'private, no-store');
     const pin = c.req.query('templatePublicationId');
     if (pin !== undefined && !isGamePublicationId(pin)) return c.json({ error: 'Invalid templatePublicationId' }, 400);
     const id = c.req.param('id') ?? '';
     const card = await templateGames.getCard(id, pin, undefined, c.req.query('details') === 'play') ?? (pin === undefined ? communityGames.find(game => game.id === id) : undefined);
-    return card ? c.json(card) : c.json({ error: 'Game not found' }, 404);
+    if (card) return c.json(card);
+    if (auth && !hasScope(auth, 'projects:read')) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: "Missing required scope 'projects:read'" }, 403);
+    }
+    return c.json({ error: 'Game not found' }, 404);
   });
   app.route('/cloud-api/games', gallery);
   app.route('/motion-api/games', gallery);

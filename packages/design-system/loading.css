@@ -89,3 +89,22 @@ body:has(#root > .motion-loading) { background: var(--motion-shell); }
     animation: none;
   }
 }
+
+/* The pre-React recovery action must work before shared React controls load. */
+.motion-loading button.motion-loading-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--motion-control);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.motion-loading button.motion-loading-label:focus-visible {
+  outline: 1px solid var(--motion-focus);
+  outline-offset: var(--motion-space-4);
+}
+.motion-loading button.motion-loading-label:disabled {
+  cursor: default;
+}
