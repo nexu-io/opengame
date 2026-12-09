@@ -1261,7 +1261,6 @@ export default function WorkspaceSearchResults({
         title: t(item.skill.title),
         subtitle: t(item.skill.category),
         tags: [item.skill.category],
-        studio: 'motion',
       };
     } else if (item.kind === 'design-skill' && item.resource) {
       ref = {

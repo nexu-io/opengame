@@ -828,6 +828,9 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(resolveTurnChatIntent({ mode: 'design', text: '帮我做一个 15 秒动效宣传片' }), 'video');
   assert.equal(resolveTurnChatIntent({ mode: 'motion', text: '帮我写一个贪吃蛇小游戏' }), 'game');
   assert.equal(resolveTurnChatIntent({ mode: 'coding', text: 'hello', workingDir: '/tmp/repo' }), 'coding');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'image', text: 'Make a Pac-Man game' }), 'game');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'audio', text: 'Create a 6-slide pitch deck' }), 'slides');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'image', text: 'make it warmer and higher contrast' }), 'image');
   assert.equal(
     resolveTurnChatIntent({
       currentIntent: 'game',

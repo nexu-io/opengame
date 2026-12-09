@@ -6,6 +6,7 @@ import { SkillsPage, skillSubmissionUrl } from './SkillsPage';
 import { SkillMedia } from './SkillMedia';
 import { motionSkills, skillPrompt, skillShortcut, studioSkillDefaults } from './skillCatalog';
 import { readWorkspacePage, workspacePageHref } from './workspacePageRouting';
+import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { isWorkspaceSettingsPage } from '../../../shared/workspace-url';
 
@@ -353,4 +354,40 @@ it.each(['image', 'video', 'audio'] as const)('carries the brief and respects a 
   expect(draft.prompt).toContain('A ceramic vase');
   expect(draft.prompt).toContain('Warm sidelight');
   expect(draft.prompt).not.toContain('openmotion_assets_use');
+});
+
+it('builds domain-owned or neutral Super Agent handoffs for three-js and openmotion-design-styles', () => {
+  const openInSuperAgent = vi.fn();
+  const chromeValue = { openInSuperAgent } as unknown as WorkspaceChrome;
+
+  act(() => root.render(
+    <WorkspaceChromeContext.Provider value={chromeValue}>
+      <SkillsPage studio={findTechniqueStudio('game')!} skillId="three-js" onSkillChange={vi.fn()} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  act(() => button('Run in Super Agent').click());
+  expect(openInSuperAgent).toHaveBeenLastCalledWith(expect.objectContaining({
+    mode: 'game',
+  }));
+
+  act(() => root.render(
+    <WorkspaceChromeContext.Provider value={chromeValue}>
+      <SkillsPage skillId="three-js" onSkillChange={vi.fn()} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  act(() => button('Run in Super Agent').click());
+  expect(openInSuperAgent).toHaveBeenLastCalledWith(expect.objectContaining({
+    mode: 'motion',
+    attachments: [expect.objectContaining({ id: 'three-js', kind: 'skill' })],
+  }));
+
+  act(() => root.render(
+    <WorkspaceChromeContext.Provider value={chromeValue}>
+      <SkillsPage skillId="openmotion-design-styles" onSkillChange={vi.fn()} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  act(() => button('Run in Super Agent').click());
+  const lastCall = openInSuperAgent.mock.calls.at(-1)![0];
+  expect(lastCall.mode).toBeUndefined();
+  expect(lastCall.hiddenInstructions).toContain('Make a motion video with OpenMotion');
 });

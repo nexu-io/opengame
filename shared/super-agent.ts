@@ -2401,6 +2401,13 @@ export function resolveTurnChatIntent(input: {
   if (!input.currentIntent || input.currentIntent === 'chat') {
     return pureGreeting ? 'chat' : promptIntent;
   }
+  // Standalone media intents (image/audio) yield to explicit creative/project text on follow-up turns.
+  if (input.currentIntent === 'image' || input.currentIntent === 'audio') {
+    if (promptIntent !== 'chat') {
+      return promptIntent;
+    }
+    return input.currentIntent;
+  }
   // If a project-less chat already has a grounded intent from an earlier explicit prompt (e.g. an
   // in-progress game chat asking for supporting BGM on turn 2), keep that intent intact.
   const priorGrounded = isSuperAgentProjectIntentGrounded(
