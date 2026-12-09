@@ -1,5 +1,6 @@
 import { generationOptions } from '../../../shared/generation-options';
 import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
+import { isOpenDesignMonetizationProvider, resolveAccountMediaPrompt } from '../../../shared/monetization-gate';
 import { providerRegistry, registeredProvider } from '../../../shared/provider-registry';
 import { openDesignImageReferenceCap, openDesignModelLabel, openDesignModels } from '../../../shared/opendesign-models';
 import { openDesignVideoModels, videoModelBadge, videoModelLabel } from '../../../shared/video-features';
@@ -43,14 +44,7 @@ export function imageModelBadge(model: Model) {
   return ['New', 'New', 'Popular', 'Popular', 'Popular'][familyIndex(model)];
 }
 export function isOpenDesignProvider(providerId: string) {
-  return providerId === 'account' || providerId === 'opendesign';
-}
-export function isUnifiedCloudGateway(providers: readonly ProviderState[] | undefined): boolean {
-  return providers?.length === 1 && providers[0].id === 'opendesign' && providers[0].credentialSource === 'environment';
-}
-export function needsUnifiedCloudMediaUpgrade(providers: readonly ProviderState[] | undefined): boolean {
-  const provider = providers?.[0];
-  return isUnifiedCloudGateway(providers) && provider?.available === false && provider.mediaEntitlement === 'not-included';
+  return isOpenDesignMonetizationProvider(providerId);
 }
 export function providerDisplayName(providerId: string, providers: ProviderState[] = []) {
   return providers.find(provider => provider.id === providerId)?.label ?? registeredProvider(providerId)?.label ?? providerId;
@@ -66,14 +60,6 @@ export function providerRank(providerId: string) {
   return openDesignOrder.length + (index < 0 ? providerRegistry.length : index);
 }
 export const providerReady = (providers: ProviderState[], providerId: string) => providers.some(provider => provider.id === providerId && provider.available);
-
-export function generationAccountPrompt(providers: ProviderState[]): 'sign-in' | 'upgrade' | undefined {
-  const account = providers.find(provider => provider.id === 'account');
-  if (!account) return;
-  if (account.available) return account.mediaEntitlement === 'not-included' ? 'upgrade' : undefined;
-  const cloud = providers.find(provider => provider.id === 'opendesign');
-  if (cloud && !cloud.configured && !cloud.available) return 'sign-in';
-}
 
 /** The same model served by several providers is one choice; providers are picked after the model. */
 export type ModelFamily = { key: string; label: string; variants: Model[]; representative: Model; ready: boolean };
@@ -165,7 +151,7 @@ export function menuFamilies(models: Model[], providers: ProviderState[]) {
 }
 
 export function generationMenuModels(models: Model[], providers: ProviderState[], scene: StudioScene) {
-  const prompt = generationAccountPrompt(providers);
+  const prompt = resolveAccountMediaPrompt(providers);
   const listed = withOpenDesignModels(models, providers, prompt === 'upgrade');
   const families = menuFamilies(listed.filter(model => supportsScene(model, scene)), providers);
   if (!prompt) return families;

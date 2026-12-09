@@ -5,9 +5,9 @@ import { assetMediaUrl } from '../../../../shared/asset-library';
 import type { AssetReference } from '../../../../shared/asset-library';
 import { modelReferenceLimit, type GenerationJob, type Model, type ProviderState } from '../../../../shared/gateway';
 import type { HeroAiSubject, HeroAiView } from '../../../../shared/game-contract';
+import { resolveAccountMediaPrompt } from '../../../../shared/monetization-gate';
 import { assetRequest } from '../assetClient';
 import { loadGateway } from '../gatewayClient';
-import { generationAccountPrompt } from '../imageMenuModels';
 
 /** Models tried first: the first draws on a transparent background, the others are fast fallbacks. */
 const PREFERRED = ['account:gpt-image-2.6-flare', 'account:seedream-5.0-flash', 'account:nano-banana-2-lite'];
@@ -44,7 +44,7 @@ const providerReady = (providers: ProviderState[], id: string) => providers.some
 export async function heroDrawSetup(): Promise<{ account: HeroDrawAccount; model?: HeroDrawModel }> {
   const gateway = await loadGateway();
   const providers = gateway.status.providers;
-  const account = generationAccountPrompt(providers);
+  const account = resolveAccountMediaPrompt(providers);
   const images = gateway.models.filter(model => model.modality === 'image' && model.mode === 'text-to-image' && providerReady(providers, model.provider));
   const routed = gateway.status.routes.image;
   const model = PREFERRED.map(id => images.find(item => item.id === id)).find(Boolean)

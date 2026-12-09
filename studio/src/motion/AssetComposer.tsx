@@ -32,12 +32,13 @@ import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../..
 import { FieldTextarea } from '../components/ui/FormField';
 import { Select } from '../components/ui/Select';
 import { attachableReferenceLimit, creationModels } from './creationModels';
-import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, providerDisplayName } from './imageMenuModels';
+import { isOpenDesignProvider, modelFamilyLabel, providerDisplayName } from './imageMenuModels';
+import { isAccountMediaPlanBlocked, isUnifiedCloudGateway, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { createOfferVisit } from './offerTracking';
 import { ProviderSetupNotice, GenerationSignInNotice, GenerationUpgradeNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, openMonetizationGate, openResolutionGate } from './monetization/monetizationGateBus';
+import { handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
@@ -133,15 +134,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
   const unconfiguredPreferred = Boolean(studio && gateway && preferred && !selected && preferredProvider && !preferredProvider.available && !cloudModelsUnavailable);
   const providerLabel = preferredProvider?.label ?? (preferred && registeredProvider(preferred.provider)?.label) ?? preferred?.provider ?? '';
   const accountProvider = gateway?.status.providers.find(provider => provider.id === 'account');
-  const activeAccountModel = selected ?? preferred;
-  const accountNotIncluded = Boolean(
-    activeAccountModel?.provider === 'account'
-      ? preferredProvider?.available
-        && preferredProvider.mediaEntitlement === 'not-included'
-        && !preferredProvider.entitledModelIds?.includes(activeAccountModel.id)
-      : !available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
-  );
-  const accountPlan = selected?.provider === 'account' ? preferredProvider?.plan?.trim().toLowerCase() : undefined;
+  const accountNotIncluded = isAccountMediaPlanBlocked({
+    providers: gateway?.status.providers,
+    activeModel: selected ?? preferred,
+    hasAvailableModel: available.length > 0,
+  });
+  const accountPlan = selected?.provider === 'account' ? accountProvider?.plan?.trim().toLowerCase() : undefined;
   const highResLockedForPlan = Boolean(
     selected?.provider === 'account'
       && (accountNotIncluded || (accountPlan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(accountPlan))),
@@ -457,9 +455,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, draf
       }
     } catch (error) {
       tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext);
-      const gate = detectMonetizationGateFromError(error as { status?: number; code?: string; message?: string });
-      if (gate) openMonetizationGate({ ...gate, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
-      if (mounted.current) onError((error as Error).message);
+      const gate = handleMonetizationGateError(
+        error,
+        { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
+        { openModal: mounted.current },
+      );
+      if (!gate && mounted.current) onError((error as Error).message);
     } finally { if (mounted.current) setBusy(false); }
   };
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;

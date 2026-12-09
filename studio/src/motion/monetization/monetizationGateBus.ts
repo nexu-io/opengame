@@ -1,12 +1,23 @@
 /**
- * Lightweight event store for OpenGame monetization gate dialogs (balance depleted, concurrency limit).
- * Deliberately decoupled from multi-tenant WorkspaceCollabContext so it works cleanly in OpenGame Studio.
+ * Frontend monetization gate coordinator for OpenGame Studio.
+ *
+ * Delegates all error classification to `shared/monetization-gate.ts` (SSOT),
+ * owns the lightweight modal store, enforces OpenDesign provider scope, and
+ * synchronizes local provider/account entitlement caches when a server-side
+ * plan or balance refusal reveals stale client state.
  */
 import { useSyncExternalStore } from 'react';
+import {
+  classifyMonetizationGateError,
+  type MonetizationGateClassification,
+  type MonetizationGateKind,
+  type MonetizationGateReason,
+} from '../../../../shared/monetization-gate';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
 import type { Fields } from '../reporting';
+import { notifyProvidersChanged } from '../useProviderDirectory';
 
-export type MonetizationGateKind = 'balance' | 'concurrency' | 'resolution';
+export type { MonetizationGateClassification, MonetizationGateKind, MonetizationGateReason };
 
 export interface MonetizationGateRequest {
   kind: MonetizationGateKind;
@@ -17,7 +28,7 @@ export interface MonetizationGateRequest {
   entryId?: string;
   hookId?: EntitlementHookId;
   /** Optional contextual detail from a failed generation or publish call (never raw stack traces). */
-  reason?: 'insufficient_balance' | 'quota_exceeded' | 'billing_past_due' | 'plan_not_included' | 'concurrency_limit' | 'high_resolution';
+  reason?: MonetizationGateReason;
   activeCount?: number;
   limitCount?: number;
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */
@@ -26,11 +37,42 @@ export interface MonetizationGateRequest {
   onRecovered?: () => void | Promise<unknown>;
 }
 
+export type MonetizationGateContext = Pick<
+  MonetizationGateRequest,
+  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'onRecovered'
+> & {
+  /** Route provider ID (e.g. `account`, `opendesign`, `fal`). Non-OpenDesign BYOK providers never open an OpenDesign paywall. */
+  provider?: string | null;
+};
+
 let currentGate: MonetizationGateRequest | null = null;
 const listeners = new Set<() => void>();
 
 function emit() {
   for (const listener of listeners) listener();
+}
+
+export function defaultGateHookId(kind: MonetizationGateKind): EntitlementHookId {
+  switch (kind) {
+    case 'plan': return 'studio_free_gate';
+    case 'balance': return 'balance_gate_topup';
+    case 'resolution': return 'studio_res_gate';
+    case 'concurrency': return 'concurrency_gate_upgrade';
+  }
+}
+
+export function failureCardHookId(gate: Pick<MonetizationGateRequest, 'kind' | 'reason'>): EntitlementHookId {
+  if (gate.kind === 'plan') return 'failure_card_tier_upgrade';
+  if (gate.kind === 'concurrency') return 'failure_card_concurrency';
+  if (gate.kind === 'resolution') return 'studio_res_gate';
+  return gate.reason === 'billing_past_due' ? 'failure_card_billing_attention' : 'failure_card_topup';
+}
+
+/** Broadcasts that local provider catalog and account summary caches should refresh their entitlement state. */
+export function notifyEntitlementStateChanged() {
+  if (typeof window === 'undefined') return;
+  notifyProvidersChanged();
+  window.dispatchEvent(new Event('motion:account-changed'));
 }
 
 export function subscribeMonetizationGate(listener: () => void) {
@@ -49,6 +91,17 @@ export function useMonetizationGate(): MonetizationGateRequest | null {
 export function openMonetizationGate(request: MonetizationGateRequest) {
   currentGate = request;
   emit();
+}
+
+export function openPlanGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
+  openMonetizationGate({
+    kind: 'plan',
+    reason: 'plan_not_included',
+    hookId: defaultGateHookId('plan'),
+    pageName: 'creative_studio',
+    studioId: 'game',
+    ...options,
+  });
 }
 
 export function openBalanceGate(options: Omit<MonetizationGateRequest, 'kind'> = {}) {
@@ -70,58 +123,56 @@ export function closeMonetizationGate() {
 }
 
 /**
- * Classifies an API/runtime error into a monetization gate request.
- * Never triggers a paywall on transient 5xx, network outages, or generic rate limits (503/502/504).
+ * Classifies an API/runtime error into a monetization gate request via `shared/monetization-gate.ts`.
+ * Never triggers a paywall for non-OpenDesign BYOK routes, transient 5xx, 401 auth failures, or non-gate codes.
  */
-export function detectMonetizationGateFromError(error: { status?: number; code?: string; message?: string } | null | undefined): MonetizationGateRequest | null {
-  if (!error) return null;
-  const status = typeof error.status === 'number' ? error.status : undefined;
-  const code = (error.code ?? '').trim().toLowerCase();
-  const message = (error.message ?? '').trim().toLowerCase();
-
-  // Hard guard: never open a billing gate on upstream outages / transient server errors.
-  if (status && status >= 500) return null;
-
-  if (
-    status === 402
-    || code === 'balance_low'
-    || code === 'insufficient_balance'
-    || code === 'insufficient_credits'
-    || code === 'credits_exhausted'
-    || code === 'quota_exceeded'
-    || code === 'billing_past_due'
-    || message.includes('balance is too low')
-    || message.includes('insufficient balance')
-    || message.includes('insufficient credits')
-    || message.includes('out of credits')
-    || message.includes('quota depleted')
-    || (message.includes('balance') && message.includes('top up'))
-  ) {
-    const reason = code === 'billing_past_due'
-      ? 'billing_past_due'
-      : code === 'quota_exceeded' || message.includes('quota')
-        ? 'quota_exceeded'
-        : 'insufficient_balance';
-    return { kind: 'balance', reason, pageName: 'creative_studio' };
-  }
-
-  if (
-    code === 'concurrency_limit'
-    || code === 'concurrency_limit_exceeded'
-    || code === 'video_concurrency_limit_exceeded'
-    || code === 'too_many_concurrent_tasks'
-    || message.includes('concurrency limit')
-    || message.includes('concurrent tasks limit')
-  ) {
-    return { kind: 'concurrency', reason: 'concurrency_limit', pageName: 'creative_studio' };
-  }
-
-  return null;
+export function detectMonetizationGateFromError(
+  error: unknown,
+  context: MonetizationGateContext = {},
+): MonetizationGateRequest | null {
+  const classified = classifyMonetizationGateError(error, { provider: context.provider });
+  if (!classified) return null;
+  return {
+    kind: classified.kind,
+    reason: classified.reason,
+    pageName: context.pageName ?? 'creative_studio',
+    ...(classified.kind === 'plan' ? { hookId: defaultGateHookId('plan') } : {}),
+    ...(context.studioId !== undefined ? { studioId: context.studioId } : {}),
+    ...(context.modality !== undefined ? { modality: context.modality } : {}),
+    ...(context.entryId !== undefined ? { entryId: context.entryId } : {}),
+    ...(context.hookId !== undefined ? { hookId: context.hookId } : {}),
+    ...(context.onRecovered !== undefined ? { onRecovered: context.onRecovered } : {}),
+  };
 }
 
-/** Reads an optional `?previewGate=balance|concurrency|resolution` query parameter for QA and PM preview. */
+/**
+ * Single post-error handler for monetization refusals across Studio surfaces:
+ * 1. Classifies the error via the shared SSOT classifier (respecting `context.provider`).
+ * 2. Refreshes local provider/account caches on plan or balance refusals so disabled states and inline cards sync immediately.
+ * 3. Opens the global MonetizationGateModal (unless `options.openModal === false`, e.g. Remix inline cards or unmounted views).
+ */
+export function handleMonetizationGateError(
+  error: unknown,
+  context: MonetizationGateContext = {},
+  options: { openModal?: boolean } = {},
+): MonetizationGateRequest | null {
+  const gate = detectMonetizationGateFromError(error, context);
+  if (!gate) return null;
+  if (gate.kind === 'plan' || gate.kind === 'balance') {
+    notifyEntitlementStateChanged();
+  }
+  if (options.openModal !== false) {
+    openMonetizationGate(gate);
+  }
+  return gate;
+}
+
+/** Reads an optional `?previewGate=plan|balance|concurrency|resolution` query parameter for QA and PM preview. */
 export function readPreviewGateFromSearch(search: string): MonetizationGateRequest | null {
   const param = new URLSearchParams(search).get('previewGate');
+  if (param === 'plan') {
+    return { kind: 'plan', reason: 'plan_not_included', hookId: defaultGateHookId('plan'), pageName: 'creative_studio', studioId: 'game' };
+  }
   if (param === 'balance') {
     return { kind: 'balance', reason: 'insufficient_balance', pageName: 'creative_studio', studioId: 'game' };
   }

@@ -187,13 +187,66 @@ describe('Draw a theme with AI', () => {
     expect(q('gate-action-card')!.dataset.kind).toBe('top_up');
   });
 
-  it('does not offer an OpenDesign top-up when the player\'s own provider key is out of balance', async () => {
+  it('shows the plan upgrade card (never top_up) on a runtime ACCOUNT_NOT_ENTITLED refusal for the OpenDesign account', async () => {
+    draw.gate = null;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (
+      String(url).includes('settings/account') ? Response.json({ state: 'signed-in', plan: 'go' }) : Response.json({ available: false })
+    )));
+    draw.next = async () => {
+      throw new ThemeDrawError(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }), {});
+    };
+    render();
+    await askForTheme();
+    expect(q('gate-action-card')).toBeNull();
+    expect(q('handoff-card')!.dataset.kind).toBe('upgrade_go');
+    expect(q('handoff-card')!.dataset.entry).toBe('agent_media_upgrade_go');
+  });
+
+  it('clears progress and does not open the upgrade card if the player clicks Stop during pending plan refresh', async () => {
+    draw.gate = null;
+    let resolveAccount!: (value: Response) => void;
+    vi.stubGlobal('fetch', vi.fn((url: string) => (
+      String(url).includes('settings/account')
+        ? new Promise<Response>(resolve => { resolveAccount = resolve; })
+        : Promise.resolve(Response.json({ available: false }))
+    )));
+    draw.next = async () => {
+      throw new ThemeDrawError(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }), {});
+    };
+    render();
+    await click(q('remix-theme-ai'));
+    await click(all('remix-theme-example')[1]);
+    await click(q('remix-theme-generate'));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    // Waiting on live plan check; click Stop drawing.
+    expect(q('remix-theme-cancel')).toBeTruthy();
+    await click(q('remix-theme-cancel'));
+    await act(async () => {
+      resolveAccount(Response.json({ state: 'signed-in', plan: 'go' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(q('handoff-card')).toBeNull();
+    expect(q('remix-theme-drawing')).toBeNull();
+    expect(q('remix-theme-failed')).toBeNull();
+
+    // Next attempt draws normally.
+    draw.next = null;
+    await click(q('remix-theme-generate'));
+    await flush();
+    expect(q('remix-theme-drawn')).toBeTruthy();
+  });
+
+  it('does not offer an OpenDesign top-up or plan upgrade when the player\'s own provider key refuses', async () => {
     draw.gate = null;
     draw.provider = 'wavespeed';
     draw.next = async () => { throw new ThemeDrawError(Object.assign(new Error('balance low'), { status: 402, code: 'BALANCE_LOW' }), {}); };
     render();
     await askForTheme();
     expect(q('gate-action-card')).toBeNull();
+    expect(q('handoff-card')).toBeNull();
     draw.provider = 'account';
   });
 });

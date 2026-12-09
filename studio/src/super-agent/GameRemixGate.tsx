@@ -4,7 +4,9 @@
 import { lazy, Suspense } from 'react';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { heroDrawSetup, type HeroDrawModel } from '../motion/game/heroDrawing';
+import { peekCachedGateway } from '../motion/gatewayCache';
 import { gatewayRequest } from '../motion/gatewayClient';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { AccountHandoffCard } from './AccountHandoffCard';
@@ -20,6 +22,12 @@ export const REMIX_GATE_ENTRY = {
   sign_in: 'agent_media_signed_out', upgrade_free: 'agent_media_upgrade_free', upgrade_go: 'agent_media_upgrade_go', top_up: 'agent_media_balance_low',
 } as const;
 
+const PLAN_REFRESH_TIMEOUT_MS = 3000;
+
+export function remixUpgradeGateForPlan(plan: string | null | undefined): 'upgrade_free' | 'upgrade_go' {
+  return (plan ?? '').trim().toLowerCase() === 'go' ? 'upgrade_go' : 'upgrade_free';
+}
+
 /**
  * What stands between the player and an AI drawing, and the image model to draw with when nothing does.
  * DEV ONLY: `?remixSignedOut=1` / `?remixPlan=free` preview the account steps without changing the account.
@@ -31,9 +39,51 @@ export async function remixDrawGate(): Promise<{ gate: RemixGate | null; model?:
   if (account === 'sign-in') return { gate: 'sign_in' };
   if (account === 'upgrade') {
     const plan = forced?.get('remixPlan') ?? (await gatewayRequest<AccountSummary>('settings/account').catch(() => null))?.plan;
-    return { gate: (plan ?? '').toLowerCase() === 'go' ? 'upgrade_go' : 'upgrade_free' };
+    return { gate: remixUpgradeGateForPlan(plan) };
   }
   return { gate: null, model: setup.model };
+}
+
+async function fetchLivePlanBounded(timeoutMs = PLAN_REFRESH_TIMEOUT_MS): Promise<string | undefined> {
+  let timer: number | undefined;
+  try {
+    const summary = await Promise.race([
+      gatewayRequest<AccountSummary>('settings/account?refresh=true').catch(() => null),
+      new Promise<null>(resolve => {
+        timer = window.setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    return summary?.plan;
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Classifies a runtime AI drawing refusal through the shared monetization coordinator
+ * (without opening the global modal) and resolves the matching inline Remix card or notice.
+ *
+ * Plan/balance cards apply only to the signed-in OpenDesign `account` route; BYOK refusals
+ * return `{}` so callers display a plain failure message.
+ */
+export async function resolveRemixRefusal(
+  error: unknown,
+  providerId: string,
+  timeoutMs = PLAN_REFRESH_TIMEOUT_MS,
+): Promise<{ gate?: RemixGate; concurrency?: boolean }> {
+  const cachedPlan = peekCachedGateway()?.status.providers.find(provider => provider.id === 'account')?.plan;
+  const refusal = handleMonetizationGateError(error, { provider: providerId }, { openModal: false });
+  if (!refusal) return {};
+  if (refusal.kind === 'concurrency') return { concurrency: true };
+  if (providerId !== 'account') return {};
+  if (refusal.kind === 'plan') {
+    const livePlan = await fetchLivePlanBounded(timeoutMs);
+    return { gate: remixUpgradeGateForPlan(livePlan ?? cachedPlan) };
+  }
+  if (refusal.kind === 'balance') {
+    return { gate: 'top_up' };
+  }
+  return {};
 }
 
 /** The Super Agent's own card for one gate: same copy, same sign-in / plans / top-up flow, same tracking. */

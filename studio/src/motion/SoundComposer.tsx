@@ -24,9 +24,9 @@ import { supportsScene } from './creativeStudios';
 import type { StudioCreation } from './CreativeWorkspace';
 import { CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
-import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
+import { isAccountMediaPlanBlocked, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
+import { handleMonetizationGateError } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
@@ -153,15 +153,12 @@ export function SoundComposer({
     return () => { mounted.current = false; };
   }, []);
 
-  const accountProvider = gateway?.status.providers.find(provider => provider.id === 'account');
   const cloudUpgradeNeeded = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
-  const accountNotIncluded = cloudUpgradeNeeded || (preferred?.provider === 'account'
-    ? Boolean(
-        preferredProvider?.available
-        && preferredProvider.mediaEntitlement === 'not-included'
-        && !preferredProvider.entitledModelIds?.includes(preferred.id),
-      )
-    : Boolean(!available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included'));
+  const accountNotIncluded = cloudUpgradeNeeded || isAccountMediaPlanBlocked({
+    providers: gateway?.status.providers,
+    activeModel: selected ?? preferred,
+    hasAvailableModel: available.length > 0,
+  });
   const unconfiguredPreferred = Boolean(!accountNotIncluded && gateway && preferred && !selected && preferredProvider && !preferredProvider.available);
   const studioId = studio.destination.studio.id;
   const signInGateReportedRef = useRef(false);
@@ -231,9 +228,12 @@ export function SoundComposer({
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);
     } catch (error) {
       tracking.reportAssetGenerationSubmit('audio', 'failure', draft.references.length, false, studioContext);
-      const gate = detectMonetizationGateFromError(error as { status?: number; code?: string; message?: string });
-      if (gate) openMonetizationGate({ ...gate, pageName: 'creative_studio', studioId, modality: 'audio' });
-      if (mounted.current) onError((error as Error).message);
+      const gate = handleMonetizationGateError(
+        error,
+        { pageName: 'creative_studio', studioId, modality: 'audio', provider: selected.provider },
+        { openModal: mounted.current },
+      );
+      if (!gate && mounted.current) onError((error as Error).message);
     } finally {
       if (mounted.current) setBusy(false);
     }

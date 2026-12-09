@@ -428,7 +428,7 @@ it('adapts the Hero status bar and CTA dynamically across real account, plan, lo
   expect(upgradeCta.textContent).toContain('升级使用 Claude Fable 5.2');
   await act(async () => upgradeCta.click());
   expect(getMonetizationGateSnapshot()).toMatchObject({
-    kind: 'balance',
+    kind: 'plan',
     reason: 'plan_not_included',
     pageName: 'model_hub',
     studioId: 'game',

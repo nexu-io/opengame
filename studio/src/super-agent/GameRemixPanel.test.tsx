@@ -214,6 +214,51 @@ describe('GameRemixPanel', () => {
     expect(draw.prompts.at(-1)).toContain('A robot miner with a glowing helmet');
   });
 
+  it('shows the plan upgrade handoff card (never top_up) on a runtime ACCOUNT_NOT_ENTITLED refusal', async () => {
+    draw.setup.account = undefined;
+    draw.plan = 'go';
+    draw.result = Promise.reject(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }));
+    draw.result.catch(() => undefined);
+    show({});
+    await askForHero();
+    await flush();
+    expect(q('gate-action-card')).toBeNull();
+    expect(q('handoff-card')!.dataset.kind).toBe('upgrade_go');
+    expect(q('handoff-card')!.dataset.entry).toBe('agent_media_upgrade_go');
+    draw.plan = 'free';
+  });
+
+  it('does not open the plan upgrade card if the player clicks Stop while live plan refresh is pending', async () => {
+    const { gatewayRequest } = await import('../motion/gatewayClient');
+    const mockGateway = vi.mocked(gatewayRequest);
+    let resolvePlan!: (value: unknown) => void;
+    mockGateway.mockImplementationOnce(() => new Promise(resolve => { resolvePlan = resolve; }) as never);
+
+    draw.setup.account = undefined;
+    draw.result = Promise.reject(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }));
+    draw.result.catch(() => undefined);
+    show({});
+    await askForHero();
+    // Still waiting on settings/account?refresh=true; player clicks Stop drawing.
+    expect(q('remix-hero-cancel')).toBeTruthy();
+    click(q('remix-hero-cancel'));
+    await act(async () => {
+      resolvePlan({ state: 'signed-in', plan: 'go' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(q('handoff-card')).toBeNull();
+    expect(q('gate-action-card')).toBeNull();
+    expect(q('remix-hero-drawing')).toBeNull();
+
+    // A subsequent drawing still works normally.
+    draw.result = Promise.resolve({ hero: 'data:image/png;base64,HERO', model: 'm', jobId: 'job-after-stop', durationMs: 12000 });
+    await act(async () => { q('remix-hero-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    await flush();
+    expect(q('remix-hero-drawn')).toBeTruthy();
+  });
+
   it('opens the popover again for a failure that arrives after it closed', { timeout: 10000 }, async () => {
     draw.setup.account = undefined;
     let fail!: (error: Error) => void;

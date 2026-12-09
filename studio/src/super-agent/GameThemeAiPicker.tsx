@@ -16,8 +16,7 @@ import { AI_THEME_PREFIX, saveAiTheme, type GameSkinSelection, type GameSkinTemp
 import { HeroDrawError } from '../motion/game/heroDrawing';
 import { composeThemeThumb, drawTheme, THEME_AI_SECONDS, ThemeDrawError, themeName, type ThemeProgress } from '../motion/game/themeDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
-import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
-import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
+import { RemixGateCard, remixDrawGate, resolveRemixRefusal, type RemixGate } from './GameRemixGate';
 
 /** How long the popover stays open after drawing starts; progress then shows in the panel. */
 export const THEME_POPOVER_AUTO_CLOSE_MS = 3000;
@@ -142,15 +141,16 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       reportGameRemixResult('theme_ai_generate', game, Date.now() - startedAtRef.current, stopped ? 'unavailable' : 'failure', model.id);
       if (stale()) return;
       if (stopped) { setProgress(null); return; }
-      const refusal = detectMonetizationGateFromError(cause as { status?: number; code?: string; message?: string });
-      // Only the OpenDesign account can be topped up here; a balance refusal from the player's own provider key is a plain failure.
-      if (refusal?.kind === 'balance' && model.provider === 'account') {
+      const refusal = await resolveRemixRefusal(cause, model.provider);
+      if (stale()) return;
+      if (controller.signal.aborted) { setProgress(null); return; }
+      if (refusal.gate) {
         setGateRound(`${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
-        setGate('top_up');
+        setGate(refusal.gate);
         setOpen(true);
         return;
       }
-      setFailure(refusal?.kind === 'concurrency' ? 'concurrency' : reason === 'timeout' ? 'timeout' : 'failed');
+      setFailure(refusal.concurrency ? 'concurrency' : reason === 'timeout' ? 'timeout' : 'failed');
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       if (!stale()) setDrawing(current => (current === 'busy' ? 'idle' : current));

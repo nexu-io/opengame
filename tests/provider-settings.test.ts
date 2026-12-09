@@ -22,7 +22,7 @@ import { createPosthogSender } from '../tracking/node.ts';
 import { omEvents } from '../tracking/events.ts';
 import { providerDirectory, setDefaultModel } from '../gateway/settings.ts';
 import { mediaUse } from '../gateway/media-use.ts';
-import { preflightAssetCapabilityGenerate } from '../gateway/capability-center.ts';
+import { capabilityRun, preflightAssetCapabilityGenerate } from '../gateway/capability-center.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { Phase1Service } from '../phase1.ts';
 import { handler as serverHandler } from '../server.ts';
@@ -1822,7 +1822,7 @@ test('media inspection refreshes advisory billing without disabling account mode
   const jobsBeforeOfflineReject = (await gateway.listJobs(store.projectId)).length;
   await assert.rejects(
     gateway.submit({ projectId: store.projectId, model: 'account:fixture-image', modality: 'image', prompt: 'cup', idempotencyKey: 'free-advisory' }),
-    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /Selected model is unavailable/.test(err?.message ?? ''),
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /requires OpenDesign Plus/i.test(err?.message ?? ''),
   );
   assert.equal((await gateway.listJobs(store.projectId)).length, jobsBeforeOfflineReject, 'offline Free downgrade must not queue a new job');
   failMediaCatalog = false;
@@ -2675,7 +2675,7 @@ test('Go account unlocks live AMR-entitled models like magi-2 while keeping un-e
   // Omitted-model image generation stays rejected on Go.
   await assert.rejects(
     gateway.submit({ projectId: store.projectId, modality: 'image', prompt: 'Cup' }),
-    /Selected model is unavailable/,
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /requires OpenDesign Plus/i.test(err?.message ?? ''),
   );
 
   // 2. Restart persistence: a fresh OpenDesignAccount reuses verified catalogPlan='go' without redundant catalog fetches.
@@ -2911,7 +2911,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
       prompt: 'Free mcp cap blocked',
       requestId: 'entitle-mcp-cap-1',
     }),
-    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /Selected model is unavailable/.test(err?.message ?? ''),
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /requires OpenDesign Plus/i.test(err?.message ?? ''),
   );
 
   await assert.rejects(
@@ -2995,8 +2995,36 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
       prompt: 'Free bare audio model',
       requestId: 'entitle-named-bare-1',
     }),
-    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /^CAPABILITY_UNAVAILABLE:/.test(err?.message ?? ''),
+    (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED' && /^CAPABILITY_UNAVAILABLE:.*OpenDesign Plus/i.test(err?.message ?? ''),
   );
+  // Signed-in Free user on a non-Codex host with Codex installed receives upgrade guidance (never "Sign in").
+  const prevDetect = gateway.options.detect;
+  gateway.options.detect = async () => [{
+    id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'Ready',
+  }];
+  await gateway.status(true);
+  try {
+    await assert.rejects(
+      capabilityRun(
+        store,
+        {
+          action: 'run',
+          capabilityId: 'text-to-image',
+          prompt: 'Free cross-host codex hint',
+          requestId: 'entitle-cross-host-codex-1',
+        },
+        undefined,
+        'mcp',
+        { host_agent: 'claude', host_agent_source: 'client_info' },
+      ),
+      (err: any) => err?.code === 'ACCOUNT_NOT_ENTITLED'
+        && /^CAPABILITY_UNAVAILABLE:.*upgrade your plan.*codex:image-generation/i.test(err?.message ?? '')
+        && !/sign in/i.test(err?.message ?? ''),
+    );
+  } finally {
+    gateway.options.detect = prevDetect;
+    await gateway.status(true);
+  }
   await assert.rejects(
     phase1.call('openmotion_capability_run', {
       capabilityId: 'text-to-image',

@@ -816,7 +816,7 @@ All plugin login and upgrade touchpoints share the closed `entitlementHookIds` e
 (`entry_id`). Studio also attaches global `signed_in` context on Studio events once account resolution completes
 (without overriding explicit caller fields):
 - Exposure: `surface_view` across `area=entitlement_gate` / `element=gate_card` (`hook_id`), `area=entitlement_modal` /
-  `element=modal` (`balance_gate_topup`, `concurrency_gate_upgrade`, `failure_card_topup`), `area=campaign_banner` /
+  `element=modal` (`studio_free_gate`, `balance_gate_topup`, `concurrency_gate_upgrade`, `studio_res_gate`, `failure_card_topup`, `failure_card_concurrency`, `failure_card_tier_upgrade`, `failure_card_billing_attention`), `area=campaign_banner` /
   `element=banner` (`bf_banner`, `explore_bf_hero`), `area=campaign_banner` / `element=modal` (`bf_banner` for the
   OpenMotion MAGI-2 modal; `bf_modal_image` for the OpenGame modal since the 2026-12-01/02 A/B test ended, with
   `bf_modal_discount` kept only for test-period data and preview URLs), `area=hub_header` / `element=banner` (`model_hub_bf_pill`), and

@@ -30,6 +30,8 @@ import { routeUpgradeClick } from '../upgradeRouting';
 import { setPendingAttribution, useCheckoutReturnRefresh } from '../entitlementAttribution';
 import {
   detectMonetizationGateFromError,
+  failureCardHookId,
+  handleMonetizationGateError,
   openMonetizationGate,
   type MonetizationGateRequest,
 } from '../monetization/monetizationGateBus';
@@ -150,48 +152,11 @@ export function detectGameMonetizationGate(
   error: unknown,
   modality: 'all' | 'video' = 'all',
 ): MonetizationGateRequest | null {
-  const normalized = normalizeErrorShape(error);
-  if (!normalized) return null;
-  if (normalized.status !== undefined && normalized.status >= 500) return null;
-
-  const baseGate = detectMonetizationGateFromError({
-    status: normalized.status,
-    code: normalized.code,
-    message: normalized.message,
+  return detectMonetizationGateFromError(error, {
+    pageName: 'creative_studio',
+    studioId: 'game',
+    modality,
   });
-  if (baseGate) {
-    return {
-      ...baseGate,
-      pageName: 'creative_studio',
-      studioId: 'game',
-      modality,
-    };
-  }
-
-  const code = (normalized.code ?? '').toLowerCase();
-  const message = normalized.message.toLowerCase();
-  const planRestricted =
-    code === 'plan_required'
-    || code === 'upgrade_required'
-    || code === 'media_not_included'
-    || code === 'entitlement_required'
-    || code === 'plus_required'
-    || message.includes('requires opendesign plus')
-    || message.includes('upgrade to plus')
-    || message.includes('not included in your plan')
-    || (normalized.status === 403 && (message.includes('plus') || message.includes('upgrade') || message.includes('entitlement')));
-  if (planRestricted) {
-    return {
-      kind: 'balance',
-      reason: 'plan_not_included',
-      hookId: 'studio_free_gate',
-      pageName: 'creative_studio',
-      studioId: 'game',
-      modality,
-    };
-  }
-
-  return null;
 }
 
 function isReauthError(error: unknown, account: AccountSummary | null): boolean {
@@ -441,15 +406,12 @@ export function GameStudio({
       });
       return true;
     }
-    const gate = detectGameMonetizationGate(error, options.modality ?? 'all');
-    if (gate) {
-      openMonetizationGate({
-        ...gate,
-        ...(options.onRetry ? { onRecovered: options.onRetry } : {}),
-      });
-      return true;
-    }
-    return false;
+    return Boolean(handleMonetizationGateError(error, {
+      pageName: 'creative_studio',
+      studioId: 'game',
+      modality: options.modality ?? 'all',
+      ...(options.onRetry ? { onRecovered: options.onRetry } : {}),
+    }));
   }, [account, requestSignIn]);
 
   const submit = async () => {
@@ -1140,29 +1102,32 @@ function GameProject({
           : <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => void startTrailer(false)}><RemixIcon name="film-line" size={16} />{t('Create trailer')}</Button>}
         {trailer?.status === 'failed' && <>
           <p className="om-game-trailer-error">{t('The trailer could not be made: {reason}', { reason: trailer.error ?? '' })}</p>
-          {trailerFailureGate && (
-            <Button
-              variant="ghost"
-              type="button"
-              className="om-button h-auto"
-              onClick={() => {
-                const entryId = newCampaignEntryId();
-                reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
-                  entry_id: entryId,
-                  studio_id: 'game',
-                  modality: 'video',
-                });
-                openMonetizationGate({
-                  ...trailerFailureGate,
-                  entryId,
-                  hookId: 'failure_card_topup',
-                  onRecovered: () => startTrailer(true),
-                });
-              }}
-            >
-              {t('Top up or upgrade')}
-            </Button>
-          )}
+          {trailerFailureGate && (() => {
+            const failureHookId = failureCardHookId(trailerFailureGate);
+            return (
+              <Button
+                variant="ghost"
+                type="button"
+                className="om-button h-auto"
+                onClick={() => {
+                  const entryId = newCampaignEntryId();
+                  reportEntitlementGateClick('creative_studio', 'open_pricing', failureHookId, {
+                    entry_id: entryId,
+                    studio_id: 'game',
+                    modality: 'video',
+                  });
+                  openMonetizationGate({
+                    ...trailerFailureGate,
+                    entryId,
+                    hookId: failureHookId,
+                    onRecovered: () => startTrailer(true),
+                  });
+                }}
+              >
+                {t(trailerFailureGate.kind === 'balance' ? 'Top up or upgrade' : 'Upgrade plan')}
+              </Button>
+            );
+          })()}
         </>}
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>

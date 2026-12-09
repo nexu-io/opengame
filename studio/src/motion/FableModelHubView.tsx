@@ -35,7 +35,7 @@ import {
   type FableCategoryId,
 } from './model-hubs/fableCollection';
 import type { ModelHub } from './modelHubs';
-import { openMonetizationGate } from './monetization/monetizationGateBus';
+import { openPlanGate } from './monetization/monetizationGateBus';
 import { newTrackingId } from './pageTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { useLocalAgents } from './useLocalAgents';
@@ -236,9 +236,7 @@ export function FableModelHubView({
         entryId: clickedId,
         ...(bfActive ? { campaignId: BLACK_FRIDAY_CAMPAIGN } : {}),
       });
-      openMonetizationGate({
-        kind: 'balance',
-        reason: 'plan_not_included',
+      openPlanGate({
         pageName: 'model_hub',
         studioId: 'game',
         modality: 'all',

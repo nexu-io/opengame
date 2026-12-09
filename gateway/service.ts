@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { OmTracking } from '../shared/tracking.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { accountResumableMedia, isModelRunnableOnProvider, legacyRemoteTerminal, modelReferenceLimit, resumableJob, mediaProviders, modalities, type Agent, type GenerateInput, type GenerationJob, type GatewayStatus, type Model, type Modality, type ProviderId, type ProviderState } from '../shared/gateway.ts';
+import { accountNotEntitledMessage, isAccountPlanNotIncluded } from '../shared/monetization-gate.ts';
 import { builtinModels, discoverModels, modelKey, providerIds, providerLabels, validModelId } from './catalog.ts';
 import { detectAgents, generateCodexImage } from './agents.ts';
 import { downloadMedia, mediaType, publicProviderFetch, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
@@ -1570,11 +1571,11 @@ export class ModelGateway {
             : 'Selected model is unavailable; configure an available provider or choose a different model';
           const targetedAccount = model?.provider === 'account' || explicitAccountModel || (input.model === undefined && !model);
           if (targetedAccount && accountProvider) {
-            if (accountProvider.mediaEntitlement === 'not-included') {
+            if (isAccountPlanNotIncluded(status.providers)) {
               failSubmit(
                 'ACCOUNT_NOT_ENTITLED',
                 'commercial_gate',
-                unavailableMessage,
+                accountNotEntitledMessage({ codexHint: skippedCrossHostCodex }),
                 'ACCOUNT_NOT_ENTITLED',
               );
             }

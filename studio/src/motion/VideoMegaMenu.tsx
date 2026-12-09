@@ -1,10 +1,11 @@
 import { Button } from 'open-design-ui/button';
 import { defaultCapabilities, findCapability, listCapabilitiesForChannel, type CapabilityDefinition } from '../../../shared/capability-registry';
+import { hasReadyOpenDesignMediaProvider } from '../../../shared/monetization-gate';
 import { openDesignVideoModels } from '../../../shared/video-features';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { capabilityScene, sceneDestination, studioScenes, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
-import { generationMenuModels, imageModelBadge, isOpenDesignProvider } from './imageMenuModels';
+import { generationMenuModels, imageModelBadge } from './imageMenuModels';
 import { MegaMenuColumn } from './ImageMegaMenu';
 import { MEGA_MENU_DEMO_POSTERS } from './routingMeta';
 import { ModelAvatar } from './settingsPrimitives';
@@ -71,7 +72,7 @@ export function VideoMegaMenu({ catalog, destination, onNavigate }: {
   const liveVideoCaps = videoFeatureCaps.filter(cap => cap.status === 'live');
   const upcomingVideoCaps = videoFeatureCaps.filter(cap => cap.status === 'coming_soon');
 
-  const anyOpenDesignReady = providers.some(provider => isOpenDesignProvider(provider.id) && provider.available && provider.mediaEntitlement !== 'not-included');
+  const anyOpenDesignReady = hasReadyOpenDesignMediaProvider(providers);
   const presentModelIds = new Set(families.flatMap(family => family.variants.map(variant => variant.modelId)));
   const pendingOpenDesign = openDesignVideoModels.filter(entry => !presentModelIds.has(entry.modelId));
   const modelItems = [

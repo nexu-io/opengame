@@ -35,7 +35,7 @@ import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from 
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
-import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
+import { openBalanceGate, openConcurrencyGate, openPlanGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
@@ -3308,8 +3308,7 @@ export function GateActionCard({
     }
     if (isTierUpgrade) {
       const clickedId = entryId;
-      openBalanceGate({
-        reason: 'plan_not_included',
+      openPlanGate({
         pageName: 'creative_studio',
         studioId: 'game',
         entryId: clickedId,

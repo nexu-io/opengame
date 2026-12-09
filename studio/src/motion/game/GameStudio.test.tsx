@@ -125,7 +125,15 @@ describe('GameStudio error classifiers', () => {
       modality: 'video',
     });
     expect(detectGameMonetizationGate(Object.assign(new Error('Requires OpenDesign Plus'), { status: 403, code: 'PLAN_REQUIRED' }))).toMatchObject({
-      kind: 'balance',
+      kind: 'plan',
+      reason: 'plan_not_included',
+      hookId: 'studio_free_gate',
+      pageName: 'creative_studio',
+      studioId: 'game',
+      modality: 'all',
+    });
+    expect(detectGameMonetizationGate(Object.assign(new Error('Selected model is unavailable'), { status: 400, code: 'ACCOUNT_NOT_ENTITLED' }))).toMatchObject({
+      kind: 'plan',
       reason: 'plan_not_included',
       hookId: 'studio_free_gate',
       pageName: 'creative_studio',
@@ -593,14 +601,14 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     await flushUi();
 
     expect(getMonetizationGateSnapshot()).toMatchObject({
-      kind: 'balance',
+      kind: 'plan',
       reason: 'plan_not_included',
       hookId: 'studio_free_gate',
       pageName: 'creative_studio',
       studioId: 'game',
       modality: 'all',
     });
-    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    const dialog = document.querySelector('[data-testid="plan-gate-dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain('Upgrade to Plus');
     expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');

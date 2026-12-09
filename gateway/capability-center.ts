@@ -12,6 +12,7 @@ import type {
 import type { WorkspaceStore } from '../workspace.ts';
 import { assetMediaUrl, type AssetReference, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import { isModelRunnableOnProvider, mediaProviders, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../shared/gateway.ts';
+import { accountNotEntitledMessage, isAccountPlanNotIncluded } from '../shared/monetization-gate.ts';
 import { compareModelsByDefaultPriority, defaultGatewayProviderRank } from '../shared/opendesign-models.ts';
 import {
   assertOpenDesignMediaRequestParameters,
@@ -1384,8 +1385,7 @@ function shouldRefreshAccountEntitlement(
   requestedModel?: unknown,
   allowBareModelId = true,
 ): boolean {
-  const account = providers.find(p => p.id === 'account');
-  if (!account?.available || account.mediaEntitlement !== 'not-included') return false;
+  if (!isAccountPlanNotIncluded(providers)) return false;
   if (requestedModel === undefined) return true;
   return typeof requestedModel === 'string'
     && (requestedModel.startsWith('account:') || (allowBareModelId && !requestedModel.includes(':')));
@@ -1394,18 +1394,22 @@ function shouldRefreshAccountEntitlement(
 function capabilityUnavailableError(
   message: string,
   providers: readonly ProviderState[],
-  options: { providerId?: string; refreshedFromSignedInAccount?: boolean } = {},
+  options: { providerId?: string; refreshedFromSignedInAccount?: boolean; codexHint?: boolean } = {},
 ): Error {
-  const err = new Error(message) as Error & { code?: string };
   const account = providers.find(p => p.id === 'account');
   const targetsAccount = options.providerId === undefined || options.providerId === 'account';
+  let finalMessage = message;
+  let code: string | undefined;
   if (targetsAccount && account) {
-    if (account.available && account.mediaEntitlement === 'not-included') {
-      err.code = 'ACCOUNT_NOT_ENTITLED';
+    if (isAccountPlanNotIncluded(providers)) {
+      code = 'ACCOUNT_NOT_ENTITLED';
+      finalMessage = `CAPABILITY_UNAVAILABLE: ${accountNotEntitledMessage({ codexHint: options.codexHint })}`;
     } else if (!account.configured && (options.providerId === 'account' || options.refreshedFromSignedInAccount)) {
-      err.code = 'ACCOUNT_SIGNED_OUT';
+      code = 'ACCOUNT_SIGNED_OUT';
     }
   }
+  const err = new Error(finalMessage) as Error & { code?: string };
+  if (code) err.code = code;
   return err;
 }
 
@@ -1460,7 +1464,7 @@ async function throwNamedCapabilityModelError(
   }
   if (!catalogModel && typeof requestedModel === 'string' && requestedModel.startsWith('account:')) {
     const account = providers.find(p => p.id === 'account');
-    if ((account?.available && account.mediaEntitlement === 'not-included') || (account && !account.configured)) {
+    if (isAccountPlanNotIncluded(providers) || (account && !account.configured)) {
       throw capabilityUnavailableError(
         `CAPABILITY_UNAVAILABLE: Provider account is not ready for model ${requestedModel}`,
         providers,
@@ -2505,7 +2509,7 @@ export async function capabilityRun(
           throw capabilityUnavailableError(
             `CAPABILITY_UNAVAILABLE: No configured provider/model is ready for capability ${cap.id}. Sign in to OpenDesign Plus, configure an available provider, or explicitly specify model: "codex:image-generation".`,
             status.providers,
-            { refreshedFromSignedInAccount },
+            { refreshedFromSignedInAccount, codexHint: true },
           );
         }
         throw capabilityUnavailableError(

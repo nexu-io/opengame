@@ -11,10 +11,9 @@ import { useI18n } from '../i18n/I18n';
 import { addHeroToLibrary, heroDataUrl, heroPreviewUrl, lookFor, useRemixState, type GameSkinSelection, type GameSkinTemplate } from '../motion/game/gameSkins';
 import { drawHero, heroPrompt, HeroDrawError } from '../motion/game/heroDrawing';
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
-import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
-import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
+import { RemixGateCard, remixDrawGate, resolveRemixRefusal, type RemixGate } from './GameRemixGate';
 
 /** Shown to the player as the usual wait for one drawing (gpt-image-2.6-flare, low quality). */
 export const HERO_AI_SECONDS = 40;
@@ -165,12 +164,11 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
       reportGameRemixResult('hero_ai_generate', game, Date.now() - startedAtRef.current, stopped ? 'unavailable' : 'failure', model.id);
       // The submit request does not take the stop signal, so a refusal can still come back after Stop.
       if (stopped || stale()) return;
-      // A balance refusal shows the Super Agent's top-up card (the plan itself already passed the check above);
-      // too many drawings at once is a plain notice, there is nothing to buy.
-      const refusal = detectMonetizationGateFromError(error as { status?: number; code?: string; message?: string });
-      // Only the OpenDesign account can be topped up here; a balance refusal from the player's own provider key is a plain failure.
-      if (refusal?.kind === 'balance' && model.provider === 'account') { showGate('top_up'); return; }
-      if (refusal?.kind === 'concurrency') { showFailure('concurrency'); return; }
+      // Plan refusals show the upgrade card; balance refusals show top-up; concurrency is a plain notice.
+      const refusal = await resolveRemixRefusal(error, model.provider);
+      if (controller.signal.aborted || stale()) return;
+      if (refusal.gate) { showGate(refusal.gate); return; }
+      if (refusal.concurrency) { showFailure('concurrency'); return; }
       showFailure(reason === 'timeout' ? 'timeout' : 'failed');
     } finally {
       if (abortRef.current === controller) abortRef.current = null;

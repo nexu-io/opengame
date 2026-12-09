@@ -3,6 +3,7 @@ import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
 import { normalizeMcpCallerSurface, toolFailureFields } from './tracking/tool-fields.ts';
 import { extractDegradedVisualErrorFields } from './shared/visual-verification.ts';
+import { isStructuredGateErrorCode } from './shared/monetization-gate.ts';
 import { transcriptsFor, closeTranscripts } from './gateway/transcription.ts';
 import { projectArchiveHttp } from './gateway/project-archive-http.ts';
 import { modelMetadata } from './gateway/model-metadata.ts';
@@ -1658,7 +1659,13 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           || message.startsWith('ASSET_MEDIA_RUNTIME_NOT_READY:')
           ? 409
           : 400;
-        return json(res, status, { error: message, ...(error_code !== 'TOOL_FAILED' ? { code: error_code } : {}),
+        const rawStructuredCode = (error as { code?: unknown })?.code;
+        const responseCode = error_code !== 'TOOL_FAILED'
+          ? error_code
+          : typeof rawStructuredCode === 'string' && isStructuredGateErrorCode(rawStructuredCode)
+            ? rawStructuredCode
+            : undefined;
+        return json(res, status, { error: message, ...(responseCode ? { code: responseCode } : {}),
           ...(availableAnimations ? { availableAnimations } : {}),
           ...(expectedSchema ? { expectedSchema } : {}),
           ...(requiredLockFields ? { requiredLockFields } : {}),
@@ -2145,7 +2152,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         error: message,
         ...(error instanceof ToolInputError
           ? { code: error.code, invalid_field: error.invalid_field, validation_rule: error.validation_rule }
-          : structuredErrorCode === 'ACCOUNT_NOT_ENTITLED' || structuredErrorCode === 'ACCOUNT_SIGNED_OUT'
+          : typeof structuredErrorCode === 'string' && isStructuredGateErrorCode(structuredErrorCode)
             ? { code: structuredErrorCode }
             : {}),
         ...(runtimeErrorCode
