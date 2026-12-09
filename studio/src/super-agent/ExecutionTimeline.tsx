@@ -282,6 +282,18 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
         foldedAssistantIds = new Set(allAssistant.map(m => m.id));
       }
     }
+    // Always keep any assistant message carrying a structured Choice Card visible in assistantItems
+    // (never buried inside folded commentary even when a separate final_answer message exists).
+    if (allAssistant.some(m => Boolean(m.choiceCard) && foldedAssistantIds.has(m.id))) {
+      const visibleIds = new Set(assistantItems.map(m => m.id));
+      for (const m of allAssistant) {
+        if (m.choiceCard) {
+          visibleIds.add(m.id);
+          foldedAssistantIds.delete(m.id);
+        }
+      }
+      assistantItems = allAssistant.filter(m => visibleIds.has(m.id));
+    }
 
     const commentaryItems = allAssistant.filter(
       m => foldedAssistantIds.has(m.id) && Boolean(m.text.trim()),

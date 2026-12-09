@@ -3072,18 +3072,28 @@ export function ConversationStream({
                 supportsChoiceCard: false,
                 keepDraftAttachments: true,
               })}
-              onSubmitChoiceCard={submission => {
+              onSubmitChoiceCard={async submission => {
+                const prevDraft = activeChoiceCardDraftRef.current;
                 activeChoiceCardDraftRef.current = null;
                 const { originUser } = findChoiceCardOriginTurn(displayChat.messages, submission.response.cardId);
-                return onSend(submission.text, {
-                  ...(originUser?.mode ? { mode: originUser.mode } : {}),
-                  ...(originUser?.contextTags?.length ? { contextTags: originUser.contextTags } : {}),
-                  ...(originUser?.hiddenInstructions?.trim() ? { hiddenInstructions: originUser.hiddenInstructions } : {}),
-                  interactionTrack: 'direct',
-                  supportsChoiceCard: false,
-                  choiceCardResponse: submission.response,
-                  keepDraftAttachments: true,
-                });
+                try {
+                  const ok = await onSend(submission.text, {
+                    ...(originUser?.mode ? { mode: originUser.mode } : {}),
+                    ...(originUser?.contextTags?.length ? { contextTags: originUser.contextTags } : {}),
+                    ...(originUser?.hiddenInstructions?.trim() ? { hiddenInstructions: originUser.hiddenInstructions } : {}),
+                    interactionTrack: 'direct',
+                    supportsChoiceCard: false,
+                    choiceCardResponse: submission.response,
+                    keepDraftAttachments: true,
+                  });
+                  if (!ok && prevDraft) {
+                    activeChoiceCardDraftRef.current = prevDraft;
+                  }
+                  return ok;
+                } catch (error) {
+                  if (prevDraft) activeChoiceCardDraftRef.current = prevDraft;
+                  throw error;
+                }
               }}
               onChoiceCardDraftChange={draft => {
                 activeChoiceCardDraftRef.current = draft;

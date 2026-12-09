@@ -777,6 +777,163 @@ describe('ChoiceCard', () => {
     expect(drafts.at(-1)).toBeNull();
   });
 
+  it('keeps a commentary-phase Choice Card visible even when the turn also has a final_answer message', async () => {
+    const now = Date.now();
+    const card = makeChoiceCard();
+    const chat: SuperAgentChat = {
+      id: 'chat-commentary-card',
+      title: 'Commentary card visibility',
+      engine: 'codex',
+      intent: 'game',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a game', createdAt: now, interactionTrack: 'creative-align', supportsChoiceCard: true },
+        { id: 'a1', role: 'assistant', text: 'Pick your direction:', phase: 'commentary', status: 'completed', createdAt: now + 10, choiceCard: card },
+        { id: 'a2', role: 'assistant', text: 'Ready whenever you are.', phase: 'final_answer', status: 'completed', createdAt: now + 20 },
+      ],
+    };
+
+    mount(
+      <I18nProvider initialLocale="en">
+        <ExecutionTimeline
+          chat={chat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+          onSubmitChoiceCard={vi.fn(async () => true)}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+
+    const activeCard = container!.querySelector('[data-choice-card-active="true"]');
+    expect(activeCard).toBeTruthy();
+    expect(activeCard?.getAttribute('data-choice-card-id')).toBe(card.id);
+  });
+
+  it('restores a dirty Choice Card draft after a failed card submit so a later composer send still merges it', async () => {
+    const chatId = '22222222-2222-4222-8222-222222222299';
+    const now = Date.now();
+    const turn1Chat: SuperAgentChat = {
+      id: chatId,
+      title: 'Retry dirty draft',
+      engine: 'codex',
+      intent: 'game',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      interactionTrack: 'creative-align',
+      supportsChoiceCard: true,
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a game', mode: 'game', createdAt: now, interactionTrack: 'creative-align', supportsChoiceCard: true },
+        { id: 'a1', role: 'assistant', text: 'Pick a direction:', status: 'completed', createdAt: now + 10, choiceCard: makeChoiceCard() },
+      ],
+    };
+
+    const capturedTurnPayloads: Array<Record<string, unknown>> = [];
+    let attempt = 0;
+    vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url === `${SUPER_AGENT_API}/chats` && (!init?.method || init.method === 'GET')) {
+        return json({ conversations: [summarizeSuperAgentChat(turn1Chat)] });
+      }
+      if (url === `${SUPER_AGENT_API}/chats/${chatId}` && (!init?.method || init.method === 'GET')) {
+        return json({ conversation: turn1Chat });
+      }
+      if (url === `${SUPER_AGENT_API}/chats/${chatId}/turn` && init?.method === 'POST') {
+        attempt += 1;
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        capturedTurnPayloads.push(body);
+        if (attempt === 1) return json({ error: 'Temporary failure' }, 500);
+        return json({ conversation: { ...turn1Chat, state: 'running', interactionTrack: 'direct', supportsChoiceCard: false } });
+      }
+      if (url.includes('/settings/agents') || url.includes(`${SUPER_AGENT_API}/agents`)) {
+        return json({ agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [{ id: 'gpt-5', label: 'GPT-5', reasoning: ['medium'] }] }] });
+      }
+      if (url.includes('/agent-runtimes')) {
+        return json({ localDirectAvailable: true, defaultRuntimeId: 'local:direct', runtimes: [{ id: 'local:direct', kind: 'local-direct', label: 'This computer', status: 'online', runnableAgentIds: ['codex'] }] });
+      }
+      if (url.includes(`${SUPER_AGENT_API}/resources`)) return json({ counts: { projects: 0, assets: 0, games: 0, designs: 0, brandKits: 0 } });
+      if (url.includes(`${SUPER_AGENT_API}/preferences`)) return json({ preferences: {} });
+      return json({});
+    }));
+
+    mount(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace
+          active
+          chatId={chatId}
+          onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+    await flush();
+
+    // Dirty the card and click Confirm & start -> first POST /turn fails with 500.
+    const exploreBtn = container!.querySelector<HTMLButtonElement>('[data-choice-option-id="explore"]')!;
+    await act(async () => { exploreBtn.click(); });
+    const confirmBtn = container!.querySelector<HTMLButtonElement>('[data-choice-action="confirm"]')!;
+    await act(async () => { confirmBtn.click(); });
+    await flush();
+    expect(capturedTurnPayloads).toHaveLength(1);
+
+    // User types extra instructions in the bottom composer and sends -> dirty card choices must STILL be merged.
+    const editor = container!.querySelector<HTMLElement>('.om-sa-composer .om-sa-composer-editor')!;
+    await act(async () => {
+      editor.focus();
+      await Promise.resolve();
+      const doc = editor.ownerDocument;
+      const sel = doc.getSelection();
+      if (sel) {
+        const p = editor.querySelector('p:last-of-type') ?? editor;
+        const range = doc.createRange();
+        range.setStart(p, p.childNodes.length);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        doc.dispatchEvent(new Event('selectionchange'));
+      }
+      editor.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'Keep it cozy and bright', bubbles: true }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    const sendBtn = container!.querySelector<HTMLButtonElement>('.om-sa-composer .om-sa-send-btn')!;
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => { sendBtn.click(); });
+    await flush();
+
+    expect(capturedTurnPayloads).toHaveLength(2);
+    expect(capturedTurnPayloads[1].choiceCardResponse).toEqual({
+      cardId: 'card-align-1',
+      selections: { loop: ['explore'], extras: ['upgrades'] },
+      generateConceptArt: false,
+      usedDefaults: false,
+    });
+    expect(String(capturedTurnPayloads[1].text)).toContain('Keep it cozy and bright');
+    expect(String(capturedTurnPayloads[1].text)).toContain('Dungeon crawl');
+  });
+
   it('does not override shared super-agent Reset to defaults translations in choice-card-ui.json', async () => {
     await ensureLocaleLoaded('de');
     expect(translate('de', 'Reset to defaults')).toBe('Auf Standard zurücksetzen');
