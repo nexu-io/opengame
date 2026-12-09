@@ -1,4 +1,4 @@
-import type { AuthContext } from '../contracts/auth.ts';
+import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import type { GameReadersByOwner } from '../contracts/game-store.ts';
@@ -462,11 +462,20 @@ export class GameSearchService {
     const scope = parseSearchScope(input.scope);
     const limit = clampSearchLimit(input.limit);
 
+    const canReadProjects = Boolean(input.auth && hasScope(input.auth, 'projects:read'));
+    if (scope === 'projects' && input.auth && !canReadProjects) {
+      throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'projects:read'", {
+        status: 403,
+        applied: false,
+        details: { requiredScope: 'projects:read' },
+      });
+    }
+
     const [rawTemplates, rawProjects] = await Promise.all([
       scope === 'projects'
         ? Promise.resolve<readonly GameTemplateSearchRecord[]>([])
         : this.templates.searchTemplates(query, limit),
-      scope === 'templates' || !input.auth
+      scope === 'templates' || !input.auth || !canReadProjects
         ? Promise.resolve<readonly GameProjectRecord[]>([])
         : this.projects.searchProjects(input.auth, query, limit),
     ]);

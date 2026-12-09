@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { ExportExpectation } from '../../shared/export-spec.ts';
-import { hasMinRole, hasScope, type AuthContext, type PatScope } from '../contracts/auth.ts';
+import { assertWorkspaceWritable, hasMinRole, hasScope, isWriteScope, type AuthContext, type PatScope } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import type { ExportFormat, ExportJobRecord, ExportService } from '../services/export-service.ts';
@@ -23,6 +23,9 @@ function resolveAuth(c: Context, deps: ExportRoutesDeps): AuthContext {
 }
 
 function assertAuthorized(ctx: AuthContext, scope: PatScope, write = false): void {
+  if (write || isWriteScope(scope)) {
+    assertWorkspaceWritable(ctx);
+  }
   if (!hasScope(ctx, scope)) {
     throw new CloudError('INSUFFICIENT_SCOPE', `Missing required scope: ${scope}`, { status: 403 });
   }

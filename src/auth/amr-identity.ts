@@ -504,10 +504,19 @@ export class AmrIdentityClient {
 
     // Recompute scopes on EVERY request (even on cache hit!):
     // browser sessions get full role scopes; tokens strictly intersect with live AMR role ceiling.
+    // Fail-closed: when AMR reports the workspace is not writable (read_only / unknown),
+    // cap effective scopes to viewer so all write/billing/export/admin scopes are stripped.
+    const isWritable = ws.effectiveWriteAccess === 'writable';
+    const scopeRoleCeiling: WorkspaceRole = isWritable ? mappedRole : 'viewer';
+    const writeAccessBlockedReason = isWritable
+      ? undefined
+      : ws.effectiveWriteAccess === 'read_only'
+        ? ('workspace_read_only' as const)
+        : ('workspace_write_access_unknown' as const);
     const effectiveScopes: PatScope[] =
       localAuth.authMethod === 'session_cookie'
-        ? [...roleAllowedScopes(mappedRole)]
-        : intersectScopesWithRole(localAuth.scopes, mappedRole);
+        ? [...roleAllowedScopes(scopeRoleCeiling)]
+        : intersectScopesWithRole(localAuth.scopes, scopeRoleCeiling);
 
     return {
       ...localAuth,
@@ -522,6 +531,7 @@ export class AmrIdentityClient {
       amrWorkspaceRole: ws.role,
       amrWorkspaceLifecycleState: ws.lifecycleState,
       effectiveWriteAccess: ws.effectiveWriteAccess,
+      ...(writeAccessBlockedReason ? { writeAccessBlockedReason } : {}),
       email: lookup.data.email ?? localAuth.email ?? null,
       displayName: lookup.data.name ?? localAuth.displayName,
       avatarUrl: lookup.data.image ?? localAuth.avatarUrl ?? null,

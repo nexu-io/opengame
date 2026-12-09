@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
-import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
+import { assertWorkspaceWritable, hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
 import type { HostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
@@ -242,6 +242,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
   app.put('/defaults', async (c) => {
     try {
       const auth = getAuthContext(c);
+      assertWorkspaceWritable(auth);
       if (!hasMinRole(auth, 'admin') || !hasScope(auth, 'workspace:admin')) {
         throw new CloudError(
           'FORBIDDEN',
@@ -307,6 +308,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
   app.post('/generate', async (c) => {
     try {
       const auth = getAuthContext(c);
+      assertWorkspaceWritable(auth);
       assertScope(auth, 'media:generate');
       if (!deps.mediaJobs) {
         throw new CloudError('SERVICE_UNAVAILABLE', 'Media generation job service is not wired', {
@@ -360,6 +362,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
   app.post('/jobs/:jobId/cancel', async (c) => {
     try {
       const auth = getAuthContext(c);
+      assertWorkspaceWritable(auth);
       assertScope(auth, 'media:generate');
       if (!deps.mediaJobs) {
         throw new CloudError('SERVICE_UNAVAILABLE', 'Media generation job service is not wired', {
@@ -376,6 +379,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
   app.post('/jobs/:jobId/resume', async (c) => {
     try {
       const auth = getAuthContext(c);
+      assertWorkspaceWritable(auth);
       assertScope(auth, 'media:generate');
       if (!deps.mediaJobs) {
         throw new CloudError('SERVICE_UNAVAILABLE', 'Media generation job service is not wired', {
