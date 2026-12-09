@@ -864,8 +864,10 @@ export async function runPilotTurn(
     let session: PilotSession;
     try {
       const selection = publishTurnAttachment(turn);
-      const bound = chat.remote?.session?.gameId ?? chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'game-project')?.projectId;
-      if (selection && bound && selection.id !== bound) return { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' };
+      const visibleGameId = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'game-project')?.projectId;
+      const bound = visibleGameId ?? chat.remote?.session?.gameId;
+      const knownInChat = Boolean(selection && chat.artifacts.some(item => item.kind === 'game-project' && item.projectId === selection.id));
+      if (selection && bound && selection.id !== bound && !knownInChat) return { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' };
       session = await sessions.ensureSession(turn);
     } catch (error) {
       checkStopped();
@@ -918,16 +920,37 @@ export async function runPilotTurn(
     // The turn context lists the active project first, then the conversation's most recently added other projects.
     const turnContext = async (current: PilotSession, hasCompactedHistory: boolean): Promise<string> => {
       const activeId = current.game?.gameId;
-      let activeRecord: ChatProjectRecord | undefined = activeId
-        ? current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
-          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 }
-        : undefined;
+      let activeRecord: ChatProjectRecord | undefined;
+      const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
+      const explicitProjectAttachment = turnAttachments?.findLast(
+        item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+      );
+      if (explicitProjectAttachment) {
+        const attachedStudio = explicitProjectAttachment.kind === 'game-project'
+          ? 'game'
+          : explicitProjectAttachment.kind === 'design-project'
+            ? 'design'
+            : 'motion';
+        activeRecord = current.projects.find(
+          item => item.studio === attachedStudio && item.projectId === explicitProjectAttachment.id && item.access === 'rw',
+        );
+      }
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const activeStudio = activeArtifact?.kind === 'design-project' ? 'design' : activeArtifact?.kind === 'motion-project' ? 'motion' : undefined;
+        const activeStudio = activeArtifact?.kind === 'game-project'
+          ? 'game'
+          : activeArtifact?.kind === 'design-project'
+            ? 'design'
+            : activeArtifact?.kind === 'motion-project'
+              ? 'motion'
+              : undefined;
         if (activeStudio && activeArtifact?.projectId) {
           activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId && item.access === 'rw');
         }
+      }
+      if (!activeRecord && activeId) {
+        activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
+          ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
       }
       const others = current.projects
         .filter(item => !(activeRecord && item.studio === activeRecord.studio && item.projectId === activeRecord.projectId))

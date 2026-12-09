@@ -717,4 +717,36 @@ describe('Pilot session management', () => {
       await rm(workspaceDir, { recursive: true, force: true });
     }
   });
+
+  it('prefers the currently visible game artifact (chat.activeArtifactId) over stale session.gameId in dual-game chats (OPEND-6599)', async () => {
+    const games = new Map([
+      ['g1', { gameId: 'g1', shelfProjectId: 'shelf-g1' }],
+      ['g2', { gameId: 'g2', shelfProjectId: 'shelf-g2' }],
+    ]);
+    const { chat, sessions } = setup({
+      locateGame: async id => {
+        const found = games.get(id);
+        if (!found) throw Object.assign(new Error('not found'), { status: 404 });
+        return found;
+      },
+    });
+    chat.artifacts.push(
+      { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+      { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+    );
+
+    // Turn 1 binds the session to g2.
+    const first = await sessions.ensureSession(userTurn(chat, 'm-g2', 'Inspect Game Two', 'g2'));
+    assert.deepEqual(first.game, { gameId: 'g2', shelfProjectId: 'shelf-g2' });
+
+    // Author switches preview tab back to g1 and asks to update g1's cover.
+    chat.activeArtifactId = 'game:g1@4';
+    const second = await sessions.ensureSession(userTurn(chat, 'm-cover', 'Update the cover for Game One only'));
+    assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.fresh, false);
+    assert.deepEqual(second.game, { gameId: 'g1', shelfProjectId: 'shelf-g1' });
+    assert.equal(chat.remote?.session?.gameId, 'g1');
+    assert.ok(second.projects.some(p => p.projectId === 'g1' && p.access === 'rw'));
+    assert.ok(second.projects.some(p => p.projectId === 'g2' && p.access === 'rw'));
+  });
 });

@@ -1303,6 +1303,9 @@ function validateTurnInput(
   if (input.failFastOnApproval !== undefined && typeof input.failFastOnApproval !== 'boolean') {
     throw new Error('failFastOnApproval must be boolean');
   }
+  if (input.activeArtifactId !== undefined && (typeof input.activeArtifactId !== 'string' || input.activeArtifactId.length > 200)) {
+    throw new Error('Invalid activeArtifactId');
+  }
   return sanitizeContextTags(input.contextTags);
 }
 
@@ -1324,6 +1327,7 @@ function queuedItemToTurnInput(
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
+    ...(item.activeArtifactId ? { activeArtifactId: item.activeArtifactId } : {}),
     ...(followUpBehavior ? { followUpBehavior } : {}),
   };
 }
@@ -4811,6 +4815,15 @@ export class SuperAgentConversations {
         if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
         throw new Error(PILOT_MESSAGES.previousTurnRunning);
       }
+      const hasExplicitProjectAttachment = Boolean(
+        input.attachments?.some(
+          item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
+        ),
+      );
+      if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
+        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
+        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
@@ -5256,6 +5269,7 @@ export class SuperAgentConversations {
           ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
           ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
           ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+          ...(input.activeArtifactId?.trim() ? { activeArtifactId: input.activeArtifactId.trim() } : {}),
           createdAt: now,
           updatedAt: now,
         };
