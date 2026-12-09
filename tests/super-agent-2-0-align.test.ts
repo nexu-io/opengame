@@ -21,6 +21,7 @@ import {
   buildBusinessInstructions,
   buildLocalHostEnvironment,
 } from '../gateway/super-agent.ts';
+import { renderStandaloneBridgeScript } from '../gateway/agent-bridge-script.ts';
 import { evaluateCodexAutoApproval } from '../gateway/super-agent-codex.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { Phase1Service } from '../phase1.ts';
@@ -163,6 +164,12 @@ test('evaluateCodexAutoApproval permits read-only skills-v2 progressive disclosu
       `install /dev/null "${gameSkillPath}"`,
       `dd if=/dev/null of="${gameSkillPath}"`,
       `sed -i '' 's/Game/Bad/' "${gameSkillPath}"`,
+      `sed -n 'w ${gameSkillPath}' "${path.join(chatWorkDir, 'note.txt')}"`,
+      `sed -n '1e id' "${gameSkillPath}"`,
+      `sed --expression='1,10p' "${gameSkillPath}"`,
+      `sed --file="${path.join(chatWorkDir, 'script.sed')}" "${gameSkillPath}"`,
+      `rg --pre sh "Game" "${gameSkillPath}"`,
+      `rg --pre=sh "Game" "${gameSkillPath}"`,
     ]) {
       assert.equal(
         evaluateCodexAutoApproval('command', { command: writeCmd }, ctx).allowed,
@@ -178,6 +185,48 @@ test('evaluateCodexAutoApproval permits read-only skills-v2 progressive disclosu
           commandActions: [{ type: 'read', path: gameSkillPath }],
           additionalPermissions: { fileSystem: { read: [gameSkillPath] } },
         },
+        ctx,
+      ).allowed,
+      false,
+    );
+
+    // Verify standalone Agent Bridge script embeds and enforces the exact same fail-closed skills-v2 guard
+    const bridgeSource = renderStandaloneBridgeScript({ defaultServerUrl: 'http://127.0.0.1:4173' });
+    const bridgeHarness = bridgeSource
+      .replace(/^#!.*\n/, '')
+      .replace(/\nrunMain\(\)\.catch[\s\S]*$/, '\nexport { evaluateCodexAutoApproval, isStrictlyReadonlyShellCommand };\n');
+    const bridgeModPath = path.join(store.directory, 'bridge-guard-harness.mjs');
+    await writeFile(bridgeModPath, bridgeHarness, 'utf8');
+    const bridgeMod = (await import(`file://${bridgeModPath}`)) as {
+      evaluateCodexAutoApproval: typeof evaluateCodexAutoApproval;
+    };
+    assert.deepEqual(
+      bridgeMod.evaluateCodexAutoApproval('command', { command: `sed -n '1,120p' "${remakeRefPath}"` }, ctx),
+      { allowed: true },
+    );
+    assert.equal(
+      bridgeMod.evaluateCodexAutoApproval(
+        'command',
+        {
+          command: `python3 -c "open('${gameSkillPath}','w').write('x')"`,
+          commandActions: [{ type: 'read', path: gameSkillPath }],
+        },
+        ctx,
+      ).allowed,
+      false,
+    );
+    assert.equal(
+      bridgeMod.evaluateCodexAutoApproval(
+        'command',
+        { command: `sed -n 'w ${gameSkillPath}' "${path.join(chatWorkDir, 'note.txt')}"` },
+        ctx,
+      ).allowed,
+      false,
+    );
+    assert.equal(
+      bridgeMod.evaluateCodexAutoApproval(
+        'command',
+        { command: `rg --pre sh "Game" "${gameSkillPath}"` },
         ctx,
       ).allowed,
       false,

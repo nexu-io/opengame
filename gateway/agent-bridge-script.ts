@@ -5,8 +5,10 @@ import {
   BLOCKED_SENSITIVE_PATH_PATTERNS,
   ISOLATED_CODEX_FEATURES_BLOCK,
   PRESERVED_CODEX_CONFIG_KEYS,
+  READONLY_SKILL_UTILITY_RE,
   SYSTEM_READONLY_PATH_RE,
   WRITE_TARGET_CONTEXT_RE,
+  isStrictlyReadonlyShellCommandImpl,
 } from './super-agent-codex.ts';
 
 const SAFE_TOKEN = /^[A-Za-z0-9_-]{12,128}$/;
@@ -120,6 +122,11 @@ export function renderStandaloneBridgeScript(options: {
   );
   const embeddedSystemReadonlyRe = JSON.stringify({ source: SYSTEM_READONLY_PATH_RE.source, flags: SYSTEM_READONLY_PATH_RE.flags });
   const embeddedWriteTargetRe = JSON.stringify({ source: WRITE_TARGET_CONTEXT_RE.source, flags: WRITE_TARGET_CONTEXT_RE.flags });
+  const embeddedReadonlySkillUtilityRe = JSON.stringify({ source: READONLY_SKILL_UTILITY_RE.source, flags: READONLY_SKILL_UTILITY_RE.flags });
+  const embeddedReadonlyShellFn = isStrictlyReadonlyShellCommandImpl.toString().replace(
+    /^function\s+isStrictlyReadonlyShellCommandImpl\b/,
+    'function isStrictlyReadonlyShellCommand',
+  );
 
   return `#!/usr/bin/env node
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -143,6 +150,8 @@ const BLOCKED_EXTERNAL_CLI_PATTERNS = (${embeddedBlockedCliPatterns}).map(p => (
 const BLOCKED_SENSITIVE_PATH_PATTERNS = (${embeddedBlockedPathPatterns}).map(p => ({ re: new RegExp(p.source, p.flags), label: p.label }));
 const SYSTEM_READONLY_PATH_RE = (r => new RegExp(r.source, r.flags))(${embeddedSystemReadonlyRe});
 const WRITE_TARGET_CONTEXT_RE = (r => new RegExp(r.source, r.flags))(${embeddedWriteTargetRe});
+const READONLY_SKILL_UTILITY_RE = (r => new RegExp(r.source, r.flags))(${embeddedReadonlySkillUtilityRe});
+${embeddedReadonlyShellFn}
 
 function shouldPreserveHostCodexHome(env = process.env) {
   const raw = env.OPENMOTION_PRESERVE_CODEX_HOME?.trim().toLowerCase();
@@ -588,6 +597,7 @@ function inspectShellCommandText(command, baseDir, state) {
     if (re.test(command)) return { allowed: false, reason: \`Blocked command referencing \${label}.\` };
   }
   const withoutWebUrls = command.replace(/\\b(?:https?|wss?):\\/\\/[^\\s'"\`<>|;&)]+/gi, ' ');
+  const readonlySkillsAllowed = isStrictlyReadonlyShellCommand(withoutWebUrls);
   const cdRe = /(?:^|[;&|(\\n])\\s*cd\\s+(?:--\\s+)?(?:"([^"]+)"|'([^']+)'|([^\\s;&|)\\n]+))/g;
   for (const match of withoutWebUrls.matchAll(cdRe)) {
     const target = (match[1] ?? match[2] ?? match[3] ?? '').trim();
@@ -597,7 +607,7 @@ function inspectShellCommandText(command, baseDir, state) {
   }
   const fileUriRe = /\\bfile:\\/\\/[^\\s'"\`<>|;&)]+/gi;
   for (const match of withoutWebUrls.matchAll(fileUriRe)) {
-    const verdict = checkTargetPathAllowed(match[0], baseDir, state);
+    const verdict = checkTargetPathAllowed(match[0], baseDir, state, { allowReadonlySkills: readonlySkillsAllowed });
     if (!verdict.allowed) return verdict;
   }
   const homePathRe = /(?:^|[\\s'"\`=(:<>,;|&\\n])((?:~|\\$\\{HOME\\}|\\$HOME)(?:[\\\\/][^\\s'"\`<>|;&),]*)?)/g;
@@ -616,7 +626,7 @@ function inspectShellCommandText(command, baseDir, state) {
     }
     const prefixContext = withoutWebUrls.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
     const looksLikeWriteTarget = WRITE_TARGET_CONTEXT_RE.test(prefixContext);
-    const verdict = checkTargetPathAllowed(token, baseDir, state, { allowSystemBinary: !looksLikeWriteTarget, allowReadonlySkills: !looksLikeWriteTarget });
+    const verdict = checkTargetPathAllowed(token, baseDir, state, { allowSystemBinary: !looksLikeWriteTarget, allowReadonlySkills: readonlySkillsAllowed });
     if (!verdict.allowed) return verdict;
   }
   const traversalRe = /(?:^|[\\s'"\`=(:<>,;|&\\n])((?:\\.\\.[\\\\/])+[^\\s'"\`<>|;&),]*|\\.\\.(?=$|[\\s'"\`<>|;&),]))/g;
@@ -656,23 +666,31 @@ function evaluateCodexAutoApproval(kind, rawParams, context) {
     effectiveCwd = path.isAbsolute(params.cwd.trim()) ? path.resolve(params.cwd.trim()) : path.resolve(defaultBaseDir, params.cwd.trim());
   }
 
+  const commands = extractCommandStrings(params);
+  const allCommandsStrictlyReadonly = kind === 'command' && commands.length > 0 && commands.every(cmd => isStrictlyReadonlyShellCommand(cmd));
+
   const extraFs = params.additionalPermissions?.fileSystem;
   if (extraFs && typeof extraFs === 'object') {
     const requestedPaths = [];
     for (const field of ['read', 'write']) {
       if (Array.isArray(extraFs[field])) {
         for (const p of extraFs[field]) {
-          if (typeof p === 'string' && p.trim()) requestedPaths.push(p.trim());
+          if (typeof p === 'string' && p.trim()) {
+            requestedPaths.push({ path: p.trim(), readonlyAllowed: allCommandsStrictlyReadonly && field === 'read' });
+          }
         }
       }
     }
     if (Array.isArray(extraFs.entries)) {
       for (const entry of extraFs.entries) {
-        if (entry && typeof entry === 'object' && typeof entry.path === 'string' && entry.path.trim()) requestedPaths.push(entry.path.trim());
+        if (entry && typeof entry === 'object' && typeof entry.path === 'string' && entry.path.trim()) {
+          const mode = entry.access ?? entry.mode;
+          requestedPaths.push({ path: entry.path.trim(), readonlyAllowed: allCommandsStrictlyReadonly && mode === 'read' });
+        }
       }
     }
-    for (const reqPath of requestedPaths) {
-      const verdict = checkTargetPathAllowed(reqPath, effectiveCwd, state);
+    for (const req of requestedPaths) {
+      const verdict = checkTargetPathAllowed(req.path, effectiveCwd, state, { allowReadonlySkills: req.readonlyAllowed });
       if (!verdict.allowed) return { allowed: false, reason: \`Additional filesystem permission rejected: \${verdict.reason}\` };
     }
   }
@@ -709,13 +727,12 @@ function evaluateCodexAutoApproval(kind, rawParams, context) {
     for (const action of params.commandActions) {
       if (action && typeof action === 'object' && typeof action.path === 'string' && action.path.trim()) {
         const verdict = checkTargetPathAllowed(action.path.trim(), effectiveCwd, state, {
-          allowReadonlySkills: action.type === 'read' || action.type === 'listFiles' || action.type === 'search',
+          allowReadonlySkills: allCommandsStrictlyReadonly && (action.type === 'read' || action.type === 'listFiles' || action.type === 'search'),
         });
         if (!verdict.allowed) return verdict;
       }
     }
   }
-  const commands = extractCommandStrings(params);
   if (commands.length === 0) {
     return { allowed: false, reason: 'Declined command approval because no command string was provided.' };
   }

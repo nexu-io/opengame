@@ -576,96 +576,141 @@ export const BLOCKED_SENSITIVE_PATH_PATTERNS: ReadonlyArray<{ re: RegExp; label:
 
 export const SYSTEM_READONLY_PATH_RE = /^\/(?:dev\/(?:null|stdout|stderr|stdin|zero|urandom)|(?:usr\/(?:local\/)?)?s?bin\/|opt\/homebrew\/bin\/)/;
 export const WRITE_TARGET_CONTEXT_RE = /(?:>>?|\b(?:tee|rm|mv|cp|chmod|chown|ln|touch|mkdir|rmdir|truncate)\b|\bsed\s+-i\b)/i;
-const READONLY_SKILL_UTILITY_RE = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?s?bin\/)?(cat|head|tail|nl|wc|stat|file|ls|grep|egrep|fgrep|rg|sed|find)$/;
+export const READONLY_SKILL_UTILITY_RE = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?s?bin\/)?(cat|head|tail|nl|wc|stat|file|ls|grep|egrep|fgrep|rg|sed|find)$/;
 
 /**
- * Strict fail-closed allowlist for shell commands that may read `skills-v2/` outside the active workspace.
- * Rejects redirections, command substitutions, compound `;`/`&&`/`||` chains, interpreters (`python`, `node`,
- * `perl`, `ruby`, `sh -c` running non-allowlisted commands), and in-place/mutating flags (`sed -i`, `find -exec`/`-delete`).
+ * Pure-JS implementation shared with `gateway/agent-bridge-script.ts` via `.toString()`.
+ * Keep free of TypeScript-only syntax inside the function body so serialized standalone bridge scripts run directly in Node.
  */
-export function isStrictlyReadonlyShellCommand(rawCommand: string): boolean {
-  let command = rawCommand.trim();
+export function isStrictlyReadonlyShellCommandImpl(rawCommand: string): boolean {
+  let command = String(rawCommand || '').trim();
   if (!command) return false;
 
-  // Unwrap at most one standard POSIX shell `-c` / `-lc` wrapper when the payload has no `$` or backtick expansion.
-  const singleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+'([^']*)'\s*$/.exec(command);
+  const singleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+'([^'\r\n]*)'\s*$/.exec(command);
   if (singleQuotedWrapper) {
-    command = singleQuotedWrapper[1]!.trim();
+    command = singleQuotedWrapper[1].trim();
   } else {
-    const doubleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+"((?:[^"\\`$]|\\["\\])+)"\s*$/.exec(command);
+    const doubleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+"((?:[^"\\`$\r\n]|\\["\\])+)"\s*$/.exec(command);
     if (doubleQuotedWrapper) {
-      command = doubleQuotedWrapper[1]!.replace(/\\(["\\])/g, '$1').trim();
+      command = doubleQuotedWrapper[1].replace(/\\(["\\])/g, '$1').trim();
     }
   }
   if (!command) return false;
 
-  // Strip quoted string literals before checking shell control/redirection metacharacters, while rejecting `$` / backticks inside double quotes.
-  let unquoted = '';
+  const stages = [];
+  let currentStage = [];
+  let currentToken = '';
+  let hasToken = false;
+  let inSingle = false;
+  let inDouble = false;
+
   for (let i = 0; i < command.length; i++) {
-    const ch = command[i]!;
+    const ch = command[i];
+    if (inSingle) {
+      if (ch === '\n' || ch === '\r') return false;
+      if (ch === "'") inSingle = false;
+      else currentToken += ch;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        if (i + 1 >= command.length) return false;
+        const next = command[++i];
+        if (next === '\n' || next === '\r') return false;
+        currentToken += next;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = false;
+        continue;
+      }
+      if (ch === '`' || ch === '$' || ch === '\n' || ch === '\r') return false;
+      currentToken += ch;
+      continue;
+    }
+
     if (ch === '\\') {
-      i++;
+      if (i + 1 >= command.length) return false;
+      const next = command[++i];
+      if (next === '\n' || next === '\r') return false;
+      currentToken += next;
+      hasToken = true;
       continue;
     }
     if (ch === "'") {
-      const end = command.indexOf("'", i + 1);
-      if (end < 0) return false;
-      unquoted += ' ARG ';
-      i = end;
+      inSingle = true;
+      hasToken = true;
       continue;
     }
     if (ch === '"') {
-      let j = i + 1;
-      while (j < command.length) {
-        const inner = command[j]!;
-        if (inner === '\\') {
-          j += 2;
-          continue;
-        }
-        if (inner === '`' || inner === '$') return false;
-        if (inner === '"') break;
-        j++;
-      }
-      if (j >= command.length) return false;
-      unquoted += ' ARG ';
-      i = j;
+      inDouble = true;
+      hasToken = true;
       continue;
     }
-    unquoted += ch;
+    if (ch === '|') {
+      if (hasToken) {
+        currentStage.push(currentToken);
+        currentToken = '';
+        hasToken = false;
+      }
+      if (currentStage.length === 0) return false;
+      stages.push(currentStage);
+      currentStage = [];
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (ch === '\n' || ch === '\r') return false;
+      if (hasToken) {
+        currentStage.push(currentToken);
+        currentToken = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    if (/[><`$;()&]/.test(ch)) {
+      return false;
+    }
+    currentToken += ch;
+    hasToken = true;
   }
 
-  // Reject redirections, subshells, backgrounding, newlines, and compound command separators.
-  if (/[><`$\n\r;&()]/.test(unquoted)) {
-    return false;
-  }
+  if (inSingle || inDouble) return false;
+  if (hasToken) currentStage.push(currentToken);
+  if (currentStage.length === 0) return false;
+  stages.push(currentStage);
 
-  const stages = unquoted.split('|').map(stage => stage.trim()).filter(Boolean);
-  if (stages.length === 0) return false;
-
-  for (const stage of stages) {
-    const tokens = stage.split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return false;
-    const utilMatch = READONLY_SKILL_UTILITY_RE.exec(tokens[0]!);
+  for (const tokens of stages) {
+    const utilMatch = READONLY_SKILL_UTILITY_RE.exec(tokens[0]);
     if (!utilMatch) return false;
-    const util = utilMatch[1]!;
+    const util = utilMatch[1];
     const args = tokens.slice(1);
     if (util === 'sed') {
-      const hasQuietPrintOnly = args.some(arg => arg === '-n' || arg === '--quiet' || arg === '--silent');
-      const hasUnsafeSedFlag = args.some(arg =>
-        arg === '--in-place'
-        || arg.startsWith('--in-place=')
-        || /^-[a-zA-Z]*[if]/.test(arg),
-      );
-      if (!hasQuietPrintOnly || hasUnsafeSedFlag) return false;
+      // Permit only quiet line-range printing (`sed -n '1,120p' <files...>`); reject `w`/`e`/`r`/`s`, `-i`, `-e`, `-f`, `--expression`, `--file`.
+      if (args.length < 2) return false;
+      if (args[0] !== '-n' && args[0] !== '--quiet' && args[0] !== '--silent') return false;
+      if (!/^\d+(?:,(?:\d+|\$))?p(?:;\d+(?:,(?:\d+|\$))?p)*$/.test(args[1])) return false;
+      let fileArgs = args.slice(2);
+      if (fileArgs[0] === '--') fileArgs = fileArgs.slice(1);
+      if (fileArgs.some(arg => arg.startsWith('-'))) return false;
+    } else if (util === 'rg') {
+      for (const arg of args) {
+        if (arg === '--') break;
+        if (arg === '--pre' || arg === '--pre-glob' || arg.startsWith('--pre=') || arg.startsWith('--pre-glob=')) {
+          return false;
+        }
+      }
     } else if (util === 'find') {
-      const hasUnsafeFindFlag = args.some(arg =>
-        /^-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/.test(arg),
-      );
-      if (hasUnsafeFindFlag) return false;
+      if (args.some(arg => /^-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/i.test(arg))) {
+        return false;
+      }
     }
   }
 
   return true;
+}
+
+export function isStrictlyReadonlyShellCommand(rawCommand: string): boolean {
+  return isStrictlyReadonlyShellCommandImpl(rawCommand);
 }
 
 function resolveCanonicalPath(target: string): string {
