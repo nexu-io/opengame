@@ -7,31 +7,39 @@ import type { GameReadersByOwner } from '../../src/contracts/game-store.ts';
 import { createGamePlayRoutes } from '../../src/routes/games/play.ts';
 import { GamePlayService } from '../../src/services/game-play-service.ts';
 import { ShelfGameSource } from '../../src/services/shelf-game-source.ts';
-import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
+import { loadShelfSdk, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 
 const APP_ORIGIN = 'https://app.opengame.test';
 const PREVIEW_ORIGIN = 'https://preview.opengame.test';
 const SECRET = 'test-game-play-shelf-error-secret';
 
+type TestShelfErrorCode = 'not_found' | 'invalid_request' | 'invalid_path' | 'unavailable' | 'conflict';
+
 const AUTH_OWNER: AuthContext = {
   userId: '11111111-1111-4111-8111-111111111111',
   workspaceId: '22222222-2222-4222-8222-222222222222',
-  workspaceType: 'personal',
-  email: 'owner@opengame.test',
-  appUserId: '11111111-1111-4111-8111-111111111111',
-  externalWorkspaceId: '22222222-2222-4222-8222-222222222222',
+  role: 'owner',
+  authMode: 'oidc',
+  authMethod: 'session_cookie',
+  scopes: ['projects:read', 'projects:write'],
 };
 
-function makeShelfError(code: string, message: string): Error & { code: string } {
-  const err = new Error(message) as Error & { code: string };
-  err.name = 'ShelfError';
-  err.code = code;
-  return err;
+function makeShelfError(code: TestShelfErrorCode, message: string): Error {
+  try {
+    const { ShelfError } = loadShelfSdk();
+    return new ShelfError(code, message);
+  } catch {
+    const err = new Error(message) as Error & { code: string };
+    err.name = 'ShelfError';
+    err.code = code;
+    return err;
+  }
 }
 
 function mountApp(shelf: Pick<ShelfClient, 'read'>) {
   const games: GameReadersByOwner = {
     forOwner: () => ({
+      ids: async () => ['game-cover-1'],
       read: async (gameId: string) =>
         gameId === 'game-cover-1'
           ? {
@@ -77,11 +85,11 @@ describe('game play routes ShelfError & cover query handling', () => {
   it('returns 404 (not 500) for missing cover assets requested with ?updatedAt=<timestamp> without passing revision to Shelf', async () => {
     const calls: Array<{ projectId: string; path: string; revision?: string }> = [];
     const app = mountApp({
-      read: async (input) => {
+      read: async (input: { projectId: string; path: string; revision?: string }) => {
         calls.push({ projectId: input.projectId, path: input.path, revision: input.revision });
         throw makeShelfError('not_found', 'Object not found');
       },
-    });
+    } as Pick<ShelfClient, 'read'>);
 
     const pngRes = await app.request(
       `${APP_ORIGIN}/motion-api/games/game-cover-1/play/assets/cover.png?updatedAt=2026-12-09T03%3A45%3A12.345Z`,
@@ -101,19 +109,26 @@ describe('game play routes ShelfError & cover query handling', () => {
     ]);
   });
 
-  it('maps ShelfError invalid_argument, unavailable, and unexpected codes to 400/503/502 instead of HTTP 500', async () => {
-    let nextError: Error = makeShelfError('invalid_argument', 'Invalid revision syntax');
+  it('maps ShelfError invalid_request, invalid_path, unavailable, and conflict codes without returning HTTP 500', async () => {
+    let nextError: Error = makeShelfError('invalid_request', 'Invalid revision syntax');
     const app = mountApp({
       read: async () => {
         throw nextError;
       },
-    });
+    } as Pick<ShelfClient, 'read'>);
 
     const invalidRevRes = await app.request(
       `${APP_ORIGIN}/motion-api/games/game-cover-1/play/assets/cover.png?rev=2026-12-09T03%3A45%3A12.345Z`,
     );
     assert.equal(invalidRevRes.status, 400);
     assert.equal((await invalidRevRes.json()).code, 'INVALID_ARGUMENT');
+
+    nextError = makeShelfError('invalid_path', 'Invalid asset path');
+    const invalidPathRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/game-cover-1/play/assets/cover.png`,
+    );
+    assert.equal(invalidPathRes.status, 404);
+    assert.equal((await invalidPathRes.json()).code, 'NOT_FOUND');
 
     nextError = makeShelfError('unavailable', 'Shelf did not return the requested revision.');
     const unavailableRes = await app.request(
@@ -122,7 +137,7 @@ describe('game play routes ShelfError & cover query handling', () => {
     assert.equal(unavailableRes.status, 503);
     assert.equal((await unavailableRes.json()).code, 'SERVICE_UNAVAILABLE');
 
-    nextError = makeShelfError('internal', 'Upstream storage error');
+    nextError = makeShelfError('conflict', 'Upstream storage conflict');
     const storageRes = await app.request(
       `${APP_ORIGIN}/motion-api/games/game-cover-1/play/cover.webp`,
     );

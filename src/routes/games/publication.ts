@@ -30,9 +30,11 @@ function publicationRouter() {
   router.onError((error, c) => {
     if (error instanceof ShelfError) {
       error = error.code === 'not_found' ? new CloudError('NOT_FOUND', 'Game file or revision was not found.')
-        : error.code === 'invalid_argument' || error.code === 'invalid_path'
+        : error.code === 'invalid_request' || error.code === 'invalid_path'
           ? new CloudError('INVALID_ARGUMENT', 'Invalid game file or revision.', { status: 400, applied: false })
-          : new CloudError('STORAGE_ERROR', 'Game storage could not complete the request.');
+          : error.code === 'unavailable'
+            ? new CloudError('SERVICE_UNAVAILABLE', 'Game storage is temporarily unavailable.', { status: 503, applied: false })
+            : new CloudError('STORAGE_ERROR', 'Game storage could not complete the request.');
     }
     if (!(error instanceof CloudError)) throw error;
     if (error.status === 423) c.header('Retry-After', String(error.details?.retryAfterSeconds ?? 3));

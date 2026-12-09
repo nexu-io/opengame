@@ -10,6 +10,7 @@ import { CloudError, isCloudError } from '../../contracts/errors.ts';
 import type { GamePlayKind } from '../../services/game-ports.ts';
 import type { GamePlayService } from '../../services/game-play-service.ts';
 import { isGamePublicationId } from '../../../shared/prism-game-templates.ts';
+import { loadShelfSdk } from '../../../gateway/cloud/shelf/client.ts';
 
 export interface GamePlayRoutesLogger {
   error(message: string, meta?: Record<string, unknown>): void;
@@ -100,10 +101,24 @@ function extractPlayPath(requestUrl: string): { base: string; relativePath: stri
  * - `GET  /:id/load-status`
  * - `POST /:id/load-reset`
  */
-function shelfErrorToCloudError(error: unknown): CloudError | null {
+function shelfErrorCode(error: unknown): string | null {
   if (!error || typeof error !== 'object') return null;
+  try {
+    const { ShelfError } = loadShelfSdk();
+    if (error instanceof ShelfError) {
+      const code = (error as { code?: unknown }).code;
+      return typeof code === 'string' ? code : '';
+    }
+  } catch {
+    // Local/standalone runs without @powerformer-internal/shelf-sdk fall back to structural detection.
+  }
   const { name, code } = error as { name?: unknown; code?: unknown };
-  if (name !== 'ShelfError' || typeof code !== 'string') return null;
+  return name === 'ShelfError' && typeof code === 'string' ? code : null;
+}
+
+function shelfErrorToCloudError(error: unknown): CloudError | null {
+  const code = shelfErrorCode(error);
+  if (code === null) return null;
   if (code === 'not_found') {
     return new CloudError('NOT_FOUND', 'Game file or revision was not found.', {
       status: 404,
@@ -118,7 +133,7 @@ function shelfErrorToCloudError(error: unknown): CloudError | null {
       cause: error,
     });
   }
-  if (code === 'invalid_argument' || code === 'invalid_revision') {
+  if (code === 'invalid_request' || code === 'invalid_argument' || code === 'invalid_revision') {
     return new CloudError('INVALID_ARGUMENT', 'Invalid game file revision or path.', {
       status: 400,
       applied: false,
