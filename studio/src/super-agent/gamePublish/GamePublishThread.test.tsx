@@ -215,13 +215,15 @@ describe('GamePublish right-panel consolidation', () => {
     });
 
     expect(handoff).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('Get a Mini Game AppID');
-    expect(host.querySelector('.om-gp-step-actions-row a.om-gp-primary')?.textContent).toContain('Open Douyin developer console');
-    const nextBtn = [...host.querySelectorAll('.om-gp-step-actions-row button.om-gp-secondary')].find(btn => btn.textContent === 'Next step');
-    expect(nextBtn).toBeTruthy();
-    await act(async () => nextBtn!.click());
+    expect(host.textContent).toContain('Configure Douyin ad unit IDs');
+    const buildBtn = [...host.querySelectorAll('button.om-gp-primary')].find(btn => btn.textContent?.includes('Build package')) as HTMLButtonElement | undefined;
+    expect(buildBtn).toBeTruthy();
+    await act(async () => {
+      buildBtn!.click();
+      await settle();
+    });
     expect(gamePublishSessionFor('game:dy')?.stepIndex).toBe(1);
-    expect(host.textContent).toContain('Create the project in Douyin DevTools and upload');
+    expect(host.textContent).toContain('Download the Douyin Mini Game package');
     expect(handoff).not.toHaveBeenCalled();
   });
 
@@ -333,6 +335,75 @@ describe('GamePublish right-panel consolidation', () => {
     expect(step3Buttons[0]?.textContent).toContain('Create the preview code');
     expect(step3Buttons[1]?.className).toContain('om-gp-primary');
     expect(step3Buttons[1]?.textContent).toContain('Upload version 1.0.0');
+    // Collapsible ad-unit section starts collapsed for ad-free games
+    const adsDetails = host.querySelector('details.om-gp-wx-ads-box') as HTMLDetailsElement | null;
+    expect(adsDetails).toBeTruthy();
+    expect(adsDetails?.open).toBe(false);
+    expect(host.textContent).toContain('Ad unit IDs (optional)');
+    expect(host.textContent).toContain('Ad-free test');
+  });
+
+  it('auto-opens WeChat Step 3 ad unit IDs when placements exist and forwards them on preview', async () => {
+    const step3Status = {
+      gameId: 'wx-ads',
+      appid: 'wx1234567890abcdef',
+      hasKey: true,
+      keyRejected: false,
+      project: { exists: true, hasGameJs: true, hasGameJson: true, totalBytes: 12000, mainPackageLimitBytes: 4194304, portReady: true },
+      steps: [
+        'account', 'appid', 'key', 'ip', 'port', 'preview', 'upload', 'testers', 'category', 'review', 'filing', 'release',
+      ].map(key => ({
+        key,
+        status: ['account', 'appid', 'key', 'ip', 'port'].includes(key) ? 'done' : 'todo',
+        later: ['category', 'review', 'filing', 'release'].includes(key),
+      })),
+      current: 'preview',
+      ipCheck: { allowed: true, checkedAt: 'now' },
+      preview: null,
+      upload: null,
+      uploadedVersion: null,
+      nextVersion: '1.0.0',
+      adsConfig: {
+        rewardedUnitId: 'adunit-wx-saved',
+        declaredPlacements: [{ id: 'revive', kind: 'rewarded' }],
+      },
+    };
+    wx.state.mockResolvedValue(step3Status);
+    wx.preview.mockResolvedValue({
+      ...step3Status,
+      current: 'upload',
+      preview: { createdAt: 'now', qrcodeUrl: '/motion-api/publish/wechat/preview-image/abc' },
+    });
+
+    gamePublishActions.open({ artifactId: 'game:wx-ads', chatId: 'chat-1', gameId: 'wx-ads', gameTitle: 'Ad Runner' });
+    gamePublishActions.setLinkToo('game:wx-ads', false);
+    gamePublishActions.choose('game:wx-ads', 'wechat', { signedIn: false });
+    await settle();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GamePublishPanel artifactId="game:wx-ads" />
+        </I18nProvider>,
+      );
+    });
+
+    const adsDetails = host.querySelector('details.om-gp-wx-ads-box') as HTMLDetailsElement | null;
+    expect(adsDetails?.open).toBe(true);
+    expect(host.textContent).toContain('1 configured');
+    expect(host.textContent).toContain('revive');
+
+    const previewBtn = [...host.querySelectorAll('.om-gp-step-actions-row button')].find(btn => btn.textContent?.includes('Create the preview code')) as HTMLButtonElement | undefined;
+    expect(previewBtn).toBeTruthy();
+    await act(async () => {
+      previewBtn!.click();
+      await settle();
+    });
+    expect(wx.preview).toHaveBeenCalledWith('wx-ads', {
+      rewardedUnitId: 'adunit-wx-saved',
+      interstitialUnitId: '',
+      bannerUnitId: '',
+    });
   });
 
   it('lets users upload the WeChat .key file before entering AppID, auto-fills AppID from filename, and advances on Next step', async () => {

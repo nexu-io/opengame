@@ -48,6 +48,13 @@ export type WechatAdUnitInput = {
   adUnits?: Record<string, string>;
 };
 
+export interface WechatAdsConfigSummary {
+  rewardedUnitId: string;
+  interstitialUnitId: string;
+  bannerUnitId: string;
+  declaredPlacements: Array<{ id: string; kind: 'rewarded' | 'interstitial' | 'banner'; label?: string }>;
+}
+
 export function parseWechatAdUnits(input: any): WechatAdUnitInput {
   const out: WechatAdUnitInput = {};
   for (const field of ['rewardedUnitId', 'interstitialUnitId', 'bannerUnitId'] as const) {
@@ -56,7 +63,11 @@ export function parseWechatAdUnits(input: any): WechatAdUnitInput {
         throw new PublishError(400, 'INVALID_REQUEST', `${field} must be a string of at most 128 characters`);
       }
       const trimmed = input[field].trim();
-      if (trimmed) out[field] = trimmed;
+      if (/\s/.test(trimmed)) {
+        throw new PublishError(400, 'INVALID_REQUEST', 'Ad unit IDs cannot contain spaces.');
+      }
+      // Preserve explicit empty string so callers can clear a previously saved default ad unit ID.
+      out[field] = trimmed;
     }
   }
   if (input?.adUnits !== undefined) {
@@ -73,19 +84,22 @@ export function parseWechatAdUnits(input: any): WechatAdUnitInput {
         throw new PublishError(400, 'INVALID_REQUEST', 'adUnits entries must map placement IDs (<=64 chars) to string ad unit IDs (<=128 chars)');
       }
       const trimmed = val.trim();
-      if (trimmed) cleaned[key] = trimmed;
+      if (/\s/.test(trimmed)) {
+        throw new PublishError(400, 'INVALID_REQUEST', 'Ad unit IDs cannot contain spaces.');
+      }
+      cleaned[key] = trimmed;
     }
-    if (Object.keys(cleaned).length > 0) out.adUnits = cleaned;
+    out.adUnits = cleaned;
   }
   return out;
 }
 
 export function hasWechatAdUnitInput(adInput: WechatAdUnitInput): boolean {
-  return Boolean(
-    adInput.rewardedUnitId
-    || adInput.interstitialUnitId
-    || adInput.bannerUnitId
-    || (adInput.adUnits && Object.keys(adInput.adUnits).length > 0),
+  return (
+    adInput.rewardedUnitId !== undefined
+    || adInput.interstitialUnitId !== undefined
+    || adInput.bannerUnitId !== undefined
+    || adInput.adUnits !== undefined
   );
 }
 
@@ -157,7 +171,8 @@ export type WechatProjectStatus = {
 };
 
 export function wechatPublishStatus(id: string, state: PublishState, project: WechatProjectStatus,
-  game: { title: string; description: string; controls?: string }, hasKey: boolean, keyRejected: boolean) {
+  game: { title: string; description: string; controls?: string }, hasKey: boolean, keyRejected: boolean,
+  adsConfig?: WechatAdsConfigSummary) {
   const steps = stepKeys.map(key => {
     let status: 'done' | 'todo' | 'blocked' | 'unknown' = 'todo';
     let at: string | undefined, detail: string | undefined;
@@ -187,7 +202,7 @@ export function wechatPublishStatus(id: string, state: PublishState, project: We
     gameId: id, appid: state.appid ?? null, hasKey, keyRejected,
     project: { exists: project.exists, hasGameJs: project.hasGameJs, hasGameJson: project.hasGameJson,
       totalBytes: project.totalBytes, mainPackageLimitBytes: project.mainPackageLimitBytes, portReady: project.portReady },
-    steps, current,
+    steps, current, ...(adsConfig ? { adsConfig } : {}),
     ipCheck: state.ipCheck ?? null, preview: state.preview ? { createdAt: state.preview.createdAt, qrcodeUrl: previewUrl(id) } : null,
     upload: state.upload ?? null, uploadedVersion: state.uploadedVersion ?? null, nextVersion,
     game: { title: game.title, description: game.description, controls: game.controls },

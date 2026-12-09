@@ -207,4 +207,29 @@ test('WechatCloudPublishService persists ad units to Shelf and auto-bundles open
   });
   assert.equal(observedBridges.length, 3);
   assert.ok(observedBridges[2].includes('adunit-wx-legacy'));
+
+  // 4. action('status') reflects persisted defaults and declaredPlacements from game.json.
+  const st = await service.action(writeActor, { id: 'game-wx', action: 'status' }) as any;
+  assert.equal(st.adsConfig?.rewardedUnitId, 'adunit-wx-legacy');
+  assert.deepEqual(
+    st.adsConfig?.declaredPlacements.map((p: any) => `${p.id}:${p.kind}`),
+    ['revive:rewarded'],
+  );
+
+  // 5. Explicit empty string clears saved default rewardedUnitId while preserving explicit placement override.
+  const clearedStatus = await service.action(writeActor, {
+    id: 'game-wx',
+    action: 'preview',
+    rewardedUnitId: '',
+  }) as any;
+  assert.equal(clearedStatus.adsConfig?.rewardedUnitId, '');
+  const clearedCfg = JSON.parse(data.get(MINIGAME_ADS_CONFIG_FILE) ?? '{}');
+  assert.equal(clearedCfg.defaults?.rewarded, undefined);
+  assert.equal(clearedCfg.placements?.revive?.adUnitId, 'adunit-wx-revive');
+
+  // 6. Whitespace in adUnitId is rejected with INVALID_REQUEST.
+  await assert.rejects(
+    () => service.action(writeActor, { id: 'game-wx', action: 'preview', rewardedUnitId: 'bad id' }),
+    (err: any) => err?.code === 'INVALID_REQUEST',
+  );
 });

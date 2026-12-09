@@ -31,7 +31,7 @@ import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { isHostedPackageTarget, type HostedPackageTarget, type SuperAgentArtifact, type SuperAgentChat, type SuperAgentResourceAttachment } from '../../../../shared/super-agent';
 import { startBackgroundSuperAgentTask } from '../backgroundSuperAgentTask';
 import { deleteSuperAgentChat, getSuperAgentChat, SILENT_PUBLISH_CHAT_PREFIX, stopSuperAgentChat, trackSilentPublishChat } from '../superAgentClient';
-import { wechatClient, wechatSizeIssue, type WechatConfirmStepKey, type WechatPublishStatus } from './wechatClient';
+import { wechatClient, wechatSizeIssue, type WechatAdUnitsInput, type WechatConfirmStepKey, type WechatPublishStatus } from './wechatClient';
 import { readLocale, translate } from '../../i18n/I18n';
 import wechatPortGuide from '../../../../skills/openmotion-game/references/wechat-minigame-port.md?raw';
 import openpaasPortGuide from '../../../../skills/openmotion-game/references/openpaas-runtime3-port.md?raw';
@@ -917,11 +917,23 @@ export const gamePublishActions = {
       } else {
         result = await buildPlatformPackage(session.gameId, target, slug, fetchFiles, {
           orientation: session.orientation,
-          openpaasUnits: target === 'openpaas' ? {
-            defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
-            defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
-            defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
-          } : undefined,
+          ...(target === 'openpaas'
+            ? {
+              openpaasUnits: {
+                defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
+                defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
+                defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
+              },
+            }
+            : target === 'douyin-minigame'
+              ? {
+                minigameUnits: {
+                  defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
+                  defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
+                  defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
+                },
+              }
+              : {}),
         });
       }
       if (!isCurrent()) return;
@@ -1597,13 +1609,13 @@ export const gamePublishActions = {
       ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
     });
   },
-  async createWechatPreview(artifactId: string): Promise<boolean> {
+  async createWechatPreview(artifactId: string, adUnits?: WechatAdUnitsInput): Promise<boolean> {
     const session = sessions.get(artifactId);
     if (!session?.wechat || session.platformId !== 'wechat' || session.wechat.busyAction) return false;
     const run = platformRuns.get(artifactId);
     patchWechat(artifactId, { busyAction: 'preview', actionError: undefined });
     try {
-      const status = await wechatClient.preview(session.gameId);
+      const status = await wechatClient.preview(session.gameId, adUnits);
       if (platformRuns.get(artifactId) !== run) return false;
       patchWechat(artifactId, { status, busyAction: undefined, actionError: undefined, error: undefined });
       return Boolean(status.preview);
@@ -1614,13 +1626,24 @@ export const gamePublishActions = {
       return false;
     }
   },
-  async uploadWechatVersion(artifactId: string, version: string, desc: string, confirmMissing?: boolean): Promise<boolean> {
+  async uploadWechatVersion(
+    artifactId: string,
+    version: string,
+    desc: string,
+    confirmMissing?: boolean,
+    adUnits?: WechatAdUnitsInput,
+  ): Promise<boolean> {
     const session = sessions.get(artifactId);
     if (!session?.wechat || session.platformId !== 'wechat' || session.wechat.busyAction) return false;
     const run = platformRuns.get(artifactId);
     patchWechat(artifactId, { busyAction: 'upload', actionError: undefined });
     try {
-      const status = await wechatClient.upload(session.gameId, { version, desc, ...(confirmMissing ? { confirmMissing } : {}) });
+      const status = await wechatClient.upload(session.gameId, {
+        version,
+        desc,
+        ...(confirmMissing ? { confirmMissing } : {}),
+        ...(adUnits ?? {}),
+      });
       if (platformRuns.get(artifactId) !== run) return false;
       const failedMsg = status.upload?.state === 'failed' ? status.upload.error : undefined;
       patchWechat(artifactId, { status, busyAction: undefined, actionError: failedMsg, error: undefined });
@@ -1686,7 +1709,7 @@ export const gamePublishActions = {
     const problem = step.pick && !session.picked
       ? 'Choose one first.'
       : step.fields
-        ? (platform.id === 'openpaas' ? openpaasAdUnitsProblem(session.inputs) : storeLinkProblem(session.inputs))
+        ? ((platform.id === 'openpaas' || platform.id === 'douyin-minigame') ? openpaasAdUnitsProblem(session.inputs) : storeLinkProblem(session.inputs))
         : step.kind === 'package' && session.package?.state !== 'ready' ? 'The package is not ready yet.'
           : step.kind === 'link' && !session.linkUrl ? 'Publish the OpenDesign link first.'
             : undefined;

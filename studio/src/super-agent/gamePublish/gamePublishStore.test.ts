@@ -220,8 +220,18 @@ describe('gamePublishStore', () => {
     expect(deleteChat).toHaveBeenCalledWith('wx-port-1');
     expect(handoff).not.toHaveBeenCalled();
 
-    expect(await gamePublishActions.createWechatPreview(input.artifactId)).toBe(true);
-    expect(await gamePublishActions.uploadWechatVersion(input.artifactId, '1.0.0', 'Initial')).toBe(true);
+    expect(await gamePublishActions.createWechatPreview(input.artifactId, { rewardedUnitId: 'adunit-wx-1' })).toBe(true);
+    expect(wx.preview).toHaveBeenCalledWith(input.gameId, { rewardedUnitId: 'adunit-wx-1' });
+    expect(await gamePublishActions.uploadWechatVersion(input.artifactId, '1.0.0', 'Initial', undefined, {
+      rewardedUnitId: 'adunit-wx-1',
+      interstitialUnitId: 'adunit-wx-2',
+    })).toBe(true);
+    expect(wx.upload).toHaveBeenCalledWith(input.gameId, expect.objectContaining({
+      version: '1.0.0',
+      desc: 'Initial',
+      rewardedUnitId: 'adunit-wx-1',
+      interstitialUnitId: 'adunit-wx-2',
+    }));
     expect(gamePublishSessionFor(input.artifactId)?.published).toContain('wechat');
   });
 
@@ -442,7 +452,7 @@ describe('gamePublishStore', () => {
     expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(1);
   });
 
-  it('runs Douyin Mini Game directly in the panel without auto-queuing Agent messages, and supports on-demand help', async () => {
+  it('runs Douyin Mini Game directly in the panel with ad-unit form + ZIP build, and supports on-demand help', async () => {
     gamePublishActions.open(input);
     gamePublishActions.choose(input.artifactId, 'douyin-minigame');
     expect(publish).toHaveBeenCalledTimes(1);
@@ -451,10 +461,28 @@ describe('gamePublishStore', () => {
     });
     expect(handoff).not.toHaveBeenCalled();
 
+    // Spaces in adUnitId block advancing from Step 1
+    gamePublishActions.setInput(input.artifactId, 'Rewarded adUnitId', 'bad id');
     gamePublishActions.completeStep(input.artifactId);
-    expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(1);
+    expect(gamePublishSessionFor(input.artifactId)).toMatchObject({
+      stepIndex: 0,
+      stepProblem: 'Ad unit IDs cannot contain spaces.',
+    });
+
+    // Valid adUnitId advances to Step 2 and builds the douyin-minigame ZIP
+    gamePublishActions.setInput(input.artifactId, 'Rewarded adUnitId', 'dy-rew-777');
+    gamePublishActions.completeStep(input.artifactId);
+    await settle();
+    expect(gamePublishSessionFor(input.artifactId)).toMatchObject({
+      stepIndex: 1,
+      package: { state: 'ready', target: 'douyin-minigame', result: { fileName: 'coin-jar-douyin-minigame.zip' } },
+    });
     expect(handoff).not.toHaveBeenCalled();
-    expect(gamePublishPlatform('douyin-minigame')!.steps[1].links).toContainEqual(expect.objectContaining({
+
+    // Step 3 links to Douyin DevTools and supports on-demand help
+    gamePublishActions.completeStep(input.artifactId);
+    expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(2);
+    expect(gamePublishPlatform('douyin-minigame')!.steps[2].links).toContainEqual(expect.objectContaining({
       href: expect.stringContaining('/developer-instrument-update-and-download'),
     }));
     gamePublishActions.askAgentForHelp(input.artifactId);
@@ -464,7 +492,7 @@ describe('gamePublishStore', () => {
       mode: 'game',
       newChat: false,
       autoSend: true,
-      hiddenInstructions: expect.stringContaining('Create the project in Douyin DevTools and upload'),
+      hiddenInstructions: expect.stringContaining('Import into Douyin DevTools, verify, and submit'),
     }));
     await settle();
   });
@@ -984,11 +1012,12 @@ describe('gamePublishStore', () => {
     await settle();
     expect(gamePublishSessionFor(input.artifactId)).toMatchObject({ view: 'step', stepIndex: 0, linkError: { message: 'OpenDesign unavailable' } });
     gamePublishActions.completeStep(input.artifactId);
+    await settle();
     expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(1);
     gamePublishActions.completeStep(input.artifactId);
     expect(gamePublishSessionFor(input.artifactId)?.stepIndex).toBe(2);
     gamePublishActions.completeStep(input.artifactId);
-    expect(gamePublishSessionFor(input.artifactId)).toMatchObject({ view: 'result', package: undefined, published: ['douyin-minigame'] });
+    expect(gamePublishSessionFor(input.artifactId)).toMatchObject({ view: 'result', published: ['douyin-minigame'] });
     expect(handoff).not.toHaveBeenCalled();
   });
 
