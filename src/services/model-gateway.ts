@@ -159,6 +159,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   invalid_request:
     'OpenDesign rejected this request for the selected model. Choose another model or adjust parameters.',
+  model_unavailable:
+    'This model is currently unavailable for your OpenDesign workspace. Refresh models or choose another model.',
   asset_too_large:
     'The reference image exceeds the OpenDesign upload size limit.',
   unsupported_media_type:
