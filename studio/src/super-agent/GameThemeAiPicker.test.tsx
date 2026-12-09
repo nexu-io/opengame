@@ -239,6 +239,23 @@ describe('Draw a theme with AI', () => {
     expect(q('remix-theme-drawn')).toBeTruthy();
   });
 
+  it('does not show a Free upgrade card when a plan refusal resolves against an already-included Plus account', async () => {
+    draw.gate = null;
+    vi.stubGlobal('fetch', vi.fn((url: string) => (
+      String(url).includes('settings/account')
+        ? Promise.resolve(Response.json({ state: 'signed-in', plan: 'plus' }))
+        : Promise.resolve(Response.json({ available: false }))
+    )));
+    draw.next = async () => {
+      throw new ThemeDrawError(Object.assign(new Error('Model temporarily denied'), { status: 403, code: 'model_access_denied' }), {});
+    };
+    render();
+    await askForTheme();
+    expect(q('gate-action-card')).toBeNull();
+    expect(q('handoff-card')).toBeNull();
+    expect(q('remix-theme-failed')).toBeTruthy();
+  });
+
   it('does not offer an OpenDesign top-up or plan upgrade when the player\'s own provider key refuses', async () => {
     draw.gate = null;
     draw.provider = 'wavespeed';

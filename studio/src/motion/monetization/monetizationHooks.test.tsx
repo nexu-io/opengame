@@ -618,4 +618,54 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       mockGateway.mockImplementation(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' }) as never);
     }
   });
+
+  it('does not invalidate entitlement caches on unchanged 5s background polls while modal is open', async () => {
+    vi.useFakeTimers();
+    const { gatewayRequest } = await import('../gatewayClient');
+    const mockGateway = vi.mocked(gatewayRequest);
+    let currentPlan = 'free';
+    mockGateway.mockImplementation(async (path: string) => {
+      if (path === 'settings/account?refresh=true') {
+        return { state: 'signed-in', plan: currentPlan, balance: '0.00', billingUnavailable: false } as never;
+      }
+      if (path === 'settings/account/subscription') {
+        return { url: 'https://open-design.ai/pricing/', opened: true } as never;
+      }
+      return { state: 'signed-in', plan: currentPlan, balance: '0.00', billingUnavailable: false } as never;
+    });
+
+    const gatewayChanged = vi.fn();
+    window.addEventListener('motion:gateway-changed', gatewayChanged);
+    try {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+      });
+      await act(async () => {
+        openPlanGate({ pageName: 'creative_studio', studioId: 'sound', modality: 'audio' });
+        await Promise.resolve();
+      });
+
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      cta.addEventListener('click', event => event.preventDefault());
+      await act(async () => { cta.click(); });
+      gatewayChanged.mockClear();
+
+      // Unchanged 5s poll tick must NOT invalidate gateway/catalog caches.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(gatewayChanged).not.toHaveBeenCalled();
+
+      // Once plan upgrades to Plus on the next poll tick, cache invalidation fires once.
+      currentPlan = 'plus';
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(gatewayChanged).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('motion:gateway-changed', gatewayChanged);
+      vi.useRealTimers();
+      mockGateway.mockImplementation(async () => ({ state: 'signed-in', plan: 'free', balance: '0.00' }) as never);
+    }
+  });
 });

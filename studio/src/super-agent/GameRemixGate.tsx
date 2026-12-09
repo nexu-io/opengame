@@ -8,6 +8,7 @@ import { peekCachedGateway } from '../motion/gatewayCache';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import type { AccountSummary } from '../../../shared/provider-directory';
+import { planMediaEntitlement } from '../../../shared/account-plan';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 
@@ -24,7 +25,8 @@ export const REMIX_GATE_ENTRY = {
 
 const PLAN_REFRESH_TIMEOUT_MS = 3000;
 
-export function remixUpgradeGateForPlan(plan: string | null | undefined): 'upgrade_free' | 'upgrade_go' {
+export function remixUpgradeGateForPlan(plan: string | null | undefined): 'upgrade_free' | 'upgrade_go' | undefined {
+  if (planMediaEntitlement(plan ?? undefined) === 'included') return undefined;
   return (plan ?? '').trim().toLowerCase() === 'go' ? 'upgrade_go' : 'upgrade_free';
 }
 
@@ -39,7 +41,7 @@ export async function remixDrawGate(): Promise<{ gate: RemixGate | null; model?:
   if (account === 'sign-in') return { gate: 'sign_in' };
   if (account === 'upgrade') {
     const plan = forced?.get('remixPlan') ?? (await gatewayRequest<AccountSummary>('settings/account').catch(() => null))?.plan;
-    return { gate: remixUpgradeGateForPlan(plan) };
+    return { gate: remixUpgradeGateForPlan(plan) ?? 'upgrade_free' };
   }
   return { gate: null, model: setup.model };
 }
@@ -78,7 +80,8 @@ export async function resolveRemixRefusal(
   if (providerId !== 'account') return {};
   if (refusal.kind === 'plan') {
     const livePlan = await fetchLivePlanBounded(timeoutMs);
-    return { gate: remixUpgradeGateForPlan(livePlan ?? cachedPlan) };
+    const gate = remixUpgradeGateForPlan(livePlan ?? cachedPlan);
+    return gate ? { gate } : {};
   }
   if (refusal.kind === 'balance') {
     return { gate: 'top_up' };

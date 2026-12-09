@@ -276,7 +276,7 @@ export function MonetizationGateModal() {
       if (!fromPoll || improved) {
         reportEntitlementRefresh(pageName, hookId, entryId, billingOk ? 'success' : 'failure', planChanged || improved, refreshExtra);
       }
-      if (billingOk) {
+      if (billingOk && (!fromPoll || improved || planChanged)) {
         notifyEntitlementStateChanged();
       }
       if (improved) {
