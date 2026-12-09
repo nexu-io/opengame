@@ -22,7 +22,7 @@ import {
 
 export { buildBusinessInstructions, BUSINESS_INSTRUCTIONS_BODY, BUSINESS_INSTRUCTIONS_MAX_CHARS };
 
-export const PILOT_INSTRUCTIONS_VERSION = 15;
+export const PILOT_INSTRUCTIONS_VERSION = 16;
 
 /** Pilot accepts up to 32768 bytes; stay well below it. */
 export const PILOT_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
