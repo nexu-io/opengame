@@ -64,7 +64,7 @@ it('awaits seek completion and two paint frames before acknowledging playback-co
   const document = parseHTMLContent('<html><body><div data-composition-id="main" data-duration="20"></div></body></html>');
   const script = document.createElement('script');
   script.setAttribute('data-openmotion-preview', JSON.stringify({
-    projectId: 'p', compositionPath: 'index.html', sourceVersions: {},
+    projectId: 'p', compositionPath: 'index.html', sourceVersions: {}, studioOrigin: 'https://studio.test',
   }));
   Object.defineProperty(document, 'currentScript', { value: script });
   const sent: Array<Record<string, unknown>> = [];

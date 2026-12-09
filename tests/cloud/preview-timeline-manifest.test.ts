@@ -36,7 +36,7 @@ it('binds clips to authored files, including nested hosts and repeated scene-loc
   runInNewContext(PREVIEW_BRIDGE_SCRIPT, {
     document, window, URL, location: { href: 'https://preview.test/api/projects/p/preview?pt=grant' }, setInterval() {},
   });
-  listeners.message!({ source: parent, data: { source: 'openmotion-studio', version: 1,
+  listeners.message!({ source: parent, origin: 'https://preview.test', data: { source: 'openmotion-studio', version: 1,
     projectId: 'p', token: 'grant', type: 'handshake', timelineOnly: true } });
   const rows = Array.from(messages.find(m => m.type === 'timeline-state')!.clips!);
   assert.deepEqual(rows.map(row => row.authored?.sourceFile), ['index.html', 'a.html', 'a.html', 'b.html', 'b.html', undefined, undefined, undefined]);

@@ -28,6 +28,9 @@ function scopedScript(configuration: string, body: string): string {
   if(!parentOrigin){
     try { if(document.referrer) parentOrigin=new globalThis.URL(document.referrer).origin; } catch (_) {}
   }
+  if(!parentOrigin){
+    try { parentOrigin=new globalThis.URL(location.href).origin; } catch (_) {}
+  }
   function resolveTargetOrigin(explicitOrigin){
     if(explicitOrigin) return explicitOrigin;
     return (parentOrigin&&parentOrigin!=='null')?parentOrigin:'';
