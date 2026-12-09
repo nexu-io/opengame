@@ -36,7 +36,15 @@ export type MotionApiError = Error & {
   status?: number;
   code?: string;
   errorCode?: string;
+  details?: Record<string, unknown>;
   sessionExpired?: boolean;
+};
+
+export type RenameConflictInfo = {
+  projectId: string;
+  localTitle: string;
+  cloudTitle: string | null;
+  expectedTitle?: string;
 };
 
 export type MotionApiRequestInit = RequestInit & {
@@ -62,6 +70,12 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     error.status = response.status;
     if (typeof data.code === 'string') error.code = data.code;
     if (typeof data.errorCode === 'string') error.errorCode = data.errorCode;
+    if (data.details && typeof data.details === 'object') {
+      error.details = { ...(data.details as Record<string, unknown>) };
+    }
+    if (typeof data.currentTitle === 'string') {
+      error.details = { ...(error.details ?? {}), currentTitle: data.currentTitle };
+    }
     if (typeof data.sessionExpired === 'boolean') error.sessionExpired = data.sessionExpired;
     const authRecovery = classifyAuthHttpError(response.status, data, message);
     if (authRecovery) error.authRecovery = authRecovery;
@@ -498,14 +512,19 @@ export function useWorkspace(
     id: string,
     title: string,
     kind: 'projects' | 'sessions',
-    options?: { expectedTitle?: string; onConflict?: () => void },
+    options?: {
+      expectedTitle?: string;
+      onConflict?: (conflict: RenameConflictInfo) => void;
+      onAgentActive?: () => void;
+      suppressConflictError?: boolean;
+    },
   ) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
+    const expectedTitle = kind === 'projects'
+      ? options?.expectedTitle ?? projectsRef.current.find(item => item.id === id)?.title
+      : undefined;
     try {
-      const expectedTitle = kind === 'projects'
-        ? options?.expectedTitle ?? projectsRef.current.find(item => item.id === id)?.title
-        : undefined;
       const body = expectedTitle !== undefined ? { title, expectedTitle } : { title };
       updateCatalog(await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(body) }));
       return true;
@@ -518,16 +537,22 @@ export function useWorkspace(
       const isTitleConflict = kind === 'projects' && !isAgentActive && (
         apiErr.status === 409
         || apiErr.code === 'PROJECT_NAME_CONFLICT'
+        || apiErr.code === 'VERSION_CONFLICT'
         || apiErr.message.startsWith('PROJECT_NAME_CONFLICT')
       );
       if (isAgentActive) {
         setError('Super Agent is updating this project. Wait for the run to finish before renaming.');
-        options?.onConflict?.();
+        options?.onAgentActive?.();
         refreshWorkspaceStatus.current?.(0);
         refreshWorkspaceCatalog.current?.(0);
       } else if (isTitleConflict) {
-        setError('The project name changed. Reload it before renaming.');
-        options?.onConflict?.();
+        const cloudTitle = typeof apiErr.details?.currentTitle === 'string' && apiErr.details.currentTitle.trim()
+          ? apiErr.details.currentTitle
+          : null;
+        if (!options?.suppressConflictError) {
+          setError('The project name changed. Reload it before renaming.');
+        }
+        options?.onConflict?.({ projectId: id, localTitle: title, cloudTitle, expectedTitle });
         refreshWorkspaceCatalog.current?.(0);
       } else {
         setError((err as Error).message);
@@ -536,8 +561,16 @@ export function useWorkspace(
     }
     finally { acting.current = false; setBusy(false); }
   }, [updateCatalog]);
-  const rename = useCallback((id: string, title: string, options?: { expectedTitle?: string; onConflict?: () => void }) =>
-    renameItem(id, title, 'projects', options), [renameItem]);
+  const rename = useCallback((
+    id: string,
+    title: string,
+    options?: {
+      expectedTitle?: string;
+      onConflict?: (conflict: RenameConflictInfo) => void;
+      onAgentActive?: () => void;
+      suppressConflictError?: boolean;
+    },
+  ) => renameItem(id, title, 'projects', options), [renameItem]);
   const renameSession = useCallback((id: string, title: string) => renameItem(id, title, 'sessions'), [renameItem]);
   const clearError = useCallback(() => { setError(''); }, []);
   const activeProjects = useMemo(() => displayedProjects.filter(project => !project.trashedAt), [displayedProjects]);

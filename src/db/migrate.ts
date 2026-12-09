@@ -10,6 +10,28 @@ const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.m
 export interface RunMigrationsOptions {
   connectionString?: string;
   migrationsFolder?: string;
+  /**
+   * PostgreSQL statement timeout in ms for the migration pool.
+   * Defaults to `0` (disabled) so `pg_advisory_lock` waits and long DDL statements
+   * use `MIGRATION_TIMEOUT_MS` rather than the 30s request-pool default.
+   */
+  statementTimeoutMs?: number;
+}
+
+/**
+ * Build the dedicated migration pool with `statement_timeout` disabled (`0`) by default
+ * so `pg_advisory_lock` waits and long DDL statements follow `MIGRATION_TIMEOUT_MS`.
+ */
+export function createMigrationPool(options: {
+  connectionString: string;
+  statementTimeoutMs?: number;
+}) {
+  return createDbPool({
+    connectionString: options.connectionString,
+    max: 2,
+    statementTimeoutMs: options.statementTimeoutMs ?? 0,
+    allowExitOnIdle: true,
+  });
 }
 
 /**
@@ -22,10 +44,9 @@ export async function runMigrations(options: RunMigrationsOptions = {}): Promise
     throw new Error('DATABASE_URL is required to run database migrations.');
   }
   const migrationsFolder = path.resolve(options.migrationsFolder ?? DEFAULT_MIGRATIONS_FOLDER);
-  const pool = createDbPool({
+  const pool = createMigrationPool({
     connectionString,
-    max: 2,
-    allowExitOnIdle: true,
+    statementTimeoutMs: options.statementTimeoutMs,
   });
   const lockClient = await pool.connect();
   try {

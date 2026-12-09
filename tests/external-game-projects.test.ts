@@ -146,8 +146,9 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
   const create = { studio: 'game', action: 'create', title: 'Star catcher', requestId: 'create-1' };
   const made = await call(auth, 'opendesign_project_write', create, undefined, { clientName: 'claude-code', traceId: 'trace-ext-1' });
   const projectId = String(made.projectId);
-  const studioUrl = `${appOrigin}/studios/game?game=${encodeURIComponent(projectId)}`;
-  assert.equal(made.studioUrl, studioUrl);
+  const studioUrlFor = (campaign: string) =>
+    `${appOrigin}/studios/game?game=${encodeURIComponent(projectId)}&utm_source=local_agent&utm_medium=mcp&utm_campaign=${encodeURIComponent(campaign)}&utm_content=game_studio`;
+  assert.equal(made.studioUrl, studioUrlFor('claude'));
   assert.equal(made.versionId, 'r1');
   assert.deepEqual(await call(auth, 'opendesign_project_write', create, undefined, { clientName: 'claude-code' }), made);
   assert.equal(workCreatedEvents.length, 1);
@@ -172,7 +173,15 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
   const { projects: mine } = await call(auth, 'opendesign_project_read', list);
   assert.ok(Array.isArray(mine) && mine.some(project => project.projectId === projectId));
   const get = { studio: 'game', action: 'get', projectId };
-  assert.equal((await call(auth, 'opendesign_project_read', get)).studioUrl, studioUrl);
+  assert.equal((await call(auth, 'opendesign_project_read', get)).studioUrl, studioUrlFor('other'));
+  assert.equal(
+    (await call(auth, 'opendesign_project_read', get, undefined, { clientName: 'WorkBuddy/1.4' })).studioUrl,
+    studioUrlFor('workbuddy'),
+  );
+  assert.equal(
+    (await call(auth, 'opendesign_project_read', get, undefined, { clientName: 'codex-cli' })).studioUrl,
+    studioUrlFor('codex'),
+  );
   const write = { studio: 'game', action: 'write', projectId, expectedVersionId: 'r1', requestId: 'save-1', files: [
     { path: 'index.html', content: '<script src="game.js"></script>' }, { path: 'game.js', content: 'let score = 0;' },
   ] };
@@ -196,7 +205,7 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
   const saved = await call(auth, 'opendesign_file_write', write);
   assert.equal(saved.versionId, 'r2');
   assert.equal(saved.status, 'ready');
-  assert.equal(saved.studioUrl, studioUrl);
+  assert.equal(saved.studioUrl, studioUrlFor('other'));
   const delivered = await studio.get(projectId);
   assert.equal(delivered.status, 'ready');
   assert.equal(delivered.deliveredShelfRevision, saved.versionId);
@@ -287,7 +296,7 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
     const nextFiles = [{ path: 'index.html', content: '<title>New draft</title><script src="game.js"></script>' },
       { path: 'game.js', content: 'let score = 100;' }];
     const draft = await call(auth, 'opendesign_file_write', { ...write, files: nextFiles, expectedVersionId: 'r3', requestId: 'next-draft' });
-    assert.deepEqual([draft.versionId, draft.studioUrl], ['r4', studioUrl]);
+    assert.deepEqual([draft.versionId, draft.studioUrl], ['r4', studioUrlFor('other')]);
     const status = await share('status');
     assert.deepEqual([status.status, status.url, status.versionId], ['stopped', null, 'r3']);
     await assert.rejects(share('publish', 'r3'), { status: 409 });

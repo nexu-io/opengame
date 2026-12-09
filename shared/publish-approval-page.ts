@@ -14,7 +14,8 @@ const layoutHash = createHash('sha256').update(layout).digest('base64');
 export const publishApprovalPageHeaders = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
-  'Referrer-Policy': 'no-referrer',
+  // Native form POSTs need a non-opaque Origin for CSRF checks. Keep the approval path out of Referer.
+  'Referrer-Policy': 'strict-origin',
   'Content-Security-Policy': `default-src 'none'; style-src 'self' 'sha256-${layoutHash}'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
   'X-Frame-Options': 'DENY',
 };

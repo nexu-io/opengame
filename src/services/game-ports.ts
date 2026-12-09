@@ -145,6 +145,7 @@ export interface GameTemplateCatalogPort {
 
 export interface GameProjectRecord {
   readonly playableAd?: boolean;
+  readonly ads?: GameAdsManifest;
   readonly controls?: string;
   readonly id: string;
   readonly workspaceId: string;

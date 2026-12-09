@@ -134,13 +134,18 @@ test('CI computes scope once without credentials and gates each full job before 
     assert(!lane.includes('steps.scope.'), job);
   }
   const checks = jobBody(ci, 'checks');
-  const trusted = "github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository";
-  assert(checks.includes(`environment: &ci-environment\n      name: \${{ ${trusted} && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
+  const trusted = "(github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)";
+  assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
-  for (const job of ['studio', 'distribution']) {
+  for (const job of ['cloud', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert(lane.includes('environment: *ci-environment') && lane.includes('- *warp-tarballs'), job);
   }
+  const cloud = jobBody(ci, 'cloud');
+  assert.match(cloud, /^    needs: policy$/m);
+  assert(cloud.includes('postgres:16-alpine'));
+  assert(cloud.includes('npm run db:migrate'));
+  assert(cloud.includes('npm run test:cloud'));
 });
 
 test('OpenGame CI covers source and runtime regressions independently of OpenMotion releases', async () => {
@@ -211,34 +216,46 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['policy', 'checks', 'platform-reliability', 'studio', 'distribution'];
+  const jobs = ['policy', 'checks', 'cloud', 'platform-reliability', 'studio', 'distribution'];
   assert(gate.includes('if: ${{ always() }}'));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('VALIDATION_RESULTS: ${{ toJSON(needs) }}'));
   const script = gate.split("node --input-type=module <<'NODE'\n")[1].split('          NODE')[0];
-  const run = (results, event) => spawnSync(process.execPath, ['--input-type=module'], {
+  const run = (results, event, target = { ref: 'refs/heads/main', baseRef: 'main' }) => spawnSync(process.execPath, ['--input-type=module'], {
     input: script, encoding: 'utf8',
-    env: { ...process.env, VALIDATION_RESULTS: JSON.stringify(results), GITHUB_EVENT_NAME: event },
+    env: {
+      ...process.env,
+      VALIDATION_RESULTS: JSON.stringify(results),
+      GITHUB_EVENT_NAME: event,
+      GITHUB_REF: target.ref ?? '',
+      PR_BASE_REF: target.baseRef ?? '',
+    },
   });
-  for (const [event, full, gameRules = 'false'] of [['push', 'true'], ['pull_request', 'true'], ['workflow_dispatch', 'true'],
-    ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true']]) {
-    const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
-    results.policy = { result: 'success', outputs: { full, game_rules: gameRules } };
-    if (gameRules === 'true') results.checks.result = 'success';
-    if (event === 'pull_request') results['platform-reliability'].result = 'skipped';
-    assert.equal(run(results, event).status, 0, `${event}, full=${full}`);
-    for (const job of jobs) {
-      for (const result of ['failure', 'cancelled', 'skipped', 'success', undefined]) {
-        if (result === results[job].result) continue;
-        const invalid = { ...results, [job]: result === undefined ? undefined : { ...results[job], result } };
-        const rejected = run(invalid, event);
-        assert.equal(rejected.status, 1, `${event}, full=${full}, ${job}: ${result}`);
-        assert(rejected.stderr.includes(job));
+  for (const target of [
+    { label: 'main', ref: 'refs/heads/main', baseRef: 'main', cloud: false },
+    { label: 'cloud/main', ref: 'refs/heads/cloud/main', baseRef: 'cloud/main', cloud: true },
+  ]) {
+    for (const [event, full, gameRules = 'false'] of [['push', 'true'], ['pull_request', 'true'], ['workflow_dispatch', 'true'],
+      ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true']]) {
+      const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
+      results.policy = { result: 'success', outputs: { full, game_rules: gameRules } };
+      if (gameRules === 'true') results.checks.result = 'success';
+      if (event === 'pull_request') results['platform-reliability'].result = 'skipped';
+      if (!target.cloud || event === 'workflow_dispatch') results.cloud.result = 'skipped';
+      assert.equal(run(results, event, target).status, 0, `${target.label} ${event}, full=${full}`);
+      for (const job of jobs) {
+        for (const result of ['failure', 'cancelled', 'skipped', 'success', undefined]) {
+          if (result === results[job].result) continue;
+          const invalid = { ...results, [job]: result === undefined ? undefined : { ...results[job], result } };
+          const rejected = run(invalid, event, target);
+          assert.equal(rejected.status, 1, `${target.label} ${event}, full=${full}, ${job}: ${result}`);
+          assert(rejected.stderr.includes(job));
+        }
       }
-    }
-    for (const invalid of [undefined, '', 'FALSE', 'invalid']) {
-      assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, game_rules: gameRules } } }, event).status, 1);
-      assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: invalid } } }, event).status, 1);
+      for (const invalid of [undefined, '', 'FALSE', 'invalid']) {
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, game_rules: gameRules } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: invalid } } }, event, target).status, 1);
+      }
     }
   }
 });

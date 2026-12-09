@@ -130,6 +130,11 @@ function parseErrorBody(rawText: string): { code?: string; retryable?: boolean }
   }
 }
 
+// AMR billing summaries report a tier only while paid coverage lasts. Inside that
+// window the entitlement can already be canceled (auto-renew turned off) or
+// past_due (payment retry grace), and both keep the paid tier until it expires.
+const ENTITLING_SUBSCRIPTION_STATUSES = new Set(['active', 'past_due', 'canceled']);
+
 function normalizePlanTier(
   raw: unknown,
   options?: {
@@ -144,7 +149,7 @@ function normalizePlanTier(
     typeof options?.subscriptionEntitlementStatus === 'string'
       ? options.subscriptionEntitlementStatus.trim().toLowerCase()
       : null;
-  if (entitlementStatus && entitlementStatus !== 'active') {
+  if (entitlementStatus && !ENTITLING_SUBSCRIPTION_STATUSES.has(entitlementStatus)) {
     return { plan: 'free', mediaEntitlement: 'not-included' };
   }
   if (typeof raw !== 'string' || !raw.trim()) {

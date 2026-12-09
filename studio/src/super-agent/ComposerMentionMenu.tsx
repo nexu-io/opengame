@@ -10,6 +10,9 @@ import {
   useRef,
   useState,
 } from 'react';
+import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
+import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
+import { designRoutes } from '../../../shared/design-project';
 import {
   formatAttachmentBytes,
   type SuperAgentArtifact,
@@ -18,8 +21,13 @@ import {
   type SuperAgentResourceCatalog,
 } from '../../../shared/super-agent';
 import { Skeleton } from '../components/ui/Skeleton';
+import { designClient } from '../design/designClient';
 import { ensureLocaleLoaded, translate, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { listAssetsCached } from '../motion/assetClient';
+import { readCachedCoveredTemplates } from '../motion/useCoveredTemplates';
+import { motionApi } from '../motion/useWorkspace';
+import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import {
   ResourceThumbImage,
   resourceDisplaySubtitle,
@@ -213,6 +221,139 @@ function scoreMentionMatch(item: SuperAgentResourceAttachment, queryLower: strin
   return score;
 }
 
+async function loadCloudMotionTemplatesForMention(locale: string, searchQuery: string): Promise<GalleryTemplate[]> {
+  if (!searchQuery) {
+    const cached = readCachedCoveredTemplates(locale);
+    if (cached?.items?.length) return cached.items;
+  }
+  const query = new URLSearchParams({ category: 'all', covered: 'true', limit: '60', offset: '0', locale });
+  if (searchQuery) query.set('query', searchQuery);
+  const page = await motionApi<TemplatePage>(`/template-catalog?${query}`);
+  return Array.isArray(page?.items) ? page.items : [];
+}
+
+async function enrichCloudMentionCatalog(
+  base: SuperAgentResourceCatalog | null,
+  options: { category: MentionMenuCategory; query: string; locale: string },
+): Promise<SuperAgentResourceCatalog | null> {
+  if (!getCachedCloudDisklessMode()) return base;
+  const { category, query, locale } = options;
+  const guest = isKnownCloudGuest();
+  const wantAssets = !guest && (category === 'all' || category === 'asset');
+  const wantTemplates = category === 'all' || category === 'template';
+  const wantDesignProjects = !guest && (category === 'all' || category === 'projects');
+
+  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes] = await Promise.allSettled([
+    wantAssets
+      ? listAssetsCached({ ...(query ? { query } : {}), limit: category === 'asset' ? 60 : 24 })
+      : Promise.resolve(null),
+    wantTemplates
+      ? loadCloudMotionTemplatesForMention(locale, query)
+      : Promise.resolve(null),
+    wantTemplates
+      ? designClient.listTemplates({ ...(query ? { q: query } : {}), limit: category === 'template' ? 60 : 24 })
+      : Promise.resolve(null),
+    wantDesignProjects
+      ? designClient.listProjects({ trashed: false })
+      : Promise.resolve(null),
+  ]);
+
+  const merged: SuperAgentResourceAttachment[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (item: SuperAgentResourceAttachment) => {
+    const key = resourceKey(item);
+    if (seen.has(key)) return;
+    seen.add(key);
+    merged.push(item);
+  };
+
+  for (const item of base?.items ?? []) pushUnique(item);
+
+  if (designProjectsRes.status === 'fulfilled' && designProjectsRes.value?.projects) {
+    for (const project of designProjectsRes.value.projects) {
+      if (project.trashedAt) continue;
+      pushUnique({
+        id: project.id,
+        kind: 'design-project',
+        title: project.title,
+        subtitle: project.scenario,
+        scenario: project.scenario,
+        previewUrl: project.previewBase ? `${project.previewBase}${project.entry}` : designRoutes.raw(project.id, project.entry),
+      });
+    }
+  }
+
+  if (assetsRes.status === 'fulfilled' && assetsRes.value?.assets) {
+    for (const asset of assetsRes.value.assets) {
+      if (!asset.currentVersionId) continue;
+      const current = assetVersion(asset);
+      pushUnique({
+        id: asset.id,
+        kind: 'asset',
+        title: asset.name,
+        subtitle: current?.model || current?.source || asset.modality,
+        modality: asset.modality,
+        versionId: asset.currentVersionId,
+        previewUrl: assetMediaUrl(asset.id, asset.currentVersionId),
+      });
+    }
+  }
+
+  if (motionTemplatesRes.status === 'fulfilled' && motionTemplatesRes.value) {
+    for (const tpl of motionTemplatesRes.value) {
+      pushUnique({
+        id: tpl.id,
+        kind: 'motion-template',
+        title: tpl.title,
+        subtitle: tpl.subtitle || tpl.collection,
+        previewUrl: tpl.posterUrl,
+        tags: tpl.tags,
+      });
+    }
+  }
+
+  if (designTemplatesRes.status === 'fulfilled' && designTemplatesRes.value?.items) {
+    for (const tpl of designTemplatesRes.value.items) {
+      pushUnique({
+        id: tpl.id,
+        kind: 'design-template',
+        title: tpl.title,
+        subtitle: `${tpl.scenario} · ${tpl.category}`,
+        scenario: tpl.scenario,
+        previewUrl: tpl.previewUrl,
+        tags: tpl.tags,
+      });
+    }
+  }
+
+  const baseCounts = base?.counts ?? {
+    assets: 0,
+    brandKits: 0,
+    officialBrandKits: 0,
+    motionTemplates: 0,
+    designTemplates: 0,
+    skills: 0,
+    designSkills: 0,
+    designProjects: 0,
+    motionProjects: 0,
+    mediaProvidersAvailable: 0,
+    workflows: 0,
+    models: 0,
+    games: 0,
+  };
+  return {
+    generatedAt: base?.generatedAt ?? Date.now(),
+    items: merged,
+    counts: {
+      ...baseCounts,
+      assets: assetsRes.status === 'fulfilled' && assetsRes.value ? assetsRes.value.assets.length : baseCounts.assets,
+      motionTemplates: motionTemplatesRes.status === 'fulfilled' && motionTemplatesRes.value ? motionTemplatesRes.value.length : baseCounts.motionTemplates,
+      designTemplates: designTemplatesRes.status === 'fulfilled' && designTemplatesRes.value ? designTemplatesRes.value.items.length : baseCounts.designTemplates,
+      designProjects: designProjectsRes.status === 'fulfilled' && designProjectsRes.value ? designProjectsRes.value.projects.length : baseCounts.designProjects,
+    },
+  };
+}
+
 export const ComposerMentionMenu = forwardRef<
   ComposerMentionMenuHandle,
   {
@@ -257,7 +398,7 @@ export const ComposerMentionMenu = forwardRef<
   },
   ref,
 ) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isAttachmentMenu = source === 'attachments';
   const showsSearch = source === 'plus' || source === 'workspace';
   const browsesResources = open && !isAttachmentMenu && source !== 'slash';
@@ -360,7 +501,9 @@ export const ComposerMentionMenu = forwardRef<
           kind: apiKind,
           query: searchQuery || undefined,
           limit: category === 'all' ? 160 : 120,
-        }),
+        })
+          .catch(() => null)
+          .then(base => enrichCloudMentionCatalog(base, { category, query: searchQuery, locale })),
         /\p{Script=Han}/u.test(searchQuery) ? ensureLocaleLoaded('zh-CN').catch(() => {}) : undefined,
       ])
         .then(([next]) => {
@@ -378,7 +521,7 @@ export const ComposerMentionMenu = forwardRef<
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [browsesResources, category, query]);
+  }, [browsesResources, category, locale, query]);
 
   const selectedKeys = useMemo(() => new Set(selected.map(resourceKey)), [selected]);
   const queryLower = useMemo(() => query.trim().toLowerCase(), [query]);

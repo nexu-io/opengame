@@ -435,6 +435,114 @@ test('a conversation lists and opens its game files from Shelf, and the game API
   }
 }));
 
+test('diskless cloud pods resolve Shelf game and design roots even when no local project directory exists (CTX-05)', () => fixture(async store => {
+  const { listTaskWorkspaceEntries, openTaskWorkspaceFile, resolveBrowsableRoots } =
+    await import('../gateway/super-agent-workspace.ts');
+  const { designProjectsFor } = await import('../design-projects.ts');
+  const gameId = 'cloud-game-ctx05';
+  const designId = '11111111-1111-4111-8111-111111111111';
+  const shelfByProject = new Map<string, Map<string, Buffer>>([
+    ['shelf-game-ctx05', new Map<string, Buffer>([
+      ['index.html', Buffer.from('<!doctype html><html><body>Game</body></html>')],
+      ['a/x.json', Buffer.from('{"branch":"a"}')],
+      ['b/x.json', Buffer.from('{"branch":"b"}')],
+    ])],
+    ['shelf-design-ctx05', new Map<string, Buffer>([
+      ['index.html', Buffer.from('<!doctype html><html><body>Design</body></html>')],
+    ])],
+  ]);
+  const shelf = fakeShelf();
+  Object.assign(shelf.client, {
+    async list(input: { projectId: string }) {
+      const files = shelfByProject.get(input.projectId) ?? new Map<string, Buffer>();
+      return {
+        revision: '42',
+        entries: [...files].map(([file, body]) => ({ kind: 'file', path: file, size: body.length, etag: `"${file}"` })),
+      };
+    },
+    async stat(input: { projectId: string; path: string }) {
+      const body = shelfByProject.get(input.projectId)?.get(input.path);
+      return body ? { path: input.path, size: body.length, etag: `"${input.path}"` } : null;
+    },
+    async read(input: { projectId: string; path: string; range?: string }) {
+      const body = shelfByProject.get(input.projectId)?.get(input.path);
+      if (!body) throw Object.assign(new Error('missing'), { code: 'not_found' });
+      const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(input.range ?? '') ?? [];
+      return { status: 'ok' as const, body: start ? body.subarray(Number(start), Number(end) + 1) : body, revision: '42', etag: '"e"' };
+    },
+  });
+  const games = gameProjectsFor(store.directory);
+  const designs = designProjectsFor(store.directory);
+  const originalGameShelfProject = games.shelfProject.bind(games);
+  const originalDesignShelfProject = designs.shelfProject.bind(designs);
+  games.shelfProject = async (id: string) =>
+    id === gameId ? { projectId: 'shelf-game-ctx05' } : originalGameShelfProject(id);
+  designs.shelfProject = async (id: string) =>
+    id === designId ? 'shelf-design-ctx05' : originalDesignShelfProject(id);
+  setGameShelfForTesting(shelf.client);
+
+  try {
+    await assert.rejects(fs.stat(path.join(store.directory, 'games', gameId)), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(path.join(store.directory, 'design', 'projects', designId)), { code: 'ENOENT' });
+
+    const chat = {
+      id: 'chat-diskless-ctx05',
+      artifacts: [
+        {
+          id: `game:${gameId}@42`,
+          kind: 'game-project' as const,
+          title: 'Diskless Game',
+          projectId: gameId,
+          url: `/motion-api/games/${gameId}/play/index.html?revision=42`,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+        {
+          id: `design:${designId}`,
+          kind: 'design-project' as const,
+          title: 'Diskless Design',
+          projectId: designId,
+          url: `/motion-api/design/raw/${designId}/index.html`,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      ],
+    };
+
+    const roots = await resolveBrowsableRoots(store.directory, chat, undefined, undefined, { allowCustomRoots: false });
+    assert.deepEqual(
+      roots.map(r => [r.key, r.shelfProjectId]),
+      [[`game:${gameId}`, 'shelf-game-ctx05'], [`design:${designId}`, 'shelf-design-ctx05']],
+    );
+
+    const entries = await listTaskWorkspaceEntries(roots, { storeDir: store.directory });
+    const gameFiles = entries.filter(item => item.rootKey === `game:${gameId}` && item.kind === 'file');
+    assert.deepEqual(gameFiles.map(item => item.filePath).sort(), ['a/x.json', 'b/x.json', 'index.html']);
+
+    const xFiles = gameFiles.filter(item => item.title === 'x.json');
+    assert.equal(xFiles.length, 2);
+    assert.notEqual(xFiles[0]?.id, xFiles[1]?.id);
+    assert.deepEqual(xFiles.map(item => item.filePath).sort(), ['a/x.json', 'b/x.json']);
+
+    const designFiles = entries.filter(item => item.rootKey === `design:${designId}` && item.kind === 'file');
+    assert.deepEqual(designFiles.map(item => item.filePath), ['index.html']);
+
+    const openedA = await openTaskWorkspaceFile(roots, `game:${gameId}`, 'a/x.json', { storeDir: store.directory });
+    const openedB = await openTaskWorkspaceFile(roots, `game:${gameId}`, 'b/x.json', { storeDir: store.directory });
+    try {
+      assert.equal((await openedA.handle.readFile()).toString('utf8'), '{"branch":"a"}');
+      assert.equal((await openedB.handle.readFile()).toString('utf8'), '{"branch":"b"}');
+    } finally {
+      await openedA.handle.close();
+      await openedB.handle.close();
+    }
+  } finally {
+    games.shelfProject = originalGameShelfProject;
+    designs.shelfProject = originalDesignShelfProject;
+    setGameShelfForTesting(undefined);
+  }
+}));
+
 test('with PostgreSQL, two replicas with separate disks serve the same Shelf games and creation receipts',
   { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
     const { randomUUID } = await import('node:crypto');

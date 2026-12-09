@@ -13,11 +13,14 @@ export type Database = NodePgDatabase<DbSchema> & { $client: pg.Pool };
 export type DbTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 export type DbExecutor = Database | DbTransaction;
 
+export const DEFAULT_PG_STATEMENT_TIMEOUT_MS = 30_000;
+
 export interface DbPoolOptions {
   connectionString: string;
   max?: number;
   idleTimeoutMs?: number;
   connectionTimeoutMs?: number;
+  statementTimeoutMs?: number;
   allowExitOnIdle?: boolean;
 }
 
@@ -119,6 +122,7 @@ export function createDbPool(options: DbPoolOptions): pg.Pool {
     max: options.max ?? 20,
     idleTimeoutMillis: options.idleTimeoutMs ?? 30_000,
     connectionTimeoutMillis: options.connectionTimeoutMs ?? 10_000,
+    statement_timeout: options.statementTimeoutMs ?? DEFAULT_PG_STATEMENT_TIMEOUT_MS,
     allowExitOnIdle: options.allowExitOnIdle ?? false,
   });
   pool.on('connect', (client) => {

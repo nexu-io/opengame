@@ -1436,6 +1436,78 @@ export function normalizeClientApp(raw: string | null | undefined): {
   return cleaned ? { clientApp: 'other', clientAppRaw: cleaned } : { clientApp: 'other' };
 }
 
+export const LOCAL_AGENT_UTM_SOURCE = 'local_agent' as const;
+
+export type LocalAgentUtmMedium = 'mcp' | 'connect_guide';
+
+export type LocalAgentUtmContent =
+  | 'game_studio'
+  | 'motion_editor'
+  | 'templates'
+  | 'providers'
+  | 'explore'
+  | 'connect_guide';
+
+export interface LocalAgentUtmOptions {
+  readonly clientName?: string | null;
+  readonly medium: LocalAgentUtmMedium;
+  readonly content?: LocalAgentUtmContent;
+}
+
+/**
+ * Resolves a safe, low-cardinality `utm_campaign` token identifying the external
+ * local agent that generated or opened a Cloud URL:
+ * - Mainstream agents map to their canonical `V2ClientApp` bucket (`claude`, `codex`, `workbuddy`, ...).
+ * - Emerging/unlisted agents retain their cleaned lowercase raw token (max 32 chars) so they remain segmentable.
+ * - Empty, malformed, or PII/credential-like values fall back to `'other'`.
+ */
+export function resolveLocalAgentUtmCampaign(rawClient: string | null | undefined): string {
+  if (!rawClient) return 'other';
+  const trimmed = rawClient.trim();
+  if (!trimmed || containsDisallowedPiiOrUrl(trimmed)) return 'other';
+  const normalized = normalizeClientApp(trimmed);
+  if (normalized.clientApp !== 'other') return normalized.clientApp;
+  return normalized.clientAppRaw ?? 'other';
+}
+
+const RELATIVE_URL_SENTINEL_ORIGIN = 'https://utm.local';
+
+/**
+ * Appends standardized `utm_source=local_agent` attribution query parameters to
+ * a Cloud Web URL (absolute or root-relative) without overwriting any existing
+ * `utm_*` parameters and while preserving existing query parameters and `#hash` fragments.
+ */
+export function appendLocalAgentUtm(rawUrl: string, options: LocalAgentUtmOptions): string {
+  if (!rawUrl) return rawUrl;
+  const isRootRelative = rawUrl.startsWith('/') && !rawUrl.startsWith('//');
+  let parsed: URL;
+  try {
+    parsed = isRootRelative ? new URL(rawUrl, RELATIVE_URL_SENTINEL_ORIGIN) : new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+
+  // Treat an existing `utm_source` as an atomic caller-owned attribution tuple
+  // so foreign campaigns (e.g. `utm_source=twitter`) are never mixed with local-agent tags.
+  if (parsed.searchParams.has('utm_source')) {
+    return isRootRelative ? `${parsed.pathname}${parsed.search}${parsed.hash}` : parsed.href;
+  }
+
+  const campaign = resolveLocalAgentUtmCampaign(options.clientName);
+  parsed.searchParams.set('utm_source', LOCAL_AGENT_UTM_SOURCE);
+  if (!parsed.searchParams.has('utm_medium')) {
+    parsed.searchParams.set('utm_medium', options.medium);
+  }
+  if (!parsed.searchParams.has('utm_campaign')) {
+    parsed.searchParams.set('utm_campaign', campaign);
+  }
+  if (options.content && !parsed.searchParams.has('utm_content')) {
+    parsed.searchParams.set('utm_content', options.content);
+  }
+
+  return isRootRelative ? `${parsed.pathname}${parsed.search}${parsed.hash}` : parsed.href;
+}
+
 const TOOL_NAME_SET: ReadonlySet<string> = new Set(V2_CANONICAL_TOOL_NAMES);
 export function normalizeToolName(raw: string | null | undefined): V2CanonicalToolName {
   if (!raw) return 'other_tool';

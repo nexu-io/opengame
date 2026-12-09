@@ -1715,7 +1715,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const toolName = phase1MotionToolName(data.name);
       const argsObj = phase1MotionToolArguments(data.arguments);
       if (isPhase1MotionWriteTool(toolName, argsObj)) {
-        const targetProjectId = phase1MotionWriteProjectId(argsObj, store.projectId);
+        const targetProjectId = phase1MotionWriteProjectId(toolName, argsObj, store.projectId);
         const activeAgentTurn = superAgentConversations(store, context.tracking).findActiveMotionProjectTurn(targetProjectId);
         if (activeAgentTurn) return json(res, 409, projectAgentActiveBody(activeAgentTurn, phase1MotionWriteMessage(argsObj)));
       }

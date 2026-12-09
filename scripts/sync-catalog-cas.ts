@@ -775,9 +775,16 @@ export async function runSyncCatalogCli(
     publicOrigin: runtimeEnv.with(env).get('publicOrigin') || 'http://127.0.0.1:4173',
   });
 
+  const rawStatementTimeout = env.PG_STATEMENT_TIMEOUT_MS?.trim();
+  const statementTimeoutMs = rawStatementTimeout ? Number(rawStatementTimeout) : 0;
+  if (!Number.isInteger(statementTimeoutMs) || (statementTimeoutMs !== 0 && statementTimeoutMs < 1000)) {
+    throw new Error('INVALID_CONFIG: PG_STATEMENT_TIMEOUT_MS must be 0 or an integer >= 1000');
+  }
+
   const dbHandle = createDbHandle({
     connectionString: databaseUrl,
     max: 4,
+    statementTimeoutMs,
     allowExitOnIdle: true,
   });
 

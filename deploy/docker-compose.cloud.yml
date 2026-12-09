@@ -13,6 +13,7 @@ services:
       PORT: ${OPENMOTION_PORT:-4173}
       # Cloud control plane: routes Super Agent runs to connected local-bridge
       # workstations or remote openmotion-agent-v1 services while disabling server-side local CLIs.
+      NODE_ENV: ${NODE_ENV:-production}
       APP_DEPLOYMENT_MODE: ${APP_DEPLOYMENT_MODE:-cloud}
       APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?Set APP_PUBLIC_ORIGIN to your public HTTPS origin}
       APP_ALLOWED_HOSTS: ${APP_ALLOWED_HOSTS:-}

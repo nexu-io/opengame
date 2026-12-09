@@ -18,7 +18,7 @@ import { normalizeClientApp } from '../../tracking/v2/contract.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
 import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
 import type { GameBundleFiles, GameFileLocation } from './game-bundle-files.ts';
-import { canReadGameDraft, type GameProjectReadPort } from './game-ports.ts';
+import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
 import {
   classifyWechatFailure,
   DefaultWechatCiRunner,
@@ -129,14 +129,21 @@ export class WechatCloudPublishService {
     throw new PublishError(502, 'WECHAT_CI_ERROR', 'WeChat did not confirm the operation.');
   }
 
-  private async readWechatAdsState(game: GameFileLocation, revision: string | undefined) {
+  private async readWechatAdsState(
+    game: GameFileLocation & { ads?: GameProjectRecord['ads'] },
+    revision: string | undefined,
+  ) {
     let placements: GameAdPlacement[] = [];
-    try {
-      const rawCard = await this.options.files.readPrivateMetadataFile(game, 'game.json', revision, 256 * 1024);
-      const card = JSON.parse(rawCard.toString('utf8'));
-      const manifest = readGameAdsManifest(card);
-      if (manifest) placements = manifest.placements;
-    } catch { /* game.json or ads manifest is optional */ }
+    if (game.ads !== undefined) {
+      placements = [...game.ads.placements];
+    } else {
+      try {
+        const rawCard = await this.options.files.readPrivateMetadataFile(game, 'game.json', revision, 256 * 1024);
+        const card = JSON.parse(rawCard.toString('utf8'));
+        const manifest = readGameAdsManifest(card);
+        if (manifest) placements = manifest.placements;
+      } catch { /* game.json or ads manifest is optional */ }
+    }
 
     const units: Record<string, string> = {};
     let defaultRewardedUnitId: string | undefined;
@@ -184,7 +191,7 @@ export class WechatCloudPublishService {
   }
 
   private async resolveBridgeOptions(
-    game: GameFileLocation,
+    game: GameFileLocation & { ads?: GameProjectRecord['ads'] },
     revision: string | undefined,
     adInput: WechatAdUnitInput,
   ): Promise<WechatMaterializeBridgeOptions> {

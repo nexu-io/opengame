@@ -3,7 +3,7 @@ import { requestDigest } from '../../gateway/request-uuid.ts';
 import { cloudDataKey, isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridge.ts';
 import type { ExternalGameToolName } from '../../shared/external-game-mcp.ts';
-import { normalizeClientApp } from '../../tracking/v2/contract.ts';
+import { appendLocalAgentUtm, normalizeClientApp } from '../../tracking/v2/contract.ts';
 import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
@@ -105,10 +105,14 @@ async function readSourceFile(shelf: Options['shelf'], shelfProjectId: string, a
   } catch { throw new CloudError('INVALID_ARGUMENT', 'The selected game file is not UTF-8.'); }
 }
 
-function studioUrl(origin: string, projectId: string) {
+function studioUrl(origin: string, projectId: string, clientName?: string | null) {
   const url = new URL('/studios/game', origin);
   url.searchParams.set('game', projectId);
-  return url.href;
+  return appendLocalAgentUtm(url.href, {
+    clientName,
+    medium: 'mcp',
+    content: 'game_studio',
+  });
 }
 
 function hasExternalGameOwner(auth: AuthContext): boolean {
@@ -176,6 +180,7 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
     requireExternalGameAccess(auth, name, args);
     if (args.studio !== 'game') throw new CloudError('INVALID_ARGUMENT', 'Select the game studio.');
     try {
+      const clientName = meta?.clientName ?? auth.clientId;
       if (name === 'opendesign_project_write' && args.action === 'create') {
         const title = typeof args.title === 'string' && args.title.trim();
         if (!title || title.length > 200) throw new CloudError('INVALID_ARGUMENT', 'Supply a game title of 1–200 characters.');
@@ -186,10 +191,10 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
           email: auth.email ?? null,
           traceId: meta?.traceId ?? null,
           caller: 'external_client',
-          clientApp: normalizeClientApp(meta?.clientName ?? auth.clientId).clientApp,
+          clientApp: normalizeClientApp(clientName).clientApp,
         };
         const created = await options.createOwnedGame(auth, title, requestKey(args.requestId, cloudDataKey(auth)), trackingActor);
-        return { studio: 'game', ...created, title, studioUrl: studioUrl(options.appOrigin, created.projectId) };
+        return { studio: 'game', ...created, title, studioUrl: studioUrl(options.appOrigin, created.projectId, clientName) };
       }
       if (name === 'opendesign_project_read' && args.action === 'list') {
         const owned = await projects.searchProjects(auth, '', Number.MAX_SAFE_INTEGER);
@@ -202,7 +207,7 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
       }
       const location = { projectId: project.shelfProjectId };
       if (name === 'opendesign_project_read' && args.action === 'get') {
-        return { studio: 'game', ...projectSummary(project), versionId: (await shelf.getRevision(location)).revision, studioUrl: studioUrl(options.appOrigin, projectId) };
+        return { studio: 'game', ...projectSummary(project), versionId: (await shelf.getRevision(location)).revision, studioUrl: studioUrl(options.appOrigin, projectId, clientName) };
       }
       if (name === 'opendesign_file_write' && args.action === 'write') {
         const puts = fileBatch(args.files);
@@ -225,7 +230,7 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
           versionId: saved.revision,
           ...(status ? { status } : {}),
           files: puts.map(file => file.path),
-          studioUrl: studioUrl(options.appOrigin, projectId),
+          studioUrl: studioUrl(options.appOrigin, projectId, clientName),
         };
       }
       if (name === 'opendesign_file_read' && args.action === 'list') {

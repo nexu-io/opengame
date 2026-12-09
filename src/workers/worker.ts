@@ -621,6 +621,7 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
   const dbHandle = createDbHandle({
     connectionString: config.DATABASE_URL,
     max: Math.min(config.PG_POOL_MAX, role === 'render' ? 5 : 15),
+    statementTimeoutMs: config.PG_STATEMENT_TIMEOUT_MS,
   });
   const presignCacheWindowSec = (config as { S3_PRESIGN_CACHE_WINDOW_SEC?: number })
     .S3_PRESIGN_CACHE_WINDOW_SEC;

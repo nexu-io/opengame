@@ -370,6 +370,14 @@ test('OPEND-6424: local /motion-api/phase1/call obeys the Super Agent soft lock'
         assert.deepEqual(body.activeAgentTurn, { chatId: chat.id, state: 'running' }, label);
         assert.deepEqual(body.details.activeAgentTurn, { chatId: chat.id, state: 'running' }, label);
       }
+      // Native caption commands also commit project files, using the nested transcript project ID.
+      for (const command of ['captions', 'caption_add', 'caption_update', 'caption_toggle']) {
+        const response = await phase1Call('motion_assets_use', {
+          action: 'transcript', transcript: { command, projectId, compositionPath: 'index.html' },
+        });
+        assert.equal(response.status, 409, command);
+        assert.equal((await response.json()).code, 'PROJECT_AGENT_ACTIVE', command);
+      }
       assert.equal(dispatched.length, 0, 'blocked writes must never reach the phase-1 dispatcher');
       assert.deepEqual(await store.get(), before, 'blocked writes must not mutate the project');
 

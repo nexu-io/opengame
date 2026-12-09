@@ -63,6 +63,7 @@ const DEVICE_STORAGE_KEY = 'openmotion:tracking:device_id';
 const VISIT_ID_STORAGE_KEY = 'od_v2_visit_id';
 const VISIT_TS_STORAGE_KEY = 'od_v2_visit_ts';
 const VISIT_DAY_STORAGE_KEY = 'od_v2_visit_day';
+const VISIT_UTM_STORAGE_KEY = 'od_v2_visit_utm';
 const AUTH_CONTEXT_COOKIE = 'od_v2_auth_ctx';
 
 export type V2TrackStatus = 'queued' | 'duplicate' | 'invalid' | 'full' | 'disabled';
@@ -131,8 +132,18 @@ let sinkEnabled = false;
 let userOptedOut = false;
 let runtimeConfigState: BrowserTrackingRuntimeConfig | null = null;
 let endpointUrl = '/motion-api/tracking';
+interface VisitScopedUtm {
+  visitId: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmContent?: string;
+  utmTerm?: string;
+}
+
 let memoryDeviceId: string | null = null;
 let memoryVisit: { id: string; lastActiveMs: number; day: string } | null = null;
+let memoryVisitUtm: VisitScopedUtm | null = null;
 let lastPageArrivalKey: string | null = null;
 let flushInFlight: Promise<V2FlushStatus> | null = null;
 let flushAbortController: AbortController | null = null;
@@ -397,6 +408,61 @@ export function writeV2AuthContext(ctx: Omit<V2AuthContextCookie, 'surface'>): v
   writeCookie(AUTH_CONTEXT_COOKIE, JSON.stringify(payload), AUTH_CTX_TTL_SEC);
 }
 
+function readVisitScopedUtm(visitId: string): Omit<VisitScopedUtm, 'visitId'> | undefined {
+  let stored: VisitScopedUtm | null = memoryVisitUtm;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const raw = window.sessionStorage.getItem(VISIT_UTM_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.visitId === 'string') {
+          stored = {
+            visitId: parsed.visitId,
+            utmSource: typeof parsed.utmSource === 'string' ? sanitizeV2ShortText(parsed.utmSource, 128) : undefined,
+            utmMedium: typeof parsed.utmMedium === 'string' ? sanitizeV2ShortText(parsed.utmMedium, 128) : undefined,
+            utmCampaign: typeof parsed.utmCampaign === 'string' ? sanitizeV2ShortText(parsed.utmCampaign, 128) : undefined,
+            utmContent: typeof parsed.utmContent === 'string' ? sanitizeV2ShortText(parsed.utmContent, 128) : undefined,
+            utmTerm: typeof parsed.utmTerm === 'string' ? sanitizeV2ShortText(parsed.utmTerm, 128) : undefined,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fallback to in-memory visit UTM state.
+  }
+  if (!stored) return undefined;
+  if (stored.visitId !== visitId) {
+    memoryVisitUtm = null;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.removeItem(VISIT_UTM_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions.
+    }
+    return undefined;
+  }
+  memoryVisitUtm = stored;
+  return {
+    utmSource: stored.utmSource,
+    utmMedium: stored.utmMedium,
+    utmCampaign: stored.utmCampaign,
+    utmContent: stored.utmContent,
+    utmTerm: stored.utmTerm,
+  };
+}
+
+function writeVisitScopedUtm(record: VisitScopedUtm): void {
+  memoryVisitUtm = record;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(VISIT_UTM_STORAGE_KEY, JSON.stringify(record));
+    }
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+
 export interface CapturedV2Attribution {
   deviceId: string;
   firstTouch?: V2FirstTouch;
@@ -507,16 +573,47 @@ export function captureV2AttributionFromLocation(
     writeCookie(V2_COOKIE_NAMES.testRunId, queryTestRunId, AUTH_CTX_TTL_SEC);
   }
 
+  // Propagate landing UTM parameters across in-tab SPA route transitions within the same
+  // `visit_id` (30m inactivity / calendar-day rollover) so downstream pages such as Home/Explore
+  // and Super Agent retain agent-launch attribution without mutating `od_first_touch` or leaking
+  // across separate browser tabs.
+  const visitId = getV2VisitId(now);
+  let resolvedUtmSource = utmSource;
+  let resolvedUtmMedium = utmMedium;
+  let resolvedUtmCampaign = utmCampaign;
+  let resolvedUtmContent = utmContent;
+  let resolvedUtmTerm = utmTerm;
+
+  if (utmSource || utmMedium || utmCampaign || utmContent || utmTerm) {
+    writeVisitScopedUtm({
+      visitId,
+      ...(utmSource ? { utmSource } : {}),
+      ...(utmMedium ? { utmMedium } : {}),
+      ...(utmCampaign ? { utmCampaign } : {}),
+      ...(utmContent ? { utmContent } : {}),
+      ...(utmTerm ? { utmTerm } : {}),
+    });
+  } else {
+    const visitUtm = readVisitScopedUtm(visitId);
+    if (visitUtm) {
+      resolvedUtmSource = visitUtm.utmSource;
+      resolvedUtmMedium = visitUtm.utmMedium;
+      resolvedUtmCampaign = visitUtm.utmCampaign;
+      resolvedUtmContent = visitUtm.utmContent;
+      resolvedUtmTerm = visitUtm.utmTerm;
+    }
+  }
+
   return {
     deviceId,
     firstTouch,
     lastTouch,
     referrerKind,
-    utmSource,
-    utmMedium,
-    utmCampaign,
-    utmContent,
-    utmTerm,
+    utmSource: resolvedUtmSource,
+    utmMedium: resolvedUtmMedium,
+    utmCampaign: resolvedUtmCampaign,
+    utmContent: resolvedUtmContent,
+    utmTerm: resolvedUtmTerm,
     refShareId,
     refWorkId,
     referralCode,
@@ -1200,6 +1297,7 @@ export function resetTrackingV2ForTests(): void {
   endpointUrl = '/motion-api/tracking';
   memoryDeviceId = null;
   memoryVisit = null;
+  memoryVisitUtm = null;
   lastPageArrivalKey = null;
   flushInFlight = null;
   queueGeneration = 0;

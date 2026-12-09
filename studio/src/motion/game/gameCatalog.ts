@@ -817,21 +817,26 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
     },
   };
 }
-let inflightGameCatalog: Promise<GameCatalog> | null = null;
+const inflightGameCatalog = new Map<string, Promise<GameCatalog>>();
 
 export const gameApi = {
   randomTrial: (request: GameTrialRequest) => motionApi<SelectRandomGameFeedResult>('/games/random-trial', json(request)),
-  catalog: async () => {
+  catalog: async (locale?: string) => {
     const cloud = getCachedCloudDisklessMode();
-    if (!cloud && inflightGameCatalog) return inflightGameCatalog;
+    const localeKey = locale?.trim() || '';
+    if (!cloud) {
+      const existing = inflightGameCatalog.get(localeKey);
+      if (existing) return existing;
+    }
+    const path = localeKey ? `/games?locale=${encodeURIComponent(localeKey)}` : '/games';
     const run = (async () => {
-      const catalog = await motionApi<GameCatalog>('/games');
+      const catalog = await motionApi<GameCatalog>(path);
       return { ...catalog, games: catalog.games.filter(game => game.source !== 'template' || isListedGameTemplate(game.id)) };
     })();
     if (cloud) return run;
-    inflightGameCatalog = run;
+    inflightGameCatalog.set(localeKey, run);
     return run.finally(() => {
-      if (inflightGameCatalog === run) inflightGameCatalog = null;
+      if (inflightGameCatalog.get(localeKey) === run) inflightGameCatalog.delete(localeKey);
     });
   },
   cloudCard: (id: string, signal?: AbortSignal) =>

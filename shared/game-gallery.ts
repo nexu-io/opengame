@@ -63,6 +63,34 @@ export function interleavePortrait(list: GameCard[]): GameCard[] {
 
 export type GameHeroCover = Pick<GameCard, 'id' | 'cover' | 'tags' | 'badges'>;
 
+/** Keep only the requested locale (and its base language tag) inside `card.i18n` to shrink large catalog responses. */
+export function slimGameCardsForLocale<T extends Pick<GameCard, 'i18n'>>(
+  games: readonly T[],
+  locale?: string | null,
+): T[] {
+  const clean = locale?.trim();
+  if (!clean) return [...games];
+  const lower = clean.toLowerCase();
+  const base = lower.split('-')[0];
+  return games.map(game => {
+    if (!game.i18n || typeof game.i18n !== 'object') return game;
+    const filtered: Record<string, NonNullable<GameCard['i18n']>[string]> = {};
+    let kept = 0;
+    for (const [key, value] of Object.entries(game.i18n)) {
+      const keyLower = key.toLowerCase();
+      if (keyLower === lower || keyLower === base) {
+        filtered[key] = value;
+        kept += 1;
+      }
+    }
+    if (kept === 0) {
+      const { i18n: _dropped, ...rest } = game;
+      return rest as T;
+    }
+    return { ...game, i18n: filtered };
+  });
+}
+
 /** Relative assets and the entry point share the selected publication's directory. */
 export function gameCardUrls(id: string, api: string, cover: string | null, cleanPath: (file: string) => string, publicationId?: string) {
   const base = `${api}/games/${id}/play/` + (publicationId ? `.publication/${publicationId}/` : '');

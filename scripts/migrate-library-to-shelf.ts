@@ -166,7 +166,11 @@ async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const config = parseConfig();
   if (!gameShelf()) throw new Error('Shelf is not configured (SHELF_BASE_URL and its token are required)');
-  const dbHandle = createDbHandle({ connectionString: config.DATABASE_URL, max: 2 });
+  const dbHandle = createDbHandle({
+    connectionString: config.DATABASE_URL,
+    max: 2,
+    statementTimeoutMs: process.env.PG_STATEMENT_TIMEOUT_MS?.trim() ? config.PG_STATEMENT_TIMEOUT_MS : 0,
+  });
   const storage = new StorageService({
     bucket: config.S3_BUCKET,
     region: config.S3_REGION,

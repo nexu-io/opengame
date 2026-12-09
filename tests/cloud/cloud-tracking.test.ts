@@ -71,6 +71,7 @@ import {
   createApiApp,
   createMcpDomainPorts,
   resolveCloudTrackingActorForOwner,
+  resolveExternalMcpUtm,
   type ApiEventBusPort,
   type ApiQueuesPort,
 } from '../../src/entrypoints/api.ts';
@@ -99,10 +100,12 @@ import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { PublishApprovals, LocalPublishApprovalStore } from '../../shared/publish-approval.ts';
 import {
+  appendLocalAgentUtm,
   canonicalV2TurnId,
   didPlaytestClientsPass,
   normalizeToolName,
   resolveCanonicalFeedbackTurnId,
+  resolveLocalAgentUtmCampaign,
   sanitizeSearchQuery,
   sanitizeV2EntityId,
   sanitizeV2ShortText,
@@ -6496,5 +6499,231 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
       );
       assert.equal(ev.properties.workspace_id ?? null, null);
     }
+  });
+});
+
+describe('local-agent UTM attribution for Cloud URLs', () => {
+  it('resolves canonical mainstream agents, preserves emerging agent slugs, and rejects PII/secrets', () => {
+    assert.equal(resolveLocalAgentUtmCampaign('claude-code/1.2.0'), 'claude');
+    assert.equal(resolveLocalAgentUtmCampaign('Codex CLI'), 'codex');
+    assert.equal(resolveLocalAgentUtmCampaign('WorkBuddy Desktop'), 'workbuddy');
+    assert.equal(resolveLocalAgentUtmCampaign('cursor'), 'cursor');
+    assert.equal(resolveLocalAgentUtmCampaign('OpenCode'), 'opencode');
+    assert.equal(resolveLocalAgentUtmCampaign('antigravity-ide'), 'antigravity');
+    assert.equal(resolveLocalAgentUtmCampaign('Windsurf'), 'windsurf');
+    assert.equal(resolveLocalAgentUtmCampaign('CodeBuddy-CLI'), 'codebuddy-cli');
+    assert.equal(resolveLocalAgentUtmCampaign('Trae Agent'), 'trae_agent');
+    assert.equal(resolveLocalAgentUtmCampaign(''), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign(null), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign(undefined), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign('user@example.com'), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign('https://evil.example/agent'), 'other');
+    assert.equal(resolveLocalAgentUtmCampaign('sk-1234567890abcdef1234567890'), 'other');
+  });
+
+  it('appends UTM params to absolute and relative URLs while preserving hashes and caller-owned utm_source', () => {
+    const editorTagged = appendLocalAgentUtm('https://apps.open-design.ai/editor/p1?session=s1&embed=1#project/p1', {
+      clientName: 'WorkBuddy/1.0',
+      medium: 'mcp',
+      content: 'motion_editor',
+    });
+    const parsedEditor = new URL(editorTagged);
+    assert.equal(parsedEditor.pathname, '/editor/p1');
+    assert.equal(parsedEditor.hash, '#project/p1');
+    assert.equal(parsedEditor.searchParams.get('session'), 's1');
+    assert.equal(parsedEditor.searchParams.get('embed'), '1');
+    assert.equal(parsedEditor.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(parsedEditor.searchParams.get('utm_medium'), 'mcp');
+    assert.equal(parsedEditor.searchParams.get('utm_campaign'), 'workbuddy');
+    assert.equal(parsedEditor.searchParams.get('utm_content'), 'motion_editor');
+
+    const relativeTagged = appendLocalAgentUtm('/mcp-setup?host=mcp', {
+      clientName: 'workbuddy',
+      medium: 'connect_guide',
+      content: 'connect_guide',
+    });
+    assert.equal(
+      relativeTagged,
+      '/mcp-setup?host=mcp&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=workbuddy&utm_content=connect_guide',
+    );
+
+    const existingForeign = 'https://apps.open-design.ai/explore?utm_source=twitter&utm_campaign=launch';
+    assert.equal(
+      appendLocalAgentUtm(existingForeign, {
+        clientName: 'codex',
+        medium: 'mcp',
+        content: 'explore',
+      }),
+      existingForeign,
+    );
+  });
+
+  it('tags external MCP preview URLs with client identity while excluding internal pilot_turn and web callers', async () => {
+    assert.deepEqual(
+      resolveExternalMcpUtm(
+        { authMethod: 'oauth_bearer', entry: 'mcp', clientId: 'oauth-client-1' },
+        { clientName: 'WorkBuddy' },
+        'motion_editor',
+      ),
+      { clientName: 'WorkBuddy', medium: 'mcp', content: 'motion_editor' },
+    );
+    assert.equal(
+      resolveExternalMcpUtm(
+        { authMethod: 'pilot_turn', entry: 'mcp', clientId: 'pilot' },
+        { clientName: 'codex' },
+        'motion_editor',
+      ),
+      undefined,
+    );
+    assert.equal(
+      resolveExternalMcpUtm(
+        { authMethod: 'session_cookie', entry: 'web', clientId: null },
+        undefined,
+        'templates',
+      ),
+      undefined,
+    );
+
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+    const fakeProject = {
+      id: randomUUID(),
+      sessionId: randomUUID(),
+      revision: 'rev-1',
+      currentVersionId: 'ver-1',
+    };
+    const ports = createMcpDomainPorts({
+      db: {} as Database,
+      storage: {} as StoragePort,
+      config,
+      runtimeRoot: process.cwd(),
+      authStore: new InMemoryAuthStore(),
+      workspace: {
+        getCatalog: async () => ({ activeId: fakeProject.id }),
+        getProject: async () => fakeProject,
+        selectProject: async () => fakeProject,
+      } as never,
+      history: {} as never,
+      files: {} as never,
+      assets: {} as never,
+      assetNames: {} as never,
+      exports: {} as never,
+      workRounds: {} as never,
+      archives: {} as never,
+      catalog: {} as never,
+      importAssets: {} as never,
+      gateway: new MockModelGateway(),
+      mediaJobs: {} as never,
+    });
+    const dispatcher = new McpToolDispatcher(config, ports);
+    const externalAuth: AuthContext = {
+      workspaceId: randomUUID(),
+      userId: randomUUID(),
+      role: 'editor',
+      scopes: ['projects:read', 'projects:write', 'mcp:tools'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      clientId: 'oauth-fallback',
+    };
+    const pilotAuth: AuthContext = {
+      ...externalAuth,
+      authMethod: 'pilot_turn',
+    };
+
+    const extTemplates = await dispatcher.dispatch(
+      'openmotion_open_preview',
+      { target: 'templates' },
+      { auth: externalAuth, clientName: 'WorkBuddy', supportsMcpAppsUi: false },
+    );
+    assert.equal(extTemplates.isError, undefined);
+    const extTemplatesUrl = new URL(String(extTemplates.structuredContent?.previewUrl ?? ''));
+    assert.equal(extTemplatesUrl.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(extTemplatesUrl.searchParams.get('utm_medium'), 'mcp');
+    assert.equal(extTemplatesUrl.searchParams.get('utm_campaign'), 'workbuddy');
+    assert.equal(extTemplatesUrl.searchParams.get('utm_content'), 'templates');
+
+    const extProject = await dispatcher.dispatch(
+      'openmotion_open_preview',
+      { projectId: fakeProject.id },
+      { auth: externalAuth, clientName: 'claude-code', supportsMcpAppsUi: false },
+    );
+    assert.equal(extProject.isError, undefined, JSON.stringify(extProject));
+    const extProjectPreviewUrl = new URL(String(extProject.structuredContent?.previewUrl ?? ''));
+    const extProjectSessionUrl = new URL(String(extProject.structuredContent?.sessionUrl ?? ''));
+    assert.equal(extProjectPreviewUrl.searchParams.get('utm_source'), 'local_agent');
+    assert.equal(extProjectPreviewUrl.searchParams.get('utm_campaign'), 'claude');
+    assert.equal(extProjectPreviewUrl.searchParams.get('utm_content'), 'motion_editor');
+    assert.equal(extProjectPreviewUrl.hash, `#project/${fakeProject.id}`);
+    assert.equal(extProjectSessionUrl.searchParams.get('utm_campaign'), 'claude');
+
+    const pilotProject = await dispatcher.dispatch(
+      'openmotion_open_preview',
+      { projectId: fakeProject.id },
+      { auth: pilotAuth, clientName: 'pilot', supportsMcpAppsUi: false },
+    );
+    assert.equal(pilotProject.isError, undefined);
+    const pilotProjectUrl = new URL(String(pilotProject.structuredContent?.previewUrl ?? ''));
+    assert.equal(pilotProjectUrl.searchParams.get('utm_source'), null);
+    assert.equal(pilotProjectUrl.searchParams.get('utm_campaign'), null);
+  });
+
+  it('redirects /connect/guide HTML visits to /mcp-setup with local-agent UTM while preserving host and caller UTM', async () => {
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+    const { app } = createApiApp({
+      config,
+      db: {} as Database,
+      storage: {} as StoragePort,
+      queues: { enqueueRender: async () => ({ jobId: 'j1' }), enqueueMediaGenerate: async () => ({ jobId: 'j2' }) } as unknown as ApiQueuesPort,
+      eventBus: { publish: async () => {} } as unknown as ApiEventBusPort,
+      authStore: new InMemoryAuthStore(),
+      authCache: new InMemoryAuthCache(),
+      gateway: new MockModelGateway(),
+      disableWelcomeBootstrap: true,
+    });
+
+    const codexRes = await app.request('/connect/guide?host=codex', {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(codexRes.status, 302);
+    assert.equal(
+      codexRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=codex&utm_content=connect_guide',
+    );
+
+    const workbuddyRes = await app.request('/connect/guide?host=workbuddy', {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(workbuddyRes.status, 302);
+    assert.equal(
+      workbuddyRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=local_agent&utm_medium=connect_guide&utm_campaign=workbuddy&utm_content=connect_guide',
+    );
+
+    const foreignUtmRes = await app.request('/connect/guide?host=codex&utm_source=partner&utm_campaign=q4', {
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+    });
+    assert.equal(foreignUtmRes.status, 302);
+    assert.equal(
+      foreignUtmRes.headers.get('location'),
+      '/mcp-setup?host=codex&utm_source=partner&utm_campaign=q4',
+    );
   });
 });

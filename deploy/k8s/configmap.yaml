@@ -10,6 +10,7 @@ metadata:
 data:
   # Core service
   NODE_ENV: "production"
+  APP_DEPLOYMENT_MODE: "cloud"
   APP_PUBLIC_ORIGIN: "https://motion.example.com"
   PREVIEW_PUBLIC_ORIGIN: "https://preview.openmotion.example.com"
   PREVIEW_TOKEN_TTL_SEC: "900"

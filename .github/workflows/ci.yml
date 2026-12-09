@@ -3,7 +3,7 @@ name: OpenGame checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, cloud/main]
   workflow_dispatch:
   workflow_call:
 
@@ -105,9 +105,9 @@ jobs:
     name: Source checks
     needs: policy
     if: needs.policy.outputs.full == 'true' || needs.policy.outputs.game_rules == 'true'
-    # Same-repository PRs into cloud/main or the OpenDesign 2.0 integration branch may read the SDK archives during CI.
+    # Same-repository PRs into cloud/main or the OpenDesign 2.0 integration branch, plus cloud/main pushes, may read the SDK archives during CI.
     environment: &ci-environment
-      name: ${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository && 'opengame-ci-npm' || 'opengame-ci-public' }}
+      name: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -121,7 +121,7 @@ jobs:
       - &warp-tarballs
         name: Fetch the two locked SDK tarballs
         id: warp
-        if: github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)
         # Run the inline fetch outside the checkout, using the runner's isolated interpreter.
         shell: /usr/bin/python3 -I {0}
         working-directory: ${{ runner.temp }}
@@ -520,26 +520,111 @@ jobs:
           node --test tests/platform-export.test.ts tests/caption-export.test.ts
           node tests/platform-export-browser.mjs "$RUNNER_TEMP/platform-export"
 
+  cloud:
+    name: Cloud backend & migrations
+    needs: policy
+    if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main'))
+    environment: *ci-environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: opengame_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d opengame_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - *warp-tarballs
+      - name: Setup pinned Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          # Keep internal npm tarballs on the ephemeral runner.
+          package-manager-cache: false
+      - name: Install locked dependencies
+        shell: bash
+        env: *ci-install-env
+        run: *ci-install
+      - name: Build regression inputs
+        run: |
+          npm run build:studio
+          npm run build:tracking
+      - name: Cache apt archives for FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cloud-ffmpeg-apt
+          key: ${{ runner.os }}-cloud-ffmpeg-apt-v1
+      - name: Install FFmpeg for media worker tests
+        run: |
+          if dpkg-query -W -f='${Status}\n' ffmpeg 2>/dev/null | grep -qx 'install ok installed'; then
+            ffmpeg -version | head -n 1
+            ffprobe -version | head -n 1
+            exit 0
+          fi
+          APT_CACHE_DIR="$RUNNER_TEMP/cloud-ffmpeg-apt"
+          mkdir -p "$APT_CACHE_DIR/partial"
+          if compgen -G "$APT_CACHE_DIR/*.deb" > /dev/null; then
+            sudo dpkg -i "$APT_CACHE_DIR"/*.deb || sudo apt-get install -f -y --no-install-recommends
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              -o Dir::Cache::archives="$APT_CACHE_DIR" \
+              ffmpeg
+            sudo rm -f "$APT_CACHE_DIR"/lock "$APT_CACHE_DIR"/partial/* 2>/dev/null || true
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+      - name: Run PostgreSQL migrations & cloud suite
+        env:
+          APP_TELEMETRY: '0'
+          HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
+          HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/opengame_test
+          OPENMOTION_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/opengame_test
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/opengame_test
+        run: |
+          npm run db:migrate
+          npm run test:cloud
+
   # Keep the existing required check while every independent lane runs in parallel.
   standalone:
     if: ${{ always() }}
-    needs: [policy, checks, platform-reliability, studio, distribution]
+    needs: [policy, checks, cloud, platform-reliability, studio, distribution]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every validation lane
         env:
           VALIDATION_RESULTS: ${{ toJSON(needs) }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           node --input-type=module <<'NODE'
           const results = JSON.parse(process.env.VALIDATION_RESULTS);
           const { full, game_rules: gameRules } = results.policy?.outputs ?? {};
           if (full !== 'true' && full !== 'false') throw new Error('Missing or invalid full scope from policy');
           if (gameRules !== 'true' && gameRules !== 'false') throw new Error('Missing or invalid game rules scope from policy');
-          for (const job of ['policy', 'checks', 'platform-reliability', 'studio', 'distribution']) {
+          const cloudTarget =
+            (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/cloud/main') ||
+            (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'cloud/main');
+          for (const job of ['policy', 'checks', 'cloud', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const prPlatform = job === 'platform-reliability' && process.env.GITHUB_EVENT_NAME === 'pull_request';
-            const required = job === 'policy' || (job === 'checks' && gameRules === 'true') || (full === 'true' && !prPlatform);
+            const required =
+              job === 'policy' ||
+              (job === 'checks' && gameRules === 'true') ||
+              (job === 'cloud' ? full === 'true' && cloudTarget : full === 'true' && !prPlatform);
             const expected = required ? 'success' : 'skipped';
             if (result !== expected) {
               console.error(`${job}: expected ${expected}, received ${result ?? 'missing'}`);

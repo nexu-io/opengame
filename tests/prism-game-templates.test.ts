@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, get as httpGet } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
 import { mediaDigest } from '../shared/repository-media.ts';
+import { slimGameCardsForLocale } from '../shared/game-gallery.ts';
 import { prismCatalogUrl, prismPublicOrigin } from '../shared/prism-publication.ts';
 import { GameProjects, gameHttp, gameProjectsFor } from '../game-projects.ts';
 import { getPrismGameRelease, prismGameCover, setPrismPublicationIndex, syncPrismGameTemplates, withPinnedPrismGame } from '../shared/prism-game-templates.ts';
@@ -1149,4 +1151,89 @@ test('the Redis publication index expires records and separates Prism environmen
   assert.deepEqual(calls, [[`om:prism-game:publication:dev:${id}`, 'https://r.example.test/versions/v1/main.json', 'EX', PRISM_PUBLICATION_INDEX_TTL_SEC]]);
   assert.equal(await index.lookup('dev', id), 'https://r.example.test/versions/v1/main.json');
   assert.equal(await index.lookup('prod', id), undefined);
+});
+
+test('slimGameCardsForLocale trims i18n to the active locale and GET /games?locale= serves gzipped slim cards', async t => {
+  const sample = [
+    {
+      id: 'sample-a',
+      i18n: {
+        'zh-CN': { title: '中文标题', description: '中文简介' },
+        zh: { title: '中文', description: '简介' },
+        ja: { title: '日本語', description: '説明' },
+        fr: { title: 'Français', description: 'Description' },
+      },
+    },
+    {
+      id: 'sample-b',
+      i18n: {
+        ja: { title: '日本語のみ', description: '説明' },
+      },
+    },
+  ];
+  const slimmed = slimGameCardsForLocale(sample, 'zh-CN');
+  assert.deepEqual(Object.keys(slimmed[0].i18n ?? {}).sort(), ['zh', 'zh-CN']);
+  assert.equal('i18n' in slimmed[1], false);
+  assert.equal(Object.keys(slimGameCardsForLocale(sample)[0].i18n ?? {}).length, 4);
+
+  const workspace = await mkdtemp(path.join(tmpdir(), 'games-locale-slim-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const service = gameProjectsFor(workspace);
+  service.templates = path.join(workspace, 'templates');
+  await mkdir(path.join(service.templates, 'demo-locale'), { recursive: true });
+  await writeFile(path.join(service.templates, 'demo-locale', 'index.html'), '<canvas></canvas>');
+  await writeFile(path.join(service.templates, 'demo-locale', 'game.json'), JSON.stringify({
+    id: 'demo-locale',
+    title: 'Locale Demo',
+    description: 'English desc',
+    genre: 'casual',
+    status: 'published',
+    i18n: {
+      'zh-CN': { title: '本地化示例', description: '中文描述' },
+      ja: { title: 'ロケールデモ', description: '日本語説明' },
+      ko: { title: '로케일 데모', description: '한국어 설명' },
+    },
+  }));
+
+  const server = createServer((req, res) => {
+    void gameHttp(req, res, new URL(req.url!, 'http://localhost'), workspace, async () => ({})).then(handled => {
+      if (!handled) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const { port } = server.address() as AddressInfo;
+
+  const request = (urlPath: string, encoding: string) => new Promise<{ status: number; encoding?: string; body: Buffer }>((resolve, reject) => {
+    const req = httpGet({ host: '127.0.0.1', port, path: urlPath, headers: { 'Accept-Encoding': encoding } }, res => {
+      const chunks: Buffer[] = [];
+      res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => resolve({
+        status: res.statusCode ?? 0,
+        encoding: typeof res.headers['content-encoding'] === 'string' ? res.headers['content-encoding'] : undefined,
+        body: Buffer.concat(chunks),
+      }));
+    });
+    req.on('error', reject);
+  });
+
+  const slimRes = await request('/motion-api/games?locale=zh-CN', 'gzip');
+  assert.equal(slimRes.status, 200);
+  assert.equal(slimRes.encoding, 'gzip');
+  const slimBody = JSON.parse(gunzipSync(slimRes.body).toString('utf8'));
+  const slimDemo = slimBody.games.find((game: { id: string }) => game.id === 'demo-locale');
+  assert.ok(slimDemo);
+  assert.deepEqual(Object.keys(slimDemo.i18n), ['zh-CN']);
+
+  const fullRes = await request('/motion-api/games', 'identity');
+  assert.equal(fullRes.status, 200);
+  assert.equal(fullRes.encoding, undefined);
+  const fullBody = JSON.parse(fullRes.body.toString('utf8'));
+  const fullDemo = fullBody.games.find((game: { id: string }) => game.id === 'demo-locale');
+  assert.ok(fullDemo);
+  assert.deepEqual(Object.keys(fullDemo.i18n).sort(), ['ja', 'ko', 'zh-CN']);
 });

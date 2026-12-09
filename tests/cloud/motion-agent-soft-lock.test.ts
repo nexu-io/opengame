@@ -598,3 +598,58 @@ test('OPEND-6424: read-only status projections stay fail-open when the active-tu
   assert.equal(blockedBody.retryable, true);
   assert.equal(renameCalls, 0);
 });
+
+test('OPEND-6424: phase-1 caption writes guard the transcript project while reads and Pilot writes remain available', async () => {
+  let currentAuth = makeAuth('pat');
+  let activeTurn: ActiveProjectAgentTurn | null = { chatId: 'chat-captions', state: 'running' };
+  let lookupUnavailable = false;
+  const { call, dispatched } = createPhase1BridgeApp({
+    getCurrentAuth: () => currentAuth,
+    resolveActiveAgentTurn: async (_auth, projectId) => {
+      if (lookupUnavailable) throw new Error('Turn lookup unavailable');
+      return projectId === PROJECT_ID ? activeTurn : null;
+    },
+    activeProjectId: 'another-project',
+  });
+  for (const command of ['caption_add', 'caption_update', 'caption_toggle']) {
+    for (const tool of ['openmotion_assets_use', 'motion_assets_use', 'openmotion_assets']) {
+      const response = await call(tool, {
+        action: 'transcript',
+        transcript: { command, projectId: PROJECT_ID, compositionPath: 'index.html' },
+      });
+      assert.equal(response.status, 409, command);
+      const body = await response.json();
+      assert.equal(body.code, 'PROJECT_AGENT_ACTIVE');
+      assert.equal(body.applied, false);
+    }
+  }
+  assert.equal(dispatched.length, 0);
+  const nested = { command: 'caption_add', projectId: PROJECT_ID, compositionPath: 'index.html' };
+  const fallback = await call('openmotion_assets_use', {
+    action: 'transcript', projectId: PROJECT_ID, transcript: { command: 'caption_toggle' },
+  });
+  assert.equal(fallback.status, 409);
+  const other = await call('openmotion_assets_use', {
+    action: 'transcript', projectId: PROJECT_ID, transcript: { ...nested, projectId: 'another-project' },
+  });
+  assert.equal(other.status, 200);
+  for (const command of ['caption_tracks', 'caption_export']) {
+    const response = await call('openmotion_assets_use', {
+      action: 'transcript', transcript: { ...nested, command },
+    });
+    assert.equal(response.status, 200);
+  }
+  currentAuth = makeAuth('pilot_turn');
+  assert.equal((await call('openmotion_assets_use', { action: 'transcript', transcript: nested })).status, 200);
+  currentAuth = makeAuth('pat');
+  lookupUnavailable = true;
+  const unavailable = await call('openmotion_assets_use', { action: 'transcript', transcript: nested });
+  assert.equal(unavailable.status, 503);
+  const body = await unavailable.json();
+  assert.equal(body.code, 'AGENT_TURN_CHECK_UNAVAILABLE');
+  assert.equal(body.retryable, true);
+  assert.equal(dispatched.length, 4);
+  lookupUnavailable = false;
+  activeTurn = null;
+  assert.equal((await call('openmotion_assets_use', { action: 'transcript', transcript: nested })).status, 200);
+});

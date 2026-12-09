@@ -70,21 +70,21 @@ const loadingGameCards = Array.from({ length: exploreGameLimit }, (_, index) => 
 export const ExploreGameTemplates = memo(function ExploreGameTemplates({ onOpenGame }: { onOpenGame: (id?: string, view?: 'templates') => void }) {
   const { t, locale } = useI18n();
   const [catalog, setCatalog] = useState<typeof fallbackGameCatalog | null>(null);
-  const loadedRef = useRef(false);
+  const loadedLocaleRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (loadedRef.current) return;
+    if (loadedLocaleRef.current === locale) return;
     let active = true;
-    void gameApi.catalog().then(({ games, templateSource }) => {
+    void gameApi.catalog(locale).then(({ games, templateSource }) => {
       if (active) {
-        loadedRef.current = true;
+        loadedLocaleRef.current = locale;
         setCatalog(games.length || templateSource === 'prism' ? [...communityGames, ...games] : fallbackGameCatalog);
       }
     }).catch(() => {
       if (active) setCatalog(fallbackGameCatalog);
     });
     return () => { active = false; };
-  }, []);
+  }, [locale]);
 
   const gamesByTab = useMemo(() => {
     if (!catalog) return null;
@@ -395,6 +395,7 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
   const focusedRef = useRef(false);
   const manualPauseUntilRef = useRef(0);
   const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
+  const [activeClipId, setActiveClipId] = useState<string | null>(null);
 
   useEffect(() => {
     void ensureLocaleNamespaces(locale, ['model-hub']);
@@ -474,40 +475,47 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
     onOpenCollection(SEEDANCE_2_5_HUB_ID);
   };
 
-  const renderCard = (clip: typeof seedanceShowcaseClips[number], clone: boolean) => (
-    <Button
-      key={clone ? `${clip.id}-clone` : clip.id}
-      type="button"
-      variant="plain"
-      className="om-fable-marquee-card"
-      data-marquee-clone={clone ? 'true' : undefined}
-      aria-hidden={clone || undefined}
-      tabIndex={clone ? -1 : undefined}
-      onClick={() => onNavigate(clip.destination, clip.prompt)}
-    >
-      <span className="om-fable-marquee-media">
-        {inView && !reducedMotion ? (
-          <video
-            src={clip.video}
-            poster={clip.poster}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-          />
-        ) : (
-          <img src={clip.poster} alt="" loading="lazy" decoding="async" />
-        )}
-      </span>
-      <span className="om-fable-marquee-scrim" aria-hidden="true" />
-      <span className="om-fable-marquee-play" aria-hidden="true">{actionLabel}</span>
-      <span className="om-fable-marquee-caption">
-        <strong>{t(clip.title)}</strong>
-        <span className="om-fable-marquee-chip">{t(clip.category)}</span>
-      </span>
-    </Button>
-  );
+  const renderCard = (clip: typeof seedanceShowcaseClips[number], clone: boolean) => {
+    const playClip = !clone && inView && !reducedMotion && activeClipId === clip.id;
+    return (
+      <Button
+        key={clone ? `${clip.id}-clone` : clip.id}
+        type="button"
+        variant="plain"
+        className="om-fable-marquee-card"
+        data-marquee-clone={clone ? 'true' : undefined}
+        aria-hidden={clone || undefined}
+        tabIndex={clone ? -1 : undefined}
+        onPointerEnter={clone ? undefined : () => setActiveClipId(clip.id)}
+        onPointerLeave={clone ? undefined : () => setActiveClipId(current => (current === clip.id ? null : current))}
+        onFocus={clone ? undefined : () => setActiveClipId(clip.id)}
+        onBlur={clone ? undefined : () => setActiveClipId(current => (current === clip.id ? null : current))}
+        onClick={() => onNavigate(clip.destination, clip.prompt)}
+      >
+        <span className="om-fable-marquee-media">
+          {playClip ? (
+            <video
+              src={clip.video}
+              poster={clip.poster}
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="metadata"
+            />
+          ) : (
+            <img src={clip.poster} alt="" loading="lazy" decoding="async" />
+          )}
+        </span>
+        <span className="om-fable-marquee-scrim" aria-hidden="true" />
+        <span className="om-fable-marquee-play" aria-hidden="true">{actionLabel}</span>
+        <span className="om-fable-marquee-caption">
+          <strong>{t(clip.title)}</strong>
+          <span className="om-fable-marquee-chip">{t(clip.category)}</span>
+        </span>
+      </Button>
+    );
+  };
 
   return (
     <section ref={sectionRef} className="om-fable-marquee-banner" data-theme="seedance" aria-labelledby="explore-seedance-banner">

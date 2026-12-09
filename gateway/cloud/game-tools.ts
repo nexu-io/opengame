@@ -329,7 +329,8 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         if ((error as Error).message === 'CONVERSATION_NOT_FOUND') return false;
         throw error;
       }
-      const input = chat.remote?.activeInput;
+      // A turn that has ended keeps its input recorded until the next message settles it (OPEND-6671).
+      const input = chat.state === 'running' ? chat.remote?.activeInput : undefined;
       return Boolean(input && !input.stopRequested && input.requestId === claims.turnId);
     },
 

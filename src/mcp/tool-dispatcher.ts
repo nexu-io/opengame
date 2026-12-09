@@ -82,6 +82,10 @@ import {
 // Injected Domain Service Ports (Wired to Wave 2B Services in Wave 2C)
 // ---------------------------------------------------------------------------
 
+export interface McpToolCallMeta {
+  readonly clientName?: string;
+}
+
 export interface McpDomainPorts {
   publishApprovals?: PublishApprovals;
   customizeGame?: (owner: { workspaceId: string; userId: string }, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -91,14 +95,14 @@ export interface McpDomainPorts {
   componentFiles?: MotionComponentFiles;
   projects?: {
     getProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    createProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    editProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    openPreview(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    createProject(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
+    editProject(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
+    openPreview(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
     manageProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   };
   versions?: {
     listVersions(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    restoreVersion(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    restoreVersion(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   exports?: {
     exportRequest(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -941,7 +945,9 @@ export class McpToolDispatcher {
         if (!this.ports.projects) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
         }
-        return this.ports.projects.createProject(auth, args);
+        return this.ports.projects.createProject(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_edit_project': {
@@ -949,7 +955,9 @@ export class McpToolDispatcher {
         if (!this.ports.projects) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
         }
-        return this.ports.projects.editProject(auth, args);
+        return this.ports.projects.editProject(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_open_preview': {
@@ -971,7 +979,9 @@ export class McpToolDispatcher {
         ) {
           effectiveArgs.sessionId = ctx.boundSessionId;
         }
-        return this.ports.projects.openPreview(auth, effectiveArgs);
+        return this.ports.projects.openPreview(auth, effectiveArgs, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_import_assets': {
@@ -996,7 +1006,9 @@ export class McpToolDispatcher {
         if (!this.ports.versions) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Version service is not wired', { status: 503, applied: false });
         }
-        return this.ports.versions.restoreVersion(auth, args);
+        return this.ports.versions.restoreVersion(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+        });
       }
 
       case 'openmotion_export_request': {

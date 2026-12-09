@@ -218,6 +218,44 @@ it('recovers the shared Motion shelf after a cold catalog followed by a failed r
   } finally { vi.useRealTimers(); }
 });
 
+it('stops after the first template-catalog page when firstPageOnly is true and upgrades to full catalog when disabled', async () => {
+  const pageTwoItem = { ...items[1], id: 'page-2-item', title: 'Page Two Item' };
+  const requests: Array<{ offset: string | null; limit: string | null }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const url = new URL(input, location.origin);
+    requests.push({ offset: url.searchParams.get('offset'), limit: url.searchParams.get('limit') });
+    if (url.searchParams.get('offset') === '0') {
+      return Response.json({ items: [items[0]], next: 1, total: 2, catalogVersion: 'paged-v1' });
+    }
+    return Response.json({ items: [pageTwoItem], next: null, total: 2, catalogVersion: 'paged-v1' });
+  }));
+  function Shelf({ firstPageOnly }: { firstPageOnly: boolean }) {
+    const { catalog } = useCoveredTemplates('en', true, { covered: true, firstPageOnly, firstPageSize: 24 });
+    return <output>{JSON.stringify(catalog?.map(item => item.id) ?? null)}</output>;
+  }
+  const readIds = () => JSON.parse(host.querySelector('output')!.textContent!);
+  setSwrCacheEnabledForTests(true);
+  clearAllSwrCache();
+  try {
+    await act(async () => root.render(<Shelf firstPageOnly />));
+    expect(requests).toEqual([{ offset: '0', limit: '24' }]);
+    expect(readIds()).toEqual([items[0].id]);
+    expect(readCachedCoveredTemplates('en', true)).toBeNull();
+
+    await act(async () => root.render(<Shelf firstPageOnly={false} />));
+    expect(requests).toEqual([
+      { offset: '0', limit: '24' },
+      { offset: '0', limit: '24' },
+      { offset: '1', limit: '60' },
+    ]);
+    expect(readIds()).toEqual([items[0].id, 'page-2-item']);
+    expect(readCachedCoveredTemplates('en', true)?.items.map(item => item.id)).toEqual([items[0].id, 'page-2-item']);
+  } finally {
+    clearAllSwrCache();
+    setSwrCacheEnabledForTests(null);
+  }
+});
+
 it('finds multilingual and misspelled queries in later catalog pages', async () => {
   const later = { ...items[0], id: 'later', title: 'Talking Head Animation' };
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {

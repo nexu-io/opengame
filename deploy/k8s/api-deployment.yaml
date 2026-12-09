@@ -61,6 +61,11 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: NODE_ENV
+            - name: APP_DEPLOYMENT_MODE
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_DEPLOYMENT_MODE
             - name: APP_PUBLIC_ORIGIN
               valueFrom:
                 configMapKeyRef:
@@ -347,6 +352,24 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: ALLOW_DOH_FAKEIP_FALLBACK
+            - name: PAT_AUTH_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: PAT_AUTH_ENABLED
+                  optional: true
+            - name: APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE
+                  optional: true
+            - name: APP_GAME_ARCHIVE_IMPORT_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_GAME_ARCHIVE_IMPORT_ENABLED
+                  optional: true
             - name: HISTORY_COALESCE_WINDOW_MS
               valueFrom:
                 configMapKeyRef:

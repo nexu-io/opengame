@@ -45,7 +45,6 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
 }) {
   const { locale, t, formatNumber } = useI18n();
   const { openLibrary, workspace, switchingDisabled, guestMode, startGuestSignIn } = useWorkspaceChrome();
-  const { catalog, firstPage, failed, retry } = useCoveredTemplates(locale, true, { showFirstPage: true, covered: false });
   const [collection, setCollection] = useState<TemplateCollection | null>(null);
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<GalleryFilters>({});
@@ -58,6 +57,20 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
   const [compareWithout, setCompareWithout] = useState('');
   const [priority, setPriority] = useState<string | null>(null);
   const [story, setStory] = useState<{ series: BrandSeries; trigger: HTMLButtonElement } | null>(null);
+  const needsFullCatalog = maxItems == null
+    || expanded
+    || collection !== null
+    || Boolean(query.trim())
+    || draft !== null
+    || Object.values(filters).some(values => Boolean(values?.length))
+    || sort !== 'recommended'
+    || Boolean(compareWithout);
+  const { catalog, firstPage, failed, retry } = useCoveredTemplates(locale, true, {
+    showFirstPage: true,
+    covered: false,
+    firstPageOnly: !needsFullCatalog,
+    firstPageSize: !needsFullCatalog && maxItems != null ? Math.max(maxItems * 3, 24) : 60,
+  });
   const integration = useRef<IntegrationInfo | null>(null);
   const controls = useRef<HTMLDivElement>(null);
   const { toasts, showToast, dismissToast } = useToast();

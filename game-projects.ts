@@ -14,7 +14,7 @@ import { shelfGameTuning } from './gateway/cloud/shelf/game-tuning.ts';
 import { gzip, inflateSync } from 'node:zlib';
 import { promisify } from 'node:util';
 import { communityGames, lookupCommunityShowcaseDetail } from './shared/community-games.ts';
-import { gameCardUrls, gameGalleryPage } from './shared/game-gallery.ts';
+import { gameCardUrls, gameGalleryPage, slimGameCardsForLocale } from './shared/game-gallery.ts';
 import { activePrismGameIds, cloudPrismGameCacheDir, getPrismGameRelease, isGamePublicationId, unpreparedPrismCard, withPinnedPrismGame, type PrismGameRelease } from './shared/prism-game-templates.ts';
 import { foldProjectName, portableNameProblem } from './shared/project-name.ts';
 import { randomUUID, createHash } from 'node:crypto';
@@ -6987,7 +6987,16 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
       catch (error) { if (error instanceof RangeError) return json(400, { error: error.message }); throw error; }
     }
     if (!parts.length) {
-      if (req.method === 'GET') return json(200, await service.catalog());
+      if (req.method === 'GET') {
+        const locale = url.searchParams.get('locale')?.trim() || '';
+        const rawCatalog = await service.catalog();
+        const payload = locale ? { ...rawCatalog, games: slimGameCardsForLocale(rawCatalog.games, locale) } : rawCatalog;
+        if (!/(?:^|,)\s*gzip\s*(?:,|$)/i.test(req.headers['accept-encoding'] ?? '')) return json(200, payload);
+        const body = await gzipBody(JSON.stringify(payload));
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'private, no-store', Vary: 'Accept-Encoding' });
+        res.end(body);
+        return true;
+      }
       if (req.method === 'POST') {
         const created = await createSinglePlayerGame(service, await input(req, LIMIT));
         await service.markStudioOrigin(created.game.id);

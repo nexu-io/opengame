@@ -57,6 +57,11 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: NODE_ENV
+            - name: APP_DEPLOYMENT_MODE
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_DEPLOYMENT_MODE
             - name: LOG_LEVEL
               valueFrom:
                 configMapKeyRef:

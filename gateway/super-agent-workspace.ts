@@ -210,6 +210,13 @@ async function shelfProjectOfGame(storeDir: string, gameId: string): Promise<str
   return (await gameProjectsFor(storeDir).shelfProject(gameId).catch(() => undefined))?.projectId;
 }
 
+/** The Shelf project of a design project in this data directory, when it keeps its files there. */
+async function shelfProjectOfDesign(storeDir: string, designId: string): Promise<string | undefined> {
+  if (!gameShelf()) return undefined;
+  const { designProjectsFor } = await import('../design-projects.ts');
+  return designProjectsFor(storeDir).shelfProject(designId).catch(() => undefined);
+}
+
 export interface SnapshotFileEntry {
   sha256: string;
   sizeBytes: number;
@@ -968,6 +975,18 @@ export async function resolveBrowsableRoots(
     if (!allowCustomRoots && candidate.kind === 'custom') return;
     const resolved = path.resolve(candidate.dir);
     if (seenDirs.has(resolved)) return;
+    let shelfProjectId = candidate.shelfProjectId;
+    if (!shelfProjectId && candidate.kind === 'game' && candidate.key.startsWith('game:')) {
+      shelfProjectId = await shelfProjectOfGame(storeDir, candidate.key.slice('game:'.length));
+    } else if (!shelfProjectId && candidate.kind === 'design' && candidate.key.startsWith('design:')) {
+      shelfProjectId = await shelfProjectOfDesign(storeDir, candidate.key.slice('design:'.length));
+    }
+    if (shelfProjectId) {
+      // Cloud diskless Shelf-backed game/design projects have no local directory on the API pod's disk.
+      seenDirs.add(resolved);
+      roots.push({ ...candidate, dir: resolved, shelfProjectId });
+      return;
+    }
     const st = await lstat(resolved).catch(() => null);
     if (!st || st.isSymbolicLink() || !st.isDirectory()) return;
     seenDirs.add(resolved);
@@ -988,11 +1007,6 @@ export async function resolveBrowsableRoots(
     for (const r of collectTaskProjectRoots(storeDir, chat)) {
       await pushRoot(r);
     }
-  }
-  for (const root of roots) {
-    if (root.kind !== 'game' || !root.key.startsWith('game:')) continue;
-    const shelfProjectId = await shelfProjectOfGame(storeDir, root.key.slice('game:'.length));
-    if (shelfProjectId) root.shelfProjectId = shelfProjectId;
   }
 
   if (allowCustomRoots && fallbackRepoDir && fallbackRepoDir.trim()) {

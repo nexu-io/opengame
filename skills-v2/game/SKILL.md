@@ -32,7 +32,7 @@ Build, iterate, and verify playable HTML5 browser games using the active host's 
    - Pure copy, title, tuning, or cover-only edits skip redundant gameplay re-testing when playable source files did not change.
 5. **Cover, summary & delivery:**
    - Capture a clean gameplay cover (`1280×720` landscape or `720×1280` portrait) into `assets/cover.png` and register it (skip gracefully only if screenshot capture fails).
-   - Update metadata (title, controls, genre, orientation) and populate the concise game summary (core highlights + verified screenshots) for downstream cross-artifact reuse, then set status ready.
+   - Update metadata (title, description, controls, genre, orientation) and verified gameplay screenshots for downstream cross-artifact reuse, then set status ready.
    - Publish to workspace market or public channels **only** when explicitly requested (and route external platform ports through the `publish` skill).
 
 ## 3. Hard pre-read triggers for Tier-3 references (20% specialized branches)
@@ -42,6 +42,7 @@ Read the matching reference **before authoring** whenever a condition below appl
 | Trigger condition | Mandatory reference to read first |
 | --- | --- |
 | Commercial IP cleanup, de-templating, or store-ready original remake | [Original Remake & Provenance](references/game-original-remake.md) |
+| AI-drawn Remix theme skin or hero customization on an owned template copy | [Remix Theme & Hero Customization](references/game-remix-customize.md) |
 | 9:16 portrait minigame (WeChat/Douyin/mobile single-thumb) | [Portrait Minigames](references/game-portrait-minigame.md) |
 | 9:16 Playable Ad (instant hook, CTA end-card, ad-network constraints) | [Playable Ads](references/game-playable-ad.md) |
 | In-game ads, rewarded video, or cross-platform Game SDK integration | [Game SDK Integration](references/game-sdk.md) |

@@ -27,6 +27,8 @@ const PHASE1_MOTION_ASSETS_TOOLS = new Set(['openmotion_assets_use', 'openmotion
  * Studio's asset-library import sends) and `install_component` calls `installMotionComponent`.
  */
 const PHASE1_MOTION_ASSETS_WRITE_ACTIONS = new Set(['import_to_project', 'install_component']);
+// The local runtime also supports applying an existing transcript with the captions command.
+const PHASE1_MOTION_CAPTION_WRITE_COMMANDS = new Set(['captions', 'caption_add', 'caption_update', 'caption_toggle']);
 
 /**
  * Decides whether a phase-1 call mutates a Motion project. The name must already be normalized with
@@ -35,7 +37,13 @@ const PHASE1_MOTION_ASSETS_WRITE_ACTIONS = new Set(['import_to_project', 'instal
 export function isPhase1MotionWriteTool(toolName: string, toolArgs: Record<string, unknown>): boolean {
   if (PHASE1_MOTION_WRITE_TOOLS.has(toolName)) return true;
   const action = typeof toolArgs.action === 'string' ? toolArgs.action : '';
-  if (PHASE1_MOTION_ASSETS_TOOLS.has(toolName)) return PHASE1_MOTION_ASSETS_WRITE_ACTIONS.has(action);
+  if (PHASE1_MOTION_ASSETS_TOOLS.has(toolName)) {
+    if (action === 'transcript') {
+      const transcript = phase1MotionToolArguments(toolArgs.transcript);
+      return typeof transcript.command === 'string' && PHASE1_MOTION_CAPTION_WRITE_COMMANDS.has(transcript.command);
+    }
+    return PHASE1_MOTION_ASSETS_WRITE_ACTIONS.has(action);
+  }
   return toolName === 'openmotion_manage_project' && PHASE1_MOTION_MANAGE_WRITE_ACTIONS.has(action);
 }
 
@@ -49,8 +57,12 @@ export function phase1MotionToolArguments(value: unknown): Record<string, unknow
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-/** Project a write targets: the explicit argument, otherwise the caller's active project. */
-export function phase1MotionWriteProjectId(argsObj: Record<string, unknown>, activeProjectId: string): string {
+/** Project a write targets: caption operations use the nested transcript project first. */
+export function phase1MotionWriteProjectId(toolName: string, argsObj: Record<string, unknown>, activeProjectId: string): string {
+  if (PHASE1_MOTION_ASSETS_TOOLS.has(toolName) && argsObj.action === 'transcript') {
+    const transcript = phase1MotionToolArguments(argsObj.transcript);
+    return String(transcript.projectId ?? argsObj.projectId ?? '') || activeProjectId;
+  }
   const explicit = typeof argsObj.projectId === 'string' ? argsObj.projectId.trim() : '';
   return explicit || activeProjectId;
 }

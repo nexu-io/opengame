@@ -1,6 +1,7 @@
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { findLandingScene, findMediaStudio, findTechniqueStudio } from './studio-catalog.ts';
 import { workspacePageName } from './workspace-page-name.ts';
+import { appendLocalAgentUtm, type LocalAgentUtmOptions } from '../tracking/v2/contract.ts';
 
 export { workspacePageName };
 
@@ -44,12 +45,18 @@ export function preservePresentation(target: string, search: string) {
 }
 
 /** Explore opens independently without creating or selecting a project. */
-export function explorePreview(origin: string, options: { embedded?: boolean; presentation?: string } = {}) {
+export function explorePreview(
+  origin: string,
+  options: { embedded?: boolean; presentation?: string; localAgentUtm?: LocalAgentUtmOptions } = {},
+) {
   return workspacePagePreview(origin, 'explore', options);
 }
 
 /** Browsing the library has no project, session or content-version identity. */
-export function templateLibraryPreview(origin: string, options: { embedded?: boolean; presentation?: string } = {}) {
+export function templateLibraryPreview(
+  origin: string,
+  options: { embedded?: boolean; presentation?: string; localAgentUtm?: LocalAgentUtmOptions } = {},
+) {
   return workspacePagePreview(origin, 'templates', options);
 }
 
@@ -62,6 +69,7 @@ export function providerSettingsPreview(
     entry?: string;
     attributeEntry?: boolean;
     modelProvidersEnabled?: boolean;
+    localAgentUtm?: LocalAgentUtmOptions;
   } = {},
 ) {
   return workspacePagePreview(origin, 'providers', options);
@@ -71,7 +79,18 @@ export function resolveProviderSetupEntry(entry?: string): ProviderSetupEntry {
   return (providerSetupEntries as readonly string[]).includes(entry ?? '') ? entry as ProviderSetupEntry : 'agent_providers';
 }
 
-function workspacePagePreview(origin: string, target: 'templates' | 'providers' | 'explore', options: { embedded?: boolean; presentation?: string; entry?: string; attributeEntry?: boolean; modelProvidersEnabled?: boolean }) {
+function workspacePagePreview(
+  origin: string,
+  target: 'templates' | 'providers' | 'explore',
+  options: {
+    embedded?: boolean;
+    presentation?: string;
+    entry?: string;
+    attributeEntry?: boolean;
+    modelProvidersEnabled?: boolean;
+    localAgentUtm?: LocalAgentUtmOptions;
+  },
+) {
   const modelProvidersGated = target === 'providers' && options.modelProvidersEnabled === false;
   const query = new URLSearchParams(target === 'templates' ? { templates: '1' } : undefined);
   if (target === 'providers') {
@@ -90,11 +109,14 @@ function workspacePagePreview(origin: string, target: 'templates' | 'providers' 
   }
   if (options.embedded !== false) query.set('embed', '1');
   const serialized = query.toString();
-  const previewUrl = target === 'providers'
+  const basePreviewUrl = target === 'providers'
     ? `${origin}${modelProvidersGated ? '/settings/models' : '/settings/providers'}${serialized ? `?${serialized}` : ''}`
     : target === 'explore'
       ? `${origin}/explore${serialized ? `?${serialized}` : ''}`
       : `${origin}/?${serialized}`;
+  const previewUrl = options.localAgentUtm
+    ? appendLocalAgentUtm(basePreviewUrl, options.localAgentUtm)
+    : basePreviewUrl;
   const presentation = options.presentation ?? 'foreground';
   const background = presentation === 'background';
   const instructions = target === 'explore'

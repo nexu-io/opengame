@@ -207,6 +207,7 @@ import {
   pilotTurnTokenAccess,
   resumePilotTurn,
   runPilotTurn,
+  type PilotResumeOutcome,
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
@@ -4750,6 +4751,13 @@ export class SuperAgentConversations {
       releaseControl = await this.attachChatControl(id, holdToken);
       const chat = await this.get(id);
       if (isReplay(chat, input.requestId, requestHash)) return this.get(id);
+      // A cloud turn this process let go of because Pilot gave no answer still runs until it is picked up again
+      // (OPEND-6671): a follow-up waits for it rather than cancelling it. Steering still replaces it: the turn below
+      // cancels the earlier input first and sends only once Pilot confirms.
+      if (pilotTurnResumable(chat) && input.followUpBehavior !== 'steer') {
+        if (input.followUpBehavior === 'queue') return await this.enqueueMessage(id, input, runtime.pilotAccess);
+        throw new Error(PILOT_MESSAGES.previousTurnRunning);
+      }
       if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
@@ -4922,16 +4930,19 @@ export class SuperAgentConversations {
       }
 
       startingPilot?.abort.signal.throwIfAborted();
-      if (internalOptions?.consumeQueuedId) {
-        this.queuedPilot.delete(internalOptions.consumeQueuedId);
-        const remaining = (chat.queuedMessages ?? []).filter(item => item.id !== internalOptions.consumeQueuedId);
-        chat.queuedMessages = remaining.length ? remaining : undefined;
-      }
 
       // Preparing the turn may have outlasted the hold taken at the start; another process that took it over since
       // runs the conversation, so this turn does not start. Checked before the turn exists, so nothing is left running.
       if (!(await this.turns.hold(id, holdToken))) throw new Error(TURN_HELD_ELSEWHERE);
       await this.claimUnboundUploads(id, unboundUploads);
+      // A Stop that arrived while waiting above has revoked the turn's grant: the turn must not start with it, and a
+      // queued message it would have sent stays queued (OPEND-6671).
+      startingPilot?.abort.signal.throwIfAborted();
+      if (internalOptions?.consumeQueuedId) {
+        this.queuedPilot.delete(internalOptions.consumeQueuedId);
+        const remaining = (chat.queuedMessages ?? []).filter(item => item.id !== internalOptions.consumeQueuedId);
+        chat.queuedMessages = remaining.length ? remaining : undefined;
+      }
       const activeAgentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
       const startedAt = Date.now();
       const active = this.newActiveTurn(chat, {
@@ -6657,8 +6668,19 @@ export class SuperAgentConversations {
     };
   }
 
-  /** Ends a Pilot turn on what Pilot said about its input. */
-  private async endPilotTurn(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
+  /**
+   * Ends a Pilot turn on what Pilot said about its input. Without an answer from Pilot nothing is concluded: the turn
+   * stays running with its input recorded and its grant kept, and is picked up again later (OPEND-6671).
+   */
+  private async endPilotTurn(active: ActiveSuperAgentChat, outcome: PilotResumeOutcome) {
+    if (outcome.state === 'unreachable') {
+      this.pilotResumeRetryAt.set(active.chat.id, Date.now() + PILOT_RESUME_RETRY_MS);
+      if (active.pilotStop || active.stopped) return;
+      this.updateActivity(active, { phase: 'connecting' }, false);
+      await this.detachPilot(active, false);
+      return;
+    }
+    this.pilotResumeRetryAt.delete(active.chat.id);
     if (outcome.state === 'stopped' || active.stopped) return;
     if (outcome.state === 'idle') {
       const selection = publishTurnAttachment(active);
@@ -6919,17 +6941,7 @@ export class SuperAgentConversations {
   private async followPickedUpPilotTurn(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext) {
     const id = active.chat.id;
     try {
-      const outcome = await resumePilotTurn(active, this.pilotTurnDeps(active, runtime));
-      if (outcome.state === 'unreachable') {
-        // Pilot gave no answer, so nothing is concluded: the turn stays running and is picked up again later.
-        this.pilotResumeRetryAt.set(id, Date.now() + PILOT_RESUME_RETRY_MS);
-        if (active.pilotStop || active.stopped) return;
-        this.updateActivity(active, { phase: 'connecting' }, false);
-        await this.detachPilot(active, false);
-        return;
-      }
-      this.pilotResumeRetryAt.delete(id);
-      await this.endPilotTurn(active, outcome);
+      await this.endPilotTurn(active, await resumePilotTurn(active, this.pilotTurnDeps(active, runtime)));
     } catch (error) {
       if (active.stopped || this.active.get(id) !== active) return;
       await this.stop(id, error instanceof Error ? error.message : 'Agent failed');

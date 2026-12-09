@@ -1280,4 +1280,91 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       else delete (navigator as { doNotTrack?: unknown }).doNotTrack;
     }
   });
+
+  it('propagates local-agent landing UTMs across SPA routes within the same visit, expires on visit rollover, and honors DNT', async () => {
+    const batches: Array<{ device_id: string; events: Array<Record<string, unknown>> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        batches.push(JSON.parse(String(init?.body ?? '{}')));
+        return Response.json({ ok: true });
+      }),
+    );
+
+    configureTrackingV2(v2RuntimeConfig());
+
+    // 1. User lands on Game Studio via WorkBuddy MCP link.
+    const tLanding = new Date(2026, 11, 8, 10, 0, 0);
+    const landed = captureV2AttributionFromLocation(
+      '?game=g_1&utm_source=local_agent&utm_medium=mcp&utm_campaign=workbuddy&utm_content=game_studio',
+      '',
+      tLanding,
+    );
+    expect(landed.utmSource).toBe('local_agent');
+    expect(landed.utmMedium).toBe('mcp');
+    expect(landed.utmCampaign).toBe('workbuddy');
+    expect(landed.utmContent).toBe('game_studio');
+
+    // 2. User navigates inside the SPA to Explore (/explore) and Super Agent (/agent) with empty query string
+    //    within the same 30m visit: visit-scoped UTM propagates to page_viewed automatically.
+    const tExplore = new Date(2026, 11, 8, 10, 5, 0);
+    const exploreAttr = captureV2AttributionFromLocation('', '', tExplore);
+    expect(exploreAttr.utmSource).toBe('local_agent');
+    expect(exploreAttr.utmMedium).toBe('mcp');
+    expect(exploreAttr.utmCampaign).toBe('workbuddy');
+    expect(exploreAttr.utmContent).toBe('game_studio');
+
+    trackV2PageViewed(
+      {
+        page: 'explore',
+        referrer_kind: exploreAttr.referrerKind,
+        utm_source: exploreAttr.utmSource,
+        utm_medium: exploreAttr.utmMedium,
+        utm_campaign: exploreAttr.utmCampaign,
+        utm_content: exploreAttr.utmContent,
+      },
+      { studio: 'none', workType: 'none', arrivalKey: 'explore:home' },
+    );
+    await flushTrackingV2();
+    const exploreProps = batches[0]?.events[0]?.properties as Record<string, unknown>;
+    expect(exploreProps?.page).toBe('explore');
+    expect(exploreProps?.utm_source).toBe('local_agent');
+    expect(exploreProps?.utm_medium).toBe('mcp');
+    expect(exploreProps?.utm_campaign).toBe('workbuddy');
+    expect(exploreProps?.utm_content).toBe('game_studio');
+
+    // 3. A new explicit UTM landing in the same visit replaces the entire visit UTM tuple (no stale campaign bleed).
+    const tGoogle = new Date(2026, 11, 8, 10, 10, 0);
+    const googleAttr = captureV2AttributionFromLocation('?utm_source=google', 'https://www.google.com/', tGoogle);
+    expect(googleAttr.utmSource).toBe('google');
+    expect(googleAttr.utmCampaign).toBeUndefined();
+    const afterGoogle = captureV2AttributionFromLocation('', '', new Date(2026, 11, 8, 10, 12, 0));
+    expect(afterGoogle.utmSource).toBe('google');
+    expect(afterGoogle.utmCampaign).toBeUndefined();
+
+    // 4. After 30m inactivity rollover, visit_id rotates and visit-scoped UTM expires cleanly.
+    const tExpired = new Date(2026, 11, 8, 10, 50, 0);
+    const expiredAttr = captureV2AttributionFromLocation('', '', tExpired);
+    expect(expiredAttr.utmSource).toBeUndefined();
+    expect(expiredAttr.utmCampaign).toBeUndefined();
+    expect(sessionStorage.getItem('od_v2_visit_utm')).toBeNull();
+
+    // 5. DNT=1 writes zero sessionStorage visit UTM and never leaks stale state.
+    const origDnt = Object.getOwnPropertyDescriptor(navigator, 'doNotTrack');
+    Object.defineProperty(navigator, 'doNotTrack', { value: '1', configurable: true });
+    try {
+      const dntLanded = captureV2AttributionFromLocation(
+        '?utm_source=local_agent&utm_medium=mcp&utm_campaign=codex',
+        '',
+        new Date(2026, 11, 8, 11, 0, 0),
+      );
+      expect(dntLanded.utmSource).toBe('local_agent');
+      expect(sessionStorage.getItem('od_v2_visit_utm')).toBeNull();
+      const dntNext = captureV2AttributionFromLocation('', '', new Date(2026, 11, 8, 11, 1, 0));
+      expect(dntNext.utmSource).toBeUndefined();
+    } finally {
+      if (origDnt) Object.defineProperty(navigator, 'doNotTrack', origDnt);
+      else delete (navigator as { doNotTrack?: unknown }).doNotTrack;
+    }
+  });
 });

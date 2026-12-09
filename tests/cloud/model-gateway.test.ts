@@ -954,4 +954,89 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     assert.equal(fourth.plan, 'plus');
     assert.equal(billingRequests, 3);
   });
+
+  it('keeps the paid tier until AMR paid coverage ends, including canceled and past_due subscriptions (OPEND-6571)', async () => {
+    let body: Record<string, unknown> = {};
+    const requestedUrls: string[] = [];
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (url) => {
+        requestedUrls.push(String(url));
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+    const userCtx = { workspaceId: 'ws-6571', appUserId: 'usr-6571' };
+    const periodEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const summaryFor = async (next: Record<string, unknown>, ctx: Parameters<typeof gateway.getBillingSummary>[0] = userCtx) => {
+      body = next;
+      return gateway.getBillingSummary(ctx, { refresh: true });
+    };
+
+    // 1. Active subscription.
+    const active = await summaryFor({
+      membershipTier: 'plus',
+      subscriptionEntitlementStatus: 'active',
+      subscriptionCancelAtPeriodEnd: false,
+      subscriptionCurrentPeriodEnd: periodEnd,
+      totalAvailableCreditsUsd: '20.00',
+    });
+    assert.deepEqual([active.plan, active.mediaEntitlement], ['plus', 'included']);
+
+    // 2. Auto-renew turned off: canceled but still inside the paid period.
+    const canceled = await summaryFor({
+      membershipTier: 'max',
+      subscriptionEntitlementStatus: 'canceled',
+      subscriptionCancelAtPeriodEnd: true,
+      subscriptionCurrentPeriodEnd: periodEnd,
+      totalAvailableCreditsUsd: '80.00',
+    });
+    assert.deepEqual([canceled.plan, canceled.mediaEntitlement], ['max', 'included']);
+
+    // 3. Payment retry grace period.
+    const pastDue = await summaryFor({
+      membershipTier: 'pro',
+      subscriptionEntitlementStatus: 'past_due',
+      subscriptionCurrentPeriodEnd: periodEnd,
+      totalAvailableCreditsUsd: '5.00',
+    });
+    assert.deepEqual([pastDue.plan, pastDue.mediaEntitlement], ['pro', 'included']);
+
+    // 4. Paid coverage ended: AMR omits the tier and the entitlement status.
+    const expired = await summaryFor({
+      membershipTier: null,
+      subscriptionEntitlementStatus: null,
+      totalAvailableCreditsUsd: '0',
+    });
+    assert.deepEqual([expired.plan, expired.mediaEntitlement], ['free', 'not-included']);
+
+    // An inactive entitlement never grants the tier it still carries.
+    const inactive = await summaryFor({
+      membershipTier: 'plus',
+      subscriptionEntitlementStatus: 'inactive',
+      totalAvailableCreditsUsd: '0',
+    });
+    assert.deepEqual([inactive.plan, inactive.mediaEntitlement], ['free', 'not-included']);
+
+    // 5. Legacy Personal subscription not yet bound to a workspace (OPEND-6306),
+    // read through the shared workspace snapshot path.
+    const legacyUnbound = await summaryFor(
+      {
+        membershipTier: 'plus',
+        subscriptionEntitlementStatus: 'canceled',
+        subscriptionCancelAtPeriodEnd: true,
+        subscriptionCurrentPeriodEnd: periodEnd,
+        balanceUsd: '3.00',
+      },
+      { workspaceId: 'ws-6571-shared', externalWorkspaceId: 'amr-ws-6571' },
+    );
+    assert.deepEqual([legacyUnbound.plan, legacyUnbound.mediaEntitlement], ['plus', 'included']);
+    assert.match(requestedUrls.at(-1) ?? '', /\/api\/v1\/workspaces\/amr-ws-6571\/billing\/snapshot$/);
+    assert.ok(requestedUrls.slice(0, -1).every((url) => url.endsWith('/api/internal/billing/summary/usr-6571')));
+  });
 });

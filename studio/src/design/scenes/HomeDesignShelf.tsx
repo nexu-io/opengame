@@ -10,6 +10,7 @@ import { ExploreShelf } from '../../motion/ExploreShelf';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import { optionId, send } from '../../motion/reporting';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
+import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
 import { designClient } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
@@ -32,6 +33,8 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
 }) {
   const { t, locale } = useI18n();
   const { info: integrationInfo } = useIntegrationInfo();
+  const knownCloudGuest = useIsKnownCloudGuest();
+  const accountEpoch = useCloudAccountEpoch();
   const toast = useToast();
   const [scenario, setScenario] = useState<DesignScenarioId | 'all'>('all');
   const [templates, setTemplates] = useState<DesignTemplateSummary[] | null>(null);
@@ -39,8 +42,37 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [remixing, setRemixing] = useState(false);
   const previewTrigger = useRef<HTMLButtonElement | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [nearView, setNearView] = useState(() => typeof IntersectionObserver === 'undefined');
 
   useEffect(() => {
+    if (nearView || knownCloudGuest) return;
+    const node = sectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setNearView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setNearView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '400px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [nearView, knownCloudGuest]);
+
+  useEffect(() => {
+    if (knownCloudGuest || !nearView) {
+      if (knownCloudGuest) {
+        setTemplates(null);
+        setFailed(false);
+      }
+      return;
+    }
     let live = true;
     setTemplates(null);
     setFailed(false);
@@ -48,7 +80,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
       .then(res => { if (live) setTemplates(Array.isArray(res?.items) ? res.items.slice(0, HOME_LIMIT) : []); })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [scenario]);
+  }, [scenario, knownCloudGuest, nearView, accountEpoch]);
 
   const openAll = () => {
     reportCreativeClick('explore', 'explore_feed', 'view_all_templates', { studio: 'design' });
@@ -98,7 +130,9 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     ...SCENARIOS.map(id => [id, findDesignScenario(id)?.label ?? id] as const)];
   const items = templates ?? [];
 
-  return <ExploreShelf<DesignScenarioId | 'all'> title="Design templates" categoriesLabel="Design scenarios" categories={categories} selected={scenario}
+  if (knownCloudGuest) return null;
+
+  return <ExploreShelf<DesignScenarioId | 'all'> sectionRef={sectionRef} title="Design templates" categoriesLabel="Design scenarios" categories={categories} selected={scenario}
     onCategory={next => {
       if (next === scenario) return;
       setScenario(next);

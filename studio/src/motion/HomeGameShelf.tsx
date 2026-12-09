@@ -546,7 +546,7 @@ export function HomeGameShelf({ onOpenGame, onOpenAll }: { onOpenGame: (id: stri
       }
       setCatalog([...byId.values()]);
     };
-    void gameApi.catalog().then(({ games, templateSource }) => {
+    void gameApi.catalog(locale).then(({ games, templateSource }) => {
       updateCatalog(games.length || templateSource === 'prism' ? [...communityGames, ...games] : fallback);
     })
       .catch(() => updateCatalog(fallback));

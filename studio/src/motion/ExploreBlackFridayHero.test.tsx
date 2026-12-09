@@ -21,6 +21,7 @@ vi.mock('../design/scenes/ExploreDesignSection', () => ({ ExploreDesignSection: 
 
 import { BLACK_FRIDAY_CORRIDOR_ARTWORKS } from './blackFridayCorridorArtworks';
 import { ExploreBlackFridaySpotlight } from './ExploreBlackFridaySpotlight';
+import { ExploreSeedanceBanner } from './ExploreStories';
 import { ExploreStudios } from './ExploreStudios';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -266,4 +267,53 @@ it('keeps the featured Motion Studio card still on hover', () => {
   act(() => card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
   expect(card.querySelector('img')).not.toBeNull();
   expect(card.querySelector('video')).toBeNull();
+});
+
+it('keeps ExploreSeedanceBanner marquee cards as lazy poster images until a primary card is hovered or focused', () => {
+  const OriginalIO = globalThis.IntersectionObserver;
+  let ioCallback: IntersectionObserverCallback | null = null;
+  let ioTarget: Element | null = null;
+  class MockIntersectionObserver {
+    constructor(cb: IntersectionObserverCallback) { ioCallback = cb; }
+    observe(target: Element) { ioTarget = target; }
+    unobserve() {}
+    disconnect() {}
+  }
+  globalThis.IntersectionObserver = MockIntersectionObserver as unknown as typeof IntersectionObserver;
+  try {
+    act(() => root.render(
+      <I18nProvider initialLocale="en">
+        <ExploreSeedanceBanner onNavigate={vi.fn()} onOpenCollection={vi.fn()} />
+      </I18nProvider>,
+    ));
+    act(() => {
+      ioCallback?.([{ isIntersecting: true, target: ioTarget! } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+
+    const cards = [...container.querySelectorAll<HTMLButtonElement>('.om-fable-marquee-card')];
+    expect(cards.length).toBeGreaterThan(2);
+    expect(container.querySelectorAll('video')).toHaveLength(0);
+    expect(container.querySelectorAll('.om-fable-marquee-media img').length).toBe(cards.length);
+
+    const primaryCard = cards.find(card => card.getAttribute('data-marquee-clone') !== 'true')!;
+    const cloneCard = cards.find(card => card.getAttribute('data-marquee-clone') === 'true')!;
+
+    act(() => {
+      cloneCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('video')).toHaveLength(0);
+
+    act(() => {
+      primaryCard.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    expect(primaryCard.querySelector('video')).not.toBeNull();
+
+    act(() => {
+      primaryCard.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('video')).toHaveLength(0);
+  } finally {
+    globalThis.IntersectionObserver = OriginalIO;
+  }
 });
