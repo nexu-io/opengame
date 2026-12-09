@@ -60,6 +60,58 @@ test('cleanup preserves original media identity and roles while replacing guide 
   assert.equal((await prepareMediaCleanup({ ...f.inputs(), base: f.tree() }, f.read)).media.length, 0, 'Unchanged media is not reuploaded');
 });
 
+test('cleanup preserves unchanged entry.files mimeType and url while updating rewritten and revised entries', async () => {
+  const f = fixture();
+  const unchangedMd = Buffer.from('# Guide\nNo media links here.\n');
+  const unchangedMdSha = mediaDigest(unchangedMd);
+  const unchangedMdUrl = `https://r.open-design.ai/files/${unchangedMdSha}`;
+  const htmlBytes = f.contents.get(prefix + 'source/preview.html')!;
+  const htmlSha = mediaDigest(htmlBytes);
+  const oldVideoSha = 'b'.repeat(64);
+  f.contents.set(prefix + 'source/motion.md', unchangedMd);
+  const record = JSON.parse(f.contents.get(prefix + 'template.json')!.toString());
+  record.entry.files = [
+    { path: 'motion.md', mimeType: 'text/markdown', bytes: unchangedMd.length, sha256: unchangedMdSha, url: unchangedMdUrl },
+    { path: 'preview.html', mimeType: 'text/html', bytes: htmlBytes.length, sha256: htmlSha, url: `https://r.open-design.ai/files/${htmlSha}` },
+    { path: 'assets/reference.mp4', mimeType: 'video/mp4', bytes: 64, sha256: oldVideoSha, url: `https://r.open-design.ai/files/${oldVideoSha}` },
+  ];
+  f.contents.set(prefix + 'template.json', Buffer.from(JSON.stringify(record)));
+  f.contents.set(prefix + 'source/manifest.json', Buffer.from(JSON.stringify({
+    files: [
+      { path: 'assets/reference.mp4', bytes: f.bytes.length, sha256: mediaDigest(f.bytes) },
+      { path: 'motion.md', bytes: unchangedMd.length, sha256: unchangedMdSha },
+      { path: 'preview.html', bytes: htmlBytes.length, sha256: htmlSha },
+    ],
+  })));
+  const plan = await prepareMediaCleanup(f.inputs(), f.read);
+  const value = (name: string) => Buffer.from(plan.changes.find(change => change.path === name)!.content!, 'base64').toString();
+  const updatedRecord = JSON.parse(value(prefix + 'template.json'));
+  const updatedHtml = Buffer.from(value(prefix + 'source/preview.html'));
+  const mdEntry = updatedRecord.entry.files.find((file: any) => file.path === 'motion.md');
+  const htmlEntry = updatedRecord.entry.files.find((file: any) => file.path === 'preview.html');
+  const mediaEntry = updatedRecord.entry.files.find((file: any) => file.path === 'assets/reference.mp4');
+  assert.deepEqual(mdEntry, {
+    path: 'motion.md',
+    mimeType: 'text/markdown',
+    bytes: unchangedMd.length,
+    sha256: unchangedMdSha,
+    url: unchangedMdUrl,
+  });
+  assert.deepEqual(htmlEntry, {
+    path: 'preview.html',
+    mimeType: 'text/html',
+    bytes: updatedHtml.length,
+    sha256: mediaDigest(updatedHtml),
+  });
+  assert.deepEqual(mediaEntry, {
+    path: 'assets/reference.mp4',
+    mimeType: 'video/mp4',
+    bytes: f.bytes.length,
+    sha256: mediaDigest(f.bytes),
+    url: plan.media[0].url,
+  });
+});
+
 test('cleanup accepts LFS as an input and records legacy paths for verified optional downloads', async () => {
   const f = fixture(), name = 'docs/readme/demo.mp4';
   f.contents.set(name, Buffer.from(`version https://git-lfs.github.com/spec/v1\noid sha256:${mediaDigest(f.bytes)}\nsize ${f.bytes.length}\n`));

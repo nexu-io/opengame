@@ -101,14 +101,39 @@ export async function prepareMediaCleanup(inputs: Inputs, read: (file: TreeFile)
   for (const [id, media] of templates) {
     const prefix = `library/templates/catalog/${id}/source/`, name = prefix + 'manifest.json';
     const sourceManifest = JSON.parse((await load(name)).toString());
-    const entries = new Map(sourceManifest.files.map((file: { path: string }) => [file.path, file]));
-    for (const lock of media) entries.set(lock.path.slice(prefix.length), { path: lock.path.slice(prefix.length), bytes: lock.bytes, sha256: lock.sha256 });
-    for (const [filename, bytes] of edits) if (filename.startsWith(prefix) && bytes) entries.set(filename.slice(prefix.length), { path: filename.slice(prefix.length), bytes: bytes.length, sha256: mediaDigest(bytes) });
-    sourceManifest.files = [...entries.values()].sort((a: any, b: any) => a.path.localeCompare(b.path));
+    const entries = new Map<string, { path: string; bytes: number; sha256: string; [key: string]: unknown }>(
+      sourceManifest.files.map((file: { path: string; bytes: number; sha256: string; [key: string]: unknown }) => [file.path, file]),
+    );
+    const mediaByPath = new Map<string, MediaLock>();
+    for (const lock of media) {
+      const relative = lock.path.slice(prefix.length);
+      mediaByPath.set(relative, lock);
+      entries.set(relative, { ...entries.get(relative), path: relative, bytes: lock.bytes, sha256: lock.sha256 });
+    }
+    for (const [filename, bytes] of edits) {
+      if (!filename.startsWith(prefix) || filename === name || !bytes) continue;
+      const relative = filename.slice(prefix.length);
+      entries.set(relative, { ...entries.get(relative), path: relative, bytes: bytes.length, sha256: mediaDigest(bytes) });
+    }
+    sourceManifest.files = [...entries.values()].sort((a, b) => a.path.localeCompare(b.path));
     edits.set(name, jsonBytes(sourceManifest));
     const recordName = `library/templates/catalog/${id}/template.json`;
     const record = JSON.parse(edits.get(recordName)!.toString());
-    record.entry.files = (record.entry.files ?? []).map((file: { path: string }) => entries.get(file.path) ?? file);
+    record.entry.files = (record.entry.files ?? []).map((file: { path: string; bytes?: number; sha256?: string; url?: string; [key: string]: unknown }) => {
+      const next = entries.get(file.path);
+      if (!next) return file;
+      const changed = next.bytes !== file.bytes || next.sha256 !== file.sha256;
+      if (!changed) return file;
+      const { url: _staleUrl, ...rest } = file;
+      const transferred = mediaByPath.get(file.path);
+      return {
+        ...rest,
+        path: next.path,
+        bytes: next.bytes,
+        sha256: next.sha256,
+        ...(transferred ? { url: transferred.url } : {}),
+      };
+    });
     edits.set(recordName, jsonBytes(record));
   }
   if (locks.some(lock => !catalogAsset.test(lock.path))) {

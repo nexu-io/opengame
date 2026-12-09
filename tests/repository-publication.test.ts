@@ -52,15 +52,25 @@ async function fixture(context: { after: (fn: () => Promise<void>) => void }) {
   const mediaPath = 'assets/lfs/poster.webp';
   const bytes = Buffer.alloc(100_001, 42), sha256 = mediaDigest(bytes);
   const html = `<img src="${mediaPath}">`;
-  const files = [{ path: 'motion.md', bytes: 7, sha256: mediaDigest(Buffer.from('# Guide')) },
-    { path: 'preview.html', bytes: Buffer.byteLength(html), sha256: mediaDigest(Buffer.from(html)) },
+  const mdBytes = Buffer.from('# Guide');
+  const mdSha = mediaDigest(mdBytes);
+  const mdUrl = `https://r.open-design.ai/files/${mdSha}`;
+  const htmlBytes = Buffer.from(html);
+  const htmlSha = mediaDigest(htmlBytes);
+  const manifestFiles = [{ path: 'motion.md', bytes: mdBytes.length, sha256: mdSha },
+    { path: 'preview.html', bytes: htmlBytes.length, sha256: htmlSha },
     { path: mediaPath, bytes: bytes.length, sha256 }];
-  const record = { templateId: 'motion-fixture', entry: { templateId: 'motion-fixture', original: { templateName: 'Fixture' }, files }, locales: { en: {} }, localMedia: { poster: mediaPath } };
+  const entryFiles = [
+    { path: 'motion.md', mimeType: 'text/markdown', bytes: mdBytes.length, sha256: mdSha, url: mdUrl },
+    { path: 'preview.html', mimeType: 'text/html', bytes: htmlBytes.length, sha256: htmlSha, url: `https://r.open-design.ai/files/${htmlSha}` },
+    { path: mediaPath, mimeType: 'image/webp', bytes: bytes.length, sha256, url: `https://r.open-design.ai/files/${sha256}` },
+  ];
+  const record = { templateId: 'motion-fixture', entry: { templateId: 'motion-fixture', original: { templateName: 'Fixture' }, files: entryFiles }, locales: { en: {} }, localMedia: { poster: mediaPath } };
   await save(prefix + 'template.json', JSON.stringify(record));
   await save(prefix + 'TEMPLATE.md', '# Usage');
-  await save(prefix + 'source/motion.md', '# Guide');
+  await save(prefix + 'source/motion.md', mdBytes);
   await save(prefix + 'source/preview.html', html);
-  await save(prefix + 'source/manifest.json', JSON.stringify({ files }));
+  await save(prefix + 'source/manifest.json', JSON.stringify({ files: manifestFiles }));
   await save(prefix + 'source/' + mediaPath, `version https://git-lfs.github.com/spec/v1\noid sha256:${sha256}\nsize ${bytes.length}\n`);
   await save('library/templates/catalog/catalog.json', JSON.stringify({ schemaVersion: 1, templateIds: ['motion-fixture'], publication: { defaultLocale: 'en', locales: ['en'] } }));
   await save('.gitattributes', 'library/templates/catalog/*/source/assets/lfs/** filter=lfs diff=lfs merge=lfs -text\n');
@@ -87,6 +97,17 @@ test('LFS images and template hashes survive cleanup and serve through the share
   assert.notEqual(commit, state.sourceSHA);
   assert.equal(state.git(['rev-parse', 'HEAD^']), state.sourceSHA);
   assert.match(state.git(['show', `${state.sourceSHA}:${state.prefix}source/${state.mediaPath}`]), /git-lfs/);
+  const cleanedRecord = JSON.parse(await readFile(path.join(state.root, state.prefix, 'template.json'), 'utf8'));
+  const cleanedManifest = JSON.parse(await readFile(path.join(state.root, state.prefix, 'source/manifest.json'), 'utf8'));
+  const mdEntry = cleanedRecord.entry.files.find((file: any) => file.path === 'motion.md');
+  assert.equal(mdEntry.mimeType, 'text/markdown');
+  assert.equal(mdEntry.url, `https://r.open-design.ai/files/${mediaDigest(Buffer.from('# Guide'))}`);
+  const previewEntry = cleanedRecord.entry.files.find((file: any) => file.path === 'preview.html');
+  const previewManifest = cleanedManifest.files.find((file: any) => file.path === 'preview.html');
+  assert.equal(previewEntry.mimeType, 'text/html');
+  assert.equal(previewEntry.url, undefined);
+  assert.equal(previewEntry.bytes, previewManifest.bytes);
+  assert.equal(previewEntry.sha256, previewManifest.sha256);
   const treeAfter = await repositoryTree(state.root);
   assert.equal((await prepareMediaCleanup({ head: treeAfter, base: [], sourceSHA: commit }, async file => Buffer.from(execFileSync('git', ['cat-file', 'blob', file.sha], { cwd: state.root })))).changes.length, 0);
   let downloads = 0;
@@ -147,6 +168,35 @@ test('cleaned games keep offline cards and licenses while play and remix use ver
   assert.match((await studio.read(remixed.game.id, 'game.js')).content, /Playable/);
   assert.equal(requests, requestCount);
   assert.deepEqual(await gameCleanupChanges(state.root, await repositoryTree(state.root), games), []);
+});
+
+test('hosted card-only cover edit reconciles bundle and updates game-downloads.json', async context => {
+  const state = await fixture(context), archives = new Map<string, Buffer>();
+  const root = path.join(state.root, 'templates/games');
+  const initialGames = await buildGameTemplateBundles(root, async (lock, bytes) => { archives.set(gameBundleUrl(lock.sha256), bytes); });
+  const initialChanges = await gameCleanupChanges(state.root, await repositoryTree(state.root), initialGames);
+  await applyCleanup(state.root, initialChanges);
+  state.git(['add', '-A']); state.git(['commit', '-qm', 'Hosted card-only baseline']);
+  const oldLock = JSON.parse(await readFile(path.join(state.root, 'templates/game-downloads.json'), 'utf8')).games.arcade;
+  assert.equal(oldLock.sha256, initialGames.arcade.sha256);
+
+  await state.save('templates/games/arcade/cover.webp', 'updated-hosted-cover');
+  state.git(['add', 'templates/games/arcade/cover.webp']); state.git(['commit', '-qm', 'Update hosted cover']);
+  context.mock.method(globalThis, 'fetch', async url => {
+    const bytes = archives.get(String(url));
+    return bytes ? new Response(new Uint8Array(bytes)) : new Response(null, { status: 404 });
+  });
+  const reconciled = await buildGameTemplateBundles(root, async (lock, bytes) => {
+    archives.set(gameBundleUrl(lock.sha256), bytes);
+  }, { reconcileHostedCards: true, includeOffline: true });
+  assert.notEqual(reconciled.arcade.sha256, oldLock.sha256);
+  const coverChanges = await gameCleanupChanges(state.root, await repositoryTree(state.root), reconciled);
+  assert.deepEqual(coverChanges.map(change => change.path), ['templates/game-downloads.json']);
+  const nextIndex = JSON.parse(Buffer.from(coverChanges[0].content!, 'base64').toString('utf8'));
+  assert.deepEqual(nextIndex.games.arcade, reconciled.arcade);
+  assert.equal(Object.hasOwn(nextIndex.games, 'tidebreaker'), false);
+  await applyCleanup(state.root, coverChanges);
+  assert.deepEqual(await gameCleanupChanges(state.root, await repositoryTree(state.root), reconciled), []);
 });
 
 test('cleanup PR retries reuse verified branch content without forcing or bypassing main', async () => {
