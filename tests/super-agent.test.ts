@@ -7881,6 +7881,66 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
       assert.equal(loaded.artifacts[0]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=18`);
       assert.equal(loaded.artifacts[1]?.id, `game:${gameId}@19`);
       assert.equal(loaded.artifacts[1]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=19`);
+
+      // Mid-turn tool set_status="ready" before Pilot delivery must not create a duplicate mutable unversioned card.
+      const pilotChat = await service.create({ title: 'SA-09 pilot tool dedupe', intent: 'game' });
+      const pilotLoaded = (await service.get(pilotChat.id))!;
+      pilotLoaded.runtimeId = 'pilot';
+      const activePilot: any = {
+        chat: pilotLoaded,
+        runtimeId: 'pilot',
+        stopped: false,
+        deleted: false,
+        inFlightTools: new Set(),
+        pendingApprovals: new Map(),
+        subscribers: new Set(),
+        turnIndex: 1,
+        isResume: false,
+        turnStartedAt: Date.now(),
+        holdToken: '',
+        writes: Promise.resolve(),
+        done: Promise.resolve(),
+        finish: () => {},
+      };
+      const extractTool = (service as unknown as {
+        extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+      }).extractArtifactFromTool.bind(service);
+
+      // Simulate set_status="building" then set_status="ready" before deliverPilotGame finalizes rev 20.
+      const baseCard = await originalGet(gameId);
+      await extractTool(
+        activePilot,
+        'opendesign_project_write',
+        { kind: 'game', action: 'set_status', projectId: gameId, status: 'building' },
+        { game: { ...baseCard, status: 'building', shelfProjectId: 'shelf-sa09' } },
+        'http://127.0.0.1:4173',
+      );
+      const midTurnReady = await extractTool(
+        activePilot,
+        'opendesign_project_write',
+        { kind: 'game', action: 'set_status', projectId: gameId, status: 'ready' },
+        { game: { ...baseCard, status: 'ready', shelfProjectId: 'shelf-sa09' } },
+        'http://127.0.0.1:4173',
+      );
+      assert.equal(midTurnReady, undefined, 'mid-turn Pilot set_status=ready must defer presentation until Shelf delivery revision is finalized');
+      assert.equal(
+        pilotLoaded.artifacts.some(item => item.id === `game:${gameId}` && item.presentedAt !== undefined),
+        false,
+        'no mutable unversioned game card should be presented mid-turn',
+      );
+
+      // Now deliverPilotGame finalizes revision 20 and turn stop presents the single pinned card, cleaning up any building placeholder.
+      shelfRevision = '20';
+      (activePilot.deliveredGameRevisions ??= new Map()).set(gameId, '20');
+      (activePilot.writtenGameCodeIds ??= new Set()).add(gameId);
+      (service as unknown as { active: Map<string, any> }).active.set(pilotChat.id, activePilot);
+      await service.stop(pilotChat.id, undefined, 'idle');
+      const finishedPilot = (await service.get(pilotChat.id))!;
+      const pilotGameCards = finishedPilot.artifacts.filter(item => item.kind === 'game-project');
+      assert.equal(pilotGameCards.length, 1, 'turn must end with exactly one pinned game delivery card');
+      assert.equal(pilotGameCards[0]?.id, `game:${gameId}@20`);
+      assert.equal(pilotGameCards[0]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=20`);
+      assert.equal(finishedPilot.artifacts.some(item => item.id === `game:${gameId}`), false);
     } finally {
       games.get = originalGet;
     }

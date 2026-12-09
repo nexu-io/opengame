@@ -79,7 +79,7 @@ export class MotionWebPublishService {
     };
   }
 
-  async approvalSelection(auth: AuthContext, id: string, mode: WebPublishMode | 'stop') {
+  async approvalSelection(auth: AuthContext, id: string, mode: WebPublishMode | 'stop', _pinnedRevision?: string) {
     const project = await this.project(auth, id, true);
     const row = await this.deps.store.byGame(publicationKey(auth, id));
     checkOwner(row, auth);

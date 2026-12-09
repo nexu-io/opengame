@@ -4,9 +4,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { Hono } from 'hono';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
+import { LocalPublishApprovalStore, PublishApprovals } from '../../shared/publish-approval.ts';
+import type { AuthEnv } from '../../src/auth/index.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
+import { webPublicationRoutes } from '../../src/routes/games/publication.ts';
 import { GameBundleFiles } from '../../src/services/game-bundle-files.ts';
 import type { GameProjectRecord } from '../../src/services/game-ports.ts';
 import type { GamePublication, GamePublicationStore } from '../../src/services/game-publication-store.ts';
@@ -140,6 +144,106 @@ test('GameWebPublishService preserves 409 optimistic lock by default and allows 
     assert.match(servedV2.data.toString('utf8'), /<main>V2<\/main>/);
     assert.equal((await service.status(auth, game.id, '18')).freshness, 'outdated');
     assert.equal((await service.status(auth, game.id, '19')).freshness, 'current');
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('webPublicationRoutes allows approval-gated clients to approve and freeze a pinned historical Shelf revision when pinRevision=true', async () => {
+  const workspaceId = randomUUID();
+  const userId = randomUUID();
+  const patActor: AuthContext = {
+    userId,
+    workspaceId,
+    role: 'owner',
+    authMode: 'oidc',
+    authMethod: 'pat',
+    scopes: ['projects:read', 'projects:write'],
+  };
+  const game: GameProjectRecord = {
+    id: 'game-sa09-gated',
+    workspaceId,
+    ownerUserId: userId,
+    title: 'Neon Runner Gated',
+    description: '',
+    genre: 'casual',
+    style: null,
+    cover: null,
+    revision: '19',
+    status: 'ready',
+    shelfProjectId: 'shelf-sa09-gated',
+    updatedAt: '2026-12-02T00:00:00Z',
+  };
+  const shelf = mockShelfForRevisions(
+    {
+      '18': { 'index.html': '<!doctype html><html><body><main>V1-GATED</main></body></html>' },
+      '19': { 'index.html': '<!doctype html><html><body><main>V2-GATED</main></body></html>' },
+    },
+    '19',
+  );
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'opengame-sa09-gated-'));
+  try {
+    const origin = 'https://opengame.example.test';
+    const files = new GameBundleFiles(dataDir, shelf);
+    const service = new GameWebPublishService({
+      files,
+      projects: {
+        async getProject(_auth, id) { return id === game.id ? game : null; },
+        async searchProjects() { return []; },
+      },
+      store: memoryPublicationStore(),
+      origin,
+    });
+    const approvals = new PublishApprovals(new LocalPublishApprovalStore());
+    const app = new Hono<AuthEnv>();
+    app.route(
+      '/motion-api/web-publish/game',
+      webPublicationRoutes(
+        service,
+        async (c, next) => {
+          c.set('auth', patActor);
+          await next();
+        },
+        { approvals, origin, kind: 'game' },
+      ),
+    );
+
+    // Without pinRevision, a stale revision against HEAD still fails with 409 REVISION_CONFLICT.
+    const staleRes = await app.request(`${origin}/motion-api/web-publish/game/${game.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer pat-test-token' },
+      body: JSON.stringify({ deployMode: 'publish', revision: '18' }),
+    });
+    assert.equal(staleRes.status, 409);
+    const staleBody = await staleRes.json() as { code?: string };
+    assert.equal(staleBody.code, 'REVISION_CONFLICT');
+
+    // With pinRevision=true, the first gated call issues a publish approval bound to revision 18.
+    const gateRes = await app.request(`${origin}/motion-api/web-publish/game/${game.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer pat-test-token' },
+      body: JSON.stringify({ deployMode: 'publish', revision: '18', pinRevision: true }),
+    });
+    assert.equal(gateRes.status, 409);
+    const gateBody = await gateRes.json() as { code?: string; approvalId?: string };
+    assert.equal(gateBody.code, 'PUBLISH_APPROVAL_REQUIRED');
+    assert.ok(gateBody.approvalId);
+
+    const approved = await approvals.decide(gateBody.approvalId, { user: userId, workspace: workspaceId }, true);
+    assert.equal(approved, true);
+
+    // Retrying with the approved approvalId freezes historical revision 18 cleanly.
+    const publishRes = await app.request(`${origin}/motion-api/web-publish/game/${game.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer pat-test-token' },
+      body: JSON.stringify({ deployMode: 'publish', revision: '18', pinRevision: true, approvalId: gateBody.approvalId }),
+    });
+    assert.equal(publishRes.status, 200);
+    const published = await publishRes.json() as { publication: { slug?: string; sourceRevision?: string } };
+    assert.equal(published.publication.sourceRevision, '18');
+    const served = await service.readFile(published.publication.slug!, 'index.html');
+    assert.ok(served);
+    assert.match(served.data.toString('utf8'), /<main>V1-GATED<\/main>/);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

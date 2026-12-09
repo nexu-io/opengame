@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { PublishApprovals } from '../../../shared/publish-approval.ts';
 import { isCloudPublishBrowserActor, requireCloudPublishApproval } from '../../services/publish-approval.ts';
-import { Hono, type MiddlewareHandler } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { ShelfError } from '@powerformer-internal/shelf-sdk';
+import { loadShelfSdk } from '../../../gateway/cloud/shelf/client.ts';
 import { withGameRequestHeaders } from '../../../gateway/cloud/shelf/request-context.ts';
 import type { CloudTrackingHandle } from '../../cloud-tracking.ts';
 import {
@@ -12,7 +12,8 @@ import {
   TRACKING_V2_SCHEMA_VERSION,
   type V2ExportFormat,
 } from '../../../tracking/v2/enums.ts';
-import { getAuthContext, type AuthEnv } from '../../auth/middleware.ts';
+import type { AuthEnv } from '../../auth/middleware.ts';
+import type { AuthContext } from '../../contracts/auth.ts';
 import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
@@ -25,14 +26,36 @@ import { GAME_CDN_ORIGINS } from '../../../shared/game-preview-policy.ts';
 export const gameRequestContext: MiddlewareHandler<AuthEnv> = (c, next) =>
   withGameRequestHeaders(c.req.raw.headers, next);
 
+function getAuthContext(c: Context<AuthEnv>): AuthContext {
+  const auth = c.get('auth');
+  if (!auth) throw new CloudError('UNAUTHORIZED', 'Authentication required', { status: 401 });
+  return auth;
+}
+
+function shelfErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+  try {
+    const { ShelfError } = loadShelfSdk();
+    if (error instanceof ShelfError) {
+      const code = (error as { code?: unknown }).code;
+      return typeof code === 'string' ? code : '';
+    }
+  } catch {
+    // Local/standalone runs without @powerformer-internal/shelf-sdk fall back to structural detection.
+  }
+  const { name, code } = error as { name?: unknown; code?: unknown };
+  return name === 'ShelfError' && typeof code === 'string' ? code : null;
+}
+
 function publicationRouter() {
   const router = new Hono<AuthEnv>();
   router.onError((error, c) => {
-    if (error instanceof ShelfError) {
-      error = error.code === 'not_found' ? new CloudError('NOT_FOUND', 'Game file or revision was not found.')
-        : error.code === 'invalid_request' || error.code === 'invalid_path'
+    const shelfCode = shelfErrorCode(error);
+    if (shelfCode !== null) {
+      error = shelfCode === 'not_found' ? new CloudError('NOT_FOUND', 'Game file or revision was not found.')
+        : shelfCode === 'invalid_request' || shelfCode === 'invalid_path'
           ? new CloudError('INVALID_ARGUMENT', 'Invalid game file or revision.', { status: 400, applied: false })
-          : error.code === 'unavailable'
+          : shelfCode === 'unavailable'
             ? new CloudError('SERVICE_UNAVAILABLE', 'Game storage is temporarily unavailable.', { status: 503, applied: false })
             : new CloudError('STORAGE_ERROR', 'Game storage could not complete the request.');
     }
@@ -192,7 +215,7 @@ export function webPublicationRoutes(
     let expectedPublication: string | undefined;
     if (gate && !isCloudPublishBrowserActor(actor, c.req.header('Authorization'))) {
       const approval = await requireCloudPublishApproval(gate.approvals, gate.origin, actor, gate.kind, id, mode, body.revision, body.approvalId,
-        () => service.approvalSelection(actor, id, mode));
+        () => service.approvalSelection(actor, id, mode, pinRevision ? expectedRevision : undefined));
       if (approval.required) return c.json(approval.required, 409, { 'Cache-Control': 'no-store' });
       expectedPublication = approval.expectedPublication;
       expectedRevision = approval.expectedRevision;
