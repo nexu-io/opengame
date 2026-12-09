@@ -183,10 +183,15 @@ interface PreviewOriginCacheEntry {
   expiresAtMs: number | null;
 }
 
+interface PreviewOriginResult {
+  url: string | null;
+  error?: Error;
+}
+
 const PREVIEW_TOKEN_REFRESH_BUFFER_MS = 60_000;
 const MAX_PREVIEW_ORIGIN_CACHE_ENTRIES = 200;
 const previewOriginCache = new Map<string, PreviewOriginCacheEntry>();
-const previewOriginPending = new Map<string, Promise<string | null>>();
+const previewOriginPending = new Map<string, Promise<PreviewOriginResult>>();
 const previewWarmSent = new Set<string>();
 let previewOriginCacheEpoch = 0;
 
@@ -352,7 +357,7 @@ function fetchPreviewOrigin(
     templatePublicationId?: string;
     forceRefresh?: boolean;
   },
-): Promise<string | null> {
+): Promise<PreviewOriginResult> {
   const warm = Boolean(options?.warm);
   const rev = options?.rev?.trim() || undefined;
   const kind = options?.kind;
@@ -365,7 +370,7 @@ function fetchPreviewOrigin(
   const cached = previewOriginCache.get(key);
   if (isPreviewEntryFresh(cached)) {
     if (warm && !previewWarmSent.has(key)) sendPreviewWarmPing(id, rev, kind, templatePublicationId, options?.cacheVersion);
-    return Promise.resolve(cached.url);
+    return Promise.resolve({ url: cached.url });
   }
   if (cached) {
     previewOriginCache.delete(key);
@@ -377,12 +382,13 @@ function fetchPreviewOrigin(
   }
   const epoch = previewOriginCacheEpoch;
   if (warm) markPreviewWarm(key);
-  let pending!: Promise<string | null>;
+  let pending!: Promise<PreviewOriginResult>;
   pending = motionApi<{ url: string | null; expiresAt?: string | null }>(
     buildPreviewUrlEndpoint(id, { rev, warm, kind, templatePublicationId }),
   )
-    .then(({ url, expiresAt }) => {
-      const resolved = url && isUsableGamePreviewUrl(url) ? url : null;
+    .then(({ url, expiresAt }): PreviewOriginResult => {
+      const hasRawUrl = typeof url === 'string' && url.trim().length > 0;
+      const resolved = hasRawUrl && isUsableGamePreviewUrl(url) ? url : null;
       const isCurrent = epoch === previewOriginCacheEpoch && previewOriginPending.get(key) === pending;
       if (isCurrent) {
         const parsedExp = expiresAt ? Date.parse(expiresAt) : Number.NaN;
@@ -395,14 +401,20 @@ function fetchPreviewOrigin(
         }
         previewOriginPending.delete(key);
       }
-      return resolved;
+      if (hasRawUrl && !resolved) {
+        return { url: null, error: new Error('The game preview URL is unavailable. Retry to reload.') };
+      }
+      return { url: resolved };
     })
-    .catch(() => {
+    .catch((err): PreviewOriginResult => {
       if (epoch === previewOriginCacheEpoch && previewOriginPending.get(key) === pending) {
         if (warm) previewWarmSent.delete(key);
         previewOriginPending.delete(key);
       }
-      return null;
+      return {
+        url: null,
+        error: err instanceof Error ? err : new Error('The game preview is temporarily unavailable. Retry to reload.'),
+      };
     });
   previewOriginPending.set(key, pending);
   return pending;
@@ -475,15 +487,26 @@ export async function resolveGameFrameUrl(
   try {
     const rev = options?.rev?.trim() || extractRevisionFromPath(path);
     const templatePublicationId = options?.templatePublicationId?.trim() || extractPublicationFromPath(path);
-    const originHref = await fetchPreviewOrigin(id, {
+    const originResult = await fetchPreviewOrigin(id, {
       rev,
       cacheVersion: options?.cacheVersion,
       kind: options?.kind,
       templatePublicationId,
       forceRefresh: options?.forceRefresh,
     });
-    return applyPreviewOrigin(originHref, path);
-  } catch { /* Older or offline Studio servers still have the default sandbox. */ }
+    // Preserve explicit 200 `{ url: null }` fallback for Cloud Bridge data-disk workspace games,
+    // while surfacing HTTP/network failures or invalid preview URLs instead of silently loading
+    // an unauthenticated main-origin bare path (OPEND-6589).
+    if (originResult.error && isCloudPreviewRequest() && options?.kind === 'project') {
+      throw originResult.error;
+    }
+    return applyPreviewOrigin(originResult.url, path);
+  } catch (error) {
+    // Cloud project previews require a signed preview URL; never fall back to an unauthenticated
+    // main-origin path that can render raw JSON errors inside the iframe (OPEND-6589).
+    if (isCloudPreviewRequest() && options?.kind === 'project') throw error;
+    /* Older or offline Studio servers still have the default sandbox. */
+  }
   return path;
 }
 

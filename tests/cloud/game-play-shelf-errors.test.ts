@@ -144,4 +144,29 @@ describe('game play routes ShelfError & cover query handling', () => {
     assert.equal(storageRes.status, 502);
     assert.equal((await storageRes.json()).code, 'STORAGE_ERROR');
   });
+
+  it('returns opengame:startup failed HTML instead of raw JSON for Studio iframe requests on missing game or invalid preview token (OPEND-6589)', async () => {
+    const app = mountApp({
+      read: async () => {
+        throw makeShelfError('not_found', 'Object not found');
+      },
+    } as Pick<ShelfClient, 'read'>);
+
+    const missingEntry = await app.request(
+      `${APP_ORIGIN}/motion-api/games/missing-game/play/index.html?gameStartup=1`,
+    );
+    assert.equal(missingEntry.status, 404);
+    assert.match(missingEntry.headers.get('content-type') ?? '', /text\/html/i);
+    const missingBody = await missingEntry.text();
+    assert.ok(missingBody.includes("type:'opengame:startup',state:'failed'"));
+    assert.ok(!missingBody.includes('"error"'));
+
+    const invalidTokenEntry = await app.request(
+      `${APP_ORIGIN}/motion-api/games/game-cover-1/play/~t/expired.invalid/index.html?gameStartup=1`,
+    );
+    assert.equal(invalidTokenEntry.status, 401);
+    assert.match(invalidTokenEntry.headers.get('content-type') ?? '', /text\/html/i);
+    const invalidTokenBody = await invalidTokenEntry.text();
+    assert.ok(invalidTokenBody.includes("type:'opengame:startup',state:'failed'"));
+  });
 });

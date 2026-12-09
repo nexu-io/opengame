@@ -20,13 +20,15 @@ import styles from './GenerationOffer.module.css';
 
 export { isUnifiedCloudGateway } from './imageMenuModels';
 
+/** Setup notice for model/provider recovery. Omit the action row entirely when a caller
+ * gates every action (for example Cloud Phase 1 hiding provider settings) so no empty row renders. */
 export function ProviderSetupNotice({ message, children }: {
-  message: string; children: ReactNode;
+  message: string; children?: ReactNode;
 }) {
   return <div className="om-creation-setup om-provider-setup" role="status">
     <RemixIcon name="information-line" size={18} />
     <p className="om-muted">{message}</p>
-    <div className="om-control-row">{children}</div>
+    {children ? <div className="om-control-row">{children}</div> : null}
   </div>;
 }
 

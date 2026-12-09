@@ -615,6 +615,10 @@ export class GamePlayService {
     return Boolean(this.previewOrigin && this.previewOrigin !== this.appOrigin);
   }
 
+  getAppOrigin(): string {
+    return this.appOrigin;
+  }
+
   verifyPreviewToken(token: string | null | undefined, expectedGameId?: string): GamePreviewTokenPayload | null {
     return verifyGamePreviewToken(token, this.tokenSecret, {
       expectedGameId,
@@ -1054,13 +1058,13 @@ export class GamePlayService {
   }
 }
 
-function buildStartupFailureResponse(appOrigin: string): ServedGamePlayResponse {
+export function buildStartupFailureResponse(appOrigin: string, status = 503): ServedGamePlayResponse {
   const body = Buffer.from(
     `<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`,
     'utf8',
   );
   return {
-    status: 503,
+    status,
     body,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

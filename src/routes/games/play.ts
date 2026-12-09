@@ -8,7 +8,10 @@ import {
 import type { AuthContext } from '../../contracts/auth.ts';
 import { CloudError, isCloudError } from '../../contracts/errors.ts';
 import type { GamePlayKind } from '../../services/game-ports.ts';
-import type { GamePlayService } from '../../services/game-play-service.ts';
+import {
+  buildStartupFailureResponse,
+  type GamePlayService,
+} from '../../services/game-play-service.ts';
 import { isGamePublicationId } from '../../../shared/prism-game-templates.ts';
 import { loadShelfSdk } from '../../../gateway/cloud/shelf/client.ts';
 
@@ -259,18 +262,34 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
   const handleServePlay = async (c: Context<AuthEnv>, next: Next) => {
     const id = c.req.param('id') ?? '';
     const isolatedPreview = Boolean(deps.isIsolatedPreviewRequest?.(c.req.raw));
+    const { base, relativePath: playPath } = extractPlayPath(c.req.url);
+    const reqUrl = new URL(c.req.url);
+    const segments = playPath.split('/');
+    const versioned = segments[0] === '.publication';
+    const relativePath = versioned ? segments.slice(2).join('/') || 'index.html' : playPath;
+    const isStudioEntry = relativePath === 'index.html' && reqUrl.searchParams.get('gameStartup') === '1';
+    const respondStudioStartupFailure = (status: number) => {
+      const served = buildStartupFailureResponse(deps.play.getAppOrigin(), status);
+      return new Response(new Uint8Array(served.body), {
+        status: served.status,
+        headers: served.headers,
+      });
+    };
+
     const rawToken = extractGamePreviewToken(c.req.raw);
     let verifiedToken: GamePreviewTokenPayload | null = null;
 
     if (rawToken) {
       verifiedToken = deps.play.verifyPreviewToken(rawToken, id);
       if (!verifiedToken) {
+        if (isStudioEntry) return respondStudioStartupFailure(401);
         throw new CloudError('UNAUTHORIZED', 'Invalid or expired game preview token', {
           status: 401,
           applied: false,
         });
       }
     } else if (isolatedPreview) {
+      if (isStudioEntry) return respondStudioStartupFailure(401);
       throw new CloudError(
         'UNAUTHORIZED',
         'Valid game preview token is required on the isolated preview origin',
@@ -278,34 +297,31 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       );
     }
 
-    const { base, relativePath: playPath } = extractPlayPath(c.req.url);
-    const reqUrl = new URL(c.req.url);
-    const segments = playPath.split('/');
-    const versioned = segments[0] === '.publication';
     const selected = reqUrl.searchParams.get('templatePublicationId');
     const pin = versioned ? segments[1] : selected;
     if ((versioned || selected !== null) && (!isGamePublicationId(pin) || (selected !== null && pin !== selected))) {
+      if (isStudioEntry) return respondStudioStartupFailure(400);
       throw new CloudError('INVALID_ARGUMENT', 'Invalid templatePublicationId', { status: 400, applied: false });
     }
     if (pin && verifiedToken && verifiedToken.kind !== 'template') {
+      if (isStudioEntry) return respondStudioStartupFailure(403);
       throw new CloudError('FORBIDDEN', 'Preview token does not match the template publication', { status: 403, applied: false });
-    }
-    const relativePath = versioned ? segments.slice(2).join('/') || 'index.html' : playPath;
-
-    if (pin && !versioned && relativePath === 'index.html') {
-      // Keep the frame on its original host. Relative requests inherit both the pin and any preview token.
-      await deps.play.resolvePublishedTemplate(id, pin);
-      const credential = rawToken ? `~t/${encodeURIComponent(rawToken)}/` : '';
-      reqUrl.pathname = `${base}/${credential}.publication/${pin}/index.html`;
-      reqUrl.searchParams.delete('templatePublicationId');
-      reqUrl.searchParams.delete('gpt');
-      c.header('Cache-Control', 'no-store');
-      if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
-      c.header('Referrer-Policy', 'no-referrer');
-      return c.redirect(reqUrl.pathname + reqUrl.search, 302);
     }
 
     try {
+      if (pin && !versioned && relativePath === 'index.html') {
+        // Keep the frame on its original host. Relative requests inherit both the pin and any preview token.
+        await deps.play.resolvePublishedTemplate(id, pin);
+        const credential = rawToken ? `~t/${encodeURIComponent(rawToken)}/` : '';
+        reqUrl.pathname = `${base}/${credential}.publication/${pin}/index.html`;
+        reqUrl.searchParams.delete('templatePublicationId');
+        reqUrl.searchParams.delete('gpt');
+        c.header('Cache-Control', 'no-store');
+        if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
+        c.header('Referrer-Policy', 'no-referrer');
+        return c.redirect(reqUrl.pathname + reqUrl.search, 302);
+      }
+
       const served = await deps.play.servePlayFile({
         gameId: id,
         templatePublicationId: pin ?? undefined,
@@ -335,6 +351,10 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       if (!pin && !verifiedToken && !reqUrl.searchParams.has('revision') && !reqUrl.searchParams.has('rev') && shouldFallthrough(mapped, isolatedPreview)) {
         await next();
         return;
+      }
+      if (isStudioEntry) {
+        const status = isCloudError(mapped) ? mapped.status : 503;
+        return respondStudioStartupFailure(status);
       }
       throw mapped;
     }

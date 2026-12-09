@@ -7165,11 +7165,34 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
     if (action === 'play' && req.method === 'GET') {
       const versioned = rest[0] === '.publication';
       const pin = versioned ? rest[1] : selectedPin;
-      if ((versioned || selectedPin !== undefined) && (!isGamePublicationId(pin) || selectedPin !== undefined && selectedPin !== pin)) throw new GameError('Invalid templatePublicationId');
       const relative = (versioned ? rest.slice(2) : rest).join('/') || 'index.html';
       const entry = relative === 'index.html';
-      const card = options.isolatedPreview || entry ? await service.get(id, pin) : undefined;
-      if (options.isolatedPreview && !canUseIsolatedPreview(card!)) return json(404, { error: 'Game preview unavailable' });
+      const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
+      const writeStudioStartupFailure = (error: unknown) => {
+        console.error(`[opengame] Failed to load game ${id}:`, error instanceof Error ? error.message : error);
+        const status = error instanceof GameError ? error.status : (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 404 : 503;
+        res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts" });
+        res.end(`<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`);
+        return true;
+      };
+      // Validate the publication only after the Studio entry is known so `index.html?gameStartup=1`
+      // failures stay inside the sandboxed startup shell instead of surfacing raw JSON in the iframe.
+      if ((versioned || selectedPin !== undefined) && (!isGamePublicationId(pin) || selectedPin !== undefined && selectedPin !== pin)) {
+        const invalidPublication = new GameError('Invalid templatePublicationId');
+        if (studioEntry) return writeStudioStartupFailure(invalidPublication);
+        throw invalidPublication;
+      }
+      let card;
+      try {
+        card = options.isolatedPreview || entry ? await service.get(id, pin) : undefined;
+      } catch (error) {
+        if (studioEntry) return writeStudioStartupFailure(error);
+        throw error;
+      }
+      if (options.isolatedPreview && !canUseIsolatedPreview(card!)) {
+        if (studioEntry) return writeStudioStartupFailure(new GameError('Game preview unavailable', 404));
+        return json(404, { error: 'Game preview unavailable' });
+      }
       if (entry && req.headers?.['sec-fetch-dest'] === 'document' && options.localPreviewUrl && canUseIsolatedPreview(card!)) {
         const target = new URL(url);
         if (pin) target.searchParams.set('templatePublicationId', pin);
@@ -7188,18 +7211,14 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
         const target=new URL(url);target.searchParams.set('room',randomUUID().replaceAll('-','').slice(0,8));
         res.writeHead(302,{'Location':target.pathname+target.search,'Cache-Control':'no-store','Access-Control-Allow-Origin':'*'});res.end();return true;
       }
-      const studioEntry = entry && url.searchParams.get('gameStartup') === '1';
-      const playRevision = parseOptionalRevision();
       let file;
       try {
-        file = await service.staticFile(id, relative, pin, playRevision);
+        // Keep revision parsing inside the guard: an invalid `revision` is a request failure too, so a
+        // Studio startup iframe receives the sandboxed failure shell instead of raw JSON.
+        file = await service.staticFile(id, relative, pin, parseOptionalRevision());
       } catch (error) {
         if (!studioEntry) throw error;
-        console.error(`[opengame] Failed to load game ${id}:`, error instanceof Error ? error.message : error);
-        const status = error instanceof GameError ? error.status : (error as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 503;
-        res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts" });
-        res.end(`<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`);
-        return true;
+        return writeStudioStartupFailure(error);
       }
       if (studioEntry && file.data.includes('id="GameCanvas"') && file.data.includes('cocos-js')) {
         file.data = injectCocosStartupHtml(file.data);

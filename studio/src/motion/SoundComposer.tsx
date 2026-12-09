@@ -312,7 +312,8 @@ export function SoundComposer({
     }
   };
 
-  const settingsButton = (
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  const settingsButton = modelProvidersEnabled ? (
     <Tooltip label={t('Model providers')}>
       <IconButton
         type="button"
@@ -323,7 +324,7 @@ export function SoundComposer({
         icon={<RemixIcon name="settings-3-line" size={14} />}
       />
     </Tooltip>
-  );
+  ) : null;
 
   const providerHeading = (
     <div className="om-creation-row">
@@ -567,7 +568,7 @@ export function SoundComposer({
                 modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
                 disabled={busy}
                 onChoose={model => studio.chooseModel(model)}
-                onManageProviders={openModelSettings}
+                onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
                 onConfigureProvider={providerId => providerId === 'account'
                   ? (openAccountSettings ?? openModelSettings)()
                   : openProviderSettings ? openProviderSettings(providerId) : openModelSettings()}
@@ -606,14 +607,16 @@ export function SoundComposer({
                   <div className="om-creation-setup" role="status">
                     <RemixIcon name="information-line" size={18} />
                     <p className="om-muted">{t('No models available')}</p>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="om-button h-auto"
-                      onClick={openModelSettings}
-                    >
-                      {t('Model gateway')}
-                    </Button>
+                    {modelProvidersEnabled && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="om-button h-auto"
+                        onClick={openModelSettings}
+                      >
+                        {t('Model gateway')}
+                      </Button>
+                    )}
                   </div>
                 ) : accountNotIncluded ? null : (
                   <div className="om-creation-setup">
@@ -623,14 +626,16 @@ export function SoundComposer({
                         ? 'Configure a sound-effects provider such as fal.'
                         : 'Configure a provider or sign in to use media models.')}
                     </p>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="om-button h-auto"
-                      onClick={() => tabId === 'sfx' && openProviderSettings ? openProviderSettings('fal') : openModelSettings()}
-                    >
-                      {tabId === 'sfx' ? t('Configure {provider}', { provider: 'fal' }) : t('Model providers')}
-                    </Button>
+                    {modelProvidersEnabled && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="om-button h-auto"
+                        onClick={() => tabId === 'sfx' && openProviderSettings ? openProviderSettings('fal') : openModelSettings()}
+                      >
+                        {tabId === 'sfx' ? t('Configure {provider}', { provider: 'fal' }) : t('Model providers')}
+                      </Button>
+                    )}
                   </div>
                 )}
               </>
@@ -676,9 +681,13 @@ export function SoundComposer({
           )}
 
           {!studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && !cloudMediaLocked && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && (
-            <Button type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
-              {t('Configure a provider or sign in to use media models.')}
-            </Button>
+            modelProvidersEnabled ? (
+              <Button type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
+                {t('Configure a provider or sign in to use media models.')}
+              </Button>
+            ) : (
+              <p className="om-muted" role="status">{t('Configure a provider or sign in to use media models.')}</p>
+            )
           )}
 
           {accountNotIncluded && (

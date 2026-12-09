@@ -8,6 +8,8 @@ import { loadReportingTransport } from './reporting';
 import { validProperties, uuid } from '../../../tracking/core';
 import { studioEvents } from '../../../tracking/events';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import { defaultCapabilities, type CapabilityDefinition } from '../../../shared/capability-registry';
 const { generate, loadGateway, gatewayRequest, chrome, translate } = vi.hoisted(() => ({
@@ -3038,6 +3040,68 @@ it('passes frames upload target on drop and paste in video frames mode and submi
       { assetId: 'frame-2', versionId: 'v1', role: 'last_frame' },
     ],
   }));
+});
+
+it('hides the Model providers settings gear icon in cloud-diskless mode when modelProviders is disabled (OPEND-6658)', async () => {
+  setCachedCloudDisklessMode(true);
+  const { studioDestination } = await import('./creativeStudios');
+  const openDesignModel: Model = {
+    id: 'opendesign:gpt-image-2',
+    provider: 'opendesign',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2.0',
+    modality: 'image',
+    source: 'live',
+    mode: 'text-to-image',
+  };
+  const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', openDesignModel.id);
+  try {
+    await act(async () => root.render(
+      <AssetComposer
+        {...props}
+        composerLayout="sidebar"
+        draft={{ modality: 'image', prompt: '', model: openDesignModel.id, references: [] }}
+        studio={{
+          catalog: {
+            catalog: {
+              models: [openDesignModel],
+              capabilities: defaultCapabilities,
+              status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] },
+            },
+            failed: false,
+            retry: vi.fn(),
+          },
+          chooseModel: vi.fn(),
+          remember: vi.fn(),
+          destination,
+        }}
+      />,
+    ));
+
+    expect(container.querySelector('button[aria-label="Model providers"]')).toBeNull();
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('hides the Model providers setup action in the empty model state when modelProviders is disabled (OPEND-6658)', async () => {
+  const falImage: Model = { ...model, id: 'fal:image', provider: 'fal' };
+  loadGateway.mockResolvedValue({ models: [falImage], status: { providers: [{ id: 'fal', available: false }], routes: {} } });
+  const emptyDraft = { ...props.draft, model: falImage.id };
+  const setupActions = () => [...container.querySelectorAll('button')].map(button => button.textContent?.trim() ?? '');
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={emptyDraft} />));
+    expect(container.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(setupActions()).toContain('Model providers');
+
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    await act(async () => root.render(<AssetComposer key="gated" {...props} draft={emptyDraft} />));
+    expect(container.textContent).toContain('Configure a provider or sign in to use media models.');
+    expect(setupActions()).not.toContain('Model providers');
+    expect(setupActions()).not.toContain('Model gateway');
+  } finally {
+    setCloudFeatureOverridesForTest(null);
+  }
 });
 
 it('omits empty dock above-tray for signed-out cloud guests and supports collapsing and expanding the Image dock', async () => {

@@ -335,13 +335,18 @@ describe('Cloud Phase 1 feature gates', () => {
     const popoverButtons = [...document.querySelectorAll('.om-model-picker button')].map(btn => btn.textContent?.trim());
     expect(popoverButtons).not.toContain('Model gateway');
 
-    // Account and Subscription settings pages hide the Model gateway jump button too.
+    // Account settings page hides Model providers / BYOK copy & buttons in Cloud P1 (OPEND-6658).
     const accountNavBtn = [...nav.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.trim() === 'Account')!;
     await act(async () => accountNavBtn.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(location.pathname).toBe('/settings/account');
-    const accountButtons = [...container.querySelectorAll('.om-settings-main button')].map(btn => btn.textContent?.trim());
+    const accountMain = container.querySelector('.om-settings-main')!;
+    const accountButtons = [...accountMain.querySelectorAll('button')].map(btn => btn.textContent?.trim());
     expect(accountButtons).not.toContain('Model gateway');
+    expect(accountButtons).not.toContain('Model providers');
+    expect(accountMain.textContent).not.toContain('Your models, your choice');
+    expect(accountMain.textContent).not.toContain('API keys');
+    expect(accountMain.textContent).not.toContain('your own providers');
   });
 
   it('aligns MCP providerSettingsPreview handoff with the gated Default models surface in Cloud P1', async () => {

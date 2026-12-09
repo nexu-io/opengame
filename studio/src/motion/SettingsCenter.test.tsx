@@ -211,3 +211,108 @@ it('ignores a slow mount GET response that arrives after the user toggles Auto-g
     container.remove();
   }
 });
+
+it('falls back to the liveness probe version when the readiness health check fails in cloud mode (OPEND-6661)', async () => {
+  setCachedCloudDisklessMode(true);
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/motion-api/health')) {
+      return new Response(JSON.stringify({ ok: false }), { status: 503 });
+    }
+    if (url.endsWith('/api/health/live')) {
+      return new Response(JSON.stringify({ ok: true, version: '0.0.1' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  });
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchSpy).toHaveBeenCalledWith('/api/health/live');
+    expect(container.querySelector('.om-about-identity .om-badge')?.textContent).toBe('版本 0.0.1');
+    expect(container.textContent).not.toContain('版本信息不可用');
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it('omits the About version badge instead of showing Version unavailable when every cloud health probe fails (OPEND-6661)', async () => {
+  setCachedCloudDisklessMode(true);
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ ok: false }), { status: 503 }));
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(container.textContent).not.toContain('版本信息不可用');
+    expect(container.querySelector('.om-about-identity .om-badge')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it('displays the bootstrap cloud app version immediately on About (OPEND-6661)', async () => {
+  setCachedCloudDisklessMode(true);
+  const cfgScript = document.createElement('script');
+  cfgScript.type = 'application/json';
+  cfgScript.id = 'openmotion-tracking-config';
+  cfgScript.textContent = JSON.stringify({
+    enabled: true,
+    posthogEnabled: false,
+    allowlistEnabled: true,
+    locked: true,
+    reason: 'cloud',
+    tracert: null,
+    appVersion: '0.0.1',
+    appCommit: 'abc1234',
+  });
+  document.head.appendChild(cfgScript);
+
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/motion-api/health')) {
+      return new Response(JSON.stringify({ ok: false }), { status: 503 });
+    }
+    if (url.endsWith('/api/health/live')) {
+      return new Response(JSON.stringify({ ok: true, version: '0.0.1' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  });
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+        </I18nProvider>,
+      );
+    });
+    expect(container.textContent).toContain('版本 0.0.1 (abc1234)');
+    expect(container.textContent).not.toContain('版本信息不可用');
+  } finally {
+    cfgScript.remove();
+    container.remove();
+  }
+});
