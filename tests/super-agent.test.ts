@@ -7827,7 +7827,7 @@ test('Super Agent exposes the lean 15-tool OpenDesign Kernel v2 and preserves al
 
 test('SuperAgentConversations pins Shelf-backed game delivery artifacts to distinct per-revision IDs and URLs (SA-09)', () => fixture(async store => {
   const games = gameProjectsFor(store.directory);
-  const created = await games.create({ prompt: 'Neon Runner', genre: 'casual' }, 'Neon Runner');
+  const created = await games.create({ prompt: 'Neon Runner', multiplayer: false, genre: 'casual' }, 'Neon Runner');
   const gameId = created.game.id;
   const service = new SuperAgentConversations(store);
   try {
@@ -7891,9 +7891,10 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
         runtimeId: 'pilot',
         stopped: false,
         deleted: false,
+        timer: setTimeout(() => {}, 60_000),
         inFlightTools: new Set(),
-        pendingApprovals: new Map(),
-        subscribers: new Set(),
+        approvals: new Map(),
+        stage: 'running',
         turnIndex: 1,
         isResume: false,
         turnStartedAt: Date.now(),
