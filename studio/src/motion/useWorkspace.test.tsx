@@ -607,6 +607,11 @@ it('sends expectedTitle on project rename and refreshes the catalog on 409 confl
   expect(ok).toBe(false);
   expect(patchBodies[0]).toEqual({ title: 'Local Title A', expectedTitle: 'Initial Title' });
   expect(onConflict).toHaveBeenCalledTimes(1);
+  expect(onConflict).toHaveBeenCalledWith(expect.objectContaining({
+    projectId: first,
+    localTitle: 'Local Title A',
+    expectedTitle: 'Initial Title',
+  }));
   expect(workspace.error).toBe('The project name changed. Reload it before renaming.');
   expect(workspace.projects[0]?.title).toBe('Cloud Title B');
 
@@ -652,4 +657,45 @@ it('sends raw persisted expectedTitle when renaming a localized sample project',
     await workspace.rename('project', 'My Film');
   });
   expect(patchBodies[0]).toEqual({ title: 'My Film', expectedTitle: 'OpenMotion Sample Video' });
+});
+
+it('forwards details.currentTitle from a 409 VERSION_CONFLICT response and respects suppressConflictError (LOCK-04)', async () => {
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const parsed = new URL(url, location.origin);
+    if (parsed.pathname.endsWith('/projects') && !init?.method) {
+      return Response.json({ activeId: 'proj-1', projects: [{ id: 'proj-1', title: 'Initial V1' }] });
+    }
+    if (parsed.pathname.endsWith('/projects/proj-1') && init?.method === 'PATCH') {
+      return Response.json(
+        {
+          code: 'VERSION_CONFLICT',
+          error: 'Project title changed from "Initial V1" to "Cloud Title B".',
+          applied: false,
+          details: { currentTitle: 'Cloud Title B' },
+        },
+        { status: 409 },
+      );
+    }
+    return Response.json({ ...status, projectId: 'proj-1' });
+  });
+
+  await mount(async () => {}, 'proj-1');
+  const onConflict = vi.fn();
+  let ok = true;
+  await act(async () => {
+    ok = await workspace.rename('proj-1', 'Local Title A', {
+      expectedTitle: 'Initial V1',
+      suppressConflictError: true,
+      onConflict,
+    });
+  });
+
+  expect(ok).toBe(false);
+  expect(workspace.error).toBe('');
+  expect(onConflict).toHaveBeenCalledWith({
+    projectId: 'proj-1',
+    localTitle: 'Local Title A',
+    cloudTitle: 'Cloud Title B',
+    expectedTitle: 'Initial V1',
+  });
 });
