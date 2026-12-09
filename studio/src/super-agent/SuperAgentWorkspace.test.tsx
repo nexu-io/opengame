@@ -4122,18 +4122,15 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     const adTab = [...filters.querySelectorAll<HTMLButtonElement>('button')]
       .find(tab => tab.textContent?.startsWith('Playable ad'))!;
     const selectedShortcuts = () => container.querySelectorAll('.om-sa-game-genre-card[aria-pressed="true"]');
-    // The money-making game option is picked in the hero switch, not the composer toolbar.
+    expect(container.querySelector('.om-sa-game-stage [role="radiogroup"]')).toBeNull();
     expect(topBar.querySelector('[role="switch"]')).toBeNull();
-    const [adSwitch, aaaSwitch] = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-sa-game-mode-option'));
     const orientationTrigger = topBar.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
     const orientationRatio = () => orientationTrigger.querySelector('[data-ratio]')?.getAttribute('data-ratio');
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
     await act(async () => adTab.click());
     expect([...selectedShortcuts()]).toEqual([shooterBadge]);
     expect(filters.querySelector('[aria-selected="true"]')?.textContent).toContain('Playable ad');
     expect(container.querySelectorAll('.om-sa-game-showcase-card[data-orientation="landscape"]')).toHaveLength(0);
     expect(orientationRatio()).toBe('9:16');
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
 
     await act(async () => genrePicker.click());
     const genreChoices = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-game-art-option')];
@@ -4199,74 +4196,20 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     await chooseLayout('Landscape');
     expect(orientationRatio()).toBe('16:9');
     expect(orientationTrigger.textContent).toBe('Landscape');
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
     await act(async () => orientationTrigger.click());
     await flush();
     const resetLayout = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')].find(button => button.textContent === 'Reset')!;
     await act(async () => resetLayout.click());
     await flush();
     expect(orientationRatio()).toBe('9:16');
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
-
-    // Viral games still allow both layouts and an unspecified layout.
-    await act(async () => aaaSwitch.click());
-    await flush();
-    expect(orientationTrigger.getAttribute('aria-haspopup')).toBe('listbox');
-    expect(orientationTrigger.hasAttribute('data-active')).toBe(false);
-    expect(orientationRatio()).toBe('16:9');
-    expect(orientationTrigger.textContent).toBe('Landscape');
-    await act(async () => orientationTrigger.click());
-    await flush();
-    const portraitOption = [...document.querySelectorAll('.om-sa-game-choice-row')].find(b => b.textContent?.includes('Portrait')) as HTMLButtonElement;
-    expect(portraitOption).toBeTruthy();
-    expect(portraitOption.textContent).toContain('9:16');
-    await act(async () => portraitOption.click());
-    await flush();
-    expect(orientationRatio()).toBe('9:16');
-    expect(orientationTrigger.textContent).toBe('Portrait');
-    expect(orientationTrigger.hasAttribute('data-active')).toBe(true);
-    expect(aaaSwitch.getAttribute('aria-checked')).toBe('true');
-
-    // Select Landscape -> also highlighted as active; clicking Any screen layout clears back to unselected neutral state.
-    await chooseLayout('Landscape');
-    expect(orientationRatio()).toBe('16:9');
-    expect(orientationTrigger.hasAttribute('data-active')).toBe(true);
-    expect(aaaSwitch.getAttribute('aria-checked')).toBe('true');
-
-    await act(async () => orientationTrigger.click());
-    await flush();
-    const clearLayoutBtn = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')].find(b => b.textContent?.includes('Any screen layout'))!;
-    expect(clearLayoutBtn).toBeTruthy();
-    await act(async () => clearLayoutBtn.click());
-    await flush();
-    expect(orientationRatio()).toBe('16:9');
-    expect(orientationTrigger.hasAttribute('data-active')).toBe(false);
-
-    // The hero switch turns the money-making game option on and off.
-    await act(async () => adSwitch.click());
-    await flush();
-    expect(orientationRatio()).toBe('9:16');
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
-    // Switching the hero mode leaves the template list on the tab the user picked.
-    expect(adTab.getAttribute('aria-selected')).toBe('true');
-    await act(async () => aaaSwitch.click());
-    await flush();
-    expect(orientationRatio()).toBe('16:9');
-    expect(adSwitch.getAttribute('aria-checked')).toBe('false');
 
     await typeInComposer(composer, 'Pixel shooter in space', { clear: true });
     await act(async () => shooterBadge.click());
     expect(composer.textContent).toBe('Pixel shooter in space');
-    // OPEND-6656: explicitly selecting Landscape in Viral mode must stay Landscape (16:9)
-    // in both UI and submitted turn parameters after switching to Money-making mode.
+    await act(async () => adTab.click());
     await chooseLayout('Landscape');
     expect(orientationRatio()).toBe('16:9');
     expect(orientationTrigger.hasAttribute('data-active')).toBe(true);
-    await act(async () => adSwitch.click());
-    await flush();
-    await act(async () => adTab.click());
-    expect(adSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(orientationRatio()).toBe('16:9');
     expect(orientationTrigger.textContent).toBe('Landscape');
     expect([...selectedShortcuts()]).toEqual([shooterBadge]);
     expect(composer.textContent).toBe('Pixel shooter in space');
@@ -4307,7 +4250,7 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     expect(turnBody?.hiddenInstructions).toContain('Layout: Landscape (16:9)');
     expect(turnBody?.hiddenInstructions).not.toContain('Portrait (9:16)');
     expect(turnBody?.hiddenInstructions).toContain('opendesign_present');
-    expect(turnBody?.hiddenInstructions).toContain('Game type: Ad-revenue game (user selection)');
+    expect(turnBody?.hiddenInstructions).toContain('Game type: Ad-revenue game (UI default, non-binding)');
     expect(turnBody?.contextTags).toContainEqual(expect.objectContaining({
       optionKey: 'gameOrientation', label: '16:9', source: 'explicit',
     }));
@@ -5559,18 +5502,6 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(container.querySelectorAll('.om-sa-game-cover-grid figcaption')).toHaveLength(4);
   expect(container.querySelector('.om-sa-game-cover-column > :last-child figcaption')).toBeNull();
 
-  // The hero switch moves to the AAA headline and display cards, then back
-  const [moneyKey, epicKey] = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-sa-game-mode-option'));
-  expect(moneyKey.getAttribute('aria-checked')).toBe('true');
-  await act(async () => epicKey.click());
-  await flush();
-  expect(epicKey.getAttribute('aria-checked')).toBe('true');
-  expect(container.querySelectorAll('.om-sa-game-cover-stage figure')).toHaveLength(7);
-  expect(container.querySelector('.om-sa-game-cover-stage img, .om-sa-game-cover-stage video[poster]')).toBeNull();
-  expect(container.querySelectorAll('.om-sa-game-cover-stage video[autoplay]')).toHaveLength(7);
-  expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Make your next viral game.');
-  await act(async () => moneyKey.click());
-  await flush();
   expect(container.querySelector('.om-sa-mode-hero-copy h2')?.textContent).toBe('Build games. Turn play into pay.');
 
   // Random play from the primary navigation opens the right-hand viewer directly on a game from the feed pool without creating a chat,
@@ -6578,7 +6509,6 @@ it('forwards explicit composer parameter overrides when remixing a local built-i
     await flush();
 
     // Pick Art style = Pixel art and Screen layout = Portrait in composer before clicking Remix
-    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-game-mode-option:last-child')!.click());
     const topBar = container.querySelector('.om-sa-composer-top-bar')!;
     const styleTrigger = [...topBar.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.includes('Art style'))!;
     await act(async () => styleTrigger.click());
@@ -6588,6 +6518,12 @@ it('forwards explicit composer parameter overrides when remixing a local built-i
     await flush();
 
     const layoutTrigger = topBar.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+    await act(async () => layoutTrigger.click());
+    await flush();
+    // The default is already portrait. Pick landscape first to set an explicit portrait override.
+    const landscapeOption = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-game-choice-row')].find(b => b.textContent?.includes('Landscape'))!;
+    await act(async () => landscapeOption.click());
+    await flush();
     await act(async () => layoutTrigger.click());
     await flush();
     const portraitOption = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-game-choice-row')].find(b => b.textContent?.includes('Portrait'))!;

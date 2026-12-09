@@ -194,9 +194,8 @@ export function canChoosePlayableAd(options: Partial<Pick<ModeComposerOptions, '
 /**
  * A portrait, single-player game brief with the ad option on is built as a playable ad
  * (shown to users as a money-making mini game). New briefs start with the option on and no
- * explicit layout; that unset layout counts as portrait when no template or a community template
- * is attached (the Game Studio switch decides the format), so only remixing a built-in template keeps
- * the template's own layout and format.
+ * explicit layout. An unset layout counts as portrait when the brief starts from scratch or uses a
+ * community template. Built-in template remixes keep the template's layout and format by default.
  */
 export function isPlayableAd(options: Pick<ModeComposerOptions, 'gameOrientation' | 'gamePlayableAd'> & Partial<Pick<ModeComposerOptions, 'gameTemplate'>>): boolean {
   const portrait = options.gameOrientation === 'portrait'
@@ -288,7 +287,7 @@ export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
   gameStyle: null,
   gameSetting: null,
   gameOrientation: null,
-  // New game briefs start as a money-making mini game (playable ad); users can switch it off.
+  // New game briefs default to the money-making mini-game format.
   gamePlayableAd: true,
   gameTemplate: null,
 
@@ -3760,8 +3759,6 @@ export function ModeComposerTopBar({
             </div>
           </div>
         </Popover>
-        {/* On a new task the Game Studio hero picks the money-making game option; this switch only
-            shows where the hero is not on screen, such as a conversation already under way. */}
         {showPlayableAdSwitch && canChoosePlayableAd(options) && (
           <Tooltip
             label={t('Create an instantly playable portrait game with “Play again” and “Go to store” buttons added automatically.')}

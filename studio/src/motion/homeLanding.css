@@ -597,7 +597,7 @@
 
 .om-home-game-board-trophy {
   position: absolute;
-  top: -54px;
+  top: calc(-1 * var(--motion-space-16));
   inset-inline-end: 18px;
   width: 148px;
   height: 180px;
@@ -1077,7 +1077,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .om-home-game-board-trophy {
-    top: -36px;
     inset-inline-end: 14px;
     width: 104px;
     height: 128px;
