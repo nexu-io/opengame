@@ -1,3 +1,4 @@
+import './design.css';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Skeleton } from '../components/ui/Skeleton';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';

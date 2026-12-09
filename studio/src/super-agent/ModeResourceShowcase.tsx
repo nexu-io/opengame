@@ -1,13 +1,19 @@
 import { useGameGallery } from '../motion/game/useGameGallery';
-import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
+import { brandCatalogFile, type BrandCatalog } from '../../../shared/brand-catalog';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import { designScenarios, isDesignScenario } from '../../../shared/design-project';
+import {
+  designScenarios,
+  isDesignScenario,
+  type DesignSkillSummary,
+  type DesignTemplateSummary,
+} from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
@@ -18,6 +24,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
+import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n } from '../i18n/I18n';
 import { useNearViewport } from '../hooks/useNearViewport';
@@ -113,7 +120,7 @@ import {
   type VisualizationType,
 } from './ModeComposerControls';
 import { resourceDisplaySubtitle, resourceDisplayTitle, resourceIcon, resourceKey, type ResourceCategoryTab } from './ResourcePickerDialog';
-import { fetchWorkspaceResources } from './superAgentClient';
+import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCacheOwner } from './superAgentClient';
 import { PublishTargets } from './PublishTargets';
 import { useGameCoverLookahead } from './useGameCoverLookahead';
 
@@ -954,12 +961,68 @@ type ResourceListState =
 
 const loadingResources: ResourceListState = { status: 'loading' };
 
+function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAgentResourceAttachment {
+  return {
+    id: tpl.id,
+    kind: 'design-template',
+    title: tpl.title,
+    subtitle: `${tpl.scenario} · ${tpl.category}`,
+    scenario: tpl.scenario,
+    previewUrl: tpl.previewUrl,
+    tags: tpl.tags,
+  };
+}
+
+function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentResourceAttachment {
+  return {
+    id: skill.id,
+    kind: 'design-skill',
+    title: skill.title,
+    subtitle: skill.description,
+    scenario: skill.scenario ?? undefined,
+    tags: skill.category ? [skill.category] : undefined,
+  };
+}
+
+function brandCatalogEntryToAttachment(entry: BrandCatalog['entries'][number]): SuperAgentResourceAttachment {
+  return {
+    id: `catalog:${entry.id}`,
+    kind: 'brand-kit',
+    title: entry.name,
+    subtitle: `${entry.category} · Official Brand Kit`,
+    previewUrl: brandCatalogFile(entry.id, 'style-cover.svg'),
+    swatches: entry.sample?.colors?.slice(0, 5) ?? entry.colors?.slice(0, 5),
+    tags: entry.tags,
+  };
+}
+
+async function loadPublicDesignTemplates(): Promise<SuperAgentResourceAttachment[]> {
+  const out: SuperAgentResourceAttachment[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page += 1) {
+    const res = await designClient.listTemplates({ limit: 200, cursor });
+    out.push(...res.items.map(designTemplateToAttachment));
+    if (!res.nextCursor) break;
+    cursor = res.nextCursor;
+  }
+  return out;
+}
+
+async function loadPublicBrandKits(signal: AbortSignal): Promise<SuperAgentResourceAttachment[]> {
+  const res = await fetch('/motion-api/brand-kits/catalog', { signal });
+  if (!res.ok) return [];
+  const data = (await res.json()) as Partial<BrandCatalog> | null;
+  const entries = Array.isArray(data?.entries) ? data.entries : [];
+  return entries.map(brandCatalogEntryToAttachment);
+}
+
 function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, modality?: Modality, query = '') {
   const key = JSON.stringify([kind, modality, query]);
   const cloudGuest = useIsKnownCloudGuest();
   // The shell keeps this workspace mounted, so a guest that signs in (or a user who signs out
-  // in place) only re-reads these private lists when the account epoch changes.
+  // in place) only re-reads these private lists when the account epoch or workspace owner changes.
   const accountEpoch = useCloudAccountEpoch();
+  const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const initial: { key: string; state: ResourceListState; offset: number; attempt: number } = {
     key, state: loadingResources, offset: 0, attempt: 0,
   };
@@ -970,15 +1033,41 @@ function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, 
 
   useEffect(() => {
     if (!enabled) return;
-    // A confirmed guest owns no private resources: show the empty list instead of keeping the
-    // previous account's assets or brand kits on screen.
+    // A confirmed guest owns no private workspace assets or personal brand kits: return empty assets
+    // without touching `/resources`, and load only the public official Brand Kit catalog when needed.
     if (cloudGuest) {
+      if (kind !== 'brand-kit') {
+        setRequest(previous => previous.key !== key ? previous : {
+          ...previous,
+          offset: 0,
+          state: { status: 'ready', items: [], total: 0, nextOffset: null },
+        });
+        return;
+      }
       setRequest(previous => previous.key !== key ? previous : {
         ...previous,
         offset: 0,
-        state: { status: 'ready', items: [], total: 0, nextOffset: null },
+        state: loadingResources,
       });
-      return;
+      const controller = new AbortController();
+      void loadPublicBrandKits(controller.signal)
+        .then(items => {
+          if (controller.signal.aborted) return;
+          setRequest(previous => previous.key !== key ? previous : {
+            ...previous,
+            offset: 0,
+            state: { status: 'ready', items, total: items.length, nextOffset: null },
+          });
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setRequest(previous => previous.key !== key ? previous : {
+            ...previous,
+            offset: 0,
+            state: { status: 'ready', items: [], total: 0, nextOffset: null },
+          });
+        });
+      return () => controller.abort();
     }
     const controller = new AbortController();
     const load = () => {
@@ -998,8 +1087,8 @@ function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, 
             nextOffset: assetPage?.nextOffset ?? null,
           } };
         });
-      }).catch(() => {
-        if (controller.signal.aborted) return;
+      }).catch((error: unknown) => {
+        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
         setRequest(previous => previous.key !== key ? previous : {
           ...previous,
           state: offset && previous.state.status === 'ready'
@@ -1014,7 +1103,7 @@ function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, 
       clearTimeout(timer);
       controller.abort();
     };
-  }, [kind, enabled, modality, query, key, offset, attempt, cloudGuest, accountEpoch]);
+  }, [kind, enabled, modality, query, key, offset, attempt, cloudGuest, accountEpoch, cacheOwner]);
 
   const loadMore = useCallback(() => {
     if (state.status !== 'ready' || state.nextOffset === null || loadingMore) return;
@@ -1142,6 +1231,8 @@ export function ModeResourceShowcase({
   const cloud = useCloudDisklessMode();
   const cloudGuest = useIsKnownCloudGuest();
   const accountEpoch = useCloudAccountEpoch();
+  const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
+  const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
   // External H5 single games stay isolated from Explore's template grid and only feed the dedicated leaderboard column.
   const externalPlayableGames = useExternalPlayableGames(mode.id === 'game');
@@ -1532,7 +1623,7 @@ export function ModeResourceShowcase({
     setDesignTemplates(null);
     setDesignProjects(null);
     setDesignSkills(null);
-  }, [cloudGuest, accountEpoch]);
+  }, [cloudGuest, accountEpoch, cacheOwner, designStudioEnabled]);
 
   // Fetch the remaining design and game catalogs as needed.
   useEffect(() => {
@@ -1541,6 +1632,34 @@ export function ModeResourceShowcase({
       if (kind === 'design-template' && designTemplates !== null) return;
       if (kind === 'design-project' && designProjects !== null) return;
       if (kind === 'design-skill' && designSkills !== null) return;
+      if (cloudGuest) {
+        if (kind === 'design-project') {
+          setDesignProjects([]);
+          return;
+        }
+        if (mode.id === 'design' && !designStudioEnabled) {
+          if (kind === 'design-template') setDesignTemplates([]);
+          if (kind === 'design-skill') setDesignSkills([]);
+          return;
+        }
+        setLoadingKind(kind);
+        try {
+          if (kind === 'design-template') {
+            const items = await loadPublicDesignTemplates();
+            if (!cancelled) setDesignTemplates(items);
+          } else if (kind === 'design-skill') {
+            const { skills } = await designClient.listSkills();
+            if (!cancelled) setDesignSkills(skills.map(designSkillToAttachment));
+          }
+        } catch (error: unknown) {
+          if (cancelled || (error instanceof Error && error.name === 'AbortError')) return;
+          if (kind === 'design-template') setDesignTemplates([]);
+          if (kind === 'design-skill') setDesignSkills([]);
+        } finally {
+          if (!cancelled) setLoadingKind(prev => (prev === kind ? null : prev));
+        }
+        return;
+      }
       setLoadingKind(kind);
       try {
         const res = await fetchWorkspaceResources({ kind, limit: 600 });
@@ -1548,7 +1667,10 @@ export function ModeResourceShowcase({
         if (kind === 'design-template') setDesignTemplates(res.items);
         if (kind === 'design-project') setDesignProjects(res.items);
         if (kind === 'design-skill') setDesignSkills(res.items);
-      } catch {
+      } catch (error: unknown) {
+        // An in-flight workspace-owner change (e.g. cold-start identity hydration) throws AbortError;
+        // leave the state unset so the cacheOwner reset re-fetches cleanly instead of pinning [].
+        if (cancelled || (error instanceof Error && error.name === 'AbortError')) return;
         if (cancelled) return;
         if (kind === 'design-template') setDesignTemplates([]);
         if (kind === 'design-project') setDesignProjects([]);
@@ -1585,7 +1707,7 @@ export function ModeResourceShowcase({
     return () => {
       cancelled = true;
     };
-  }, [mode.id, modeOptions?.designFormat, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames]);
+  }, [mode.id, modeOptions?.designFormat, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames, cloudGuest, cacheOwner, designStudioEnabled]);
 
   // Resolve active curated cards (Image / Cinema / Audio / AI Video).
   const curatedCards = useMemo<CuratedShowcaseCard[] | null>(() => {

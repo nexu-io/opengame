@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SuperAgentResourceCatalog } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { clearSuperAgentCache } from './superAgentClient';
+import { clearDesignCatalogCache } from '../design/designClient';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import {
   dispatchCloudSignOutAccountChanged,
   setCachedCloudDisklessMode,
@@ -51,9 +54,15 @@ beforeEach(() => {
   signedIn = false;
   resourceRequests.length = 0;
   clearSuperAgentCache();
+  clearDesignCatalogCache();
+  setPrivateSwrIdentity(null);
+  setCloudFeatureOverridesForTest(null);
   setCachedCloudDisklessMode(true);
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), location.origin);
+    if (url.pathname === '/motion-api/brand-kits/catalog') {
+      return Response.json({ schemaVersion: 1, repository: '', revision: '', entries: [] }, { status: 404 });
+    }
     if (!url.pathname.endsWith('/super-agent/resources')) return originalFetch(input, init);
     resourceRequests.push(url.pathname + url.search);
     if (!signedIn) return Response.json({ error: 'Unauthorized' }, { status: 401 });
@@ -72,6 +81,9 @@ afterEach(() => {
   container.remove();
   globalThis.fetch = originalFetch;
   clearSuperAgentCache();
+  clearDesignCatalogCache();
+  setPrivateSwrIdentity(null);
+  setCloudFeatureOverridesForTest(null);
   setCachedCloudDisklessMode(null);
   setCloudAuthHint(null);
   vi.restoreAllMocks();
@@ -102,8 +114,8 @@ async function renderShowcase() {
 }
 
 function filterButton(label: string) {
-  // Filter chips render their item count inside the same button.
-  return [...container.querySelectorAll<HTMLButtonElement>('button')]
+  // Filter chips render as role="tab" with their item count inside the same button.
+  return [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
     .find(button => button.textContent?.trim().startsWith(label));
 }
 
@@ -158,4 +170,165 @@ it('replaces guest brand kits with the signed-in account brand kits and clears t
   });
   await flush(80);
   expect(container.textContent).not.toContain(WORKSPACE_BRAND_KIT_TITLE);
+});
+
+it('loads paginated public design catalog and official brand kits in Cloud Design Studio without hitting private resource endpoints as guest', async () => {
+  setCloudFeatureOverridesForTest({ designStudio: true });
+  setCloudAuthHint('guest');
+  const originalImpl = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === '/motion-api/design/catalog/templates') {
+      const cursor = url.searchParams.get('cursor');
+      if (!cursor) {
+        return Response.json({
+          items: [
+            {
+              id: 'proto-1',
+              title: 'Guest SaaS Prototype',
+              description: 'Starter prototype',
+              scenario: 'prototype',
+              category: 'SaaS',
+              tags: ['saas'],
+              entry: 'index.html',
+              previewUrl: '/motion-api/design/catalog/templates/proto-1/preview/index.html',
+              examplePrompt: null,
+              license: 'Apache-2.0',
+              source: 'open-design',
+            },
+          ],
+          nextCursor: 'page-2',
+        });
+      }
+      return Response.json({
+        items: [
+          {
+            id: 'deck-1',
+            title: 'Guest Investor Deck',
+            description: 'Starter slide deck',
+            scenario: 'deck',
+            category: 'Pitch',
+            tags: ['deck'],
+            entry: 'index.html',
+            previewUrl: '/motion-api/design/catalog/templates/deck-1/preview/index.html',
+            examplePrompt: null,
+            license: 'Apache-2.0',
+            source: 'open-design',
+          },
+        ],
+        nextCursor: null,
+      });
+    }
+    if (url.pathname === '/motion-api/design/catalog/skills') {
+      return Response.json({
+        skills: [
+          {
+            id: 'skill-ui-1',
+            title: 'Guest Design Skill',
+            description: 'UI craft skill',
+            scenario: 'prototype',
+            category: 'Craft',
+            examplePrompt: null,
+          },
+        ],
+      });
+    }
+    if (url.pathname === '/motion-api/brand-kits/catalog') {
+      return Response.json({
+        schemaVersion: 1,
+        repository: 'open-design',
+        revision: '1',
+        entries: [
+          {
+            id: 'brand-official-1',
+            name: 'Guest Official Brand',
+            category: 'Technology',
+            description: 'Official brand kit',
+            appearance: 'Light',
+            colors: ['#111111', '#ffffff'],
+            tags: ['tech'],
+            sourceUrl: 'https://example.com',
+            sample: { name: 'Guest Official Brand', style: { primary: '#111111', background: '#ffffff', foreground: '#111111' }, colors: ['#111111', '#ffffff'] },
+            files: [],
+          },
+        ],
+      });
+    }
+    return originalImpl(input, init);
+  });
+
+  await renderShowcase();
+  expect(resourceRequests).toEqual([]);
+  expect(filterButton('All templates')?.textContent).toContain('2');
+  expect(filterButton('Prototype')?.textContent).toContain('1');
+  expect(filterButton('Slide deck')?.textContent).toContain('1');
+  expect(filterButton('Brand Kits')?.textContent).toContain('1');
+  expect(container.textContent).toContain('Guest SaaS Prototype');
+
+  await act(async () => filterButton('Brand Kits')!.click());
+  await flush();
+  expect(container.textContent).toContain('Guest Official Brand');
+  expect(resourceRequests).toEqual([]);
+
+  await act(async () => filterButton('Design Skills')!.click());
+  await flush();
+  expect(container.textContent).toContain('Guest Design Skill');
+  expect(resourceRequests).toEqual([]);
+});
+
+it('recovers and displays templates when cold-start account summary hydrates cache owner mid-fetch', async () => {
+  signedIn = true;
+  setCloudFeatureOverridesForTest({ designStudio: true });
+  setCloudAuthHint('unknown');
+
+  let releaseFirstFetch!: () => void;
+  const firstFetchGate = new Promise<void>(resolve => {
+    releaseFirstFetch = resolve;
+  });
+  let templateCall = 0;
+  const originalImpl = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname.endsWith('/super-agent/resources') && url.searchParams.get('kind') === 'design-template') {
+      templateCall += 1;
+      if (templateCall === 1) await firstFetchGate;
+      return Response.json(resourceCatalog([{
+        id: 'template-hydrated-1',
+        kind: 'design-template',
+        title: DESIGN_TEMPLATE_TITLE,
+        subtitle: 'prototype',
+        scenario: 'prototype',
+        previewUrl: '/motion-api/design/catalog/templates/template-hydrated-1/preview/example.html',
+      }], url.searchParams));
+    }
+    return originalImpl(input, init);
+  });
+
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <ModeResourceShowcase
+        mode={SUPER_AGENT_MODES.find(mode => mode.id === 'design')!}
+        modeOptions={{ designFormat: 'html', designScenario: 'prototype' }}
+        attachments={[]}
+        composer={null}
+        onToggleAttachment={vi.fn()}
+        onApplyTemplate={vi.fn()}
+        onPickPrompt={vi.fn()}
+        onOpenAllResources={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+
+  // Simulate account/summary resolving while the initial request is still in flight.
+  await act(async () => {
+    setPrivateSwrIdentity({ userId: 'u-hydrated', workspaceId: 'ws-hydrated' });
+  });
+  releaseFirstFetch();
+  await flush(80);
+
+  expect(templateCall).toBeGreaterThanOrEqual(2);
+  expect(filterButton('All templates')?.textContent).toContain('1');
+  expect(container.textContent).toContain(DESIGN_TEMPLATE_TITLE);
 });
