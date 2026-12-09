@@ -1237,3 +1237,84 @@ test('slimGameCardsForLocale trims i18n to the active locale and GET /games?loca
   assert.ok(fullDemo);
   assert.deepEqual(Object.keys(fullDemo.i18n).sort(), ['ja', 'ko', 'zh-CN']);
 });
+
+test('gameHttp GET /:id/export?revision= exports the requested Shelf revision instead of HEAD (OPEND-6569)', async t => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'game-http-export-rev-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const service = gameProjectsFor(workspace);
+  service.templates = path.join(workspace, 'templates');
+  await mkdir(path.join(service.templates, 'seed-tpl'), { recursive: true });
+  await writeFile(path.join(service.templates, 'seed-tpl', 'index.html'), '<!doctype html><body>seed</body>');
+  await writeFile(path.join(service.templates, 'seed-tpl', 'game.json'), JSON.stringify({
+    id: 'seed-tpl',
+    title: 'Rev Game',
+    description: 'Seed template for revision export test',
+    genre: 'casual',
+    multiplayer: false,
+    status: 'published',
+  }));
+  const revisions: Record<string, Record<string, Buffer>> = {
+    '4': {
+      'index.html': Buffer.from('<!doctype html><body data-rev="4">R1</body>'),
+      'game.js': Buffer.from('console.log("R1");'),
+    },
+    '5': {
+      'index.html': Buffer.from('<!doctype html><body data-rev="5">R2</body>'),
+      'game.js': Buffer.from('console.log("R2");'),
+    },
+  };
+  service.setShelfClient({
+    async createProject() { return { projectId: 'shelf-rev-game', revision: '4' }; },
+    async list({ revision = '5' }: { projectId: string; revision?: string }) {
+      const files = revisions[revision];
+      if (!files) throw Object.assign(new Error('not found'), { status: 404 });
+      return {
+        revision,
+        entries: Object.entries(files).map(([filePath, data]) => ({ kind: 'file' as const, path: filePath, size: data.length, etag: `e-${revision}-${filePath}` })),
+      };
+    },
+    async read({ path: filePath, revision = '5' }: { projectId: string; path: string; revision?: string }) {
+      const data = revisions[revision]?.[filePath];
+      if (!data) return { status: 'not_found' as const, revision };
+      return { status: 'ok' as const, revision, body: new Uint8Array(data), etag: `e-${revision}-${filePath}` };
+    },
+  } as never, workspace);
+  const { game } = await service.remix('seed-tpl', { requestId: '00000000-0000-4000-8000-000000006569' });
+  assert.equal(game.shelfProjectId, 'shelf-rev-game');
+  const server = createServer((req, res) => {
+    void gameHttp(req, res, new URL(req.url!, 'http://localhost'), workspace, async () => ({})).then(handled => {
+      if (!handled) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const { port } = server.address() as AddressInfo;
+
+  const getBytes = (urlPath: string) => new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
+    const req = httpGet({ host: '127.0.0.1', port, path: urlPath }, res => {
+      const chunks: Buffer[] = [];
+      res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  const r1 = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/export?revision=4`);
+  assert.equal(r1.status, 200);
+  const r1Zip = readProjectZip(r1.body);
+  assert.equal(r1Zip.get('index.html')?.toString('utf8'), revisions['4']['index.html'].toString('utf8'));
+  assert.equal(r1Zip.get('game.js')?.toString('utf8'), revisions['4']['game.js'].toString('utf8'));
+
+  const r2 = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/export?revision=5`);
+  assert.equal(r2.status, 200);
+  const r2Zip = readProjectZip(r2.body);
+  assert.equal(r2Zip.get('index.html')?.toString('utf8'), revisions['5']['index.html'].toString('utf8'));
+  assert.equal(r2Zip.get('game.js')?.toString('utf8'), revisions['5']['game.js'].toString('utf8'));
+
+  const badRev = await getBytes(`/motion-api/games/${encodeURIComponent(game.id)}/export?revision=../etc`);
+  assert.equal(badRev.status, 400);
+});

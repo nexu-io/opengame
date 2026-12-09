@@ -43,6 +43,13 @@ export function resolvePublishCoverUrl(
   return game ? coverUrl(game) ?? undefined : undefined;
 }
 
+function pinnedArtifactIdRevision(targetId: string, artifactId: string): string | undefined {
+  const prefix = `game:${targetId}@`;
+  if (!artifactId.startsWith(prefix)) return undefined;
+  const raw = artifactId.slice(prefix.length).trim();
+  return raw || undefined;
+}
+
 /** Shared OpenDesign Cloud target derivation for `game-project` artifacts (Share popover + Publish wizard). */
 export function resolveGameCloudTarget(
   artifact: SuperAgentArtifact | null | undefined,
@@ -51,8 +58,8 @@ export function resolveGameCloudTarget(
   const targetId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
   if (!targetId) return null;
   if (artifact.projectId) {
-    // The artifact revision is a delivery timestamp. Only a versioned play URL selects file bytes.
-    const revision = selectedGameRevision(targetId, artifact.url);
+    // The artifact revision is a delivery timestamp. Only a versioned play URL or `@<rev>` artifact ID selects file bytes.
+    const revision = selectedGameRevision(targetId, artifact.url) || pinnedArtifactIdRevision(targetId, artifact.id);
     return { targetId, filePath: artifact.entry, ...(revision ? { revision } : {}) };
   }
   if (artifact.url && /^https:\/\//i.test(artifact.url)) {
