@@ -58,6 +58,12 @@ export function WorkspaceProject() {
         suppressConflictError: true,
         onAgentActive: finishEditing,
         onConflict: info => {
+          // A title conflict may arrive after the status poll cancelled inline editing.
+          // Keep its draft and original comparison title until the user makes a choice.
+          editingRef.current = true;
+          expectedTitleRef.current = expectedTitle;
+          setTitle(nextTitle);
+          setEditing(true);
           setConflict(info ?? {
             projectId: project.id,
             localTitle: nextTitle,
@@ -134,7 +140,13 @@ export function WorkspaceProject() {
           setEditing(true);
         }}
         onChange={event => {
-          if (!agentLocked) setTitle(event.target.value);
+          if (agentLocked) return;
+          if (!editingRef.current) {
+            expectedTitleRef.current = project ? (project.persistedTitle ?? project.title) : undefined;
+            editingRef.current = true;
+            setEditing(true);
+          }
+          setTitle(event.target.value);
         }}
         onBlur={() => void saveTitle()}
         onKeyDown={event => {

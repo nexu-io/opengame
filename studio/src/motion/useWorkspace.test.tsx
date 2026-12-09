@@ -714,7 +714,8 @@ it('polls status while activeAgentTurn is active, refreshes catalog on unlock, a
     serverTitle = 'V8 Motion';
     await advance(1800);
     expect(workspace.status?.activeAgentTurn).toBeNull();
-    await advance(0);
+    // The immediate catalog refresh is scheduled from inside the status timer.
+    await advance(1);
     expect(workspace.projects[0]?.title).toBe('V8 Motion');
 
     // A stale expected title after unlock is a real title conflict, not a soft lock.
