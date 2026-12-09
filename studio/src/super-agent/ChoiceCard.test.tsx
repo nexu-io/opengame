@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SUPER_AGENT_API, summarizeSuperAgentChat, type SuperAgentChat, type SuperAgentChoiceCard } from '../../../shared/super-agent';
+import { SUPER_AGENT_API, findChoiceCardOriginTurn, summarizeSuperAgentChat, type SuperAgentChat, type SuperAgentChoiceCard } from '../../../shared/super-agent';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleLoaded, translate } from '../i18n/messages';
@@ -673,6 +673,108 @@ describe('ChoiceCard', () => {
     expect(capturedTurnPayloads).toHaveLength(1);
     expect(capturedTurnPayloads[0].choiceCardResponse).toBeUndefined();
     expect(capturedTurnPayloads[0].text).toBe('Actually make a minimalist Tetris clone instead');
+  });
+
+  it('clears a dirty Choice Card draft and refuses to merge it once a newer turn supersedes the card', async () => {
+    const now = Date.now();
+    const card = makeChoiceCard();
+    const turn1Messages: SuperAgentChat['messages'] = [
+      {
+        id: 'msg-u1',
+        role: 'user',
+        text: 'Make a game',
+        mode: 'game',
+        createdAt: now,
+      },
+      {
+        id: 'msg-a1',
+        role: 'assistant',
+        text: 'Pick a direction:',
+        status: 'completed',
+        createdAt: now + 10,
+        choiceCard: card,
+      },
+    ];
+    const supersededMessages: SuperAgentChat['messages'] = [
+      ...turn1Messages,
+      {
+        id: 'msg-u2',
+        role: 'user',
+        text: 'External API turn',
+        createdAt: now + 20,
+      },
+      {
+        id: 'msg-a2',
+        role: 'assistant',
+        text: 'Working on external turn.',
+        status: 'completed',
+        createdAt: now + 30,
+      },
+    ];
+
+    const drafts: Array<SuperAgentChoiceCardDraft | null> = [];
+    const baseChat: SuperAgentChat = {
+      id: 'chat-superseded-card',
+      title: 'Superseded card test',
+      engine: 'codex',
+      intent: 'game',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: turn1Messages,
+    };
+
+    expect(findChoiceCardOriginTurn(turn1Messages, card.id).isLatestTurn).toBe(true);
+    expect(findChoiceCardOriginTurn(supersededMessages, card.id).isLatestTurn).toBe(false);
+
+    const onSubmitChoiceCard = vi.fn(async () => true);
+    mount(
+      <I18nProvider initialLocale="en">
+        <ExecutionTimeline
+          chat={baseChat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+          onSubmitChoiceCard={onSubmitChoiceCard}
+          onChoiceCardDraftChange={draft => { drafts.push(draft); }}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+
+    // Dirty the card on Turn 1.
+    const exploreBtn = container!.querySelector<HTMLButtonElement>('[data-choice-option-id="explore"]')!;
+    await act(async () => {
+      exploreBtn.click();
+    });
+    expect(drafts.at(-1)?.isDirty).toBe(true);
+
+    // An external turn arrives so Turn 1 is no longer the latest turn; ChoiceCard must clear the draft.
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ExecutionTimeline
+            chat={{ ...baseChat, messages: supersededMessages }}
+            busy={false}
+            sending={false}
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onCopyText={vi.fn()}
+            onApprove={vi.fn()}
+            onSubmitChoiceCard={onSubmitChoiceCard}
+            onChoiceCardDraftChange={draft => { drafts.push(draft); }}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+    expect(drafts.at(-1)).toBeNull();
   });
 
   it('does not override shared super-agent Reset to defaults translations in choice-card-ui.json', async () => {

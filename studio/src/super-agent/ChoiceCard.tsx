@@ -69,6 +69,7 @@ export function ChoiceCard({
   const [submitting, setSubmitting] = useState(false);
   const [localSubmitted, setLocalSubmitted] = useState<SuperAgentChoiceCardSubmission | null>(null);
   const submittingRef = useRef(false);
+  const publishedDraftRef = useRef(false);
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
 
@@ -85,14 +86,21 @@ export function ChoiceCard({
   useEffect(() => {
     if (!onDraftChangeRef.current) return;
     if (resolvedSubmission || !isLatestTurn) {
-      onDraftChangeRef.current(null);
+      if (publishedDraftRef.current) {
+        publishedDraftRef.current = false;
+        onDraftChangeRef.current(null);
+      }
       return;
     }
+    publishedDraftRef.current = true;
     onDraftChangeRef.current({ card, selections, isDirty });
   }, [card, selections, isDirty, resolvedSubmission, isLatestTurn]);
 
   useEffect(() => () => {
-    onDraftChangeRef.current?.(null);
+    if (publishedDraftRef.current) {
+      publishedDraftRef.current = false;
+      onDraftChangeRef.current?.(null);
+    }
   }, [card.id]);
 
   if (resolvedSubmission) {
@@ -186,6 +194,7 @@ export function ChoiceCard({
     try {
       const ok = await onSubmit({ text: messageText, response });
       if (ok !== false) {
+        publishedDraftRef.current = false;
         onDraftChangeRef.current?.(null);
         setLocalSubmitted({
           selections: chosenSelections,

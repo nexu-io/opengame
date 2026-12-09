@@ -541,6 +541,16 @@ export function ConversationStream({
   useEffect(() => {
     activeChoiceCardDraftRef.current = null;
   }, [chat?.id]);
+  useEffect(() => {
+    const tracked = activeChoiceCardDraftRef.current;
+    if (!tracked) return;
+    const origin = chat?.messages.length
+      ? findChoiceCardOriginTurn(chat.messages, tracked.card.id)
+      : {};
+    if (!origin.cardMessage || !origin.isLatestTurn || origin.cardMessage.choiceCard?.submitted) {
+      activeChoiceCardDraftRef.current = null;
+    }
+  }, [chat?.messages]);
   /** A share asked for from the remix note while its game was not in the viewer. */
   const pendingShareRef = useRef<{ chatId: string; artifactId: string; at: number } | null>(null);
   useEffect(() => {
@@ -2028,6 +2038,7 @@ export function ConversationStream({
         : {};
       const canMergeChoiceCardDraft = Boolean(
         activeCardDraft
+        && matchedCardOrigin.isLatestTurn
         && matchedCardOrigin.cardMessage?.choiceCard
         && !matchedCardOrigin.cardMessage.choiceCard.submitted,
       );

@@ -2649,7 +2649,7 @@ export function ExecutionTimeline({
                               isLatestTurn={isLastTurn}
                               disabled={busy || sending || Boolean(chat.approvals?.length)}
                               onSubmit={onSubmitChoiceCard}
-                              onDraftChange={isLastTurn ? onChoiceCardDraftChange : undefined}
+                              onDraftChange={onChoiceCardDraftChange}
                             />
                           )}
                         </div>

@@ -555,16 +555,17 @@ export function summarizeChoiceCardSelections(
 export function findChoiceCardOriginTurn<T extends { role: string; choiceCard?: { id: string } }>(
   messages: readonly T[],
   cardId: string,
-): { cardMessage?: T; originUser?: T } {
+): { cardMessage?: T; originUser?: T; isLatestTurn?: boolean } {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const candidate = messages[i];
     if (candidate?.role === 'assistant' && candidate.choiceCard?.id === cardId) {
+      const isLatestTurn = !messages.slice(i + 1).some(msg => msg?.role === 'user');
       for (let j = i - 1; j >= 0; j -= 1) {
         if (messages[j]?.role === 'user') {
-          return { cardMessage: candidate, originUser: messages[j] };
+          return { cardMessage: candidate, originUser: messages[j], isLatestTurn };
         }
       }
-      return { cardMessage: candidate };
+      return { cardMessage: candidate, isLatestTurn };
     }
   }
   return {};
