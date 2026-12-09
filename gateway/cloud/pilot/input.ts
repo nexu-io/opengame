@@ -155,6 +155,7 @@ export function resolveCloudTurnClarification(
     hasActiveOrReferencedProjects: boolean;
     hasAttachments: boolean;
     hasPublishSelection: boolean;
+    hasCompactedHistory?: boolean;
     supportsChoiceCard?: boolean;
   },
 ): TurnContextClarification | undefined {
@@ -171,7 +172,7 @@ export function resolveCloudTurnClarification(
     isPublishTurn: options.hasPublishSelection,
     hasActiveOrReferencedProjects: options.hasActiveOrReferencedProjects,
     hasAttachments: options.hasAttachments,
-    hasCompactedHistory: Boolean(turn.chat.compactedSummary?.trim()),
+    hasCompactedHistory: Boolean(options.hasCompactedHistory || turn.chat.compactedSummary?.trim()),
     isFollowUpTurn: priorMessages.some(item => item.role === 'assistant' || item.role === 'user'),
     supportsChoiceCard: options.supportsChoiceCard,
   });

@@ -454,7 +454,7 @@ test('pilot turn: a fresh session carries the summary; a chat without a game nam
   const { pilot, turn, deps } = setup({ session: { fresh: true, game: undefined } });
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/);
   assert.match(send.text, /<opendesign_compacted_history>[^]*space runner/);
 });
 
@@ -467,7 +467,7 @@ test('pilot turn: a new game conversation without a game names its mode and the 
   (turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-1';
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
   assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
 });
 

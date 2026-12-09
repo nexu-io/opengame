@@ -910,7 +910,7 @@ export async function runPilotTurn(
     const turnUserMessage = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
 
     // The turn context lists the active project first, then the conversation's most recently added other projects.
-    const turnContext = async (current: PilotSession): Promise<string> => {
+    const turnContext = async (current: PilotSession, hasCompactedHistory: boolean): Promise<string> => {
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined = activeId
         ? current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
@@ -937,6 +937,7 @@ export async function runPilotTurn(
         hasActiveOrReferencedProjects: Boolean(activeContext) || listed.length > 0,
         hasAttachments: Boolean(turnUserMessage?.attachments?.length),
         hasPublishSelection: Boolean(publish),
+        hasCompactedHistory,
       });
       return formatTurnContext(
         conversationEntryMode(chat),
@@ -951,12 +952,13 @@ export async function runPilotTurn(
     const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
       const handed = deps.attachments ? await deps.attachments.handOver(current.game?.shelfProjectId) : undefined;
+      const summary = current.fresh ? await sessions.sessionSummary(turn) : '';
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
         publishInstructions,
-        turnContext: await turnContext(current),
-        summary: current.fresh ? await sessions.sessionSummary(turn) : '',
+        turnContext: await turnContext(current, Boolean(summary.trim())),
+        summary,
       });
       return { text, attachments: handed?.attachments ?? [] };
     };
