@@ -360,6 +360,31 @@ export function canPreScaffoldForEngine(input: {
   return true;
 }
 
+const ZH_NO_CREATE_VERB = '(?:创建|新建|生成|建立|建|修改|改动|编辑)';
+const ZH_NO_CREATE_QUALIFIER = '(?:任何|一个|个|空白|空|新的|新)';
+const EN_NO_CREATE_VERB = '(?:create|creating|scaffold|scaffolding|make|making|build|building|modify|modifying|edit|editing)';
+const EXPLICIT_NO_CREATE_ADVISORY_RE = new RegExp(
+  [
+    `(?:不要|别|勿|无需|不用|暂不|先不|先别|请勿)\\s*${ZH_NO_CREATE_VERB}(?:\\s*(?:或|或者|和|与|、|以及|并)\\s*${ZH_NO_CREATE_VERB})*\\s*(?:${ZH_NO_CREATE_QUALIFIER}\\s*)*(?:游戏|项目|工程|草稿|文件|模板|代码)`,
+    '(?:只|仅|只要|只需|仅仅)\\s*(?:给|提供|要|做|回答|聊聊?)\\s*(?:建议|方案|思路|咨询|问答|分析|对比|选项)',
+    `(?:do\\s+not|don['’]t|never|without)\\s+${EN_NO_CREATE_VERB}(?:\\s*(?:or|and|\\/)\\s*${EN_NO_CREATE_VERB})*\\s+(?:(?:a|an|any|the|new|empty|blank)\\s+)*(?:game|project|draft|repo|files?|code)\\b`,
+    '\\badvice\\s+only\\b',
+    '\\b(?:only|just)\\s+(?:give|provide|share)\\s+(?:advice|suggestions?|recommendations?|options?)\\b',
+  ].join('|'),
+  'i',
+);
+
+/**
+ * True when the user's prompt explicitly asks for advice/Q&A only or explicitly instructs the
+ * Agent not to create or modify a project. In that case Studio must never pre-scaffold a draft
+ * or template copy before Turn 1.
+ */
+export function isExplicitNoCreateAdvisoryPrompt(text: string | null | undefined): boolean {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  if (!trimmed) return false;
+  return EXPLICIT_NO_CREATE_ADVISORY_RE.test(trimmed);
+}
+
 export function ConversationStream({
   catalogComposerRef,
   active = true,
@@ -1322,7 +1347,6 @@ export function ConversationStream({
     }
     followRef.current = true;
   }, [chat?.id]);
-  useEffect(() => { seededThisCommitRef.current = false; });
 
   // The remix panel's "make it mine" just made a copy: it replaces a template staged by 做同款, so the next
   // send edits that copy (with its theme and numbers) instead of starting another remix from the template.
@@ -1349,10 +1373,11 @@ export function ConversationStream({
       firstSendRef.current = null;
       selectedRemix.current = gameRemixIntent(picked);
     }
-    setGameExampleDraft(getGameRemixPrompt(picked));
+    if (!seededThisCommitRef.current) setGameExampleDraft(getGameRemixPrompt(picked));
     triggerRemixAttention();
     requestAnimationFrame(focusModeComposer);
   }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, getGameRemixPrompt, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
+  useEffect(() => { seededThisCommitRef.current = false; });
 
   // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
   // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
@@ -1903,6 +1928,7 @@ export function ConversationStream({
       }
       if (
         canScaffoldGame
+        && !isExplicitNoCreateAdvisoryPrompt(snapText)
         && (getCachedCloudDisklessMode()
           ? isLocalTemplateRemix
           : selectedGameTemplate && (engineReadyForScaffold || isLocalTemplateRemix))
@@ -2173,6 +2199,7 @@ export function ConversationStream({
         !editingQueuedId
         && !chat?.messages.length
         && engineReadyForScaffold
+        && !isExplicitNoCreateAdvisoryPrompt(snapText)
         && scaffoldDesignScenario
         // The cloud Agent creates the design project from the attached template itself.
         && !getCachedCloudDisklessMode()
@@ -2217,6 +2244,7 @@ export function ConversationStream({
         !editingQueuedId
         && !chat?.messages.length
         && engineReadyForScaffold
+        && !isExplicitNoCreateAdvisoryPrompt(snapText)
         // The cloud Agent creates the Motion project from the attached template itself.
         && !getCachedCloudDisklessMode()
         && ((activeMode?.id === 'motion' && activeModeOptions.motionEngine !== 'video-model')

@@ -298,6 +298,8 @@ describe('cloud game tools', () => {
     assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'a turn being stopped');
     await write({ session }, 'idle');
     assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'an ended turn');
+    await write({ session, activeInput: { requestId: turnId, sessionId: 's-1', startedAt: Date.now() } }, 'failed');
+    assert.equal(await tools.isPilotTurnActive(claims({ chatId: chat.id, turnId })), false, 'an ended turn whose input stays recorded');
 
 
     // The session's game does not matter: the conversation's project table decides what the turn may touch.

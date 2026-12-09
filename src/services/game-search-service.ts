@@ -5,6 +5,7 @@ import type { GameReadersByOwner } from '../contracts/game-store.ts';
 import { communityGames } from '../../shared/community-games.ts';
 import { taxonomySearchTerms } from '../../shared/game-gallery.ts';
 import { rankSearchResults, type SearchDocumentInput } from '../../shared/fuzzy-search.ts';
+import { readGameAdsManifest } from '../../shared/game-sdk/schema.ts';
 import {
   gameGenreLabels,
   gameGenres,
@@ -336,6 +337,7 @@ export class CloudUserGameProjectReadPort implements GameProjectReadPort {
       }
 
       const updatedAt = typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '';
+      const ads = readGameAdsManifest(parsed);
       return {
         id: gameId,
         workspaceId: owner.workspaceId,
@@ -346,6 +348,7 @@ export class CloudUserGameProjectReadPort implements GameProjectReadPort {
         style: normalizeStoredStyle(parsed.style),
         status: normalizeStoredStatus(parsed.status),
         cover: normalizeUserCover(gameId, parsed.cover),
+        ...(ads ? { ads } : {}),
         revision: revisionFromUpdatedAt(updatedAt),
         updatedAt,
         ...(verifiedShelfProjectId ? { shelfProjectId: verifiedShelfProjectId } : {}),

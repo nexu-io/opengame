@@ -95,6 +95,7 @@ COPY tracking/ ./tracking/
 COPY skills/ ./skills/
 COPY library/components/registry/ ./library/components/registry/
 COPY library/design/ ./library/design/
+COPY library/brand-kits/ ./library/brand-kits/
 COPY library/skills/ ./library/skills/
 COPY docs/transcripts.md docs/cloud-install.md ./docs/
 COPY packages/design-system/ ./packages/design-system/

@@ -3039,3 +3039,68 @@ it('passes frames upload target on drop and paste in video frames mode and submi
     ],
   }));
 });
+
+it('omits empty dock above-tray for signed-out cloud guests and supports collapsing and expanding the Image dock', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const flare: Model = {
+    id: 'opendesign:gpt-image-2.6-flare', provider: 'opendesign', modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare', modality: 'image', mode: 'text-to-image', source: 'live',
+    supportsImageReference: true, maxInputImages: 5,
+  };
+  const onDockCollapsedChange = vi.fn();
+  const lockedCloudProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    available: false,
+    mediaEntitlement: 'not-included',
+  };
+  const guestStudio = {
+    catalog: {
+      catalog: { models: [flare], mode: 'opendesign' as const, status: { routes: {}, providers: [lockedCloudProvider], agents: [], capabilities: [] } },
+      failed: false, retry: vi.fn(),
+    },
+    chooseModel: vi.fn(), remember: vi.fn(),
+    destination: mediaEditorDestination('text-to-image', flare.id),
+    guestPreview: true,
+  };
+
+  // Signed-out cloud guest with unavailable provider must not render an empty above-tray bar.
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
+    canCollapseDock
+    dockCollapsed={false}
+    onDockCollapsedChange={onDockCollapsedChange}
+    draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
+    studio={guestStudio}
+  />));
+  expect(container.querySelector('.om-dock-above-tray')).toBeNull();
+  expect(container.querySelector('.om-dock-bottom-bar .om-dock-actions .om-creation-submit-button')).not.toBeNull();
+
+  // Clicking the collapse button requests collapsing the dock.
+  const collapseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Collapse composer"]')!;
+  expect(collapseBtn).not.toBeNull();
+  await act(async () => collapseBtn.click());
+  expect(onDockCollapsedChange).toHaveBeenCalledWith(true);
+
+  // Collapsed state renders the compact floating pill and expands when clicked.
+  onDockCollapsedChange.mockClear();
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    dockHeader={<div className="om-dock-scene-tabs">Scenes</div>}
+    canCollapseDock
+    dockCollapsed
+    onDockCollapsedChange={onDockCollapsedChange}
+    draft={{ modality: 'image', prompt: 'Emerald monolith', references: [] }}
+    studio={{
+      ...guestStudio,
+      guestPreview: false,
+      catalog: { catalog: { models: [flare], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+    }}
+  />));
+  const pill = container.querySelector<HTMLButtonElement>('.om-image-dock-pill')!;
+  expect(pill).not.toBeNull();
+  expect(pill.textContent).toContain('Emerald monolith');
+  expect(container.querySelector('.om-image-dock-card')).toBeNull();
+  await act(async () => pill.click());
+  expect(onDockCollapsedChange).toHaveBeenCalledWith(false);
+});

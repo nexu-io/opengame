@@ -69,8 +69,8 @@ export type PilotSkills = SessionSkillPackageConfig;
 /** The Prism resource of OpenGame's Skills package, unless `APP_PILOT_SKILLS_RESOURCE_ID` names another. */
 export const DEFAULT_PILOT_SKILLS_RESOURCE_ID = '01306d95-1eac-45cd-a2f4-35759cd20c0d';
 
-/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/server.ts` + `instructions.ts`). */
-export const CLOUD_PILOT_ENABLED_STUDIOS = ['game'] as const;
+/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/pilot-game-kernel.ts` + `instructions.ts`). */
+export const CLOUD_PILOT_ENABLED_STUDIOS = ['game', 'design', 'motion'] as const;
 
 export const VALID_PILOT_SKILLS_VERSION = /^[A-Za-z0-9._+-]{1,128}$/;
 

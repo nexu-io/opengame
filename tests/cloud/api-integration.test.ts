@@ -7894,6 +7894,35 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
     }
   });
 
+  it('serves bundled Design catalog routes and template thumbnails without auth', async () => {
+    const { app } = createApiFixture({ config: designConfig });
+    const templatesRes = await app.request(`${MAIN_ORIGIN}/motion-api/design/catalog/templates?limit=1`);
+    assert.equal(templatesRes.status, 200);
+    const templatesBody = (await templatesRes.json()) as {
+      items: Array<{ id: string; entry: string; previewUrl: string }>;
+      nextCursor: string | null;
+    };
+    assert.equal(templatesBody.items.length, 1);
+    assert.ok(templatesBody.nextCursor, 'catalog pagination returns nextCursor when more templates exist');
+    const first = templatesBody.items[0]!;
+
+    const skillsRes = await app.request(`${MAIN_ORIGIN}/motion-api/design/catalog/skills`);
+    assert.equal(skillsRes.status, 200);
+    const skillsBody = (await skillsRes.json()) as { skills: unknown[] };
+    assert.ok(skillsBody.skills.length > 0);
+
+    const previewRes = await app.request(`${MAIN_ORIGIN}${first.previewUrl}?thumb=1`);
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.headers.get('access-control-allow-origin'), '*');
+    assert.match(previewRes.headers.get('content-security-policy') ?? '', /sandbox allow-scripts/);
+    assert.match(await previewRes.text(), /data-om-thumb-guard/);
+
+    const brandsRes = await app.request(`${MAIN_ORIGIN}/motion-api/brand-kits/catalog`);
+    assert.equal(brandsRes.status, 200);
+    const brandsBody = (await brandsRes.json()) as { entries: unknown[] };
+    assert.ok(brandsBody.entries.length > 0);
+  });
+
   it('stays deferred without the isolated preview origin', async () => {
     setGameShelfForTesting({} as never);
     try {

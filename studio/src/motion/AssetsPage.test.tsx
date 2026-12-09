@@ -16,7 +16,10 @@ let lastComposerOnCreated: ((job: import('../../../shared/gateway').GenerationJo
 let lastShowCurrentJob: boolean | undefined;
 let lastComposerOnUploadFiles: ((files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void) | undefined;
 let lastComposerUploadingReferences: boolean | undefined;
-vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} /><button onClick={onReference}>References</button></>; } }));
+let lastComposerDockCollapsed: boolean | undefined;
+let lastComposerCanCollapseDock: boolean | undefined;
+let lastComposerOnDockCollapsedChange: ((collapsed: boolean) => void) | undefined;
+vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob, dockCollapsed, canCollapseDock, onDockCollapsedChange }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; lastComposerDockCollapsed = dockCollapsed; lastComposerCanCollapseDock = canCollapseDock; lastComposerOnDockCollapsedChange = onDockCollapsedChange; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} data-dock-collapsed={dockCollapsed ? 'true' : 'false'} /><button onClick={onReference}>References</button></>; } }));
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 let accountState = 'signed-in';
@@ -1788,4 +1791,78 @@ it('assigns first_frame and last_frame roles for dropped/pasted files in video f
   });
   await flush();
   expect(uploadLibraryAsset).toHaveBeenCalledTimes(2);
+});
+
+it('keeps curated studio backgrounds for Model Hub remix drafts and collapses the Image dock on gallery scroll', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const generatedImg: LibraryAsset = {
+    id: 'img-gen-1',
+    name: 'Emerald Bottle',
+    modality: 'image',
+    createdAt: 2000,
+    updatedAt: 2000,
+    currentVersionId: 'img-gen-v1',
+    versions: [{
+      id: 'img-gen-v1',
+      createdAt: 2000,
+      source: 'generate',
+      filename: 'bottle.png',
+      mimeType: 'image/png',
+      bytes: 2048,
+      sha256: 'imgsha',
+      width: 1024,
+      height: 1024,
+      prompt: 'Emerald bottle',
+      references: [],
+    }],
+  };
+  records.clear();
+  records.set(generatedImg.id, generatedImg);
+
+  const studio = {
+    destination: mediaEditorDestination('text-to-image'),
+    initialDraft: {
+      modality: 'image' as const,
+      prompt: 'Couture portrait from hub template',
+      guideExample: { title: 'Couture Template', prompt: 'Couture portrait from hub template', poster: '/hub-template.jpg' },
+      references: [],
+    },
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember: vi.fn(),
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  // Model Hub remix draft stays on the Generations gallery instead of hijacking the background with the template card.
+  expect(container.querySelector('[data-remix-guide="true"]')).toBeNull();
+  expect(container.querySelectorAll('.om-gen-card')).toHaveLength(1);
+  expect(lastComposerCanCollapseDock).toBe(true);
+  expect(lastComposerDockCollapsed).toBe(false);
+
+  // Scrolling down the Generations gallery auto-collapses the floating dock.
+  const mainEl = container.querySelector<HTMLElement>('.om-assets-main')!;
+  Object.defineProperty(mainEl, 'scrollTop', { configurable: true, writable: true, value: 160 });
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(true);
+  expect(container.querySelector('.om-image-dock-shell')?.getAttribute('data-collapsed')).toBe('true');
+
+  // Manually expanding holds against small jitter scroll until scrolling further down, and resets at top.
+  await act(async () => lastComposerOnDockCollapsedChange?.(false));
+  expect(lastComposerDockCollapsed).toBe(false);
+  mainEl.scrollTop = 180;
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(false);
+
+  mainEl.scrollTop = 260;
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(true);
+
+  mainEl.scrollTop = 0;
+  await act(async () => mainEl.dispatchEvent(new Event('scroll')));
+  expect(lastComposerDockCollapsed).toBe(false);
+
+  // Switching to How it works renders the curated 5-card exhibition, never the single template override.
+  await click('How it works'); await flush();
+  expect(container.querySelector('[data-remix-guide="true"]')).toBeNull();
+  expect(container.querySelector('.om-canvas-deck[data-curated="true"]')).not.toBeNull();
 });

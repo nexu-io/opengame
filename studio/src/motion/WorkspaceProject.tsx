@@ -1,68 +1,174 @@
+import { Button } from 'open-design-ui/button';
 import { Tooltip } from "../components/ui/Tooltip";
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { reportEdit } from './editorTracking';
+import { SettingsDialog } from './settingsPrimitives';
+import type { RenameConflictInfo } from './useWorkspace';
 
 export function WorkspaceProject() {
   const { t } = useI18n();
   const { workspace, switchingDisabled } = useWorkspaceChrome();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState('');
+  const [conflict, setConflict] = useState<RenameConflictInfo | null>(null);
+  const [resolving, setResolving] = useState(false);
   const project = workspace.projects.find(item => item.id === workspace.status?.projectId);
+  const inputRef = useRef<HTMLInputElement>(null);
   const editingRef = useRef(false);
   const savingRef = useRef(false);
+  const resolvingRef = useRef(false);
   const expectedTitleRef = useRef<string | undefined>(undefined);
   const displayedTitle = editing ? title : project?.title || '';
-  const finishEditing = () => { editingRef.current = false; expectedTitleRef.current = undefined; setEditing(false); };
+  const finishEditing = () => {
+    editingRef.current = false;
+    expectedTitleRef.current = undefined;
+    setEditing(false);
+    setConflict(null);
+  };
+
+  useEffect(() => {
+    if (conflict && project && conflict.projectId !== project.id) {
+      setConflict(null);
+    }
+  }, [conflict, project]);
+
   const saveTitle = async () => {
-    if (!editingRef.current || savingRef.current) return;
+    if (!editingRef.current || savingRef.current || conflict) return;
     const nextTitle = title.trim() || t('Untitled');
     if (!project || nextTitle === project.title) { finishEditing(); return; }
+    const expectedTitle = expectedTitleRef.current ?? project.persistedTitle ?? project.title;
     savingRef.current = true;
     try {
       // The committed rename, not each keystroke; the title itself is never reported.
       const renamed = Boolean(await workspace.rename(project.id, nextTitle, {
-        expectedTitle: expectedTitleRef.current ?? project.persistedTitle ?? project.title,
-        onConflict: finishEditing,
+        expectedTitle,
+        suppressConflictError: true,
+        onConflict: info => {
+          setConflict(info ?? {
+            projectId: project.id,
+            localTitle: nextTitle,
+            cloudTitle: null,
+            expectedTitle,
+          });
+        },
       }));
       reportEdit('project_rename', 'header', renamed, project.id);
       if (renamed) finishEditing();
     }
     finally { savingRef.current = false; }
   };
-  return <span className="motion-project-control om-app-project-title">
-    <span className="motion-project-name-measure" aria-hidden="true">{displayedTitle || t(project ? 'Untitled' : 'Connecting…')}</span>
-    <Tooltip label={project?.title || t('Untitled')} wrap><input
-      className="om-inline-input motion-project-name-input"
-      maxLength={100}
-      aria-label={t('Project name')}
-      value={displayedTitle}
-      placeholder={t(project ? 'Untitled' : 'Connecting…')}
-      disabled={workspace.busy || switchingDisabled || !project}
-      onFocus={() => {
-        if (editingRef.current) return;
-        expectedTitleRef.current = project ? (project.persistedTitle ?? project.title) : undefined;
-        setTitle(project?.title || '');
-        editingRef.current = true;
-        setEditing(true);
-      }}
-      onChange={event => setTitle(event.target.value)}
-      onBlur={() => void saveTitle()}
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          event.currentTarget.blur();
-        }
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          finishEditing();
-          event.currentTarget.blur();
-        }
-      }}
-    /></Tooltip>
-  </span>;
+
+  const refreshedProjectTitle = project?.persistedTitle ?? project?.title ?? '';
+  const resolvedCloudTitle = conflict
+    ? (conflict.cloudTitle ?? (refreshedProjectTitle && refreshedProjectTitle !== conflict.expectedTitle ? refreshedProjectTitle : ''))
+    : '';
+  const hasKnownCloudTitle = Boolean(conflict && resolvedCloudTitle);
+
+  const handleUseCloud = () => {
+    if (resolvingRef.current || !hasKnownCloudTitle) return;
+    workspace.clearError?.();
+    finishEditing();
+  };
+
+  const handleKeepLocal = async () => {
+    if (!conflict || !hasKnownCloudTitle || resolvingRef.current) return;
+    resolvingRef.current = true;
+    setResolving(true);
+    try {
+      const renamed = Boolean(await workspace.rename(conflict.projectId, conflict.localTitle, {
+        expectedTitle: resolvedCloudTitle,
+        suppressConflictError: true,
+        onConflict: next => {
+          setConflict(next ?? {
+            projectId: conflict.projectId,
+            localTitle: conflict.localTitle,
+            cloudTitle: null,
+            expectedTitle: resolvedCloudTitle,
+          });
+        },
+      }));
+      reportEdit('project_rename', 'header', renamed, conflict.projectId);
+      if (renamed) {
+        workspace.clearError?.();
+        finishEditing();
+      }
+    } finally {
+      resolvingRef.current = false;
+      setResolving(false);
+    }
+  };
+
+  return <>
+    <span className="motion-project-control om-app-project-title">
+      <span className="motion-project-name-measure" aria-hidden="true">{displayedTitle || t(project ? 'Untitled' : 'Connecting…')}</span>
+      <Tooltip label={project?.title || t('Untitled')} wrap><input
+        ref={inputRef}
+        className="om-inline-input motion-project-name-input"
+        maxLength={100}
+        aria-label={t('Project name')}
+        value={displayedTitle}
+        placeholder={t(project ? 'Untitled' : 'Connecting…')}
+        disabled={workspace.busy || switchingDisabled || !project}
+        onFocus={() => {
+          if (editingRef.current) return;
+          expectedTitleRef.current = project ? (project.persistedTitle ?? project.title) : undefined;
+          setTitle(project?.title || '');
+          editingRef.current = true;
+          setEditing(true);
+        }}
+        onChange={event => setTitle(event.target.value)}
+        onBlur={() => void saveTitle()}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            finishEditing();
+            event.currentTarget.blur();
+          }
+        }}
+      /></Tooltip>
+    </span>
+    {conflict && <SettingsDialog
+      title={t('Project name conflict')}
+      onClose={() => { if (!resolvingRef.current) setConflict(null); }}
+      returnFocus={inputRef.current}
+    >
+      <div className="om-project-edit-form" data-testid="project-rename-conflict-dialog">
+        <p className="om-muted">{t('This project was renamed elsewhere before your change was saved. Choose which name to keep.')}</p>
+        <div className="om-label">
+          <span>{t('Your local draft')}</span>
+          <span className="om-field" data-testid="rename-conflict-local">{conflict.localTitle}</span>
+        </div>
+        <div className="om-label">
+          <span>{t('Cloud version')}</span>
+          <span className="om-field" data-testid="rename-conflict-cloud">{resolvedCloudTitle || t('Loading…')}</span>
+        </div>
+        <div className="om-settings-actions">
+          <Button
+            variant="ghost"
+            type="button"
+            className="om-button h-auto"
+            disabled={resolving || !hasKnownCloudTitle}
+            onClick={handleUseCloud}
+          >{t('Use cloud version')}</Button>
+          <Button
+            variant="ghost"
+            type="button"
+            className="om-button h-auto"
+            data-primary
+            disabled={resolving || !hasKnownCloudTitle}
+            onClick={() => void handleKeepLocal()}
+          >{t(resolving ? 'Saving…' : 'Keep local version')}</Button>
+        </div>
+      </div>
+    </SettingsDialog>}
+  </>;
 }
 

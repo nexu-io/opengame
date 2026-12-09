@@ -2,11 +2,14 @@
 // Shelf, and each cloud turn hands Pilot an attachment list built from what the server stored.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ShelfError } from '@powerformer-internal/shelf-sdk';
+import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
 import { gameProjectsFor } from '../game-projects.ts';
+import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import {
   PILOT_ATTACHMENTS_MAX_BYTES,
   PILOT_ATTACHMENT_LIMITS,
@@ -22,7 +25,6 @@ import { createPilotSessions } from '../gateway/cloud/pilot/sessions.ts';
 import { loadLibrarySkills, loadSkillCards } from '../shared/library-skill-catalog.ts';
 import { ATTACHMENT_MESSAGES, attachmentProjectRequestId, shelfAttachmentStore } from '../gateway/cloud/shelf/attachments.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
-import { collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import { SuperAgentConversations, setConversationStores, uploadRelativePath } from '../gateway/super-agent.ts';
 import type { ConversationStores } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
@@ -406,18 +408,80 @@ test('cloud uploads: the record is kept where every replica reads it, and withou
   }
 }));
 
-test('the cloud resource list offers only the workspace\'s own games', () => fixture(async store => {
+test('the cloud resource list offers workspace games, bundled Design catalog items, official brand kits, and PG+Shelf design projects', () => fixture(async store => {
   const saved = { ...process.env };
   setGameShelfForTesting(null);
+  clearWorkspaceResourceCache();
   try {
     process.env.APP_DEPLOYMENT_MODE = 'cloud';
     const { game } = await gameProjectsFor(store.directory).create({ prompt: 'A small space racer', multiplayer: false });
-    const all = await collectWorkspaceResources(store, { kind: 'all', limit: 200 });
-    assert.deepEqual(all.items.map(item => [item.kind, item.id]), [['game-project', game.id]]);
-    assert.deepEqual((await collectWorkspaceResources(store, { kind: 'brand-kit' })).items, []);
+    await designProjectsFor(store.directory).create({ requestId: 'local-design-1', title: 'Local Only Design' });
+
+    const all = await collectWorkspaceResources(store, { kind: 'all', limit: 600 });
+    const kinds = new Set(all.items.map(item => item.kind));
+    assert.deepEqual(
+      [...kinds].sort(),
+      ['brand-kit', 'design-skill', 'design-template', 'game-project'],
+      'cloud excludes local design projects, local saved kits, desktop assets, motion resources, skills, workflows, and models',
+    );
+    assert.deepEqual(
+      all.items.filter(item => item.kind === 'game-project').map(item => item.id),
+      [game.id],
+    );
+    assert.equal(all.counts.designTemplates, 156);
+    assert.equal(all.counts.designSkills, 72);
+    assert.equal(all.counts.officialBrandKits, 152);
+    assert.equal(all.counts.brandKits, 0);
+    assert.equal(all.counts.designProjects, 0, 'local disk design projects remain hidden in cloud mode');
+
+    const brands = await collectWorkspaceResources(store, { kind: 'brand-kit', limit: 300 });
+    assert.equal(brands.items.length, 152);
+    assert.ok(brands.items.every(item => item.id.startsWith('catalog:')));
+
+    const designTemplates = await collectWorkspaceResources(store, { kind: 'design-template', limit: 600 });
+    assert.equal(designTemplates.items.length, 156);
+
+    const designSkills = await collectWorkspaceResources(store, { kind: 'design-skill', limit: 600 });
+    assert.equal(designSkills.items.length, 72);
+
+    // When Design Studio is backed by PG+Shelf stores (`local: false`), cloud lists workspace design projects with signed preview URLs.
+    await fixture(async cloudStore => {
+      const records = diskDesignRecords(path.join(cloudStore.directory, 'design'));
+      const designService = designProjectsFor(cloudStore.directory);
+      designService.setStores({
+        records,
+        files: {
+          snapshot: async () => ({ revision: 'rev-1', files: [] }),
+          revision: async () => 'rev-1',
+          read: async () => Buffer.from('<!doctype html><h1>Hi</h1>'),
+          create: async () => ({ shelfProjectId: 'shelf-design-1' }),
+          commit: async () => ({ revision: 'rev-1', files: [] }),
+          retain: async () => ({}),
+          remove: async () => {},
+          directory: () => undefined,
+        },
+        exports: {
+          save: async () => ({}),
+          read: async () => null,
+          latest: async () => null,
+          removeProject: async () => {},
+        },
+        previewBase: projectId => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/tok/`,
+        local: false,
+      });
+      const created = await designService.create({ requestId: 'cloud-design-1', title: 'Cloud Hosted Design' });
+      const listed = await collectWorkspaceResources(cloudStore, { kind: 'design-project', limit: 50 });
+      assert.equal(listed.items.length, 1);
+      assert.equal(listed.items[0]!.id, created.id);
+      assert.equal(
+        listed.items[0]!.previewUrl,
+        `https://preview.example.test/motion-api/design/raw/${created.id}/~t/tok/index.html`,
+      );
+    });
   } finally {
     process.env = saved;
     setGameShelfForTesting(undefined);
+    clearWorkspaceResourceCache();
   }
 }));
 

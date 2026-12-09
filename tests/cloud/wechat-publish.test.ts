@@ -233,3 +233,108 @@ test('WechatCloudPublishService persists ad units to Shelf and auto-bundles open
     (err: any) => err?.code === 'INVALID_REQUEST',
   );
 });
+
+test('WechatCloudPublishService reads declaredPlacements from GameProjectRecord.ads when Shelf has no game.json', async () => {
+  const { ShelfGameSource } = await import('../../src/services/shelf-game-source.ts');
+  const data = new Map<string, string>([
+    ['wechat-minigame/game.js', "require('./opengame-minigame-bridge.js');\nconsole.log('boot');\n"],
+    ['wechat-minigame/game.json', '{"deviceOrientation":"portrait"}'],
+    ['wechat-minigame/port-report.json', '{"smokeTest":"passed"}'],
+  ]);
+  let revision = '1';
+  const shelf = {
+    async getRevision() { return { revision }; },
+    async list(input: { prefix?: string; revision?: string }) {
+      return {
+        revision: input.revision ?? revision,
+        entries: [...data]
+          .filter(([p]) => !input.prefix || p.startsWith(input.prefix + '/'))
+          .map(([p, text]) => ({ kind: 'file' as const, path: p, etag: 'etag', size: Buffer.byteLength(text) })),
+      };
+    },
+    async read(input: { path: string; revision?: string }) {
+      const value = data.get(input.path);
+      if (value === undefined) return { status: 'not_found' as const, revision: input.revision ?? revision };
+      return { status: 'ok' as const, revision: input.revision ?? revision, etag: 'etag', body: Buffer.from(value, 'utf8') };
+    },
+    async commit(input: { puts?: Array<{ path: string; body: string }> }) {
+      revision = String(Number(revision) + 1);
+      for (const put of input.puts ?? []) data.set(put.path, put.body);
+      return { revision };
+    },
+  };
+  const files = new GameBundleFiles('/unused', shelf as unknown as ShelfClient);
+  const games = {
+    forOwner: () => ({
+      ids: async () => ['game-meta-ads'],
+      read: async (id: string) => id === 'game-meta-ads'
+        ? {
+          id: 'game-meta-ads',
+          title: 'Star Catch',
+          description: 'Meta ads test',
+          source: 'mine',
+          shelfProjectId: 'shelf-meta-ads',
+          ads: { placements: [{ id: 'revive', kind: 'rewarded', label: 'Revive after defeat' }] },
+          updatedAt: '2026-12-09T00:00:00Z',
+        }
+        : null,
+    }),
+  };
+  const projects = new ShelfGameSource({
+    games: games as any,
+    shelf: shelf as unknown as ShelfClient,
+    files,
+    getShelfBinding: async () => 'shelf-meta-ads',
+  });
+  const writeActor: AuthContext = {
+    ...actor,
+    userId: '11111111-1111-4111-8111-111111111111',
+    workspaceId: '22222222-2222-4222-8222-222222222222',
+    scopes: ['projects:read', 'projects:write'],
+  };
+  const record = await projects.getProject(writeActor, 'game-meta-ads');
+  assert.deepEqual(record?.ads?.placements.map(p => `${p.id}:${p.kind}`), ['revive:rewarded']);
+
+  const cipher = new WechatCredentialCipher(config);
+  const appid = 'wxabcdef1234567890';
+  const sealed = { appid, ...cipher.seal(writeActor, appid, '-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----'), updatedAt: new Date() };
+  let state: CloudWechatState = { appid, confirmed: {}, updatedAt: new Date().toISOString() };
+  const makeAccess = () => ({
+    read: async () => structuredClone(state),
+    write: async (next: CloudWechatState) => { state = structuredClone(next); },
+    credential: async () => sealed,
+  });
+  const store = {
+    async list() { return []; },
+    async save() { return { appid, hasKey: true as const, savedAt: new Date().toISOString() }; },
+    async remove() { return { appid, hasKey: false as const }; },
+    async credential() { return sealed; },
+    access: makeAccess,
+    async locked<T>(_a: AuthContext, _g: string, fn: (acc: ReturnType<typeof makeAccess>) => Promise<T>) {
+      return fn(makeAccess());
+    },
+  };
+  const observedBridges: string[] = [];
+  const ci = new DefaultWechatCiRunner(async job => {
+    observedBridges.push(await readFile(path.join(job.projectPath, MINIGAME_BRIDGE_SCRIPT_FILE), 'utf8'));
+    if (job.qrcodeOutputDest) await writeFile(job.qrcodeOutputDest, 'png-bytes');
+  });
+  const service = new WechatCloudPublishService({ store: store as any, files, projects, cipher, runner: ci });
+
+  const st = await service.action(writeActor, { id: 'game-meta-ads', action: 'status' }) as any;
+  assert.deepEqual(
+    st.adsConfig?.declaredPlacements.map((p: any) => `${p.id}:${p.kind}`),
+    ['revive:rewarded'],
+  );
+
+  // Saving default rewardedUnitId binds `revive` even without Shelf game.json, and clearing removes the inherited unit.
+  await service.action(writeActor, { id: 'game-meta-ads', action: 'preview', rewardedUnitId: 'adunit-wx-cloud-1' });
+  assert.ok(observedBridges[0].includes('adunit-wx-cloud-1'));
+  const savedCfg = JSON.parse(data.get(MINIGAME_ADS_CONFIG_FILE) ?? '{}');
+  assert.equal(savedCfg.placements?.revive?.adUnitId, 'adunit-wx-cloud-1');
+
+  await service.action(writeActor, { id: 'game-meta-ads', action: 'preview', rewardedUnitId: '' });
+  const clearedCfg = JSON.parse(data.get(MINIGAME_ADS_CONFIG_FILE) ?? '{}');
+  assert.equal(clearedCfg.defaults?.rewarded, undefined);
+  assert.equal(clearedCfg.placements?.revive?.adUnitId, '');
+});

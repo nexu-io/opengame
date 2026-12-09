@@ -499,7 +499,9 @@
     "Descending": "倒序",
     "Ascending": "顺序",
     "Generated (asset picker)": "生成",
-    "Try preset": "试拍"
+    "Try preset": "试拍",
+    "Collapse composer": "收起生成框",
+    "Expand composer": "展开生成框"
   },
   "ja": {
     "Follows first frame": "最初のフレームに合わせる",
@@ -671,7 +673,9 @@
     "Descending": "降順",
     "Ascending": "昇順",
     "Generated (asset picker)": "生成",
-    "Try preset": "試す"
+    "Try preset": "試す",
+    "Collapse composer": "作成バーを折りたたむ",
+    "Expand composer": "作成バーを展開"
   },
   "ko": {
     "Follows first frame": "첫 프레임에 맞춤",
@@ -843,7 +847,9 @@
     "Descending": "내림차순",
     "Ascending": "오름차순",
     "Generated (asset picker)": "생성",
-    "Try preset": "체험"
+    "Try preset": "체험",
+    "Collapse composer": "생성 창 접기",
+    "Expand composer": "생성 창 펼치기"
   },
   "de": {
     "Follows first frame": "Wie das erste Bild",
@@ -1015,7 +1021,9 @@
     "Descending": "Absteigend",
     "Ascending": "Aufsteigend",
     "Generated (asset picker)": "Erstellt",
-    "Try preset": "Testen"
+    "Try preset": "Testen",
+    "Collapse composer": "Eingabefeld einklappen",
+    "Expand composer": "Eingabefeld ausklappen"
   },
   "fr": {
     "Follows first frame": "Selon la première image",
@@ -1187,7 +1195,9 @@
     "Descending": "Décroissant",
     "Ascending": "Croissant",
     "Generated (asset picker)": "Généré",
-    "Try preset": "Essayer"
+    "Try preset": "Essayer",
+    "Collapse composer": "Réduire la barre de création",
+    "Expand composer": "Développer la barre de création"
   },
   "ru": {
     "Follows first frame": "По первому кадру",
@@ -1359,7 +1369,9 @@
     "Descending": "По убыванию",
     "Ascending": "По возрастанию",
     "Generated (asset picker)": "Создано",
-    "Try preset": "Пробовать"
+    "Try preset": "Пробовать",
+    "Collapse composer": "Свернуть панель создания",
+    "Expand composer": "Развернуть панель создания"
   },
   "es": {
     "Follows first frame": "Según el primer fotograma",
@@ -1531,7 +1543,9 @@
     "Descending": "Descendente",
     "Ascending": "Ascendente",
     "Generated (asset picker)": "Generado",
-    "Try preset": "Probar"
+    "Try preset": "Probar",
+    "Collapse composer": "Contraer barra de creación",
+    "Expand composer": "Expandir barra de creación"
   },
   "pt-BR": {
     "Follows first frame": "Conforme o primeiro quadro",
@@ -1715,7 +1729,9 @@
     "Descending": "Decrescente",
     "Ascending": "Crescente",
     "Generated (asset picker)": "Gerado",
-    "Try preset": "Testar"
+    "Try preset": "Testar",
+    "Collapse composer": "Recolher barra de criação",
+    "Expand composer": "Expandir barra de criação"
   },
   "it": {
     "Follows first frame": "Come il primo fotogramma",
@@ -1887,7 +1903,9 @@
     "Descending": "Decrescente",
     "Ascending": "Crescente",
     "Generated (asset picker)": "Generato",
-    "Try preset": "Prova"
+    "Try preset": "Prova",
+    "Collapse composer": "Comprimi barra di creazione",
+    "Expand composer": "Espandi barra di creazione"
   },
   "tr": {
     "Follows first frame": "İlk kareye göre",
@@ -2059,6 +2077,8 @@
     "Descending": "Azalan",
     "Ascending": "Artan",
     "Generated (asset picker)": "Oluşturulan",
-    "Try preset": "Dene"
+    "Try preset": "Dene",
+    "Collapse composer": "Oluşturma çubuğunu daralt",
+    "Expand composer": "Oluşturma çubuğunu genişlet"
   }
 }

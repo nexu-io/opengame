@@ -1,3 +1,4 @@
+import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
@@ -5426,6 +5427,23 @@ export function createApiApp(deps: CreateApiAppDeps): {
       throw error;
     }
   });
+  // Bundled read-only Design Studio templates, skills, and design systems (public like brand-kits/catalog
+  // so both guests and sandboxed preview iframes without cookies can load thumbnails without 401/disk writes).
+  app.on(['GET', 'HEAD', 'OPTIONS'], '/motion-api/design/catalog/*', async (c) => {
+    const url = new URL(c.req.url);
+    const sub = url.pathname.slice('/motion-api/design/'.length);
+    const result = await serveDesignCatalog(c.req.method, sub, url.searchParams, {
+      previewCacheControl: 'public, max-age=300',
+    });
+    if (!result) {
+      return c.json({ error: { code: 'NOT_FOUND', message: `Unknown design catalog endpoint: ${url.pathname}` } }, 404);
+    }
+    return new Response(
+      c.req.method === 'HEAD' || !result.body ? null : new Uint8Array(result.body),
+      { status: result.status, headers: result.headers },
+    );
+  });
+
   // The design routes the cloud serves: projects, their files, versions, edits, asset imports, comments, exports and
   // export downloads. Comment preview images, verification and desktop-only actions stay deferred, and so does all of
   // Design Studio without its storage (OPEND-6489).
