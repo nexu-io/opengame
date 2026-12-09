@@ -18,8 +18,11 @@ export function assetUploadAccept(modality?: Modality): string {
   return [...new Set(formats)].map(format => `.${format.toLowerCase()}`).join(',');
 }
 
+export const videoReferenceRoles = ['first_frame', 'last_frame', 'reference'] as const;
+export type AssetReferenceRole = typeof videoReferenceRoles[number];
+
 /** A reference always pins immutable bytes, never the asset's changing current version. */
-export type AssetReference = { assetId: string; versionId: string };
+export type AssetReference = { assetId: string; versionId: string; role?: AssetReferenceRole };
 export type AssetVersion = {
   id: string; createdAt: number; source: 'upload' | 'generated'; filename: string; name?: string;
   mimeType: string; bytes: number; sha256: string; width?: number; height?: number; duration?: number;

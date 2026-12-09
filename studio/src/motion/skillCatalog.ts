@@ -357,7 +357,8 @@ const promptText = (locale: string) => (key: PromptKey, values: Record<string, s
 
 export const defaultSkillParameters: SkillParameters = { subject: '', duration: 10, aspect: '16:9', style: '' };
 
-export const motionStudioCover = motionSkills.find(skill => skill.id === 'openmotion-bubble-field')?.cover;
+/** Native OpenMotion MG showreel (Swiss / Memphis / Neo-Brutalism / Futurism) for Motion Studio hero & spotlight. */
+export const motionStudioCover = motionSkills.find(skill => skill.id === 'openmotion-design-styles')?.cover;
 
 export function studioSkillDefaults(studioId?: string): SkillParameters {
   return studioId === 'shorts' ? { ...defaultSkillParameters, aspect: '9:16' } : defaultSkillParameters;

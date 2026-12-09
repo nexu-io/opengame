@@ -98,6 +98,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-share-guide-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/super-agent-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/super-agent-design-ui.json', namespace: 'super-agent' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/choice-card-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/model-catalog-ui.json', namespace: 'super-agent' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/campaign-ui.json', namespace: 'core' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/monetization-hooks-ui.json', namespace: 'core' },

@@ -1,4 +1,4 @@
-import type { LibraryGeneration } from './asset-library.ts';
+import type { AssetReferenceRole, LibraryGeneration } from './asset-library.ts';
 import type { ModelAudioKind } from './audio-kind.ts';
 import type { GenerationOptions } from './generation-options.ts';
 import { openDesignImageReferenceCap } from './opendesign-models.ts';
@@ -83,9 +83,9 @@ export type GenerationJob = { id: string; projectId?: string; library?: LibraryG
   modality: Modality; prompt: string; model: Model; parameters: Record<string, unknown>;
   capabilityId?: string; capabilityOptions?: Record<string, unknown>;
   usage?: GenerateInput['usage']; idempotencyKey?: string; requestHash: string;
-  reference?: { path: string; sha256: string; mimeType: string; bytes: number };
+  reference?: { path: string; sha256: string; mimeType: string; bytes: number; role?: AssetReferenceRole };
   /** Every snapshotted input image in submission order; `reference` remains the first one for older readers. */
-  references?: { path: string; sha256: string; mimeType: string; bytes: number }[];
+  references?: { path: string; sha256: string; mimeType: string; bytes: number; role?: AssetReferenceRole }[];
   /** Provider result metadata kept with the job, such as speech timestamps. */
   result?: Record<string, unknown>;
   /** Cloud confirmed failure/cancellation; polling cannot recover this task. */
@@ -149,7 +149,16 @@ export function modelReferenceLimit(model: Model): number {
     // Explicit server-published limits always win so backend upgrades take effect without a client release.
     return declared ?? cap ?? 1;
   }
-  return model.modality === 'video' ? Math.min(model.maxInputImages ?? 0, 1) : 0;
+  if (model.modality === 'video') {
+    if (['opendesign', 'account'].includes(model.provider)) {
+      const nativeMax = Number.isInteger(model.nativeOptions?.max_input_images) && (model.nativeOptions!.max_input_images as number) > 0
+        ? model.nativeOptions!.max_input_images as number
+        : undefined;
+      return Math.max(model.maxInputImages ?? 0, nativeMax ?? 0);
+    }
+    return Math.min(model.maxInputImages ?? 0, 1);
+  }
+  return 0;
 }
 /** True when an account media job supports resuming an existing remote task. */
 export function accountResumableMedia(job: GenerationJob): boolean {

@@ -12,6 +12,8 @@ import {
 } from '../shared/super-agent-business-instructions.ts';
 import {
   CLAUDE_SUPER_AGENT_INSTRUCTIONS,
+  REMOTE_CLAUDE_SUPER_AGENT_INSTRUCTIONS,
+  REMOTE_SUPER_AGENT_INSTRUCTIONS,
   SKILLS_V2_IDS,
   SUPER_AGENT_INSTRUCTIONS,
   SuperAgentConversations,
@@ -109,6 +111,16 @@ test('OpenDesign 2.0 L1-L3 architecture keeps L1 tool-agnostic, isolates local h
     assert.ok(prompt.includes('\n\n<host_environment>\n'));
     assert.ok(prompt.endsWith('\n</available_skills>'));
   }
+
+  // Remote/bridge runtime instructions must omit control-plane-absolute pluginRoot skill paths
+  for (const remotePrompt of [REMOTE_SUPER_AGENT_INSTRUCTIONS, REMOTE_CLAUDE_SUPER_AGENT_INSTRUCTIONS]) {
+    assert.ok(remotePrompt.startsWith('<business_instructions>\n'));
+    assert.ok(remotePrompt.includes('\n\n<host_environment>\n'));
+    assert.ok(remotePrompt.endsWith('\n</available_skills>'));
+    assert.equal(remotePrompt.includes(pluginRoot), false, 'Remote/bridge instructions must not leak control-plane pluginRoot');
+    assert.doesNotMatch(remotePrompt, /<skill name="[^"]+" path=/);
+    assert.match(remotePrompt, /opendesign_catalog\(kind="skills", action="get"/);
+  }
 });
 
 test('evaluateCodexAutoApproval permits read-only skills-v2 progressive disclosure while blocking writes and repo source reads', async () => {
@@ -137,9 +149,37 @@ test('evaluateCodexAutoApproval permits read-only skills-v2 progressive disclosu
       ),
       { allowed: true },
     );
-    // Writing to skills-v2 or reading repository application source stays fail-closed
+    assert.deepEqual(
+      evaluateCodexAutoApproval('command', { command: `/bin/zsh -lc "cat '${gameSkillPath}'"` }, ctx),
+      { allowed: true },
+    );
+    // Writing to skills-v2 (including interpreter, in-place, and utility writes) or reading repository application source stays fail-closed
+    for (const writeCmd of [
+      `echo bad > "${gameSkillPath}"`,
+      `python3 -c "open('${gameSkillPath}','w').write('x')"`,
+      `node -e "require('fs').writeFileSync('${gameSkillPath}','x')"`,
+      `perl -pi -e 's/Game/Bad/' "${gameSkillPath}"`,
+      `patch "${gameSkillPath}"`,
+      `install /dev/null "${gameSkillPath}"`,
+      `dd if=/dev/null of="${gameSkillPath}"`,
+      `sed -i '' 's/Game/Bad/' "${gameSkillPath}"`,
+    ]) {
+      assert.equal(
+        evaluateCodexAutoApproval('command', { command: writeCmd }, ctx).allowed,
+        false,
+        `Expected fail-closed rejection for: ${writeCmd}`,
+      );
+    }
     assert.equal(
-      evaluateCodexAutoApproval('command', { command: `echo bad > "${gameSkillPath}"` }, ctx).allowed,
+      evaluateCodexAutoApproval(
+        'command',
+        {
+          command: `python3 -c "import os; open(os.environ['P'],'w').write('x')"`,
+          commandActions: [{ type: 'read', path: gameSkillPath }],
+          additionalPermissions: { fileSystem: { read: [gameSkillPath] } },
+        },
+        ctx,
+      ).allowed,
       false,
     );
     assert.equal(

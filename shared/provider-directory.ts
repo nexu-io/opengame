@@ -54,10 +54,13 @@ export type ProviderDirectory = {
   defaults: Partial<Record<ModelKind, string>>;
 };
 /** Why the latest sign-in attempt ended without an account session. */
-export type AccountErrorCode = 'connector_unavailable' | 'setup_failed' | 'interrupted' | 'authorization_expired' | 'credentials_rejected';
+export type AccountErrorCode = 'connector_unavailable' | 'setup_failed' | 'interrupted' | 'authorization_expired' | 'credentials_rejected' | 'local_storage_unavailable';
+export const accountStorageFailureReasons = ['local_storage_permission_denied', 'local_storage_file_busy', 'local_storage_disk_full', 'local_storage_invalid_path', 'local_storage_unknown'] as const;
+export type AccountStorageFailureReason = typeof accountStorageFailureReasons[number];
 /** Non-secret progress of one connector sign-in: stages are `stage:result[:errorKind]`. */
 export type AccountAttempt = {
   id: string; stages: string[]; persisted: boolean; createRetries?: number; pollRetries?: number; interruption?: 'process_signal' | 'connector_exit_130' | 'client_deadline'; receipt?: 'accepted' | 'rejected'; exitCode?: number | null; httpStatus?: number; networkReason?: 'dns' | 'connection_refused' | 'connection_reset' | 'timeout';
+  storageFailureReason?: AccountStorageFailureReason;
   /** Confirms credentials an interrupted attempt had already saved; the connector shows no activation link for it. */
   resumed?: boolean;
 };

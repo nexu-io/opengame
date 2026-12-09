@@ -60,6 +60,8 @@ export function createAutomationHost(options: {
         runtimeId: batch.agentConfig?.runtimeId,
         model: batch.agentConfig?.model,
         permissionMode: batch.agentConfig?.permissionMode ?? 'auto',
+        interactionTrack: 'direct',
+        supportsChoiceCard: false,
       });
       const prompt = buildBatchItemPrompt(batch, item);
       await manager.start(
@@ -72,6 +74,8 @@ export function createAutomationHost(options: {
           model: batch.agentConfig?.model,
           reasoning: batch.agentConfig?.reasoning,
           permissionMode: batch.agentConfig?.permissionMode ?? 'auto',
+          interactionTrack: 'direct',
+          supportsChoiceCard: false,
         },
         {
           origin: origin(),
@@ -114,6 +118,8 @@ export function createAutomationHost(options: {
         runtimeId: target.runtimeId,
         model: target.model,
         permissionMode: 'auto',
+        interactionTrack: 'direct',
+        supportsChoiceCard: false,
       });
       await manager.start(
         chat.id,
@@ -125,6 +131,8 @@ export function createAutomationHost(options: {
           model: target.model,
           reasoning: target.reasoning,
           permissionMode: 'auto',
+          interactionTrack: 'direct',
+          supportsChoiceCard: false,
         },
         {
           origin: origin(),

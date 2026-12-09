@@ -809,6 +809,154 @@ test('cancelling account authorization cannot register a provider from a late co
   assert.equal(cancelled.state, 'signed-out'); assert.equal(cancelled.errorCode, undefined); assert.equal(await account.identity(), undefined); account.close();
 }));
 
+test('sign-in setup write failure preserves existing credentials, stays local during cooldown, and never starts the connector', {
+  // Replacing a directory with a file reports different error codes on Windows.
+  skip: process.platform === 'win32',
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [], logs: string[] = [];
+  sharedAccount(t, path.join(store.directory, 'shared-account'));
+  const account = new OpenDesignAccount(store.directory, {
+    binary, rapidFailureThresholdMs: 60_000, rapidFailureCooldownMs: 60_000,
+    log: line => logs.push(line), track: record => records.push(record),
+    spawn: () => { assert.fail('The connector must not start when local storage fails'); },
+  });
+  t.after(() => account.close());
+  await mkdir(account.home, { recursive: true });
+  const config = path.join(account.home, 'config.json');
+  const existing = JSON.stringify({ profiles: { prod: { pendingLogin: { marker: 'private-fixture' } } } });
+  await writeFile(config, existing);
+  // A directory at the session file path makes the atomic rename fail, even when tests run as root.
+  await mkdir(path.join(account.root, 'session.json'));
+  for (let n = 0; n < 2; n++) {
+    await account.login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+  }
+  const failed = await account.summary();
+  assert.equal(failed.errorCode, 'local_storage_unavailable');
+  assert.equal(failed.attempt?.storageFailureReason, 'local_storage_invalid_path');
+  assert.match(failed.error!, /account path is unavailable or invalid/);
+  assert.equal((await account.login()).error, failed.error);
+  assert.equal(await readFile(config, 'utf8'), existing);
+  await assert.rejects(stat(path.join(store.directory, 'account')), { code: 'ENOENT' });
+  assert.equal(records.length, 2);
+  for (const record of records) {
+    assert.equal(record.error_code, 'local_storage_unavailable');
+    assert.equal(record.failure_reason, 'local_storage_invalid_path');
+    assert.equal(record.network_reason, undefined);
+    assert(validProperties(omEvents, 'account_sign_in_result', record));
+  }
+  assert.doesNotMatch(JSON.stringify({ records, logs }), /private-fixture|session\.json/);
+}));
+
+test('sign-in reports a permission failure when it cannot create the credentials directory', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  sharedAccount(t, path.join(store.directory, 'shared-account'));
+  const account = new OpenDesignAccount(store.directory, {
+    binary, log: () => {}, track: record => records.push(record),
+    spawn: () => { assert.fail('The connector must not start when local storage fails'); },
+  });
+  t.after(() => account.close());
+  await mkdir(account.root, { mode: 0o500 });
+  try {
+    await account.login();
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    const failed = await account.summary();
+    assert.equal(failed.errorCode, 'local_storage_unavailable');
+    assert.match(failed.error!, /folder is writable/);
+    assert.equal(records[0]?.failure_reason, 'local_storage_permission_denied');
+    await assert.rejects(stat(account.home), { code: 'ENOENT' });
+    await assert.rejects(stat(path.join(store.directory, 'account')), { code: 'ENOENT' });
+  } finally {
+    await chmod(account.root, 0o700);
+  }
+}));
+
+test('sign-in reports local storage failure if the session marker cannot be saved after credential persistence', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  // The connector can still write credentials in its own subdirectory, but not the session marker in the parent.
+  await chmod(account.root, 0o500);
+  try {
+    await writeFile(path.join(account.home, 'authorize'), 'yes');
+    await until(async () => (await account.summary()).state !== 'authorizing');
+    const failed = await account.summary();
+    assert.equal(failed.state, 'signed-out');
+    assert.equal(failed.errorCode, 'local_storage_unavailable');
+    assert.equal(failed.attempt?.receipt, 'accepted');
+    assert.equal(records[0]?.failure_reason, 'local_storage_permission_denied');
+    assert.equal(await account.identity(), undefined);
+    assert((await stat(path.join(account.home, 'config.json'))).isFile(), 'persisted credentials remain on disk');
+  } finally {
+    await chmod(account.root, 0o700);
+  }
+}));
+
+test('connector credential persistence failure reports the storage cause instead of a network failure', t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'fixture-mode'), 'login-persist-failure-full');
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  assert.equal((await account.summary()).errorCode, 'local_storage_unavailable');
+  assert.match((await account.summary()).error!, /storage is full/);
+  assert.equal(records[0]?.failure_reason, 'local_storage_disk_full');
+  assert.equal(records[0]?.error_kind, 'credential_persist_error');
+  assert(validProperties(omEvents, 'account_sign_in_result', records[0]));
+  assert.doesNotMatch(JSON.stringify(records), /private local path/);
+}));
+
+test('final connector commit failure wins over accepted receipt and pending-login resume', t => fixture(async store => {
+  const records: SignInRecord[] = [];
+  const account = new OpenDesignAccount(store.directory, { binary, log: () => {}, track: record => records.push(record) });
+  t.after(() => account.close());
+  await chmod(binary, 0o755);
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'fixture-mode'), 'login-complete-persist-failure');
+  await account.login();
+  await until(async () => Boolean((await account.summary()).authorizationUrl));
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  const pending = await readFile(path.join(account.home, 'config.json'), 'utf8');
+  assert(JSON.parse(pending).profiles.prod.pendingLogin);
+  assert.equal((await account.summary()).errorCode, 'local_storage_unavailable');
+  assert.equal((await account.summary()).attempt?.receipt, 'accepted');
+  assert.equal((await account.summary()).attempt?.persisted, true);
+
+  // The next attempt resumes the still-pending credentials, without reopening the browser.
+  await account.login();
+  await until(async () => (await account.summary()).state !== 'authorizing');
+  const resumed = await account.summary();
+  assert.equal(resumed.errorCode, 'local_storage_unavailable');
+  assert.equal(resumed.attempt?.resumed, true);
+  assert.equal(resumed.attempt?.receipt, 'accepted');
+  assert.equal(resumed.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
+  assert.equal(resumed.authorizationUrl, undefined);
+  assert.equal(await readFile(path.join(account.home, 'config.json'), 'utf8'), pending);
+  assert.deepEqual(records.map(record => [record.outcome, record.error_code, record.failure_reason]), [
+    ['failure', 'local_storage_unavailable', 'local_storage_file_busy'],
+    ['failure', 'local_storage_unavailable', 'local_storage_file_busy'],
+  ]);
+  for (const record of records) {
+    assert.equal(record.error_kind, 'credential_persist_error');
+    assert.equal(record.network_reason, undefined);
+    assert(validProperties(omEvents, 'account_sign_in_result', record));
+  }
+  assert.doesNotMatch(JSON.stringify(records), /private local path/);
+}));
+
 test('sign-in failures are classified by the stage reached and logged without account data', t => fixture(async store => {
   await chmod(binary, 0o755);
   const logs: string[] = [];
@@ -845,12 +993,12 @@ test('sign-in failures are classified by the stage reached and logged without ac
   assert.equal(unconfirmed.attempt?.stages.at(-1), 'credential_persist_result:success');
   const approved = await attempt('login-missing-key-id');
   assert.equal(approved.errorCode, 'credentials_rejected'); assert.equal(approved.attempt?.stages.at(-1), 'device_authorization_result:success');
-  // Nothing was accepted or stored, so a transient exchange or local write failure stays retryable.
+  // Nothing was accepted or stored, so both failures stay retryable but have distinct causes.
   const exchange = await attempt('login-exchange-failure');
   assert.equal(exchange.errorCode, 'setup_failed'); assert.equal(exchange.attempt?.stages.at(-1), 'token_exchange_result:failed:network_error');
   assert.equal(exchange.attempt?.persisted, false);
   const persisted = await attempt('login-persist-failure');
-  assert.equal(persisted.errorCode, 'setup_failed'); assert.equal(persisted.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
+  assert.equal(persisted.errorCode, 'local_storage_unavailable'); assert.equal(persisted.attempt?.storageFailureReason, 'local_storage_unknown'); assert.equal(persisted.attempt?.stages.at(-1), 'credential_persist_result:failed:credential_persist_error');
   assert.equal(persisted.attempt?.persisted, false);
   assert.equal(logs.length, 9);
   // The local log keeps why the connector was unavailable for support.
@@ -936,6 +1084,7 @@ test('persistent TLS timeout surfaces clear network guidance and rapid failures 
   assert.equal(first.error, 'Connection to OpenDesign timed out. Check your network or proxy, then try again.');
   assert.equal(first.attempt?.networkReason, 'timeout');
   assert.equal(records.length, 1);
+  assert.equal(records[0]?.failure_reason, 'network_error');
 
   // Second immediate rapid failure triggers the cooldown circuit breaker.
   await account.login();

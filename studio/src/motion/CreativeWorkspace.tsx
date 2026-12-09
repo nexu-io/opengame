@@ -33,6 +33,8 @@ export type StudioCreation = {
   chooseModel: (model: string) => void;
   /** Opens the scene's generation page, optionally with a prompt already filled in. */
   openCreate?: (prompt?: string, scene?: StudioScene['id'] | 'sfx') => void;
+  /** Scene switcher rendered directly above the floating dock in Image Studio. */
+  dockSceneSwitcher?: ReactNode;
 };
 
 export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
@@ -119,16 +121,41 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
   const showMediaBar = showImageBar || showVideoBar;
   const hideHeading = showSoundBar || isImageStudio || showVideoBar;
   const heading = destination.landing ? scene.label : destination.mediaTab ? mediaLabels[scene.modality] : studio.title;
+  const imageDockTabs = isImageStudio ? (
+    <nav ref={landingTabsRef} className="om-dock-scene-tabs" aria-label={t('Scenes')}>
+      {scenesForStudio(studio).map(item => (
+        <Button
+          variant="plain"
+          className="om-nav-item om-dock-scene-tab"
+          key={item.id}
+          aria-current={item.id === scene.id ? 'page' : undefined}
+          onClick={() => {
+            if (item.id === scene.id) return;
+            const next = destination.landing
+              ? mediaEditorDestination(item, !isFeatureScene(item) && pinned && supportsScene(pinned, item) ? pinned.id : null)
+              : { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
+            reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
+            onNavigate(next);
+          }}
+        >
+          <RemixIcon name={item.icon} size={14} />
+          <span>{t(item.label)}</span>
+        </Button>
+      ))}
+      {!destination.landing && onSelectDesignScene && <DesignSceneTabs activeTab={null} onSelectDesignScene={onSelectDesignScene} />}
+    </nav>
+  ) : undefined;
+  const showTopStudioBar = !isImageStudio || Boolean(onBackToExplore || onOpenBrandKit);
   return <div className="om-assets-host om-creative-workspace">
     {breadcrumb}
     {destination.home ? (onBackToExplore ? <BackToExploreButton onClick={onBackToExplore} /> : null) : <>
-    <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined}>
+    <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined} data-image-dock-bar={isImageStudio || undefined} data-empty={!showTopStudioBar || undefined}>
       {!showSoundBar && onBackToExplore && <BackToExploreButton onClick={onBackToExplore} />}
       <h1 className={hideHeading ? 'sr-only' : 'om-subtitle'}>
         {!hideHeading && <span className="om-studio-heading-icon" data-tone={destination.landing ? scene.modality : studioIconTone(studio)}><RemixIcon name={destination.landing ? scene.icon : studio.icon} size={18} /></span>}
         {t(heading)}
       </h1>
-      {destination.landing ? <nav ref={landingTabsRef} className="om-asset-tabs" aria-label={t('Scenes')}>{scenesForStudio(studio).map(item => <Button variant="plain" className={showImageBar ? 'om-nav-item om-image-scene-tab' : showVideoBar ? 'om-nav-item om-video-scene-tab' : 'om-nav-item'} key={item.id}
+      {isImageStudio ? null : destination.landing ? <nav ref={landingTabsRef} className="om-asset-tabs" aria-label={t('Scenes')}>{scenesForStudio(studio).map(item => <Button variant="plain" className={showImageBar ? 'om-nav-item om-image-scene-tab' : showVideoBar ? 'om-nav-item om-video-scene-tab' : 'om-nav-item'} key={item.id}
         aria-current={item.id === scene.id ? 'page' : undefined} onClick={() => {
         if (item.id === scene.id) return;
         // Feature scenes open without a pin so their defaults apply, as in the Image and Video menus.
@@ -153,7 +180,7 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft,
+    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, draftKey, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs,
       remember: draft => drafts.current.set(draftKey, draft), chooseModel: model => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab), openCreate }} />
     </div>
   </div>;

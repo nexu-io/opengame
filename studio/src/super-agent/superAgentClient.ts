@@ -13,6 +13,7 @@ import {
   type SuperAgentFeedbackReason,
   type SuperAgentFeedbackScene,
   type SuperAgentIntent,
+  type SuperAgentInteractionTrack,
   type SuperAgentModeId,
   type SuperAgentPermissionMode,
   type SuperAgentPreferences,
@@ -302,6 +303,8 @@ export async function createSuperAgentChat(body: {
   engine?: SuperAgentEngine;
   model?: string;
   permissionMode?: SuperAgentPermissionMode;
+  interactionTrack?: SuperAgentInteractionTrack;
+  supportsChoiceCard?: boolean;
 } = {}) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>('/chats', 'POST', body);

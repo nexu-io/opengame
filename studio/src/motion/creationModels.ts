@@ -75,11 +75,10 @@ export function attachableReferenceLimit(
   const videoFeature = scene && sceneVideoFeature(scene);
   const activeCap = scene ? findCapability(feature ?? videoFeature ?? scene.id, capabilities) : undefined;
   const featureMax = feature ? imageFeatures[feature].maxReferences : undefined;
-  const capMax = activeCap?.input.maxReferences;
+  const capMax = scene?.id === 'text-to-video' ? undefined : activeCap?.input.maxReferences;
   const ceiling = Math.min(
     featureMax ?? Infinity,
     capMax ?? Infinity,
-    scene?.modality === 'video' ? 1 : Infinity,
   );
   if (isFeatureScene(scene)) {
     const pool = resolved.available.length ? resolved.available : resolved.compatible;

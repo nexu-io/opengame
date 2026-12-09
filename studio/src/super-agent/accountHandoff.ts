@@ -1,6 +1,6 @@
 import type { AccountSummary } from '../../../shared/provider-directory';
 
-export type AccountHandoffFailure = 'timeout' | 'cancelled' | 'connector_unavailable' | 'start_failed' | 'plan_open_failed' | 'continue_failed' | 'unknown';
+export type AccountHandoffFailure = 'timeout' | 'cancelled' | 'connector_unavailable' | 'local_storage_unavailable' | 'start_failed' | 'plan_open_failed' | 'continue_failed' | 'unknown';
 export type AccountHandoffState =
   | { status: 'idle' | 'starting' | 'signed_in' | 'opening_plan' | 'done' }
   | { status: 'authorizing'; authorizationUrl?: string; userCode?: string; browserOpened?: boolean }
@@ -29,6 +29,7 @@ export function accountHandoffReducer(state: AccountHandoffState, summary: Accou
   }
   const reason: AccountHandoffFailure = summary.errorCode === 'connector_unavailable' ? 'connector_unavailable'
     : summary.errorCode === 'authorization_expired' ? 'timeout'
+    : summary.errorCode === 'local_storage_unavailable' ? 'local_storage_unavailable'
     : summary.errorCode === 'setup_failed' ? 'start_failed'
     : summary.errorCode ? 'unknown'
     : summary.state === 'signed-out' || summary.state === 'reauth-required' ? 'cancelled' : 'unknown';

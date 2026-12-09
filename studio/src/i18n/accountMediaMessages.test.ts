@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { accountStorageFailureMessages } from '../../../gateway/account-storage-error.ts';
 import { accountMediaMessages, accountSignInMessages } from '../../../gateway/account.ts';
 import { ConnectorUnavailable, type ConnectorProblem } from '../../../gateway/account-connector.ts';
 import { isKnownMessage, NON_ENGLISH_LOCALES, translate } from './messages';
@@ -26,4 +27,10 @@ it.each(preparationErrors)('localizes the recovery advice for %s across all Stud
   if (problem === 'install_timeout') expect(advice).toBe('The sign-in component installation timed out. Check your connection and select Retry.');
   expect(accountSignInMessages).toContain(advice);
   for (const locale of NON_ENGLISH_LOCALES) expect(translate(locale, advice!), locale).not.toBe(advice);
+});
+
+it('localizes local account storage recovery in every Studio language', () => {
+  for (const message of Object.values(accountStorageFailureMessages)) {
+    for (const locale of NON_ENGLISH_LOCALES) expect(translate(locale, message), locale).not.toBe(message);
+  }
 });

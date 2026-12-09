@@ -180,6 +180,13 @@ test('local-only maintainer material is recognised and never selected for distri
   }
 });
 
+test('all distribution profiles include the dual-track Choice Card shared runtime module', async () => {
+  const required = ['shared/super-agent-choice-card.ts', 'shared/super-agent.ts'];
+  for (const profile of ['phase1', 'legacy', 'opendesign']) {
+    assert.deepEqual(await distributionFiles(profile, file => required.includes(file)), [...required].sort());
+  }
+});
+
 test('design system verification audit ships in all distribution profiles', async () => {
   const required = ['design-projects.ts', 'shared/design-system-audit.ts'];
   for (const profile of ['phase1', 'legacy', 'opendesign']) {

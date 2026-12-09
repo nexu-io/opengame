@@ -532,7 +532,8 @@ test('Strategy & Kernel v2 budgets: zero new base tools, minigame route live, SK
   const skillText = await readFile(path.join(repoRoot, 'skills/openmotion-game/SKILL.md'), 'utf8');
   assert.ok(Buffer.byteLength(skillText, 'utf8') <= 14000);
   assert.match(skillText, /game-portrait-minigame\.md/);
-  assert.match(skillText, /Never-Ask Defaults/);
+  assert.match(skillText, /Dual-Track Start/);
+  assert.match(skillText, /opendesign-choice-card/);
   assert.match(skillText, /Revision Freeze/);
 
   for (const uri of [

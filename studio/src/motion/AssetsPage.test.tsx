@@ -14,11 +14,12 @@ vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: Re
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 let lastComposerOnCreated: ((job: import('../../../shared/gateway').GenerationJob) => void) | undefined;
 let lastShowCurrentJob: boolean | undefined;
-let lastComposerOnUploadFiles: ((files: File[]) => void) | undefined;
+let lastComposerOnUploadFiles: ((files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void) | undefined;
 let lastComposerUploadingReferences: boolean | undefined;
-vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[]) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} /><button onClick={onReference}>References</button></>; } }));
+vi.mock('./AssetComposer', () => ({ AssetComposer: ({ draft, onReference, onUploadFiles, uploadingReferences, onCreated, showCurrentJob }: { draft: AssetDraft; onReference: () => void; onUploadFiles?: (files: File[], source?: 'drop' | 'paste', target?: { mode: 'frames'; supportsEndFrame: boolean }) => void; uploadingReferences?: boolean; onCreated: (job: import('../../../shared/gateway').GenerationJob) => void; showCurrentJob?: boolean }) => { lastComposerOnCreated = onCreated; lastShowCurrentJob = showCurrentJob; lastComposerOnUploadFiles = onUploadFiles; lastComposerUploadingReferences = uploadingReferences; return <><input aria-label="Creation draft" data-reference-count={draft.references.length} /><button onClick={onReference}>References</button></>; } }));
 vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
+vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: async () => ({ conversations: [] }) }));
 vi.mock('./game/gameCatalog', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalog')>();
@@ -579,20 +580,10 @@ it('prepares a first-frame draft from a guide and an uploaded image without subm
   const studio = { destination: studioDestination(findMediaStudio('cinema')!, 'image-to-video'),
     catalog: { catalog: undefined, failed: false, retry: vi.fn() }, remember, chooseModel: vi.fn() };
   await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
-  expect(container.querySelector('.om-scene-guide')).toBeTruthy();
-  expect(fetchPreview).not.toHaveBeenCalled();
-  await act(async () => setGuideVisibility(true));
-  expect(fetchPreview).toHaveBeenCalledWith(skillPreviewSnapshot + 'light-shadow-product.mp4', expect.anything());
-  const video = container.querySelector<HTMLVideoElement>('.om-scene-example-media video')!;
-  expect(video.src).toMatch(/^blob:/);
-  expect(video.muted).toBe(true);
-  expect(video.controls).toBe(true);
-  expect(video.loop).toBe(true);
-  expect(play).toHaveBeenCalledTimes(1);
-  await act(async () => setGuideVisibility(false));
-  expect(pause).toHaveBeenCalledTimes(1);
-  await click('Use this example');
-  expect(remember.mock.lastCall?.[0].prompt).toMatch(/supplied frame/);
+  expect(container.querySelector('.om-scene-guide.om-video-steps-stage')).toBeTruthy();
+  expect(container.querySelectorAll('.om-video-step-card')).toHaveLength(3);
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-video-remix-bar')!.click());
+  expect(remember.mock.lastCall?.[0].prompt).toMatch(/bullet-time/);
   const file = new File(['data'], 'still.png', { type: 'image/png' });
   const imported = fixture('new-still');
   vi.mocked(uploadLibraryAsset).mockResolvedValueOnce(imported);
@@ -629,11 +620,16 @@ it('opens a pinned older version and ignores an earlier route read when search c
   expect(document.querySelector('[role=alert]')?.textContent).toContain('Asset version unavailable');
 });
 
-it('starts a focused image landing on its examples even when the user already has assets', async () => {
+it('opens Image Studio on its full-width Generations gallery with a floating dock and switches to examples via How it works', async () => {
   const { sceneDestination, studioScenes } = await import('./creativeStudios');
   const studio = { destination: sceneDestination(studioScenes.find(scene => scene.id === 'text-to-image')!),
     catalog: { catalog: undefined, failed: false, retry: vi.fn() }, remember: vi.fn(), chooseModel: vi.fn() };
   await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  expect(container.querySelector('.om-image-dock-shell')).not.toBeNull();
+  expect(container.querySelector('.om-creator-pane')).toBeNull();
+  expect(container.querySelector('.om-assets-main')!.textContent).toContain(records.get('A')!.name);
+  const howItWorks = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[0];
+  await act(async () => howItWorks.click());
   expect(container.querySelector('.om-canvas-deck')).not.toBeNull();
   const library = container.querySelectorAll<HTMLButtonElement>('.om-assets-heading .om-choice-tabs button')[1];
   await act(async () => library.click());
@@ -659,6 +655,7 @@ it.each([
   const studio = { destination: mediaEditorDestination(scene),
     catalog: { catalog: undefined, failed: false, retry: vi.fn() }, remember: vi.fn(), chooseModel: vi.fn() };
   await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  await click('How it works');
 
   const guide = container.querySelector('.om-scene-comparison')!;
   expect(guide.querySelectorAll('img')).toHaveLength(1);
@@ -821,9 +818,11 @@ it('renders justified equal-height Generations flows for both Image and Video wi
   await act(async () => generationsTab.click()); await flush();
   const history = container.querySelector('.om-gen-history')!;
   expect(history.getAttribute('data-density')).toBe('compact');
-  await act(async () => { button('Large')!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Large preview"]')!.click(); });
   expect(history.getAttribute('data-density')).toBe('large');
-  await act(async () => { button('List')!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Medium grid"]')!.click(); });
+  expect(history.getAttribute('data-density')).toBe('comfortable');
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Compact grid"]')!.click(); });
   expect(history.getAttribute('data-density')).toBe('compact');
   // Clicking an image card opens the zoomable lightbox right inside the Image tab.
   await act(async () => { container.querySelector<HTMLButtonElement>('.om-gen-open')!.click(); });
@@ -1563,4 +1562,182 @@ it('uses backLabel and onBackToSource in AssetDetailWorkspace when opened from a
   await act(async () => backBtn!.click());
   expect(onBackToSource).toHaveBeenCalledTimes(1);
   expect(onAssetRoute).not.toHaveBeenCalledWith(null, null);
+});
+
+it('uploads a local file directly from inside the unified AssetPicker modal and filters the Image gallery by model and ratio', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const sunburst = {
+    id: 'opendesign:gpt-image-2.6-sunburst', provider: 'opendesign', modelId: 'gpt-image-2.6-sunburst',
+    label: 'GPT Image 2.6 Sunburst', modality: 'image' as const, mode: 'text-to-image', source: 'live' as const,
+    supportsImageReference: true, maxInputImages: 16,
+  };
+  const wide = {
+    ...fixture('wide-img'),
+    name: 'Wide Banner',
+    versions: [{
+      ...fixture('wide-img').versions[0],
+      model: sunburst.id,
+      width: 1920,
+      height: 1080,
+      source: 'generated' as const,
+    }],
+  };
+  const square = {
+    ...fixture('sq-img'),
+    name: 'Square Shot',
+    versions: [{
+      ...fixture('sq-img').versions[0],
+      model: 'opendesign:seedream-5.5',
+      width: 1024,
+      height: 1024,
+      source: 'generated' as const,
+    }],
+  };
+  records.clear();
+  records.set(wide.id, wide);
+  records.set(square.id, square);
+  const remember = vi.fn();
+  const studio = {
+    destination: mediaEditorDestination('text-to-image'),
+    catalog: {
+      catalog: { models: [sunburst], status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] } },
+      failed: false, retry: vi.fn(),
+    },
+    remember,
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  // Gallery opens directly with both assets visible, then Filter narrows to 16:9 only.
+  expect(container.querySelectorAll('.om-gen-card')).toHaveLength(2);
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click());
+  const ratio169 = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover .om-option-pill')].find(btn => btn.textContent?.trim() === '16:9')!;
+  await act(async () => ratio169.click());
+  expect(container.querySelectorAll('.om-gen-card')).toHaveLength(1);
+  expect(container.querySelector('.om-gen-filter-badge')?.textContent).toBe('1');
+  const resetFilter = [...document.querySelectorAll<HTMLButtonElement>('.om-gen-filter-popover button')].find(btn => btn.textContent === 'Reset')!;
+  await act(async () => resetFilter.click());
+  expect(container.querySelectorAll('.om-gen-card')).toHaveLength(2);
+
+  // Close filter popover, then open unified AssetPicker and upload a local file directly.
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click());
+  await click('References'); await flush();
+  const picker = document.querySelector<HTMLElement>('.om-asset-picker')!;
+  expect(picker.querySelector('.om-picker-upload-tile')).not.toBeNull();
+  expect(picker.querySelector('.om-asset-picker-toolbar')).toBeNull();
+  const sourceLabels = [...picker.querySelectorAll('[aria-label="Source"] .om-picker-segment-btn')].map(el => el.textContent);
+  expect(sourceLabels).toEqual(['All', 'Generated', 'Uploaded']);
+  const sortLabels = [...picker.querySelectorAll('[aria-label="Sort"] .om-picker-segment-btn')].map(el => el.textContent);
+  expect(sortLabels).toEqual(['Descending', 'Ascending']);
+  const uploaded = { ...fixture('picked-local'), name: 'Studio Ref' };
+  vi.mocked(uploadLibraryAsset).mockResolvedValueOnce(uploaded);
+  const pickerInput = picker.querySelector<HTMLInputElement>('input[data-picker-upload="true"]')!;
+  const localFile = new File(['png'], 'ref.png', { type: 'image/png' });
+  Object.defineProperty(pickerInput, 'files', { configurable: true, value: [localFile] });
+  await act(async () => pickerInput.dispatchEvent(new Event('change', { bubbles: true }))); await flush();
+  expect(remember.mock.lastCall?.[0].references).toEqual([
+    { name: uploaded.name, reference: { assetId: uploaded.id, versionId: uploaded.currentVersionId } },
+  ]);
+});
+
+it('extracts a video last frame from the Video Generations card and loads it as first_frame', async () => {
+  const { captureVideoLastFrame } = await import('./videoLastFrame');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const clip: LibraryAsset = {
+    id: 'vid-clip-1',
+    name: 'Orbit Shot',
+    modality: 'video',
+    createdAt: 1000,
+    updatedAt: 1000,
+    currentVersionId: 'vid-v1',
+    versions: [{
+      id: 'vid-v1',
+      createdAt: 1000,
+      source: 'generate',
+      filename: 'orbit.mp4',
+      mimeType: 'video/mp4',
+      bytes: 8000,
+      sha256: 'vidsha',
+      width: 1280,
+      height: 720,
+      duration: 5,
+      prompt: '360 orbit',
+      references: [],
+    }],
+  };
+  records.set(clip.id, clip);
+  const extractedAsset = { ...fixture('last-frame-1'), name: 'Orbit Shot Last Frame' };
+  vi.mocked(uploadLibraryAsset).mockResolvedValueOnce(extractedAsset);
+
+  const remember = vi.fn();
+  const studio = {
+    destination: mediaEditorDestination('text-to-video'),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember,
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  await click('Generations'); await flush();
+  const continueBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Continue from last frame"]')!;
+  expect(continueBtn).not.toBeNull();
+  await act(async () => continueBtn.click()); await flush();
+
+  expect(captureVideoLastFrame).toHaveBeenCalledWith(
+    '/motion-api/assets/vid-clip-1/versions/vid-v1/file',
+    'Orbit Shot',
+  );
+  expect(uploadLibraryAsset).toHaveBeenCalledTimes(1);
+  expect(remember.mock.lastCall?.[0].references).toEqual([
+    { name: extractedAsset.name, reference: { assetId: extractedAsset.id, versionId: extractedAsset.currentVersionId, role: 'first_frame' } },
+  ]);
+});
+
+it('assigns first_frame and last_frame roles for dropped/pasted files in video frames mode and rejects extras', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const dualFrameVideo = {
+    id: 'opendesign:seedance-2.5', provider: 'opendesign', modelId: 'seedance-2.5',
+    label: 'Seedance 2.5', modality: 'video' as const, mode: 'image-to-video', source: 'live' as const,
+    supportsImageReference: true, maxInputImages: 4,
+    capabilities: { video: { firstFrame: true, lastFrame: true, referenceImages: true, maxReferenceImages: 4 } },
+  };
+  const remember = vi.fn();
+  const studio = {
+    destination: mediaEditorDestination('image-to-video', dualFrameVideo.id),
+    catalog: {
+      catalog: { models: [dualFrameVideo], status: { routes: {}, providers: [{ id: 'opendesign', label: 'OpenDesign Cloud', available: true }] } },
+      failed: false, retry: vi.fn(),
+    },
+    remember,
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  const frameA = { ...fixture('frame-a'), name: 'Frame A' };
+  const frameB = { ...fixture('frame-b'), name: 'Frame B' };
+  vi.mocked(uploadLibraryAsset).mockResolvedValueOnce(frameA).mockResolvedValueOnce(frameB);
+
+  // Drop 3 images into frames mode: assigns first_frame + last_frame and skips the 3rd with a toast.
+  await act(async () => {
+    lastComposerOnUploadFiles?.([
+      new File(['a'], 'a.png', { type: 'image/png' }),
+      new File(['b'], 'b.png', { type: 'image/png' }),
+      new File(['c'], 'c.png', { type: 'image/png' }),
+    ], 'drop', { mode: 'frames', supportsEndFrame: true });
+  });
+  await flush();
+
+  expect(uploadLibraryAsset).toHaveBeenCalledTimes(2);
+  expect(remember.mock.lastCall?.[0].references).toEqual([
+    { name: frameA.name, reference: { assetId: frameA.id, versionId: frameA.currentVersionId, role: 'first_frame' } },
+    { name: frameB.name, reference: { assetId: frameB.id, versionId: frameB.currentVersionId, role: 'last_frame' } },
+  ]);
+  expect(document.body.textContent).toContain('Reference limit reached.');
+
+  // Pasting another image once both frame slots are filled does not upload a 3rd file.
+  await act(async () => {
+    lastComposerOnUploadFiles?.([new File(['d'], 'd.png', { type: 'image/png' })], 'paste', { mode: 'frames', supportsEndFrame: true });
+  });
+  await flush();
+  expect(uploadLibraryAsset).toHaveBeenCalledTimes(2);
 });

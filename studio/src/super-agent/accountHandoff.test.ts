@@ -18,7 +18,7 @@ describe('account handoff reducer', () => {
   });
   it.each([
     ['connector_unavailable', 'connector_unavailable'], ['authorization_expired', 'timeout'],
-    ['setup_failed', 'start_failed'], ['credentials_rejected', 'unknown'],
+    ['setup_failed', 'start_failed'], ['credentials_rejected', 'unknown'], ['local_storage_unavailable', 'local_storage_unavailable'],
   ] as const)('maps %s to %s', (errorCode, reason) => {
     expect(accountHandoffReducer(authorizing, summary({ state: 'signed-out', errorCode, error: 'Details' })))
       .toEqual({ status: 'failed', reason, message: 'Details' });

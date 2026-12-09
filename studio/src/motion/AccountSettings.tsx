@@ -313,7 +313,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   useEffect(() => () => {
     if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
   }, []);
-  const retry = failure === 'setup_failed' || failure === 'connector_unavailable';
+  const retry = failure === 'setup_failed' || failure === 'connector_unavailable' || failure === 'local_storage_unavailable';
   const signInIcon = expired || failure
     ? <RemixIcon name={retry ? 'refresh-line' : 'login-box-line'} size={17} />
     : <span className="om-opendesign-mark" aria-hidden="true" />;

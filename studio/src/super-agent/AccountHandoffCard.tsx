@@ -164,7 +164,8 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
         : state.reason === 'connector_unavailable' ? "The OpenDesign sign-in component isn't available on this device."
         : state.reason === 'plan_open_failed' ? "Couldn't open your browser."
         : state.reason === 'continue_failed' ? (publish ? "Signed in, but couldn't publish again." : "Signed in, but couldn't continue your request.") : 'Sign-in failed.');
-      description = state.reason === 'unknown' || state.reason === 'start_failed' || state.reason === 'continue_failed' ? state.message || '' : '';
+      description = state.reason === 'local_storage_unavailable' ? t(state.message || '')
+        : state.reason === 'unknown' || state.reason === 'start_failed' || state.reason === 'continue_failed' ? state.message || '' : '';
       label = t('Retry'); action = retryAction;
       if (state.phase === 'upgrade' && state.reason === 'timeout') {
         title = t("We haven't detected your upgrade yet.");

@@ -25,6 +25,7 @@ import {
   type SuperAgentActionCard,
   type SuperAgentArtifact,
   type SuperAgentChat,
+  type SuperAgentChoiceCardResponse,
   type SuperAgentDesignModuleId,
   type SuperAgentEngine,
   type SuperAgentChatSummary,
@@ -32,6 +33,7 @@ import {
   type SuperAgentFileOperation,
   type SuperAgentFollowUpMode,
   type SuperAgentIntent,
+  type SuperAgentInteractionTrack,
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
   type SuperAgentResourceAttachment,
@@ -1376,6 +1378,8 @@ export function SuperAgentWorkspace({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
         initialArtifact: payload.initialArtifact,
+        interactionTrack: 'direct',
+        supportsChoiceCard: false,
       })
         .then(created => {
           applyChatSnapshot(created.conversation, true);
@@ -1411,6 +1415,8 @@ export function SuperAgentWorkspace({
     intent?: SuperAgentIntent;
     title?: string;
     initialArtifact?: Partial<SuperAgentArtifact>;
+    interactionTrack?: SuperAgentInteractionTrack;
+    supportsChoiceCard?: boolean;
   }): Promise<SuperAgentChat> => {
     if (activeChat) {
       if (init?.initialArtifact && !activeChat.artifacts.some(a => a.id === init.initialArtifact!.id)) {
@@ -1431,6 +1437,8 @@ export function SuperAgentWorkspace({
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
       ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
+      ...(init?.interactionTrack ? { interactionTrack: init.interactionTrack } : {}),
+      ...(init?.supportsChoiceCard !== undefined ? { supportsChoiceCard: init.supportsChoiceCard } : {}),
     });
     applyChatSnapshot(created.conversation, true);
     if (created.conversation.artifacts.length > 0) setViewerOpen(true);
@@ -1530,6 +1538,9 @@ export function SuperAgentWorkspace({
       keepDraftAttachments?: boolean;
       /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
       engine?: SuperAgentEngine;
+      interactionTrack?: SuperAgentInteractionTrack;
+      supportsChoiceCard?: boolean;
+      choiceCardResponse?: SuperAgentChoiceCardResponse;
     },
   ): Promise<boolean> => {
     setSending(true);
@@ -1552,6 +1563,9 @@ export function SuperAgentWorkspace({
         reasoning: meta?.engine && meta.engine !== selection.engine ? 'default' : selection.reasoning,
         permissionMode,
         attachments: outgoingAttachments,
+        ...(meta?.interactionTrack ? { interactionTrack: meta.interactionTrack } : {}),
+        ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
+        ...(meta?.choiceCardResponse ? { choiceCardResponse: meta.choiceCardResponse } : {}),
       };
       if (meta?.engine && meta.engine !== selection.engine) {
         userPickedEngineRef.current = true;
@@ -1577,10 +1591,12 @@ export function SuperAgentWorkspace({
       }
       const targetIntent = modeChatIntent(meta?.mode);
       const target = await ensureChatCreated(
-        targetIntent || meta?.initialArtifact
+        targetIntent || meta?.initialArtifact || meta?.interactionTrack || meta?.supportsChoiceCard !== undefined
           ? {
               ...(targetIntent ? { intent: targetIntent } : {}),
               ...(meta?.initialArtifact ? { initialArtifact: meta.initialArtifact } : {}),
+              ...(meta?.interactionTrack ? { interactionTrack: meta.interactionTrack } : {}),
+              ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
             }
           : undefined,
       );
@@ -2543,6 +2559,8 @@ export function SuperAgentWorkspace({
     return handleSend(prompt, {
       ...(att ? { overrideAttachments: [att], keepDraftAttachments: true } : {}),
       followUpBehavior: 'queue',
+      interactionTrack: 'direct',
+      supportsChoiceCard: false,
       ...(ownsHandOff ? { onTargetChat: (chatId: string) => claimAgentEdit(id, chatId) } : {}),
     }).then(sent => {
       if (ownsHandOff && !sent) clearAgentEdit(id);
@@ -2731,6 +2749,8 @@ export function SuperAgentWorkspace({
         engine: selection.engine,
         model: selection.model === 'default' ? undefined : selection.model,
         permissionMode,
+        interactionTrack: 'direct',
+        supportsChoiceCard: false,
       });
       const created = res.conversation;
       setRequestedMineGame(null);
@@ -2981,6 +3001,8 @@ export function SuperAgentWorkspace({
           ...(intent ? { intent } : {}),
           ...(payload.title ? { title: payload.title } : {}),
           initialArtifact: payload.initialArtifact,
+          interactionTrack: 'direct',
+          supportsChoiceCard: false,
         })
           .then(created => {
             applyChatSnapshot(created.conversation, true);
@@ -2999,6 +3021,12 @@ export function SuperAgentWorkspace({
       setSending(true);
       try {
         const intent = modeChatIntent(payload.mode);
+        const handoffTrack: SuperAgentInteractionTrack =
+          existingChatId || payload.initialArtifact || handoffAttachments.length > 0
+            ? 'direct'
+            : (payload.interactionTrack ?? 'direct');
+        const handoffSupportsChoiceCard =
+          handoffTrack === 'creative-align' && payload.supportsChoiceCard === true;
         const target = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact))
           ? activeChat
           : (
@@ -3010,6 +3038,8 @@ export function SuperAgentWorkspace({
                 ...(intent ? { intent } : {}),
                 ...(payload.title ? { title: payload.title } : {}),
                 ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
+                interactionTrack: handoffTrack,
+                supportsChoiceCard: handoffSupportsChoiceCard,
               })
             ).conversation;
 
@@ -3041,6 +3071,8 @@ export function SuperAgentWorkspace({
             permissionMode,
           }),
           attachments: handoffAttachments,
+          interactionTrack: handoffTrack,
+          supportsChoiceCard: handoffSupportsChoiceCard,
         });
         if (!existingChatId || routedChatIdRef.current === target.id) applyChatSnapshot(result.conversation, false);
       } catch (error) {

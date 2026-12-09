@@ -66,6 +66,7 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert(files.has('gateway/brand-cover.ts'));
     assert(files.has('shared/hyperframes-capture-fix.mjs'), 'The capture recovery preload must ship with every runtime');
     assert(files.has('shared/webmcp-tools.ts'), 'The shared WebMCP adapter must ship with its public tool definitions');
+    assert(files.has('shared/super-agent-choice-card.ts'), 'The dual-track Choice Card runtime module must ship');
     for (const file of ['review-comments.ts', 'shared/review-comments.ts']) assert(files.has(file), 'Missing review comment runtime: ' + file);
     assert(files.has('tracking/device.ts'), 'The device identity runtime dependency must ship');
     for (const script of ['register_motion.py', 'measure_motion.py']) {
@@ -77,7 +78,13 @@ test('every distribution preserves public workflow dependencies and licenses whi
     assert([...files].some(file => /^studio\/build\/editor-assets\/soundtrack-[\w-]+\.m4a$/.test(file)), 'The bundled Music scene soundtrack must ship');
     assert([...files].some(file => /^studio\/build\/editor-assets\/sfx-whoosh-[\w-]+\.m4a$/.test(file)), 'Sound Studio template previews must ship');
     assert(![...files].some(file => /^studio\/build\/editor-assets\/three-js-.*\.webp$/.test(file)), 'Skill posters are hosted and loaded on demand');
-    assert(![...files].some(file => /^studio\/build\/.+\.(?:mp4|gif|webm)$/.test(file)), 'Skill preview animations are loaded on demand');
+    const studioClips = [...files].filter(file => /^studio\/build\/.+\.(?:mp4|gif|webm)$/.test(file));
+    assert.equal(studioClips.length, 3, 'Only the three offline Video Studio hero showcase clips ship with Studio');
+    for (const name of ['video-vfx-bullet', 'video-vfx-liquid', 'video-vfx-fpv']) {
+      const built = studioClips.find(file => new RegExp(`^studio/build/editor-assets/${name}-[\\w-]+\\.mp4$`).test(file));
+      assert(built, `Missing Video Studio showcase clip: ${name}`);
+      assert.deepEqual(await readFile(built), await readFile(`studio/src/motion/scene-art/${name}.mp4`));
+    }
     assert(files.has('studio/skill-cover-attribution.md'));
     assert(![...files].some(file => /^(?:\.agents\/skills\/|tests\/|studio\/(?:src|tests)\/)|\.map$|publish-test-package|acceptance\.md$/.test(file)));
     for (const [workflow, definition] of Object.entries(workflowRegistry)) {

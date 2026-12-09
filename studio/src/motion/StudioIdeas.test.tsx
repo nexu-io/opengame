@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mediaEditorDestination } from './creativeStudios';
 import { sceneExamples } from './sceneShowcase';
-import { StudioIdeas } from './StudioIdeas';
+import { StudioIdeas, videoGuidePresets } from './StudioIdeas';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) }));
 
@@ -57,4 +57,39 @@ it('renders X-hosted remix video templates in a referrer-safe iframe without a r
   expect(iframe.getAttribute('srcdoc')).toContain('no-referrer');
   expect(iframe.getAttribute('srcdoc')).toContain(clip);
   expect(container.querySelector('.om-canvas-idea-prompt')).toBeNull();
+});
+
+it('renders the interactive 3-step AI VFX storyboard, switches presets, and populates the active preset prompt on remix', async () => {
+  const onPrompt = vi.fn();
+  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination('text-to-video')} onPrompt={onPrompt} />));
+  expect(container.querySelector('.om-video-steps-stage')).not.toBeNull();
+  expect(container.querySelectorAll('.om-video-step-card')).toHaveLength(3);
+  expect(container.querySelector('video.om-step-output-art')).not.toBeNull();
+  expect(container.querySelector('progress, [role="progressbar"]')).toBeNull();
+
+  const presetTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-video-preset-tab')];
+  expect(presetTabs).toHaveLength(3);
+  expect(presetTabs.map(btn => btn.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+
+  await act(async () => presetTabs[1].click());
+  expect(presetTabs.map(btn => btn.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+
+  const remix = container.querySelector<HTMLButtonElement>('.om-video-remix-bar')!;
+  expect(remix).not.toBeNull();
+  await act(async () => remix.click());
+  expect(onPrompt).toHaveBeenCalledExactlyOnceWith(videoGuidePresets[1].fullPrompt);
+});
+
+it('renders the curated 5-card editorial exhibition deck in Image Studio', async () => {
+  const onPrompt = vi.fn();
+  await act(async () => root.render(<StudioIdeas destination={mediaEditorDestination('text-to-image')} onPrompt={onPrompt} />));
+  const cards = [...container.querySelectorAll<HTMLButtonElement>('.om-canvas-deck button')];
+  expect(cards).toHaveLength(5);
+  expect(cards[0].getAttribute('aria-pressed')).toBe('true');
+
+  await act(async () => cards[2].click());
+  expect(cards[2].getAttribute('aria-pressed')).toBe('true');
+
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-canvas-idea-prompt')!.click());
+  expect(onPrompt).toHaveBeenCalledTimes(1);
 });

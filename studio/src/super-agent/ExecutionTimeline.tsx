@@ -8,6 +8,7 @@ import {
   matchesSuperAgentMonetizationError,
   normalizeOpenMotionToolName,
   resolveCanonicalGameToolAction,
+  stripStreamingChoiceCardFence,
   type SuperAgentActionCard,
   type SuperAgentApproval,
   type SuperAgentArtifact,
@@ -49,7 +50,10 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
+import { ChoiceCard, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
+
+export type { SuperAgentChoiceCardSubmit };
 
 type TurnGroup = {
   id: string;
@@ -228,7 +232,9 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
   return rawTurns.map((group, idx) => {
     const isCurrentRunningTurn = isChatActive && idx === rawTurns.length - 1;
     const workItems = group.rest.filter(isWorkItem);
-    const allAssistant = group.rest.filter(m => m.role === 'assistant' && (m.text.trim() || !m.artifactIds?.length));
+    const allAssistant = group.rest.filter(
+      m => m.role === 'assistant' && (m.text.trim() || Boolean(m.choiceCard) || !m.artifactIds?.length),
+    );
 
     let lastWorkIdx = -1;
     for (let i = group.rest.length - 1; i >= 0; i -= 1) {
@@ -254,7 +260,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
     } else {
       const trailingAssistant = group.rest
         .slice(lastWorkIdx + 1)
-        .filter(m => m.role === 'assistant' && m.phase !== 'commentary' && (m.text.trim() || !m.artifactIds?.length));
+        .filter(m => m.role === 'assistant' && m.phase !== 'commentary' && (m.text.trim() || Boolean(m.choiceCard) || !m.artifactIds?.length));
       if (trailingAssistant.length > 0) {
         assistantItems = trailingAssistant;
         const trailingIds = new Set(trailingAssistant.map(m => m.id));
@@ -1144,7 +1150,7 @@ function ProgressNoteStepRow({
   onOpenFilePath?: (filePath: string, label?: string) => void;
 }) {
   const { t } = useI18n();
-  const cleaned = normalizeInternalJargon(message.text.trim(), t);
+  const cleaned = normalizeInternalJargon(stripStreamingChoiceCardFence(message.text).trim(), t);
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
@@ -1498,6 +1504,8 @@ function WorkLogSection({
           {consumerDigest.blocks.map(block => {
             if (block.kind === 'commentary') {
               const msg = block.message;
+              const commentaryContent = normalizeInternalJargon(stripStreamingChoiceCardFence(msg.text).trim(), t);
+              if (!commentaryContent) return null;
               return (
                 <article
                   key={msg.id}
@@ -1509,7 +1517,7 @@ function WorkLogSection({
                   <div className="om-sa-message-body">
                     <div className="om-sa-assistant-content">
                       <SimpleMarkdown
-                        content={normalizeInternalJargon(msg.text.trim(), t)}
+                        content={commentaryContent}
                         collapsibleCodeBlocks
                         onCopyCode={onCopyText}
                         onOpenWebUrl={onOpenWebUrl}
@@ -2225,6 +2233,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit,
   onApprove,
   onContinue,
+  onSubmitChoiceCard,
   agentRecovery,
   onSignInAgent,
   onSwitchAgent,
@@ -2257,6 +2266,7 @@ export function ExecutionTimeline({
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
+  onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
   agentRecovery?: SuperAgentAuthRecovery;
   onSignInAgent?: () => void;
@@ -2605,8 +2615,9 @@ export function ExecutionTimeline({
               return (
                 <>
                   {turn.assistantItems.map(msg => {
+                    const withoutChoiceFence = stripStreamingChoiceCardFence(msg.text);
                     const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
-                      msg.text, [...deliverableArtifacts, ...presentations],
+                      withoutChoiceFence, [...deliverableArtifacts, ...presentations],
                     );
                     const cleanedContent = normalizeInternalJargon(
                       stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
@@ -2614,15 +2625,25 @@ export function ExecutionTimeline({
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">
-                          <div className="om-sa-assistant-content">
-                            <SimpleMarkdown
-                              content={cleanedContent}
-                              collapsibleCodeBlocks
-                              onCopyCode={onCopyText}
-                              onOpenWebUrl={onOpenWebUrl}
-                              onOpenFilePath={onOpenFilePath}
+                          {cleanedContent.trim() && (
+                            <div className="om-sa-assistant-content">
+                              <SimpleMarkdown
+                                content={cleanedContent}
+                                collapsibleCodeBlocks
+                                onCopyCode={onCopyText}
+                                onOpenWebUrl={onOpenWebUrl}
+                                onOpenFilePath={onOpenFilePath}
+                              />
+                            </div>
+                          )}
+                          {msg.choiceCard && (
+                            <ChoiceCard
+                              card={msg.choiceCard}
+                              isLatestTurn={isLastTurn}
+                              disabled={busy || sending || Boolean(chat.approvals?.length)}
+                              onSubmit={onSubmitChoiceCard}
                             />
-                          </div>
+                          )}
                         </div>
                       </article>
                     );

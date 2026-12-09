@@ -9,6 +9,7 @@ import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-cont
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import type { LocalAgent } from '../../../shared/local-agents';
 import {
+  findChoiceCardOriginTurn,
   modeToSuperAgentIntent,
   superAgentChatPresentation,
   superAgentIntentMeta,
@@ -16,11 +17,13 @@ import {
   type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentChatSummary,
+  type SuperAgentChoiceCardResponse,
   type SuperAgentContextTag,
   type SuperAgentDesignModuleId,
   type SuperAgentEngine,
   type SuperAgentFileOperation,
   type SuperAgentFollowUpMode,
+  type SuperAgentInteractionTrack,
   type SuperAgentMessage,
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
@@ -61,6 +64,7 @@ import {
 } from './studioPromptStarters';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import {
+  bundledGames,
   communityRemixPrompt,
   composeBrief,
   coverUrl,
@@ -478,6 +482,9 @@ export function ConversationStream({
       followUpBehavior?: SuperAgentFollowUpMode;
       keepDraftAttachments?: boolean;
       engine?: SuperAgentEngine;
+      interactionTrack?: SuperAgentInteractionTrack;
+      supportsChoiceCard?: boolean;
+      choiceCardResponse?: SuperAgentChoiceCardResponse;
     },
   ) => Promise<boolean>;
   onUpdateQueued?: (
@@ -603,6 +610,7 @@ export function ConversationStream({
   const mediaRoutesRef = useRef<GatewayStatus['routes']>({});
   const mediaProvidersRef = useRef<GatewayStatus['providers']>([]);
   const sampleReferenceCacheRef = useRef<Map<string, SuperAgentResourceAttachment>>(new Map());
+  const quickStartPromptRef = useRef<string | null>(null);
   const autoSampleKeyRef = useRef<string | null>(null);
   const sampleAttachSeqRef = useRef(0);
   const pendingSampleUploadRef = useRef<Promise<void> | null>(null);
@@ -717,6 +725,7 @@ export function ConversationStream({
     appliedDraftSeedRef.current = draftSeed.id;
     seededThisCommitRef.current = true;
     setText(draftSeed.text);
+    quickStartPromptRef.current = draftSeed.text.trim() || null;
     setSegments([]);
     setInlineMentions([]);
     prevInlineKeysRef.current = new Set();
@@ -837,6 +846,8 @@ export function ConversationStream({
       ...(lastUser.mode ? { mode: lastUser.mode } : {}),
       overrideAttachments: lastUser.attachments ?? [],
       keepDraftAttachments: true,
+      ...(lastUser.interactionTrack ? { interactionTrack: lastUser.interactionTrack } : {}),
+      ...(lastUser.supportsChoiceCard !== undefined ? { supportsChoiceCard: lastUser.supportsChoiceCard } : {}),
       ...(engine ? { engine } : {}),
     });
   }, [chat, onSend]);
@@ -894,10 +905,64 @@ export function ConversationStream({
     if (sending || scaffoldingGame || submittingRef.current) return;
     setStarterHandDismissed(true);
     setSelectedStarterId(starter.id);
+    if (starter.gameTemplateId) {
+      const matched = bundledGames.find(game => game.id === starter.gameTemplateId);
+      if (matched && !matched.multiplayer) {
+        const templateWithCover = starter.coverUrl ? { ...matched, cover: starter.coverUrl } : matched;
+        if (activeMode?.id !== 'game') {
+          setActiveModeId('game');
+        }
+        updateModeOptions({
+          gameTemplate: templateWithCover,
+          gameGenre: matched.genre,
+          gameOrientation: matched.orientation ?? 'portrait',
+        });
+        setGameExampleDraft(starter.prompt);
+        triggerRemixAttention();
+        requestAnimationFrame(focusModeComposer);
+        return;
+      }
+    }
+    if (starter.motionTemplateId) {
+      enterMode('motion');
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.motionTemplateId,
+        kind: 'motion-template',
+        title: starter.label,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
+    if (starter.designTemplate) {
+      enterMode('design', starter.designTemplate.scenario);
+      const nextAttachment: SuperAgentResourceAttachment = {
+        id: starter.designTemplate.id,
+        kind: 'design-template',
+        title: starter.label,
+        subtitle: starter.designTemplate.scenario,
+        scenario: starter.designTemplate.scenario,
+        previewUrl: starter.coverUrl,
+      };
+      const remaining = attachmentsRef.current.filter(
+        att => att.kind !== 'motion-template' && att.kind !== 'design-template',
+      );
+      onAttachmentsChange([...remaining, nextAttachment].slice(0, 30));
+      setText(starter.prompt);
+      composerRef.current?.setPlainText(starter.prompt);
+      requestAnimationFrame(focusModeComposer);
+      return;
+    }
     setText(starter.prompt);
     composerRef.current?.setPlainText(starter.prompt);
     composerRef.current?.focus();
-  }, [sending, scaffoldingGame]);
+  }, [activeMode?.id, enterMode, focusModeComposer, onAttachmentsChange, sending, scaffoldingGame, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
@@ -1109,6 +1174,9 @@ export function ConversationStream({
     (snap: ComposerSnapshot) => {
       if (snap.text !== gameExampleDraftRef.current || snap.mentions.length > 0) {
         gameExampleDraftRef.current = null;
+      }
+      if (quickStartPromptRef.current && snap.text.trim() !== quickStartPromptRef.current) {
+        quickStartPromptRef.current = null;
       }
       setText(snap.text);
       setSegments(snap.segments);
@@ -1392,6 +1460,7 @@ export function ConversationStream({
     autoSampleKeyRef.current = null;
     pendingHiddenInstructionsRef.current = undefined;
     pendingContextTagsRef.current = undefined;
+    quickStartPromptRef.current = null;
     if (options?.clearAttachments) {
       attachmentsRef.current = [];
       onAttachmentsChange([]);
@@ -1567,6 +1636,8 @@ export function ConversationStream({
           overrideAttachments: cappedAttachments,
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
           initialArtifact: toGameArtifact(remixCopy, displayTitle),
+          interactionTrack: 'direct',
+          supportsChoiceCard: false,
         });
         if (!ok) restoreComposerDraft(draftSnapshot);
         return;
@@ -1715,6 +1786,8 @@ export function ConversationStream({
             overrideAttachments: nextAttachments,
             // A built-in template copy is playable before the Agent starts editing it, so open it right away.
             ...(ready || isBuiltInTemplateRemix ? { initialArtifact: toGameArtifact(effectiveGameForInstructions, displayTitle) } : {}),
+            interactionTrack: 'direct',
+            supportsChoiceCard: false,
           });
           if (ok) {
             reportGameCreate(createRoute, { game: created.game, handoff: 'super_agent' }, trackedCreate);
@@ -1921,6 +1994,27 @@ export function ConversationStream({
         return;
       }
 
+      const isFirstTurnBlankChat =
+        !chat?.messages.length
+        && !chat?.externalHandoff
+        && !(chat?.artifacts?.length);
+      const isPickedQuickStart = Boolean(
+        quickStartPromptRef.current && rawBody.trim() === quickStartPromptRef.current,
+      );
+      const isBlankDesignHtmlMode =
+        (activeMode?.id === 'design' && activeModeOptions.designFormat === 'html')
+        || activeMode?.id === 'website'
+        || activeMode?.id === 'deck'
+        || activeMode?.id === 'document';
+      const isBlankGameMode = activeMode?.id === 'game' && !activeModeOptions.gameTemplate;
+      const isEligibleCreativeAlignMode = isBlankGameMode || isBlankDesignHtmlMode || activeMode === null;
+      const enableCreativeAlign =
+        isFirstTurnBlankChat
+        && outgoingAttachments.length === 0
+        && !initialArtifact
+        && !isPickedQuickStart
+        && !pendingHiddenInstructionsRef.current
+        && isEligibleCreativeAlignMode;
       const effectiveFollowUp = isRunning ? (overrideBehavior ?? followUpBehavior) : undefined;
       const isImmediateTurn = effectiveFollowUp !== 'queue';
       if (isImmediateTurn) {
@@ -1947,6 +2041,8 @@ export function ConversationStream({
             : {}),
           ...(initialArtifact ? { initialArtifact } : {}),
           ...(effectiveFollowUp ? { followUpBehavior: effectiveFollowUp } : {}),
+          interactionTrack: enableCreativeAlign ? 'creative-align' : 'direct',
+          supportsChoiceCard: enableCreativeAlign,
         });
         if (!ok) {
           restoreComposerDraft(draftSnapshot);
@@ -2419,6 +2515,7 @@ export function ConversationStream({
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
+                quickStartPromptRef.current = prompt.trim() || null;
                 setText(prompt);
                 composerRef.current?.setPlainText(prompt);
                 focusModeComposer();
@@ -2485,7 +2582,23 @@ export function ConversationStream({
               onOpenInAssets={onOpenInAssets}
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}
-              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'))}
+              onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
+                interactionTrack: 'direct',
+                supportsChoiceCard: false,
+                keepDraftAttachments: true,
+              })}
+              onSubmitChoiceCard={submission => {
+                const { originUser } = findChoiceCardOriginTurn(displayChat.messages, submission.response.cardId);
+                return onSend(submission.text, {
+                  ...(originUser?.mode ? { mode: originUser.mode } : {}),
+                  ...(originUser?.contextTags?.length ? { contextTags: originUser.contextTags } : {}),
+                  ...(originUser?.hiddenInstructions?.trim() ? { hiddenInstructions: originUser.hiddenInstructions } : {}),
+                  interactionTrack: 'direct',
+                  supportsChoiceCard: false,
+                  choiceCardResponse: submission.response,
+                  keepDraftAttachments: true,
+                });
+              }}
               agentRecovery={authRecovery}
               onSignInAgent={signInTarget ? () => setSignInAgentId(signInTarget.id) : undefined}
               onSwitchAgent={engineId => void resendFailedTurn(engineId)}

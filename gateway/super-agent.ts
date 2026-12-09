@@ -119,6 +119,8 @@ import {
   countUnifiedDiffStats,
   describeSuperAgentApproval,
   detectIntentFromPrompt,
+  extractSuperAgentChoiceCardFromText,
+  findChoiceCardOriginTurn,
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
@@ -126,6 +128,7 @@ import {
   isGenericSuperAgentTitle,
   isPaidGenerationPolicy,
   isSuperAgentId,
+  isSuperAgentInteractionTrack,
   modeToSuperAgentIntent,
   normalizeSuperAgentMessagePhase,
   normalizeOpenMotionToolName,
@@ -133,6 +136,9 @@ import {
   resolveArtifactChatIntent,
   resolveCanonicalGameToolAction,
   resolvePaidGenerationPolicy,
+  resolveSuperAgentTurnTrack,
+  sanitizeChoiceCardSelections,
+  stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -141,6 +147,8 @@ import {
   type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentChatSummary,
+  type SuperAgentChoiceCard,
+  type SuperAgentChoiceCardResponse,
   type SuperAgentContextTag,
   type SuperAgentEngine,
   type SuperAgentFeedbackReason,
@@ -149,6 +157,7 @@ import {
   type SuperAgentFollowUpMode,
   type SuperAgentGameBuildPhase,
   type SuperAgentIntent,
+  type SuperAgentInteractionTrack,
   type SuperAgentLiveMediaJob,
   type SuperAgentLiveMediaModality,
   type SuperAgentLiveMediaState,
@@ -277,6 +286,10 @@ interface ActiveSuperAgentChat {
   approvalTimeoutMs?: number;
   paidGenerationPolicy?: PaidGenerationPolicy;
   failFastOnApproval?: boolean;
+  interactionTrack?: SuperAgentInteractionTrack;
+  supportsChoiceCard?: boolean;
+  allowConceptArt?: boolean;
+  turnConceptArtOptedIn?: boolean;
   turnApprovalCount?: number;
   threadLockRecovered?: boolean;
   done: Promise<void>;
@@ -479,6 +492,16 @@ async function pickCodexCatalogModel(
 export const SUPER_AGENT_INSTRUCTIONS = buildLocalSuperAgentInstructions({ flavor: 'codex' });
 
 export const CLAUDE_SUPER_AGENT_INSTRUCTIONS = buildLocalSuperAgentInstructions({ flavor: 'claude' });
+
+export const REMOTE_SUPER_AGENT_INSTRUCTIONS = buildLocalSuperAgentInstructions({
+  flavor: 'codex',
+  includeLocalSkillPaths: false,
+});
+
+export const REMOTE_CLAUDE_SUPER_AGENT_INSTRUCTIONS = buildLocalSuperAgentInstructions({
+  flavor: 'claude',
+  includeLocalSkillPaths: false,
+});
 
 const CODING_AGENT_INSTRUCTIONS = `You are a focused software engineering coding agent inside OpenMotion's Coding workspace (similar to T3 Code).
 Focus strictly on software engineering, debugging, architecture inspection, file editing, shell commands, git workflows, and running tests/builds inside the working directory.
@@ -1139,6 +1162,31 @@ function validateTurnInput(
   if (input.failFastOnApproval !== undefined && typeof input.failFastOnApproval !== 'boolean') {
     throw new Error('failFastOnApproval must be boolean');
   }
+  if (input.interactionTrack !== undefined && !isSuperAgentInteractionTrack(input.interactionTrack)) {
+    throw new Error('interactionTrack must be "direct" or "creative-align"');
+  }
+  if (input.supportsChoiceCard !== undefined && typeof input.supportsChoiceCard !== 'boolean') {
+    throw new Error('supportsChoiceCard must be boolean');
+  }
+  if (input.choiceCardResponse !== undefined) {
+    const resp = input.choiceCardResponse as unknown;
+    if (!resp || typeof resp !== 'object' || Array.isArray(resp)) {
+      throw new Error('choiceCardResponse must be an object');
+    }
+    const r = resp as Record<string, unknown>;
+    if (typeof r.cardId !== 'string' || !r.cardId.trim() || r.cardId.length > 120) {
+      throw new Error('choiceCardResponse.cardId must be a non-empty string');
+    }
+    if (!r.selections || typeof r.selections !== 'object' || Array.isArray(r.selections)) {
+      throw new Error('choiceCardResponse.selections must be an object');
+    }
+    if (r.generateConceptArt !== undefined && typeof r.generateConceptArt !== 'boolean') {
+      throw new Error('choiceCardResponse.generateConceptArt must be boolean');
+    }
+    if (r.usedDefaults !== undefined && typeof r.usedDefaults !== 'boolean') {
+      throw new Error('choiceCardResponse.usedDefaults must be boolean');
+    }
+  }
   return sanitizeContextTags(input.contextTags);
 }
 
@@ -1160,6 +1208,8 @@ function queuedItemToTurnInput(
     ...(item.attachments?.length ? { attachments: item.attachments } : {}),
     ...(item.segments?.length ? { segments: item.segments } : {}),
     ...(item.contextTags?.length ? { contextTags: item.contextTags } : {}),
+    ...(item.interactionTrack ? { interactionTrack: item.interactionTrack } : {}),
+    ...(item.supportsChoiceCard !== undefined ? { supportsChoiceCard: item.supportsChoiceCard } : {}),
     ...(followUpBehavior ? { followUpBehavior } : {}),
   };
 }
@@ -2236,6 +2286,7 @@ export class SuperAgentConversations {
     approvalTimeoutMs?: number;
     paidGenerationPolicy?: PaidGenerationPolicy;
     failFastOnApproval?: boolean;
+    isImageMediaAvailable?: () => boolean | Promise<boolean>;
     budget3dCapUnits?: number;
     tracking?: OmTracking;
   };
@@ -2508,12 +2559,24 @@ export class SuperAgentConversations {
     return resolvePaidGenerationPolicy(prefs, process.env);
   }
 
-  private resolveFailFastOnApproval(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): boolean {
+  private resolveFailFastOnApproval(active: Pick<ActiveSuperAgentChat, 'failFastOnApproval'> | undefined, prefs: SuperAgentPreferences): boolean {
     if (typeof active?.failFastOnApproval === 'boolean') return active.failFastOnApproval;
     if (typeof this.options.failFastOnApproval === 'boolean') return this.options.failFastOnApproval;
     if (typeof prefs.failFastOnApproval === 'boolean') return prefs.failFastOnApproval;
     const rawEnv = process.env.OPENMOTION_FAIL_FAST_ON_APPROVAL?.trim().toLowerCase();
     return rawEnv === '1' || rawEnv === 'true';
+  }
+
+  private async isConceptArtMediaAvailable(active: ActiveSuperAgentChat): Promise<boolean> {
+    const prefs = await this.getPreferences();
+    const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
+    if (paidPolicy === 'forbid') return false;
+    if (typeof this.options.isImageMediaAvailable === 'function') {
+      return Boolean(await this.options.isImageMediaAvailable());
+    }
+    const status = await gatewayFor(this.store).status(false).catch(() => null);
+    if (!status) return false;
+    return status.capabilities.some(cap => cap.modality === 'image' && cap.available);
   }
 
   private syncProjectDir(chat: SuperAgentChat) {
@@ -2522,12 +2585,28 @@ export class SuperAgentConversations {
     chat.projectKind = resolved.projectKind;
   }
 
+  private stripLiveChoiceCardFencesFromSnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
+    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text && (isLiveTurn || msg.status === 'streaming'))) {
+      return snapshot;
+    }
+    let mutated = false;
+    const messages = snapshot.messages.map(msg => {
+      if (msg.role !== 'assistant' || !msg.text) return msg;
+      if (!isLiveTurn && msg.status !== 'streaming') return msg;
+      const sanitized = stripStreamingChoiceCardFence(msg.text);
+      if (sanitized === msg.text) return msg;
+      mutated = true;
+      return { ...msg, text: sanitized };
+    });
+    return mutated ? { ...snapshot, messages } : snapshot;
+  }
+
   private async readChat(id: string, hydrateFiles: boolean): Promise<SuperAgentChat> {
     const live = this.active.get(id)?.chat;
     if (live) {
       live.intent = inferSuperAgentIntent(live);
       this.syncProjectDir(live);
-      return structuredClone(live);
+      return this.stripLiveChoiceCardFencesFromSnapshot(structuredClone(live), true);
     }
     let raw: string;
     try {
@@ -2554,7 +2633,8 @@ export class SuperAgentConversations {
       const hydrated = await hydrateLegacyTurnChangedFiles(this.store.directory, chat).catch(() => undefined);
       if (hydrated) chat.turnChangedFiles = hydrated;
     }
-    return chat;
+    const isExternallyActive = chat.state === 'running' || chat.state === 'waiting';
+    return this.stripLiveChoiceCardFencesFromSnapshot(chat, isExternallyActive);
   }
 
   async get(id: string): Promise<SuperAgentChat> {
@@ -2682,6 +2762,8 @@ export class SuperAgentConversations {
     engine?: SuperAgentEngine;
     model?: string;
     permissionMode?: SuperAgentPermissionMode;
+    interactionTrack?: SuperAgentInteractionTrack;
+    supportsChoiceCard?: boolean;
   } = {}): Promise<SuperAgentChat> {
     const now = Date.now();
     const runtimeId =
@@ -2705,6 +2787,21 @@ export class SuperAgentConversations {
       ? input.workingDir.trim().slice(0, 1024)
       : undefined;
     const externalHandoff = sanitizeExternalHandoff(input.externalHandoff);
+    const lockedDirectAtCreate = Boolean(externalHandoff || input.initialArtifact?.kind);
+    const initialSupportsChoiceCard = lockedDirectAtCreate
+      ? false
+      : input.supportsChoiceCard === true && input.interactionTrack !== 'direct'
+        ? true
+        : input.supportsChoiceCard === false || input.interactionTrack === 'direct'
+          ? false
+          : undefined;
+    const initialInteractionTrack: SuperAgentInteractionTrack | undefined = lockedDirectAtCreate
+      ? 'direct'
+      : initialSupportsChoiceCard === false
+        ? 'direct'
+        : isSuperAgentInteractionTrack(input.interactionTrack)
+          ? input.interactionTrack
+          : undefined;
     const chat: SuperAgentChat = {
       id: randomUUID(),
       title: explicitTitle ?? 'New conversation',
@@ -2722,6 +2819,8 @@ export class SuperAgentConversations {
       artifacts: [],
       approvals: [],
       ...(externalHandoff ? { externalHandoff } : {}),
+      ...(initialInteractionTrack ? { interactionTrack: initialInteractionTrack } : {}),
+      ...(initialSupportsChoiceCard !== undefined ? { supportsChoiceCard: initialSupportsChoiceCard } : {}),
     };
     if (input.initialArtifact?.kind) {
       const stored = upsertChatArtifact(chat, buildValidatedArtifact(input.initialArtifact, now), true);
@@ -3443,12 +3542,16 @@ export class SuperAgentConversations {
   private broadcast(id: string, snapshot: SuperAgentChat) {
     const set = this.listeners.get(id);
     if (!set || !set.size) return;
+    const isLiveTurn = this.active.has(id);
     let outgoing = snapshot;
     if (snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
       let mutated = false;
       const messages = snapshot.messages.map(msg => {
         if (msg.role !== 'assistant' || !msg.text) return msg;
-        const sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
+        let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
+        if (isLiveTurn || msg.status === 'streaming') {
+          sanitized = stripStreamingChoiceCardFence(sanitized);
+        }
         if (sanitized === msg.text) return msg;
         mutated = true;
         return { ...msg, text: sanitized };
@@ -3538,6 +3641,7 @@ export class SuperAgentConversations {
       if (msg.durationMs !== undefined) existing.durationMs = msg.durationMs;
       if (msg.toolEvent) existing.toolEvent = msg.toolEvent;
       if (msg.artifactIds) existing.artifactIds = msg.artifactIds;
+      if (msg.choiceCard) existing.choiceCard = msg.choiceCard;
     } else {
       active.chat.messages.push({ ...msg, text: nextText });
     }
@@ -3714,17 +3818,77 @@ export class SuperAgentConversations {
           }
         }
       }
-      const modeIntent = modeToSuperAgentIntent(input.mode);
+      const choiceCardOrigin = input.choiceCardResponse
+        ? findChoiceCardOriginTurn(chat.messages, input.choiceCardResponse.cardId)
+        : {};
+      const effectiveMode = input.mode ?? choiceCardOrigin.originUser?.mode;
+      const effectiveContextTags = sanitizedContextTags?.length
+        ? sanitizedContextTags
+        : sanitizeContextTags(choiceCardOrigin.originUser?.contextTags);
+      const effectiveHiddenInstructions = input.hiddenInstructions?.trim()
+        ? input.hiddenInstructions.trim()
+        : choiceCardOrigin.originUser?.hiddenInstructions?.trim();
+      const effectiveInput: SuperAgentTurnInput =
+        effectiveMode !== input.mode
+        || effectiveContextTags !== sanitizedContextTags
+        || (effectiveHiddenInstructions ?? '') !== (input.hiddenInstructions?.trim() ?? '')
+          ? {
+              ...input,
+              ...(effectiveMode ? { mode: effectiveMode } : {}),
+              ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
+              ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+            }
+          : input;
+
+      const modeIntent = modeToSuperAgentIntent(effectiveInput.mode);
       if (modeIntent) {
         chat.intent = modeIntent;
       } else if (!chat.intent || chat.intent === 'chat') {
-        chat.intent = detectIntentFromPrompt(input.text, input.attachments);
+        chat.intent = detectIntentFromPrompt(effectiveInput.text, effectiveInput.attachments);
       }
 
       if (internalOptions?.consumeQueuedId) {
         const remaining = (chat.queuedMessages ?? []).filter(item => item.id !== internalOptions.consumeQueuedId);
         chat.queuedMessages = remaining.length ? remaining : undefined;
       }
+
+      const prefs = await this.getPreferences();
+      const effectiveFailFast = this.resolveFailFastOnApproval(
+        effectiveInput.failFastOnApproval !== undefined ? { failFastOnApproval: effectiveInput.failFastOnApproval } : undefined,
+        prefs,
+      );
+      const priorUserTurns = Math.max(
+        typeof chat.turnCount === 'number' && Number.isFinite(chat.turnCount) && chat.turnCount >= 0
+          ? Math.trunc(chat.turnCount)
+          : 0,
+        chat.messages.filter(m => m.role === 'user').length,
+      );
+      const hasTemplateOrProjectAttachment = (effectiveInput.attachments ?? []).some(att =>
+        att.kind === 'design-template'
+        || att.kind === 'motion-template'
+        || att.kind === 'game-project'
+        || att.kind === 'design-project'
+        || att.kind === 'motion-project',
+      );
+      const isTemplateOrRemixTurn =
+        hasTemplateOrProjectAttachment
+        || /built-in template/i.test(effectiveInput.hiddenInstructions ?? '');
+      const resolvedTrack = resolveSuperAgentTurnTrack({
+        requestedTrack: effectiveInput.interactionTrack,
+        requestedSupportsChoiceCard: effectiveInput.supportsChoiceCard,
+        chatInteractionTrack: chat.interactionTrack,
+        failFastOnApproval: effectiveFailFast,
+        isFollowUpTurn: priorUserTurns > 0 || Boolean(chat.threadId),
+        hasExternalHandoff: Boolean(chat.externalHandoff),
+        isTemplateOrRemix: isTemplateOrRemixTurn,
+        hasAttachments: (effectiveInput.attachments ?? []).length > 0,
+        hasExistingArtifacts: chat.artifacts.length > 0,
+        isCoding: chat.intent === 'coding' || effectiveInput.mode === 'coding',
+        resolvedIntent: chat.intent,
+        mode: effectiveInput.mode,
+        promptText: effectiveInput.text,
+        hasOriginalRemakeIntent: hasOriginalRemakeIntent(effectiveInput.text, { isTemplateContext: isTemplateOrRemixTurn }),
+      });
 
       const activeAgentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
       const startedAt = Date.now();
@@ -3740,6 +3904,8 @@ export class SuperAgentConversations {
         ...(input.approvalTimeoutMs !== undefined ? { approvalTimeoutMs: Math.floor(input.approvalTimeoutMs) } : {}),
         ...(input.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
         ...(input.failFastOnApproval !== undefined ? { failFastOnApproval: input.failFastOnApproval } : {}),
+        interactionTrack: resolvedTrack.interactionTrack,
+        supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         done,
         finish,
         turnStartedAt: startedAt,
@@ -3813,35 +3979,55 @@ export class SuperAgentConversations {
       active.touchedDesignIds = new Set();
       active.touchedMotionIds = new Set();
       this.syncProjectDir(chat);
-      const priorUserTurns = Math.max(
-        typeof chat.turnCount === 'number' && Number.isFinite(chat.turnCount) && chat.turnCount >= 0
-          ? Math.trunc(chat.turnCount)
-          : 0,
-        chat.messages.filter(m => m.role === 'user').length,
-      );
+      chat.interactionTrack = resolvedTrack.interactionTrack;
+      chat.supportsChoiceCard = resolvedTrack.supportsChoiceCard;
       chat.turnCount = priorUserTurns + 1;
       active.turnIndex = chat.turnCount;
-      const sanitizedSegments = sanitizePromptSegments(input.segments);
+      if (effectiveInput.choiceCardResponse) {
+        const effectivePaidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
+        const targetMsg = choiceCardOrigin.cardMessage;
+        if (targetMsg?.choiceCard && !targetMsg.choiceCard.submitted) {
+          const sanitizedSelections = sanitizeChoiceCardSelections(
+            targetMsg.choiceCard,
+            effectiveInput.choiceCardResponse.selections,
+          );
+          const allowConceptOptIn = effectivePaidPolicy !== 'forbid' && Boolean(targetMsg.choiceCard.conceptArtOption?.enabled);
+          const optedInConceptArt = allowConceptOptIn && effectiveInput.choiceCardResponse.generateConceptArt === true;
+          active.turnConceptArtOptedIn = optedInConceptArt;
+          targetMsg.choiceCard = {
+            ...targetMsg.choiceCard,
+            submitted: {
+              selections: sanitizedSelections,
+              generateConceptArt: optedInConceptArt,
+              usedDefaults: effectiveInput.choiceCardResponse.usedDefaults === true,
+              submittedAt: startedAt,
+            },
+          };
+        }
+      }
+      const sanitizedSegments = sanitizePromptSegments(effectiveInput.segments);
       const normalizedAttachments = await normalizeRegisteredAttachmentRootKeys(
         (this.store.workspaceStore ?? this.store).directory,
-        input.attachments,
+        effectiveInput.attachments,
         chat.workingDir,
       );
       this.pushMessage(active, {
         id: userMessageId,
         role: 'user',
-        text: input.text,
+        text: effectiveInput.text,
         createdAt: Date.now(),
         ...(normalizedAttachments?.length ? { attachments: normalizedAttachments } : {}),
         ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
-        ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+        ...(effectiveContextTags?.length ? { contextTags: effectiveContextTags } : {}),
         // Kept so a failed turn can be retried with the same model and generation parameters.
-        ...(input.hiddenInstructions?.trim() ? { hiddenInstructions: input.hiddenInstructions.trim() } : {}),
-        ...(input.mode && SUPER_AGENT_MODE_IDS.includes(input.mode) ? { mode: input.mode } : {}),
+        ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
+        ...(effectiveInput.mode && SUPER_AGENT_MODE_IDS.includes(effectiveInput.mode) ? { mode: effectiveInput.mode } : {}),
+        interactionTrack: resolvedTrack.interactionTrack,
+        supportsChoiceCard: resolvedTrack.supportsChoiceCard,
       }, true);
       await this.persist(active, true);
 
-      void this.run(active, input, runtime).catch(error => {
+      void this.run(active, effectiveInput, runtime).catch(error => {
         if (active.stopped || this.active.get(id) !== active) return;
         return this.stop(id, error instanceof Error ? error : 'Agent failed');
       });
@@ -3923,6 +4109,8 @@ export class SuperAgentConversations {
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(sanitizedSegments?.length ? { segments: sanitizedSegments } : {}),
       ...(sanitizedContextTags?.length ? { contextTags: sanitizedContextTags } : {}),
+      interactionTrack: 'direct',
+      supportsChoiceCard: false,
       createdAt: now,
       updatedAt: now,
     };
@@ -4672,7 +4860,8 @@ export class SuperAgentConversations {
     const turnOptions = (options.sanitizedTags ?? [])
       .filter(tag => tag.kind !== 'mode')
       .map(tag => tag.label);
-    const exposeLocalMounts = !active.runtimeId || !isServiceRuntimeId(active.runtimeId);
+    const exposeLocalMounts = !active.runtimeId
+      || (!isServiceRuntimeId(active.runtimeId) && !isBridgeRuntimeId(active.runtimeId));
     const targetStudio = explicitModeTargetStudio(input.mode);
 
     type CandidateRef = {
@@ -5076,6 +5265,42 @@ export class SuperAgentConversations {
         'Mark an attached comment resolved after verifying that its requested change is complete.',
       ].join(' '));
     }
+    if (activeGameIsTemplateCopy || Boolean(carriedDraftGame) || shouldInjectRemakeDirective || Boolean(active.chat.externalHandoff)) {
+      active.interactionTrack = 'direct';
+      active.supportsChoiceCard = false;
+      active.chat.interactionTrack = 'direct';
+      active.chat.supportsChoiceCard = false;
+      if (active.turnUserMessageId) {
+        const userMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
+        if (userMsg) {
+          userMsg.interactionTrack = 'direct';
+          userMsg.supportsChoiceCard = false;
+        }
+      }
+    }
+    active.allowConceptArt =
+      active.interactionTrack === 'creative-align' && active.supportsChoiceCard === true
+        ? await this.isConceptArtMediaAvailable(active)
+        : false;
+    if (!isCoding) {
+      if (active.interactionTrack === 'creative-align' && active.supportsChoiceCard === true) {
+        const conceptClause = active.allowConceptArt
+          ? 'You may include an optional `conceptArtOption: { "enabled": true, "defaultChecked": false, "label": "..." }` for generating 1 low-cost style-anchor image first.'
+          : 'You MUST OMIT `conceptArtOption` because paid image generation is forbidden or unavailable.';
+        taskDirectiveParts.push(
+          `Session interaction track: creative-align (supportsChoiceCard=true, conceptArtOptionAllowed=${active.allowConceptArt ? 'true' : 'false'}). If this 0->1 brief already specifies a clear gameplay loop + visual style (Game) or concrete JTBD + user flow (Design), skip the Choice Card and build immediately. Only if genuinely under-specified, respond with 1 brief intro sentence and ONE fenced \`\`\`opendesign-choice-card JSON block (1–3 groups with pre-selected defaultOptionIds, plus defaultActionLabel; ${conceptClause}) and end Turn 1 cleanly without creating or writing project files yet.`,
+        );
+      } else {
+        taskDirectiveParts.push(
+          'Session interaction track: direct (supportsChoiceCard=false). Ask ZERO upfront preference questions and do NOT emit an opendesign-choice-card block; infer unspecified defaults and execute immediately.',
+        );
+      }
+      if (active.turnConceptArtOptedIn === true && await this.isConceptArtMediaAvailable(active)) {
+        taskDirectiveParts.push(
+          'Turn 2 concept art style anchor opted in: generate 1 low-cost concept art style-anchor image via opendesign_capability_run(modality="image", ...) before other focal visuals, inspect it once, and pass its {assetId, versionId} in references for subsequent focal art so the visual direction stays unified.',
+        );
+      }
+    }
     if (taskDirectiveParts.length > 0) {
       blocks.push(`<openmotion-task-instructions>\n${taskDirectiveParts.join('\n\n')}\n</openmotion-task-instructions>`);
     }
@@ -5436,8 +5661,8 @@ export class SuperAgentConversations {
       ...(active.chat.workingDir ? { workingDir: active.chat.workingDir } : {}),
       ...(kind === 'local-bridge' ? { repoRoot: pluginRoot } : {}),
       prompt: fullPrompt,
-      instructions: isCoding ? CODING_AGENT_INSTRUCTIONS : SUPER_AGENT_INSTRUCTIONS,
-      claudeInstructions: isCoding ? CODING_AGENT_INSTRUCTIONS : CLAUDE_SUPER_AGENT_INSTRUCTIONS,
+      instructions: isCoding ? CODING_AGENT_INSTRUCTIONS : REMOTE_SUPER_AGENT_INSTRUCTIONS,
+      claudeInstructions: isCoding ? CODING_AGENT_INSTRUCTIONS : REMOTE_CLAUDE_SUPER_AGENT_INSTRUCTIONS,
       dynamicTools: disableMcp ? [] : this.buildDynamicTools(),
       permissionMode: active.chat.permissionMode,
     };
@@ -8815,6 +9040,41 @@ export class SuperAgentConversations {
           finishedAt,
           durationMs: Math.max(0, finishedAt - msg.toolEvent.startedAt),
         };
+      }
+    }
+    if (!active.deleted) {
+      const turnMutatedProject = Boolean(
+        active.mutatedGameIds?.size
+        || active.writtenGameCodeIds?.size
+        || active.touchedDesignIds?.size
+        || active.touchedMotionIds?.size,
+      );
+      const canAttachChoiceCard =
+        !error
+        && state === 'idle'
+        && active.interactionTrack === 'creative-align'
+        && active.supportsChoiceCard === true
+        && !turnMutatedProject;
+      const choiceTurnStartIdx = active.turnUserMessageId
+        ? active.chat.messages.findIndex(m => m.id === active.turnUserMessageId)
+        : -1;
+      const choiceTurnSlice = choiceTurnStartIdx >= 0
+        ? active.chat.messages.slice(choiceTurnStartIdx + 1)
+        : active.chat.messages;
+      let attachedChoiceCard = false;
+      for (let idx = choiceTurnSlice.length - 1; idx >= 0; idx -= 1) {
+        const msg = choiceTurnSlice[idx];
+        if (msg.role !== 'assistant' || !msg.text) continue;
+        const extracted = extractSuperAgentChoiceCardFromText(msg.text, {
+          allowChoiceCard: canAttachChoiceCard && !attachedChoiceCard,
+          allowConceptArt: Boolean(active.allowConceptArt),
+          fallbackId: `choice:${msg.id}`,
+        });
+        msg.text = extracted.text;
+        if (extracted.choiceCard && !attachedChoiceCard) {
+          msg.choiceCard = extracted.choiceCard;
+          attachedChoiceCard = true;
+        }
       }
     }
     active.chat.state = error ? 'failed' : state;

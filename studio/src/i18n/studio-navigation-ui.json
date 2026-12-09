@@ -463,7 +463,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "我刚用 OpenDesign 做了一个可玩小游戏《{title}》，点开就能直接玩：{url}",
     "Play my new game made with OpenDesign: {url}": "我刚用 OpenDesign 做了一个可玩小游戏，点开就能直接玩：{url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "我刚用 OpenDesign 做了《{title}》，点开看看：{url}",
-    "Check out what I made with OpenDesign: {url}": "我刚用 OpenDesign 做了一个新作品，点开看看：{url}"
+    "Check out what I made with OpenDesign: {url}": "我刚用 OpenDesign 做了一个新作品，点开看看：{url}",
+    "Cinema & VFX": "电影视效",
+    "Motion & Speed": "速度运镜",
+    "Sci-Fi & Wonder": "科幻奇观",
+    "Story & Narrative": "电影叙事",
+    "Fashion & Visual": "时尚视觉",
+    "Creative Ads": "创意广告",
+    "Filter cinema templates": "按题材筛选影视模板"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -929,7 +936,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "OpenDesign で遊べるミニゲーム「{title}」を作りました。すぐプレイできます：{url}",
     "Play my new game made with OpenDesign: {url}": "OpenDesign で遊べるミニゲームを作りました。すぐプレイできます：{url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "OpenDesign で「{title}」を作りました。ぜひ見てみてください：{url}",
-    "Check out what I made with OpenDesign: {url}": "OpenDesign で新しい作品を作りました。ぜひ見てみてください：{url}"
+    "Check out what I made with OpenDesign: {url}": "OpenDesign で新しい作品を作りました。ぜひ見てみてください：{url}",
+    "Cinema & VFX": "シネマ & VFX",
+    "Motion & Speed": "スピードカメラワーク",
+    "Sci-Fi & Wonder": "SF & ファンタジー",
+    "Story & Narrative": "ストーリー & 演出",
+    "Fashion & Visual": "ファッション映像",
+    "Creative Ads": "クリエイティブ広告",
+    "Filter cinema templates": "シネマテンプレートを絞り込む"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1395,7 +1409,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "OpenDesign으로 플레이 가능한 게임 \"{title}\"을 만들었어요. 바로 플레이해 보세요: {url}",
     "Play my new game made with OpenDesign: {url}": "OpenDesign으로 플레이 가능한 새 게임을 만들었어요. 바로 플레이해 보세요: {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "OpenDesign으로 만든 \"{title}\"을 확인해 보세요: {url}",
-    "Check out what I made with OpenDesign: {url}": "OpenDesign으로 만든 새 작품을 확인해 보세요: {url}"
+    "Check out what I made with OpenDesign: {url}": "OpenDesign으로 만든 새 작품을 확인해 보세요: {url}",
+    "Cinema & VFX": "시네마 & VFX",
+    "Motion & Speed": "스피드 카메라워크",
+    "Sci-Fi & Wonder": "SF & 판타지",
+    "Story & Narrative": "스토리 & 서사",
+    "Fashion & Visual": "패션 비주얼",
+    "Creative Ads": "크리에이티브 광고",
+    "Filter cinema templates": "시네마 템플릿 필터링"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1861,7 +1882,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Spiele „{title}“ — ich habe dieses spielbare Spiel mit OpenDesign erstellt: {url}",
     "Play my new game made with OpenDesign: {url}": "Spiele mein neues Spiel, erstellt mit OpenDesign: {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "Schau dir „{title}“ an, erstellt mit OpenDesign: {url}",
-    "Check out what I made with OpenDesign: {url}": "Schau dir an, was ich mit OpenDesign erstellt habe: {url}"
+    "Check out what I made with OpenDesign: {url}": "Schau dir an, was ich mit OpenDesign erstellt habe: {url}",
+    "Cinema & VFX": "Kino & VFX",
+    "Motion & Speed": "Dynamik & Tempo",
+    "Sci-Fi & Wonder": "Sci-Fi & Fantastik",
+    "Story & Narrative": "Story & Erzählung",
+    "Fashion & Visual": "Mode & Visuals",
+    "Creative Ads": "Kreativwerbung",
+    "Filter cinema templates": "Filmvorlagen filtern"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2327,7 +2355,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Jouez à « {title} » — j’ai créé ce jeu jouable avec OpenDesign : {url}",
     "Play my new game made with OpenDesign: {url}": "Jouez à mon nouveau jeu créé avec OpenDesign : {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "Découvrez « {title} » créé avec OpenDesign : {url}",
-    "Check out what I made with OpenDesign: {url}": "Découvrez ce que j’ai créé avec OpenDesign : {url}"
+    "Check out what I made with OpenDesign: {url}": "Découvrez ce que j’ai créé avec OpenDesign : {url}",
+    "Cinema & VFX": "Cinéma & VFX",
+    "Motion & Speed": "Vitesse & Caméra",
+    "Sci-Fi & Wonder": "Sci-Fi & merveilleux",
+    "Story & Narrative": "Histoire & narration",
+    "Fashion & Visual": "Mode & Visuel",
+    "Creative Ads": "Pubs créatives",
+    "Filter cinema templates": "Filtrer les modèles cinéma"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2793,7 +2828,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Сыграйте в «{title}» — я сделал эту игру в OpenDesign: {url}",
     "Play my new game made with OpenDesign: {url}": "Сыграйте в мою новую игру, созданную в OpenDesign: {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "Посмотрите «{title}», создано в OpenDesign: {url}",
-    "Check out what I made with OpenDesign: {url}": "Посмотрите, что я создал в OpenDesign: {url}"
+    "Check out what I made with OpenDesign: {url}": "Посмотрите, что я создал в OpenDesign: {url}",
+    "Cinema & VFX": "Кино и VFX",
+    "Motion & Speed": "Движение и скорость",
+    "Sci-Fi & Wonder": "Фантастика и чудеса",
+    "Story & Narrative": "Сюжет и драма",
+    "Fashion & Visual": "Мода и визуал",
+    "Creative Ads": "Креативная реклама",
+    "Filter cinema templates": "Фильтровать киношаблоны"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3259,7 +3301,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Juega a \"{title}\" — creé este juego jugable con OpenDesign: {url}",
     "Play my new game made with OpenDesign: {url}": "Juega a mi nuevo juego creado con OpenDesign: {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "Mira \"{title}\", creado con OpenDesign: {url}",
-    "Check out what I made with OpenDesign: {url}": "Mira lo que creé con OpenDesign: {url}"
+    "Check out what I made with OpenDesign: {url}": "Mira lo que creé con OpenDesign: {url}",
+    "Cinema & VFX": "Cine y VFX",
+    "Motion & Speed": "Movimiento y Velocidad",
+    "Sci-Fi & Wonder": "Ciencia ficción y fantasía",
+    "Story & Narrative": "Historia y narrativa",
+    "Fashion & Visual": "Moda y Visual",
+    "Creative Ads": "Anuncios creativos",
+    "Filter cinema templates": "Filtrar plantillas de cine"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3725,7 +3774,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Jogue \"{title}\" — criei este jogo jogável com o OpenDesign: {url}",
     "Play my new game made with OpenDesign: {url}": "Jogue meu novo jogo criado com o OpenDesign: {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "Confira \"{title}\", criado com o OpenDesign: {url}",
-    "Check out what I made with OpenDesign: {url}": "Confira o que eu criei com o OpenDesign: {url}"
+    "Check out what I made with OpenDesign: {url}": "Confira o que eu criei com o OpenDesign: {url}",
+    "Cinema & VFX": "Cinema e VFX",
+    "Motion & Speed": "Movimento e Velocidade",
+    "Sci-Fi & Wonder": "Ficção e maravilha",
+    "Story & Narrative": "História e narrativa",
+    "Fashion & Visual": "Moda e Visual",
+    "Creative Ads": "Anúncios criativos",
+    "Filter cinema templates": "Filtrar modelos de cinema"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4191,7 +4247,14 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "Gioca a \"{title}\" — ho creato questo gioco giocabile con OpenDesign: {url}",
     "Play my new game made with OpenDesign: {url}": "Gioca al mio nuovo gioco creato con OpenDesign: {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "Dai un’occhiata a \"{title}\", creato con OpenDesign: {url}",
-    "Check out what I made with OpenDesign: {url}": "Dai un’occhiata a ciò che ho creato con OpenDesign: {url}"
+    "Check out what I made with OpenDesign: {url}": "Dai un’occhiata a ciò che ho creato con OpenDesign: {url}",
+    "Cinema & VFX": "Cinema e VFX",
+    "Motion & Speed": "Movimento e Velocità",
+    "Sci-Fi & Wonder": "Sci-Fi e meraviglia",
+    "Story & Narrative": "Storia e narrativa",
+    "Fashion & Visual": "Moda e Visual",
+    "Creative Ads": "Spot creativi",
+    "Filter cinema templates": "Filtra modelli cinema"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4657,6 +4720,13 @@
     "Play \"{title}\" — I made this playable game with OpenDesign: {url}": "\"{title}\" oyununu oyna — bunu OpenDesign ile yaptım: {url}",
     "Play my new game made with OpenDesign: {url}": "OpenDesign ile yaptığım yeni oyunu oyna: {url}",
     "Check out \"{title}\" made with OpenDesign: {url}": "OpenDesign ile yaptığım \"{title}\" çalışmasına göz at: {url}",
-    "Check out what I made with OpenDesign: {url}": "OpenDesign ile yaptığım çalışmaya göz at: {url}"
+    "Check out what I made with OpenDesign: {url}": "OpenDesign ile yaptığım çalışmaya göz at: {url}",
+    "Cinema & VFX": "Sinema ve VFX",
+    "Motion & Speed": "Hareket ve Hız",
+    "Sci-Fi & Wonder": "Bilim Kurgu ve Fantastik",
+    "Story & Narrative": "Hikâye ve Anlatı",
+    "Fashion & Visual": "Moda ve Görsel",
+    "Creative Ads": "Yaratıcı Reklamlar",
+    "Filter cinema templates": "Sinema şablonlarını filtrele"
   }
 }

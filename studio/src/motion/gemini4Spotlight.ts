@@ -11,4 +11,5 @@ export const gemini4Spotlight = {
   summary: 'Google’s newest frontier model writes whole animations in code. The hottest Gemini 4 videos on X are all here.',
   poster: geminiPoster,
   provider: 'gemini',
+  modelPattern: /gemini-4/i,
 };

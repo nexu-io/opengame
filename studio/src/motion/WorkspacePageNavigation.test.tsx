@@ -29,6 +29,7 @@ vi.mock('./AssetsPage', () => ({
     onBackToSource?: () => void;
   }) => (
     <>
+      {studio?.dockSceneSwitcher}
       <input aria-label="Asset draft" defaultValue={studio?.initialDraft?.prompt ?? 'Asset prompt'} />
       {onBackToSource && <button type="button" onClick={onBackToSource}>{backLabel ?? 'Back'}</button>}
     </>
@@ -1072,20 +1073,21 @@ it.each([
   expect(returnControl?.textContent).toBe('Back to Explore');
   if (target === 'text-to-image') {
     const header = container.querySelector('.om-studio-bar')!;
+    const sceneNav = container.querySelector('.om-dock-scene-tabs')!;
     expect(returnControl?.nextElementSibling).toBe(header.querySelector('h1'));
     expect(header.querySelector('h1')?.textContent).toBe('Create image');
-    expect([...header.querySelectorAll('nav button')].map(tab => tab.textContent)).toEqual(['Create image', 'Edit image', 'Remove background', 'Image blend', 'Relight']);
-    expect(header.querySelector('[aria-current="page"]')?.textContent).toBe('Create image');
+    expect([...sceneNav.querySelectorAll('button')].map(tab => tab.textContent)).toEqual(['Create image', 'Edit image', 'Remove background', 'Image blend', 'Relight']);
+    expect(sceneNav.querySelector('[aria-current="page"]')?.textContent).toBe('Create image');
     expect(button('Image').getAttribute('aria-current')).toBe('page');
     expect(button('Design Studio').getAttribute('aria-current')).toBeNull();
     // The index opens the plain generator; the example brief is carried only by example cards (see the Explore image example test).
     expect(container.querySelector<HTMLInputElement>('[aria-label="Asset draft"]')).not.toBeNull();
-    const editTab = [...header.querySelectorAll<HTMLButtonElement>('nav button')].find(tab => tab.textContent === 'Edit image')!;
+    const editTab = [...sceneNav.querySelectorAll<HTMLButtonElement>('button')].find(tab => tab.textContent === 'Edit image')!;
     await act(async () => editTab.click());
     expect(location.pathname).toBe('/create/image-edit');
     expect(button('Image').getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('.om-studio-bar h1')?.textContent).toBe('Edit image');
-    expect(container.querySelector('.om-studio-bar [aria-current="page"]')?.textContent).toBe('Edit image');
+    expect(container.querySelector('.om-dock-scene-tabs [aria-current="page"]')?.textContent).toBe('Edit image');
     await traverse(-1);
   }
   await act(async () => { returnControl!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -1436,34 +1438,34 @@ it('browses Cinema templates and opens editable generation drafts without submit
   await clickSearchWorkspace('Cinema Studio');
   expect(page()).toMatchObject({ cinemaLanding: true, studio: null });
   expect(container.querySelector('.om-cinema-home .om-discovery-page')?.firstElementChild?.className).toBe('om-discovery-hero');
+  expect(container.querySelector('.om-cinema-home .om-discovery-hero video.om-cinema-hero-video')).toBeTruthy();
   const grid = container.querySelector('.om-cinema-home .om-studio-template-grid')!;
-  expect(grid.querySelectorAll('.om-design-gallery-card')).toHaveLength(5);
-  expect(grid.querySelector('[data-template-id="drink-splash-slow-motion"] .om-design-thumb-badge')?.textContent).toBe('Create video');
-  expect(grid.querySelector('[data-template-id="product-window-light-push-in"] .om-design-thumb-badge')?.textContent).toBe('Image to video');
-  await click('Slow-motion drink splash');
-  expect(page()).toMatchObject({ cinemaTemplate: 'drink-splash-slow-motion', studio: { landing: true, scene: { id: 'text-to-video' } } });
+  expect(grid.querySelectorAll('.om-design-gallery-card')).toHaveLength(200);
+  expect(grid.querySelector('[data-template-id="sd-sunset-palm-formula-1-racing-cinema"]')).toBeNull();
+  expect(grid.querySelector('[data-template-id="drink-splash-slow-motion"]')).toBeNull();
+  expect(grid.querySelector('[data-template-id="lunar-tracking-shot"]')).toBeNull();
+  expect(grid.querySelector('[data-template-id="sd-4k-interstellar-planetary-rings-horizon"] .om-design-thumb-badge')?.textContent).toBe('Create video');
+  expect(grid.querySelector('[data-template-id="sd-4k-night-rainstorm-dramatic-cinema"] .om-design-thumb-badge')?.textContent).toBe('Image to video');
+  await click('4K Interstellar Planetary Rings Horizon');
+  expect(page()).toMatchObject({ cinemaTemplate: 'sd-4k-interstellar-planetary-rings-horizon', studio: { landing: true, scene: { id: 'text-to-video' } } });
   expect(location.pathname).toBe('/create/text-to-video');
-  expect(Object.fromEntries(new URLSearchParams(location.search))).toMatchObject({ cinemaTemplate: 'drink-splash-slow-motion' });
+  expect(Object.fromEntries(new URLSearchParams(location.search))).toMatchObject({ cinemaTemplate: 'sd-4k-interstellar-planetary-rings-horizon' });
   // Video pages use the top bar: Video is current and Cinema Studio is not offered there.
   expect(button('Video').getAttribute('aria-current')).toBe('page');
   expect(button('Cinema Studio')).toBeUndefined();
   expect(container.querySelector('.om-studio-bar')?.textContent).not.toContain('Open in');
-  expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toContain('orange soda bottle');
-  await traverse(-1);
-  await click('Warm window light product shot');
-  expect(page()).toMatchObject({ cinemaTemplate: 'product-window-light-push-in', studio: { scene: { id: 'image-to-video' } } });
-  expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toContain('supplied frame');
-  await traverse(-1);
-  await click('Product light reveal');
-  expect(page()).toMatchObject({ cinemaTemplate: 'product-light-reveal', studio: { scene: { id: 'text-to-video' } } });
-  expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toContain('vertical product shot');
-  expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ area: 'studio_bar', element: 'try_prompt', studio_id: 'cinema', template_id: 'product-light-reveal' }));
+  expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toContain('ringed gas-giant planet');
   await traverse(-1);
   expect(page().cinemaLanding).toBe(true);
-  await click('Interior slow push-in');
-  expect(page()).toMatchObject({ cinemaTemplate: 'interior-first-frame', studio: { scene: { id: 'image-to-video' } } });
+  await click('4K Night Rainstorm Dramatic Cinema');
+  expect(page()).toMatchObject({ cinemaTemplate: 'sd-4k-night-rainstorm-dramatic-cinema', studio: { scene: { id: 'image-to-video' } } });
+  expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toContain('starting frame');
+  expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ area: 'studio_bar', element: 'try_prompt', studio_id: 'cinema', template_id: 'sd-4k-night-rainstorm-dramatic-cinema' }));
+  await traverse(-1);
+  await click('4K Hyperspace Neon Ring Tunnel');
+  expect(page()).toMatchObject({ cinemaTemplate: 'sd-4k-hyperspace-neon-ring-tunnel', studio: { scene: { id: 'text-to-video' } } });
   await mount(1);
-  expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toContain('as the first frame');
+  expect(container.querySelector<HTMLInputElement>('.om-creative-workspace input')?.value).toContain('curved outer shell');
   expect(fetcher.mock.calls.some(([, options]) => options?.body && String(options.body).includes('"action":"generate"'))).toBe(false);
 });
 
@@ -1592,7 +1594,7 @@ it('lists primary destinations in the persistent top bar and keeps personal work
   await click('Remove background');
   expect(page().studio).toMatchObject({ scene: { id: 'remove-background' }, landing: true, model: null });
   expect(container.querySelector('.om-studio-bar h1')?.textContent).toBe('Remove background');
-  expect(container.querySelector('.om-studio-bar nav button[aria-current="page"]')?.textContent).toBe('Remove background');
+  expect(container.querySelector('.om-dock-scene-tabs button[aria-current="page"]')?.textContent).toBe('Remove background');
   for (const [label, scene] of [['Image blend', 'image-blend'], ['Relight', 'relight']]) {
     await click(label);
     expect(page().studio, label).toMatchObject({ scene: { id: scene }, landing: true, model: null });
@@ -1600,8 +1602,8 @@ it('lists primary destinations in the persistent top bar and keeps personal work
     expect(header.getAttribute('data-image-bar')).toBe('true');
     expect(header.querySelector('h1.sr-only')?.textContent).toBe(label);
     expect(header.querySelector('.om-studio-heading-icon')).toBeNull();
-    expect(header.querySelector('nav button[aria-current="page"]')?.textContent).toBe(label);
-    expect(header.querySelectorAll('.om-image-scene-tab > svg')).toHaveLength(5);
+    expect(container.querySelector('.om-dock-scene-tabs button[aria-current="page"]')?.textContent).toBe(label);
+    expect(container.querySelectorAll('.om-dock-scene-tab > svg')).toHaveLength(5);
   }
 
   // Video tabs open Multi-shot directly.

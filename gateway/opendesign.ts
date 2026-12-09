@@ -1,7 +1,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { GenerationJob, MediaModalityLimit, MediaModelLimits, Model } from '../shared/gateway.ts';
+import { videoReferenceRoles, type AssetReferenceRole } from '../shared/asset-library.ts';
+import { modelReferenceLimit, type GenerationJob, type MediaModalityLimit, type MediaModelLimits, type Model } from '../shared/gateway.ts';
 import { isSfxModel, isSpeechModel } from '../shared/audio-kind.ts';
 import { openDesignImageReferenceCap } from '../shared/opendesign-models.ts';
 import { assertOpenDesignMediaRequestParameters, resolveGenerationParameters } from '../shared/generation-options.ts';
@@ -297,8 +298,7 @@ function inputImages(row: any, provider: 'opendesign' | 'account' = 'opendesign'
     const cap = max ?? (provider === 'opendesign' ? openDesignImageReferenceCap(row.model) ?? 1 : undefined);
     return { nativeOptions: capabilities, supportsImageReference: true, ...(cap !== undefined ? { maxInputImages: cap } : {}) };
   }
-  // Only the first-frame role is implemented; the provider maximum stays visible in nativeOptions.
-  if (row.kind === 'video' && max) return { nativeOptions: capabilities, maxInputImages: 1 };
+  if (row.kind === 'video' && max) return { nativeOptions: capabilities, maxInputImages: max };
   return { nativeOptions: capabilities, ...(provider === 'opendesign' && row.kind === 'image' && capabilities.edits === false ? { supportsImageReference: false } : {}) };
 }
 
@@ -307,6 +307,7 @@ export function buildOpenDesignMediaRequest(
   job: Pick<GenerationJob, 'modality' | 'model' | 'prompt'>,
   parameters: Record<string, unknown>,
   uploadedIds: string[],
+  referenceRoles?: readonly (AssetReferenceRole | undefined)[],
 ): { endpoint: string; payload: Record<string, unknown> } {
   const audio = job.modality === 'audio';
   const speech = audio && isSpeechModel(job.model);
@@ -342,7 +343,22 @@ export function buildOpenDesignMediaRequest(
       payload: { ...wireParameters, model: job.model.modelId, prompt: job.prompt, ...(uploadedIds.length ? { images: uploadedIds } : {}) },
     };
   }
-  const images = uploadedIds.length ? { images: [{ asset_id: uploadedIds[0], role: 'first_frame' }] } : {};
+  const singleVideoInputOnly = modelReferenceLimit(job.model) <= 1;
+  const images = uploadedIds.length
+    ? {
+        images: uploadedIds.map((asset_id, index) => {
+          const explicitRole = referenceRoles?.[index];
+          const role: AssetReferenceRole = singleVideoInputOnly
+            ? 'first_frame'
+            : explicitRole && videoReferenceRoles.includes(explicitRole)
+              ? explicitRole
+              : uploadedIds.length === 1
+                ? 'first_frame'
+                : 'reference';
+          return { asset_id, role };
+        }),
+      }
+    : {};
   return {
     endpoint: '/videos/tasks',
     payload: { ...parameters, model: job.model.modelId, prompt: job.prompt, ...images },
@@ -530,7 +546,7 @@ export const opendesign: ProviderAdapter = {
         resolveOpenDesignUploadConstraints(job, parameters),
       );
       await ctx.progress('submitting');
-      const { endpoint, payload } = buildOpenDesignMediaRequest(job, parameters, inputs);
+      const { endpoint, payload } = buildOpenDesignMediaRequest(job, parameters, inputs, ctx.references?.map(item => item.role));
       // On the official AMR origin (`productionApi`), every submission enforces `Idempotency-Key`,
       // so retrying a transient network drop and waiting out HTTP 409 `request_in_progress` safely recovers
       // the original task ID without double-charging. Custom third-party origins are never auto-retried.

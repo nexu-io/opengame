@@ -1,0 +1,77 @@
+import seedanceHeroPoster from './model-hubs/seedance-2-5/hero.webp?no-inline';
+import gptImageHeroPoster from './model-hubs/gpt-image-2-6/hero.webp?no-inline';
+import nanoBanana3HeroPoster from './model-hubs/nano-banana-3/hero.webp?no-inline';
+import happywanHeroPoster from './model-hubs/happywan/hero.jpg?no-inline';
+import castleValleyPoster from './game/community/omw-castle-valley.jpg';
+import { gemini4Spotlight } from './gemini4Spotlight';
+import type { ModelHubRouteId } from './modelHubRoutes';
+
+export interface ModelHubCardMeta {
+  readonly id: ModelHubRouteId;
+  /** Optional hub surface kind; `'game'` renders the playable game collection & remix showcase, `'showcase'` renders the masonry template gallery. */
+  readonly kind?: 'game' | 'showcase';
+  readonly title: string;
+  /** Full name of the newest release, shown on the Explore banner. */
+  readonly latestModel: string;
+  readonly vendor: string;
+  readonly poster: string;
+}
+
+/**
+ * Lightweight card metadata for the Explore featured model strip.
+ * Kept separate from `modelHubs.ts` so `/explore` never downloads or evaluates
+ * full showcase prompt catalogs until a visitor opens a `/model-hub/:id` page.
+ */
+export const modelHubCards: readonly ModelHubCardMeta[] = [
+  {
+    id: 'nano-banana-3',
+    kind: 'showcase',
+    title: 'Nano Banana 3',
+    latestModel: 'Nano Banana 3',
+    vendor: 'Google DeepMind',
+    poster: nanoBanana3HeroPoster,
+  },
+  {
+    id: 'happywan',
+    kind: 'showcase',
+    title: 'Happywan',
+    latestModel: 'Happywan',
+    vendor: 'Alibaba',
+    poster: happywanHeroPoster,
+  },
+  {
+    id: 'seedance-2-5',
+    kind: 'showcase',
+    title: 'Seedance 2.5',
+    latestModel: 'Seedance 2.5',
+    vendor: 'ByteDance',
+    poster: seedanceHeroPoster,
+  },
+  {
+    id: 'gpt-image-2-6',
+    kind: 'showcase',
+    title: 'GPT Image 2.0',
+    latestModel: 'GPT Image 2.0',
+    vendor: 'OpenAI',
+    poster: gptImageHeroPoster,
+  },
+  {
+    id: 'fable-5-2',
+    kind: 'game',
+    title: 'Claude Fable 5.2',
+    latestModel: 'Claude Fable 5.2',
+    vendor: 'Anthropic',
+    poster: castleValleyPoster,
+  },
+  {
+    id: gemini4Spotlight.id as ModelHubRouteId,
+    title: gemini4Spotlight.title,
+    latestModel: gemini4Spotlight.latestModel,
+    vendor: gemini4Spotlight.vendor,
+    poster: gemini4Spotlight.poster,
+  },
+];
+
+export const modelHubCardById = Object.fromEntries(
+  modelHubCards.map(card => [card.id, card]),
+) as Record<ModelHubRouteId, ModelHubCardMeta>;

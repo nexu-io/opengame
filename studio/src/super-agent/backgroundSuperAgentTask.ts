@@ -29,6 +29,8 @@ export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPa
     ...(model !== 'default' ? { model } : {}),
     permissionMode,
     ...(payload.title ? { title: payload.title } : {}),
+    interactionTrack: 'direct',
+    supportsChoiceCard: false,
   });
   const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -44,6 +46,8 @@ export async function startBackgroundSuperAgentTask(payload: SuperAgentHandoffPa
     reasoning,
     permissionMode,
     attachments: payload.attachments ?? [],
+    interactionTrack: 'direct',
+    supportsChoiceCard: false,
   });
   return { ok: true, chat: result.conversation ?? created.conversation };
 }

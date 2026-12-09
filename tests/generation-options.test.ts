@@ -21,7 +21,7 @@ import { imageFeatureCapable, imageFeatureSupported, type ImageFeatureId } from 
 import { modelCapabilities } from '../shared/model-capabilities.ts';
 import { openDesignImageReferenceCap, openDesignModels } from '../shared/opendesign-models.ts';
 import { OpenDesignAccount } from '../gateway/account.ts';
-import { fetchOpenDesignMediaModels, parseOpenDesignMediaCatalog } from '../gateway/opendesign.ts';
+import { buildOpenDesignMediaRequest, fetchOpenDesignMediaModels, parseOpenDesignMediaCatalog } from '../gateway/opendesign.ts';
 import { resolveOpenDesignUploadConstraints } from '../gateway/reference-upload.ts';
 import { compactModelForDiscovery } from '../gateway/media-use.ts';
 import type { AccountSummary } from '../shared/provider-directory.ts';
@@ -644,7 +644,7 @@ test('account media model sync preserves capabilities in nativeOptions for gener
     assert.equal(wan.id, 'account:wan-2.7');
     assert.equal(wan.maxInputImages, 1);
     assert.deepEqual(generationOptions(wan)!.fields.map(f => f.key), ['ratio', 'duration']);
-    assert.equal(videos.find(m => m.modelId === 'multi-video')?.maxInputImages, 1);
+    assert.equal(videos.find(m => m.modelId === 'multi-video')?.maxInputImages, 2);
     assert.equal(videos.find(m => m.modelId === 'text-only-video')?.maxInputImages, undefined);
   } finally { account.close(); }
 }));
@@ -1766,6 +1766,92 @@ test('Native ADR 0005 catalog: ignores OPEND-5839 input_schema/endpoints, never 
   );
   assert.equal(authUrls.length, 1);
 });
+
+test('account video uploads first_frame + last_frame and multi-reference images with exact AMR roles while single-frame models stay first_frame', () => fixture(async store => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=', 'base64');
+  const firstPath = path.join(store.directory, 'start.png');
+  const lastPath = path.join(store.directory, 'end.png');
+  await writeFile(firstPath, png);
+  await writeFile(lastPath, png);
+  const submits: Record<string, unknown>[] = [];
+  let uploadCount = 0;
+  const fetcher = (async (input: any, init: any = {}) => {
+    const url = String(input), method = (init.method ?? 'GET').toUpperCase();
+    if (url.startsWith('https://storage.example/')) return new Response(null, { status: 200 });
+    const apiPath = url.replace('https://amr-api.open-design.ai/api/v1/media', '');
+    if (method === 'POST' && apiPath === '/uploads') {
+      uploadCount++;
+      return Response.json({ asset_id: `upload-${uploadCount}`, upload_url: `https://storage.example/${uploadCount}` });
+    }
+    if (method === 'POST' && /^\/uploads\/upload-\d+\/commit$/.test(apiPath)) return Response.json({ status: 'ready' });
+    if (method === 'POST' && apiPath === '/videos/tasks') {
+      submits.push(JSON.parse(String(init.body)));
+      return Response.json({ task_id: `task-${submits.length}`, status: 'queued' }, { status: 202 });
+    }
+    if (method === 'GET' && /^\/videos\/tasks\/task-\d+$/.test(apiPath)) {
+      return Response.json({ task_id: apiPath.split('/').at(-1), status: 'succeeded', model: 'magi-2' });
+    }
+    if (method === 'GET' && /^\/videos\/tasks\/task-\d+\/content$/.test(apiPath)) {
+      return new Response(Buffer.from('mp4'), { status: 200 });
+    }
+    throw new Error(`unexpected HTTP call: ${method} ${url}`);
+  }) as typeof fetch;
+  const account = new OpenDesignAccount(store.directory, {
+    pollMs: 0,
+    fetcher,
+    run: async () => { throw new Error('unexpected connector call'); },
+  });
+  account.identity = async () => 'fixture-session';
+  account.summary = async () => ({ state: 'signed-in' } as AccountSummary);
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'config.json'), JSON.stringify({ profiles: { prod: { apiUrl: 'https://amr-api.open-design.ai', user: { id: 'test' }, controlKey: 'test-control', controlKeyId: 'test-id', runtimeKey: 'test-runtime' } } }));
+  const magi2: Model = {
+    id: 'account:magi-2', provider: 'account', modelId: 'magi-2', label: 'Magi-2',
+    modality: 'video', mode: 'text-to-video', source: 'live',
+    maxInputImages: 5, nativeOptions: { max_input_images: 5, durations: [4, 5], resolutions: ['1080p'], ratios: ['16:9'] },
+  };
+  const wan27: Model = {
+    id: 'account:wan-2.7', provider: 'account', modelId: 'wan-2.7', label: 'Wan 2.7',
+    modality: 'video', mode: 'text-to-video', source: 'live',
+    maxInputImages: 1, nativeOptions: { max_input_images: 1 },
+  };
+  try {
+    // 1) First frame + end frame via Account HTTP path.
+    const flJob = { id: fixtureJobId, model: magi2, modality: 'video', prompt: 'Bridge keyframes', providerOrigin: 'fixture-session', parameters: { duration: 4, ratio: '16:9', resolution: '1080p' } } as GenerationJob;
+    await account.generate(flJob, store.directory, new AbortController().signal, async () => {}, firstPath, [
+      { file: firstPath, mimeType: 'image/png', bytes: png.length, role: 'first_frame' },
+      { file: lastPath, mimeType: 'image/png', bytes: png.length, role: 'last_frame' },
+    ]);
+    assert.deepEqual(submits[0], {
+      duration: 4, ratio: '16:9', resolution: '1080p', model: 'magi-2', prompt: 'Bridge keyframes',
+      images: [{ asset_id: 'upload-1', role: 'first_frame' }, { asset_id: 'upload-2', role: 'last_frame' }],
+    });
+
+    // 2) Multi-reference via Account HTTP path.
+    await account.generate(flJob, store.directory, new AbortController().signal, async () => {}, firstPath, [
+      { file: firstPath, mimeType: 'image/png', bytes: png.length, role: 'reference' },
+      { file: lastPath, mimeType: 'image/png', bytes: png.length, role: 'reference' },
+    ]);
+    assert.deepEqual(submits[1], {
+      duration: 4, ratio: '16:9', resolution: '1080p', model: 'magi-2', prompt: 'Bridge keyframes',
+      images: [{ asset_id: 'upload-3', role: 'reference' }, { asset_id: 'upload-4', role: 'reference' }],
+    });
+
+    // 3) Single-frame models normalize reference role to first_frame to stay compatible with Atlas/Wan 2.7.
+    const singlePayload = buildOpenDesignMediaRequest(
+      { modality: 'video', model: wan27, prompt: 'Slow push' },
+      {},
+      ['asset-only'],
+      ['reference'],
+    );
+    assert.deepEqual(singlePayload, {
+      endpoint: '/videos/tasks',
+      payload: { model: 'wan-2.7', prompt: 'Slow push', images: [{ asset_id: 'asset-only', role: 'first_frame' }] },
+    });
+  } finally {
+    account.close();
+  }
+}));
 
 test('compactModelParameterSummary preserves choice requires constraints (e.g. Seedance 2.0 4k -> ratio 16:9)', () => {
   const seedance = builtinModels.find(m => m.id === 'atlascloud:bytedance/seedance-2.0/text-to-video')!;

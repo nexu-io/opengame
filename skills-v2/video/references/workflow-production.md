@@ -15,10 +15,20 @@ Agent 根据本轮意图选择入口，专业任务可直接进入对应 Skill�
 ## 2. 工程操作与交付
 
 1. 修改已有内容时读取 [共享修改流程](edit.md)，确定变化、保持项及连带影响；仅查询、预览、审查或导出按本轮范围执行。
-2. 修改已有工程内容（含工程类局部修改）时，最终视频就绪后按 继续编辑的预览规则 打开预览。操作工程前读取 [运行规范](workflow-production.md)；编写原生内容前另读 Native authoring 及工具返回的固定版本引擎指南。确认 projectId、最新 revision 与 currentVersionId，复用已完成操作。
+2. 修改已有工程内容（含工程类局部修改）时，最终视频就绪后按 继续编辑的预览规则 打开预览。操作工程前遵循下方 [交付与运行规范](#final-video-delivery)；编写原生内容前另读一级 [视频创作流程](../SKILL.md) 及宿主提供的固定版本引擎指南。确认 projectId、最新 revision 与 currentVersionId，复用已完成操作。
 3. 需要选择、获取或替换素材时读取 [共享素材规范](../../media/references/materials.md)；生成或替换的素材原位接替原素材，保留已确认的动作、停留和剪辑，用户要求时才加动作或重剪；按共享上下文补齐其他受影响的质量规范。换现成音乐、调音量也需核对声画锚点与原有 SFX；画面锁定时保持视觉内容。
 4. 检查受影响区间、接点和保持项。需要新渲染的导出或成片交付读取 [验证](verification.md)，针对已审查 revision/versionId 导出，已有适用任务先查询并复用；模板出片按专业入口在编辑器中核验，需要导出时检查实际 MP4。技术通过与创作品质、正常播放及试听分别记录。
-5. 停在用户要求的方案、预览、工程或成片阶段。交付实际结果、检查与必要限制。成片在对话中的单次展示遵循 [预览方式选择](workflow-production.md#choose-one-final-video-preview)；额外的文件副本和下载附件按用户要求提供。
+5. 停在用户要求的方案、预览、工程或成片阶段。交付实际结果、检查与必要限制。成片在对话中的单次展示遵循 [预览方式选择](#choose-one-final-video-preview)；额外的文件副本和下载附件按用户要求提供。
+
+## Final video delivery
+
+- **Delivery scope**: Match the requested delivery stage—explicit draft, editor-only, unchanged template opening, review-only, or existing-link requests do **not** start an unwanted MP4 export. For actual video creation or content edits, keep intermediate saves out of the right-hand editor until the final revision is verified, run one final MP4 export for that verified revision/version, and complete technical + playback verification under [verification scope](verification.md#verification-scope) before presenting.
+- **Work-round continuity**: In hosts that track inline work rounds, start a silent `create` or `modify` work round before authoring, carry its `workId` across saves and the final export, record generation completion against the exact `expectedRevision` and `expectedVersionId`, and keep the editable Studio preview handoff synchronized with that same revision.
+
+### Choose one final-video preview
+
+- **Single mutually exclusive player**: Prefer the host's native inline video preview (for example one Markdown video embed pointing to the verified version-specific MP4, never overwriting a path embedded for an earlier version) whenever supported. Use an optional host video-presentation UI action **only** when native inline playback is unavailable—never emit both a Markdown video embed and a presentation plugin player for the same export.
+- **Bounded fallback & honest evidence**: If an optional presentation action does not complete within ~60 seconds, fall back once to a plain verified file/download link and note that inline chat playback is pending (never build custom wrapper pages or loop retries). Keep editable Studio display evidence separate from exported-file playback checks.
 
 ## 专业导航与旧调用兼容
 

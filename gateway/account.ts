@@ -44,6 +44,7 @@ import {
 } from './reference-upload.ts';
 import { resumableDownload, type DownloadProgress } from './resumable-download.ts';
 import { accountDirectory } from './account-directory.ts';
+import { accountStorageFailureMessages, accountStorageFailureReason, connectorStorageFailureReason } from './account-storage-error.ts';
 import { withProcessLock } from '../shared/process-lock.ts';
 import { connectorAdvice, connectorRuntime, connectorVersion, ConnectorUnavailable, installConnector, manualInstallCommand, verifyConnector, type ConnectorProblem } from './account-connector.ts';
 
@@ -251,6 +252,7 @@ const failureMessages: Record<AccountErrorCode, string> = {
   connector_unavailable: "Couldn't download the OpenDesign sign-in component. Check your network or proxy, then select Retry. If it keeps failing, run this command in a terminal, then select Retry:",
   interrupted: 'Sign-in was interrupted. Sign in again.',
   setup_failed: "Can't connect to OpenDesign right now. Check your network and try again.",
+  local_storage_unavailable: accountStorageFailureMessages.local_storage_unknown,
   authorization_expired: 'Browser authorization expired or was cancelled. Sign in again.',
   credentials_rejected: 'Account credentials could not be verified. Sign in again, and contact us if this keeps happening.',
 };
@@ -266,7 +268,7 @@ const explicitConnectorMessage = "The OpenDesign sign-in component set by OPENMO
 const networkTimeoutMessage = 'Connection to OpenDesign timed out. Check your network or proxy, then try again.';
 const rapidRetryBackoffMessage = 'Sign-in failed repeatedly right away. Wait a moment, check your network or security settings, then try again.';
 /** Sign-in failure messages Studio translates by exact text. */
-export const accountSignInMessages = [...new Set([...Object.values(failureMessages), ...Object.values(connectorMessages), ...Object.values(connectorAdvice), explicitConnectorMessage, networkTimeoutMessage, rapidRetryBackoffMessage])];
+export const accountSignInMessages = [...new Set([...Object.values(failureMessages), ...Object.values(accountStorageFailureMessages), ...Object.values(connectorMessages), ...Object.values(connectorAdvice), explicitConnectorMessage, networkTimeoutMessage, rapidRetryBackoffMessage])];
 // Billing, media and sign-out use the control key; models use the runtime key. Accept only a complete pair.
 const hasCredentials = (profile?: Profile) => Boolean(profile?.controlKey && profile.controlKeyId && profile.runtimeKey && profile.user?.id);
 const signedInProfile = (profile?: Profile) => hasCredentials(profile) && !profile!.pendingLogin;
@@ -430,15 +432,16 @@ class SignInFailure extends Error {
   }
 }
 /**
- * Classifies an attempt by the furthest point it reached. Credentials that reached disk count as rejected; `authorize`
- * reports `setup_failed` instead when the connector kept them unconfirmed because the service was unreachable.
+ * Classifies an attempt by the furthest point it reached. Local storage failures take precedence over receipt state.
+ * Otherwise credentials that reached disk count as rejected, unless `authorize` finds an unconfirmed pending login.
  */
 function failureCode(attempt: AccountAttempt, cancelled: boolean): AccountErrorCode {
-  if (attempt.persisted) return 'credentials_rejected';
   const [stage, , errorKind] = attempt.stages.findLast(entry => entry.split(':')[1] === 'failed' && !entry.startsWith('browser_open_result'))?.split(':') ?? [];
-  // Exchanging or storing the authorization rejected nothing when the service was unreachable or the credentials could
-  // not be written locally: nothing was accepted or persisted, so the attempt is retryable instead of a rejection.
-  const unreachable = errorKind === 'network_error' || errorKind === 'credential_persist_error';
+  // A connector can fail its final local commit even after the initial write and an accepted receipt.
+  if (attempt.storageFailureReason || (stage === 'credential_persist_result' && errorKind === 'credential_persist_error')) return 'local_storage_unavailable';
+  if (attempt.persisted) return 'credentials_rejected';
+  // A failed exchange caused by an unreachable service is retryable, not a rejection.
+  const unreachable = errorKind === 'network_error';
   if ((stage === 'token_exchange_result' || stage === 'credential_persist_result') && !unreachable) return 'credentials_rejected';
   if (cancelled || (stage === 'device_authorization_result' && errorKind !== 'network_error')) return 'authorization_expired';
   // Approved in the browser, then stopped before reporting a later stage (for example incomplete issued credentials).
@@ -686,7 +689,7 @@ export class OpenDesignAccount {
       const isRapidPreLinkFailure = durationMs !== undefined
         && durationMs < rapidThresholdMs
         && this.clock?.link === undefined
-        && (errorCode === 'setup_failed' || errorCode === 'connector_unavailable' || errorCode === 'interrupted');
+        && (errorCode === 'setup_failed' || errorCode === 'connector_unavailable' || errorCode === 'interrupted' || errorCode === 'local_storage_unavailable');
       if (isRapidPreLinkFailure) {
         this.consecutiveRapidFailures++;
         if (this.consecutiveRapidFailures >= 2) {
@@ -719,6 +722,8 @@ export class OpenDesignAccount {
       ...(this.clock.modality ? { modality: this.clock.modality } : {}),
       ...(outcome === 'success' && validField('code', amrUserId) ? { amr_user_id: amrUserId } : {}),
       last_stage: lastStage, last_result: lastResult, browser_opened: browser === undefined ? undefined : browser === 'success', receipt: attempt.receipt,
+      failure_reason: errorCode === 'local_storage_unavailable' ? attempt.storageFailureReason ?? 'local_storage_unknown'
+        : errorCode && errorKind === 'network_error' ? 'network_error' : undefined,
       error_kind: errorKind === undefined ? undefined : (accountErrorKinds as readonly string[]).includes(errorKind) ? errorKind : 'unknown',
       exit_code: typeof attempt.exitCode === 'number' && attempt.exitCode >= 0 ? attempt.exitCode : undefined,
       duration_ms: since(performance.now()), prepare_ms: since(prepared), link_ms: since(link), approved_ms: since(approved) };
@@ -1096,7 +1101,7 @@ export class OpenDesignAccount {
     if (this.signingOut) throw new Error('Wait for sign-out to finish before connecting an account');
     if (this.connecting || current.state === 'signed-in') return this.summary();
     if (this.retryBlockedUntil > Date.now()) {
-      this.error = rapidRetryBackoffMessage;
+      if (this.errorCode !== 'local_storage_unavailable') this.error = rapidRetryBackoffMessage;
       return this.summary();
     }
     this.connecting = true; this.error = undefined; this.errorCode = undefined; this.connectorProblem = undefined; this.cachedModels = []; this.cachedIdentity = undefined; this.cachedCatalogRevision = undefined; this.catalogPlan = undefined; this.catalogSyncedKeyId = undefined; this.catalogBindNextBilling = false;
@@ -1129,20 +1134,33 @@ export class OpenDesignAccount {
       this.error = !this.connectorProblem
         ? (this.errorCode === 'setup_failed' && this.attempt?.networkReason === 'timeout' && this.attempt?.httpStatus === undefined
           ? networkTimeoutMessage
-          : failureMessages[this.errorCode])
+          : this.errorCode === 'local_storage_unavailable'
+            ? accountStorageFailureMessages[this.attempt?.storageFailureReason ?? 'local_storage_unknown']
+            : failureMessages[this.errorCode])
         : this.explicitBinary() ? explicitConnectorMessage : (error instanceof SignInFailure && error.connector?.advice) || connectorMessages[this.connectorProblem];
       this.finish(this.attempt!, 'failure', this.errorCode, undefined, error instanceof SignInFailure ? error.connector : undefined);
     });
     return this.summary();
   }
+  private async writeSignInState(generation: number, attempt: AccountAttempt, write: () => Promise<unknown>) {
+    try { await write(); }
+    catch (error) {
+      if (generation === this.generation) attempt.storageFailureReason = accountStorageFailureReason(error);
+      throw new SignInFailure('local_storage_unavailable');
+    }
+  }
   private async authorize(generation: number) {
-    await mkdir(this.home, { recursive: true, mode: 0o700 });
-    if (generation !== this.generation) return;
-    await this.commit(generation, async () => {
-      await writeSettings(path.join(this.root, 'session.json'), {});
-      await writeSettings(path.join(this.root, 'models.json'), []);
-      await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {});
+    let attempt = this.attempt!;
+    await this.writeSignInState(generation, attempt, async () => {
+      await mkdir(this.home, { recursive: true, mode: 0o700 });
+      if (generation !== this.generation) return;
+      await this.commit(generation, async () => {
+        await writeSettings(path.join(this.root, 'session.json'), {});
+        await writeSettings(path.join(this.root, 'models.json'), []);
+        await writeSettings(path.join(this.root, 'catalog-snapshot.json'), {});
+      });
     });
+    if (generation !== this.generation) return;
     const binary = await this.prepare().catch(error => {
       throw new SignInFailure('connector_unavailable', error instanceof ConnectorUnavailable ? error : new ConnectorUnavailable('start_failed', error));
     });
@@ -1150,7 +1168,6 @@ export class OpenDesignAccount {
     this.clock!.prepared = performance.now();
     await this.revoking;
     if (generation !== this.generation) return;
-    let attempt = this.attempt!;
     let ipv4Proxy: Ipv4ConnectProxy | undefined;
     try {
       let result = await this.connect(binary, generation, attempt);
@@ -1195,7 +1212,7 @@ export class OpenDesignAccount {
         if (generation !== this.generation) return;
         if (result.cancelled) return finishDeclined();
       }
-      const rolledBack = result.exitCode !== 0 && attempt.resumed && !(await this.profile())?.pendingLogin;
+      const rolledBack = result.exitCode !== 0 && failureCode(attempt, result.cancelled) !== 'local_storage_unavailable' && attempt.resumed && !(await this.profile())?.pendingLogin;
       if (generation !== this.generation) return;
       if (rolledBack) {
         // The service no longer accepts the interrupted attempt and the connector rolled it back: authorize again.
@@ -1205,9 +1222,12 @@ export class OpenDesignAccount {
         if (generation !== this.generation) return;
         if (result.cancelled) return finishDeclined();
       }
-      // The connector keeps saved credentials unconfirmed only when the service could not be reached (5xx, 408, 429,
-      // network). The next sign-in confirms them, so this is reported as a connection failure, not a rejection.
-      if (result.exitCode !== 0) throw new SignInFailure((await this.profile())?.pendingLogin ? 'setup_failed' : failureCode(attempt, result.cancelled));
+      // Unconfirmed credentials may remain after a network failure or failed final local commit.
+      // Keep the explicit storage diagnosis ahead of the pending-login network fallback.
+      if (result.exitCode !== 0) {
+        const code = failureCode(attempt, result.cancelled);
+        throw new SignInFailure(code !== 'local_storage_unavailable' && (await this.profile())?.pendingLogin ? 'setup_failed' : code);
+      }
     } finally {
       await ipv4Proxy?.close().catch(() => {});
     }
@@ -1215,7 +1235,7 @@ export class OpenDesignAccount {
     if (!signedInProfile(profile)) throw new SignInFailure('credentials_rejected');
     if (generation !== this.generation) return;
     this.syncing = true;
-    await this.commit(generation, () => writeSettings(path.join(this.root, 'session.json'), { id: randomUUID() }));
+    await this.writeSignInState(generation, attempt, () => this.commit(generation, () => writeSettings(path.join(this.root, 'session.json'), { id: randomUUID() })));
     if (generation !== this.generation) return;
     let syncedAtLogin = false;
     await this.models(true).then(() => { syncedAtLogin = true; }, () => { this.error = 'Signed in, but the model catalogue could not be synced. Retry in Model providers.'; });
@@ -1332,6 +1352,9 @@ export class OpenDesignAccount {
       });
     });
     if (generation === this.generation && partial) record(partial);
+    if (attempt.exitCode !== 0 && attempt.stages.findLast(entry => entry.split(':')[1] === 'failed' && !entry.startsWith('browser_open_result')) === 'credential_persist_result:failed:credential_persist_error') {
+      attempt.storageFailureReason = connectorStorageFailureReason(stderrTail);
+    }
     if (attempt.exitCode && stderrTail) {
       if (attempt.stages.some(entry => entry.endsWith(':failed:network_error'))) {
         if (/no such host|temporary failure in name resolution|ENOTFOUND|EAI_AGAIN/i.test(stderrTail)) attempt.networkReason = 'dns';
@@ -1963,7 +1986,12 @@ export class OpenDesignAccount {
       }
     }
     return (await this.models()).filter(model => model.enabled && ['image', 'video', 'audio'].includes(model.kind)).map(model => {
-      const maxInputs = model.kind === 'video' && model.maxInputImages === undefined && Number.isInteger(model.nativeOptions?.max_input_images) && (model.nativeOptions!.max_input_images as number) > 0 ? 1 : model.maxInputImages;
+      const nativeVideoMax = model.kind === 'video' && Number.isInteger(model.nativeOptions?.max_input_images) && (model.nativeOptions!.max_input_images as number) > 0
+        ? model.nativeOptions!.max_input_images as number
+        : undefined;
+      const maxInputs = model.kind === 'video' && nativeVideoMax !== undefined
+        ? Math.max(model.maxInputImages ?? 0, nativeVideoMax)
+        : model.maxInputImages;
       return { ...model, ...(maxInputs !== undefined ? { maxInputImages: maxInputs } : {}), modality: model.kind as Model['modality'], mode: model.mode! };
     });
   }
@@ -2007,11 +2035,9 @@ export class OpenDesignAccount {
       }
       const inputReferences = kind === 'audio'
         ? []
-        : kind === 'video'
-          ? (await this.normalizeReferences(reference, references)).slice(0, 1)
-          : await this.normalizeReferences(reference, references);
+        : await this.normalizeReferences(reference, references);
       const uploadedIds = await this.uploadMediaInputs(access, job, params, inputReferences, signal, progress);
-      const { endpoint, payload } = buildOpenDesignMediaRequest(job, params, uploadedIds);
+      const { endpoint, payload } = buildOpenDesignMediaRequest(job, params, uploadedIds, inputReferences.map(item => item.role));
       submitted = await this.postMedia(access, endpoint, payload, job, signal, progress);
     }
     if (typeof submitted.task_id !== 'string' || !/^[\w-]{1,180}$/.test(submitted.task_id)) throw new Error('Account provider did not return a task ID');

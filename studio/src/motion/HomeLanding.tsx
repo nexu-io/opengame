@@ -6,7 +6,8 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
-import { modelHubs } from './modelHubs';
+import { HorizontalRail } from './HorizontalRail';
+import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
 import { useRotatingIndex } from './HomePromptBox';
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
@@ -35,8 +36,8 @@ function AgentCard({ onSubmit }: { onSubmit: (handoff: SuperAgentHandoffPayload)
     event?.preventDefault();
     const prompt = draft.trim();
     onSubmit(prompt
-      ? { prompt, newChat: true, autoSend: true }
-      : { prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false });
+      ? { prompt, newChat: true, autoSend: true, interactionTrack: 'creative-align', supportsChoiceCard: true }
+      : { prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
     setDraft('');
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -57,7 +58,7 @@ function AgentCard({ onSubmit }: { onSubmit: (handoff: SuperAgentHandoffPayload)
   );
 }
 
-function ModelHubCard({ hub, onOpen }: { hub: typeof modelHubs[number]; onOpen: () => void }) {
+function ModelHubCard({ hub, onOpen }: { hub: ModelHubCardMeta; onOpen: () => void }) {
   const { t } = useI18n();
   return (
     <Button variant="plain" type="button" className="om-home-card om-home-studio om-home-model" data-hub={hub.id} onClick={onOpen}>
@@ -83,7 +84,6 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
   /** Opens the image or video editor with a model already picked. */
   onOpenModel: (target: StudioDestination) => void;
 }) {
-  const { t } = useI18n();
   const track = (extra: Record<string, string>) =>
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', ...extra });
 
@@ -100,11 +100,14 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
           onOpenAgent();
         }} />
       </div>
-      <section className="om-home-row om-home-row-studios" aria-label={t('Models')} data-count={modelHubs.length}>
-        {modelHubs.map(hub => (
+      <HorizontalRail
+        label="Models"
+        viewportClassName="om-home-studios-viewport"
+      >
+        {modelHubCards.map(hub => (
           <ModelHubCard key={hub.id} hub={hub} onOpen={() => { track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>); onOpenModelHub(hub.id); }} />
         ))}
-      </section>
+      </HorizontalRail>
       <HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
     </div>
   );

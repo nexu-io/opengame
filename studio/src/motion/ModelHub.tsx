@@ -240,7 +240,9 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       window.removeEventListener('resize', sync);
     };
   }, [selectedTag, id, locale]);
-  const isShowcaseHub = Boolean(hub?.cases && hub.cases.length > 0 && hub.videos.length === 0);
+  const isShowcaseHub = Boolean(
+    hub && (hub.kind === 'showcase' || (hub.cases && hub.cases.length > 0 && hub.videos.length === 0)),
+  );
   const promoBadgeText = hub?.promoBadge ? t(hub.promoBadge) : undefined;
   const markBfPillCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_bf_pill');
   const markPlansCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
@@ -332,7 +334,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
       modality,
       prompt,
       preferredModel: preferredModelId,
-      shotPreferences: { aspect, duration: modality === 'video' ? 5 : undefined },
+      shotPreferences: { aspect, duration: modality === 'video' ? Math.round(item.durationSec ?? 5) : undefined },
       guideExample: {
         title: t(item.title),
         prompt,
@@ -468,7 +470,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
 
                 {hub.primaryDestination && (
                   <>
-                    <span className="om-hub-editorial-divider" aria-hidden="true" />
+                    {showcaseTags.length > 1 && <span className="om-hub-editorial-divider" aria-hidden="true" />}
                     <Button
                       type="button"
                       variant="plain"
@@ -487,75 +489,97 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
           </header>
 
           <section ref={showcaseRef} className="om-hub-showcase" aria-label={hub.latestModel}>
-            <div key={`${hub.id}-${selectedTag}`} className="om-hub-masonry">
-              {masonryColumns.map((column, colIndex) => (
-                <div
-                  key={colIndex}
-                  className="om-hub-masonry-col"
-                  style={{ animationDelay: `${colIndex * 28}ms` }}
-                >
-                  {column.map(item => {
-                    const itemTitle = t(item.title);
-                    const isVideo = item.destination.scene.modality === 'video';
-                    const kindLabel = t(isVideo ? 'Video template' : 'Image template');
-                    const playingHoverVideo = Boolean(
-                      isVideo && item.video && hoveredCaseId === item.id && !activeCaseId && !reducedMotion,
-                    );
-                    return (
-                      <div
-                        key={item.id}
-                        className="om-hub-showcase-card"
-                        data-playing={playingHoverVideo ? 'true' : undefined}
-                        onMouseEnter={() => setHoveredCaseId(item.id)}
-                        onMouseLeave={() => setHoveredCaseId(prev => (prev === item.id ? null : prev))}
-                        onFocus={() => setHoveredCaseId(item.id)}
-                        onBlur={event => {
-                          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                            setHoveredCaseId(prev => (prev === item.id ? null : prev));
-                          }
-                        }}
-                      >
-                        <div className="om-hub-showcase-media" style={{ aspectRatio: String(item.aspectRatio) }}>
-                          <Button
-                            type="button"
-                            variant="plain"
-                            className="om-hub-showcase-open"
-                            aria-label={itemTitle}
-                            onClick={() => setActiveCaseId(item.id)}
-                          >
-                            <img src={item.poster} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                            <span
-                              className="om-hub-showcase-kind"
-                              data-kind={isVideo ? 'video' : 'image'}
-                              title={kindLabel}
-                            >
-                              <RemixIcon name={isVideo ? 'movie-line' : 'image-line'} size={11} />
-                            </span>
-                          </Button>
-                          {playingHoverVideo && item.video && (
-                            <div className="om-hub-showcase-preview" aria-hidden="true">
-                              <ShowcaseHoverVideo src={item.video} poster={item.poster} />
-                            </div>
-                          )}
-                          <div className="om-hub-showcase-overlay">
-                            <strong className="om-hub-showcase-title" title={itemTitle} aria-hidden="true">{itemTitle}</strong>
+            {filteredCases.length > 0 ? (
+              <div key={`${hub.id}-${selectedTag}`} className="om-hub-masonry">
+                {masonryColumns.map((column, colIndex) => (
+                  <div
+                    key={colIndex}
+                    className="om-hub-masonry-col"
+                    style={{ animationDelay: `${colIndex * 28}ms` }}
+                  >
+                    {column.map((item, rowIndex) => {
+                      const itemTitle = t(item.title);
+                      const isVideo = item.destination.scene.modality === 'video';
+                      const kindLabel = t(isVideo ? 'Video template' : 'Image template');
+                      const eagerPoster = rowIndex < 2;
+                      const playingHoverVideo = Boolean(
+                        isVideo && item.video && hoveredCaseId === item.id && !activeCaseId && !reducedMotion,
+                      );
+                      return (
+                        <div
+                          key={item.id}
+                          className="om-hub-showcase-card"
+                          data-playing={playingHoverVideo ? 'true' : undefined}
+                          onMouseEnter={() => setHoveredCaseId(item.id)}
+                          onMouseLeave={() => setHoveredCaseId(prev => (prev === item.id ? null : prev))}
+                          onFocus={() => setHoveredCaseId(item.id)}
+                          onBlur={event => {
+                            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                              setHoveredCaseId(prev => (prev === item.id ? null : prev));
+                            }
+                          }}
+                        >
+                          <div className="om-hub-showcase-media" style={{ aspectRatio: String(item.aspectRatio) }}>
                             <Button
                               type="button"
                               variant="plain"
-                              className="om-hub-showcase-cta"
-                              onClick={() => launchShowcaseRemix(item)}
+                              className="om-hub-showcase-open"
+                              aria-label={itemTitle}
+                              onClick={() => setActiveCaseId(item.id)}
                             >
-                              <span>{t('Remix this')}</span>
-                              <RemixIcon name="arrow-right-up-line" size={13} />
+                              <img src={item.poster} alt="" loading={eagerPoster ? 'eager' : 'lazy'} referrerPolicy="no-referrer" />
+                              <span
+                                className="om-hub-showcase-kind"
+                                data-kind={isVideo ? 'video' : 'image'}
+                                title={kindLabel}
+                              >
+                                <RemixIcon name={isVideo ? 'movie-line' : 'image-line'} size={11} />
+                              </span>
                             </Button>
+                            {playingHoverVideo && item.video && (
+                              <div className="om-hub-showcase-preview" aria-hidden="true">
+                                <ShowcaseHoverVideo src={item.video} poster={item.poster} />
+                              </div>
+                            )}
+                            <div className="om-hub-showcase-overlay">
+                              <strong className="om-hub-showcase-title" title={itemTitle} aria-hidden="true">{itemTitle}</strong>
+                              <Button
+                                type="button"
+                                variant="plain"
+                                className="om-hub-showcase-cta"
+                                onClick={() => launchShowcaseRemix(item)}
+                              >
+                                <span>{t('Remix this')}</span>
+                                <RemixIcon name="arrow-right-up-line" size={13} />
+                              </Button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="om-hub-showcase-empty">
+                <RemixIcon name={hub.primaryDestination?.scene.modality === 'video' ? 'movie-line' : 'image-line'} size={24} />
+                <strong>{t('Templates coming soon')}</strong>
+                <p>{t('Curated {model} templates will appear here soon. You can start creating in the studio right now.', { model: hub.latestModel })}</p>
+                {hub.primaryDestination && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="om-hub-editorial-cta"
+                    onClick={() => {
+                      track('hub_hero', 'open_in_studio');
+                      openDestination(hub.primaryDestination!);
+                    }}
+                  >
+                    <span>{primaryCtaText}</span>
+                  </Button>
+                )}
+              </div>
+            )}
           </section>
         </div>
 
@@ -712,7 +736,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onModel, onUse,
                       <div className="om-hub-lightbox-chips">
                         <span>{hub.latestModel}</span>
                         <span>{activeAspect}</span>
-                        {isVideoCase && <span>5s</span>}
+                        {isVideoCase && <span>{t('{seconds}s', { seconds: Math.round(activeCase.durationSec ?? 5) })}</span>}
                         {activeCase.author && activeCase.sourceUrl && (
                           <a
                             className="om-hub-lightbox-credit"

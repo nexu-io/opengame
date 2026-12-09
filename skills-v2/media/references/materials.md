@@ -87,3 +87,21 @@ Apply this pipeline whenever the same product, person or recurring setting spans
 3. **Verify every first frame as action-ready before I2V**: inspect each prepared still before submitting video generation — confirm subject identity and key details match the anchor, aspect ratio matches the film canvas (omitting `ratio` or using `"adaptive"` where I2V follows the first frame), the subject starts in the **beginning pose** of the requested action rather than an already-finished state, and every moving part has clear space inside the frame.
 4. **Reuse one visual style anchor and plan cut bridges**: carry one concise lighting, color-temperature, lens and texture description across all shots, changing only framing, pose and action per shot. Connect shots intentionally with continuation frames, motion cuts, clean hard cuts or native transitions.
 5. **Cross-check frames side-by-side before delivery**: inspect the anchor still alongside each clip's start, mid and end frames to confirm shape, details, palette and cut continuity before polishing or exporting.
+
+## Replacing existing shots
+
+Apply this when a template adaptation, recreation, or edit generates media to replace shots that already exist in the source film:
+
+1. **Replace only clearly matching shots**: Check each shot against the user's replacement scope. Shots that only partly fit (for example a product, tag, or packaging close-up showing only hands or sleeves when the request replaces people) stay outside the replacement scope—keep the original shot and update old brand names, logos, or text in place with native cover, crop, or overlay layers, following the spend and authorization rules in [Media Generation](../SKILL.md).
+2. **Derive prompts from the original shot**: Inspect the original shot's frames first and preserve its setting, background, lighting, shot size, camera angle, subject count/placement, action, camera movement, and duration—changing only what the user asked to change. Compare the generated result against the original shot on those dimensions before adopting it.
+
+## Mixed-media recreation boundaries
+
+When a reference video combines motion graphics with live-action footage, product photography, portraits, narration, or music:
+
+- **Faithfully rebuildable**: Native editable typography, UI, charts, logos, captions, and graphic transitions layered above generated or supplied visual plates and aligned sound, preserving the reference's story, framing, holds, and hard cuts.
+- **Approximate replacement only (state plainly, never overclaim)**:
+  - **Identifiable real people and synced lip performance**: Generation routes do not clone a specific real person's likeness or voice, or produce frame-accurate lip-sync. Use a matching-vibe generated performer or user-supplied footage, and disclose when new narration plays over a speaking person whose mouth will not match.
+  - **Unprovided physical product details or complex multi-object physics**: Without supplied or official photos, generated pixels cannot guarantee exact logos, ports, or inscriptions—prefer supplied imagery first or disclose the approximation.
+  - **Narration mixed inseparably with background music**: Do not claim clean vocal removal when stems cannot be split; offer keeping the original mix, muting to build new narration plus music, or waiting for separate audio.
+  - **Predominantly live-action footage with minimal editable structure**: State directly that Motion projects excel at mixed motion graphics, editable overlays/captions, and targeted generated shots rather than regenerating an entire live-action film shot-for-shot.

@@ -136,17 +136,23 @@ export async function readSkillV2Document(
 }
 
 /** Render L2 (`<host_environment>`): Local Desktop & CLI OpenDesign Kernel v2 tools, filesystem mounts, verification, and media execution. */
-export function buildLocalHostEnvironment(options: { flavor?: LocalHostFlavor } = {}): string {
+export function buildLocalHostEnvironment(
+  options: { flavor?: LocalHostFlavor; includeLocalSkillPaths?: boolean } = {},
+): string {
   const flavor = options.flavor ?? 'codex';
+  const includeLocalSkillPaths = options.includeLocalSkillPaths ?? true;
   const toolNote = flavor === 'claude'
     ? '15-tool OpenDesign Kernel v2 (`mcp__openmotion__opendesign_*` / `opendesign_*`; pass explicit `studio="game"|"design"|"motion"`):'
     : '15-tool OpenDesign Kernel v2 (`opendesign_*`; pass explicit `studio="game"|"design"|"motion"`):';
   const codexWaitNote = flavor === 'codex'
     ? ' Never spin short `yield_time_ms` polls on blocking `wait_all`, `playtest`, or `export` calls.'
     : '';
+  const skillReadClause = includeLocalSkillPaths
+    ? 'Read `SKILL.md` and triggered `references/*.md` from local paths in `<available_skills>` (or `opendesign_catalog(kind="skills", action="get", id="<skill>", referencePath=...)` when disk read is unavailable; never read `~/.codex/plugins/cache/`). `<opendesign_turn_context>` lists local `<mount>` paths; read/write projects via `opendesign_project_read`/`opendesign_project_write`/`opendesign_file_read`/`opendesign_file_write`.'
+    : 'Read `SKILL.md` and triggered `references/*.md` via `opendesign_catalog(kind="skills", action="get", id="<skill>", referencePath=...)` (never assume control-plane disk paths or read `~/.codex/plugins/cache/`). Read/write projects via `opendesign_project_read`/`opendesign_project_write`/`opendesign_file_read`/`opendesign_file_write`.';
 
   const body = `Local Desktop & CLI host — ${toolNote}
-1. **Skills, Mounts & Catalogs:** Read \`SKILL.md\` and triggered \`references/*.md\` from local paths in \`<available_skills>\` (or \`opendesign_catalog(kind="skills", action="get", id="<skill>", referencePath=...)\` when disk read is unavailable; never read \`~/.codex/plugins/cache/\`). \`<opendesign_turn_context>\` lists local \`<mount>\` paths; read/write projects via \`opendesign_project_read\`/\`opendesign_project_write\`/\`opendesign_file_read\`/\`opendesign_file_write\`. Search design styles/templates/systems, Motion templates, and 2D/3D models/textures/audio/community via \`opendesign_catalog\` (\`opendesign_asset_write(action="acquire_catalog")\` to adopt); Brand Kits & assets: \`opendesign_asset_read\`/\`opendesign_asset_write\`.
+1. **Skills, Mounts & Catalogs:** ${skillReadClause} Search design styles/templates/systems, Motion templates, and 2D/3D models/textures/audio/community via \`opendesign_catalog\` (\`opendesign_asset_write(action="acquire_catalog")\` to adopt); Brand Kits & assets: \`opendesign_asset_read\`/\`opendesign_asset_write\`.
 2. **Studios & Headless Verification:**
    - **Design (\`studio="design"\`):** Edit in place (\`opendesign_file_write\`) or create (\`opendesign_project_write\`), verify via \`opendesign_verify(studio="design", verifier="verify", viewports=[...], steps=[...], checkExportedPptx=...)\` inspecting \`contactSheetPath\` (no host browsers/Python), export via \`opendesign_studio_action(studio="design", action="export")\` (share download card/\`downloadUrl\`, not OS paths), present via \`opendesign_present(target="artifact", studio="design")\`.
    - **Game (\`studio="game"\`):**
@@ -154,26 +160,39 @@ export function buildLocalHostEnvironment(options: { flavor?: LocalHostFlavor } 
      * **Build & verify:** Fix mismatched draft \`playableAd\`/\`orientation\` via \`update_meta\`. Set \`status="building"\`, write files via \`opendesign_file_write\` (embed literal relative asset URLs without startsWith('/') guards, load sprites via \`new Image()\`, expose \`window.__omGame.runSelfTests()\`), run opendesign_verify(studio="game", verifier="validate"), then ONE opendesign_verify(studio="game", verifier="playtest", params={requireSelfTests:true}); run opendesign_verify(studio="game", verifier="simulate") only when hasLogicModule is true. Inspect \`contactSheetPath\` and allow at most 1 focused visual/cohesion/onboarding polish pass (\`file_write\` + 1 playtest), then \`capture_cover\`, \`update_meta\`, \`set_status("ready")\`, and \`opendesign_present\`. Tuning/trailer: \`opendesign_studio_action(studio="game", action="tune"|"trailer")\`.
    - **Motion (\`studio="motion"\`):** Edit/create via \`opendesign_file_write\`/\`opendesign_project_write\`, captions/export via \`opendesign_studio_action(studio="motion", action="captions"|"export")\`, present via \`opendesign_present\`.
 3. **Publishing (\`opendesign_publish\` + \`publish\` skill):** Share online only when asked via \`opendesign_publish(target="cloud_web", action="publish"|"status"|"unpublish"|"list")\` (no localhost/tunnels; on \`OPENDESIGN_SIGN_IN_REQUIRED\`, stop without retrying or opening \`/settings/providers\`); \`target="local_market"\` only when asked. For WeChat Mini Game, read \`publish\` \`references/wechat-minigame.md\` (opendesign_catalog(kind="workflows", action="get", id="game/wechat")) and call \`opendesign_publish(target="wechat_minigame", action="status", studio="game")\` first; Studio's Publish → WeChat Mini Game panel owns AppID/key, porting, QR preview, and upload — never read \`.key\` files, require version/description consent before \`upload\`, and use \`confirm_upload\` if uncertain.
-4. **Multimodal Media & Waiting:** Discover live models once via \`opendesign_discover(target="capabilities", action="list", modality="image"|"video"|"audio"|"3d")\`. Check paidGenerationPolicy, provider readiness, \`mediaEntitlement\`, and \`entitledModelIds\`: if \`paidGenerationPolicy="forbid"\`, use procedural/local/free catalog assets (0 paid calls); use listed \`entitledModelIds\` even when \`mediaEntitlement="not-included"\`; when no provider/entitled model is usable (including Game Studio multimodal-first builds unless pure-code was requested or \`paidGenerationPolicy="forbid"\`), you MUST call opendesign_present(target="workspace_surface", surface="providers", entry=...) with \`settingsHandoff\` (sharing \`upgrade.url\` for Free/Go and stating multimodal generation requires subscribing to OpenDesign Plus), pause, and do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless declined; on real \`insufficient_balance\`/\`"balance is too low"\`, stop and present \`entry="agent_media_balance_low"\` (never pre-block Plus+ on cached \`hasBalance\`). Submit concurrently via \`opendesign_capability_run\` and await in batch via opendesign_job_read(action="wait_all", jobIds=[...]).${codexWaitNote} Never use timers/\`sleep\`, never end turn with active jobs, fall back once after 1 non-blocking GENERATION_TIMED_OUT (\`retryable:false\`), never resubmit failed/uncertain paid jobs with a new \`requestId\`, inspect images once via \`opendesign_asset_read(action="read")\`, and present standalone media via \`opendesign_present(target="artifact", assetId=...)\`.`;
+4. **Multimodal Media & Waiting:** Discover live models once via \`opendesign_discover(target="capabilities", action="list", modality="image"|"video"|"audio"|"3d")\`. Check paidGenerationPolicy, provider readiness, \`mediaEntitlement\`, and \`entitledModelIds\`: if \`paidGenerationPolicy="forbid"\`, use procedural/local/free catalog assets (0 paid calls); use listed \`entitledModelIds\` even when \`mediaEntitlement="not-included"\`; when no provider/entitled model is usable (including Game Studio multimodal-first builds unless pure-code was requested or \`paidGenerationPolicy="forbid"\`), you MUST call opendesign_present(target="workspace_surface", surface="providers", entry=...) with \`settingsHandoff\` (sharing \`upgrade.url\` for Free/Go and stating multimodal generation requires subscribing to OpenDesign Plus), pause, and do not proactively offer or fall back to code-placeholder assets to bypass official multimodal generation unless declined; on real \`insufficient_balance\`/\`"balance is too low"\`, stop and present \`entry="agent_media_balance_low"\` (never pre-block Plus+ on cached \`hasBalance\`). Submit concurrently via \`opendesign_capability_run\` and await in batch via opendesign_job_read(action="wait_all", jobIds=[...]).${codexWaitNote} Never use timers/\`sleep\`, never end turn with active jobs, fall back once after 1 non-blocking GENERATION_TIMED_OUT (\`retryable:false\`), never resubmit failed/uncertain paid jobs with a new \`requestId\`, inspect images once via \`opendesign_asset_read(action="read")\`, and present standalone media via \`opendesign_present(target="artifact", assetId=...)\`.
+5. **Dual-track Choice Card (Local Studio UI):** In \`direct\` track (classic genres, refs/URLs, templates/remixes, follow-ups, non-interactive) build immediately; only in \`creative-align\` + \`supportsChoiceCard=true\` on under-specified 0->1 briefs emit one \`opendesign-choice-card\` block (\`conceptArtOption\` only when \`conceptArtOptionAllowed=true\`) and end Turn 1 cleanly.`;
   return `<host_environment>\n${body}\n</host_environment>`;
 }
 
 /** Render L3 (`<available_skills>`): pure-semantic shallow XML index of the 8 core Tier-1 skills in `skills-v2/`. */
-export function buildAvailableSkillsXml(skillsRoot = DEFAULT_SKILLS_V2_ROOT): string {
+export function buildAvailableSkillsXml(
+  skillsRootOrOptions: string | { skillsRoot?: string; includeLocalSkillPaths?: boolean } = DEFAULT_SKILLS_V2_ROOT,
+): string {
+  const skillsRoot = typeof skillsRootOrOptions === 'string'
+    ? skillsRootOrOptions
+    : (skillsRootOrOptions.skillsRoot ?? DEFAULT_SKILLS_V2_ROOT);
+  const includeLocalSkillPaths = typeof skillsRootOrOptions === 'string'
+    ? true
+    : (skillsRootOrOptions.includeLocalSkillPaths ?? true);
   const entries = loadSkillsV2Entries(skillsRoot);
   const lines = ['<available_skills>'];
   for (const entry of entries) {
-    lines.push(`  <skill name="${escapeXml(entry.name)}" path="${escapeXml(entry.path)}">${escapeXml(entry.description)}</skill>`);
+    const pathAttr = includeLocalSkillPaths ? ` path="${escapeXml(entry.path)}"` : '';
+    lines.push(`  <skill name="${escapeXml(entry.name)}"${pathAttr}>${escapeXml(entry.description)}</skill>`);
   }
   lines.push('</available_skills>');
   return lines.join('\n');
 }
 
 /** Assemble the full L1 + L2 + L3 instructions passed to local Coding Agents alongside their L0 runtime prompt. */
-export function buildLocalSuperAgentInstructions(options: { flavor?: LocalHostFlavor; skillsRoot?: string } = {}): string {
+export function buildLocalSuperAgentInstructions(
+  options: { flavor?: LocalHostFlavor; skillsRoot?: string; includeLocalSkillPaths?: boolean } = {},
+): string {
+  const includeLocalSkillPaths = options.includeLocalSkillPaths ?? true;
   return [
     buildBusinessInstructions(),
-    buildLocalHostEnvironment({ flavor: options.flavor }),
-    buildAvailableSkillsXml(options.skillsRoot),
+    buildLocalHostEnvironment({ flavor: options.flavor, includeLocalSkillPaths }),
+    buildAvailableSkillsXml({ skillsRoot: options.skillsRoot, includeLocalSkillPaths }),
   ].join('\n\n');
 }

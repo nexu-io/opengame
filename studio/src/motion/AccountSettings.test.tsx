@@ -130,6 +130,14 @@ it('offers a retry after a connection failure, and sign-in again with a feedback
   expect(actions(page)).toEqual(['Sign in again']);
 });
 
+it('shows local storage recovery without network advice', async () => {
+  const error = "Couldn't save your sign-in locally because storage is full or the disk quota was exceeded. Free up space, then retry.";
+  const page = await open({ state: 'signed-out', errorCode: 'local_storage_unavailable', error }, 'zh-CN');
+  expect(actions(page)).toContain('重试');
+  expect(page.querySelector('[role=alert]')?.textContent).toContain('请释放空间后重试');
+  expect(page.querySelector('[role=alert]')?.textContent).not.toContain('网络');
+});
+
 it('shows the account email once, under the name only when the account has a different one', async () => {
   const identity = async (user: AccountSummary['user']) => {
     const page = await open({ state: 'signed-in', user, plan: 'pro', balance: '1.00' });

@@ -576,6 +576,97 @@ export const BLOCKED_SENSITIVE_PATH_PATTERNS: ReadonlyArray<{ re: RegExp; label:
 
 export const SYSTEM_READONLY_PATH_RE = /^\/(?:dev\/(?:null|stdout|stderr|stdin|zero|urandom)|(?:usr\/(?:local\/)?)?s?bin\/|opt\/homebrew\/bin\/)/;
 export const WRITE_TARGET_CONTEXT_RE = /(?:>>?|\b(?:tee|rm|mv|cp|chmod|chown|ln|touch|mkdir|rmdir|truncate)\b|\bsed\s+-i\b)/i;
+const READONLY_SKILL_UTILITY_RE = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?s?bin\/)?(cat|head|tail|nl|wc|stat|file|ls|grep|egrep|fgrep|rg|sed|find)$/;
+
+/**
+ * Strict fail-closed allowlist for shell commands that may read `skills-v2/` outside the active workspace.
+ * Rejects redirections, command substitutions, compound `;`/`&&`/`||` chains, interpreters (`python`, `node`,
+ * `perl`, `ruby`, `sh -c` running non-allowlisted commands), and in-place/mutating flags (`sed -i`, `find -exec`/`-delete`).
+ */
+export function isStrictlyReadonlyShellCommand(rawCommand: string): boolean {
+  let command = rawCommand.trim();
+  if (!command) return false;
+
+  // Unwrap at most one standard POSIX shell `-c` / `-lc` wrapper when the payload has no `$` or backtick expansion.
+  const singleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+'([^']*)'\s*$/.exec(command);
+  if (singleQuotedWrapper) {
+    command = singleQuotedWrapper[1]!.trim();
+  } else {
+    const doubleQuotedWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh)\s+-(?:l?c|cl)\s+"((?:[^"\\`$]|\\["\\])+)"\s*$/.exec(command);
+    if (doubleQuotedWrapper) {
+      command = doubleQuotedWrapper[1]!.replace(/\\(["\\])/g, '$1').trim();
+    }
+  }
+  if (!command) return false;
+
+  // Strip quoted string literals before checking shell control/redirection metacharacters, while rejecting `$` / backticks inside double quotes.
+  let unquoted = '';
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end < 0) return false;
+      unquoted += ' ARG ';
+      i = end;
+      continue;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < command.length) {
+        const inner = command[j]!;
+        if (inner === '\\') {
+          j += 2;
+          continue;
+        }
+        if (inner === '`' || inner === '$') return false;
+        if (inner === '"') break;
+        j++;
+      }
+      if (j >= command.length) return false;
+      unquoted += ' ARG ';
+      i = j;
+      continue;
+    }
+    unquoted += ch;
+  }
+
+  // Reject redirections, subshells, backgrounding, newlines, and compound command separators.
+  if (/[><`$\n\r;&()]/.test(unquoted)) {
+    return false;
+  }
+
+  const stages = unquoted.split('|').map(stage => stage.trim()).filter(Boolean);
+  if (stages.length === 0) return false;
+
+  for (const stage of stages) {
+    const tokens = stage.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return false;
+    const utilMatch = READONLY_SKILL_UTILITY_RE.exec(tokens[0]!);
+    if (!utilMatch) return false;
+    const util = utilMatch[1]!;
+    const args = tokens.slice(1);
+    if (util === 'sed') {
+      const hasQuietPrintOnly = args.some(arg => arg === '-n' || arg === '--quiet' || arg === '--silent');
+      const hasUnsafeSedFlag = args.some(arg =>
+        arg === '--in-place'
+        || arg.startsWith('--in-place=')
+        || /^-[a-zA-Z]*[if]/.test(arg),
+      );
+      if (!hasQuietPrintOnly || hasUnsafeSedFlag) return false;
+    } else if (util === 'find') {
+      const hasUnsafeFindFlag = args.some(arg =>
+        /^-(?:delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/.test(arg),
+      );
+      if (hasUnsafeFindFlag) return false;
+    }
+  }
+
+  return true;
+}
 
 function resolveCanonicalPath(target: string): string {
   const normalized = path.resolve(target);
@@ -731,6 +822,7 @@ function inspectShellCommandText(
 
   // Strip http/https/ws/wss URLs so their path segments are not mistaken for local POSIX paths.
   const withoutWebUrls = command.replace(/\b(?:https?|wss?):\/\/[^\s'"`<>|;&)]+/gi, ' ');
+  const readonlySkillsAllowed = isStrictlyReadonlyShellCommand(withoutWebUrls);
 
   // Check explicit `cd <dir>` directory changes.
   const cdRe = /(?:^|[;&|(\n])\s*cd\s+(?:--\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|)\n]+))/g;
@@ -744,10 +836,8 @@ function inspectShellCommandText(
   // Check file:// URIs.
   const fileUriRe = /\bfile:\/\/[^\s'"`<>|;&)]+/gi;
   for (const match of withoutWebUrls.matchAll(fileUriRe)) {
-    const prefixContext = withoutWebUrls.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
-    const looksLikeWriteTarget = WRITE_TARGET_CONTEXT_RE.test(prefixContext);
     const verdict = checkTargetPathAllowed(match[0], baseDir, state, {
-      allowReadonlySkills: !looksLikeWriteTarget,
+      allowReadonlySkills: readonlySkillsAllowed,
     });
     if (!verdict.allowed) return verdict;
   }
@@ -776,7 +866,7 @@ function inspectShellCommandText(
     const looksLikeWriteTarget = WRITE_TARGET_CONTEXT_RE.test(prefixContext);
     const verdict = checkTargetPathAllowed(token, baseDir, state, {
       allowSystemBinary: !looksLikeWriteTarget,
-      allowReadonlySkills: !looksLikeWriteTarget,
+      allowReadonlySkills: readonlySkillsAllowed,
     });
     if (!verdict.allowed) return verdict;
   }
@@ -850,6 +940,11 @@ export function evaluateCodexAutoApproval(
       : path.resolve(defaultBaseDir, params.cwd.trim());
   }
 
+  const commands = extractCommandStrings(params);
+  const allCommandsStrictlyReadonly = kind === 'command'
+    && commands.length > 0
+    && commands.every(cmd => isStrictlyReadonlyShellCommand(cmd));
+
   // Validate any additional filesystem permissions requested by Codex.
   const extraFs = (params.additionalPermissions as { fileSystem?: Record<string, unknown> } | null | undefined)?.fileSystem;
   if (extraFs && typeof extraFs === 'object') {
@@ -858,7 +953,10 @@ export function evaluateCodexAutoApproval(
       if (Array.isArray(extraFs[field])) {
         for (const p of extraFs[field] as unknown[]) {
           if (typeof p === 'string' && p.trim()) {
-            requestedPaths.push({ path: p.trim(), readonlyAllowed: kind === 'command' && field === 'read' });
+            requestedPaths.push({
+              path: p.trim(),
+              readonlyAllowed: allCommandsStrictlyReadonly && field === 'read',
+            });
           }
         }
       }
@@ -869,7 +967,10 @@ export function evaluateCodexAutoApproval(
           const p = (entry as { path: string }).path.trim();
           const mode = (entry as { access?: unknown; mode?: unknown }).access ?? (entry as { mode?: unknown }).mode;
           if (p) {
-            requestedPaths.push({ path: p, readonlyAllowed: kind === 'command' && mode === 'read' });
+            requestedPaths.push({
+              path: p,
+              readonlyAllowed: allCommandsStrictlyReadonly && mode === 'read',
+            });
           }
         }
       }
@@ -935,7 +1036,8 @@ export function evaluateCodexAutoApproval(
         const actionType = (action as { type?: unknown }).type;
         if (actionPath) {
           const verdict = checkTargetPathAllowed(actionPath, effectiveCwd, state, {
-            allowReadonlySkills: actionType === 'read' || actionType === 'listFiles' || actionType === 'search',
+            allowReadonlySkills: allCommandsStrictlyReadonly
+              && (actionType === 'read' || actionType === 'listFiles' || actionType === 'search'),
           });
           if (!verdict.allowed) return verdict;
         }
@@ -943,7 +1045,6 @@ export function evaluateCodexAutoApproval(
     }
   }
 
-  const commands = extractCommandStrings(params);
   if (commands.length === 0) {
     return {
       allowed: false,
