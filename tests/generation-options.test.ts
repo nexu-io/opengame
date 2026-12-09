@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './transparent-background-fallback.cases.ts';
-import { assertOpenDesignMediaRequestParameters, compatibleImageResolutions, generationOptions, modelDefaults, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../shared/generation-options.ts';
+import { assertOpenDesignMediaRequestParameters, compactModelParameterSummary, compatibleImageResolutions, generationOptions, modelDefaults, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../shared/generation-options.ts';
 import { builtinModels } from '../gateway/catalog.ts';
 import { fixture } from './fixtures.ts';
 import { gatewayFor } from '../gateway/service.ts';
@@ -1769,4 +1769,16 @@ test('Native ADR 0005 catalog: ignores OPEND-5839 input_schema/endpoints, never 
     /HTTP 401/,
   );
   assert.equal(authUrls.length, 1);
+});
+
+test('compactModelParameterSummary preserves choice requires constraints (e.g. Seedance 2.0 4k -> ratio 16:9)', () => {
+  const seedance = builtinModels.find(m => m.id === 'atlascloud:bytedance/seedance-2.0/text-to-video')!;
+  assert.ok(seedance, 'Expected atlascloud:bytedance/seedance-2.0/text-to-video in builtinModels');
+  const summary = compactModelParameterSummary(seedance);
+  assert.ok(summary, 'Expected compactModelParameterSummary to return a summary');
+  const resolution = summary.fields.find(f => f.key === 'resolution');
+  assert.ok(resolution?.choices?.includes('4k'), 'Expected 4k in compact resolution choices');
+  assert.deepEqual(resolution?.requires, { '4k': { ratio: '16:9' } });
+  const ratio = summary.fields.find(f => f.key === 'ratio');
+  assert.equal(ratio?.requires, undefined, 'Fields without choice requires constraints should omit requires');
 });

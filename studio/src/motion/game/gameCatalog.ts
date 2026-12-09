@@ -5,7 +5,7 @@ import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { readSwrCache, writeSwrCache } from '../swrCache';
 import { apiUrl } from '../../../../shared/api-paths';
 import { compareGameCatalogOrder, gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
-import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, type CommunityShowcaseEntry } from '../../../../shared/community-games';
+import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
 import { motionApi } from '../useWorkspace';
 import { readV2ShareReferral } from '../trackingV2';
 import { injectGameAudioBridgeText } from './gameAudioPref';
@@ -81,11 +81,10 @@ communityGames.sort((a, b) => (moreViews.get(b.id) ?? 0) - (moreViews.get(a.id) 
 // Only games that play inside OpenMotion are listed; ones that run solely on the creator's site are left out for now.
 for (let index = communityGames.length - 1; index >= 0; index--) if (!communityGames[index].external?.embeddable) communityGames.splice(index, 1);
 
-/** 做同款 for a community game: an original game built from a detailed brief (goal, controls, rules, art, assets, acceptance), never a copy. */
+/** 做同款 for a community game: delegates to the shared SSOT prompt builder without baking non-binding UI toggles into the user prompt. */
 export function communityRemixPrompt(game: GameCard) {
   const brief = COMMUNITY_GAME_BRIEFS[game.id.replace(/^community-/, '')];
-  const lead = `Make an original game in the spirit of "${game.title}". Use original characters, names, story and art; do not copy its code or assets.`;
-  return brief ? `${lead}\nFollow this brief, including every acceptance check:\n${JSON.stringify(brief, null, 2)}` : `${lead} ${game.description}`;
+  return formatCommunityRemixPrompt(game, brief);
 }
 
 /** Agent instructions are returned once at creation; keep them so a draft or failed game can be handed over again. */

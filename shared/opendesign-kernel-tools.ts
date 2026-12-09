@@ -6,7 +6,11 @@ import { inlineVideoUri } from './inline-video.ts';
 import { providerSetupEntries } from './workspace-url.ts';
 import { designScenarios } from './design-project.ts';
 import { gameGenres, gameSettings, gameStyles } from './game-contract.ts';
-import { communityFeedFilterProperties, wechatGameToolAnnotations } from './game-tools.ts';
+import {
+  communityFeedFilterProperties,
+  GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH,
+  wechatGameToolAnnotations,
+} from './game-tools.ts';
 import { destructiveActionAnnotations, externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 import {
   gameAssetCatalogDimensions,
@@ -64,7 +68,7 @@ const compactGameInput = obj({
   event: { enum: ['down', 'up', 'press', 'move', 'click'] },
   x: { type: 'number', minimum: 0, maximum: 1280 },
   y: { type: 'number', minimum: 0, maximum: 1280 },
-  selector: { type: 'string', maxLength: 80 },
+  selector: { type: 'string', maxLength: GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH },
   button: { enum: ['left', 'middle', 'right'] },
   ms: { type: 'integer', minimum: 0, maximum: 10000 },
   label: { type: 'string', maxLength: 40 },
@@ -99,6 +103,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         options: { type: 'object', additionalProperties: true },
         parameters: { type: 'object', additionalProperties: true },
         model: { type: 'string', maxLength: 300 },
+        referenceCount: { type: 'integer', minimum: 0, maximum: 20 },
         includeComingSoon: { type: 'boolean' },
         refresh: { type: 'boolean' },
         offset: { type: 'integer', minimum: 0 },
