@@ -304,6 +304,18 @@ test('cloud routes play the selected publication, copy it to Shelf once and play
   assert.deepEqual((await mine()).map((row: {id: string}) => row.id), [id]);
   assert.deepEqual(shelfRequests, ['POST /v1/projects 201']);
   assert.deepEqual(await bytes(created.game.cover), cover);
+  const catalogCoverUrl = `/motion-api/games/sort-stack/catalog-cover/${b.id}`;
+  const coverRes = await app.request(`${origin}${catalogCoverUrl}`);
+  assert.equal(coverRes.status, 200);
+  assert.equal(coverRes.headers.get('cache-control'), 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
+  const coverEtag = coverRes.headers.get('etag');
+  assert.match(coverEtag ?? '', /^"[a-f0-9]{64}"$/);
+  const coverNotModified = await app.request(`${origin}${catalogCoverUrl}`, {
+    headers: { 'if-none-match': coverEtag! },
+  });
+  assert.equal(coverNotModified.status, 304);
+  assert.equal(coverNotModified.headers.get('etag'), coverEtag);
+  assert.equal(coverNotModified.headers.get('cache-control'), 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400');
 
   await t.test('guests can browse and play the public gallery while workspace reads and writes stay scoped', async () => {
     const prefix = '/cloud-api/games';

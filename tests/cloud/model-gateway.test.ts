@@ -824,4 +824,65 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     const plusCatalogBody = (await plusCatalogRes.json()) as { models: unknown[] };
     assert.equal(plusCatalogBody.models.length, 0);
   });
+
+  it('coalesces concurrent listMediaModels and getBillingSummary fetches without letting one caller abort its peer', async () => {
+    let modelFetches = 0;
+    let billingFetches = 0;
+    const modelGate = Promise.withResolvers<void>();
+    const billingGate = Promise.withResolvers<void>();
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (url) => {
+        const href = String(url);
+        if (href.includes('/media/models')) {
+          modelFetches++;
+          await modelGate.promise;
+          return new Response(
+            JSON.stringify({
+              models: [{ model: 'flux-2', kind: 'image', label: 'Flux 2', enabled: true }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (href.includes('/billing/')) {
+          billingFetches++;
+          await billingGate.promise;
+          return new Response(
+            JSON.stringify({ membershipTier: 'plus', balanceUsd: '12.50' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+
+    const abortedModels = new AbortController();
+    const abortedBilling = new AbortController();
+    const baseCtx = { workspaceId: 'ws-coalesce', appUserId: 'usr-coalesce' };
+
+    const pModelA = gateway.listMediaModels({ ...baseCtx, signal: abortedModels.signal });
+    const pModelB = gateway.listMediaModels({ ...baseCtx });
+    abortedModels.abort();
+    await assert.rejects(pModelA, /Abort/);
+    modelGate.resolve();
+    const modelsB = await pModelB;
+    assert.equal(modelFetches, 1, 'concurrent listMediaModels should share one upstream request');
+    assert.equal(modelsB.length, 1);
+    assert.equal(modelsB[0]?.modelId, 'flux-2');
+
+    const pBillA = gateway.getBillingSummary({ ...baseCtx, signal: abortedBilling.signal });
+    const pBillB = gateway.getBillingSummary({ ...baseCtx });
+    abortedBilling.abort();
+    const billA = await pBillA;
+    assert.equal(billA.unavailable, true);
+    billingGate.resolve();
+    const billB = await pBillB;
+    assert.equal(billingFetches, 1, 'concurrent getBillingSummary should share one upstream request');
+    assert.equal(billB.plan, 'plus');
+    assert.equal(billB.mediaEntitlement, 'included');
+  });
 });

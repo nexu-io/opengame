@@ -447,6 +447,8 @@ export async function withPinnedPrismGame<T>(environment: string, root: string, 
   }, holdForCopy, cardsOnly);
 }
 
+const inFlightCoverDownloads = new Map<string, Promise<Buffer>>();
+
 export async function prismGameCover(environment: string, root: string, id: string, pin: string) {
   return withListedGame(environment, root, id, pin, async (release, listed) => {
     const { card } = await pinnedRows(release, id);
@@ -458,16 +460,25 @@ export async function prismGameCover(environment: string, root: string, id: stri
     const target = path.join(release, '.cover-' + digest);
     const data = await readFile(target).catch(async error => {
       if (error.code !== 'ENOENT') throw error;
-      const bytes = await download(card.coverImageUrl!, 20 * 1024 * 1024);
-      assert.equal(mediaDigest(bytes), digest, 'Game cover integrity');
-      assert(detectRasterImageMime(bytes), 'Invalid game cover');
-      const temp = await mkdtemp(path.join(release, '.cover-'));
-      try { await writeFile(path.join(temp, 'image'), bytes); await rename(path.join(temp, 'image'), target); }
-      finally { await rm(temp, { recursive: true, force: true }); }
-      return bytes;
+      let pending = inFlightCoverDownloads.get(target);
+      if (!pending) {
+        pending = (async () => {
+          const bytes = await download(card.coverImageUrl!, 20 * 1024 * 1024);
+          assert.equal(mediaDigest(bytes), digest, 'Game cover integrity');
+          assert(detectRasterImageMime(bytes), 'Invalid game cover');
+          const temp = await mkdtemp(path.join(release, '.cover-'));
+          try { await writeFile(path.join(temp, 'image'), bytes); await rename(path.join(temp, 'image'), target); }
+          finally { await rm(temp, { recursive: true, force: true }); }
+          return bytes;
+        })().finally(() => {
+          inFlightCoverDownloads.delete(target);
+        });
+        inFlightCoverDownloads.set(target, pending);
+      }
+      return pending;
     });
     const mime = detectRasterImageMime(data);
-    if (mime && mediaDigest(data) === digest && await listed()) return { data, mime };
+    if (mime && mediaDigest(data) === digest && await listed()) return { data, mime, digest };
   }, false, true);
 }
 
