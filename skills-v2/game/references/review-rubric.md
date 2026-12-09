@@ -42,4 +42,4 @@ For **Format: playable ad**, verify each criterion below (0 = missing, 1 = parti
 ## 3. Optional Post-Publish Checks
 
 - **Trailer (trailer capture):** Only on user request; inspect actual clips and final silent MP4 before claiming ready.
-- **Existing multiplayer projects:** Apply [Mandatory Multiplayer Entry Acceptance](../SKILL.md#mandatory-multiplayer-entry-acceptance).
+- **Existing multiplayer projects:** Apply [Mandatory Multiplayer Entry Acceptance](game-flow.md#mandatory-multiplayer-entry-acceptance).

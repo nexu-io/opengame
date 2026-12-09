@@ -1,110 +1,110 @@
-# Motion 审片：按意图验证，不按效果计数
+# Motion Review: Verify by Intent, Not Effect Count
 
-## 证据与检查范围
+## Evidence and Review Scope
 
-先确认当前版本、观看规格、实际视频／预览，以及已知占位素材。正常速度观看受影响片段；必要时慢放和抽帧定位。帧序列可检查状态、构图与接点，不能独立证明节奏自然、声音同步或播放流畅。
+Confirm the active revision, viewing specs, rendered video or preview, and any known placeholder assets first. Watch the affected segments at normal playback speed; use slow motion and frame extraction when needed to pinpoint issues. Still frames can verify state, composition, and cut points, but cannot by themselves prove natural pacing, audio sync, or smooth playback.
 
-全片交付需完整播放当前版本；局部修改先检查修改区间及相邻接点，无关部分不反复全量检查。若缺少观看能力，明确只完成技术检查或帧检查，不能宣称完成动态审片。
+Full-film delivery requires watching the current build end to end; for scoped edits, inspect the modified interval and adjacent transitions without repeatedly re-reviewing unaffected sections. If playback viewing is unavailable, state clearly that only technical or frame-level inspection was completed—never claim full motion review.
 
-## 核心判断
+## Core Criteria
 
-| 维度 | 应观察什么 | 典型问题 | 不能作为失败的单独理由 |
+| Dimension | What to Observe | Typical Failures | Not a Failure on Its Own |
 | --- | --- | --- | --- |
-| 表达与事实 | 运动／剪辑／静止是否支持信息或感受；产品行为准确 | 动画华丽但卖点不成立；虚构操作 | 没有功能演示、没有因果动作 |
-| 视觉吸引力 | 材料质感、色彩面积/明暗、字形重量和构图是否形成委托所需冲击与记忆 | 概念产品像占位插图；颜色亮却层级混乱；复杂线框抢主体 | 二维、少色、暗调或极简本身 |
-| 动态组织 | 时间中是否有经过设计的发展、对比、表演或重音 | 只有统一入场，之后等待换页 | 镜头长、画面安静、文字为主 |
-| 注意力与构图 | 关键变化能否被发现和跟随；比较关系是否清楚 | 多处抢眼、主体丢失、阅读被运动打断 | 两个同等重要对象、固定机位 |
-| 节奏与可读性 | 信息密度、动作、声音、停顿是否相适应 | 无意义等待、全片同节拍、看不清结果 | 缓慢、顺序执行、不踩音乐拍点 |
-| 段落关系 | 所选连续或断裂是否成立，接点有无意外跳动 | 同对象突然变位、方向冲突、转折难懂 | 硬切、淡化、不无缝 |
-| 运动表现 | 路径、加减速、接触、形变是否符合此片的运动逻辑 | 非预期机械匀速、漂浮、廉价弹跳、抖动 | 匀速、弹性、夸张本身 |
-| 声画关系 | 有声音时是否帮助节奏、理解或情绪 | 音效错位、音乐遮盖语音、画面误导旁白 | 无声、不为每次动作配音效 |
-| 技术与交付 | 素材、裁切、字体、帧边界、音频与导出是否正确 | 黑帧、缺图、字体替换、预览导出不一致 | 技术通过不等于上述创作维度通过 |
+| Expression & accuracy | Whether motion, editing, or stillness supports the message or mood; product behavior is factual | Flashy animation that fails to substantiate the claim; fabricated product flows | No feature walkthrough; no causal UI trigger |
+| Visual appeal | Whether material craft, color area/value contrast, typographic weight, and composition deliver the punch and memorability the brief requires | Concept product looks like placeholder clip art; bright colors with broken hierarchy; noisy wireframes overpowering the subject | 2D style, restrained palette, dark theme, or minimalism itself |
+| Motion choreography | Whether time holds intentional progression, contrast, performance, or accents | Uniform entrance for everything followed by waiting for the next slide | Long shots, calm framing, text-led piece |
+| Attention & composition | Whether key changes are easy to spot and follow; comparisons read clearly | Competing focal points, lost subject, reading interrupted by motion | Two equally important subjects; locked camera |
+| Pacing & readability | Whether information density, motion, sound, and pauses match one another | Dead waits, monotonous single beat across the whole film, results disappearing before readable | Slow pace, sequential beats, not hitting musical beats |
+| Shot relationships | Whether chosen continuity or deliberate breaks hold up, with no accidental pops at cuts | Same object jumping position unexpectedly, clashing motion vectors, confusing pivots | Hard cuts, dissolves, non-seamless transitions |
+| Motion execution | Whether paths, acceleration/deceleration, contact, and deformation match the film's physical logic | Unintended mechanical linear motion, floatiness, cheap bounce, jitter | Linear motion, elasticity, or exaggeration when intentional |
+| Audio-visual relationship | When audio is present, whether it supports rhythm, comprehension, or mood | Misaligned SFX, music masking voiceover, visuals contradicting narration | Silent piece; not adding SFX to every movement |
+| Technical & delivery | Whether assets, crops, fonts, frame boundaries, audio, and export are accurate | Black frames, missing media, font fallback, preview-vs-export mismatch | Passing technical checks does not mean creative criteria passed |
 
-分别评价视觉吸引力与动态组织：漂亮画面不自动证明动感，主体在动也不自动证明好看。主运动若只来自辅助符号，检查主要内容、空间或表演是否仍提供足够观看价值；有价值的角色表演与固定构图可以保留。用户观片反馈与帧序列评议分开记录，后者不能覆盖对实际时间体验的反馈。
+Evaluate visual appeal and motion choreography separately: attractive frames do not prove kinetic quality, and a moving subject does not guarantee strong aesthetics. If the primary motion comes only from decorative accents, check whether the core content, space, or performance still carries enough viewing value; worthwhile character performance and locked compositions can stay. Record user playback feedback separately from frame-by-frame notes—still-frame critique must not override real-time viewing feedback.
 
-使用“成立／需修改／未验证”，并写证据。没有真实评分基准时，不给虚假的综合分数或自动合格阈值。
+Rate each item as **Pass / Needs Revision / Unverified** backed by concrete evidence. Without a real grading rubric, do not invent composite scores or automatic pass thresholds.
 
-先对照用户要求的运动强度与参考：用户要求强 Motion 时，不能仅以“静止也可以有意图”通过一条缺少动态编排的片子；用户要求安静时，也不能以“运动不足”强加特效。两种情况都需要指出实际时间组织带来的观看收益。
+Check against the user's requested motion intensity and references first: when the user asks for strong motion, do not pass a piece lacking choreography by arguing "stillness can be intentional"; when the user asks for calm restraint, do not pile on effects for "too little motion." In either case, articulate the actual viewing payoff delivered by the timing structure.
 
-当委托强调酷炫与鲜明记忆点时，指出实际片段中最值得观看的视觉事件，以及它如何区别于普通内容展示。再查整片其他段落是在铺垫、展开或形成有效对比，还是只有这一处精彩、其余仍等待翻页。中后段若以主体表演承担看点，原型应覆盖该表演及落点；若承担阅读或收尾，检查它在整片中的对比职责。不因开头通过就默认其余成立，也不强制每段另造高潮。若记忆点只能用“顺滑、粒子多、有3D”概括，回查材料与创意；不要求所有段落同强度，也不按视觉事件数量打分。
+When the brief emphasizes bold impact and a memorable hook, identify the single most watchable visual event in the cut and explain what separates it from an ordinary content showcase. Then check whether the rest of the film builds toward, develops, or contrasts with that moment—or if only one moment shines while the rest reverts to slide-waiting. If the middle or late sections carry the hook through subject performance, prototypes should cover that performance and its landing; if they handle reading or closure, verify their contrasting role in the whole arc. Do not assume later sections pass just because the opening works, and do not force a separate climax into every beat. If the "memorable hook" reduces to "smooth, lots of particles, has 3D," revisit the concept and materials; sections do not need uniform intensity, and quality is not scored by event count.
 
 ## Typography complaints
 
 For a font or typesetting complaint, follow [Typography](typography.md#diagnose-a-typography-complaint): resource → hierarchy/reading → content fit. Check the affected frame and its actual reading window. Name the observed impact and compare the relevant correction in the existing issue record.
 
-## PPT 感的诊断路径
+## Diagnosing a "Slide-Deck / PPT" Feel
 
-看到逐页展示感时，按最可能的层级定位，不必每次全部走完：
+When a piece feels like flipping static slides, diagnose at the most likely layer without mechanically walking every step:
 
-1. **表达**：是否只有静态卖点清单？能否用实际操作、关系变化、文字节奏、剪辑或视觉表演承载其中的重要信息？先改表达单位。
-2. **结构**：是否反复采用完整排版、统一入场、静止、清空的周期？检查重复是否来自内容，还是来自场景组件便利性。
-3. **注意力与连接**：镜头切换是否每次让人重新寻找主体？应延续时没有延续，还是本来需要明确断开？
-4. **时间**：是动作太长、阅读太短，还是镜头长度与能量缺少对比？不要统一加速。
-5. **细节**：结构成立后，再改路径、缓动、延迟、模糊、声音或次级运动。
+1. **Expression:** Is it just a static bullet list of selling points? Can real interaction, relationship shifts, typographic rhythm, editing, or visual performance carry the key message instead? Change the unit of expression first.
+2. **Structure:** Does every beat repeat the same cycle of full layout -> uniform entrance -> freeze -> clear? Check whether that repetition comes from the content or from template/scene convenience.
+3. **Attention & continuity:** Does every cut force the viewer to hunt for the subject all over again? Did something fail to carry over when continuity was needed—or fail to break cleanly when contrast was needed?
+4. **Timing:** Are transitions too slow, reading windows too short, or shot durations and energy levels lacking contrast? Never fix this with a blanket speed-up.
+5. **Polish:** Once structure holds up, refine motion paths, easing, stagger, blur, sound, and secondary motion.
 
-重点区分**呈现动作**与**表达发展**：截图推近可以揭示关键区域，但若既没有可读的新细节、关系变化，也没有建立节奏或情绪，就不能只凭运镜认定 Motion 叙事成立。卡片减少、对象延续、切镜变少也都不是独立质量指标。
+Draw a clear line between **presentation movement** and **expressive progression**: zooming into a screenshot can highlight a region, but if it reveals no readable new detail, no relationship shift, and establishes no rhythm or mood, camera movement alone does not make motion storytelling pass. Fewer cards, carried-over objects, and fewer cuts are not standalone quality metrics either.
 
-对产品卖点，检查动作实际显示的证据是否足够支持文案；“改了参数”与“结果因此变化”是不同信息。缺少真实操作素材时可使用准确且标明的概念演示，不能伪装录屏。对品牌或文字片则检查知觉、期待和重音如何发展，不强制补功能演示。
+For product claims, verify that the visible motion provides enough evidence to support the copy—"a parameter changed" and "the result changed because of it" are distinct claims. When real screen-recording assets are unavailable, use an accurate, clearly framed conceptual demo rather than pretending it is live footage. For brand or typographic films, inspect how perception, anticipation, and accents evolve rather than forcing feature demos.
 
-“只保留关键静帧，是否损失表达？”是辅助问题。即使信息没有减少，节奏、情绪和视觉音乐性也可能是作品的主要价值；不能据此否定文字片或品牌片。
+"If only the key stills remained, would expression be lost?" is a diagnostic prompt, not a pass/fail gate. Even if factual information stays intact, rhythm, mood, and visual musicality can be the primary value—never use that question to dismiss typographic or brand pieces.
 
-## 症状到修正
+## Symptoms to Fixes
 
-| 可见症状 | 区分检查 | 可尝试的修正 |
+| Visible Symptom | Diagnostic Check | Candidate Fixes |
 | --- | --- | --- |
-| 所有镜头像同一页换文案 | 看布局、主动作和时间结构是否都重复 | 按内容重新选择景别、表达单位或编辑方式；系列化重复有意图则保留 |
-| 动画很多但看不懂 | 正常速度指出观众应看的对象与信息 | 减少竞争动作、保留稳定锚点，或让并列比较更清楚 |
-| “很慢” | 分开计时：移动、阅读、无信息等待 | 缩短无效等待或移动，保留理解时间；不要全片倍速 |
-| 主体在展开，实际只感到整组缩放／转动 | 看关键局部变化时的占屏尺度、遮挡与镜头速度 | 留出可辨认窗口，再调整运镜或局部接力；不只增大错峰延迟 |
-| 已读清的文字又被无关构件裁断 | 看文字路径与前景退出是否竞争同一区域 | 先让出路径再接句，或改文字移动顺序；保留既定揭示，不一律抬高文字层级 |
-| 转场有突跳 | 检查接点两侧的实际状态与选定交接机制 | 连续对象对齐几何；运动匹配再查速度；有意跳切则查表达是否清楚 |
-| 像廉价模板 | 检查是否无理由套用弹跳、漂浮、统一滑入 | 按对象与品牌重写动作逻辑；不是简单换一组预设 |
-| 看起来热闹但没有产品证据 | 分开看概念动画和真实功能 | 补真实演示或收窄文案主张，不用特效掩盖事实缺口 |
+| Every shot feels like the same slide with swapped copy | Check whether layout, hero move, and timing cadence all repeat | Re-choose framing, expressive unit, or editing pattern per content beat; keep deliberate series repetition if intended |
+| Lots of animation, yet hard to understand | At normal speed, point out what the viewer should look at and read | Cut competing motions, preserve a stable anchor, or clarify side-by-side comparisons |
+| Feels "too slow" | Time three parts separately: motion travel, reading time, and dead waits | Trim dead holds or sluggish travel while preserving comprehension windows; do not speed up the entire film |
+| Subject unfolds, yet feels like the whole group just scaled or rotated | Check screen scale, occlusion, and camera speed while the key detail transforms | Open a readable window first, then tune camera framing or local handoffs—do not merely increase stagger delay |
+| Readable copy gets clipped by unrelated elements | Check whether text paths and exiting foreground layers compete for the same space | Clear the path before the next line lands, or reorder text movement; preserve planned reveals rather than blindly raising text z-index |
+| Jarring jump across a cut | Inspect actual states on both sides of the cut and the intended handoff mechanism | Align geometry for continuous objects; verify velocity for motion-matched cuts; for intentional jump cuts, check if intent reads clearly |
+| Looks like a cheap template | Check for unmotivated bounce, floating drift, or uniform slide-ins | Rewrite motion behavior around the subject and brand rather than swapping to another preset pack |
+| Looks lively but lacks product proof | Separate conceptual visuals from factual product behavior | Add real product evidence or narrow the copy claim—never mask factual gaps with effects |
 
-## 声画对应复核
+## Audio-Visual Alignment Audit
 
-沿用已确认的声音职责，按 [声音执行与核对](sound.md) 检查：是否建立段落关系、支持重要变化、给理解留空间；还是从头到尾铺同一层音乐，再给所有动作相同提示。重复和持续本身不是问题，判断其是否适合本片。比较时注意响度偏差；有声、静音或分轨检查按疑问选择。
+Follow the approved sound roles and verify against [Sound Execution and Audio-Visual Verification](sound.md): does audio build section relationships, reinforce key changes, and leave breathing room for comprehension—or just loop one flat music bed with identical pings on every movement? Repetition and continuity are not flaws by themselves; judge whether they fit this film. Watch for loudness bias during comparisons, and choose with-sound, muted, or stem-solo checks according to the question at hand.
 
-有配乐／音效时，检查脚本中承担职责的声音锚点：音轨真实事件、最终成片时间、视觉事件的感知重点是否对应；有意错拍按意图判断。重点听看附近完整短句，不只截碰巧重合的一帧。
+When music or SFX is present, audit the audio anchors assigned a role in the script: confirm that real track events, final-render timestamps, and the perceived focal point of the visual event actually align (judge intentional off-beat placement by its purpose). Watch and listen to the full surrounding phrase rather than isolating a single coincident frame.
 
-若没有锚点且关键转折与配乐互不相干，先判断音乐是有意提供持续氛围，还是遗漏了节奏设计。用户明确要求卡点时，应展示具体对应证据；音轨一致、BPM 已知、正常播放均不能替代。不要为改善卡点牺牲文案阅读或伪造音乐重音，也不要把动作起点全部量化到同一拍。
+If no anchors exist and key pivots feel disconnected from the score, determine whether the music is intentionally providing continuous atmosphere or whether rhythmic design was overlooked. When the user explicitly asks for beat-synced edits, present concrete alignment evidence—matching audio files, a known BPM, or "plays fine" are not substitutes. Never sacrifice copy readability or fabricate fake musical accents to chase beat sync, and do not quantize every animation start to the same beat.
 
-### 检查声画是否一起接过切点
+### Checking Whether Picture and Sound Carry Across Cuts Together
 
-在当前成片里原速播放关键切点两侧的有效状态。看观众能否继续跟随原主体，或马上看懂新的注意重点。有声作品同时听节拍、乐句、人声或环境声是否按脚本延续或有意中断。若旧重点消失、新重点迟迟未建立，声音也同时退场，就定位这一空档。声画问题难以区分时，可先静音看画面，或单听配乐查重启、截尾和空档，再回到有声成片。分别记录相邻帧、音频时序和实际听看证据。无法审听时标记听感未验证。
+Play the active render at full speed across the live states on both sides of each key cut. Verify whether viewers stay locked onto the continuing subject or immediately grasp the new focal point. For pieces with audio, listen simultaneously to confirm whether beats, phrases, voiceover, or ambience carry across or break intentionally as scripted. If the old focal point disappears, the next one lags behind, and sound drops out at the same time, flag that dead gap. When picture and sound issues are hard to separate, watch muted first or solo the music track to spot restarts, clipped tails, and gaps, then return to the combined mix. Log adjacent-frame checks, audio timing data, and real-time audiovisual review evidence separately. When listening is not possible, mark perceptual audio quality as Unverified.
 
-## 防止脚本趋同的专项检查
+## Anti-Homogenization Check
 
-比较本片内部，以及用户已有系列或参考（若可用）：
+Compare within this film as well as against the user's existing series or references (when available):
 
-- 去掉产品名后，动作是否仍是可无差别套给任何产品的同一套流程？如果是，这是否符合用户的系列模板需求？
-- 镜头数、顺序、持续时间、动作起承转合是否由内容决定？哪些只是照抄示例？
-- 是否为了填 `trigger` 发明一次点击，为填 `handoff` 强塞一个承接物，为填能量曲线虚构高潮？删除无意义字段与动作。
-- 不同类型任务是否被迫都采用“混乱—聚合—展开界面”？这种结构不是本 Skill 的默认叙事。
-- 若刻意统一品牌语言，是否仍根据内容安排不同的运动职责？一致性本身不是失败。
-- 若改变了原来有效的动作，仅仅是为了“与上一条不同”，撤回无收益的变化。
+- If the product name were stripped out, could this exact sequence be dropped onto any unrelated product unchanged? If so, does that actually match a series-template requirement from the user?
+- Are shot count, ordering, duration, and dramatic arc driven by the content, or copied straight from an example?
+- Was a fake click invented just to populate `trigger`, a forced bridge object shoehorned in to fill `handoff`, or a synthetic climax added to satisfy an energy curve? Delete meaningless fields and moves.
+- Are unrelated briefs all being pushed into a "chaos -> convergence -> UI reveal" template? That arc is not this skill's default narrative.
+- When unifying brand language intentionally, does motion still assign distinct roles to distinct content? Brand consistency itself is not a flaw.
+- If a previously effective move was altered purely "to be different from the last video," revert changes that add no real value.
 
-不存在必须达到的变化数量、运动覆盖率、转场种类数或镜头长度分布。
+There is no mandatory quota for variation count, animation coverage, transition variety, or shot-length distribution.
 
-## 问题记录与修复循环
+## Issue Log and Fix Loop
 
-只记录可行动的问题；每条使用以下信息，格式自由：
+Log only actionable issues. Each entry should cover these items (format is flexible):
 
 ```text
-位置／版本：
-观测：画面或声音中实际发生的事。
-影响：为何损害本次表达、观看或交付。
-原因候选：与观测分开；必要时写最小区分检查。
-修改：具体改哪个对象、事件、镜头或时间关系。
-验证：复看什么区间，观察什么；状态为通过／仍有问题／未验证。
+Location / Revision:
+Observation: What actually occurs in picture or sound.
+Impact: Why it harms expression, viewing clarity, or delivery.
+Candidate Causes: Keep separate from observation; note the minimal discriminating check if needed.
+Fix: Which specific object, event, shot, or timing relationship to change.
+Verification: Which interval to re-check and what to look for; status = Pass / Still Failing / Unverified.
 ```
 
-优先处理：事实和关键理解问题、无法播放等交付阻断；其次主要编排和节奏问题；最后非必要润色。修复可能同时涉及代码与脚本，不默认追加提示词即可解决。
+Prioritize in order: factual/comprehension errors and playback/delivery blockers first; major choreography and pacing issues second; optional polish last. Fixes may span both code and the script—do not assume appending more prompt instructions will resolve them.
 
-每轮先处理影响最大的少量问题，验证后再决定是否继续。同一问题反复出现且没有新依据时，不反复改参数；回查假设或工具限制，并说明具体缺口。达到需求、必要检查通过后停止。
+Address a small set of highest-impact issues per pass and verify before deciding whether another pass is needed. When the same issue recurs with no new evidence, stop tweaking parameters blindly—re-examine your assumptions or tool constraints and report the exact gap. Stop once the brief is met and required checks pass.
 
-## 强 Motion 目标的参考对照
+## Benchmarking Against Strong-Motion References
 
-对照动态表现参考检查：内容自身的发展、关键动作的时间形态、注意力交接、段落对比与视觉完成度。参考有卡片/硬切并不自动劣质；本片没有卡片/使用无缝也不自动合格。按任务与规格评判，记录改进与退步，不以作者“一次生成”声明推断可复现流程。
+Compare against strong-motion references across content progression, timing curves of hero moves, attention handoffs, section contrast, and visual finish. Cards or hard cuts in a reference do not automatically make it weak, nor do cardless layouts or seamless transitions automatically make this cut pass. Judge against the brief and target specs, log both gains and regressions, and never infer a reproducible workflow from an author's "one-shot generation" claim.
 
-跨镜头问题用包含前后有效状态的窗口核对。覆盖意图中的提前清空属于可定位偏差；有意空拍按表达判断。质量声明需区分实际帧观察、正常速度动态观看、音频时序核对与审听；未具备的感知能力明确留空。
+Verify cross-shot issues using a window that spans live states before and after the cut. Clearing a frame early when overlap was intended is a concrete defect; deliberate empty beats are judged on expressive effect. Quality statements must distinguish frame inspection, normal-speed playback review, audio timing verification, and perceptual listening—explicitly leave unverified sensory dimensions blank or marked Unverified.

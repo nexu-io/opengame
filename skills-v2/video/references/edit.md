@@ -1,57 +1,57 @@
-# 共享修改流程
+# Shared Edit Workflow
 
-已有工程需要改变内容时使用本页：局部文字/样式、声音、模板替换内容，以及用户明确要求的大幅重编。沿用当前专业路线与质量标准；本页不增加一个选路入口。仅查看预览、复用下载链接、核验文件或导出已确认内容时，无需为此启动修改流程。
+Use this page whenever an existing project needs content changes: localized copy/style edits, audio changes, template content replacement, or major restructuring explicitly requested by the user. Keep the active discipline track and quality standards—this page does not add a separate routing entry. Do not invoke this edit workflow merely to view previews, reuse download links, verify files, or export already-confirmed content.
 
-## 确定本轮变化与保持项
+## Define This Round's Changes and Preserved Items
 
-从当前请求、已确认决定和实际工程中确定：修改对象与时间范围、预期结果、必须保持的内容、必要的连带影响。复用已有 STATE 或会话记录，简单改字用一句话即可，不要求逐次填写表格或重新做创作简报。记录放在活动工程之外。
+Determine from the current request, confirmed decisions, and actual project files: the edit targets and time span, expected result, content that must stay preserved, and necessary knock-on effects. Reuse the existing STATE or conversation record—one sentence suffices for simple copy edits; do not require filling out tables or redoing the creative brief every round. Keep working records outside the active project.
 
-- “只改结尾文案”：定位结尾的实际实例；同一句话若在前段承担其他叙事职责，不能全局替换。若结尾由共享组件产生，按当前实现调整作用范围。
-- “换音乐，保留音效位置”：更换音乐来源并核对声画关系，保留约定的音效起点、素材裁切和动作锚点；画面锁定时不借机调整视觉。
-- “借鉴参考的色彩，保留动作”：只迁移被要求的样式，不因视频链接而改为复刻。用户随后明确改变结构时，更新受影响的保持项，保留仍有效的工程、品牌与无声等决定。
+- "Only change the ending copy": locate the actual instance at the end; if the same sentence plays another narrative role earlier, do not globally replace it. If the ending is rendered by a shared component, adjust scope according to the current implementation.
+- "Swap the music, keep SFX positions": replace the music source and re-check audiovisual relationships while preserving agreed SFX start points, asset trims, and motion anchors; when visuals are locked, do not alter visuals on the side.
+- "Borrow the reference's color palette, keep the motion": transfer only the requested styling—do not switch to full recreation just because a video link was provided. If the user later explicitly changes structure, update the affected preserved items while keeping still-valid project, brand, and silent-mode decisions intact.
 
-例子用于说明范围判断，不限定对象形式、镜头结构或实现手法。文字变长可能需要排版调整，时长变化可能影响相邻转场和声音；在已授权范围内处理必要依赖并说明实际影响，不能为形式上的“少改几行”留下坏结果。只有影响目标的重要歧义或需要扩大授权范围时才追问。
+These examples illustrate scope judgment—they do not constrain object form, shot structure, or implementation technique. Longer copy may require layout adjustments, and duration shifts may affect adjacent transitions and audio; handle necessary dependencies within the authorized scope and explain the actual impact rather than leaving broken results just to touch fewer lines. Ask follow-up questions only when a material ambiguity affects the goal or requires expanding authorization.
 
 ## Present the latest preview without switching chats
 
 Before the first content write and after the saved batch, apply the continuing-edit preview rules. Confirm the latest version and live content before recording display evidence. Only an explicit show-now request permits switching back for this turn. Explicit background requests take precedence.
 
-## 基于当前工程修改
+## Edit From the Current Project State
 
-先按 共享上下文 补齐本轮所需正文并完成读后决策边界，再检查目标工程、最新 revision 与受影响源文件。STATE 用于恢复决定，不能代替当前源文件。首次修改某对象时，留存足够的修改前证据：可用源文件片段、相关文件副本/哈希、时间线事件或对应画面；按风险选择，不要求每轮复制全工程。
+First load any required reference body from the shared context and complete the post-read decision boundary, then inspect the target project, latest revision, and affected source files. STATE restores prior decisions but cannot replace reading the current source files. Before modifying an object for the first time, keep sufficient before-edit evidence—source snippets, relevant file copies/hashes, timeline events, or corresponding frames—scaled to risk; do not copy the entire project every round.
 
-定位实际被引用的组件、素材、时间线和重复再现，注意共享样式、变量与父级变换的影响。涉及已生成的图片、视频、配音或抠图素材需要局部重做时，先通过 asset manage（或 assets use）`action="get"` 读取该素材版本的 `capabilityId`、`capabilityOptions`、`references` 与 `parentVersionId` 来源记录，仅对受影响片段传入原 `assetId` 与 `parentVersionId` 重新生成新版本并替换对应引用，严禁把未改动的镜头、Motion 动效或背景音乐推翻重做。对照预期范围形成必要的改动集合，再通过 [运行规范](workflow-production.md) 执行。保留其他已确认内容、源 ID、裁切和 Studio 编辑；不因换 Skill 重新套模板或另起工程。遇到 revision 冲突，读取真实差异后在新版本上重新形成修改，不把旧文件整体覆盖回去。
+Locate the actually referenced components, assets, timelines, and repeated recurrences, paying attention to shared styles, variables, and parent transforms. When generated image, video, voiceover, or cutout assets need localized regeneration, first call asset management (or asset usage) with `action="get"` to read that asset version's `capabilityId`, `capabilityOptions`, `references`, and `parentVersionId` provenance; regenerate only the affected clip by passing the original `assetId` and `parentVersionId` to produce a new version and swap the corresponding reference—never tear down and rebuild untouched shots, motion choreography, or background music. Form the required edit set against the planned scope, then execute through [Production Workflow](workflow-production.md). Preserve other confirmed content, source IDs, trims, and Studio edits; do not reapply a template or spin up a fresh project simply because a Skill changed. On revision conflict, read the real diff and re-derive the edits on top of the new revision instead of overwriting everything with stale files.
 
-### 大文件原地修改与保存前结构核对
+## In-Place Surgical Editing and Pre-Save Structure Checks
 
-修改体积较大或压缩为超长单行的 HTML、CSS、JS 源文件时，基于同一读取 revision 的原始字节，按唯一元素 ID 或精确原文本执行定向子串替换（逐处确认匹配次数恰好为 1）；不要整文件重敲重写，也不要先格式化重排再改（多余空白会影响行内排版并干扰差异核对）。
+When modifying large or minified single-line HTML, CSS, or JS source files, work from the raw bytes of the same read revision and perform targeted substring replacements anchored on unique element IDs or exact original text (confirming each target matches exactly once). Do not rewrite the whole file from scratch, and do not reformat or pretty-print before editing (extra whitespace affects inline layout and interferes with diff verification).
 
-所有原地改稿或模板改编在保存前，对照本次读取的同一 revision 基线核对**本轮授权改动范围之外**的结构保持情况：根 `index.html` 引用的 `data-composition-src` 文件清单不变；未被授权删除的场景分段 ID、动画目标和未替换元素 ID 保持完整；若在授权替换的媒体槽位子树、字幕轨与内联 `data:`/base64 载荷之外，主合成 `data-hf-id` 数量（当基线本身带有 `data-hf-id` 时）跌破原值 90%，或排除内联载荷后的非空白字节数跌破原值 70%，视为疑似误重写警报。触发警报时先核对真实差异：确认属于未授权的结构重写或删减，则丢弃该次改写并改用定向原地替换重做（最多重做 1 次；若受文件体量或工具限制仍无法通过，停止循环并向用户如实说明阻塞点）。
+Before saving any in-place edit or template adaptation, check structural preservation **outside this round's authorized edit scope** against the baseline from that same read revision: the list of `data-composition-src` files referenced in root `index.html` must remain unchanged; scene segment IDs, animation targets, and unreplaced element IDs not authorized for deletion must remain intact; outside authorized replacement media-slot subtrees, caption tracks, and inline `data:`/base64 payloads, treat it as a suspected accidental-rewrite alert if the primary composition's `data-hf-id` count (when the baseline carried `data-hf-id`) drops below 90% of baseline, or if non-whitespace byte count excluding inline payloads drops below 70% of baseline. When the alert triggers, inspect the real diff first: if unauthorized structural rewriting or pruning occurred, discard that rewrite and redo using targeted in-place replacement (at most 1 retry; if file size or tool limits still prevent passing, stop looping and report the exact blocker honestly to the user).
 
-## 验证目标变化，也验证保持项
+## Verify Both Target Changes and Preserved Items
 
-对照修改前后实际源文件与产物，回答两个问题：目标是否改变；约定保持的内容是否仍成立。发现范围外差异先查来源，修复本轮误改，不连带重做不相关内容。
+Compare actual before- and after-edit source files and outputs to answer two questions: did the target change as intended, and do the agreed preserved items still hold? When out-of-scope differences appear, trace their source and fix this round's unintended changes without rebuilding unrelated sections.
 
-根据变化选择证据，避免把每次修改扩成整片制作：
+Choose verification evidence proportional to the change so every edit does not expand into full-film production:
 
-| 改动影响 | 优先检查 |
+| Edit Impact | Priority Checks |
 | --- | --- |
-| 文字、颜色、布局 | 对应时刻画面、可读性、共享样式的其他使用处，以及相邻镜头的起止状态 |
-| 动作、时长、镜头结构 | 修改区间的动态表现、进入与离开接点、后续时间偏移、声音锚点和总时长 |
-| 仅声音 | 画面源/时间线保持；实际音轨的素材、裁切、事件位置与试听；换音乐后检查原音效延续 |
-| 同一对象在后续镜头再现 | 修改后的内容与时间状态是否贯穿后续展示、预览和交付；缩略图相同不能证明动作已延续 |
+| Copy, color, layout | Frames at edited timestamps, readability, other call sites of shared styles, and entry/exit states of adjacent shots |
+| Motion, duration, shot structure | Motion quality across the edited span, entry and exit handoffs, downstream time offsets, audio anchors, and total duration |
+| Audio only | Visual sources/timelines stay preserved; actual track assets, trims, event placement, and auditioning; verify original SFX survive a music swap |
+| Same object recurring in later shots | Confirm updated content and temporal state carry through downstream displays, previews, and delivery; identical thumbnails alone do not prove motion carried over |
 
-动作的起止、相位或可见完成时刻改变，或相关音轨（音乐、音效、旁白等）的来源、裁切、偏移改变时，受影响区间原有的声画同步结论失效；总时长相同也不能沿用。核对当前产物中的感知重点、实际声音事件及邻接转场，更新对应版本与证据。复核后关系仍成立可保留原音轨，不强制改音乐或重做全片。仅颜色、样式或整体增益变化未影响这些关系时，不因此重启编排；仍检查本轮实际影响。
+Whenever a motion's start, end, phase, or visible completion moment changes—or whenever a linked audio track (music, SFX, narration, etc.) changes source, trim, or offset—prior audiovisual sync conclusions for the affected span become invalid, even if total duration stays unchanged. Re-check perceived focal points, actual sound events, and adjacent transitions in the current output, and update the corresponding version and evidence. If the relationship still holds after re-checking, keep the original audio track without forcing a music swap or full rebuild. Color, styling, or overall gain changes that do not affect those timing relationships do not restart choreography, though their direct impact still gets checked.
 
-对完全锁定的源文件，可用字节或哈希核对；引擎缓存、历史记录及自动补写 ID 与内容变化分开说明，不能把全部差异一概排除。调整过的文件也要核对未授权变化；只检查“改动文件名单”不足以证明局部性。技术 lint 不替代画面、动态或声音检查；检查能力不足时标明具体缺口。
+For fully locked source files, byte or hash checks can confirm preservation; document engine caches, history metadata, and auto-populated IDs separately from content changes rather than dismissing all diffs wholesale. Modified files must also be checked for unauthorized changes—checking only the "list of modified files" is not enough to prove locality. Technical lint does not replace visual, motion, or audio inspection; when inspection capabilities are limited, note the exact gap.
 
-沿用 [审片标准](review.md)，按影响应用 [制作决策](decisions.md) 与 [声音执行](sound.md)。已读正文直接使用，不为每一轮重读，也不为修改任务加载无关创作规范。
+Follow [Review Standards](review.md), and apply [Production Decisions](decisions.md) and [Sound Execution](sound.md) according to impact. Use reference bodies already read directly—do not re-read them every round or load unrelated creative specs for an edit task.
 
-## 让下一轮接着当前结果
+## Continue From the Current Result
 
-更新同一份简短记录：实际改了什么、仍有效的保持项、当前工程与 revision、已完成检查及未验证部分。下一轮只恢复当前需要的信息，不照抄过期源文件或失效的旧决定。
+Update the same concise record: what actually changed, preserved items still in force, current project and revision, checks completed, and unverified gaps. On the next round, restore only currently relevant information—do not copy forward stale source files or superseded decisions.
 
-用户要求交付时，按 [验证](verification.md) 对当前确认的版本导出。若已有导出，先核对其 job/revision 是否对应当前结果；修改后的请求不能误交旧成片，仅索取既有成片链接也不能触发新导出。核验实际文件，抽查修改位置及必要的后续再现，确保最新修改进入交付。
+When the user requests delivery, export the currently confirmed version per [Verification](verification.md). If an export already exists, first check whether its job/revision matches the current result; never hand back a stale render after an edit, and never trigger a new export when the user only requests an existing render's link. Verify the actual output file and spot-check edited timestamps plus necessary downstream recurrences to confirm the latest changes made it into delivery.
 
 ## Inline playback for an edit round
 

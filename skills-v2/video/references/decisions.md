@@ -1,75 +1,75 @@
-# 把导演判断落实到素材、时间和状态
+# Turning Directorial Judgment into Materials, Timing, and State
 
-用于材料与动作配合、截图、跨段复现、多段强 Motion，或已有展示感/状态回退问题的任务。复用动作脚本和审片记录，不新增必填表。它约束判断与实现的一致，不指定风格、镜头数、速度或具体转场。
+Use this guide for tasks involving material-to-motion pairing, screenshots, cross-segment object recurrence, multi-segment high-craft motion, or fixing slide-deck feel and state regressions. Reuse the existing action script and review notes instead of adding new mandatory tables. This enforces alignment between judgment and execution without dictating style, shot count, pace, or specific transitions.
 
-## 让材料支撑实际动作
+## Make Materials Support Actual Motion
 
-素材来源优先级、取得方式和可用性检查统一使用 [共享素材规范](../../media/references/materials.md)；本页负责材料与动作、时间及状态的配合。
+Asset source priority, acquisition methods, and availability checks are governed by [Shared Material Standards](../../media/references/materials.md); this page covers pairing materials with motion, timing, and state.
 
-围绕关键动态片段联合选择材料与实现：先确认素材可控制的对象、状态、视角与遮挡，用实际材料做成关键变化，再扩充其余素材。主体一致性是设计身份一致，不要求各镜头复用同一姿态；派生状态仍须核对身份与结构。真实结构动作需要相应分层/模型、状态或连续视频；材料不支持时换表达，并调整相关编排与时长。
+Select materials and implementation together around the key motion segments: confirm which objects, states, angles, and occlusions the assets actually let you control, build the key transformation with real assets first, and only then expand the remaining assets. Subject consistency means consistent design identity, not reusing the same pose across every shot; derived states must still be checked for identity and structure. True structural motion requires matching layers/models, states, or continuous video; when an asset cannot support the move, change the expression and adjust surrounding choreography and timing.
 
-在所选极端视角与最大尺度先验证表示方式：需要翻转或侧向展开的字形／构件，正面轮廓、镂空和厚边须连续；叠放平面切片在正面好看，不代表侧看仍成立。出现尖刺、内部面或错误镂空时，查轮廓填充、侧面边界和投影，而不是只改缓动。优先修正当前媒介的表示；必要时换可控材料或表达，不将真实3D设为所有任务的要求。
+Validate the representation at the chosen extreme angles and maximum scale first: glyphs or structural parts meant to flip or unfold sideways must keep continuous front outlines, cutouts, and thick edges—stacked flat slices that look clean head-on do not automatically hold up from the side. When spikes, internal faces, or broken cutouts appear, inspect contour fills, side boundaries, and projection instead of tweaking easing alone. Fix the representation within the current medium first; switch to controllable assets or another expression when needed, without making true 3D a requirement for every task.
 
-## 素材职责决定它如何占用时间
+## Asset Role Determines How It Occupies Time
 
-使用素材前明确它当前承担：事实证据、关系图解、主要表演、阅读内容，还是氛围。一个素材可以换职责，但新的职责需要在画面中成立。
+Before using an asset, clarify its current role: factual evidence, relational diagram, primary performance, reading material, or atmosphere. An asset can change roles, provided the new role holds up on screen.
 
-截图能证明界面存在，裁切能揭示原来不可见的重点；两张截图切换可以展示两个状态。若要声称“正在修改”“结果随操作改变”，画面还需要可追踪的变化证据。只有静态截图时，可选准确的局部重建、明确标注的概念图解、取得真实操作素材，或收窄主张；根据实际工具与授权选择。真实证据不必独占一整个功能章节。
+A screenshot proves an interface exists, and cropping can surface a previously hidden focal point; cutting between two screenshots displays two states. To claim "being edited" or "results update with interaction", the picture also needs traceable evidence of change. When only static screenshots are available, choose an accurate partial reconstruction, a clearly labeled conceptual diagram, real interaction capture, or a narrower claim—based on available tools and authorization. Real evidence does not have to monopolize an entire feature chapter.
 
-在粗稿中看截图从重点被识别，到下一次有效变化之间发生了什么。若既不增加可读信息，也不建立有意的期待、情绪或节奏，应缩短、重编上下文或换表达材料。不能仅因预计给该卖点七秒，就把静态画面推近七秒。此处七秒只是失败示例，不是时长阈值；复杂阅读任务也可能需要更长时间。
+In the rough cut, inspect what happens between the moment a screenshot's focal point is recognized and the next meaningful change. If that stretch adds neither readable information nor intentional anticipation, emotion, or rhythm, shorten it, rework the context, or swap the expressive material. Do not slow-zoom a static image for seven seconds just because a feature beat was budgeted seven seconds. Seven seconds here is a failure example, not a duration threshold—complex reading tasks may legitimately require more time.
 
-“不展示截图”本身不是目标。脱离截图后，如果只剩标题、任意圆点或装饰漂移，仍没有解决表达。
+"Not showing screenshots" is not a goal on its own. Removing a screenshot only to leave a title, arbitrary dots, or decorative drift still fails to solve the expression.
 
-## 在实现前解决内容、动作与时长的冲突
+## Resolve Content, Motion, and Duration Conflicts Before Implementation
 
-详细提示词也可能塞入超出片长的阅读、操作和转场。区分观众必须读清的主张、作为证据短暂出现的内容与不要求逐一识别的氛围细节，先为主张和关键视觉事件留足时间。读完一段之前又推入下一段，并不会因为每条都有动画而变得可读；同时显示多块文字也不自动节省理解时间。
+Even detailed prompts can pack more reading, interactions, and transitions than the runtime can carry. Distinguish claims the viewer must read clearly, brief evidentiary visuals, and atmospheric details not meant to be parsed individually; reserve time for core claims and key visual events first. Pushing in the next line before the viewer finishes reading the current one does not become readable just because every item animates; showing multiple text blocks simultaneously does not automatically reduce comprehension time either.
 
-核对现有脚本中的实际竞争：文字何时稳定、视线是否还在跟随主体、结果何时可辨。用户给了阅读公式就按其检查；通用创作依语言、字号和观看环境判断，不把某个英语阅读公式推广为所有片子的阈值。遇到不兼容的硬要求，先提出具体冲突及最小取舍；可自行决定的地方优先减少重复说明、压缩次要枚举或简化动作，不靠整体加速。BPM 网格组织动作重音，不能挤掉必要阅读，也不能代替真实音乐的乐句。
+Check actual competition inside the existing script: when text settles, whether the eye is still following the subject, and when results become legible. If the user gives a reading-speed formula, test against it; for general creation, judge by language, type size, and viewing context rather than turning one English reading formula into a universal threshold. When hard requirements conflict, raise the exact conflict and minimum trade-off first; where you have discretion, cut redundant phrasing, trim secondary lists, or simplify choreography rather than accelerating the entire film. A BPM grid organizes motion accents—it must not crowd out necessary reading or replace real musical phrasing.
 
-## 复现的是对象当前版本，不只是相同名字
+## Recurring Objects Must Show Their Current Version, Not Just the Same Name
 
-同一对象在修改、对照、总结或交付中再次出现时，明确它引用哪个状态。只记录影响理解的属性，如内容、相对布局、关键数值、选中项、形态，或本次改变的动作时长、顺序与声画关联；不要求把所有 CSS 都复制进表格。
+When the same object reappears in an edit, comparison, recap, or delivery shot, specify which state it references. Record only properties that affect comprehension—such as content, relative layout, key values, active selection, form, or changed motion duration, sequence, and audiovisual ties; do not copy all CSS into a table.
 
-程序化制作优先让这些语义属性来自同一个数据/组件/状态定义，再把它放进不同景别或版式。示意：
+In programmatic production, prefer deriving these semantic properties from one shared data/component/state definition, then placing it into different framings or layouts. Example:
 
 ```text
-object.initial = 初始内容与布局
-object.revised = 在 initial 上应用已展示的修改
+object.initial = initial content and layout
+object.revised = apply demonstrated edits onto initial
 resultView.render(object.revised, framing)
 ```
 
-具体引擎可用共享对象、渲染函数、组件参数、预合成或同一实例；不强制一套架构。不同镜头可以改变取景、整体缩放和环境，但不能因重写一个缩略图就把修改结果无意恢复。若需要撤销、换版本或回忆，给出可理解的依据。
+Depending on the engine, use a shared object, render function, component props, precomp, or the same instance—no single architecture is enforced. Different shots may change framing, overall scale, and environment, but rewriting a thumbnail must never unintentionally revert an earlier edit. If an undo, version switch, or flashback is intended, provide an understandable cue.
 
-核对实际的“修改落定帧”和“稍后再现帧”，必要时对齐对象局部、排除整体缩放，检查语义状态是否保留。相邻接点无缝不能证明十秒后的状态仍正确；源码参数一致也不能替代最终画面。
+Compare the actual "edit settled" frame against the "later recurrence" frame; align the object locally and factor out global scaling when needed to confirm semantic state persisted. Seamless adjacent handoffs do not prove state stayed intact ten seconds later, and matching source parameters cannot replace inspecting the rendered frames.
 
-检查方式跟随被修改的属性。布局和颜色可用成对帧；时长、节奏、动作顺序等时间状态，需要实际动态片段或可定位的事件回归。静态缩略图可以用于交付展示，但不能单独证明这些动态修改已延续。多个表现同一作品的播放视图应引用同一当前内容与时间状态，避免只共享字号/颜色、却另写一套旧动画。无需在成片里重复每个动作；按观看目的选择合适的再现，并保留足以验证关键修改的输出证据。
+Match the verification method to the modified property. Layout and color can be checked with frame pairs; temporal states such as duration, pacing, and motion sequence require real motion clips or targetable event regressions. Static thumbnails work for delivery displays, but they cannot alone prove dynamic edits carried forward. Multiple playback views representing the same work should reference the same current content and temporal state rather than sharing only font size/color while running a separate legacy animation. You do not need to replay every action in the final film—choose the recurrence that fits the viewing purpose and keep output evidence sufficient to verify key changes.
 
-## 整片粗稿查时间分配，不只查最精彩的段落
+## Check Time Allocation Across the Full Rough Cut, Not Just the Hero Moments
 
-粗稿可复用当前引擎，以低成本材质和少量细节呈现全片；主要动作和接点用实际时间表达，不用仅含终态的静态分镜代替。目标是便宜地改变结构，不是新增一套交付仪式。
+A rough cut can reuse the current engine to present the full runtime with low-cost materials and minimal detail; express major actions and junctions in real time instead of substituting static storyboards showing only end states. The goal is to make structural revisions cheap, not to invent an extra delivery ceremony.
 
-重点查较长、重复或已被指出平淡的区间：主要信息何时已建立；之后哪次变化继续推进观看；两者之间是否有实际阅读、期待、情绪或其他职责。若主要动作早已结束，只是在等章节时间耗尽，应调整这一段和相邻段的关系。不是把全片加速，也不是让所有对象永远运动。
+Focus inspection on long, repetitive, or flagged-as-flat stretches: when the main message is established, which subsequent change advances viewing, and whether the gap carries real reading, anticipation, mood, or another job. If the main action ended early and the shot is merely waiting for chapter time to expire, adjust that segment and its neighbors rather than speeding up the whole film or keeping every object perpetually moving.
 
-保留同一片子的不同组织方式：连续对象表演、剪辑蒙太奇、文字节奏、固定构图中的关系发展、真实操作等都可用。判断空间、尺度与时间变化是否来自内容，而非强行给每段分配一种特效。
+Keep diverse organizational approaches within the same piece: continuous object performance, montage editing, typographic rhythm, evolving relationships inside a locked frame, and live interactions are all valid. Judge whether shifts in space, scale, and time arise from content rather than forcing a distinct gimmick onto every segment.
 
-## 审片失败要回到具体实现
+## Trace Review Failures Back to Concrete Implementation
 
-只记录当前最影响目标的少量问题，用已有“观测→原因候选→修改→验证”记录推进。若已写“状态连续”，实际却回退，查再现对象的创建代码和状态来源；若已写“避免 PPT”，实际仍是长截图，查它被赋予的表达职责及粗稿时间分配。修改原因对应的表示或编排，再看实际输出。
+Record only the few issues that most affect the goal, advancing through the existing "observation -> candidate causes -> fix -> verification" log. If the script promises "state continuity" but state reverts on screen, inspect the recurring object's creation code and state source; if the goal is "avoid slide-deck feel" but long static screenshots remain, revisit the expressive role assigned to them and the rough-cut time allocation. Fix the representation or choreography behind the cause, then inspect actual output.
 
-修正预算优先用于本次核心质量问题。修字号、重叠、编码与工具警告是必要技术工作，但不证明主体发展、全片节奏或声画叙事已通过。不能把旧问题重命名为“克制”“阅读”“有意错拍”来回避证据；这些选择可以成立，但应有与委托一致的实际观看收益。
+Spend revision budget on this round's core quality issues first. Fixing font sizes, overlaps, encoding, and tool warnings is necessary engineering work, but it does not prove subject development, full-film pacing, or audiovisual storytelling passed. Do not relabel unresolved flaws as "restraint", "reading time", or "intentional offset" to evade evidence; those choices are valid only when they deliver real viewing value aligned with the brief.
 
-比较多版时保留有效变化，不为显得新颖全部重做。有实质收益就保留；同一错误没有新依据时先查日志、表示或工具能力，不在几个缓动值之间盲目循环。迭代上限依本次用户要求或任务预算，不把固定轮数设为所有创作的常规。
+When comparing versions, keep what worked instead of rebuilding everything from scratch to look novel. Retain genuine gains; when the same failure repeats without new evidence, check logs, representation, or tool capabilities rather than blindly cycling easing values. Cap iterations by the user's request or task budget—do not set a fixed round count as the default for all creation.
 
-## 从通过的原型扩成整片
+## Scale From an Approved Prototype to the Full Film
 
-保留已通过版本的实际文件、局部／全片时间映射及关键动作状态；扩片优先沿用有效实现，补相邻上下文和必要保持，不凭方案描述重新生成一段相似动画。因新的整体需要、明确问题或用户改意而调整已通过动作时，说明变化并复核影响区间。源码／时间一致用于防止回退，不能替代全片播放；配乐桥接、尾音和新混音另验，原型听感通过不自动覆盖新增音频。
+Preserve the approved version's actual files, local-to-global time mapping, and key motion states; when expanding to the full film, build directly on the working implementation and add neighboring context and required holds instead of regenerating a similar animation from a prose description. When overall film needs, clear defects, or changed user intent require adjusting an approved move, document what changed and re-check the affected span. Source/timing consistency prevents regressions but does not replace full-film playback; verify music bridges, tails, and new mixes separately—prototype audio approval does not automatically cover newly added audio.
 
-## 声画共用关键事件
+## Share Key Events Between Picture and Sound
 
-需要精确同步时，让相关动作和音效引用同一事件时间或从同一事件表生成，避免两份独立时间数字随修订漂移。事件应指向视觉感知重点；音频文件自身的起音偏移需另核对。音乐、预告声和跨段尾音可以不锁定动作起点，不强制每次变化卡拍。
+When precise synchronization is needed, have linked motion and SFX reference the same event timestamp or generate from the same event table so two independent numbers do not drift apart during revisions. Point events at the visual perceptual focal moment, and separately verify any attack offset inside the audio file itself. Music, anticipatory cues, and cross-segment tails do not need to lock to motion starts, and not every change needs to hit a beat.
 
-有意错位需要实际听看判断是否成立，不能仅凭合成代码把任何延迟解释为设计。当前能力不能审听时，完成可做的时序与技术验证，同时保留听感未知。
+Judge intentional offsets by actually watching and listening—never rationalize arbitrary delay as "intentional" from compositing code alone. When current capabilities cannot audition audio, complete all feasible timing and technical checks while marking auditory feel as unverified.
 
-## 依据与适用边界
+## Sources and Scope Boundaries
 
-整片粗稿用于提前检查时间、节奏与构图，参考 [School of Motion 的制作流程](https://schoolofmotion.com/blog/guide-completing-motion-design-project)。以时间线组织关联动作可使用当前引擎的既有能力，例如 [GSAP Timeline](https://gsap.com/docs/v3/GSAP/Timeline/)。上面的状态延续与失败诊断是针对实际错误归纳的通用实现建议，不是这些来源已证明本 Skill 有效果；仍须用实际产物验证。
+Using a full rough cut to check timing, pacing, and composition early references [School of Motion's production workflow](https://schoolofmotion.com/blog/guide-completing-motion-design-project). Organizing coupled actions on a timeline can use existing engine features such as [GSAP Timeline](https://gsap.com/docs/v3/GSAP/Timeline/). The state-continuity and failure-diagnosis advice above is general implementation guidance distilled from real defects, not evidence from those sources that this Skill guarantees quality—always verify against actual output.

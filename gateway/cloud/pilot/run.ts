@@ -43,6 +43,7 @@ import {
   formatTurnContext,
   pilotPublishInstructions,
   publishTurnAttachment,
+  resolveCloudTurnClarification,
   stripNul,
   turnOptions,
   type PilotContextProject,
@@ -905,6 +906,9 @@ export async function runPilotTurn(
       };
     };
 
+    const publish = publishTurnAttachment(turn);
+    const turnUserMessage = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
+
     // The turn context lists the active project first, then the conversation's most recently added other projects.
     const turnContext = async (current: PilotSession): Promise<string> => {
       const activeId = current.game?.gameId;
@@ -929,16 +933,21 @@ export async function runPilotTurn(
           : Promise.resolve(undefined),
         Promise.all(others.map(record => describeProject(record))),
       ]);
+      const clarification = resolveCloudTurnClarification(turn, {
+        hasActiveOrReferencedProjects: Boolean(activeContext) || listed.length > 0,
+        hasAttachments: Boolean(turnUserMessage?.attachments?.length),
+        hasPublishSelection: Boolean(publish),
+      });
       return formatTurnContext(
         conversationEntryMode(chat),
         activeContext,
         listed,
         turnOptions(turn),
+        clarification,
       );
     };
 
     // Step 2: the input. Attachments go into the session's project first, where Pilot reads them.
-    const publish = publishTurnAttachment(turn);
     const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
       const handed = deps.attachments ? await deps.attachments.handOver(current.game?.shelfProjectId) : undefined;
