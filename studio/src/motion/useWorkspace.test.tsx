@@ -659,6 +659,85 @@ it('sends raw persisted expectedTitle when renaming a localized sample project',
   expect(patchBodies[0]).toEqual({ title: 'My Film', expectedTitle: 'OpenMotion Sample Video' });
 });
 
+it('polls status while activeAgentTurn is active, refreshes catalog on unlock, and handles PROJECT_AGENT_ACTIVE 409 (OPEND-6424)', async () => {
+  vi.useFakeTimers();
+  try {
+    let activeAgentTurn: { chatId: string; state: 'running' | 'waiting' } | null = null;
+    let serverTitle = 'V7 Motion';
+    fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+      const parsed = new URL(url, location.origin);
+      if (parsed.pathname.endsWith('/project/status')) {
+        return Response.json({ ...status, projectTitle: serverTitle, activeAgentTurn });
+      }
+      if (parsed.pathname.endsWith('/projects') && !init?.method) {
+        return Response.json({ activeId: first, projects: [{ id: first, title: serverTitle }] });
+      }
+      if (parsed.pathname.endsWith(`/projects/${first}`) && init?.method === 'PATCH') {
+        if (activeAgentTurn) {
+          return Response.json(
+            { code: 'PROJECT_AGENT_ACTIVE', error: 'Super Agent is updating this project. Wait for the run to finish before renaming.', applied: false, activeAgentTurn },
+            { status: 409 },
+          );
+        }
+        const body = JSON.parse(String(init.body)) as { title: string; expectedTitle?: string };
+        if (body.expectedTitle !== serverTitle) {
+          return Response.json({ code: 'VERSION_CONFLICT', applied: false, details: { currentTitle: serverTitle } }, { status: 409 });
+        }
+        serverTitle = body.title;
+        return Response.json({ activeId: first, projects: [{ id: first, title: serverTitle }] });
+      }
+      return Response.json(status);
+    });
+
+    await mount(async () => {}, first);
+    expect(workspace.status?.activeAgentTurn).toBeNull();
+    // The Agent starts in another window, before this window's next idle status poll.
+    activeAgentTurn = { chatId: 'chat-1', state: 'running' };
+
+    // Rename attempted while agent is active gets 409 PROJECT_AGENT_ACTIVE without invoking the rename-conflict chooser.
+    const onConflict = vi.fn();
+    const onAgentActive = vi.fn();
+    let ok = true;
+    await act(async () => {
+      ok = await workspace.rename(first, 'Blocked Rename', { expectedTitle: 'V7 Motion', onConflict, suppressConflictError: true, onAgentActive });
+    });
+    expect(ok).toBe(false);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(onAgentActive).toHaveBeenCalledTimes(1);
+    expect(workspace.error).toBe('Super Agent is updating this project. Wait for the run to finish before renaming.');
+
+    await advance(0);
+    expect(workspace.status?.activeAgentTurn).toEqual(activeAgentTurn);
+
+    // Agent finishes (activeAgentTurn clears -> null) and updates title to V8 Motion; active polling detects unlock and refreshes catalog.
+    activeAgentTurn = null;
+    serverTitle = 'V8 Motion';
+    await advance(1800);
+    expect(workspace.status?.activeAgentTurn).toBeNull();
+    // The immediate catalog refresh is scheduled from inside the status timer.
+    await advance(1);
+    expect(workspace.projects[0]?.title).toBe('V8 Motion');
+
+    // A stale expected title after unlock is a real title conflict, not a soft lock.
+    await act(async () => {
+      ok = await workspace.rename(first, 'Local Draft', { expectedTitle: 'V7 Motion', onConflict, suppressConflictError: true, onAgentActive });
+    });
+    expect(ok).toBe(false);
+    expect(onAgentActive).toHaveBeenCalledTimes(1);
+    expect(onConflict).toHaveBeenCalledWith({ projectId: first, localTitle: 'Local Draft', cloudTitle: 'V8 Motion', expectedTitle: 'V7 Motion' });
+    expect(workspace.error).toBe('');
+
+    // Rename succeeds immediately after unlock.
+    await act(async () => {
+      ok = await workspace.rename(first, 'Unlocked Rename', { expectedTitle: 'V8 Motion' });
+    });
+    expect(ok).toBe(true);
+    expect(workspace.projects[0]?.title).toBe('Unlocked Rename');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('forwards details.currentTitle from a 409 VERSION_CONFLICT response and respects suppressConflictError (LOCK-04)', async () => {
   fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
     const parsed = new URL(url, location.origin);

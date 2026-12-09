@@ -1338,5 +1338,6 @@
   "Editable project open": "편집 가능한 프로젝트 열림",
   "Anyone with the link can watch the video preview in a browser.": "링크가 있는 사람은 누구나 브라우저에서 동영상 미리보기를 시청할 수 있습니다.",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "OpenDesign에 로그인하여 동영상 미리보기를 게시하고 공유 링크를 받으세요.",
-  "Publish preview & copy link": "미리보기 게시 및 링크 복사"
+  "Publish preview & copy link": "미리보기 게시 및 링크 복사",
+  "Finish an active conversation before starting another": "진행 중인 대화가 너무 많습니다. 하나가 끝난 뒤 새 대화를 시작하세요"
 }

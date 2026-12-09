@@ -21,11 +21,10 @@ import { resolveBrandAddresses } from '../../gateway/brand-network.ts';
 import { execute, pluginRoot } from '../../hyperframes.ts';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
-import type { AssetReadResult } from '../../shared/asset-library.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
-import type { MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
+import type { ExtractAssetReadJobResult, MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import type {
   BlobMetadata,
   StoragePort,
@@ -67,6 +66,7 @@ import {
 } from '../infra/queues.ts';
 import { jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
+  assetReadPreviewKey,
   assertTenantScopedKey,
   catalogBlobKey,
   derivedAssetKey,
@@ -104,6 +104,7 @@ const BLOB_GC_RETRY_MAX = 5;
 const BLOB_GC_RETRY_DELAY_MS = 150;
 const ASSET_READ_MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
 const ASSET_READ_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+const ASSET_READ_MAX_EDGE = 1024;
 
 function parsePositiveIntEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -2949,11 +2950,15 @@ export async function handleFreezeFrameJob(
   }
 }
 
-/** Offloaded MCP job: `extract_asset_read` — bounded PNG/WAV previews matching `gateway/asset-read.ts`. */
+/**
+ * Offloaded MCP job: `extract_asset_read` — bounded PNG/WAV previews matching `gateway/asset-read.ts`.
+ * The api has no FFmpeg, so it queues this job and waits. Previews go to derived storage keyed by the pinned
+ * version's bytes; the job returns only their keys so megabytes of media never pass through Redis.
+ */
 export async function handleExtractAssetReadJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['extract_asset_read'],
-): Promise<AssetReadResult> {
+): Promise<ExtractAssetReadJobResult> {
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-read-${payload.jobId}`);
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
@@ -2962,7 +2967,6 @@ export async function handleExtractAssetReadJob(
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     const rows = await deps.db
       .select({
-        assetId: assets.id,
         modality: assets.modality,
         version: assetVersions,
       })
@@ -2993,33 +2997,14 @@ export async function handleExtractAssetReadJob(
       throw new CloudError('STORAGE_ERROR', 'Pinned asset blob digest mismatch', { status: 500 });
     }
 
+    const isAudio = modality === 'audio';
     const times = modality === 'video' ? payload.timestamps ?? [0] : [0];
     const audioStart = payload.start ?? 0;
     const audioDuration = payload.duration ?? 10;
-    const result: AssetReadResult = {
-      assetId: payload.assetId,
-      versionId: payload.versionId,
-      modality,
-      version: {
-        id: version.id,
-        createdAt: version.createdAt.getTime(),
-        source: version.source,
-        filename: version.filename,
-        mimeType: version.mimeType,
-        bytes: Number(version.sizeBytes),
-        sha256: version.sha256,
-        references: Array.isArray(version.references) ? version.references : [],
-        ...(version.width ? { width: version.width } : {}),
-        ...(version.height ? { height: version.height } : {}),
-        ...(version.durationSec ? { duration: version.durationSec } : {}),
-      },
-      previews: [],
-      content: [],
-    };
+    const previews: ExtractAssetReadJobResult['previews'] = [];
 
     let totalBytes = 0;
     for (const [index, timestamp] of times.entries()) {
-      const isAudio = modality === 'audio';
       const outPath = path.join(workDir, `${index}.${isAudio ? 'wav' : 'png'}`);
       const args = [
         '-v',
@@ -3037,7 +3022,7 @@ export async function handleExtractAssetReadJob(
               '-frames:v',
               '1',
               '-vf',
-              "scale=w='min(1024,iw)':h='min(1024,ih)':force_original_aspect_ratio=decrease",
+              `scale=w='min(${ASSET_READ_MAX_EDGE},iw)':h='min(${ASSET_READ_MAX_EDGE},ih)':force_original_aspect_ratio=decrease`,
             ]),
         '-fs',
         String(ASSET_READ_MAX_PREVIEW_BYTES),
@@ -3048,35 +3033,41 @@ export async function handleExtractAssetReadJob(
       if (cmd.code !== 0) {
         throw new CloudError('INVALID_ARGUMENT', 'Asset preview could not be decoded', { status: 400 });
       }
-      const outStat = await stat(outPath);
+      // FFmpeg exits cleanly without output when the requested time is past the last frame or sample.
+      const outStat = await stat(outPath).catch(() => null);
+      if (!outStat) {
+        throw new CloudError('INVALID_ARGUMENT', 'Asset preview has nothing to decode at the requested time', { status: 400 });
+      }
       totalBytes += outStat.size;
       if (outStat.size <= 0 || outStat.size > ASSET_READ_MAX_PREVIEW_BYTES || totalBytes > ASSET_READ_MAX_TOTAL_BYTES) {
         throw new CloudError('INVALID_ARGUMENT', 'Asset read preview exceeds byte cap', { status: 413 });
       }
       const previewMedia = await probe(outPath);
-      const data = (await readFile(outPath)).toString('base64');
-      result.previews.push({
+      const bytes = await readFile(outPath);
+      const previewKey = createHash('sha256')
+        .update(JSON.stringify(isAudio
+          ? { kind: 'audio', start: audioStart, duration: audioDuration }
+          : { kind: modality, maxEdge: ASSET_READ_MAX_EDGE, ...(modality === 'video' ? { timestamp } : {}) }))
+        .digest('hex')
+        .slice(0, 16);
+      const key = assetReadPreviewKey(payload.workspaceId, version.sha256, `${previewKey}.${isAudio ? 'wav' : 'png'}`);
+      await deps.storage.putObject(key, bytes, previewMedia.mimeType, bytes.byteLength);
+      previews.push({
+        key,
         mimeType: previewMedia.mimeType,
-        bytes: outStat.size,
+        bytes: bytes.byteLength,
         ...(isAudio
           ? { start: audioStart, duration: previewMedia.durationSec }
           : { width: previewMedia.width, height: previewMedia.height }),
         ...(modality === 'video' ? { timestamp } : {}),
       });
-      result.content.push(
-        {
-          type: 'text',
-          text: `${payload.assetId}/${payload.versionId}: ${isAudio ? `audio from ${audioStart}s` : modality === 'video' ? `video frame at ${timestamp}s` : 'image preview'}`,
-        },
-        {
-          type: isAudio ? 'audio' : 'image',
-          mimeType: previewMedia.mimeType,
-          data,
-        },
-      );
     }
 
-    return result;
+    return { previews };
+  } catch (error) {
+    // BullMQ keeps only the message as failedReason; the api maps its leading code (asset-read-previews.ts).
+    if (isCloudError(error)) throw new Error(`${error.code}: ${error.message}`);
+    throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }

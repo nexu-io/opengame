@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { CloudError } from '../../contracts/errors.ts';
 import type { HistoryActorKind } from '../../db/schema/project-files.ts';
 import {
+  assertNoActiveAgentTurn,
   getAuthContext,
   type DisklessStudioDeps,
   type StudioVariables,
@@ -59,6 +60,7 @@ export function createStudioHistoryRoutes(deps: DisklessStudioDeps): Hono<{ Vari
   app.on('POST', ['/api/projects/:id/history/step', '/api/projects/:id/history/step-guarded'], async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => null)) as ({ direction?: unknown } & Partial<HistoryStepGuard>) | null;
     const rawDir = typeof body?.direction === 'string' ? body.direction.toLowerCase() : undefined;
     const direction =
@@ -93,6 +95,7 @@ export function createStudioHistoryRoutes(deps: DisklessStudioDeps): Hono<{ Vari
   app.post('/api/projects/:id/history/undo', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => ({}))) as { direction?: string };
     const writeToken = c.req.header('x-hyperframes-write-token');
 
@@ -105,6 +108,7 @@ export function createStudioHistoryRoutes(deps: DisklessStudioDeps): Hono<{ Vari
   app.post('/api/projects/:id/history/restore', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => ({}))) as {
       point?: string;
       targetVersionId?: string;

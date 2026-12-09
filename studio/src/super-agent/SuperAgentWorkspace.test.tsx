@@ -252,12 +252,48 @@ let root: Root;
 let originalFetch: typeof fetch;
 let originalEventSource: typeof EventSource | undefined;
 
+/**
+ * The per-test fetch mocks answer conversation creation and turns as separate requests. Since OPEND-6641 a new
+ * conversation's first message travels inside the create request (`turn`), and the server creates the conversation,
+ * then starts the turn, and returns the turn's error without keeping the conversation. This plays that server part
+ * on top of whichever mock a test installs, so each test keeps asserting the create and turn bodies it expects.
+ */
+function serveFirstTurnInCreate(mock: typeof fetch): typeof fetch {
+  const mocked = mock as unknown as ReturnType<typeof vi.fn>;
+  const implementation = typeof mocked.getMockImplementation === 'function' ? mocked.getMockImplementation() : undefined;
+  if (!implementation) return mock;
+  mocked.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.method === 'POST' && typeof init.body === 'string' && /\/super-agent\/chats$/.test(url.split('?')[0])
+      ? JSON.parse(init.body)
+      : undefined;
+    if (!body?.turn) return implementation(input, init);
+    const { turn, ...createBody } = body;
+    const created = await mock(input, { ...init, body: JSON.stringify(createBody) });
+    if (!created.ok) return created;
+    const { conversation } = await created.clone().json() as { conversation: SuperAgentChat };
+    const started = await mock(`${url.split('?')[0]}/${conversation.id}/turn`, { ...init, body: JSON.stringify(turn) });
+    if (!started.ok) return started;
+    const startedBody = await started.clone().json().catch(() => ({})) as { conversation?: SuperAgentChat };
+    return new Response(JSON.stringify({ conversation: startedBody.conversation ?? conversation, turnStarted: true }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    });
+  });
+  return mock;
+}
+
 beforeEach(() => {
   resetAccountHandoffSessions();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   originalFetch = globalThis.fetch;
+  let installedFetch = originalFetch;
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    get: () => installedFetch,
+    set: (value: typeof fetch) => { installedFetch = serveFirstTurnInCreate(value); },
+  });
   originalEventSource = globalThis.EventSource;
   MockEventSource.instances = [];
   (globalThis as any).EventSource = MockEventSource;
@@ -348,7 +384,7 @@ afterEach(() => {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith('motion.super-agent.read-result.')) localStorage.removeItem(key);
   }
-  globalThis.fetch = originalFetch;
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: originalFetch });
   (globalThis as any).EventSource = originalEventSource;
   vi.restoreAllMocks();
 });
@@ -519,6 +555,158 @@ it('keeps the account card retryable when continuing the conversation is rejecte
   expect(turnBodies[1].attachments).toEqual([]);
   // A retry replays the same logical continuation, so the gateway can deduplicate it.
   expect(turnBodies[1].requestId).toBe(turnBodies[0].requestId);
+});
+
+it('sends a new conversation and its first message in one request, and keeps the draft when the send is refused (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let refuse = true;
+  // A plain function, so the requests are seen exactly as the page sends them.
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST' && url.startsWith(`${SUPER_AGENT_API}/chats`)) {
+      const body = JSON.parse(String(init.body || '{}'));
+      requests.push({ url, body });
+      if (refuse) {
+        return new Response(JSON.stringify({ error: 'Finish an active conversation before starting another' }), {
+          status: 400, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const created: SuperAgentChat = {
+        ...sampleChat, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', state: 'running', artifacts: [], approvals: [],
+        activeArtifactId: undefined, messages: [{ id: 'u1', role: 'user', text: String((body.turn as { text?: string })?.text), createdAt: 1 }],
+      };
+      return new Response(JSON.stringify({ conversation: created, turnStarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const changeChat = vi.fn();
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <SuperAgentWorkspace
+          active chatId={null} onChatIdChange={changeChat}
+          onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  const editor = getComposerEditor(container);
+  await typeInComposer(editor, 'Make a platformer');
+  const send = () => container.querySelector<HTMLButtonElement>('.om-sa-composer button[type="submit"], .om-sa-composer button[aria-label="发送"]')!;
+  await act(async () => send().click());
+  await flush();
+
+  expect(requests).toHaveLength(1);
+  expect(requests[0].url).toBe(`${SUPER_AGENT_API}/chats`);
+  expect(requests[0].body.turn).toMatchObject({ text: 'Make a platformer', requestId: expect.any(String) });
+  // The refused send opens no conversation, keeps the draft, and names the cause.
+  expect(changeChat).not.toHaveBeenCalled();
+  expect(editor.textContent).toContain('Make a platformer');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('已有多个对话在进行，请等其中一个结束后再开始新对话'));
+
+  refuse = false;
+  await act(async () => send().click());
+  await flush();
+  expect(requests).toHaveLength(2);
+  expect(requests.every(request => !request.url.endsWith('/turn'))).toBe(true);
+  expect(changeChat).toHaveBeenCalledWith('cccccccc-cccc-4ccc-8ccc-cccccccccccc', true);
+});
+
+async function renderNewConversation(chatId: string | null, changeChat: (...args: unknown[]) => void) {
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace
+          active chatId={chatId} onChatIdChange={changeChat}
+          onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+}
+
+it('does not pull the user back to a first send that finishes after they opened another conversation (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  const createdId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  let release!: () => void;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input) === `${SUPER_AGENT_API}/chats`) {
+      await new Promise<void>(resolve => { release = resolve; });
+      const created: SuperAgentChat = { ...sampleChat, id: createdId, state: 'running', artifacts: [], approvals: [], activeArtifactId: undefined };
+      return new Response(JSON.stringify({ conversation: created, turnStarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const changeChat = vi.fn();
+  await renderNewConversation(null, changeChat);
+  await typeInComposer(getComposerEditor(container), 'Make a platformer');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+
+  await renderNewConversation(CHAT_ID, changeChat);
+  await act(async () => { release(); });
+  await flush();
+
+  expect(changeChat).not.toHaveBeenCalledWith(createdId, true);
+});
+
+it('does not restore a failed first send into the conversation the user opened meanwhile (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  let release!: () => void;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input) === `${SUPER_AGENT_API}/chats`) {
+      await new Promise<void>(resolve => { release = resolve; });
+      return new Response(JSON.stringify({ error: 'Finish an active conversation before starting another' }), {
+        status: 400, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  const changeChat = vi.fn();
+  await renderNewConversation(null, changeChat);
+  await typeInComposer(getComposerEditor(container), 'Make a platformer');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+
+  await renderNewConversation(CHAT_ID, changeChat);
+  await act(async () => { release(); });
+  await flush();
+
+  expect(getComposerEditor(container).textContent).not.toContain('Make a platformer');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Finish an active conversation before starting another'));
+});
+
+it('starts the first message itself when the server ignored it during a rolling deploy (OPEND-6641)', async () => {
+  clearSuperAgentCache();
+  const fallback = globalThis.fetch;
+  const createdId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST' && url.startsWith(`${SUPER_AGENT_API}/chats`)) {
+      const body = JSON.parse(String(init.body || '{}'));
+      posts.push({ url, body });
+      // An older server answers creation only, without `turnStarted`.
+      const conversation: SuperAgentChat = { ...sampleChat, id: createdId, state: url.endsWith('/turn') ? 'running' : 'idle', messages: [], artifacts: [], approvals: [], activeArtifactId: undefined };
+      return new Response(JSON.stringify({ conversation }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  await renderNewConversation(null, vi.fn());
+  await typeInComposer(getComposerEditor(container), 'Make a platformer');
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+  await flush();
+
+  expect(posts.map(post => post.url)).toEqual([`${SUPER_AGENT_API}/chats`, `${SUPER_AGENT_API}/chats/${createdId}/turn`]);
+  expect(posts[1].body).toEqual(posts[0].body.turn);
 });
 
 it('republishes the same target once after signing in from the publish card', async () => {
@@ -2564,7 +2752,9 @@ it('keeps the standalone TapTap preview and manual downloads with the new cloud 
       creates(body);
       chat.artifacts = [body.initialArtifact];
       chat.activeArtifactId = body.initialArtifact.id;
-      return Response.json({ conversation: chat });
+      // The first message starts in the same request (OPEND-6641).
+      if (body.turn) turns(body.turn);
+      return Response.json({ conversation: chat, ...(body.turn ? { turnStarted: true } : {}) });
     }
     if (url === chatPath + '/' + chat.id + '/turn') {
       turns(JSON.parse(String(init?.body)));

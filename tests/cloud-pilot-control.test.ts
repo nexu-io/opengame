@@ -2193,11 +2193,13 @@ async function withTwoCloudPods(
     replicaB: SuperAgentConversations;
     clusterA: ReturnType<ReturnType<typeof createMemorySuperAgentClusterHub>['replica']>;
     clusterB: ReturnType<ReturnType<typeof createMemorySuperAgentClusterHub>['replica']>;
+    hub: ReturnType<typeof createMemorySuperAgentClusterHub>;
     turns: ReturnType<typeof sharedTurns>;
     conversations: ReturnType<typeof sharedConversations>;
     runtimeFor: (sessionKey: string) => any;
     grants: PilotGrants & { openedSessions: string[]; adoptedSessions: string[] };
   }) => Promise<void>,
+  options: SuperAgentConversations['options'] = {},
 ) {
   const savedEnv = { ...process.env };
   process.env.APP_DEPLOYMENT_MODE = 'cloud';
@@ -2255,10 +2257,10 @@ async function withTwoCloudPods(
   setSuperAgentCluster(storeB.directory, clusterB.forOwner(CLUSTER_TEST_OWNER));
   setSuperAgentPilotAccessResolver(storeB.directory, accessFor);
 
-  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60 });
-  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60 });
+  const replicaA = new SuperAgentConversations(storeA, { pilotStopConfirmMs: 60, ...options });
+  const replicaB = new SuperAgentConversations(storeB, { pilotStopConfirmMs: 60, ...options });
   try {
-    await run({ replicaA, replicaB, clusterA, clusterB, turns, conversations, runtimeFor, grants });
+    await run({ replicaA, replicaB, clusterA, clusterB, hub, turns, conversations, runtimeFor, grants });
   } finally {
     await replicaA.close();
     await replicaB.close();
@@ -2327,6 +2329,84 @@ test('multi-replica (OPEND-6159): single Pilot stream, live cross-replica SSE ch
       subBefore.res.end();
       subMidTurn.res.end();
       assert.equal((replicaB as any).remoteMirrors.size, 0, 'closing all local SSE listeners releases the Redis stream subscription');
+    });
+  })));
+
+test('multi-replica (OPEND-6672): a subscriber that joined while idle learns how the turn ended after the holder\'s packets stop', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      // The browser subscribes on Replica B while the conversation is idle.
+      const sub = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, sub.res as any);
+
+      await replicaA.start(chat.id, { requestId: 'req-1', text: 'Build a maze' }, runtimeFor('sess-a'));
+      const req = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(req), 'Replica A holds the turn');
+      pilot.emit(reply('1', 'Maze ready.'));
+      await until(
+        () => foldStreamFrames(sub.frames).state === 'running' && sub.frames.some(frame => frame.data.includes('Maze ready.')),
+        'Replica B mirrors the running turn',
+      );
+
+      // The Redis subscription drops: Replica A's later packets, including the final one, never reach Replica B.
+      const mirror = (replicaB as any).remoteMirrors.get(chat.id);
+      await (await mirror.unsubscribePromise)();
+      pilot.finish(req, 'completed');
+      assert.equal((await replicaA.waitForChat(chat.id)).state, 'idle');
+
+      await until(
+        () => foldStreamFrames(sub.frames).state === 'idle',
+        'Replica B reads the finished turn from the stored conversation instead of showing it running forever',
+      );
+      sub.res.end();
+    }, { clusterReconcileMs: 100 });
+  })));
+
+test('multi-replica (OPEND-6672): after the Pub/Sub connection comes back, a subscriber that missed a whole turn reads it from storage', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB, hub, runtimeFor }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      const sub = closeableStreamRecorder();
+      await replicaB.subscribe(chat.id, sub.res as any);
+
+      // Replica B loses its Pub/Sub connection before Replica A publishes anything for this turn.
+      const mirror = (replicaB as any).remoteMirrors.get(chat.id);
+      await (await mirror.unsubscribePromise)();
+      await replicaA.start(chat.id, { requestId: 'req-1', text: 'Build a maze' }, runtimeFor('sess-a'));
+      const req = pilotInputRequestId(chat.id, 'req-1');
+      await until(() => pilot.inputs.has(req), 'Replica A holds the turn');
+      pilot.emit(reply('1', 'Maze ready.'));
+      pilot.finish(req, 'completed');
+      assert.equal((await replicaA.waitForChat(chat.id)).state, 'idle');
+      await delay(300);
+      assert.ok(!sub.frames.some(frame => frame.data.includes('Maze ready.')), 'nothing reached Replica B while disconnected');
+
+      hub.reconnect();
+      await until(
+        () => foldStreamFrames(sub.frames).messages.some(message => message.text.includes('Maze ready.')),
+        'Replica B shows the turn it missed once the connection is back',
+      );
+      assert.equal(foldStreamFrames(sub.frames).state, 'idle');
+      sub.res.end();
+    }, { clusterReconcileMs: 100 });
+  })));
+
+test('multi-replica (OPEND-6672): a browser that leaves while the conversation is read leaves no subscription behind', () =>
+  fixture(async storeA => fixture(async storeB => {
+    const pilot = new FakePilot();
+    await withTwoCloudPods(storeA, storeB, pilot, async ({ replicaA, replicaB }) => {
+      const chat = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+      const sub = closeableStreamRecorder();
+      const subscribed = replicaB.subscribe(chat.id, sub.res as any);
+      sub.res.end();
+      await subscribed;
+      assert.equal(sub.frames.length, 0);
+      assert.equal((replicaB as any).listeners.has(chat.id), false);
+      assert.equal((replicaB as any).remoteReconcilers.has(chat.id), false);
+      assert.equal((replicaB as any).remoteMirrors.has(chat.id), false);
     });
   })));
 

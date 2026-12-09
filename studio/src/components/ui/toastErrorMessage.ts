@@ -1,6 +1,9 @@
 import { isKnownMessage, sourceMessage } from '../../i18n/messages';
 import { parseAssetUploadMessage } from '../../i18n/assetUploadMessages';
 
+/** Shown for an error whose cause is not recognized. */
+export const TOAST_FALLBACK_MESSAGE = 'Action not completed. Please try again.';
+
 /** Toasts show recognized causes, never raw diagnostics or a details affordance. */
 export function toastErrorMessage(raw: string): string {
   const message = sourceMessage(raw);
@@ -36,5 +39,5 @@ export function toastErrorMessage(raw: string): string {
     return 'Changes could not be saved.';
   }
   if (isKnownMessage(message) && message.length <= 180 && !/\n|details|Something went wrong/i.test(message)) return message;
-  return 'Action not completed. Please try again.';
+  return TOAST_FALLBACK_MESSAGE;
 }

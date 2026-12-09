@@ -1338,5 +1338,6 @@
   "Editable project open": "Düzenlenebilir proje açık",
   "Anyone with the link can watch the video preview in a browser.": "Bağlantıya sahip herkes video önizlemesini tarayıcıda izleyebilir.",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "Video önizlemesini yayımlamak ve paylaşım bağlantısı almak için OpenDesign’da oturum açın.",
-  "Publish preview & copy link": "Önizlemeyi yayımla ve bağlantıyı kopyala"
+  "Publish preview & copy link": "Önizlemeyi yayımla ve bağlantıyı kopyala",
+  "Finish an active conversation before starting another": "Devam eden çok fazla konuşma var. Yeni bir konuşma başlatmadan önce birinin bitmesini bekleyin"
 }

@@ -2670,6 +2670,13 @@ export class SuperAgentConversations {
   private forceFullClusterSnapshot = new Set<string>();
   /** Ref-counted remote SSE mirrors on non-holder replicas while local browsers subscribe to `/events`. */
   private remoteMirrors = new Map<string, RemoteStreamMirror>();
+  /**
+   * Per-subscriber hooks that start the database reconcile poll of a conversation another replica runs.
+   * A mirrored running/waiting packet calls them, so a browser that subscribed while the conversation was
+   * idle still learns the outcome when the holder's packets stop (Redis drop, holder crash).
+   */
+  private remoteReconcilers = new Map<string, Set<() => void>>();
+  private releaseStreamReconnect?: () => void;
   private emitTimers = new Map<string, NodeJS.Timeout>();
   private heartbeatTimer: NodeJS.Timeout;
   /** Preference updates run one at a time so each merges onto the previous write. */
@@ -2701,6 +2708,11 @@ export class SuperAgentConversations {
     pilotStopConfirmMs?: number;
     /** The first delay before a failed conversation save of a running turn is retried; tests shorten it. */
     turnSaveRetryMs?: number;
+    /**
+     * How long a subscriber of a conversation another replica runs waits without its packets before reading
+     * the stored conversation; defaults to `CLUSTER_EXTERNAL_RECONCILE_MS`, tests shorten it.
+     */
+    clusterReconcileMs?: number;
   };
 
   constructor(store: WorkspaceStore, options: SuperAgentConversations['options'] = {}) {
@@ -2709,6 +2721,7 @@ export class SuperAgentConversations {
     this.stores = conversationStoresFor(this.store, this.root);
     const resolvedDir = path.resolve(this.store.directory);
     this.cluster = boundClusters.get(resolvedDir);
+    this.releaseStreamReconnect = this.cluster?.onStreamReconnect(() => this.reconcileRemoteSubscribers());
     this.pilotAccessForSession = boundPilotAccessResolvers.get(resolvedDir);
     this.options = options;
     this.heartbeatTimer = setInterval(() => {
@@ -3439,6 +3452,48 @@ export class SuperAgentConversations {
     return this.createChat(input, randomUUID(), evalSkillsVersion);
   }
 
+  /**
+   * Creates a conversation and starts its first turn in one request, so a first send that fails never leaves an
+   * empty conversation behind (OPEND-6641). Retrying with the same request IDs returns the conversation and turn
+   * the first attempt started. When the turn cannot start, the conversation is deleted if it still has no messages
+   * and no turn is running in it, and the turn's error is passed on.
+   */
+  async createAndStart(
+    input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
+    turn: SuperAgentTurnInput,
+    runtime: SuperAgentRuntimeContext,
+  ): Promise<SuperAgentChat> {
+    // A malformed message fails before a conversation is written.
+    validateTurnInput(turn);
+    const created = await this.create(input);
+    try {
+      return await this.start(created.id, turn, runtime);
+    } catch (error) {
+      await this.removeIfUnstarted(created.id, runtime.pilotAccess);
+      throw error;
+    }
+  }
+
+  private async removeIfUnstarted(id: string, pilotAccess?: Pick<PilotAccess, 'discard'>): Promise<void> {
+    // An earlier attempt of the same request may still be starting this conversation's turn.
+    if (this.starting.has(id) || this.active.has(id) || this.preparing.has(id)) return;
+    const chat = await this.readChat(id, false).catch(error => {
+      // Another attempt of the same request may already have removed it.
+      if ((error as Error).message !== 'CONVERSATION_NOT_FOUND') {
+        console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: it could not be read:`, error);
+      }
+      return null;
+    });
+    if (!chat || chat.messages.length || chat.queuedMessages?.length) return;
+    if (await this.turns.heldElsewhere(id).catch(() => true)) {
+      console.warn(`[super-agent] Kept conversation ${id} after its first turn failed: another process may be starting it`);
+      return;
+    }
+    await this.remove(id, pilotAccess).catch(error => {
+      console.warn(`[super-agent] Could not remove conversation ${id} after its first turn failed:`, error);
+    });
+  }
+
   private async createChat(
     input: NonNullable<Parameters<SuperAgentConversations['create']>[0]>,
     id: string,
@@ -3498,6 +3553,38 @@ export class SuperAgentConversations {
     this.syncProjectDir(chat);
     await this.saveChat(chat, { created: true });
     return chat;
+  }
+
+  /**
+   * Returns the live running/waiting Super Agent turn targeting a Motion project, if any
+   * (local desktop parity for OPEND-6424 soft lock).
+   */
+  findActiveMotionProjectTurn(projectId: string): { chatId: string; state: 'running' | 'waiting' } | null {
+    if (!projectId) return null;
+    for (const active of this.active.values()) {
+      if (active.stopped) continue;
+      const state = active.chat.state;
+      if (state !== 'running' && state !== 'waiting') continue;
+      const hasArtifact = active.chat.artifacts.some(
+        item => item.kind === 'motion-project' && item.projectId === projectId,
+      );
+      let hasLatestUserAttachment = false;
+      if (!hasArtifact) {
+        for (let i = active.chat.messages.length - 1; i >= 0; i -= 1) {
+          const msg = active.chat.messages[i];
+          if (msg.role === 'user') {
+            hasLatestUserAttachment = Boolean(
+              msg.attachments?.some(att => att.kind === 'motion-project' && att.id === projectId),
+            );
+            break;
+          }
+        }
+      }
+      if (hasArtifact || hasLatestUserAttachment) {
+        return { chatId: active.chat.id, state };
+      }
+    }
+    return null;
   }
 
   private async renameChatGame(chat: SuperAgentChat, title: string) {
@@ -4201,9 +4288,25 @@ export class SuperAgentConversations {
       },
       () => {
         if (this.remoteMirrors.get(id) === mirror) this.remoteMirrors.delete(id);
+        // Without the subscription nothing arrives from the holder; the reconcile poll reads the stored
+        // conversation and subscribes again.
+        this.ensureRemoteReconcile(id);
       },
     );
     return mirror;
+  }
+
+  /** Starts the reconcile poll of every local subscriber of a conversation this replica does not run. */
+  private ensureRemoteReconcile(id: string): void {
+    for (const ensureReconcile of this.remoteReconcilers.get(id) ?? []) ensureReconcile();
+  }
+
+  /** The stream subscriptions came back after a disconnect: whatever was published meanwhile is lost. */
+  private reconcileRemoteSubscribers(): void {
+    for (const id of this.remoteReconcilers.keys()) {
+      this.ensureRemoteReconcile(id);
+      void this.cluster?.requestStreamSync(id).catch(() => {});
+    }
   }
 
   private releaseRemoteMirrorIfUnused(id: string): void {
@@ -4238,6 +4341,8 @@ export class SuperAgentConversations {
         mirror.lastSyncReqAt = now;
         void this.cluster?.requestStreamSync(id).catch(() => {});
       }
+      // Another replica is publishing this conversation; if the requested snapshot is lost too, the poll catches up.
+      this.ensureRemoteReconcile(id);
       return;
     }
 
@@ -4250,10 +4355,14 @@ export class SuperAgentConversations {
     localSnapshot.intent = inferSuperAgentIntent(localSnapshot);
     this.syncProjectDir(localSnapshot);
     this.deliverLocalStream(id, localSnapshot);
+    if (localSnapshot.state === 'running' || localSnapshot.state === 'waiting') this.ensureRemoteReconcile(id);
   }
 
   async subscribe(id: string, res: ServerResponse): Promise<void> {
     const snapshot = await this.get(id);
+    // The browser left while the conversation was read: its close event has already fired.
+    if (res.destroyed) return;
+    const reconcileMs = this.options.clusterReconcileMs ?? CLUSTER_EXTERNAL_RECONCILE_MS;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -4291,9 +4400,11 @@ export class SuperAgentConversations {
       externalPoll = setTimeout(() => {
         externalPoll = undefined;
         if (res.destroyed || this.active.has(id)) return;
+        // The stream subscription failed earlier; try again.
+        if (this.cluster && !this.remoteMirrors.has(id)) this.ensureRemoteMirror(id);
         const activeMirror = this.remoteMirrors.get(id);
-        if (this.cluster && activeMirror && Date.now() - activeMirror.lastPacketAt < CLUSTER_EXTERNAL_RECONCILE_MS) {
-          scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+        if (this.cluster && activeMirror && Date.now() - activeMirror.lastPacketAt < reconcileMs) {
+          scheduleExternalPoll(reconcileMs);
           return;
         }
         void this.readChat(id, false)
@@ -4302,7 +4413,7 @@ export class SuperAgentConversations {
             const activeExternally = latest.state === 'running' || latest.state === 'waiting';
             if (this.cluster) {
               const latestMirror = this.remoteMirrors.get(id);
-              if (!latestMirror || Date.now() - latestMirror.lastPacketAt >= CLUSTER_EXTERNAL_RECONCILE_MS) {
+              if (!latestMirror || Date.now() - latestMirror.lastPacketAt >= reconcileMs) {
                 if (latest.updatedAt > lastUpdatedAt || latest.state !== lastState) {
                   lastUpdatedAt = latest.updatedAt;
                   lastState = latest.state;
@@ -4310,7 +4421,7 @@ export class SuperAgentConversations {
                 }
                 if (activeExternally) void this.cluster.requestStreamSync(id).catch(() => {});
               }
-              if (activeExternally) scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+              if (activeExternally) scheduleExternalPoll(reconcileMs);
               return;
             }
             if (latest.updatedAt !== lastUpdatedAt || latest.state !== lastState) {
@@ -4324,12 +4435,25 @@ export class SuperAgentConversations {
           })
           .catch(() => {
             if (!res.destroyed && !this.active.has(id)) {
-              scheduleExternalPoll(this.cluster ? CLUSTER_EXTERNAL_RECONCILE_MS : 3000);
+              scheduleExternalPoll(this.cluster ? reconcileMs : 3000);
             }
           });
       }, delayMs);
       externalPoll.unref();
     };
+    // A conversation that starts running on another replica after this subscription opened reaches this
+    // replica only as mirrored packets; those packets start the same reconcile poll.
+    const ensureReconcile = () => {
+      if (!externalPoll) scheduleExternalPoll(reconcileMs);
+    };
+    if (this.cluster) {
+      let reconcilers = this.remoteReconcilers.get(id);
+      if (!reconcilers) {
+        reconcilers = new Set();
+        this.remoteReconcilers.set(id, reconcilers);
+      }
+      reconcilers.add(ensureReconcile);
+    }
     if (!this.active.has(id) && (snapshot.state === 'running' || snapshot.state === 'waiting')) {
       if (this.cluster) {
         if (!mirror?.lastEventId) {
@@ -4337,13 +4461,18 @@ export class SuperAgentConversations {
             ?.then(() => this.cluster?.requestStreamSync(id))
             .catch(() => {});
         }
-        scheduleExternalPoll(CLUSTER_EXTERNAL_RECONCILE_MS);
+        scheduleExternalPoll(reconcileMs);
       } else {
         scheduleExternalPoll(1000);
       }
     }
     const detach = () => {
       stopExternalPoll();
+      const reconcilers = this.remoteReconcilers.get(id);
+      if (reconcilers) {
+        reconcilers.delete(ensureReconcile);
+        if (!reconcilers.size) this.remoteReconcilers.delete(id);
+      }
       const current = this.listeners.get(id);
       if (current) {
         current.delete(res);
@@ -4868,7 +4997,11 @@ export class SuperAgentConversations {
           // Images are shown to the model only when it takes them; otherwise they stay files the Agent can use.
           const showImages = preparedAttachments.hasImages
             && await this.cloudModelTakesImages(client ?? pilotClient(), chat.model, startingPilot?.abort.signal);
-          pilotAttachmentList = { handOver: projectId => preparedAttachments.handOver({ projectId, showImages }) };
+          pilotAttachmentList = {
+            hasFiles: preparedAttachments.hasFiles,
+            conversationProject: () => this.conversationAttachmentProject(id),
+            handOver: target => preparedAttachments.handOver({ ...(target ? { target } : {}), showImages }),
+          };
           motionTitles = preparedAttachments.motionTitles;
         }
       } else {
@@ -6693,6 +6826,13 @@ export class SuperAgentConversations {
         }
       },
     };
+  }
+
+  /** The Shelf project of a conversation's own attachments, for a cloud conversation without a game (OPEND-6562). */
+  private async conversationAttachmentProject(chatId: string): Promise<string> {
+    const shelf = this.shelfAttachmentStore();
+    if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
+    return shelf.conversationProject(chatId);
   }
 
   /**
@@ -11444,6 +11584,7 @@ export class SuperAgentConversations {
   async close(): Promise<void> {
     for (const { abort } of this.startingPilot.values()) abort.abort();
     clearInterval(this.heartbeatTimer);
+    this.releaseStreamReconnect?.();
     await Promise.all(
       [...this.active.entries()].map(([id, active]) => this.pilotInputRunning(active)
         // Pilot keeps running the input; the turn is picked up again after the restart (OPEND-6093).

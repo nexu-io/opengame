@@ -23,6 +23,8 @@ import {
 import { projects } from '../../src/db/schema/projects.ts';
 import { cancelChannel, jobChannel, projectChannel } from '../../src/infra/redis.ts';
 import {
+  assetReadPreviewKey,
+  derivedAssetKey,
   exportKey,
   thumbnailKey,
   uploadLicenseStagingKey,
@@ -132,6 +134,8 @@ class MemoryStorage implements StoragePort {
   }
 
   async deletePrefix(prefix: string): Promise<number> {
+    // Same contract as StorageService.deletePrefix: only a scoped folder ending in '/'.
+    if (!prefix.endsWith('/')) throw new Error('deletePrefix requires a safe scoped trailing-slash prefix');
     let deleted = 0;
     for (const key of [...this.objects.keys()]) {
       if (key.startsWith(prefix)) {
@@ -586,9 +590,16 @@ describe('AssetLibraryService: Presigned Tickets, Confirm Ownership, URL Import 
       },
     });
     const service = new AssetLibraryService({ db, storage, library, queues: { enqueueMediaIngest: async () => ({}) as never } });
+    const readPreview = assetReadPreviewKey(WID_A, SHA_A, '0123456789abcdef.png');
+    const otherDerived = derivedAssetKey(WID_A, SHA_A, 'sprite.jpg');
+    await storage.putObject(readPreview, Buffer.from('frame'), 'image/png');
+    await storage.putObject(otherDerived, Buffer.from('sprite'), 'image/jpeg');
 
     const deleted = await service.deleteAsset(authFor(), AID_A, { permanent: true });
     assert.equal(deleted.decrementedBlobs, 1, 'only the version still in S3 holds a blob reference');
+    // Blob GC never sees library files, so the read previews stored for their bytes go with them (OPEND-6565).
+    assert.equal(await storage.headObject(readPreview), null);
+    assert.ok(await storage.headObject(otherDerived));
     const tombstones = ops.filter((o) => o.op === 'insert' && o.table === libraryShelfTombstones).map((o) => o.values as Record<string, unknown>);
     assert.deepEqual(tombstones.map((row) => [row.shelfProjectId, row.shelfPath, row.shelfEtag]), [
       [own.projectId, own.path, own.etag],

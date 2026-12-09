@@ -1338,5 +1338,6 @@
   "Editable project open": "編集可能なプロジェクトを表示中",
   "Anyone with the link can watch the video preview in a browser.": "リンクを知っている人は、ブラウザーで動画のプレビューを視聴できます。",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "OpenDesign にログインして動画のプレビューを公開し、共有リンクを取得できます。",
-  "Publish preview & copy link": "プレビューを公開してリンクをコピー"
+  "Publish preview & copy link": "プレビューを公開してリンクをコピー",
+  "Finish an active conversation before starting another": "進行中の会話が多すぎます。いずれかが終わってから新しい会話を始めてください"
 }

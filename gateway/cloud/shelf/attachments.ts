@@ -12,8 +12,10 @@
  * ID, which Shelf keeps idempotent (OPEND-6399). Each upload records where its file is, so files written earlier
  * stay readable if the rule changes.
  *
- * Pilot reads attachments only from the project its session is bound to (`shelf://` references, Pilot SDK 0.3.0),
- * so before a turn the attachments it uses are copied into the game's project under `SHELF_ATTACHMENTS_DIR`.
+ * Pilot reads attachments only from a project mounted into its session (`shelf://` references), so before a turn
+ * the attachments it uses are copied under `SHELF_ATTACHMENTS_DIR` of the game's project, or, in a conversation
+ * without a game, of the conversation's own attachments project (OPEND-6562). The workspace's attachments project
+ * is never mounted: it holds every conversation's uploads.
  */
 import { createHash } from 'node:crypto';
 import type { AttachmentFile, AttachmentLocation, AttachmentStore } from '../../super-agent-attachments.ts';
@@ -30,6 +32,11 @@ export const ATTACHMENT_MESSAGES = {
 /** The Shelf create request ID of a workspace's attachments project; a retried create never makes two. */
 export function attachmentProjectRequestId(workspaceKey: string): string {
   return `og-attachments:${workspaceKey}`;
+}
+
+/** The Shelf create request ID of one conversation's attachments project (OPEND-6562). */
+export function conversationAttachmentProjectRequestId(workspaceKey: string, chatId: string): string {
+  return `og-chat-attachments:${workspaceKey}:${chatId}`;
 }
 
 /** The path of an attachment file inside its project. */
@@ -61,10 +68,16 @@ export type ShelfAttachmentStore = AttachmentStore & {
   /** Where a stored file is and its size, or null when Shelf does not have it. */
   find(file: AttachmentFile, location?: AttachmentLocation): Promise<(ShelfLocation & { size: number }) | null>;
   /**
-   * Copies files into a game's project at `gameAttachmentPath(<path, or their own path>)`, so the Agent of a session
-   * bound to that project can read them. Files already there are not written again.
+   * Copies files into a game's project, or a conversation's attachments project, at
+   * `gameAttachmentPath(<path, or their own path>)`, so the Agent of a session that mounts that project can read
+   * them. Files already there are not written again.
    */
   copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
+  /**
+   * The Shelf project that holds the attachments of one conversation without a game (OPEND-6562): created on first
+   * use, and the same one on every replica after.
+   */
+  conversationProject(chatId: string): Promise<string>;
 };
 
 /** Keeps attachment bytes in the workspace's Shelf attachments project. */
@@ -131,6 +144,17 @@ export function shelfAttachmentStore(input: {
         const failure = shelfFailure(error);
         if (failure.message === 'UPLOAD_NOT_FOUND') return null;
         throw failure;
+      }
+    },
+    async conversationProject(chatId) {
+      try {
+        const created = await client.createProject({
+          requestId: conversationAttachmentProjectRequestId(workspaceKey, chatId),
+          title: 'OpenGame conversation attachments',
+        });
+        return created.projectId;
+      } catch (error) {
+        throw shelfFailure(error);
       }
     },
     async copyToGame(gameProjectId, files) {

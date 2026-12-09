@@ -1338,5 +1338,6 @@
   "Editable project open": "已打开可编辑工程",
   "Anyone with the link can watch the video preview in a browser.": "获得链接的人可以在浏览器中观看视频预览。",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "登录 OpenDesign 后发布视频预览，即可获得分享链接。",
-  "Publish preview & copy link": "发布预览并复制链接"
+  "Publish preview & copy link": "发布预览并复制链接",
+  "Finish an active conversation before starting another": "已有多个对话在进行，请等其中一个结束后再开始新对话"
 }

@@ -11,6 +11,7 @@ import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
   closed = false;
+  readyState = 0;
   onerror: (() => void) | null = null;
   listeners = new Map<string, ((event: MessageEvent) => void)[]>();
   constructor(readonly url: string) {
@@ -21,6 +22,7 @@ class FakeEventSource {
   }
   close() {
     this.closed = true;
+    this.readyState = 2;
   }
   emit(type: string, data: string, lastEventId: string) {
     for (const listener of this.listeners.get(type) ?? []) listener({ data, lastEventId } as MessageEvent);
@@ -95,5 +97,74 @@ describe('conversation stream', () => {
       setCachedCloudDisklessMode(null);
       clearSuperAgentCache();
     }
+  });
+
+  describe('a stream the server ended with an error status (OPEND-6672)', () => {
+    const conversationResponse = (status: number) =>
+      new Response(JSON.stringify(status === 200 ? { conversation: chat('Building', 1) } : { error: 'nope' }), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const failClosed = (source: FakeEventSource) => {
+      source.readyState = 2;
+      source.onerror?.();
+    };
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('subscribes again once the server answers, backing off while it does not', async () => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(conversationResponse(503))
+        .mockResolvedValueOnce(conversationResponse(200));
+      vi.stubGlobal('fetch', fetchMock);
+      const onError = vi.fn();
+      const unsubscribe = subscribeSuperAgentChat('chat-1', vi.fn(), onError);
+
+      failClosed(FakeEventSource.instances[0]);
+      expect(onError).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(FakeEventSource.instances).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(FakeEventSource.instances).toHaveLength(2);
+      expect(FakeEventSource.instances[1].url).toBe(FakeEventSource.instances[0].url);
+
+      unsubscribe();
+      expect(FakeEventSource.instances[1].closed).toBe(true);
+    });
+
+    it('does not subscribe again to a conversation that is gone or no longer readable', async () => {
+      for (const status of [401, 403, 404]) {
+        FakeEventSource.instances = [];
+        const fetchMock = vi.fn().mockResolvedValue(conversationResponse(status));
+        vi.stubGlobal('fetch', fetchMock);
+        const unsubscribe = subscribeSuperAgentChat('chat-1', vi.fn(), vi.fn());
+
+        failClosed(FakeEventSource.instances[0]);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(FakeEventSource.instances).toHaveLength(1);
+        unsubscribe();
+      }
+    });
+
+    it('leaves a stream the browser is still retrying alone, and stops retrying after unsubscribe', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(conversationResponse(200));
+      vi.stubGlobal('fetch', fetchMock);
+      const unsubscribe = subscribeSuperAgentChat('chat-1', vi.fn(), vi.fn());
+
+      FakeEventSource.instances[0].onerror?.();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      failClosed(FakeEventSource.instances[0]);
+      unsubscribe();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(FakeEventSource.instances).toHaveLength(1);
+    });
   });
 });

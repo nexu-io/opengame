@@ -662,13 +662,17 @@ describe('gamePublishStore', () => {
     setCachedCloudDisklessMode(true);
     try {
       const { startBackgroundSuperAgentTask } = await vi.importActual<typeof import('../backgroundSuperAgentTask')>('../backgroundSuperAgentTask');
-      createHostedChat.mockResolvedValue({ conversation: { id: 'hosted-repair' } });
-      startHostedTurn.mockResolvedValue({ conversation: { id: 'hosted-repair', state: 'running' } });
+      createHostedChat.mockResolvedValue({ conversation: { id: 'hosted-repair', state: 'running' } });
       const attachment = { kind: 'game-project', id: input.gameId, title: input.gameTitle, versionId: '17', publishTarget: 'playgama', publishAction: 'fix' } as const;
       const result = await startBackgroundSuperAgentTask({ title: 'repair', prompt: 'Fix the package', mode: 'game', attachments: [attachment], hiddenInstructions: 'client-only' });
       expect(result.ok).toBe(true);
-      expect(createHostedChat).toHaveBeenCalledWith({ title: 'repair', intent: 'game' });
-      expect(startHostedTurn).toHaveBeenCalledWith('hosted-repair', { requestId: expect.any(String), text: 'Fix the package', mode: 'game', attachments: [attachment] });
+      // The conversation and its first message go in one request (OPEND-6641).
+      expect(createHostedChat).toHaveBeenCalledWith({
+        title: 'repair',
+        intent: 'game',
+        turn: { requestId: expect.any(String), text: 'Fix the package', mode: 'game', attachments: [attachment] },
+      });
+      expect(startHostedTurn).not.toHaveBeenCalled();
     } finally {
       setCachedCloudDisklessMode(null);
     }

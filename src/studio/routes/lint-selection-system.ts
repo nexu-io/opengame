@@ -12,6 +12,7 @@ import { projectChannel, selectionChannel, workspaceCatalogChannel } from '../..
 import { isUuid } from '../../../shared/project-validation.ts';
 import { MOTION_RUNTIME_CONFIG_ROUTE } from '../../../shared/spa-routes.ts';
 import {
+  assertNoActiveAgentTurn,
   extractWildcardPath,
   getAuthContext,
   type DisklessStudioDeps,
@@ -525,9 +526,11 @@ export function createStudioSystemRoutes(deps: StudioSystemRouteDeps): Hono<{ Va
 
   app.post('/api/projects/:id/registry/install', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
+    const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = await c.req.json().catch(() => null);
     if (typeof body?.blockName !== 'string' || !body.blockName) return c.json({ error: 'blockName is required' }, 400);
-    return c.json(await installMotionComponent(auth, deps.files, c.req.param('id'), body.blockName,
+    return c.json(await installMotionComponent(auth, deps.files, projectId, body.blockName,
       { writeToken: createWriteToken(c.req.header('x-hyperframes-write-token')) }));
   });
 

@@ -90,3 +90,21 @@ it('keeps each lease until release and a replacement subscription survives an ou
   await releaseNext();
   assert.equal(unsubscribe.mock.callCount(), 2);
 });
+
+it('tells reconnect listeners when the subscriber connection is ready again, not on the first connect (OPEND-6672)', async t => {
+  const { bus } = fixture(t);
+  const sub = (bus as unknown as { sub: Redis }).sub;
+  const reconnected = t.mock.fn();
+  const failing = t.mock.fn(() => { throw new Error('listener failed'); });
+  const releaseFailing = bus.onReconnect(failing);
+  const release = bus.onReconnect(reconnected);
+  sub.emit('ready');
+  assert.equal(reconnected.mock.callCount(), 0);
+  sub.emit('ready');
+  assert.equal(failing.mock.callCount(), 1);
+  assert.equal(reconnected.mock.callCount(), 1);
+  release();
+  releaseFailing();
+  sub.emit('ready');
+  assert.equal(reconnected.mock.callCount(), 1);
+});

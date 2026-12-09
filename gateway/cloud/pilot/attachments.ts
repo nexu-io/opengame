@@ -2,11 +2,12 @@
  * Hands a cloud turn's attachments to Pilot (OPEND-6095).
  *
  * The Agent runs in a Pilot sandbox, so it cannot open the server paths a local Agent gets. Pilot reads files
- * only from the Shelf project its session is bound to, the game's project. So before the turn is sent:
- * - uploaded files and preview screenshots are copied into the game's project (`gameAttachmentPath`), and the
- *   turn's text lists each with its path there;
- * - images the turn's model can see are also passed as `shelf://` attachment references (Pilot SDK 0.3.0),
- *   within Pilot's limits; the others stay readable as files;
+ * only from the Shelf projects mounted into its session. So before the turn is sent:
+ * - uploaded files and preview screenshots are copied into the game's project (`gameAttachmentPath`), or, in a
+ *   conversation without a game, into the conversation's own attachments project, mounted read-only (OPEND-6562);
+ *   the turn's text lists each with its path in the sandbox;
+ * - images the turn's model can see are also passed as `shelf://` attachment references naming that sandbox path
+ *   under `/workspace/`, within Pilot's limits; the others stay readable as files;
  * - a file or folder of the game's project gives its path in the project the sandbox already mounts;
  * - a Motion project, and a Motion editor annotation, name the project by its ID, checked against the workspace's
  *   Motion projects, because they live in the cloud workspace, not in the sandbox: the Agent opens them with the
@@ -22,6 +23,7 @@ import type { AttachmentRef } from '@powerformer-internal/pilot-sdk';
 import { sanitizeBrowserAnnotation } from '../../../shared/preview-bridge.ts';
 import { isUuid } from '../../../shared/project-validation.ts';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
 
@@ -97,9 +99,15 @@ export type PilotAttachmentSources = {
    * Absent when the deployment keeps no cloud Motion projects.
    */
   motionProject?(projectId: string): Promise<{ title: string } | null>;
-  /** Copies files into a game's project at `gameAttachmentPath(<path, or their own path>)`. */
+  /** Copies files into a game's or a conversation's attachments project at `gameAttachmentPath(<path, or their own path>)`. */
   copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
 };
+
+/**
+ * Where a turn's files go: a project mounted into the turn's session, by its Shelf project and its sandbox directory
+ * (`projectMountPath`, with a trailing slash).
+ */
+export type AttachmentTarget = { shelfProjectId: string; mountDir: string };
 
 /** What a turn hands Pilot: the attachment list for the input text, and the images the model is shown. */
 export type PilotHandover = { text: string; attachments: AttachmentRef[] };
@@ -108,12 +116,14 @@ export type PilotHandover = { text: string; attachments: AttachmentRef[] };
 export type PilotTurnAttachments = {
   /** Whether the turn has a file the model could be shown as an image. */
   readonly hasImages: boolean;
+  /** Whether the turn has a stored file (upload, screenshot or library asset) to copy for the Agent. */
+  readonly hasFiles: boolean;
   /**
-   * Copies the turn's files into the game's project (`projectId`, the session's project) and returns what to send.
-   * Without a project the files cannot reach the Agent; the list then names them without a path. Images are shown
-   * to the model only when `showImages` is set.
+   * Copies the turn's files into `target`, a project mounted into the session, and returns what to send. Without a
+   * target the files cannot reach the Agent; the list then names them without a path. Images are shown to the model
+   * only when `showImages` is set.
    */
-  handOver(input: { projectId?: string; showImages: boolean }): Promise<PilotHandover>;
+  handOver(input: { target?: AttachmentTarget; showImages: boolean }): Promise<PilotHandover>;
   /** The workspace's titles of the attached Motion projects it checked, by project ID (OPEND-6673). */
   readonly motionTitles: ReadonlyMap<string, string>;
 };
@@ -358,10 +368,10 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
   return resolved;
 }
 
-/** Where a stored file is in the game's project, and whether the model is shown it; null when it is not there. */
+/** Where a stored file is in the sandbox, and whether the model is shown it; null when it is not there. */
 type Placed = Map<Stored, { path: string; shown: boolean }>;
 
-/** A stored file's entry fields: its path in the game's project, when it is there. */
+/** A stored file's entry fields: its path in the sandbox, when it is there. */
 function placedFields(file: Stored, placed: Placed): Entry {
   const at = placed.get(file);
   return at ? { path: at.path, ...(at.shown ? { shownToModel: true } : {}) } : {};
@@ -444,20 +454,22 @@ export async function preparePilotAttachments(
     item.kind === 'upload' || item.kind === 'asset' ? [item.file] : item.kind === 'annotation' && item.screenshot ? [item.screenshot] : []);
   return {
     hasImages: stored.some(file => MODEL_IMAGE_TYPES.has(file.mimeType)),
+    hasFiles: stored.some(file => file.shelf),
     motionTitles,
-    async handOver({ projectId, showImages }) {
-      const copied = projectId ? stored.filter(file => file.shelf) : [];
-      if (projectId && copied.length) {
-        await sources.copyToGame(projectId, copied.map(file => ({
+    async handOver({ target, showImages }) {
+      const copied = target ? stored.filter(file => file.shelf) : [];
+      if (target && copied.length) {
+        await sources.copyToGame(target.shelfProjectId, copied.map(file => ({
           from: file.shelf!,
           contentType: file.mimeType,
           ...(file.target ? { path: file.target } : {}),
         })));
       }
       const shown = showImages ? shownImages(copied) : new Set<Stored>();
+      // The path in the sandbox, so the Agent and Pilot find the file whichever projects the session mounts.
       const placed: Placed = new Map(copied.map(file => [
         file,
-        { path: gameAttachmentPath(file.target ?? file.shelf!.path), shown: shown.has(file) },
+        { path: `${target!.mountDir}${gameAttachmentPath(file.target ?? file.shelf!.path)}`, shown: shown.has(file) },
       ]));
       // Long texts (element markup, code, error lines) are cut until the list fits; no attachment is left out.
       let text = '';
@@ -467,7 +479,7 @@ export async function preparePilotAttachments(
       }
       const references = copied.filter(file => shown.has(file)).map((file): AttachmentRef => ({
         kind: 'image',
-        uri: `shelf://${placed.get(file)!.path}`,
+        uri: `shelf://${placed.get(file)!.path.slice(SANDBOX_WORKSPACE_ROOT.length + 1)}`,
         mimeType: file.mimeType,
         name: (file.target ?? file.shelf!.path).split('/').pop()!,
         ...(file.sizeBytes ? { sizeBytes: file.sizeBytes } : {}),

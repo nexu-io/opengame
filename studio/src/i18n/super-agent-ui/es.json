@@ -1344,5 +1344,6 @@
   "Editable project open": "Proyecto editable abierto",
   "Anyone with the link can watch the video preview in a browser.": "Cualquiera que tenga el enlace puede ver la vista previa del vídeo en el navegador.",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "Inicia sesión en OpenDesign para publicar la vista previa del vídeo y obtener un enlace para compartir.",
-  "Publish preview & copy link": "Publicar la vista previa y copiar el enlace"
+  "Publish preview & copy link": "Publicar la vista previa y copiar el enlace",
+  "Finish an active conversation before starting another": "Hay demasiadas conversaciones en curso. Espera a que termine una antes de empezar otra"
 }

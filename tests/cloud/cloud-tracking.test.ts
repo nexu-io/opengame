@@ -4937,6 +4937,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     const ports = createMcpDomainPorts({
       db: {} as Database,
       storage: {} as StoragePort,
+      queues: {} as never,
       config,
       runtimeRoot: process.cwd(),
       authStore: new InMemoryAuthStore(),
@@ -6603,6 +6604,7 @@ describe('local-agent UTM attribution for Cloud URLs', () => {
     const ports = createMcpDomainPorts({
       db: {} as Database,
       storage: {} as StoragePort,
+      queues: {} as never,
       config,
       runtimeRoot: process.cwd(),
       authStore: new InMemoryAuthStore(),

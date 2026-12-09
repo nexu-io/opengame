@@ -223,6 +223,16 @@ export function blobThumbnailsPrefix(workspaceId: string, sha256: string): strin
   return `workspaces/${workspaceId}/thumbnails/${sha256}/`;
 }
 
+/** Folder of the previews `extract_asset_read` stores for one version's bytes (inside the derived prefix). */
+export function assetReadPreviewPrefix(workspaceId: string, sha256: string): string {
+  return `${blobDerivedPrefix(workspaceId, sha256)}read/`;
+}
+
+export function assetReadPreviewKey(workspaceId: string, sha256: string, name: string): string {
+  assertSafeSegment(name, 'asset read preview name');
+  return `${assetReadPreviewPrefix(workspaceId, sha256)}${name}`;
+}
+
 export function blobDerivedPrefix(workspaceId: string, sha256: string): string {
   assertUuid(workspaceId, 'workspaceId');
   assertSha256(sha256);

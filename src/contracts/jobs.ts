@@ -145,6 +145,20 @@ export const extractAssetReadPayloadSchema = z.object({
   duration: z.number().min(0.1).max(15).optional(),
 });
 
+/** What `extract_asset_read` returns: preview locations in object storage, never the media bytes themselves. */
+export type ExtractAssetReadJobResult = {
+  previews: Array<{
+    key: string;
+    mimeType: string;
+    bytes: number;
+    width?: number;
+    height?: number;
+    timestamp?: number;
+    start?: number;
+    duration?: number;
+  }>;
+};
+
 export const inlineVideoPreviewPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,

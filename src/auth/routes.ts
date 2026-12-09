@@ -406,6 +406,51 @@ function renderUpgradeHandoffNoticeHtml(options: {
 </html>`;
 }
 
+function htmlNoticeResponse(status: number, html: string, headers?: Headers): Response {
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set('content-type', 'text/html; charset=utf-8');
+  responseHeaders.set('cache-control', 'no-store');
+  responseHeaders.set('pragma', 'no-cache');
+  responseHeaders.set('content-security-policy', UPGRADE_NOTICE_CSP);
+  responseHeaders.set('x-content-type-options', 'nosniff');
+  return new Response(html, { status, headers: responseHeaders });
+}
+
+/** Browser navigations ask for HTML; API clients and tests that ask for JSON keep the JSON error body. */
+function prefersHtmlResponse(acceptHeader: string | undefined): boolean {
+  const accept = (acceptHeader ?? '').toLowerCase();
+  return accept.includes('text/html') && !accept.includes('application/json');
+}
+
+/**
+ * Shown when an interactive sign-in callback fails, so the browser never lands on a raw JSON error with no way back.
+ * - Server errors ask to try again.
+ * - An unverified attempt (its state expired, was already used, or was replaced by a newer attempt) asks to sign in
+ *   again.
+ * - A verified attempt that still failed (AMR rejected the account, or the identity provider refused the code) asks to
+ *   sign in again with `prompt=login`: the identity provider shows its sign-in page, so the retry cannot silently return
+ *   to the same rejection, the user may pick another account there, and the current session is not revoked.
+ */
+function renderSignInFailedHtml(options: { status: number; verified: boolean; returnTo?: string }): string {
+  const kind = options.status >= 500 ? 'retry' : options.verified ? 'rejected' : 'expired';
+  const params = new URLSearchParams();
+  if (kind === 'rejected') params.set('prompt', 'login');
+  params.set('returnTo', assertSafeReturnTo(options.returnTo));
+  return renderUpgradeHandoffNoticeHtml({
+    title: 'Sign in to OpenDesign',
+    heading: 'Sign-in did not finish',
+    message: {
+      retry: 'We could not complete sign-in right now. Please try again in a moment.',
+      rejected: 'We could not sign you in. Sign in again, or use another account.',
+      expired: 'This sign-in link has expired or was already used. Sign in again to continue.',
+    }[kind],
+    primaryHref: `/auth/login?${params.toString()}`,
+    primaryLabel: { retry: 'Try again', rejected: 'Sign in again', expired: 'Sign in again' }[kind],
+    secondaryHref: '/',
+    secondaryLabel: 'Back to Studio',
+  });
+}
+
 function renderUpgradeHandoffUnavailableHtml(retryPath: string): string {
   return renderUpgradeHandoffNoticeHtml({
     title: 'OpenDesign Account Verification Required',
@@ -1205,6 +1250,35 @@ function renderAuthPopupCallbackResponse(options: {
         headers.set('Location', silentSignInMissLocation(silentSignIn.returnTo));
         return new Response(null, { status: 302, headers });
       }
+      if (prefersHtmlResponse(c.req.header('accept'))) {
+        // A browser never lands on a raw error body: it gets a page with a way back into the app.
+        const headers = new Headers();
+        if (verifiedPopup) {
+          // Only clear OIDC cookies when the transaction cookie was verified (avoid unauthenticated Login DoS).
+          headers.append('Set-Cookie', clearCookie(OIDC_TX_COOKIE_NAME, secureCookie, '/auth'));
+          headers.append('Set-Cookie', clearCookie(AUTH_ATTR_COOKIE_NAME, secureCookie, '/auth'));
+        } else {
+          // Unverified means the sign-in state is missing, already used or replaced by a newer attempt. A browser that
+          // already holds a session (for example a repeated callback after sign-in succeeded) simply continues.
+          const existing = readBrowserSessionToken(cookies);
+          const active = existing && await resolveBrowserSession(deps.store, existing, {
+            authMode: deps.config.AUTH_MODE, cache: deps.cache,
+          }).catch(() => null);
+          if (active) {
+            headers.set('Location', '/');
+            return new Response(null, { status: 302, headers });
+          }
+        }
+        if (!isCloudError(error)) {
+          oauthLog.error('Unhandled error during interactive OIDC callback', { error });
+        }
+        const status = isCloudError(error) ? error.status : 500;
+        return htmlNoticeResponse(
+          status,
+          renderSignInFailedHtml({ status, verified: Boolean(verifiedPopup), returnTo: verifiedPopup?.returnTo }),
+          headers,
+        );
+      }
       if (isCloudError(error)) {
         // Only clear OIDC cookies when the transaction cookie was verified (avoid unauthenticated Login DoS).
         if (verifiedPopup) {
@@ -1776,8 +1850,7 @@ function renderAuthPopupCallbackResponse(options: {
         );
       }
 
-      const acceptHeader = (c.req.header('accept') ?? '').toLowerCase();
-      const prefersHtml = acceptHeader.includes('text/html') && !acceptHeader.includes('application/json');
+      const prefersHtml = prefersHtmlResponse(c.req.header('accept'));
       const attributionParams = extractUpgradeAttributionParams(c.req.url);
       const targetPath = resolveSafeUpgradeTargetPath(c.req.query('targetPath'), attributionParams);
       const parsedReqUrl = new URL(c.req.url);
@@ -1845,17 +1918,6 @@ function renderAuthPopupCallbackResponse(options: {
         params.set('returnTo', buildReauthReturnToPath({ markReauth: options?.markReauth }));
         return `/auth/login?${params.toString()}`;
       };
-      const htmlNoticeResponse = (status: 401 | 403 | 409 | 503, html: string) =>
-        new Response(html, {
-          status,
-          headers: {
-            'content-type': 'text/html; charset=utf-8',
-            'cache-control': 'no-store',
-            pragma: 'no-cache',
-            'content-security-policy': UPGRADE_NOTICE_CSP,
-            'x-content-type-options': 'nosniff',
-          },
-        });
       const authRequiredResponse = (code: 'UNAUTHORIZED' | 'REAUTH_REQUIRED', errorMessage: string, options?: { promptLogin?: boolean; markReauth?: boolean }) => {
         const loginHref = buildLoginHref({
           promptLogin: options?.promptLogin || requestsFreshSignIn,

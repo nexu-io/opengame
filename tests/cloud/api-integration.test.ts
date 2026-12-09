@@ -744,8 +744,9 @@ class InMemoryEventBus implements ApiEventBusPort {
   }
 }
 
-function createFakeQueues(): { queues: ApiQueuesPort; enqueued: Array<{ queue: string; payload: unknown }> } {
+function createFakeQueues(storage?: StoragePort): { queues: ApiQueuesPort; enqueued: Array<{ queue: string; payload: unknown }> } {
   const enqueued: Array<{ queue: string; payload: unknown }> = [];
+  const reads = new Map<string, Record<string, unknown>>();
   const fakeQueue = {
     async getJob() {
       return null;
@@ -753,9 +754,11 @@ function createFakeQueues(): { queues: ApiQueuesPort; enqueued: Array<{ queue: s
   };
   const queues = {
     renderExport: fakeQueue as unknown as ApiQueuesPort['renderExport'],
-    async enqueueMediaIngest(payload: unknown) {
+    async enqueueMediaIngest(payload: unknown, data?: Record<string, unknown>, options?: { jobId?: string }) {
       enqueued.push({ queue: 'media-ingest', payload });
-      return { id: randomUUID() } as never;
+      const id = options?.jobId ?? randomUUID();
+      if (payload === 'extract_asset_read' && data) reads.set(id, data);
+      return { id } as never;
     },
     async enqueueMediaGenerate(_name: string, payload: unknown) {
       enqueued.push({ queue: 'media-generate', payload });
@@ -765,6 +768,18 @@ function createFakeQueues(): { queues: ApiQueuesPort; enqueued: Array<{ queue: s
       enqueued.push({ queue: 'render-export', payload });
       return { id: randomUUID() } as never;
     },
+    // Stands in for worker-media: stores one preview per queued asset read and returns its key.
+    async waitForMediaIngestJob(job: { id: string }) {
+      const read = reads.get(job.id);
+      if (!read || !storage) return { previews: [] };
+      const audio = read.start !== undefined;
+      const mimeType = audio ? 'audio/wav' : 'image/png';
+      const key = `workspaces/${read.workspaceId}/derived/fake/read-${job.id}.${audio ? 'wav' : 'png'}`;
+      const bytes = Buffer.from(`preview-of-${read.versionId}`);
+      await storage.putObject(key, bytes, mimeType);
+      return { previews: [{ key, mimeType, bytes: bytes.byteLength, ...(audio ? { start: read.start, duration: read.duration } : { width: 1, height: 1 }) }] };
+    },
+    async removeFinishedMediaIngestJob() {},
   } as unknown as ApiQueuesPort;
   return { queues, enqueued };
 }
@@ -798,7 +813,7 @@ function createApiFixture(overrides: {
   const db = drizzle({ client: pgClient as never, schema }) as unknown as Database;
   const storage = new InMemoryStorage();
   const eventBus = new InMemoryEventBus();
-  const { queues, enqueued } = createFakeQueues();
+  const { queues, enqueued } = createFakeQueues(storage);
   const authStore = new InMemoryAuthStore();
   const authCache = new InMemoryAuthCache();
   const gateway = new MockModelGateway();
@@ -843,6 +858,8 @@ function createApiFixture(overrides: {
     logger: SILENT_LOGGER,
     runtimeRoot: REPO_ROOT,
     library,
+    // This in-memory PostgreSQL fake does not model the `agent_turns` join behind the Motion soft lock.
+    resolveActiveAgentTurn: async () => null,
     ...overrides.deps,
   });
 
@@ -2706,9 +2723,15 @@ describe('Cloud API Entrypoint — Auth Isolation & First-Access Welcome Bootstr
       const [asset] = savedJob.libraryAssets;
       const saved = await invoke('openmotion_assets_use', 'get', { assetId: asset.assetId });
       assert.ok(!saved.isError);
-      const file = (await invoke('openmotion_assets_use', 'read', {
+      const read = await invoke('openmotion_assets_use', 'read', {
         assetId: asset.assetId, versionId: asset.versionId,
-      })).structuredContent;
+      });
+      assert.ok(!read.isError, JSON.stringify(read));
+      // The pinned version's preview reaches the Agent as native media content, not as a download link alone.
+      const media = read.content.filter((item: { type: string }) => item.type === (modality === 'audio' ? 'audio' : 'image'));
+      assert.equal(media.length, 1, modality);
+      assert.equal(Buffer.from(media[0].data, 'base64').toString(), `preview-of-${asset.versionId}`);
+      const file = read.structuredContent;
       const download = await app.request(file.url, { headers: { Authorization: headers.Authorization } });
       assert.equal(download.status, 200);
       assert.equal(createHash('sha256').update(Buffer.from(await download.arrayBuffer())).digest('hex'), file.sha256);
@@ -4531,6 +4554,7 @@ describe('Cloud API Entrypoint — Studio UI Wiring Parity (/preview/open, Works
     assert.deepEqual(await summary.json(), {
       projectId: statusBody.projectId, projectTitle: statusBody.projectTitle,
       sessionId: statusBody.sessionId, revision: statusBody.revision, exportJob: null,
+      activeAgentTurn: null,
     });
     assert.equal(load.mock.callCount(), 0);
     assert.equal(list.mock.callCount(), 0);
@@ -7907,6 +7931,143 @@ describe('Cloud Motion preview publication', () => {
       assert.equal(existsSync(path.join(dataDir, 'motion-share-snapshots', first.publication.versionId)), disk);
     });
   }
+});
+
+describe('Cloud API Entrypoint — Motion active-turn soft lock (OPEND-6424)', () => {
+  const createProject = async (app: ReturnType<typeof createApiFixture>['app'], title: string) => {
+    const response = await app.request('/motion-api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    assert.equal(response.status, 201);
+    return (await response.json()) as { projectId: string };
+  };
+  const callPhase1 = (app: ReturnType<typeof createApiFixture>['app'], name: string, args: Record<string, unknown>) =>
+    app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, arguments: args }),
+    });
+
+  it('rejects legacy motion_* write aliases while an agent turn is active', async () => {
+    const activeTurns = new Map<string, { chatId: string; state: 'running' | 'waiting' }>();
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: { resolveActiveAgentTurn: async (_auth, projectId) => activeTurns.get(projectId) ?? null },
+    });
+    const project = await createProject(app, 'Alias Soft Lock');
+    activeTurns.set(project.projectId, { chatId: 'chat-alias-1', state: 'running' });
+
+    for (const name of ['motion_edit_project', 'openmotion_edit_project']) {
+      const response = await callPhase1(app, name, { projectId: project.projectId, instruction: 'stale window' });
+      assert.equal(response.status, 409, name);
+      const body = (await response.json()) as { code: string; applied: boolean; details: { activeAgentTurn: unknown } };
+      assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', name);
+      assert.equal(body.applied, false, name);
+      assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-alias-1', state: 'running' }, name);
+    }
+
+    // Read-only tools keep working under the same alias normalization.
+    const read = await callPhase1(app, 'motion_get_project', { projectId: project.projectId });
+    assert.equal(read.status, 200);
+
+    activeTurns.clear();
+    const unlocked = await callPhase1(app, 'motion_edit_project', { projectId: project.projectId, instruction: 'window B' });
+    assert.notEqual(unlocked.status, 409);
+  });
+
+  it('fails closed with a retryable 503 when the active-turn lookup is unavailable', async () => {
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: {
+        resolveActiveAgentTurn: async () => {
+          throw new Error('connection terminated unexpectedly');
+        },
+      },
+    });
+    const project = await createProject(app, 'Unavailable Lookup');
+
+    const response = await callPhase1(app, 'motion_edit_project', { projectId: project.projectId, instruction: 'stale window' });
+    assert.equal(response.status, 503);
+    const body = (await response.json()) as { code: string; retryable: boolean; applied: boolean };
+    assert.equal(body.code, 'AGENT_TURN_CHECK_UNAVAILABLE');
+    assert.equal(body.retryable, true);
+    assert.equal(body.applied, false);
+
+    // Read-only status polling stays fail-open so the Studio keeps rendering.
+    const status = await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`);
+    assert.equal(status.status, 200);
+    assert.equal(((await status.json()) as { activeAgentTurn: unknown }).activeAgentTurn, null);
+
+    // Project-writing asset actions fail closed the same way and never reach the dispatcher.
+    for (const action of ['import_to_project', 'install_component']) {
+      const assetResponse = await callPhase1(app, 'openmotion_assets_use', {
+        action,
+        projectId: project.projectId,
+        assetId: 'asset-1',
+        versionId: 'ver-1',
+        name: 'hero-title',
+      });
+      assert.equal(assetResponse.status, 503, action);
+      const assetBody = (await assetResponse.json()) as { code: string; retryable: boolean; applied: boolean };
+      assert.equal(assetBody.code, 'AGENT_TURN_CHECK_UNAVAILABLE', action);
+      assert.equal(assetBody.retryable, true, action);
+      assert.equal(assetBody.applied, false, action);
+    }
+  });
+
+  it('guards project-writing openmotion_assets_use actions while an agent turn is active', async () => {
+    const activeTurns = new Map<string, { chatId: string; state: 'running' | 'waiting' }>();
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: { resolveActiveAgentTurn: async (_auth, projectId) => activeTurns.get(projectId) ?? null },
+    });
+    const project = await createProject(app, 'Assets Soft Lock');
+    const projectRevision = async () =>
+      (
+        (await (
+          await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`)
+        ).json()) as { revision: string }
+      ).revision;
+    const revisionBefore = await projectRevision();
+    activeTurns.set(project.projectId, { chatId: 'chat-assets-1', state: 'running' });
+
+    // Studio's asset-library import and component install both commit project files, so both are locked.
+    for (const [name, action] of [
+      ['openmotion_assets_use', 'import_to_project'],
+      ['motion_assets_use', 'import_to_project'],
+      ['openmotion_assets_use', 'install_component'],
+    ] as const) {
+      const response = await callPhase1(app, name, {
+        action,
+        projectId: project.projectId,
+        assetId: 'asset-1',
+        versionId: 'ver-1',
+        name: 'hero-title',
+        requestId: 'req-assets-1',
+      });
+      assert.equal(response.status, 409, `${name}:${action}`);
+      const body = (await response.json()) as { code: string; applied: boolean; details: { activeAgentTurn: unknown } };
+      assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', `${name}:${action}`);
+      assert.equal(body.applied, false, `${name}:${action}`);
+      assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-assets-1', state: 'running' }, `${name}:${action}`);
+    }
+    assert.equal(await projectRevision(), revisionBefore, 'a blocked asset write must not change the project');
+
+    // Asset actions that only read or generate stay available under the lock.
+    const list = await callPhase1(app, 'openmotion_assets_use', { action: 'list' });
+    assert.equal(list.status, 200);
+
+    activeTurns.clear();
+    const unlocked = await callPhase1(app, 'openmotion_assets_use', {
+      action: 'import_to_project',
+      projectId: project.projectId,
+      assetId: 'asset-1',
+      versionId: 'ver-1',
+    });
+    assert.notEqual(unlocked.status, 409);
+  });
 });
 
 describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {

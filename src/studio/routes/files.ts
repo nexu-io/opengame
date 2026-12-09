@@ -24,6 +24,7 @@ import {
   type ProjectFileOp,
 } from '../../services/project-files-service.ts';
 import {
+  assertNoActiveAgentTurn,
   studioWriteHistory,
   extractWildcardPath,
   getAuthContext,
@@ -195,6 +196,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   app.put('/api/projects/:id/files/*', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const rawPath = extractWildcardPath(c.req.url, '/files/');
     const safePath = normalizeSafeProjectPath(rawPath, true);
     const ifMatch = c.req.header('if-match');
@@ -268,6 +270,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   app.post('/api/projects/:id/text-edits/batch', bodyLimit({maxSize: 32 * 1024 * 1024}), async c => {
     const auth = await getAuthContext(c, deps, {scope: 'projects:write', minRole: 'editor'});
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = await c.req.json().catch(() => null);
     const outcome = await deps.files.withOrderedEditEvents(auth, projectId, events =>
       commitOrderedTextEdits(body, (edit, id) => deps.files.commitTextEdits(auth, projectId, edit, {
@@ -278,6 +281,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
 
   app.post('/api/projects/:id/text-edits', bodyLimit({maxSize: 32 * 1024 * 1024}), async c => {
     const auth = await getAuthContext(c, deps, {scope: 'projects:write', minRole: 'editor'});
+    await assertNoActiveAgentTurn(deps, auth, c.req.param('id'));
     const requestId = c.req.header('idempotency-key') ?? '';
     const body = await c.req.json().catch(() => null);
     // Catalog placement also supports complete host text on deployments without patch storage.
@@ -302,6 +306,8 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
 
   const handleEdit = async (c: Context<{ Variables: StudioVariables }>, path?: string) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
+    const projectId = c.req.param('id');
+    if (projectId) await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = await c.req.json().catch(() => null);
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
@@ -335,6 +341,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   app.post('/api/projects/:id/files/*', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const rawPath = extractWildcardPath(c.req.url, '/files/');
     const safePath = normalizeSafeProjectPath(rawPath, true);
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
@@ -381,6 +388,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   app.patch('/api/projects/:id/files/*', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const rawOldPath = extractWildcardPath(c.req.url, '/files/');
     const oldPath = normalizeSafeProjectPath(rawOldPath);
     const body = (await c.req.json().catch(() => null)) as { newPath?: unknown } | null;
@@ -475,6 +483,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   app.delete('/api/projects/:id/files/*', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const rawPath = extractWildcardPath(c.req.url, '/files/');
     const targetPath = normalizeSafeProjectPath(rawPath);
 
@@ -521,6 +530,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   app.post('/api/projects/:id/duplicate-file', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
     const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(deps, auth, projectId);
     const body = (await c.req.json().catch(() => null)) as { path?: unknown; targetPath?: unknown } | null;
     if (!body || typeof body.path !== 'string' || !body.path.trim()) {
       throw new CloudError('INVALID_ARGUMENT', 'Body must contain "path".', { status: 400, applied: false });
@@ -595,6 +605,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
     async (c) => {
       const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
       const projectId = c.req.param('id');
+      await assertNoActiveAgentTurn(deps, auth, projectId);
       const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
 
       const form = await c.req.formData();

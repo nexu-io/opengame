@@ -23,6 +23,7 @@ import {
   type PilotTurnDeps,
 } from '../gateway/cloud/pilot/run.ts';
 import { ATTACHMENT_MESSAGES } from '../gateway/cloud/shelf/attachments.ts';
+import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
@@ -185,6 +186,9 @@ function setup(options: {
       return options.summary ?? 'The user asked for a space runner.';
     },
     createPilotClient: () => pilot,
+    async mountAttachments(_turn, session, shelfProjectId) {
+      calls.push(`mount-attachments:${session.sessionId}:${shelfProjectId}`);
+    },
   };
   const controller = new AbortController();
   pilot.persisted = () => structuredClone(writes.at(-1));
@@ -773,33 +777,116 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   assert.equal(conflict.record.remote?.activeInput?.requestId, sendId);
 });
 
-test('pilot turn: attachments are handed over to the session\'s project before the send, with the images to show', async () => {
+test('pilot turn: attachments are handed over to the game\'s project before the send, with the images to show', async () => {
   const bound = setup({ session: { game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
-  const projects: (string | undefined)[] = [];
-  const image: AttachmentRef = { kind: 'image', uri: 'shelf://.openmotion/attachments/u-1/hero.png', mimeType: 'image/png', name: 'hero.png' };
+  const targets: unknown[] = [];
+  const image: AttachmentRef = { kind: 'image', uri: 'shelf://projects/g-1/.openmotion/attachments/u-1/hero.png', mimeType: 'image/png', name: 'hero.png' };
   bound.deps.attachments = {
-    async handOver(projectId) {
-      projects.push(projectId);
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for a game'); },
+    async handOver(target) {
+      targets.push(target);
       return { text: '<opendesign_turn_attachments>\n[]\n</opendesign_turn_attachments>', attachments: [image] };
     },
   };
   assert.equal((await runPilotTurn(bound.turn, turnInput, bound.deps)).state, 'idle');
-  assert.deepEqual(projects, ['game-project-1']);
+  assert.deepEqual(targets, [{ shelfProjectId: 'game-project-1', mountDir: '/workspace/projects/g-1/' }]);
+  assert.ok(!bound.calls.some(call => call.startsWith('mount-attachments')));
   assert.deepEqual(bound.pilot.sends[0].attachments, [image]);
   assert.match(bound.pilot.sends[0].text, /<opendesign_turn_attachments>/);
 
+  // A game the person may only read is mounted read-only as it was when mounted, so files copied into it would not
+  // show: its turns use the conversation's attachments project instead.
+  const viewer = setup({ session: {
+    game: { gameId: 'g-1', shelfProjectId: 'game-project-1' },
+    projects: [{ studio: 'game', projectId: 'g-1', shelfProjectId: 'game-project-1', access: 'ro', addedAt: 1 }],
+  } });
+  const viewerTargets: unknown[] = [];
+  viewer.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => 'chat-project-1',
+    handOver: async target => { viewerTargets.push(target); return { text: '', attachments: [] }; },
+  };
+  assert.equal((await runPilotTurn(viewer.turn, turnInput, viewer.deps)).state, 'idle');
+  assert.deepEqual(viewerTargets, [{ shelfProjectId: 'chat-project-1', mountDir: '/workspace/refs/_attachments/' }]);
+  assert.ok(viewer.calls.includes('mount-attachments:s-1:chat-project-1'));
+
   // Without images to show, the input carries no attachment option.
   const plain = setup();
-  plain.deps.attachments = { handOver: async () => ({ text: '', attachments: [] }) };
+  plain.deps.attachments = { hasFiles: false, conversationProject: async () => 'unused', handOver: async () => ({ text: '', attachments: [] }) };
   assert.equal((await runPilotTurn(plain.turn, turnInput, plain.deps)).state, 'idle');
   assert.equal(plain.pilot.sends[0].attachments, undefined);
 
   // Attachments that cannot be copied fail the turn before anything is recorded or sent.
   const failing = setup();
-  failing.deps.attachments = { handOver: async () => { throw new Error('Shelf is down'); } };
+  failing.deps.attachments = { hasFiles: true, conversationProject: async () => 'unused', handOver: async () => { throw new Error('Shelf is down'); } };
   assert.deepEqual(await runPilotTurn(failing.turn, turnInput, failing.deps), { state: 'failed', error: ATTACHMENT_MESSAGES.unavailable });
   assert.equal(failing.pilot.sends.length, 0);
   assert.equal(failing.record.remote?.activeInput, undefined);
+});
+
+test('pilot turn: without a game, the files go to the conversation\'s attachments project, mounted read-only after they are copied (OPEND-6562)', async () => {
+  const unbound = setup({ session: { game: undefined } });
+  const order = unbound.calls;
+  const image: AttachmentRef = { kind: 'image', uri: 'shelf://refs/_attachments/.openmotion/attachments/u-1/a.png', mimeType: 'image/png', name: 'a.png' };
+  unbound.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { order.push('project'); return 'chat-project-1'; },
+    async handOver(target) {
+      order.push('copy');
+      assert.deepEqual(target, { shelfProjectId: 'chat-project-1', mountDir: '/workspace/refs/_attachments/' });
+      return { text: '', attachments: [image] };
+    },
+  };
+  assert.equal((await runPilotTurn(unbound.turn, turnInput, unbound.deps)).state, 'idle');
+  assert.deepEqual(order.filter(call => ['project', 'copy'].includes(call) || call.startsWith('mount-attachments')),
+    ['project', 'copy', 'mount-attachments:s-1:chat-project-1'], 'mounted after the files are in the project');
+  assert.deepEqual(unbound.pilot.sends[0].attachments, [image]);
+
+  // Pilot no longer has the session the files were to be mounted into: the turn starts a new one, as a send would.
+  const lost = setup({ session: { game: undefined } });
+  const base = lost.deps.sessions;
+  let refused = false;
+  lost.deps.sessions = {
+    ...base,
+    async mountAttachments(turn, session, shelfProjectId) {
+      if (!refused) {
+        refused = true;
+        throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.');
+      }
+      return base.mountAttachments(turn, session, shelfProjectId);
+    },
+  };
+  lost.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [image] }) };
+  assert.equal((await runPilotTurn(lost.turn, turnInput, lost.deps)).state, 'idle');
+  assert.ok(lost.calls.includes('rebuild'));
+  assert.ok(lost.calls.includes('mount-attachments:s-2:chat-project-1'));
+  assert.equal(lost.pilot.sends.length, 1);
+  assert.equal(lost.pilot.sends[0].sessionId, 's-2', 'sent to the new session');
+  assert.equal(lost.pilot.sends[0].persisted?.activeInput?.sessionId, 's-2', 'recorded against the new session');
+  assert.deepEqual(lost.pilot.sends[0].attachments, [image]);
+
+  // A mount Pilot refuses names the cloud Agent, not the uploads.
+  const refusing = setup({ session: { game: undefined } });
+  refusing.deps.sessions = {
+    ...refusing.deps.sessions,
+    mountAttachments: async () => { throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.'); },
+  };
+  refusing.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [] }) };
+  assert.deepEqual(await runPilotTurn(refusing.turn, turnInput, refusing.deps), { state: 'failed', error: PILOT_MESSAGES.unavailable });
+  assert.equal(refusing.pilot.sends.length, 0);
+
+  // A turn without files creates and mounts nothing.
+  const empty = setup({ session: { game: undefined } });
+  const emptyTargets: unknown[] = [];
+  empty.deps.attachments = {
+    hasFiles: false,
+    conversationProject: async () => { throw new Error('not created'); },
+    handOver: async target => { emptyTargets.push(target); return { text: '', attachments: [] }; },
+  };
+  assert.equal((await runPilotTurn(empty.turn, turnInput, empty.deps)).state, 'idle');
+  assert.deepEqual(emptyTargets, [undefined]);
+  assert.ok(!empty.calls.some(call => call.startsWith('mount-attachments')));
 });
 
 test('pilot turn: a failed or cancelled input fails the turn and clears the send record', async () => {

@@ -1343,5 +1343,6 @@
   "Editable project open": "Редактируемый проект открыт",
   "Anyone with the link can watch the video preview in a browser.": "Все, у кого есть ссылка, могут посмотреть предпросмотр видео в браузере.",
   "Sign in to OpenDesign to publish the video preview and get a share link.": "Войдите в OpenDesign, чтобы опубликовать предпросмотр видео и получить ссылку.",
-  "Publish preview & copy link": "Опубликовать предпросмотр и скопировать ссылку"
+  "Publish preview & copy link": "Опубликовать предпросмотр и скопировать ссылку",
+  "Finish an active conversation before starting another": "Уже идёт слишком много разговоров. Дождитесь завершения одного из них, прежде чем начинать новый"
 }

@@ -31,7 +31,7 @@ class SdkLikeError extends Error {
   }
 }
 
-type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
+type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro'; remount?: boolean };
 type MountConfig = SessionConfig & { projects?: ProjectInput[] };
 type CreateCall = { requestId: string; config: MountConfig; recorded?: string; threadIdAtCall?: string };
 
@@ -88,8 +88,9 @@ function fakePilot() {
       if (failure) throw new SdkLikeError(failure);
       const session = find(sessionId);
       if (!session) throw new SdkLikeError('not_found');
-      session.mounts = [...(session.mounts ?? []), input];
-      return mounted(input);
+      const { remount: _remount, ...mount } = input;
+      session.mounts = [...(session.mounts ?? []).filter(item => item.name !== mount.name), mount];
+      return mounted(mount);
     },
     sendInput() { throw new Error('not used'); },
     cancel() { throw new Error('not used'); },
@@ -288,6 +289,49 @@ describe('Pilot session management', () => {
     await sessions.ensureSession(userTurn(chat, 'm3', 'Back to the first', 'game-a'));
     assert.equal(pilot.mountCalls.length, 2);
     assert.equal(chat.remote?.session?.gameId, 'game-a');
+  });
+
+  it('mounts the attachments project of a conversation without a game read-only, again on each turn, and keeps it in a new session (OPEND-6562)', async () => {
+    const { pilot, chat, sessions, projects } = setup();
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'What is in this picture?'));
+    assert.equal(first.game, undefined);
+    await sessions.mountAttachments(userTurn(chat, 'm1b', ''), first, 'shelf-chat');
+    assert.deepEqual(pilot.mountCalls, [{ sessionId: 'session-1', input: { shelfProjectId: 'shelf-chat', name: '_attachments', access: 'ro' } }]);
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_attachments', shelfProjectId: 'shelf-chat', access: 'ro' }]);
+    assert.deepEqual(await projects.list(chat.id), [], 'the attachments project is not one of the conversation\'s projects');
+
+    // A later turn keeps the session and mounts the project again, so the read-only mount shows the new files.
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'And this one?'));
+    assert.equal(second.sessionId, 'session-1');
+    await sessions.mountAttachments(userTurn(chat, 'm2b', ''), second, 'shelf-chat');
+    assert.deepEqual(pilot.mountCalls[1].input, { shelfProjectId: 'shelf-chat', name: '_attachments', access: 'ro', remount: true });
+    assert.equal(chat.remote?.session?.mounts?.length, 1);
+
+    // A new session of the conversation mounts it from the start.
+    chat.threadId = undefined;
+    const third = await sessions.ensureSession(userTurn(chat, 'm3', 'Start over'));
+    assert.equal(third.sessionId, 'session-2');
+    assert.deepEqual(pilot.calls.at(-1)?.config.projects, [{ shelfProjectId: 'shelf-chat', name: '_attachments', access: 'ro' }]);
+  });
+
+  it('mounts the attachments project again over a mount the record lost, and reports a mount Pilot refuses (OPEND-6562)', async () => {
+    const { pilot, chat, sessions } = setup();
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Look'));
+    pilot.mountFailures.push('mount_conflict');
+    await sessions.mountAttachments(userTurn(chat, 'm1b', ''), session, 'shelf-chat');
+    assert.deepEqual(pilot.mountCalls.map(call => call.input.remount ?? false), [false, true]);
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_attachments', shelfProjectId: 'shelf-chat', access: 'ro' }]);
+
+    pilot.mountFailures.push('unavailable');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm2', ''), session, 'shelf-chat'), 'pilot_unavailable');
+
+    // not_found while Pilot still has the session (a project it cannot find) keeps the session.
+    pilot.mountFailures.push('not_found');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm3', ''), session, 'shelf-chat'), 'pilot_unavailable');
+
+    // Pilot no longer has the session: the caller is told so, to start a new one.
+    pilot.sessions.clear();
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm4', ''), session, 'shelf-chat'), 'session_missing');
   });
 
   it('mounts every project read-only for a person who can no longer write, keeping the table as recorded (OPEND-6489)', async () => {
