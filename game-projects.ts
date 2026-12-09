@@ -85,7 +85,7 @@ import {
   type PreservationFileSnapshot,
   type PreservationWarning,
 } from './shared/change-preservation.ts';
-import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameSelfTestInstructions, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameEditableKind, type GameCreated, type GameGenre, type GameHandoff, type GameRemixOptions, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
+import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameSelfTestInstructions, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameEditableKind, type GameCreated, type GameGenre, type GameHandoff, type GameRemixOptions, type GameRemixState, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
 import { RuntimeEnv, runtimeEnv } from './shared/runtime-env.ts';
 import { dataDirKey } from './shared/cloud-data-dir.ts';
 import { GAME_RECEIPT_CONFLICT, GAME_SAVE_CONFLICT, type GameReceiptRecord, type GameStore, type StoredGameRecord } from './src/contracts/game-store.ts';
@@ -3767,6 +3767,77 @@ export class GameProjects {
 
     return false;
   }
+  private async readShelfRemixStateAtRevision(
+    shelfProjectId: string,
+    revision: string,
+    game: GameCard,
+  ): Promise<GameRemixState | undefined> {
+    try {
+      const bytes = await this.readShelfFile(shelfProjectId, SHELF_REMIX_STATE_PATH, revision);
+      return normalizePersistedRemixState(JSON.parse(bytes.toString('utf8'))) ?? undefined;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      const status = (error as GameError)?.status;
+      if (code === 'ENOENT' || status === 404) {
+        if (game.remix) {
+          const html = await this.readShelfFile(shelfProjectId, 'index.html', revision)
+            .then(buf => buf.toString('utf8'), () => null);
+          if (html !== null) return readLegacyRemixState(html, game.remix);
+        }
+        return game.remixState;
+      }
+      return game.remixState;
+    }
+  }
+  private async collectGameAssetManifest(options: {
+    game: GameCard;
+    dir: string;
+    allFiles: ReadonlyArray<{ path: string; bytes: number }>;
+    editableKind: GameEditableKind;
+    preloadedTextFiles?: ReadonlyMap<string, string>;
+    shelfSnapshot?: ShelfFileList | null;
+  }): Promise<GameAssetManifest> {
+    const shelfProjectId = options.game.shelfProjectId;
+    const shelfSnapshot = shelfProjectId
+      ? (options.shelfSnapshot ?? await this.listShelfFiles(shelfProjectId))
+      : null;
+    const files = shelfSnapshot ? shelfSnapshot.files : options.allFiles;
+    let editableKind = options.editableKind;
+    let preloadedTextFiles = options.preloadedTextFiles;
+    if (shelfSnapshot && shelfProjectId && !options.shelfSnapshot) {
+      const hasIndexHtml = files.some(file => file.path.toLowerCase() === 'index.html');
+      const indexHtml = hasIndexHtml
+        ? await this.readShelfFile(shelfProjectId, 'index.html', shelfSnapshot.revision)
+          .then(buf => buf.toString('utf8'), () => null)
+        : null;
+      editableKind = detectGameEditableKind(files, { indexHtml: indexHtml ? indexHtml.slice(0, 16384) : null });
+      if (indexHtml !== null) {
+        const seeded = new Map<string, string>();
+        seeded.set('index.html', indexHtml);
+        preloadedTextFiles = seeded;
+      } else {
+        preloadedTextFiles = undefined;
+      }
+    }
+    const remixState = shelfSnapshot && shelfProjectId
+      ? await this.readShelfRemixStateAtRevision(shelfProjectId, shelfSnapshot.revision, options.game)
+      : options.game.remixState;
+    return collectGameAssetManifestFromDir({
+      dir: options.dir,
+      allFiles: files,
+      editableKind,
+      remixState,
+      preloadedTextFiles,
+      ...(shelfSnapshot && shelfProjectId
+        ? {
+          readTextFile: async relativePath =>
+            this.readShelfFile(shelfProjectId, relativePath, shelfSnapshot.revision)
+              .then(buf => buf.toString('utf8'), () => null),
+        }
+        : {}),
+      resolveWorkspaceAssetMeta: this.workspaceAssetMetaResolver(),
+    });
+  }
   async detail(id: string, options: { foldFiles?: boolean; includeAssetManifest?: boolean } = {}) {
     await this.ensureStorage();
     let location: GameLocation;
@@ -3807,21 +3878,13 @@ export class GameProjects {
       : { files: allFiles, totalFiles: allFiles.length, truncated: false };
     let assetManifest: GameAssetManifest | undefined;
     if (options.includeAssetManifest === true) {
-      const shelfProjectId = game.shelfProjectId;
       assetManifest = bundleReady
-        ? await collectGameAssetManifestFromDir({
+        ? await this.collectGameAssetManifest({
+          game,
           dir,
           allFiles,
           editableKind,
-          remixState: game.remixState,
-          ...(shelfSnapshot && shelfProjectId
-            ? {
-              readTextFile: async relativePath =>
-                this.readShelfFile(shelfProjectId, relativePath, shelfSnapshot.revision)
-                  .then(buf => buf.toString('utf8'), () => null),
-            }
-            : {}),
-          resolveWorkspaceAssetMeta: this.workspaceAssetMetaResolver(),
+          shelfSnapshot,
         })
         : {
           assets: [],
@@ -4907,13 +4970,12 @@ server.listen(port, '127.0.0.1', () => {
       preloadedTextFiles.set(modPath, modSource);
     }
     const editableKindForManifest = detectGameEditableKind(allFiles, { indexHtml: indexHtmlSource || null });
-    const assetSummary: GameAssetManifestSummary = (await collectGameAssetManifestFromDir({
+    const assetSummary: GameAssetManifestSummary = (await this.collectGameAssetManifest({
+      game,
       dir,
       allFiles,
       editableKind: editableKindForManifest,
-      remixState: game.remixState,
       preloadedTextFiles,
-      resolveWorkspaceAssetMeta: this.workspaceAssetMetaResolver(),
     })).summary;
     return {
       id,
