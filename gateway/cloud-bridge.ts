@@ -180,6 +180,20 @@ export type CloudBridge = {
   createGame(claims: PilotTurnClaims, call: CloudGameCreateCall): Promise<CloudGameCreated>;
   /** Creates a design project for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
   createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<CloudDesignCreated>;
+  /** Lists the games mounted in this Pilot conversation. */
+  listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Returns current Shelf revision metadata for a mounted game. */
+  getGameVersions(
+    claims: PilotTurnClaims,
+    call: { gameId: string; revisions: import('../src/auth/pilot-turn-token.ts').PilotShelfRevisions },
+  ): Promise<Record<string, unknown>>;
+  /** Reads metadata for a design project mounted in this Pilot conversation. */
+  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+  indexGameAssets(
+    claims: PilotTurnClaims,
+    call: { gameId: string; paths?: readonly string[]; revisions: import('../src/auth/pilot-turn-token.ts').PilotShelfRevisions },
+  ): Promise<Record<string, unknown>>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and
    * ends open conversation event streams so the HTTP server can drain. Call it before the server closes, `close()` after.
@@ -521,6 +535,22 @@ export async function createCloudBridge(
     async createDesign(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.createDesign(claims, call);
+    },
+    async listGames(claims, listOptions) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.listGames(claims, listOptions);
+    },
+    async getGameVersions(claims, call) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.getGameVersions(claims, call);
+    },
+    async getDesign(claims, projectId) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.getDesign(claims, projectId);
+    },
+    async indexGameAssets(claims, call) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.indexGameAssets(claims, call);
     },
     async stopPilotSession(sessionKey) {
       await stopLocalPilotSession(sessionKey);

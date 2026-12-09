@@ -15,6 +15,7 @@ import { checkPilotDelivery } from '../gateway/cloud/pilot/delivery.ts';
 import { PilotSessionError, type PilotProjectMount } from '../gateway/cloud/pilot/sessions.ts';
 import type { ChatProjectRecord, ChatProjectStores } from '../src/contracts/agent-chat-projects.ts';
 import { loadShelfSdk, setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { setLibraryAccess, type LibraryIndexInput } from '../gateway/cloud/shelf/library-index.ts';
 import { superAgentConversations } from '../gateway/super-agent.ts';
 import { cloudDataDir, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { WorkspaceStore } from '../workspace.ts';
@@ -765,5 +766,90 @@ describe('cloud game tools', () => {
     casRev = 'cas-4';
     assert.equal(await checkPilotDelivery({ gameId, games, shelf: casShelf, revision: 'cas-4' }), 'delivered');
     assert.equal((await games.get(gameId)).selfTestVerification?.outcome, 'unverified_missing');
+  });
+
+  test('listGames, getGameVersions, getDesign, and indexGameAssets honor conversation mount isolation and real Shelf indexing', async () => {
+    const isolatedChatId = '00000000-0000-4000-8000-0000000000c9';
+    const isolatedClaims = () => ({ ...claims(), chatId: isolatedChatId });
+    const store = await storeFor(OWNER);
+    const games = gameProjectsFor(store.directory);
+    const { game } = await games.create({ prompt: 'Arcade Runner', multiplayer: false });
+    const shelfProjectId = (await games.getShelfBinding(game.id))!;
+    const heroPng = pngHeader(64, 64);
+    const rev = shelf.commit(shelfProjectId, {
+      'index.html': '<!doctype html><html><body></body></html>',
+      'assets/hero.png': heroPng,
+    });
+    await projects.forOwner(OWNER).add(isolatedChatId, { studio: 'game', projectId: game.id, shelfProjectId, access: 'rw' });
+
+    const indexedPayloads: LibraryIndexInput[] = [];
+    setLibraryAccess(store.directory, {
+      index: async input => {
+        indexedPayloads.push(input);
+        return { queued: input.files.length };
+      },
+      versionFile: async () => null,
+    });
+    try {
+      const listed = await tools.listGames(isolatedClaims());
+      assert.equal(listed.studio, 'game');
+      assert.equal(listed.total, 1);
+      assert.equal((listed.games as Array<{ projectId: string }>)[0].projectId, game.id);
+
+      const versions = await tools.getGameVersions(isolatedClaims(), { gameId: game.id, revisions: { single: rev } });
+      assert.deepEqual(versions, {
+        studio: 'game',
+        projectId: game.id,
+        versioningSupported: false,
+        currentRevision: rev,
+        versions: [{ versionId: rev, revision: rev, current: true }],
+      });
+
+      const indexed = await tools.indexGameAssets(isolatedClaims(), {
+        gameId: game.id,
+        paths: ['assets/hero.png'],
+        revisions: { single: rev },
+      });
+      assert.deepEqual(indexed, {
+        studio: 'game',
+        projectId: game.id,
+        revision: rev,
+        indexedPaths: ['assets/hero.png'],
+        queued: 1,
+      });
+      assert.equal(indexedPayloads.length, 1);
+      assert.equal(indexedPayloads[0].projectId, shelfProjectId);
+      assert.equal(indexedPayloads[0].revision, rev);
+      assert.deepEqual(indexedPayloads[0].files.map(f => f.path), ['assets/hero.png']);
+
+      // Unmounted game and missing asset path fail cleanly
+      await assert.rejects(
+        tools.getGameVersions(isolatedClaims(), { gameId: 'unmounted-game', revisions: { single: rev } }),
+        (error: Error & { status?: number }) => error.status === 403,
+      );
+      await assert.rejects(
+        tools.indexGameAssets(isolatedClaims(), { gameId: game.id, paths: ['assets/missing.png'], revisions: { single: rev } }),
+        (error: Error & { status?: number }) => error.status === 404,
+      );
+
+      // Mounted design project lookup succeeds; unmounted design project returns 403
+      const design = await designProjectsFor(store.directory).create({
+        title: 'Slide Deck',
+        scenario: 'deck',
+        requestId: 'req-design-get-test',
+      });
+      const designShelfId = (await designProjectsFor(store.directory).shelfProject(design.id))!;
+      await projects.forOwner(OWNER).add(isolatedChatId, { studio: 'design', projectId: design.id, shelfProjectId: designShelfId, access: 'rw' });
+      const readDesign = await tools.getDesign(isolatedClaims(), design.id);
+      assert.equal(readDesign.studio, 'design');
+      assert.equal(readDesign.projectId, design.id);
+      assert.equal(readDesign.title, 'Slide Deck');
+      await assert.rejects(
+        tools.getDesign(isolatedClaims(), 'unmounted-design'),
+        (error: Error & { status?: number }) => error.status === 403,
+      );
+    } finally {
+      setLibraryAccess(store.directory, undefined);
+    }
   });
 });

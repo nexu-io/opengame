@@ -610,6 +610,20 @@ interface CloudBridge {
   createGame(claims: PilotTurnClaims, call: CloudGameCreateCall): Promise<unknown>;
   /** Creates a design project for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
   createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<unknown>;
+  /** Lists the games mounted in the turn's conversation. */
+  listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Returns current Shelf revision metadata for a mounted game. */
+  getGameVersions(
+    claims: PilotTurnClaims,
+    call: Parameters<NonNullable<PilotGamesPort['getGameVersions']>>[1],
+  ): Promise<Record<string, unknown>>;
+  /** Reads metadata for a design project mounted in the turn's conversation. */
+  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+  indexGameAssets(
+    claims: PilotTurnClaims,
+    call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
+  ): Promise<Record<string, unknown>>;
   /** Stops picking up other servers' conversation turns and ends open event streams; requests are still served. */
   drain(): void;
   /** Refuses further conversation requests and hands running turns over. */
@@ -2985,6 +2999,10 @@ export function createMcpDomainPorts(deps: {
           applied: false,
         });
       },
+      async importFromPublicUrl(auth, input) {
+        const res = await deps.assets.importFromPublicUrl(auth, input);
+        return res as unknown as Record<string, unknown>;
+      },
     },
 
     archive: {
@@ -3674,6 +3692,18 @@ export function createApiApp(deps: CreateApiAppDeps): {
               (await loadCloudBridge(config, authStore)).createGame(claims, call),
             createDesign: async (claims: PilotTurnClaims, call: CloudDesignCreateCall) =>
               (await loadCloudBridge(config, authStore)).createDesign(claims, call),
+            listGames: async (claims: PilotTurnClaims, listOptions?: { limit?: number; cursor?: string }) =>
+              (await loadCloudBridge(config, authStore)).listGames(claims, listOptions),
+            getGameVersions: async (
+              claims: PilotTurnClaims,
+              call: Parameters<NonNullable<PilotGamesPort['getGameVersions']>>[1],
+            ) => (await loadCloudBridge(config, authStore)).getGameVersions(claims, call),
+            getDesign: async (claims: PilotTurnClaims, projectId: string) =>
+              (await loadCloudBridge(config, authStore)).getDesign(claims, projectId),
+            indexGameAssets: async (
+              claims: PilotTurnClaims,
+              call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
+            ) => (await loadCloudBridge(config, authStore)).indexGameAssets(claims, call),
           },
         }
       : {}) },

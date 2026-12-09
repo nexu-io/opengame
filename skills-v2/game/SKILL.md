@@ -22,17 +22,19 @@ Build, iterate, and verify playable HTML5 browser games using the active host's 
 
 ## 2. Core 0-to-1 & iteration workflow (80% path)
 
-1. **Inspect active project:** Read project metadata and existing files in the mounted workspace before writing. Keep `index.html` at the project root, reference all local assets via relative URLs (zero external unverified CDN scripts), and place generated or imported media under `assets/`.
-2. **Establish playable loop first:** Ship responsive controls, clear objective, immediate hit/score feedback, win/loss state, and clean restart before layering polish. Preserve local auto-save when progression is requested.
-3. **Expose deterministic self-test hook:** Every new or gameplay-modified game MUST expose `window.__omGame.runSelfTests()` returning a non-empty map of named `{ pass: boolean, detail?: string }` checks covering startup/ready state, core input/rule transitions, win/loss/restart, and finite state (zero `NaN`, zero console errors).
-4. **Verify before marking ready:**
+1. **Create or inspect & open waiting stage immediately:** Read project metadata and existing files in the mounted workspace before writing. For new builds or substantive gameplay edits, set project status to `"building"` right away so the waiting preview opens immediately. Keep `index.html` at the project root, reference all local assets via relative URLs (zero external unverified CDN scripts), and place generated or imported media under `assets/`.
+2. **Discover live media capabilities & launch reusable assets concurrently:** Unless the user requested pure-code output or paid generation is forbidden, discover live image, audio (`music`, `sound-effects`, `speech`), video, and 3D capabilities/models first (using dry-run quotes when needed), then concurrently submit independent reusable assets with stable unique request IDs targeting `assets/` (reusing a request ID only on an identical retry).
+3. **Build the playable loop in parallel while media generates:** While submitted media jobs run in the background, author responsive controls, clear objective, immediate hit/score feedback, win/loss state, clean restart, and local auto-save when progression is requested.
+4. **Await media in batch & wire completed files:** Wait for submitted media jobs together in batch (`wait_all`) rather than polling one-by-one; cancel or resume/retry-save without re-billing when recovering. Never treat queued or running jobs as completed assets. Wire completed `./assets/...` files cleanly and confirm every referenced asset exists on disk.
+5. **Expose deterministic self-test hook:** Every new or gameplay-modified game MUST expose `window.__omGame.runSelfTests()` returning a non-empty map of named `{ pass: boolean, detail?: string }` checks covering startup/ready state, core input/rule transitions, win/loss/restart, and finite state (zero `NaN`, zero console errors).
+6. **Verify before marking ready:**
    - Run static validation on the project.
    - Run the game in the host headless browser (or host verification runner), exercise real inputs, inspect viewport fit (no horizontal/vertical clipping), and execute `window.__omGame.runSelfTests()`. Treat missing, malformed, or failing assertions as failed verification—fix and re-verify before delivery.
    - Submit the self-test report through the verification flow so the server binds the playable-source fingerprint. If the sandbox browser environment is genuinely unavailable, explicitly report degraded status (`unverified_env`) with the real reason—never claim unrun checks passed.
    - Pure copy, title, tuning, or cover-only edits skip redundant gameplay re-testing when playable source files did not change.
-5. **Cover, summary & delivery:**
+7. **Cover, present & delivery:**
    - Capture a clean gameplay cover (`1280×720` landscape or `720×1280` portrait) into `assets/cover.png` and register it (skip gracefully only if screenshot capture fails).
-   - Update metadata (title, description, controls, genre, orientation) and verified gameplay screenshots for downstream cross-artifact reuse, then set status ready.
+   - Update metadata (title, description, controls, genre, orientation) and verified gameplay screenshots for downstream cross-artifact reuse, present the playable artifact preview, and set status `"ready"`.
    - Publish to workspace market or public channels **only** when explicitly requested (and route external platform ports through the `publish` skill).
 
 ## 3. Hard pre-read triggers for Tier-3 references (20% specialized branches)

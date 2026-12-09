@@ -681,11 +681,15 @@ describe('Pilot session management', () => {
 
   it('has the Agent generate assets into assets/ and fall back to code-drawn visuals', () => {
     const text = buildPilotInstructions();
-    assert.match(text, /own generation tool/);
+    assert.match(text, /opendesign_discover/);
+    assert.match(text, /opendesign_capability_run/);
+    assert.match(text, /opendesign_job_read/);
+    assert.match(text, /opendesign_job_write/);
+    assert.match(text, /filename="assets\/\.\.\."/);
     assert.match(text, /opendesign_verify/);
     assert.match(text, /explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
     assert.match(text, /mounted directory/);
-    assert.doesNotMatch(text, /openmotion_[a-z0-9_]+|opendesign_file_write/i);
+    assert.doesNotMatch(text, /openmotion_[a-z0-9_]+|opendesign_file_write|generate_media|list_media_models/i);
     assert.match(text, /Web Audio/);
   });
 
@@ -701,9 +705,9 @@ describe('Pilot session management', () => {
 
   it('requires a passing self-test suite in the Pilot sandbox before the changed game is ready', () => {
     const text = buildPilotInstructions();
-    assert.match(text, /window\.__omGame\.runSelfTests\(\).*sandbox browser before marking/);
-    assert.match(text, /empty or malformed result.*failed check/);
-    assert.match(text, /fix the rule or the hook and rerun/);
+    assert.match(text, /`window\.__omGame\.runSelfTests\(\)` in headless Chromium/);
+    assert.match(text, /empty\/malformed result.*failed check/);
+    assert.match(text, /fix it, and rerun before marking `ready`/);
     assert.doesNotMatch(text, /verifier="(?:playtest|simulate)"/);
   });
 
