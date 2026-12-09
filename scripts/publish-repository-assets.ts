@@ -28,10 +28,14 @@ export async function repositoryTree(root: string): Promise<TreeFile[]> {
   });
 }
 
+const sameGameBundle = (left: GameBundle, right: GameBundle) =>
+  left.sha256 === right.sha256 && left.bytes === right.bytes && left.format === right.format && left.url === right.url;
+
 export async function gameCleanupChanges(root: string, files: TreeFile[], games: Record<string, GameBundle>): Promise<CleanupChange[]> {
   const templates = path.join(root, 'templates/games');
-  const { sourceIds, hosted } = await planGameTemplates(templates);
+  const { sourceIds, hostedIds, hosted } = await planGameTemplates(templates);
   const changes: CleanupChange[] = [];
+  let indexChanged = false;
   for (const id of sourceIds) {
     if (id === offlineGame) continue;
     assert(games[id], 'Missing verified game bundle: ' + id);
@@ -45,8 +49,22 @@ export async function gameCleanupChanges(root: string, files: TreeFile[], games:
       changes.push({ path: file.path, content: null });
     }
     hosted[id] = games[id];
+    indexChanged = true;
   }
-  if (changes.length) changes.push({ path: 'templates/game-downloads.json', content: Buffer.from(json({ schemaVersion: 1, games: hosted })).toString('base64') });
+  for (const id of hostedIds) {
+    // Hosted single-file HTML templates read game.json and covers from the repo card,
+    // while buildGameTemplateBundles repacks them into ZIPs for Prism delivery; keep
+    // their html pin in templates/game-downloads.json intact.
+    if (hosted[id].format === 'html') continue;
+    const next = games[id];
+    if (!next || sameGameBundle(hosted[id], next)) continue;
+    hosted[id] = next;
+    indexChanged = true;
+  }
+  if (changes.length || indexChanged) {
+    const sorted = Object.fromEntries(Object.keys(hosted).sort().map(id => [id, hosted[id]]));
+    changes.push({ path: 'templates/game-downloads.json', content: Buffer.from(json({ schemaVersion: 1, games: sorted })).toString('base64') });
+  }
   return changes;
 }
 

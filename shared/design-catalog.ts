@@ -11,7 +11,7 @@ import {
   designRoutes, designScenarios, isDesignScenario,
   type DesignScenarioId, type DesignSkillSummary, type DesignSystemSummary, type DesignTemplateSummary,
 } from './design-project.ts';
-import { rankSearchResults } from './fuzzy-search.ts';
+import { normalizeSearchText, rankSearchResults, type SearchDocumentInput } from './fuzzy-search.ts';
 
 export const designLibraryRoot = fileURLToPath(new URL('../library/design', import.meta.url));
 
@@ -70,13 +70,293 @@ function listFiles(base: string): string[] {
   return out;
 }
 
+type ZhMentionStore = {
+  templates: Record<string, string>;
+  skills: Record<string, string>;
+  systems?: Record<string, string>;
+  skillAliases?: Record<string, string[]>;
+  templateAliases?: Record<string, string[]>;
+  systemAliases?: Record<string, string[]>;
+};
+
 const zhMentionPath = fileURLToPath(new URL('./design-mention-titles.zh-CN.json', import.meta.url));
-let zhMentionsCache: { templates: Record<string, string>; skills: Record<string, string> } | undefined;
-function loadZhMentions() {
-  return zhMentionsCache ??= readJson<{ templates: Record<string, string>; skills: Record<string, string> }>(
+let zhMentionsCache: ZhMentionStore | undefined;
+function loadZhMentions(): ZhMentionStore {
+  return zhMentionsCache ??= readJson<ZhMentionStore>(
     zhMentionPath,
-    { templates: {}, skills: {} },
+    { templates: {}, skills: {}, systems: {}, skillAliases: {}, templateAliases: {}, systemAliases: {} },
   );
+}
+
+/**
+ * Cohesive bilingual design-movement clusters used to keep style searches precise
+ * (preventing the shared coarse `visual-styles` cluster from equating distinct movements
+ * such as Cyberpunk, Glassmorphism, Pixel Art, and Magazine Editorial).
+ */
+const RAW_STYLE_CONCEPTS: readonly { id: string; terms: readonly string[] }[] = [
+  {
+    id: 'swiss-grid',
+    terms: [
+      '瑞士', '瑞士国际主义', '瑞士风格', '瑞士风', '瑞士网格', '国际主义排版', '网格排版', '栅格排版', '栅格系统', '网格系统', '模块化网格',
+      'swiss international', 'swiss style', 'swiss grid', 'international typographic', '16-column grid', 'modular grid',
+    ],
+  },
+  {
+    id: 'bauhaus',
+    terms: ['包豪斯', '构成主义', '红黄蓝几何', 'bauhaus', 'constructivism', 'constructivist'],
+  },
+  {
+    id: 'brutalist',
+    terms: [
+      '粗野', '新粗野主义', '粗野主义', '野兽派', '工业粗野', '原始网格', '粗线网格',
+      'brutalism', 'brutalist', 'neobrutalism', 'neo-brutalism', 'neobrutalist', 'raw grid', 'tactical telemetry',
+    ],
+  },
+  {
+    id: 'acid-y2k',
+    terms: [
+      '酸性', '酸性设计', '酸性视觉', '酸性美学', '酸性流体', '镭射', '千禧风', 'y2k', '液态金属', '铬金属', '全息箔片', '全息镭射', '虹彩流体', '棱镜色散',
+      'acid design', 'acid graphics', 'y2k chrome', 'liquid metal', 'holographic foil', 'liquid iridescence', 'chromatic rays',
+    ],
+  },
+  {
+    id: 'cyberpunk-glitch',
+    terms: [
+      '赛博', '赛博朋克', '赛博风', '赛博终端', '黑客终端', '故障艺术', '故障风', '霓虹网格', '扫描线',
+      'cyberpunk', 'cyber terminal', 'glitch title', 'glitch art', 'crt terminal', 'neon grid', 'scanlines',
+    ],
+  },
+  {
+    id: 'minimal-apple',
+    terms: [
+      '极简', '极简留白', '极简风', '极简主义', '苹果', '苹果风', '果味', '性冷淡风', '高奢留白', '呼吸感留白',
+      'apple style', 'apple keynote', 'apple hig', 'luxe whitespace', 'minimalist whitespace', 'minimalist ui', 'quiet luxury',
+    ],
+  },
+  {
+    id: 'retro-editorial',
+    terms: [
+      '复古报纸', '报纸排版', '报纸风', '老报纸', '大字报', '杂志编辑风', '杂志风', '编辑风', '期刊排版', '复古小志', '复古报刊', '羊皮纸', '纽约时报',
+      'newspaper', 'broadside', 'magazine', 'editorial', 'retro zine', 'parchment', 'vellum', 'nyt newsroom', 'data journalism',
+    ],
+  },
+  {
+    id: 'glassmorphism',
+    terms: [
+      '玻璃拟态', '毛玻璃', '磨砂玻璃', '液态玻璃', '玻璃折射', '透镜折射',
+      'glassmorphism', 'frosted glass', 'liquid glass', 'glass refraction', 'backdrop blur',
+    ],
+  },
+  {
+    id: 'clay-neu-morphism',
+    terms: ['粘土拟态', '黏土风', '新拟态', '拟物化', '软浮雕', 'claymorphism', 'neumorphism', 'skeumorphism', 'skeuomorphism'],
+  },
+  {
+    id: 'memphis-pop',
+    terms: ['孟菲斯', '波普', '波普艺术', '波普风', '孟菲斯波普', '多巴胺', '多巴胺撞色', '几何撞色', 'memphis', 'memphis pop', 'pop art'],
+  },
+  {
+    id: 'oriental-ink',
+    terms: [
+      '国潮', '新国潮', '东方水墨', '水墨风', '水墨', '新中式', '中式美学', '东方纸墨', '东方书卷', '敦煌', '青花瓷', '靛蓝瓷', '皮影',
+      'guochao', 'oriental ink', 'ink wash', 'chinese ink', 'dunhuang', 'indigo porcelain', 'shadow puppet',
+    ],
+  },
+  {
+    id: 'black-gold-exec',
+    terms: [
+      '黑金商务路演', '黑金商务', '黑金风', '黑金', '暗黑路演', '高端商务路演', '高奢黑金', '投行路演',
+      'black gold', 'keynote black', 'golden circle', 'ib pitch', 'luxury dark', 'executive pitch',
+    ],
+  },
+  {
+    id: 'pixel-8bit',
+    terms: ['像素', '像素风', '8位像素', '复古像素', '街机像素', '点阵抖动', '8-bit', '8bit', 'pixel art', 'retro arcade', 'dithered'],
+  },
+  {
+    id: 'bento-grid',
+    terms: ['便当盒', '便当盒布局', 'bento', 'bento grid', 'bento insight'],
+  },
+  {
+    id: 'xiaohongshu-social',
+    terms: ['小红书', '小红书风', '种草卡片', '种草图文', 'xiaohongshu', 'xhs'],
+  },
+];
+
+interface NormalizedStyleConcept {
+  readonly id: string;
+  readonly terms: readonly { norm: string; compact: string; isAscii: boolean }[];
+}
+
+const DESIGN_TRAD_TO_SIMP: Record<string, string> = {
+  態: '态', 義: '义', 際: '际', 東: '东', 蘋: '苹', 務: '务', 紙: '纸', 報: '报',
+  雜: '杂', 誌: '志', 編: '编', 輯: '辑', 懷: '怀', 舊: '旧', 質: '质', 層: '层',
+  漸: '渐', 陣: '阵', 寬: '宽', 螢: '萤', 體: '体', 藝: '艺', 術: '术', 設: '设',
+  計: '计', 風: '风', 極: '极', 簡: '简', 復: '复', 國: '国', 華: '华', 網: '网',
+  頁: '页', 書: '书', 畫: '画', 點: '点', 變: '变', 疊: '叠', 顏: '颜', 擬: '拟',
+  賽: '赛', 藍: '蓝', 紅: '红', 黃: '黄', 綠: '绿', 銀: '银', 鐵: '铁', 屬: '属',
+};
+
+function normalizeDesignQueryText(input: string): string {
+  if (!input) return '';
+  let folded = '';
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    folded += DESIGN_TRAD_TO_SIMP[ch] ?? ch;
+  }
+  return normalizeSearchText(folded);
+}
+
+const STYLE_CONCEPTS: readonly NormalizedStyleConcept[] = RAW_STYLE_CONCEPTS.map(concept => ({
+  id: concept.id,
+  terms: concept.terms
+    .map(raw => {
+      const norm = normalizeDesignQueryText(raw);
+      return { norm, compact: norm.replace(/\s+/g, ''), isAscii: /^[a-z0-9 ]+$/.test(norm) };
+    })
+    .filter(entry => entry.norm.length > 0),
+}));
+
+function containsNormalizedTerm(haystackNorm: string, haystackCompact: string, term: { norm: string; compact: string; isAscii: boolean }): boolean {
+  if (!haystackNorm) return false;
+  if (term.isAscii) {
+    const escaped = term.norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`).test(haystackNorm);
+  }
+  return haystackNorm.includes(term.norm) || (term.compact.length >= 2 && haystackCompact.includes(term.compact));
+}
+
+function splitQueryClauses(rawQuery: string): string[] {
+  const parts = rawQuery
+    .split(/\s*(?:\/|\||、|,|，|;|\s+或\s+|\s+or\s+)\s*/i)
+    .map(part => part.trim())
+    .filter(Boolean);
+  return parts.length >= 2 ? parts : [rawQuery.trim()];
+}
+
+function detectTriggeredConcepts(clause: string): NormalizedStyleConcept[] {
+  const norm = normalizeDesignQueryText(clause);
+  const compact = norm.replace(/\s+/g, '');
+  if (!norm) return [];
+  return STYLE_CONCEPTS.filter(concept =>
+    concept.terms.some(term => containsNormalizedTerm(norm, compact, term)),
+  );
+}
+
+type DesignCatalogSearchDoc = SearchDocumentInput & {
+  readonly zhTitle?: string | null;
+};
+
+/**
+ * Rank Design Catalog items across bilingual titles, style aliases, tags, and multi-clause
+ * designer queries (such as "Swiss International / modular grid" or "Oriental ink / Guochao").
+ */
+function rankDesignCatalogItems<T>(
+  items: readonly T[],
+  rawQuery: string,
+  toDoc: (item: T) => DesignCatalogSearchDoc,
+): T[] {
+  const trimmed = rawQuery.trim();
+  if (!trimmed || items.length === 0) return [...items];
+
+  const clauses = splitQueryClauses(trimmed);
+  const docs = items.map(item => {
+    const doc = toDoc(item);
+    const titleNorm = normalizeDesignQueryText([doc.title, doc.zhTitle, doc.id].filter(Boolean).join(' '));
+    const aliasNorm = normalizeDesignQueryText(
+      [...(doc.aliases ?? []), ...(doc.tags ?? []), doc.subtitle].filter(Boolean).join(' '),
+    );
+    const primaryNorm = [titleNorm, aliasNorm].filter(Boolean).join(' ');
+    const descNorm = normalizeDesignQueryText([doc.description, ...(doc.extra ?? [])].filter(Boolean).join(' '));
+    return {
+      item,
+      doc,
+      titleNorm,
+      titleCompact: titleNorm.replace(/\s+/g, ''),
+      aliasNorm,
+      aliasCompact: aliasNorm.replace(/\s+/g, ''),
+      primaryNorm,
+      primaryCompact: primaryNorm.replace(/\s+/g, ''),
+      descNorm,
+      descCompact: descNorm.replace(/\s+/g, ''),
+    };
+  });
+
+  // Precompute baseline fuzzy scores per clause so typo & general semantic queries continue to work.
+  const clauseFuzzyScores = clauses.map(clause => {
+    const foldedClause = [...clause].map(ch => DESIGN_TRAD_TO_SIMP[ch] ?? ch).join('');
+    const map = new Map<T, number>();
+    for (const hit of rankSearchResults(items, foldedClause, toDoc)) {
+      map.set(hit.item, hit.score);
+    }
+    return map;
+  });
+  const clauseConcepts = clauses.map(detectTriggeredConcepts);
+
+  const scored: { item: T; score: number; index: number }[] = [];
+
+  for (let i = 0; i < docs.length; i++) {
+    const entry = docs[i];
+    let totalScore = 0;
+    let matchedClauses = 0;
+
+    for (let c = 0; c < clauses.length; c++) {
+      const clause = clauses[c];
+      const clauseNorm = normalizeDesignQueryText(clause);
+      const clauseCompact = clauseNorm.replace(/\s+/g, '');
+      const isAsciiClause = /^[a-z0-9 ]+$/.test(clauseNorm);
+      const clauseTerm = { norm: clauseNorm, compact: clauseCompact, isAscii: isAsciiClause };
+
+      const directTitle = clauseNorm.length >= 2 && containsNormalizedTerm(entry.titleNorm, entry.titleCompact, clauseTerm);
+      const directAlias = !directTitle && clauseNorm.length >= 2 && containsNormalizedTerm(entry.aliasNorm, entry.aliasCompact, clauseTerm);
+      const directDesc = !directTitle && !directAlias && clauseNorm.length >= 2 && containsNormalizedTerm(entry.descNorm, entry.descCompact, clauseTerm);
+
+      const triggered = clauseConcepts[c];
+      let conceptScore = 0;
+      if (triggered.length > 0) {
+        for (const concept of triggered) {
+          if (concept.terms.some(term => containsNormalizedTerm(entry.titleNorm, entry.titleCompact, term))) {
+            conceptScore = Math.max(conceptScore, 16);
+          } else if (concept.terms.some(term => containsNormalizedTerm(entry.aliasNorm, entry.aliasCompact, term))) {
+            conceptScore = Math.max(conceptScore, 12);
+          } else if (concept.terms.some(term => containsNormalizedTerm(entry.descNorm, entry.descCompact, term))) {
+            conceptScore = Math.max(conceptScore, 7);
+          }
+        }
+      }
+
+      const fuzzy = clauseFuzzyScores[c].get(entry.item) ?? 0;
+
+      let clauseScore = 0;
+      if (directTitle) {
+        clauseScore = 32 + conceptScore + fuzzy;
+      } else if (directAlias) {
+        clauseScore = 20 + conceptScore + fuzzy;
+      } else if (directDesc) {
+        clauseScore = 10 + conceptScore + fuzzy;
+      } else if (triggered.length > 0) {
+        // When the clause names an explicit aesthetic movement, require concept alignment so broad
+        // cross-style synonyms do not surface unrelated items ahead of true style matches.
+        clauseScore = conceptScore > 0 ? conceptScore + fuzzy * 0.5 : 0;
+      } else {
+        clauseScore = fuzzy;
+      }
+
+      if (clauseScore > 0) {
+        matchedClauses++;
+        totalScore += clauseScore;
+      }
+    }
+
+    if (matchedClauses > 0) {
+      // Reward items that satisfy multiple clauses of a compound style query (e.g. "minimalist whitespace / Apple style").
+      const multiClauseBonus = matchedClauses > 1 ? 1 + (matchedClauses - 1) * 0.25 : 1;
+      scored.push({ item: entry.item, score: totalScore * multiClauseBonus, index: i });
+    }
+  }
+
+  scored.sort((a, b) => (b.score - a.score) || (a.index - b.index));
+  return scored.map(entry => entry.item);
 }
 
 function createCatalog(root: string) {
@@ -116,14 +396,15 @@ function createCatalog(root: string) {
       const zh = loadZhMentions();
       const byScenario = loadTemplates().filter(item => !opts.scenario || item.scenario === opts.scenario);
       const filtered = opts.q?.trim()
-        ? rankSearchResults(byScenario, opts.q, item => ({
+        ? rankDesignCatalogItems(byScenario, opts.q, item => ({
             id: item.id,
             title: item.title,
+            zhTitle: zh.templates[item.id] ?? '',
             subtitle: item.category,
             description: item.description,
             tags: [...item.tags, item.scenario],
-            aliases: [zh.templates[item.id] ?? ''],
-          })).map(result => result.item)
+            aliases: [zh.templates[item.id] ?? '', ...(zh.templateAliases?.[item.id] ?? [])],
+          }))
         : byScenario;
       const limit = Math.max(1, Math.min(MAX_LIMIT, Math.floor(Number(opts.limit) || DEFAULT_LIMIT)));
       const start = /^\d+$/.test(opts.cursor ?? '') ? Number(opts.cursor) : 0;
@@ -148,14 +429,17 @@ function createCatalog(root: string) {
     },
 
     systems(opts: { q?: string; category?: string } = {}): DesignSystemSummary[] {
+      const zh = loadZhMentions();
       const byCategory = loadSystems().filter(item => !opts.category || item.category === opts.category);
       const matched = opts.q?.trim()
-        ? rankSearchResults(byCategory, opts.q, item => ({
+        ? rankDesignCatalogItems(byCategory, opts.q, item => ({
             id: item.id,
             title: item.title,
+            zhTitle: zh.systems?.[item.id] ?? '',
             subtitle: item.category,
             description: item.description,
-          })).map(result => result.item)
+            aliases: [zh.systems?.[item.id] ?? '', ...(zh.systemAliases?.[item.id] ?? [])],
+          }))
         : byCategory;
       return matched.map(systemSummary);
     },
@@ -173,14 +457,15 @@ function createCatalog(root: string) {
       const zh = loadZhMentions();
       const byScenario = loadSkills().filter(item => !opts.scenario || item.scenario === opts.scenario);
       return opts.q?.trim()
-        ? rankSearchResults(byScenario, opts.q, item => ({
+        ? rankDesignCatalogItems(byScenario, opts.q, item => ({
             id: item.id,
             title: item.title,
+            zhTitle: zh.skills[item.id] ?? '',
             subtitle: item.category,
             description: item.description,
             tags: item.scenario ? [item.scenario] : undefined,
-            aliases: [zh.skills[item.id] ?? ''],
-          })).map(result => result.item)
+            aliases: [zh.skills[item.id] ?? '', ...(zh.skillAliases?.[item.id] ?? [])],
+          }))
         : byScenario;
     },
 
@@ -228,6 +513,9 @@ export function designCatalog(root = designLibraryRoot): DesignCatalog {
 }
 
 /** Drop cached catalogue reads (tests and library maintenance scripts). */
-export function resetDesignCatalogCache() { catalogs.clear(); }
+export function resetDesignCatalogCache() {
+  catalogs.clear();
+  zhMentionsCache = undefined;
+}
 
 export type { DesignScenarioId };

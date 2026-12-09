@@ -4,12 +4,13 @@ import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import {
-  designRoutes, designScenarios, findDesignScenario,
+  designPreviewHref, designPreviewRenewAfterMs, designScenarios, findDesignScenario,
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import {
@@ -107,7 +108,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
     return (
       <article key={project.id} className="om-design-card">
         <ScaledPreviewThumb
-          src={designRoutes.raw(project.id, project.entry)}
+          src={designPreviewHref(project, project.entry)}
           title={project.title}
           badge={scen ? t(scen.label) : project.scenario}
         />
@@ -239,25 +240,56 @@ export function DesignProjectList({
   const actionsHandle = useMemo(() => Popover.createHandle<DesignProject>(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // Only the newest request's answer is shown, so a slower earlier one (a background refresh, or the list before a
+  // filter changed) never replaces it. A user-started load is never skipped; a background refresh waits for it.
+  const loadSeq = useRef(0);
+  const userLoads = useRef(0);
+  // When the shown list arrived, on the viewer's own clock.
+  const loadedAt = useRef(0);
+  // `silent` refreshes the list in the background (new preview tokens) without a loading state or an error notice.
+  const load = useCallback(async (silent = false) => {
+    if (silent && userLoads.current > 0) return;
+    const request = ++loadSeq.current;
+    if (!silent) {
+      userLoads.current += 1;
+      setLoading(true);
+    }
     try {
       const res = await designClient.listProjects({ scenario, trashed });
+      if (request !== loadSeq.current) return;
       setDeferred(false);
-      if (Array.isArray(res?.projects)) setProjects(res.projects);
+      if (Array.isArray(res?.projects)) {
+        setProjects(res.projects);
+        loadedAt.current = Date.now();
+      }
     } catch (err) {
+      if (request !== loadSeq.current) return;
       if (isDeferredP2Error(err)) {
         setDeferred(true);
         setProjects([]);
-      } else {
+      } else if (!silent) {
         showToast(err instanceof Error ? err.message : t('Could not load design projects'), 'error', 'feedback');
       }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        userLoads.current -= 1;
+        if (userLoads.current === 0) setLoading(false);
+      }
     }
   }, [scenario, trashed, showToast, t]);
 
   useEffect(() => { void load(); }, [load]);
+  // Cloud thumbnails load from signed preview addresses that end after an hour; reload the list for new ones shortly
+  // before they end, so a thumbnail that mounts later (scrolling a virtualized grid, returning to the tab) still loads.
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  useVisibilityPolling(
+    async () => {
+      const renewAfter = Math.min(...projectsRef.current.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
+      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) await load(true);
+    },
+    { enabled: !deferred && projects.some(project => project.previewBase), intervalMs: 60_000, immediate: true },
+  );
   useEffect(() => {
     designClient.detectEditors().then(res => { if (Array.isArray(res?.editors)) setEditors(res.editors.filter(e => e.available)); }).catch(() => {});
   }, []);

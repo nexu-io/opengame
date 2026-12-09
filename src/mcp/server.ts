@@ -24,6 +24,7 @@ import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics
 import { canDiscoverExternalGameTool, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { formatErrorResult, type McpToolDispatcher } from './tool-dispatcher.ts';
 import { pilotTurnTools } from './pilot-turn-tools.ts';
+import type { PilotShelfRevisions } from '../auth/pilot-turn-token.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 
 export interface McpSessionState {
@@ -49,8 +50,8 @@ export interface CreatePerRequestMcpServerOptions {
   publicOrigin: string;
   templatePresentation?: McpTemplatePresentation | null;
   onBindSelection?: (selection: { projectId: string; sessionId: string }) => Promise<void> | void;
-  /** The validated `X-Shelf-Revision` of this request (Pilot turns only). */
-  shelfRevision?: string;
+  /** The validated Shelf revision headers of this request (Pilot turns only). */
+  shelfRevisions?: PilotShelfRevisions;
 }
 
 let cachedTemplatePresentation: McpTemplatePresentation | null | undefined;
@@ -154,20 +155,18 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     ...extensions,
   ]);
   // A cloud Pilot turn gets the Motion Skill, template, project and export tools (OPEND-6350), plus the workspace
-  // game tools for its one game when the conversation has one (OPEND-6188). Pilot generates media itself, so media
-  // and asset-library tools are not offered.
+  // game tools (OPEND-6188). The conversation's project table decides which games those tools may touch
+  // (OPEND-6489). Pilot generates media itself, so media and asset-library tools are not offered.
   const pilotTurn = options.auth.authMethod === 'pilot_turn' ? options.auth.pilotTurn : undefined;
   const tools = options.hostedOpenGame
     ? discoverExternalTools(options.auth)
-    : pilotTurn ? pilotTurnTools(registry.tools, pilotTurn) : registry.tools;
+    : pilotTurn ? pilotTurnTools(registry.tools) : registry.tools;
   const envLine = `Connected cloud server origin: ${options.publicOrigin.replace(/\/+$/, '')} (workspace: ${options.auth.workspaceId}, auth: ${options.auth.authMode}).`;
   const instructions = (pilotTurn
     ? [
         envLine,
         'Motion tools read Skills and templates and create, edit, preview and export Motion video projects in this workspace.',
-        pilotTurn.gameId
-          ? `Game tools act only on game ${pilotTurn.gameId} and read the Shelf revision named by the X-Shelf-Revision header.`
-          : '',
+        'Game tools act only on games mounted in this conversation, read-only for referenced games, and read the Shelf revisions named by the X-Shelf-Revisions header.',
       ]
     : options.hostedOpenGame ? [envLine, ...tools.map(tool => tool.description)] : [
         registry.instructions,
@@ -266,7 +265,7 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
         renderTemplateRecommendations: cachedShowTemplateRecommendations ?? undefined,
         onBindSelection: options.onBindSelection,
         ...(gameTool ? { externalGame: { definition: gameTool, call: options.externalGameTool } } : {}),
-        ...(options.shelfRevision ? { shelfRevision: options.shelfRevision } : {}),
+        ...(options.shelfRevisions ? { shelfRevisions: options.shelfRevisions } : {}),
       },
     );
     const approval = publishApprovalMcpResult(result.structuredContent, (mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY]);

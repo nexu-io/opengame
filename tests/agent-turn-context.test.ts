@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { isMountableProjectId, projectMountPath } from '../shared/agent-projects.ts';
+import { renderTurnContext, TURN_CONTEXT_MAX_BYTES, type TurnContextProject } from '../shared/agent-turn-context.ts';
+import { GAMEPLAY_SCREENSHOTS_MAX, normalizeGameplayScreenshots, parseGameplayScreenshotPath } from '../shared/game-contract.ts';
+
+const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
+
+const game = (id: string, extra: Partial<TurnContextProject> = {}): TurnContextProject => ({
+  studio: 'game', category: 'game', id, title: `Game ${id}`,
+  mount: { path: projectMountPath(id, 'ro'), writable: false, ownership: 'owned' }, ...extra,
+});
+
+test('mount paths name the project by its own ID and separate writable projects from references', () => {
+  assert.equal(projectMountPath('game_8f2a', 'rw'), '/workspace/projects/game_8f2a/');
+  assert.equal(projectMountPath('3c1b-uuid', 'ro'), '/workspace/refs/3c1b-uuid/');
+  assert.equal(isMountableProjectId('../etc'), false);
+  assert.equal(isMountableProjectId('x'.repeat(129)), false);
+  assert.throws(() => projectMountPath('a/b', 'rw'));
+});
+
+test('a turn without projects renders only the entry mode', () => {
+  assert.equal(renderTurnContext({ entryMode: 'super-agent' }),
+    '<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>');
+});
+
+test('the options sent with the turn follow the entry mode, escaped, trimmed and capped', () => {
+  assert.equal(renderTurnContext({ entryMode: 'game', options: ['Platformer', ' Pixel <art> ', ''] }),
+    '<opendesign_turn_context><entry_mode>game</entry_mode><requested_options><option>Platformer</option>'
+    + '<option>Pixel &lt;art&gt;</option></requested_options></opendesign_turn_context>');
+  const many = renderTurnContext({ entryMode: 'game', options: Array.from({ length: 20 }, (_, index) => `o${index}`) });
+  assert.equal(many.match(/<option>/g)?.length, 16);
+  const long = renderTurnContext({ entryMode: 'game', options: ['界'.repeat(100)] });
+  assert.equal(long.match(/界/g)?.length, 26);
+  const withProject = renderTurnContext({ entryMode: 'game', options: ['9:16'], active: game('game_1') });
+  assert.match(withProject, /^<opendesign_turn_context>\n  <entry_mode>game<\/entry_mode>\n  <requested_options><option>9:16<\/option><\/requested_options>\n  <active_project /);
+});
+
+test('the active project and references render in the agreed shape', () => {
+  const block = renderTurnContext({
+    entryMode: 'super-agent',
+    active: { studio: 'design', category: 'slides', id: 'design_3c1b', title: 'Neon Drift deck',
+      mount: { path: '/workspace/projects/design_3c1b/', writable: true }, status: 'draft' },
+    references: [game('game_8f2a', { controls: 'Arrows to drift', screenshots: ['assets/cover.png', 'assets/playtest-shot-1.png'],
+      description: 'Neon racing.', selfTest: 'verified' })],
+  });
+  assert.equal(block, [
+    '<opendesign_turn_context>',
+    '  <entry_mode>super-agent</entry_mode>',
+    '  <active_project studio="design" category="slides" id="design_3c1b">',
+    '    <title>Neon Drift deck</title>',
+    '    <mount writable="true">/workspace/projects/design_3c1b/</mount>',
+    '    <status>draft</status>',
+    '  </active_project>',
+    '  <referenced_projects>',
+    '    <project studio="game" category="game" id="game_8f2a">',
+    '      <title>Game game_8f2a</title>',
+    '      <mount writable="false" access="owned">/workspace/refs/game_8f2a/</mount>',
+    '      <self_test>verified</self_test>',
+    '      <controls>Arrows to drift</controls>',
+    '      <screenshots>/workspace/refs/game_8f2a/assets/cover.png, /workspace/refs/game_8f2a/assets/playtest-shot-1.png</screenshots>',
+    '      <description>Neon racing.</description>',
+    '    </project>',
+    '  </referenced_projects>',
+    '</opendesign_turn_context>',
+  ].join('\n'));
+});
+
+test('text is escaped and unmounted projects list no mount or screenshots', () => {
+  const block = renderTurnContext({ entryMode: 'motion',
+    active: { studio: 'motion', category: 'motion', id: 'm1', title: 'A & B <"x">', screenshots: ['assets/a.png'] } });
+  assert.match(block, /<title>A &amp; B &lt;&quot;x&quot;&gt;<\/title>/);
+  assert.doesNotMatch(block, /<mount|<screenshots/);
+});
+
+test('references keep the first five by relevance, listed by ID', () => {
+  const block = renderTurnContext({ entryMode: 'game', references: ['f', 'a', 'e', 'b', 'd', 'c'].map(id => game(id)) });
+  assert.deepEqual([...block.matchAll(/ id="(\w)"/g)].map(match => match[1]), ['a', 'b', 'd', 'e', 'f']);
+});
+
+test('over budget, descriptions are cut first and controls next; everything else stays', () => {
+  const references = ['a', 'b', 'c', 'd', 'e'].map(id => game(id, {
+    title: '标'.repeat(60), controls: 'c'.repeat(400), description: '长'.repeat(2000), screenshots: ['assets/1.png', 'assets/2.png', 'assets/3.png', 'assets/4.png'],
+  }));
+  const block = renderTurnContext({ entryMode: 'super-agent', references });
+  assert.ok(bytes(block) <= TURN_CONTEXT_MAX_BYTES, `${bytes(block)} bytes`);
+  assert.equal(block.match(/<mount /g)?.length, 5);
+  assert.equal(block.match(/assets\/\d\.png/g)?.length, 15);
+  assert.match(block, /<title>(标){40}<\/title>/);
+  assert.ok((block.match(/<controls>(c+)<\/controls>/)?.[1].length ?? 160) <= 160);
+  assert.ok(!block.includes('<description>' + '长'.repeat(2000)));
+});
+
+test('descriptions are dropped before any controls are removed', () => {
+  const references = ['a', 'b', 'c', 'd', 'e'].map(id => game(id, { controls: 'c'.repeat(150), description: 'd'.repeat(1500) }));
+  const block = renderTurnContext({ entryMode: 'super-agent', references });
+  assert.ok(bytes(block) <= TURN_CONTEXT_MAX_BYTES);
+  assert.equal(block.match(/<controls>/g)?.length, 5);
+});
+
+test('gameplay screenshot paths require safe project-relative assets/ images, deduplicate, cap to 3, and accept legacy screenshotPath', () => {
+  assert.equal(GAMEPLAY_SCREENSHOTS_MAX, 3);
+  assert.equal(parseGameplayScreenshotPath('assets/playtest-shot-1.png'), 'assets/playtest-shot-1.png');
+  assert.equal(parseGameplayScreenshotPath('./assets/sub/shot.webp'), 'assets/sub/shot.webp');
+  assert.equal(parseGameplayScreenshotPath('../assets/shot.png'), null);
+  assert.equal(parseGameplayScreenshotPath('/assets/shot.png'), null);
+  assert.equal(parseGameplayScreenshotPath('https://example.com/assets/shot.png'), null);
+  assert.equal(parseGameplayScreenshotPath('assets/playtests/internal.png'), null);
+  assert.equal(parseGameplayScreenshotPath('assets/.hidden/shot.png'), null);
+  assert.equal(parseGameplayScreenshotPath('index.html'), null);
+  assert.equal(parseGameplayScreenshotPath('assets/notes.txt'), null);
+
+  assert.deepEqual(
+    normalizeGameplayScreenshots(
+      ['./assets/shot-1.png', 'assets/shot-1.png', 'assets/shot-2.jpg', 'assets/shot-3.webp', 'assets/shot-4.png'],
+      'assets/legacy.png',
+    ),
+    ['assets/shot-1.png', 'assets/shot-2.jpg', 'assets/shot-3.webp'],
+  );
+  assert.deepEqual(normalizeGameplayScreenshots(undefined, 'assets/legacy-only.png', { strict: true }), ['assets/legacy-only.png']);
+  assert.throws(() => normalizeGameplayScreenshots(['../escape.png'], undefined, { strict: true }), /assets\//);
+});
+
+test('read-only public snapshot references render access="public_snapshot"', () => {
+  const block = renderTurnContext({
+    entryMode: 'design',
+    active: { studio: 'design', category: 'poster', id: 'poster_1', title: 'Launch Poster',
+      mount: { path: '/workspace/projects/poster_1/', writable: true } },
+    references: [game('tpl_drift', {
+      mount: { path: projectMountPath('tpl_drift', 'ro'), writable: false, ownership: 'public_snapshot' },
+      screenshots: ['assets/cover.png'],
+    })],
+  });
+  assert.match(block, /<active_project studio="design" category="poster" id="poster_1">/);
+  assert.match(block, /<mount writable="false" access="public_snapshot">\/workspace\/refs\/tpl_drift\/<\/mount>/);
+});

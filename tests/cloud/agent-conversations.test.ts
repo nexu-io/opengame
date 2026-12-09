@@ -172,6 +172,20 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       await b.uploads.save({ id: 'u-1', name: 'a.png', shelf: { projectId: 'p-1', path: 'u-1/a.png' }, assetId: 'asset-1' });
       assert.deepEqual(await a.uploads.read('u-1'), { id: 'u-1', name: 'a.png', shelf: { projectId: 'p-1', path: 'u-1/a.png' }, assetId: 'asset-1' });
       assert.equal(await createPgConversationStores(handle.db).forOwner(other).uploads.read('u-1'), null);
+      // A draft upload is bound by one claim only, whichever replica makes it: the other replica is refused and the
+      // winner's conversation is left alone.
+      await a.uploads.save({ id: 'u-draft', name: 'draft.png' });
+      assert.equal(await a.uploads.claimChat('u-draft', 'chat-a'), 'claimed');
+      assert.equal(await b.uploads.claimChat('u-draft', 'chat-b'), 'conflict');
+      assert.equal(await b.uploads.claimChat('u-draft', 'chat-a'), 'already_claimed_same');
+      assert.equal((await b.uploads.read('u-draft'))?.chatId, 'chat-a', 'a refused claim leaves the winner\'s conversation');
+      assert.equal(await a.uploads.claimChat('u-missing', 'chat-a'), 'not_found');
+      await b.uploads.releaseChat('u-draft', 'chat-b');
+      assert.equal((await a.uploads.read('u-draft'))?.chatId, 'chat-a', 'releasing another conversation\'s bind does nothing');
+      await b.uploads.releaseChat('u-draft', 'chat-a');
+      assert.equal((await a.uploads.read('u-draft'))?.chatId, undefined, 'a released upload is a draft again');
+      assert.equal(await b.uploads.claimChat('u-draft', 'chat-b'), 'claimed', 'the next claim binds the released draft');
+      assert.equal((await a.uploads.read('u-draft'))?.chatId, 'chat-b');
     } finally {
       try {
         await pool.query('DELETE FROM workspaces WHERE id = $1', [owner.workspaceId]);

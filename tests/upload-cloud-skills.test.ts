@@ -5,15 +5,27 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { buildSkillPackage, CLOUD_SKILLS, frontMatterValue, packageDigest, publishSkillPackage, SKILL_PACKAGE_LOCALE, SKILL_PACKAGE_SCHEMA, type SkillPackage } from '../scripts/upload-cloud-skills.ts';
+import { buildPilotInstructions } from '../gateway/cloud/pilot/instructions.ts';
+import { validatePrismSchema } from '../scripts/check-skills-v2.ts';
+import {
+  buildSkillInstructions,
+  buildSkillPackage,
+  CLOUD_SKILLS,
+  frontMatterValue,
+  packageDigest,
+  publishSkillPackage,
+  SKILL_PACKAGE_LOCALE,
+  SKILL_PACKAGE_SCHEMA,
+  type SkillPackage,
+} from '../scripts/upload-cloud-skills.ts';
 
 const script = path.join(import.meta.dirname, '../scripts/upload-cloud-skills.ts');
-const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const sha256 = (text: string) => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
 
-test('cloud Skill package carries each file unchanged in stable order with front matter metadata', async t => {
+test('cloud Skill package carries bundled L1+L2 instructions and each Skill file in stable order', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'cloud-skills-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const game = '---\nname: sample-game\ndescription: "Build games with openmotion_game_build."\n---\n# Game\n';
+  const game = '---\nname: sample-game\ndescription: "Build single-player browser games."\n---\n# Game\n';
   const media = '---\nname: sample-media\ndescription: >-\n  Run media\n  capabilities.\nlicense: MIT\n---\n';
   await mkdir(path.join(root, 'sample-game/references'), { recursive: true });
   await mkdir(path.join(root, 'sample-media'), { recursive: true });
@@ -23,20 +35,50 @@ test('cloud Skill package carries each file unchanged in stable order with front
   await writeFile(path.join(root, 'sample-game/.DS_Store'), 'junk');
   await writeFile(path.join(root, 'sample-media/SKILL.md'), media);
 
-  const skillPackage = await buildSkillPackage(root, ['sample-game', 'sample-media']);
+  const customPrompt = '<business_instructions>\nL1\n</business_instructions>\n\n<host_environment>\nL2\n</host_environment>';
+  const skillPackage = await buildSkillPackage(root, ['sample-game', 'sample-media'], { instructions: customPrompt });
   assert.deepEqual(skillPackage, {
+    instructions: {
+      content: customPrompt,
+      sha256: sha256(customPrompt),
+      size: Buffer.byteLength(customPrompt, 'utf8'),
+    },
     skills: [
-      { name: 'sample-game', description: 'Build games with openmotion_game_build.', files: [
-        { path: 'sample-game/SKILL.md', content: game, sha256: sha256(game), size: Buffer.byteLength(game) },
-        { path: 'sample-game/references/a.md', content: 'a', sha256: sha256('a'), size: 1 },
-        { path: 'sample-game/references/b.md', content: 'b', sha256: sha256('b'), size: 1 },
-      ] },
-      { name: 'sample-media', description: 'Run media capabilities.', files: [
-        { path: 'sample-media/SKILL.md', content: media, sha256: sha256(media), size: Buffer.byteLength(media) },
-      ] },
+      {
+        name: 'sample-game',
+        description: 'Build single-player browser games.',
+        files: [
+          { path: 'sample-game/SKILL.md', content: game, sha256: sha256(game), size: Buffer.byteLength(game) },
+          { path: 'sample-game/references/a.md', content: 'a', sha256: sha256('a'), size: 1 },
+          { path: 'sample-game/references/b.md', content: 'b', sha256: sha256('b'), size: 1 },
+        ],
+      },
+      {
+        name: 'sample-media',
+        description: 'Run media capabilities.',
+        files: [
+          { path: 'sample-media/SKILL.md', content: media, sha256: sha256(media), size: Buffer.byteLength(media) },
+        ],
+      },
     ],
   });
-  assert.equal(packageDigest(skillPackage), packageDigest(await buildSkillPackage(root, ['sample-game', 'sample-media'])));
+  assert.deepEqual(validatePrismSchema(skillPackage, SKILL_PACKAGE_SCHEMA), []);
+  assert.equal(
+    packageDigest(skillPackage),
+    packageDigest(await buildSkillPackage(root, ['sample-game', 'sample-media'], { instructions: customPrompt })),
+  );
+
+  // Skill-only packages and Prism empty-version initializations `{ skills: [] }` remain schema-valid
+  const skillOnly = await buildSkillPackage(root, ['sample-game'], { instructions: null });
+  assert.equal('instructions' in skillOnly, false);
+  assert.deepEqual(validatePrismSchema(skillOnly, SKILL_PACKAGE_SCHEMA), []);
+  assert.deepEqual(validatePrismSchema({ skills: [] }, SKILL_PACKAGE_SCHEMA), []);
+  assert.deepEqual(SKILL_PACKAGE_SCHEMA.required, ['skills']);
+
+  // Malformed instructions fields fail schema validation
+  assert.ok(
+    validatePrismSchema({ instructions: { content: 'hi', sha256: 'bad', size: 2 }, skills: [] }, SKILL_PACKAGE_SCHEMA).length > 0,
+  );
 
   await symlink(path.join(root, 'sample-game/SKILL.md'), path.join(root, 'sample-media/linked.md'));
   await assert.rejects(buildSkillPackage(root, ['sample-media']), /Symlinks are not packaged: sample-media\/linked\.md/);
@@ -54,41 +96,54 @@ test('front matter name must match the Skill directory', async t => {
   assert.equal(frontMatterValue('---\nname: \'quoted\'\n---\n', 'name'), 'quoted');
 });
 
-test('dry run writes the repository Skill package and --publish needs a version', async t => {
+test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cloud-skills-out-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const out = path.join(dir, 'package.json');
   const dry = spawnSync(process.execPath, ['--experimental-strip-types', script, '--out', out], { encoding: 'utf8' });
   assert.equal(dry.status, 0, dry.stderr);
   assert.match(dry.stdout, /Prism resource: 01306d95-1eac-45cd-a2f4-35759cd20c0d/);
+  assert.match(dry.stdout, /Instructions: \d+ bytes/);
   assert.match(dry.stdout, /Dry run: nothing was uploaded\./);
+
   const skillPackage = JSON.parse(await readFile(out, 'utf8')) as SkillPackage;
+  assert.deepEqual(validatePrismSchema(skillPackage, SKILL_PACKAGE_SCHEMA), []);
+  assert.deepEqual(
+    skillPackage.skills.map(skill => skill.name),
+    ['brand', 'game', 'media', 'poster', 'ppt', 'prototype', 'publish', 'video'],
+  );
   assert.deepEqual(skillPackage.skills.map(skill => skill.name), [...CLOUD_SKILLS]);
+  assert.deepEqual(skillPackage.instructions, buildSkillInstructions(buildPilotInstructions()));
+
   for (const skill of skillPackage.skills) {
     for (const file of skill.files) {
-      const source = file.path === 'openmotion-game/SKILL.md' ? 'gateway/cloud/pilot/game-skill.md' : path.join('skills', file.path);
+      const source = path.join('skills-v2', file.path);
       const bytes = await readFile(source);
       assert.equal(file.content, bytes.toString('utf8'));
       assert.equal(file.sha256, createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(file.size, bytes.byteLength);
+      assert.doesNotMatch(file.content, /\bopenmotion_[a-z0-9_]+\b/i);
     }
   }
 
-  const entry = skillPackage.skills[0].files.find(file => file.path === 'openmotion-game/SKILL.md')!.content;
-  for (const reference of ['crazygames-publish', 'xiaohongshu-minitool-publish', 'openpaas-runtime3-port', 'playgama-publish']) {
+  const publishSkill = skillPackage.skills.find(skill => skill.name === 'publish')!;
+  const publishEntry = publishSkill.files.find(file => file.path === 'publish/SKILL.md')!.content;
+  for (const reference of ['crazygames', 'xiaohongshu-minitool', 'openpaas-runtime3', 'playgama']) {
     const relative = `references/${reference}.md`;
-    assert.ok(entry.includes(`](${relative})`));
-    assert.ok(skillPackage.skills[0].files.some(file => file.path === `openmotion-game/${relative}`));
+    assert.ok(publishEntry.includes(`](${relative})`), `Expected publish/SKILL.md to link ${relative}`);
+    assert.ok(publishSkill.files.some(file => file.path === `publish/${relative}`));
   }
-  assert.match(entry, /opendesign_verify/);
-  assert.match(entry, /\/workspace/);
-  assert.doesNotMatch(entry, /openmotion_(?:game|assets|media)_|opendesign_file_write/);
+
   const published = spawnSync(process.execPath, ['--experimental-strip-types', script, '--publish', '--out', out], { encoding: 'utf8' });
   assert.equal(published.status, 1);
   assert.match(published.stderr, /Expected --version with --publish/);
 });
 
 const RESOURCE = '01306d95-1eac-45cd-a2f4-35759cd20c0d';
-const SAMPLE: SkillPackage = { skills: [{ name: 'sample', description: 'd', files: [{ path: 'sample/SKILL.md', content: 'x', sha256: sha256('x'), size: 1 }] }] };
+const SAMPLE: SkillPackage = {
+  instructions: buildSkillInstructions('<business_instructions>\ntest\n</business_instructions>'),
+  skills: [{ name: 'sample', description: 'd', files: [{ path: 'sample/SKILL.md', content: 'x', sha256: sha256('x'), size: 1 }] }],
+};
 
 // A fake Prism CLI: answers queries from `state`, records every write with its command JSON.
 function fakePrism(state: { schemas: { id: string; state: string; schema_json: unknown }[]; delivery?: string[]; existing?: { id: string; state: string } }) {

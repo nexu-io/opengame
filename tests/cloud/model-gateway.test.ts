@@ -824,4 +824,134 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     const plusCatalogBody = (await plusCatalogRes.json()) as { models: unknown[] };
     assert.equal(plusCatalogBody.models.length, 0);
   });
+
+  it('coalesces concurrent listMediaModels and getBillingSummary fetches without letting one caller abort its peer', async () => {
+    let modelFetches = 0;
+    let billingFetches = 0;
+    const modelGate = Promise.withResolvers<void>();
+    const billingGate = Promise.withResolvers<void>();
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      fetcher: async (url) => {
+        const href = String(url);
+        if (href.includes('/media/models')) {
+          modelFetches++;
+          await modelGate.promise;
+          return new Response(
+            JSON.stringify({
+              models: [{ model: 'flux-2', kind: 'image', label: 'Flux 2', enabled: true }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (href.includes('/billing/')) {
+          billingFetches++;
+          await billingGate.promise;
+          return new Response(
+            JSON.stringify({ membershipTier: 'plus', balanceUsd: '12.50' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+
+    const abortedModels = new AbortController();
+    const abortedBilling = new AbortController();
+    const baseCtx = { workspaceId: 'ws-coalesce', appUserId: 'usr-coalesce' };
+
+    const pModelA = gateway.listMediaModels({ ...baseCtx, signal: abortedModels.signal });
+    const pModelB = gateway.listMediaModels({ ...baseCtx });
+    abortedModels.abort();
+    await assert.rejects(pModelA, /Abort/);
+    modelGate.resolve();
+    const modelsB = await pModelB;
+    assert.equal(modelFetches, 1, 'concurrent listMediaModels should share one upstream request');
+    assert.equal(modelsB.length, 1);
+    assert.equal(modelsB[0]?.modelId, 'flux-2');
+
+    const pBillA = gateway.getBillingSummary({ ...baseCtx, signal: abortedBilling.signal });
+    const pBillB = gateway.getBillingSummary({ ...baseCtx });
+    abortedBilling.abort();
+    const billA = await pBillA;
+    assert.equal(billA.unavailable, true);
+    billingGate.resolve();
+    const billB = await pBillB;
+    assert.equal(billingFetches, 1, 'concurrent getBillingSummary should share one upstream request');
+    assert.equal(billB.plan, 'plus');
+    assert.equal(billB.mediaEntitlement, 'included');
+  });
+
+  it('caches valid getBillingSummary responses for 30s, bypasses on refresh, and never caches unavailable errors', async () => {
+    const store = new Map<string, { value: string; ttlSec: number }>();
+    let billingRequests = 0;
+    let mode: 'unavailable' | 'free' | 'plus' = 'unavailable';
+
+    const gateway = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-token',
+      billingSyncEnabled: true,
+      cache: {
+        async get(key) {
+          return store.get(key)?.value ?? null;
+        },
+        async set(key, value, ttlSec) {
+          store.set(key, { value, ttlSec });
+        },
+        async del(key) {
+          store.delete(key);
+        },
+      },
+      fetcher: async () => {
+        billingRequests++;
+        if (mode === 'unavailable') {
+          return new Response(JSON.stringify({ error: 'upstream_down' }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            membershipTier: mode,
+            balanceUsd: mode === 'plus' ? '20.00' : '0',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    const ctx = { workspaceId: 'ws-bill-cache', appUserId: 'usr-bill-cache' };
+
+    // 1. Unavailable responses are never cached.
+    const first = await gateway.getBillingSummary(ctx);
+    assert.equal(first.unavailable, true);
+    assert.equal(billingRequests, 1);
+    assert.equal(store.size, 0);
+
+    // 2. Valid responses are cached for 30s and reused on subsequent reads.
+    mode = 'free';
+    const second = await gateway.getBillingSummary(ctx);
+    assert.equal(second.plan, 'free');
+    assert.equal(second.mediaEntitlement, 'not-included');
+    assert.equal(billingRequests, 2);
+    assert.equal(store.size, 1);
+    assert.equal([...store.values()][0]?.ttlSec, 30);
+
+    const third = await gateway.getBillingSummary(ctx);
+    assert.equal(third.plan, 'free');
+    assert.equal(billingRequests, 2);
+
+    // 3. Explicit refresh bypasses cache and updates it with the upgraded tier.
+    mode = 'plus';
+    const refreshed = await gateway.getBillingSummary(ctx, { refresh: true });
+    assert.equal(refreshed.plan, 'plus');
+    assert.equal(refreshed.mediaEntitlement, 'included');
+    assert.equal(billingRequests, 3);
+
+    const fourth = await gateway.getBillingSummary(ctx);
+    assert.equal(fourth.plan, 'plus');
+    assert.equal(billingRequests, 3);
+  });
 });

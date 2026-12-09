@@ -8,7 +8,8 @@ ODEval's template pipeline uses the same rules and adds its packaging on top.
 
 **Measure the timeline; never estimate it.** Eyeballing beat boundaries from
 a contact sheet has been wrong by more than a second in a 15-second film.
-`od media reference` gives the measured cuts; build every timing from them.
+Measure exact shot cuts and timestamps from the reference video first and build
+every timing cue from those measured cuts.
 
 ## Precedence
 
@@ -85,11 +86,10 @@ frames used as a backdrop, never go into the film.
 
 ## 5. Check against the reference
 
-Run `od media compare --reference <the video> --candidate <the film you just
-rendered>`. It pairs both films at the same timestamps — the opening, an even
-grid, and the head of every shot when you pass the cuts from `facts.json` — and
-writes `.motion-compare/<id>/`: `pair-NN.jpg` (reference left, your film right),
-`sheet.jpg` and `facts.json` with a per-timestamp `ssim` score.
+Extract paired frames from both the reference video and the rendered film at
+identical timestamps — the opening, an even grid, and the head of every shot
+from `facts.json` — so you can compare reference (left) and candidate (right)
+side by side.
 
 Open the pairs. The score only tells you where to look first (`worst`); it
 cannot see a wrong headline or a beat in the wrong order, and it punishes

@@ -31,9 +31,12 @@ export const PILOT_ATTACHMENT_LIMITS = { count: 10, imageBytes: 5 * 1024 * 1024,
 const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 /** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
-const CLOUD_ATTACHMENT_KINDS = new Set(['file', 'folder', 'browser-annotation', 'game-project', 'asset', 'skill', 'motion-template']);
+const CLOUD_ATTACHMENT_KINDS = new Set([
+  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'asset', 'skill', 'motion-template', 'design-template',
+  'design-skill', 'brand-kit',
+]);
 
-const ATTACHMENTS_TAG = 'openmotion-attachments';
+export const ATTACHMENTS_TAG = 'opendesign_turn_attachments';
 
 export const PILOT_ATTACHMENT_MESSAGES = {
   unsupported: 'The cloud Agent cannot use this kind of attachment. Remove it and send again.',
@@ -41,10 +44,22 @@ export const PILOT_ATTACHMENT_MESSAGES = {
   gameNotFound: 'The game in this annotation is not in this workspace.',
   skillNotFound: 'The attached Skill no longer exists. Remove it and send again.',
   templateNotFound: 'The attached template no longer exists. Remove it and send again.',
+  brandKitNotFound: 'The attached Brand Kit no longer exists. Remove it and send again.',
+  ownBrandKit: 'Your own Brand Kits cannot be used in the cloud yet. Attach a Brand Kit from the catalog, or remove it and send again.',
+  designProjectNotFound: 'The attached design project is not in this workspace. Remove it and send again.',
   catalogUnavailable: 'Skills and templates cannot be checked right now. Try again in a moment.',
 } as const;
 
 export type ShelfLocation = { projectId: string; path: string };
+
+/**
+ * The catalog entries a turn can attach: a Motion or design Skill, a Motion or design template to start a project from,
+ * or a design system (a catalog Brand Kit).
+ */
+export type CatalogKind = 'skill' | 'motion-template' | 'design-template' | 'design-skill' | 'design-system';
+
+/** A catalog Brand Kit's attachment ID; the user's own Brand Kits have no `catalog:` prefix. */
+const CATALOG_BRAND_KIT = 'catalog:';
 
 /** What the server knows about the attachments it stored; each lookup is scoped to the current workspace. */
 export type PilotAttachmentSources = {
@@ -65,10 +80,12 @@ export type PilotAttachmentSources = {
     filename: string; mimeType: string; sizeBytes: number; shelf: ShelfLocation & { revision: string };
   } | null>;
   /**
-   * A Motion Skill or template by its ID, from the catalog the Agent's Motion tools read; null when there is none.
-   * Absent when the deployment has no such catalog.
+   * A catalog entry by its kind and ID, from the catalog the Agent's tools read; null when there is none, and
+   * undefined when the deployment has no catalog of that kind.
    */
-  catalogEntry?(kind: 'skill' | 'motion-template', id: string): Promise<{ title: string; technique?: string; repository?: string } | null>;
+  catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
+  /** Whether the design project belongs to this workspace (OPEND-6489). Absent when the deployment keeps no design projects. */
+  hasDesign?(projectId: string): Promise<boolean>;
   /** Copies files into a game's project at `gameAttachmentPath(<path, or their own path>)`. */
   copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
 };
@@ -165,19 +182,41 @@ export function libraryAttachmentPath(assetId: string, versionId: string, filena
   return `library/${assetId}/${versionId}/${filename}`;
 }
 
+/** The catalog entry an attachment names, or undefined when it names none. */
+function catalogOf(attachment: SuperAgentResourceAttachment): { kind: CatalogKind; id: string | undefined } | undefined {
+  switch (attachment.kind) {
+    case 'skill':
+    case 'motion-template':
+    case 'design-template':
+    case 'design-skill':
+      return { kind: attachment.kind, id: attachment.id };
+    case 'brand-kit':
+      return { kind: 'design-system', id: attachment.id?.slice(CATALOG_BRAND_KIT.length) };
+    default:
+      return undefined;
+  }
+}
+
 type Resolved =
   | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string }
-  | { kind: 'catalog'; type: 'skill' | 'motion-template'; id: string; title: string; technique?: string; repository?: string };
+  | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string };
 
 /** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
 async function resolve(attachments: readonly SuperAgentResourceAttachment[], sources: PilotAttachmentSources): Promise<Resolved[]> {
   const resolved: Resolved[] = [];
   for (const attachment of attachments) {
     if (!attachment || !CLOUD_ATTACHMENT_KINDS.has(attachment.kind)) throw unsupported();
+    // An attached game or design project joins the conversation's projects and is mounted, not handed over as a file.
     if (attachment.kind === 'game-project') continue;
+    if (attachment.kind === 'design-project') {
+      if (!attachment.id || (sources.hasDesign && !await sources.hasDesign(attachment.id))) {
+        throw new CloudTurnError(400, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
+      }
+      continue;
+    }
     if (attachment.kind === 'browser-annotation') {
       const annotation = attachment.annotation;
       if (!annotation) throw unsupported();
@@ -195,20 +234,27 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       resolved.push({ kind: 'annotation', attachment, screenshot, ...(gameId ? { gameId } : {}) });
       continue;
     }
-    if (attachment.kind === 'skill' || attachment.kind === 'motion-template') {
-      if (!attachment.id || !sources.catalogEntry) throw unsupported();
+    if (attachment.kind === 'brand-kit' && !attachment.id?.startsWith(CATALOG_BRAND_KIT)) {
+      throw new CloudTurnError(400, 'brand_kit_unsupported', PILOT_ATTACHMENT_MESSAGES.ownBrandKit);
+    }
+    const catalog = catalogOf(attachment);
+    if (catalog) {
+      if (!catalog.id || !sources.catalogEntry) throw unsupported();
       let entry: Awaited<ReturnType<NonNullable<PilotAttachmentSources['catalogEntry']>>>;
       try {
-        entry = await sources.catalogEntry(attachment.kind, attachment.id);
+        entry = await sources.catalogEntry(catalog.kind, catalog.id);
       } catch {
         throw new CloudTurnError(503, 'catalog_unavailable', PILOT_ATTACHMENT_MESSAGES.catalogUnavailable);
       }
+      if (entry === undefined) throw unsupported();
       if (!entry) {
-        throw attachment.kind === 'skill'
+        throw catalog.kind === 'skill' || catalog.kind === 'design-skill'
           ? new CloudTurnError(400, 'skill_not_found', PILOT_ATTACHMENT_MESSAGES.skillNotFound)
-          : new CloudTurnError(400, 'template_not_found', PILOT_ATTACHMENT_MESSAGES.templateNotFound);
+          : catalog.kind === 'design-system'
+            ? new CloudTurnError(400, 'brand_kit_not_found', PILOT_ATTACHMENT_MESSAGES.brandKitNotFound)
+            : new CloudTurnError(400, 'template_not_found', PILOT_ATTACHMENT_MESSAGES.templateNotFound);
       }
-      resolved.push({ kind: 'catalog', type: attachment.kind, id: attachment.id, ...entry });
+      resolved.push({ kind: 'catalog', type: catalog.kind, id: catalog.id, ...entry });
       continue;
     }
     if (attachment.kind === 'asset') {
@@ -289,7 +335,11 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
             ...(item.technique ? { technique: clip(item.technique, Math.max(max, 2000)) } : {}),
             ...(item.repository ? { repository: item.repository } : {}),
           }
-        : { type: 'motion-template', templateId: item.id, title: item.title };
+        : item.type === 'design-skill'
+          ? { type: 'design-skill', skillId: item.id, title: item.title, ...(item.scenario ? { scenario: item.scenario } : {}) }
+          : item.type === 'design-system'
+            ? { type: 'design-system', designSystemId: item.id, title: item.title }
+            : { type: item.type, templateId: item.id, title: item.title };
     }
     const shot = item.screenshot ? placedFields(item.screenshot, placed) : null;
     return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, item.gameId);

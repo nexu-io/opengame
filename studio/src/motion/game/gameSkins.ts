@@ -22,8 +22,11 @@ export type GameCopyRecord = GameSkinSelection & {
   /** The Agent redrew the hero inside the copy's own files: a drawn theme's hero must not cover it. Cleared by picking another theme. */
   agentHero?: boolean;
 };
-/** `chatId`: the conversation that holds the request, once one has seen it; only that one settles the edit. */
-export type GameAgentEdit = { prompt: string; kind: 'swap' | 'gameplay'; startedAt: number; finishedAt?: number; chatId?: string };
+/**
+ * `chatId`: the conversation that holds the request, once one has seen it; only that one settles the edit.
+ * `draw`: the Agent draws a theme or hero and saves it to the copy's remix settings itself.
+ */
+export type GameAgentEdit = { prompt: string; kind: 'swap' | 'gameplay' | 'draw'; startedAt: number; finishedAt?: number; chatId?: string };
 /** What a remix-aware game reports to the Studio (`postMessage` with `type: 'og-state'`). */
 export type GameRemixEvent = { event: string; mode?: string; level?: number; score?: number; goal?: number; timeLeft?: number };
 export type ThemeAiPart = NonNullable<GameRemixSpec['themeAi']>['parts'][number];
@@ -231,6 +234,8 @@ type RemixState = {
   agentEdits: Record<string, GameAgentEdit>;
   /** Template whose "make it mine" click is waiting for sign-in. */
   pendingMakeMine: string | null;
+  /** The request for the new copy's Agent that waits with that click (AI drawing asked from the trial). */
+  pendingFirstPrompt?: string | null;
   /** Heroes the player uploaded or had drawn, per template, so they stay among the options. */
   heroLibrary: Record<string, Array<{ id: string; src: string; kind: 'upload' | 'ai' }>>;
   /** Themes the player had drawn, kept in local storage so a copy made with one still has it after a reload. */
@@ -332,11 +337,12 @@ function refreshScope() {
   if (scope === activeScope) return state;
   const guestIntent = activeScope === 'cloud:guest' && scope.startsWith('cloud:') ? state.pendingMakeMine : null;
   const selection = guestIntent ? state.selections[guestIntent] : undefined;
+  const firstPrompt = guestIntent ? state.pendingFirstPrompt : null;
   activeScope = scope;
   keepThemeInMemory = null;
   state = initialState();
   if (guestIntent && selection) {
-    state = { ...state, pendingMakeMine: guestIntent, selections: { ...state.selections, [guestIntent]: selection } };
+    state = { ...state, pendingMakeMine: guestIntent, pendingFirstPrompt: firstPrompt ?? null, selections: { ...state.selections, [guestIntent]: selection } };
   }
   return state;
 }
@@ -352,8 +358,11 @@ export function requestRemixPanelOpen(gameId: string, publicationId?: string) {
   state = { ...refreshScope(), panelOpenRequest: { gameId, publicationId } };
   emit();
 }
-export function setPendingMakeMine(templateId: string | null) {
-  if (state.pendingMakeMine !== templateId) setState({ ...state, pendingMakeMine: templateId });
+export function setPendingMakeMine(templateId: string | null, firstPrompt?: string) {
+  const pendingFirstPrompt = templateId ? firstPrompt ?? null : null;
+  if (state.pendingMakeMine !== templateId || (state.pendingFirstPrompt ?? null) !== pendingFirstPrompt) {
+    setState({ ...state, pendingMakeMine: templateId, pendingFirstPrompt });
+  }
 }
 export function addHeroToLibrary(templateId: string, src: string, kind: 'upload' | 'ai') {
   const existing = state.heroLibrary[templateId] ?? [];

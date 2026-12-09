@@ -773,13 +773,21 @@ export type SuperAgentFeedbackEntry = {
  * The conversation's current session on Pilot, the cloud Agent service (OPEND-5965).
  * The session ID itself lives in `SuperAgentChat.threadId`; this records how it was created.
  */
+/** A project mounted into a conversation's Pilot session (OPEND-6489). */
+export type SuperAgentPilotMount = { projectId: string; shelfProjectId: string; access: 'rw' | 'ro' };
+
 export type SuperAgentPilotSession = {
   /** Session number within the conversation, starting at 1; each new session adds 1. */
   seq: number;
-  /** The game the session works on; absent for a conversation without a game. */
+  /** The game the conversation currently works on; absent for a conversation without a game. */
   gameId?: string;
-  /** The game's project in the shared file service, when the game records one. */
+  /** That game's project in the shared file service, when the game records one. */
   shelfProjectId?: string;
+  /**
+   * The conversation's projects mounted into the session (OPEND-6489), each under its own ID. Absent for a session
+   * created before projects were mounted this way, which is replaced on its next turn.
+   */
+  mounts?: SuperAgentPilotMount[];
   modelProvider: string;
   modelId: string;
   /** Version of the cloud Agent instructions the session was created with. */

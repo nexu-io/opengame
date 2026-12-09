@@ -371,6 +371,44 @@ describe('GameRemixPanel', () => {
     expect(getRemixState().agentEdits['copy-1']).toMatchObject({ kind: 'gameplay' });
   });
 
+  it('hands AI drawing on a copy to the conversation Agent when the Agent draws', async () => {
+    draw.prompts = [];
+    const onSendPrompt = vi.fn();
+    show({ mode: 'copy', gameId: 'copy-1', onSendPrompt, drawWithAgent: true });
+    await act(async () => { q('remix-theme-ai')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect(q('remix-theme-cost')!.textContent).toContain("The Agent draws 3 pictures (scene, sky, hero) in this game's conversation");
+    click(all('remix-theme-example')[0]);
+    await act(async () => { q('remix-theme-generate')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    expect(onSendPrompt).toHaveBeenCalledWith('Draw a new theme for this game with AI: Cyberpunk night market');
+    expect(getRemixState().agentEdits['copy-1']).toMatchObject({ kind: 'draw', prompt: 'Draw a new theme for this game with AI: Cyberpunk night market' });
+    expect(q('remix-theme-ai-panel')).toBeNull();
+
+    await askForHero();
+    expect(draw.prompts).toEqual([]);
+    expect(onSendPrompt).toHaveBeenLastCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /));
+  });
+
+  it('keeps a trial as the player\'s copy before asking its Agent to draw', async () => {
+    const onMakeMine = vi.fn();
+    show({ onMakeMine, drawWithAgent: true });
+    await askForHero();
+    expect(onMakeMine).toHaveBeenCalledWith(expect.stringMatching(/^Draw a new hero for this game with AI: /));
+    expect(getRemixState().agentEdits['gold-miner']).toBeUndefined();
+    click(q('remix-make-mine'));
+    expect(onMakeMine).toHaveBeenLastCalledWith();
+  });
+
+  it('draws in the browser when the Agent does not draw (local)', async () => {
+    draw.setup.account = undefined;
+    draw.prompts = [];
+    const onSendPrompt = vi.fn();
+    show({ mode: 'copy', gameId: 'copy-1', onSendPrompt });
+    await askForHero();
+    await flush();
+    expect(draw.prompts).toHaveLength(1);
+    expect(onSendPrompt).not.toHaveBeenCalled();
+  });
+
   it('tells progress and the result inside the conversation, with ready-made next requests', () => {
     startAgentEdit('copy-1', { prompt: 'Add a boss', kind: 'gameplay' });
     const onSend = vi.fn();

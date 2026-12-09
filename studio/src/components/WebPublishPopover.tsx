@@ -36,6 +36,8 @@ export interface WebPublishPopoverProps {
   title?: string;
   revisionKey?: string;
   revision?: string;
+  /** Freeze the explicitly pinned historical revision even if the game has a newer HEAD. */
+  pinRevision?: boolean;
   compact?: boolean;
   lazy?: boolean;
   disabled?: boolean;
@@ -167,6 +169,7 @@ export function WebPublishPopover({
   title,
   revisionKey,
   revision,
+  pinRevision = false,
   compact = false,
   lazy = false,
   disabled = false,
@@ -231,7 +234,7 @@ export function WebPublishPopover({
   const [copied, setCopied] = useState(false);
   const [publishNotice, setPublishNotice] = useState<PublishNoticeState>(null);
   const [prepublishEnabled, setPrepublishEnabled] = useState(true);
-  const currentTargetKey = `${targetKind}:${targetId}:${filePath ?? ''}`;
+  const currentTargetKey = `${targetKind}:${targetId}:${filePath ?? ''}:${revision ?? ''}`;
   const deployAfterSignInTargetRef = useRef<string | null>(null);
   const prevAccountStateRef = useRef<AccountSummary['state'] | undefined>(undefined);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -251,7 +254,7 @@ export function WebPublishPopover({
     setCopied(false);
     setPublishNotice(null);
     signInEntryIdRef.current = newTrackingId();
-  }, [targetKind, targetId, filePath]);
+  }, [targetKind, targetId, filePath, revision]);
 
   useEffect(() => {
     if (!autoOpen) return;
@@ -278,6 +281,7 @@ export function WebPublishPopover({
         sourcePath,
         embedUrl,
         title,
+        ...(pinRevision && revision ? { revision } : {}),
         refresh: refreshRemote,
       });
       if (requestGeneration !== statusGenerationRef.current) return;
@@ -301,7 +305,7 @@ export function WebPublishPopover({
         setLoading(false);
       }
     }
-  }, [embedUrl, filePath, revision, showPlayStats, sourcePath, t, targetId, targetKind, title]);
+  }, [embedUrl, filePath, pinRevision, revision, showPlayStats, sourcePath, t, targetId, targetKind, title]);
 
   useEffect(() => {
     if (!open) {
@@ -371,12 +375,13 @@ export function WebPublishPopover({
       }
 
       const outputRevision = targetKind === 'game' ? await resolveRemixOutputRevision(targetId, revision) : undefined;
+      const shouldPinRevision = Boolean(pinRevision && revision && outputRevision === revision);
       const published = await webPublishClient.publish(targetKind, targetId, {
         filePath,
         sourcePath,
         embedUrl,
         deployMode: op,
-        ...(usesWebSession && outputRevision ? { revision: outputRevision } : {}),
+        ...(usesWebSession && outputRevision ? { revision: outputRevision, ...(shouldPinRevision ? { pinRevision: true } : {}) } : {}),
         name: title,
       });
       statusGenerationRef.current += 1;
@@ -421,7 +426,7 @@ export function WebPublishPopover({
     } finally {
       setActiveOp(null);
     }
-  }, [usesWebSession, revision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
+  }, [usesWebSession, revision, pinRevision, activeOp, copyUrl, currentTargetKey, embedUrl, filePath, onNotify, refreshAccount, refreshStatus, reportPublish, sourcePath, t, targetId, targetKind, title]);
 
   // Automatically continue deploying as soon as an in-popover OpenDesign sign-in completes for this exact target.
   useEffect(() => {

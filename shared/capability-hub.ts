@@ -480,17 +480,21 @@ function buildCompactResourceDirective(ref: CapabilityResourceRef): string {
     case 'motion-template':
       return `Use Motion Studio template "${ref.title}" (id="${ref.id}"). Read workflow "${ref.workflow || 'template'}" if needed, build an editable Motion project inspired by this template, and present it with opendesign_present(target="artifact", studio="motion", ...).`;
     case 'design-template':
-      return `Use Design Studio template "${ref.title}" (id="${ref.id}", scenario="${ref.scenario || 'prototype'}"). Inspect via opendesign_catalog(kind="templates", action="get", studio="design", id="${ref.id}"), build a clean HTML project, and open it in the Artifact Viewer.`;
+      return `Use Design Studio template "${ref.title}" (id="${ref.id}", scenario="${ref.scenario || 'prototype'}"). Create the design project from it with opendesign_project_write(action="create", studio="design", requestId=<a new ID>, title, scenario="${ref.scenario || 'prototype'}", templateId="${ref.id}"), edit the project's files, and present the finished design project.`;
     case 'skill':
       return `Apply OpenDesign library Skill "${ref.title}" (id="${ref.id}") via opendesign_catalog(kind="skills", action="get", studio="motion", id="${ref.id}") and present the completed deliverable in the Artifact Viewer.`;
     case 'design-skill':
-      return `Apply Design Studio Skill "${ref.title}" (id="${ref.id}"${ref.scenario ? `, scenario="${ref.scenario}"` : ''}) via opendesign_catalog(kind="skills", action="get", studio="design", id="${ref.id}") and present the completed deliverable in the Artifact Viewer.`;
+      return `Apply Design Studio Skill "${ref.title}" (id="${ref.id}"${ref.scenario ? `, scenario="${ref.scenario}"` : ''}): read it via opendesign_catalog(kind="skills", action="get", studio="design", id="${ref.id}") first, then create the design project with opendesign_project_write(action="create", studio="design", requestId=<a new ID>, title${ref.scenario ? `, scenario="${ref.scenario}"` : ''}), edit the project's files, and present the finished design project.`;
     case 'brand-kit': {
       const kitId = ref.catalog && !ref.id.startsWith('catalog:') ? `catalog:${ref.id}` : ref.id;
       const toolHint = kitId.startsWith('catalog:')
         ? `opendesign_catalog(kind="design_systems", action="get", studio="design", id="${kitId.slice('catalog:'.length)}")`
         : `opendesign_asset_read(action="brand_kit_get", kitId="${kitId}")`;
-      return `Apply Brand Kit "${ref.title}" (id="${kitId}") colors, typography, and motion style via ${toolHint} and present the deliverable in the Artifact Viewer.`;
+      // A catalog Brand Kit is a design system: a design project created with it starts from its tokens.
+      const designHint = kitId.startsWith('catalog:')
+        ? ` For a design project, pass designSystemId="${kitId.slice('catalog:'.length)}" to opendesign_project_write(action="create", studio="design", ...).`
+        : '';
+      return `Apply Brand Kit "${ref.title}" (id="${kitId}") colors, typography, and motion style via ${toolHint} and present the deliverable in the Artifact Viewer.${designHint}`;
     }
     case 'asset':
       return `Use workspace ${ref.modality} asset "${ref.title}" (assetId="${ref.id}", versionId="${ref.versionId}") as reference and present the result in the Artifact Viewer.`;

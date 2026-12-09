@@ -77,8 +77,8 @@ export interface AuthContext {
   readonly email?: string | null;
   readonly displayName?: string;
   readonly avatarUrl?: string | null;
-  /** Set only for `pilot_turn`: the chat, Pilot turn and (in a game conversation) game the per-turn MCP token was minted for. */
-  readonly pilotTurn?: { readonly gameId?: string; readonly chatId: string; readonly turnId: string };
+  /** Set only for `pilot_turn`: the conversation and Pilot turn the per-turn MCP token was minted for. */
+  readonly pilotTurn?: { readonly chatId: string; readonly turnId: string };
 }
 
 export function hasScope(ctx: Pick<AuthContext, 'scopes'>, required: PatScope): boolean {

@@ -79,6 +79,27 @@ test('pilot progress: a JSON result reaches the card as data, other text stays t
   assert.equal(finished[1].output, '{not json} yet');
 });
 
+test('pilot progress: media the Agent generated into the game is listed as a created file with a picture preview', async () => {
+  const events: AgentRunEvent[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-1', undefined, { gameId: 'game 1' });
+  const media = (callId: string, text: string, outcome = 'ok') =>
+    ({ kind: 'settled', event: settled(callId, { type: 'tool', entryId: Number(callId), text, callId, name: 'generate_media', outcome }) });
+  for (const update of [
+    media('1', JSON.stringify({ path: 'assets/remix/ai-candy/scene.png', bytes: 2048, mimeType: 'image/png', kind: 'image' })),
+    media('2', JSON.stringify({ path: 'assets/jump.mp3', bytes: 900, kind: 'audio' })),
+    media('3', JSON.stringify({ path: '../secrets.png', bytes: 1 })),
+    media('4', '[media_error:quota] Out of credit', 'error'),
+  ] as StreamUpdate[]) await translator.apply(update);
+  const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
+  assert.deepEqual(finished[0].fileOp, {
+    action: 'create', path: 'assets/remix/ai-candy/scene.png', binary: true, sizeBytes: 2048,
+    previewUrl: '/motion-api/games/game%201/play/assets/remix/ai-candy/scene.png',
+  });
+  assert.deepEqual(finished[1].fileOp, { action: 'create', path: 'assets/jump.mp3', binary: true, sizeBytes: 900 });
+  assert.equal(finished[2].fileOp, undefined);
+  assert.equal(finished[3].fileOp, undefined);
+});
+
 test('tool card output preview: a missing output previews as empty, not as the text "undefined"', () => {
   assert.equal(previewJson(undefined), '');
   assert.equal(previewJson('undefined'), 'undefined');
@@ -257,6 +278,26 @@ test('pilot delivery: changed files with the game page deliver; the same files a
   const attached = fakeGames({ projectId: 'p-1', filesDigest: digest });
   const withAttachment = [`${SHELF_ATTACHMENTS_DIR}/u-1/hero.png`, ...files];
   assert.equal(await checkPilotDelivery({ gameId: 'g', games: attached.games, shelf: shelfWith(withAttachment) }), 'unchanged');
+});
+
+test('pilot delivery: reads the revision Pilot committed this turn rather than the latest one', async () => {
+  const listed: Array<string | undefined> = [];
+  const shelf = {
+    async list(request: { revision?: string }) {
+      listed.push(request.revision);
+      return { revision: request.revision ?? 'latest', entries: [{ kind: 'file' as const, path: 'index.html', size: 10, etag: 'e' }] };
+    },
+  };
+  const pinned = fakeGames({ projectId: 'p-1' });
+  assert.equal(await checkPilotDelivery({ gameId: 'g', games: pinned.games, shelf, revision: 'turn-7' }), 'delivered');
+  assert.deepEqual(listed, ['turn-7']);
+  assert.equal(pinned.recorded[0]?.revision, 'turn-7');
+
+  // Shelf answering with another revision than the one asked for is not a delivery of that turn.
+  const mismatched = fakeGames({ projectId: 'p-1' });
+  const wrong = { async list() { return { revision: 'other', entries: [] }; } };
+  assert.equal(await checkPilotDelivery({ gameId: 'g', games: mismatched.games, shelf: wrong, revision: 'turn-7' }), 'unreadable');
+  assert.deepEqual(mismatched.recorded, []);
 });
 
 test('pilot delivery: a missing game page, an unreadable list and a game outside Shelf are not delivered', async () => {

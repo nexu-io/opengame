@@ -11,6 +11,8 @@ export type MediaCapabilities = {
   video: {
     textToVideo: boolean;
     firstFrame: boolean;
+    lastFrame: boolean;
+    maxReferences: number;
   };
 };
 
@@ -64,22 +66,25 @@ export function modelCapabilities(model: Model): MediaCapabilities {
         maxReferences,
         transparentBackground: hasPublishedTransparentBackground(model),
       },
-      video: { textToVideo: false, firstFrame: false },
+      video: { textToVideo: false, firstFrame: false, lastFrame: false, maxReferences: 0 },
     };
   }
 
   if (model.modality === 'video') {
+    const maxReferences = modelReferenceLimit(model);
     return {
       image: { edit: false, maxReferences: 0, transparentBackground: false },
       video: {
         textToVideo: !/^(image|video)-to-/.test(model.mode),
-        firstFrame: modelReferenceLimit(model) > 0 || model.mode === 'image-to-video',
+        firstFrame: maxReferences > 0 || model.mode === 'image-to-video',
+        lastFrame: isOpenDesignProvider(model.provider) && maxReferences >= 2,
+        maxReferences,
       },
     };
   }
 
   return {
     image: { edit: false, maxReferences: 0, transparentBackground: false },
-    video: { textToVideo: false, firstFrame: false },
+    video: { textToVideo: false, firstFrame: false, lastFrame: false, maxReferences: 0 },
   };
 }

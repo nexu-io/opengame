@@ -85,7 +85,7 @@ export const webPublishClient = {
   getStatus: (
     targetKind: WebPublishTargetKind,
     targetId: string,
-    options?: { filePath?: string; refresh?: boolean; sourcePath?: string; embedUrl?: string; title?: string },
+    options?: { filePath?: string; refresh?: boolean; sourcePath?: string; embedUrl?: string; title?: string; revision?: string },
   ) => {
     const query = new URLSearchParams();
     if (options?.filePath) query.set('filePath', options.filePath);
@@ -93,6 +93,7 @@ export const webPublishClient = {
     if (options?.sourcePath) query.set('sourcePath', options.sourcePath);
     if (options?.embedUrl) query.set('embedUrl', options.embedUrl);
     if (options?.title) query.set('title', options.title);
+    if (options?.revision) query.set('revision', options.revision);
     const suffix = query.toString();
     const base = webPublishRoutes.target(targetKind, targetId);
     return requestJson<WebPublishStatusResponse>(suffix ? `${base}?${suffix}` : base).then(normalizeWebPublishStatus);
@@ -106,6 +107,7 @@ export const webPublishClient = {
       workspaceId?: string;
       deployMode?: WebPublishMode;
       revision?: string;
+      pinRevision?: boolean;
       name?: string;
       sourcePath?: string;
       embedUrl?: string;

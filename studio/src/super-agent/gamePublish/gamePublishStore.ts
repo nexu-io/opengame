@@ -31,7 +31,7 @@ import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { isHostedPackageTarget, type HostedPackageTarget, type SuperAgentArtifact, type SuperAgentChat, type SuperAgentResourceAttachment } from '../../../../shared/super-agent';
 import { startBackgroundSuperAgentTask } from '../backgroundSuperAgentTask';
 import { deleteSuperAgentChat, getSuperAgentChat, SILENT_PUBLISH_CHAT_PREFIX, stopSuperAgentChat, trackSilentPublishChat } from '../superAgentClient';
-import { wechatClient, wechatSizeIssue, type WechatConfirmStepKey, type WechatPublishStatus } from './wechatClient';
+import { wechatClient, wechatSizeIssue, type WechatAdUnitsInput, type WechatConfirmStepKey, type WechatPublishStatus } from './wechatClient';
 import { readLocale, translate } from '../../i18n/I18n';
 import wechatPortGuide from '../../../../skills/openmotion-game/references/wechat-minigame-port.md?raw';
 import openpaasPortGuide from '../../../../skills/openmotion-game/references/openpaas-runtime3-port.md?raw';
@@ -99,7 +99,6 @@ export function wechatPortComplete(status: WechatPublishStatus | undefined, size
 }
 
 export interface GamePublishSession {
-  remakeRequestId?: string;
   artifactId: string;
   coverPath?: string;
   chatId: string | null;
@@ -507,7 +506,7 @@ export const gamePublishActions = {
       const newPackageRevision = existing.revision !== revision;
       if (newPackageRevision) platformRuns.set(input.artifactId, (platformRuns.get(input.artifactId) ?? 0) + 1);
       update(input.artifactId, {
-        ...input, ...(newPackageRevision || existing.gameId !== input.gameId ? { remakeRequestId: undefined } : {}), chatId: input.chatId ?? existing.chatId, artifact: input.artifact ?? existing.artifact, open: true, revision, link: input.link ?? existing.link,
+        ...input, chatId: input.chatId ?? existing.chatId, artifact: input.artifact ?? existing.artifact, open: true, revision, link: input.link ?? existing.link,
         view: existing.platformId === 'wechat' && view !== 'list' ? 'step' : view,
         ...(newPackageRevision ? { package: undefined, status: WAITING } : {}),
       });
@@ -917,11 +916,23 @@ export const gamePublishActions = {
       } else {
         result = await buildPlatformPackage(session.gameId, target, slug, fetchFiles, {
           orientation: session.orientation,
-          openpaasUnits: target === 'openpaas' ? {
-            defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
-            defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
-            defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
-          } : undefined,
+          ...(target === 'openpaas'
+            ? {
+              openpaasUnits: {
+                defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
+                defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
+                defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
+              },
+            }
+            : target === 'douyin-minigame'
+              ? {
+                minigameUnits: {
+                  defaultRewardedUnitId: session.inputs['Rewarded adUnitId']?.trim() || undefined,
+                  defaultInterstitialUnitId: session.inputs['Interstitial adUnitId']?.trim() || undefined,
+                  defaultBannerUnitId: session.inputs['Banner adUnitId']?.trim() || undefined,
+                },
+              }
+              : {}),
         });
       }
       if (!isCurrent()) return;
@@ -1170,17 +1181,17 @@ export const gamePublishActions = {
     const isTemplateRisk = mode === 'template-risk';
     const chinaStore = Boolean(options.chinaStore);
     const reasonText = options.reasons?.length ? ` Detected audit reasons: ${options.reasons.join(', ')}.` : '';
+    // The cloud Agent duplicates the attached game itself and rebuilds the copy; the original stays unchanged.
     if (getCachedCloudDisklessMode() && isTemplateRisk) {
-      const requestId = session.remakeRequestId ?? crypto.randomUUID();
-      if (!session.remakeRequestId) update(artifactId, { remakeRequestId: requestId });
-      const { gameApi } = await import('../../motion/game/gameCatalog');
-      const { toGameArtifact } = await import('../../motion/game/gameSuperAgent');
-      const game = (await gameApi.remix(session.gameId, { cleanScaffold: true, requestId })).game;
-      if (sessions.get(artifactId)?.remakeRequestId !== requestId) return;
       queueSuperAgentHandoff({
         prompt: say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle }) + reasonText,
-        initialArtifact: toGameArtifact(game, game.title), mode: 'game', newChat: true, autoSend: true,
-        attachments: [{ kind: 'game-project', id: game.id, title: game.title }],
+        mode: 'game',
+        newChat: !session.chatId,
+        autoSend: true,
+        attachments: [{ kind: 'game-project', id: session.gameId, title: session.gameTitle }],
+        ...(session.chatId
+          ? { existingChatId: session.chatId, openExistingChat: true }
+          : { ...(session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId } } : {}), title: session.gameTitle }),
       });
       return;
     }
@@ -1597,13 +1608,13 @@ export const gamePublishActions = {
       ...(session.chatId ? { existingChatId: session.chatId, openExistingChat: true } : {}),
     });
   },
-  async createWechatPreview(artifactId: string): Promise<boolean> {
+  async createWechatPreview(artifactId: string, adUnits?: WechatAdUnitsInput): Promise<boolean> {
     const session = sessions.get(artifactId);
     if (!session?.wechat || session.platformId !== 'wechat' || session.wechat.busyAction) return false;
     const run = platformRuns.get(artifactId);
     patchWechat(artifactId, { busyAction: 'preview', actionError: undefined });
     try {
-      const status = await wechatClient.preview(session.gameId);
+      const status = await wechatClient.preview(session.gameId, adUnits);
       if (platformRuns.get(artifactId) !== run) return false;
       patchWechat(artifactId, { status, busyAction: undefined, actionError: undefined, error: undefined });
       return Boolean(status.preview);
@@ -1614,13 +1625,24 @@ export const gamePublishActions = {
       return false;
     }
   },
-  async uploadWechatVersion(artifactId: string, version: string, desc: string, confirmMissing?: boolean): Promise<boolean> {
+  async uploadWechatVersion(
+    artifactId: string,
+    version: string,
+    desc: string,
+    confirmMissing?: boolean,
+    adUnits?: WechatAdUnitsInput,
+  ): Promise<boolean> {
     const session = sessions.get(artifactId);
     if (!session?.wechat || session.platformId !== 'wechat' || session.wechat.busyAction) return false;
     const run = platformRuns.get(artifactId);
     patchWechat(artifactId, { busyAction: 'upload', actionError: undefined });
     try {
-      const status = await wechatClient.upload(session.gameId, { version, desc, ...(confirmMissing ? { confirmMissing } : {}) });
+      const status = await wechatClient.upload(session.gameId, {
+        version,
+        desc,
+        ...(confirmMissing ? { confirmMissing } : {}),
+        ...(adUnits ?? {}),
+      });
       if (platformRuns.get(artifactId) !== run) return false;
       const failedMsg = status.upload?.state === 'failed' ? status.upload.error : undefined;
       patchWechat(artifactId, { status, busyAction: undefined, actionError: failedMsg, error: undefined });
@@ -1686,7 +1708,7 @@ export const gamePublishActions = {
     const problem = step.pick && !session.picked
       ? 'Choose one first.'
       : step.fields
-        ? (platform.id === 'openpaas' ? openpaasAdUnitsProblem(session.inputs) : storeLinkProblem(session.inputs))
+        ? ((platform.id === 'openpaas' || platform.id === 'douyin-minigame') ? openpaasAdUnitsProblem(session.inputs) : storeLinkProblem(session.inputs))
         : step.kind === 'package' && session.package?.state !== 'ready' ? 'The package is not ready yet.'
           : step.kind === 'link' && !session.linkUrl ? 'Publish the OpenDesign link first.'
             : undefined;

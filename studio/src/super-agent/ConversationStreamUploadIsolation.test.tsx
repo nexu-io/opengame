@@ -785,4 +785,80 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
     expect(onAddItems).toHaveBeenCalledTimes(1);
     expect(onAddItems).toHaveBeenCalledWith([expect.objectContaining({ title: 'new.png' })]);
   });
+
+  it('passes active chatId and aborts the in-flight upload AbortSignal on chat switch (OPEND-6430)', async () => {
+    const uploadG1 = deferred<SuperAgentResourceAttachment>();
+    const capturedOptions: Array<{ chatId?: string; signal?: AbortSignal } | undefined> = [];
+    uploadSuperAgentFile.mockImplementationOnce((_file, _path, options) => {
+      capturedOptions.push(options);
+      return uploadG1.promise;
+    });
+
+    let switchToG2!: () => void;
+    function Harness() {
+      const [activeChat, setActiveChat] = useState(() => makeChat('11111111-1111-4111-8111-111111111111', 'G1'));
+      const [attachments, setAttachments] = useState<SuperAgentResourceAttachment[]>([]);
+      switchToG2 = () => {
+        setActiveChat(makeChat('22222222-2222-4222-8222-222222222222', 'G2'));
+        setAttachments([]);
+      };
+      return (
+        <I18nProvider initialLocale="en">
+          <ConversationStream
+            active
+            chat={activeChat}
+            routedChatId={activeChat.id}
+            loading={false}
+            loadFailed={false}
+            sending={false}
+            sidebarOpen={false}
+            viewerOpen={false}
+            counts={null}
+            attachments={attachments}
+            agents={[{ id: 'codex', label: 'Codex', installed: true, auth: 'signed-in', models: [] }]}
+            selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+            permissionMode="auto"
+            onRetryLoad={vi.fn()}
+            onOpenSidebar={vi.fn()}
+            onToggleViewer={vi.fn()}
+            onRenameChat={vi.fn()}
+            onChangeSelection={vi.fn()}
+            onChangePermissionMode={vi.fn()}
+            onSend={vi.fn(async () => true)}
+            onStop={vi.fn()}
+            onApprove={vi.fn()}
+            onAttachmentsChange={setAttachments}
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onOpenFilePath={vi.fn()}
+            onOpenWebUrl={vi.fn()}
+            onCopyText={vi.fn()}
+            onNotify={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+            onError={vi.fn()}
+          />
+        </I18nProvider>
+      );
+    }
+
+    act(() => { root!.render(<Harness />); });
+    await flush();
+
+    const fileInput = container!.querySelector<HTMLInputElement>('input[type="file"]:not([webkitdirectory])')!;
+    await act(async () => {
+      triggerFileInput(fileInput, [new File([new Uint8Array([1, 2])], 'hero.png', { type: 'image/png' })]);
+    });
+    await flush();
+
+    expect(capturedOptions).toHaveLength(1);
+    expect(capturedOptions[0]?.chatId).toBe('11111111-1111-4111-8111-111111111111');
+    expect(capturedOptions[0]?.signal).toBeInstanceOf(AbortSignal);
+    expect(capturedOptions[0]?.signal?.aborted).toBe(false);
+
+    await act(async () => { switchToG2(); });
+    await flush();
+
+    expect(capturedOptions[0]?.signal?.aborted).toBe(true);
+  });
 });

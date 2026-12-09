@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildRemixCustomization, hydrateGameCopyFromServer, persistAgentHero, persistGameCopy, remixSaveAttempt, resolveRemixOutputRevision,
   aiThemesFor, allParams, baseSkinId, changedParams, defaultSelection, gamePlayFileUrl, getRemixState, heroPreviewUrl, isOriginalSelection, lookFor, playQuery, readRemixSpec,
-  finishAgentEdit, recordGameCopy, remixTemplateFor, resetGameSkinsForTest, saveAiTheme, setAiThemeThumb, setSkinSelection, startAgentEdit, updateGameCopy, type AiTheme,
+  finishAgentEdit, recordGameCopy, remixTemplateFor, resetGameSkinsForTest, saveAiTheme, setAiThemeThumb, setPendingMakeMine, setSkinSelection, startAgentEdit, updateGameCopy, type AiTheme,
 } from './gameSkins';
 
 const card = {
@@ -199,6 +199,49 @@ describe('game remix spec', () => {
     expect(ids).toContain('ai-1');
     expect(ids.slice(0, 6)).toEqual(['ai-9', 'ai-8', 'ai-7', 'ai-6', 'ai-5', 'ai-4']);
     expect(ids).toHaveLength(7);
+  });
+});
+
+describe('making a trial mine after signing in', () => {
+  beforeEach(() => { sessionStorage.clear(); localStorage.clear(); resetGameSkinsForTest(); });
+
+  it('keeps the drawing request asked from the trial with the pick across sign-in', () => {
+    vi.spyOn(cloudRuntime, 'getCachedCloudDisklessMode').mockReturnValue(true);
+    const auth = vi.spyOn(cloudRuntime, 'getCloudAuthHint').mockReturnValue('guest');
+    vi.spyOn(swrCache, 'getPrivateSwrIdentity').mockReturnValue(null);
+    getRemixState();
+    setSkinSelection('demo', { skinId: 'sea', params: {} });
+    setPendingMakeMine('demo', 'Draw a new hero for this game with AI: a cat');
+    auth.mockReturnValue('authenticated');
+    vi.spyOn(swrCache, 'getPrivateSwrIdentity').mockReturnValue('player-workspace');
+    expect(getRemixState()).toMatchObject({
+      pendingMakeMine: 'demo', pendingFirstPrompt: 'Draw a new hero for this game with AI: a cat', selections: { demo: { skinId: 'sea' } },
+    });
+    setPendingMakeMine(null);
+    expect(getRemixState().pendingFirstPrompt).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it('does not carry an earlier drawing request to a later plain make-it-mine on another template', () => {
+    vi.spyOn(cloudRuntime, 'getCachedCloudDisklessMode').mockReturnValue(true);
+    const auth = vi.spyOn(cloudRuntime, 'getCloudAuthHint').mockReturnValue('guest');
+    const identity = vi.spyOn(swrCache, 'getPrivateSwrIdentity').mockReturnValue(null);
+    getRemixState();
+    setSkinSelection('demo', { skinId: 'sea', params: {} });
+    setPendingMakeMine('demo', 'Draw a new theme for this game with AI: night');
+    auth.mockReturnValue('authenticated');
+    identity.mockReturnValue('player-workspace');
+    expect(getRemixState().pendingFirstPrompt).toBe('Draw a new theme for this game with AI: night');
+    // The player leaves before that copy is made, then asks for a plain copy of another template.
+    auth.mockReturnValue('guest');
+    identity.mockReturnValue(null);
+    getRemixState();
+    setSkinSelection('other', { skinId: 'original', params: {} });
+    setPendingMakeMine('other');
+    auth.mockReturnValue('authenticated');
+    identity.mockReturnValue('player-workspace');
+    expect(getRemixState()).toMatchObject({ pendingMakeMine: 'other', pendingFirstPrompt: null });
+    vi.restoreAllMocks();
   });
 });
 

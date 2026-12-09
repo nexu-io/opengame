@@ -8,6 +8,15 @@ import {
 
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 const presentationKeys = ['embed', 'sidebar', 'conversation', 'hostChrome'];
+const trackingContextPattern = /^[0-9a-f-]{36}$/i;
+
+function preserveTrackingContext(target: URL, current: URL): void {
+  const currentTracking = current.searchParams.get('tracking_context');
+  if (!currentTracking || !trackingContextPattern.test(currentTracking)) return;
+  const targetTracking = target.searchParams.get('tracking_context');
+  if (targetTracking && trackingContextPattern.test(targetTracking)) return;
+  target.searchParams.set('tracking_context', currentTracking);
+}
 
 export function resolveWorkspaceLink(href: string, currentHref: string): URL | null {
   let target: URL;
@@ -26,16 +35,20 @@ export function resolveWorkspaceLink(href: string, currentHref: string): URL | n
     result.searchParams.delete(key);
     if (current.searchParams.has(key)) result.searchParams.set(key, current.searchParams.get(key)!);
   }
+  preserveTrackingContext(result, current);
   return result;
 }
 
 export function openWorkspaceLink(target: URL): Promise<void> {
   initializeWorkspaceHistory();
+  const current = new URL(location.href);
+  const next = new URL(target.href);
+  preserveTrackingContext(next, current);
   const index = workspaceHistoryIndex();
   const source = index === null ? null : { href: location.href, index };
   const isSettings = (url: URL) => /^\/settings(?:\/|$)/.test(url.pathname)
     || (url.pathname === '/' && url.searchParams.get('page') === 'settings');
   let settings = null;
-  if (isSettings(target)) settings = isSettings(new URL(location.href)) ? workspaceSettingsSource() : source;
-  return navigateWorkspaceHistory(target, false, { page: source, settings });
+  if (isSettings(next)) settings = isSettings(current) ? workspaceSettingsSource() : source;
+  return navigateWorkspaceHistory(next, false, { page: source, settings });
 }

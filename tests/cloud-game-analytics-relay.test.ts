@@ -296,3 +296,45 @@ test('publicPreviewRoutes allows analytics relay in game CSP connect-src and com
     dom.window.close();
   }
 });
+
+test('publicPreviewRoutes emits CDN no-store headers on frozen share HTML, static PNG assets, and stopped 404 responses (OPEND-6426)', async () => {
+  const slug = '22222222-2222-4222-8222-222222222222';
+  const shareOrigin = 'https://play.open-design.app';
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  let published = true;
+
+  const stubService = {
+    origin: shareOrigin,
+    async readShare(requestedSlug: string, name: string) {
+      if (!published || requestedSlug !== slug) {
+        const { CloudError } = await import('../src/contracts/errors.ts');
+        throw new CloudError('NOT_FOUND', 'Share not found');
+      }
+      if (name === 'assets/poster.png') return pngBytes;
+      return Buffer.from('<!doctype html><html><body>share</body></html>');
+    },
+  };
+
+  const app = new Hono()
+    .route('/share/motion', publicPreviewRoutes('motion', stubService, 'https://apps.open-design.ai'))
+    .route('/share/game', publicPreviewRoutes('game', stubService, 'https://apps.open-design.ai'));
+
+  for (const url of [
+    `${shareOrigin}/share/motion/${slug}/index.html`,
+    `${shareOrigin}/share/motion/${slug}/assets/poster.png`,
+    `${shareOrigin}/share/game/${slug}/assets/poster.png`,
+  ]) {
+    const res = await app.request(url);
+    assert.equal(res.status, 200, url);
+    assert.equal(res.headers.get('cache-control'), 'no-store', url);
+    assert.equal(res.headers.get('cdn-cache-control'), 'no-store', url);
+    assert.equal(res.headers.get('cloudflare-cdn-cache-control'), 'no-store', url);
+  }
+
+  published = false;
+  const stoppedRes = await app.request(`${shareOrigin}/share/motion/${slug}/assets/poster.png`);
+  assert.equal(stoppedRes.status, 404);
+  assert.equal(stoppedRes.headers.get('cache-control'), 'no-store');
+  assert.equal(stoppedRes.headers.get('cdn-cache-control'), 'no-store');
+  assert.equal(stoppedRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+});

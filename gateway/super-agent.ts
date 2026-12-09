@@ -15,10 +15,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { designProjectsFor } from '../design-projects.ts';
+import { DesignError, designProjectsFor } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
+import {
+  buildVisualVerifyToolResult,
+  DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
+  extractDegradedVisualErrorFields,
+  isVisualVerifyTool,
+} from '../shared/visual-verification.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
 import { designRoutes, isDesignScenario } from '../shared/design-project.ts';
@@ -174,7 +180,7 @@ import { clientDirectory } from './client-directory.ts';
 import { dataDirKey } from '../shared/cloud-data-dir.ts';
 import type { PilotAccess, PilotGrantLease } from './cloud/pilot/authorization.ts';
 import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
-import { pilotClient } from './cloud/pilot/client.ts';
+import { createPilotClient, pilotClient } from './cloud/pilot/client.ts';
 import { CloudTurnError, cloudModelAcceptsImages, listGrantedCloudModels, resolveCloudTurnModel, splitModelValue } from './cloud/pilot/models.ts';
 import { conversationDigest } from './conversation-digest.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
@@ -206,10 +212,12 @@ import {
 } from './cloud/pilot/run.ts';
 import { publishTurnAttachment } from './cloud/pilot/input.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
+import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
-import { preparePilotAttachments, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { preparePilotAttachments, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
+import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
@@ -217,10 +225,13 @@ import {
   configuredPilotSkills,
   createPilotSessions,
   isEvalSkillOverrideAllowed,
+  mountSessionProject,
   pilotMcpUrl,
   VALID_PILOT_SKILLS_VERSION,
+  type PilotProjectMount,
   type PilotSessions,
 } from './cloud/pilot/sessions.ts';
+import type { ChatProjectRecord } from '../src/contracts/agent-chat-projects.ts';
 import { AgentConnectionClosedError, AssetAgentRpc, codexAppServerArgs } from './asset-chat.ts';
 import { AssetLibrary, assetHash } from './asset-library.ts';
 import { pilotTurnStoreFor } from './super-agent-turns.ts';
@@ -389,6 +400,7 @@ interface ActiveSuperAgentChat {
   touchedMotionIds?: Set<string>;
   writtenGameCodeIds?: Set<string>;
   wroteGameFilesIds?: Set<string>;
+  deliveredGameRevisions?: Map<string, string>;
   carriedDraftGameId?: string;
   initialGameFingerprints?: Map<string, string>;
   liveMediaJobs?: Map<string, SuperAgentLiveMediaJob>;
@@ -1487,12 +1499,40 @@ export type UploadMeta = {
   mimeType: string;
   sizeBytes: number;
   filePath: string;
+  /** Conversation ID that owns this upload once scoped at upload time or first claimed by a turn. */
+  chatId?: string;
   shelf?: { projectId: string; path: string };
   /** The library asset an uploaded image, audio or video file was added as. */
   assetId?: string;
   versionId?: string;
   modality?: LibraryAsset['modality'];
 };
+
+const UPLOAD_PREVIEW_URL_RE = /\/super-agent\/uploads\/([0-9a-f-]{36})(?:[?#]|$)/i;
+const UPLOAD_FILE_PATH_RE = /(?:^|[\\/])super-agent[\\/]uploads[\\/]([0-9a-f-]{36})(?:[\\/]|$)/i;
+
+function extractUploadAttachmentIds(attachment: SuperAgentResourceAttachment | undefined): string[] {
+  if (!attachment || typeof attachment !== 'object') return [];
+  const ids = new Set<string>();
+  if (attachment.rootKey === 'upload' && isSuperAgentId(attachment.id)) {
+    ids.add(attachment.id.toLowerCase());
+  }
+  if (typeof attachment.previewUrl === 'string') {
+    let decodedUrl = attachment.previewUrl;
+    try { decodedUrl = decodeURIComponent(attachment.previewUrl); } catch { /* keep raw */ }
+    const match = UPLOAD_PREVIEW_URL_RE.exec(decodedUrl);
+    if (match && isSuperAgentId(match[1])) {
+      ids.add(match[1].toLowerCase());
+    }
+  }
+  if (typeof attachment.filePath === 'string') {
+    const match = UPLOAD_FILE_PATH_RE.exec(attachment.filePath);
+    if (match && isSuperAgentId(match[1])) {
+      ids.add(match[1].toLowerCase());
+    }
+  }
+  return [...ids];
+}
 
 /**
  * The path an uploaded file keeps: its path inside the picked or dropped folder, or its name. Empty and `.`
@@ -3887,17 +3927,23 @@ export class SuperAgentConversations {
 
   /**
    * Saves a file the user attached to a conversation. `rawPath` is the file's path inside the folder the user
-   * picked or dropped, so files with the same name in different folders stay apart.
+   * picked or dropped, so files with the same name in different folders stay apart. When `chatId` is supplied,
+   * the upload is bound to that conversation so late completions cannot be attached to another chat.
    */
   async saveUploadedFile(
     rawName: string,
     buffer: Buffer,
     providedMime?: string,
     rawPath?: string,
+    chatId?: string,
   ): Promise<SuperAgentResourceAttachment> {
     if (!buffer.length) throw new Error('Uploaded file cannot be empty');
     if (buffer.length > 50 * 1024 * 1024) {
       throw new Error('Uploaded file exceeds 50 MB limit');
+    }
+    const scopedChatId = typeof chatId === 'string' && chatId.trim() ? chatId.trim().toLowerCase() : undefined;
+    if (scopedChatId && !isSuperAgentId(scopedChatId)) {
+      throw new Error('Invalid conversation ID');
     }
     const base = path.basename(String(rawName || '').replace(/\\/g, '/').replace(/[\x00-\x1f]/g, '')).trim();
     const safeName = (base || 'uploaded-file.txt').slice(0, 180);
@@ -3915,6 +3961,7 @@ export class SuperAgentConversations {
       mimeType,
       sizeBytes: buffer.length,
       filePath: location.filePath ?? '',
+      ...(scopedChatId ? { chatId: scopedChatId } : {}),
       ...imported,
       ...(location.shelf ? { shelf: location.shelf } : {}),
     };
@@ -4515,6 +4562,66 @@ export class SuperAgentConversations {
     };
   }
 
+  /**
+   * Pure read-only check that every uploaded attachment referenced by a turn belongs to `chatId`
+   * or is still an unbound draft upload (OPEND-6430). Returns unbound uploads to claim only after
+   * the target conversation is confirmed and the turn/queue write is accepted.
+   */
+  private async validateUploadAttachmentsForChat(
+    chatId: string,
+    attachments?: readonly SuperAgentResourceAttachment[],
+  ): Promise<UploadMeta[]> {
+    if (!attachments?.length) return [];
+    const normalizedChatId = chatId.toLowerCase();
+    const unboundToClaim = new Map<string, UploadMeta>();
+    for (const att of attachments) {
+      for (const uploadId of extractUploadAttachmentIds(att)) {
+        const meta = await this.uploadMeta(uploadId);
+        if (!meta) continue;
+        if (meta.chatId && meta.chatId.toLowerCase() !== normalizedChatId) {
+          throw new CloudTurnError(
+            409,
+            'ATTACHMENT_CHAT_MISMATCH',
+            'An uploaded file belongs to another conversation. Remove it and upload it here again.',
+          );
+        }
+        if (!meta.chatId) {
+          unboundToClaim.set(uploadId, meta);
+        }
+      }
+    }
+    return [...unboundToClaim.values()];
+  }
+
+  /**
+   * Claims previously unbound draft uploads for `chatId`, one atomic claim each, after the turn or queue write that
+   * names them is accepted. A claim another conversation took first fails with `ATTACHMENT_CHAT_MISMATCH`, and the
+   * claims this call made are given back, so a rejected turn or edit never leaves a file locked to a conversation
+   * that does not use it (OPEND-6430).
+   */
+  private async claimUnboundUploads(chatId: string, unbound: readonly UploadMeta[]): Promise<void> {
+    if (!unbound.length) return;
+    const normalizedChatId = chatId.toLowerCase();
+    const claimed: string[] = [];
+    try {
+      for (const candidate of unbound) {
+        const claim = await this.stores.uploads.claimChat(candidate.id, normalizedChatId);
+        if (claim === 'conflict') {
+          throw new CloudTurnError(
+            409,
+            'ATTACHMENT_CHAT_MISMATCH',
+            'An uploaded file belongs to another conversation. Remove it and upload it here again.',
+          );
+        }
+        if (claim === 'claimed') claimed.push(candidate.id);
+      }
+    } catch (error) {
+      await Promise.all(claimed.map(uploadId =>
+        this.stores.uploads.releaseChat(uploadId, normalizedChatId).catch(() => {})));
+      throw error;
+    }
+  }
+
   async start(
     id: string,
     input: SuperAgentTurnInput,
@@ -4522,6 +4629,8 @@ export class SuperAgentConversations {
     internalOptions?: { consumeQueuedId?: string },
   ): Promise<SuperAgentChat> {
     const sanitizedContextTags = validateTurnInput(input);
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    const unboundUploads = await this.validateUploadAttachmentsForChat(id, input.attachments);
     const requestHash = assetHash(input);
     const existing = this.active.get(id);
     if (existing) {
@@ -4648,7 +4757,7 @@ export class SuperAgentConversations {
       let pilotAttachmentList: PilotTurnDeps['attachments'];
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
-        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources());
+        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id));
         // The cloud runs every turn on Pilot with a model from the cloud model list (OPEND-5964).
         startingPilot?.abort.signal.throwIfAborted();
         pilotGrant = await pilotAccess?.open();
@@ -4822,6 +4931,7 @@ export class SuperAgentConversations {
       // Preparing the turn may have outlasted the hold taken at the start; another process that took it over since
       // runs the conversation, so this turn does not start. Checked before the turn exists, so nothing is left running.
       if (!(await this.turns.hold(id, holdToken))) throw new Error(TURN_HELD_ELSEWHERE);
+      await this.claimUnboundUploads(id, unboundUploads);
       const activeAgentDef = localAgents.find(a => a.id === chat.engine) ?? localAgents[0];
       const startedAt = Date.now();
       const active = this.newActiveTurn(chat, {
@@ -5045,6 +5155,7 @@ export class SuperAgentConversations {
     const sanitizedSegments = sanitizePromptSegments(input.segments);
     const sanitizedAttachments = sanitizeSuperAgentAttachments(input.attachments);
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    const unboundUploads = await this.validateUploadAttachmentsForChat(id, sanitizedAttachments);
     if (!this.cluster) await this.assertNotOwnedExternally(id);
     const nextQueuedId = randomUUID();
     let recordedQueued = false;
@@ -5085,7 +5196,14 @@ export class SuperAgentConversations {
         if (pilotAccess) this.queuedPilot.set(item.id, { chatId: id, access: pilotAccess });
         chat.queuedMessages = [...(chat.queuedMessages ?? []), item];
       });
-      if (!recordedQueued) {
+      if (recordedQueued) {
+        try {
+          await this.claimUnboundUploads(id, unboundUploads);
+        } catch (claimError) {
+          await this.removeQueuedMessage(id, nextQueuedId).catch(() => {});
+          throw claimError;
+        }
+      } else {
         this.queuedPilot.delete(nextQueuedId);
         if (pilotAccess?.sessionKey && this.cluster) {
           void this.cluster.deleteQueuedSession(id, nextQueuedId).catch(() => {});
@@ -5109,10 +5227,18 @@ export class SuperAgentConversations {
     const hasContextTags = Array.isArray(patch.contextTags);
     const sanitizedContextTags = validateTurnInput(patch, { requireRequestId: false });
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    const unboundUploads = patch.attachments !== undefined
+      ? await this.validateUploadAttachmentsForChat(id, sanitizeSuperAgentAttachments(patch.attachments))
+      : [];
     if (!this.cluster) await this.assertNotOwnedExternally(id);
-    return this.changeChat(id, chat => {
+    // The entry the patch replaces, and the entry it wrote, so a claim another conversation took first can put the
+    // queue back as it was (OPEND-6430).
+    let before: SuperAgentQueuedMessage | undefined;
+    let written: SuperAgentQueuedMessage | undefined;
+    const saved = await this.changeChat(id, chat => {
       const item = chat.queuedMessages?.find(entry => entry.id === queueId);
       if (!item) throw new Error('Queued message is no longer pending');
+      if (unboundUploads.length) before = structuredClone(item);
 
       item.text = patch.text!;
       if (patch.hiddenInstructions !== undefined) {
@@ -5166,7 +5292,27 @@ export class SuperAgentConversations {
         item.permissionMode = patch.permissionMode;
       }
       item.updatedAt = Date.now();
+      if (unboundUploads.length) written = structuredClone(item);
     });
+    if (!unboundUploads.length) return saved;
+    try {
+      // Only an accepted edit claims its draft uploads, so an edit that fails leaves them attachable elsewhere.
+      await this.claimUnboundUploads(id, unboundUploads);
+    } catch (error) {
+      const undoing = written!;
+      const restoring = before!;
+      await this.changeChat(id, chat => {
+        const remaining = chat.queuedMessages ?? [];
+        const index = remaining.findIndex(entry => entry.id === queueId);
+        if (index < 0) return false;
+        const item = remaining[index];
+        // Undo only this edit: one another client made meanwhile keeps the queue as that client left it.
+        if (item.updatedAt !== undoing.updatedAt || item.text !== undoing.text) return false;
+        remaining[index] = restoring;
+      }).catch(() => {});
+      throw error;
+    }
+    return saved;
   }
 
   async removeQueuedMessage(id: string, queueId: string): Promise<SuperAgentChat> {
@@ -5920,7 +6066,9 @@ export class SuperAgentConversations {
       if (priorGameAttachments.length > 0) {
         const games = gameProjectsFor(this.store.directory);
         for (const candidate of priorGameAttachments) {
-          const artifact = active.chat.artifacts.find(item => item.id === `game:${candidate.id}`);
+          const artifact = [...active.chat.artifacts]
+            .reverse()
+            .find(item => item.kind === 'game-project' && (item.projectId === candidate.id || item.id === `game:${candidate.id}`));
           if (artifact && (artifact.buildPhase === 'ready' || artifact.buildPhase === 'playable_preview')) continue;
           const card = await games.get(candidate.id).catch(() => null);
           if (card && card.source === 'mine' && (card.status === 'draft' || card.status === 'building')) {
@@ -6400,11 +6548,19 @@ export class SuperAgentConversations {
   }
 
   /** What a cloud turn's attachment list is checked against: this workspace's uploads, screenshots and games. */
-  private pilotAttachmentSources(): PilotAttachmentSources {
+  private pilotAttachmentSources(chatId: string): PilotAttachmentSources {
+    const normalizedChatId = chatId.toLowerCase();
     return {
       upload: async id => {
         const meta = await this.uploadMeta(id);
         if (!meta) return null;
+        if (meta.chatId && meta.chatId.toLowerCase() !== normalizedChatId) {
+          throw new CloudTurnError(
+            409,
+            'ATTACHMENT_CHAT_MISMATCH',
+            'An uploaded file belongs to another conversation. Remove it and upload it here again.',
+          );
+        }
         // An upload kept on the data disk (saved before Shelf was configured) has no Shelf location to hand over.
         const store = this.uploadStore(meta);
         const located = meta.shelf ? await (store as ShelfAttachmentStore).find(uploadFile(meta), uploadLocation(meta)) : null;
@@ -6418,12 +6574,25 @@ export class SuperAgentConversations {
         const located = await shelf.find({ kind: 'screenshot', dir: '', id, filename });
         return located ? { shelf: { projectId: located.projectId, path: located.path }, sizeBytes: located.size } : null;
       },
-      ...(pilotCatalog()
-        ? {
-            catalogEntry: (kind: 'skill' | 'motion-template', id: string) =>
-              kind === 'skill' ? pilotCatalog()!.skill(id) : pilotCatalog()!.template(id),
-          }
-        : {}),
+      // Motion Skills and templates come from the catalog the cloud bridge binds; design entries from the design catalog.
+      catalogEntry: async (kind: CatalogKind, id: string) => {
+        if (kind === 'skill') return pilotCatalog()?.skill(id);
+        if (kind === 'motion-template') return pilotCatalog()?.template(id);
+        const design = designCatalog();
+        const entry = kind === 'design-template' ? design.template(id) : kind === 'design-skill' ? design.skill(id) : design.system(id);
+        if (!entry) return null;
+        return { title: entry.title, ...('scenario' in entry && typeof entry.scenario === 'string' ? { scenario: entry.scenario } : {}) };
+      },
+      hasDesign: async projectId => {
+        try {
+          // The same lookup the session mounts it with: a trashed project is not one the Agent can edit.
+          await designProjectsFor(this.store.directory).shelfProject(projectId);
+          return true;
+        } catch (error) {
+          if (error instanceof DesignError) return false;
+          throw error;
+        }
+      },
       ...(libraryAccessFor(this.store.directory)
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
@@ -6491,11 +6660,14 @@ export class SuperAgentConversations {
   /** Ends a Pilot turn on what Pilot said about its input. */
   private async endPilotTurn(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
     if (outcome.state === 'stopped' || active.stopped) return;
-    if (outcome.state === 'idle' && outcome.game) {
+    if (outcome.state === 'idle') {
       const selection = publishTurnAttachment(active);
       if (selection?.publishTarget !== 'taptap' && selection?.publishAction !== 'guide') {
-        await this.deliverPilotGame(active, outcome.game.gameId, selection);
+        for (const target of await this.pilotDeliveryTargets(active, outcome)) {
+          await this.deliverPilotGame(active, target.gameId, selection, target.revision);
+        }
       }
+      await this.deliverPilotDesigns(active, outcome);
     }
     if (active.stopped) return;
     const stop = active.pilotStop;
@@ -6765,14 +6937,75 @@ export class SuperAgentConversations {
   }
 
   /**
+   * The games a completed Pilot turn may have changed: the game it worked on, and every other game the conversation
+   * edits whose Shelf project Pilot reported a revision for (OPEND-6489). Each comes with the revision Pilot
+   * committed, when it reported one.
+   */
+  private async pilotDeliveryTargets(
+    active: ActiveSuperAgentChat,
+    outcome: Extract<PilotTurnOutcome, { state: 'idle' }>,
+  ): Promise<Array<{ gameId: string; revision?: string }>> {
+    const { game, revisions } = outcome;
+    const targets: Array<{ gameId: string; revision?: string }> = [];
+    const add = (gameId: string, shelfProjectId?: string) => {
+      if (targets.some(target => target.gameId === gameId)) return;
+      const revision = shelfProjectId ? revisions?.[shelfProjectId] : undefined;
+      targets.push({ gameId, ...(revision ? { revision } : {}) });
+    };
+    if (game) add(game.gameId, game.shelfProjectId);
+    if (!revisions) return targets;
+    const projects = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(error => {
+      console.warn('[super-agent] Could not read the conversation projects for delivery', { chatId: active.chat.id, error: (error as Error)?.message });
+      return [];
+    });
+    for (const project of projects) {
+      if (project.studio === 'game' && project.access === 'rw' && project.shelfProjectId && revisions[project.shelfProjectId]) {
+        add(project.projectId, project.shelfProjectId);
+      }
+    }
+    return targets;
+  }
+
+  /**
+   * After a completed Pilot turn, records each design project the conversation edits whose Shelf project Pilot
+   * reported a revision for as an Agent version, and presents it when its files changed (OPEND-6489). The Agent
+   * edits a design project's mounted files directly, so this is where its work becomes a version and a card.
+   * A design project the conversation has not shown yet, such as one the Agent created from a template without
+   * editing it, is presented once even though nothing changed, so it opens as it did when the page created it.
+   */
+  private async deliverPilotDesigns(active: ActiveSuperAgentChat, outcome: Extract<PilotTurnOutcome, { state: 'idle' }>) {
+    const revisions = outcome.revisions ?? {};
+    const projects = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(error => {
+      console.warn('[super-agent] Could not read the conversation projects for delivery', { chatId: active.chat.id, error: (error as Error)?.message });
+      return [];
+    });
+    const designs = designProjectsFor(this.store.directory);
+    for (const project of projects) {
+      if (project.studio !== 'design') continue;
+      const shown = active.chat.artifacts.some(item => item.kind === 'design-project' && item.projectId === project.projectId);
+      const edited = project.access === 'rw' && Boolean(project.shelfProjectId && revisions[project.shelfProjectId]);
+      if (shown && !edited) continue;
+      try {
+        const version = edited ? (await designs.recordAgentChange(project.projectId)).version : null;
+        if (shown && !version) continue;
+        await this.presentChatArtifact(active, await this.resolvePresentedArtifact({ kind: 'design-project', projectId: project.projectId }), false);
+      } catch (error) {
+        console.warn('[super-agent] Pilot design delivery failed', { projectId: project.projectId, error: (error as Error)?.message });
+      }
+    }
+  }
+
+  /**
    * After a completed Pilot turn, compares the game's Shelf files with the last delivery (OPEND-6092). A
    * playable change marks the game as written this turn, so ending the turn sets it ready and shows the
    * delivery card through the same path local Agents use.
    */
-  private async deliverPilotGame(active: ActiveSuperAgentChat, gameId: string, selection?: SuperAgentResourceAttachment) {
+  private async deliverPilotGame(active: ActiveSuperAgentChat, gameId: string, selection?: SuperAgentResourceAttachment, revision?: string) {
     const result = await checkPilotDelivery({
       gameId,
+      ...(revision ? { revision } : {}),
       onDelivered: revision => {
+        (active.deliveredGameRevisions ??= new Map()).set(gameId, revision);
         if (selection?.id === gameId && selection.publishAction === 'fix' && isHostedPackageTarget(selection.publishTarget)) {
           active.chat.remote = { ...active.chat.remote, packageRepair: {
             gameId, target: selection.publishTarget, sourceRevision: selection.versionId, revision,
@@ -7164,7 +7397,12 @@ export class SuperAgentConversations {
         value = await this.executeToolCall(active, toolName, toolArgs, callId, runtime);
       } catch (error) {
         success = false;
-        value = { error: error instanceof Error ? error.message : 'Tool execution failed' };
+        const degradedVisual = extractDegradedVisualErrorFields(error);
+        value = {
+          error: error instanceof Error ? error.message : 'Tool execution failed',
+          ...((error as { code?: unknown })?.code ? { code: (error as { code: unknown }).code } : {}),
+          ...(degradedVisual ?? {}),
+        };
       }
       if (active.stopped || active.deleted) {
         return { success: false, storedValue: value, contentItems: [] as { type: string; text?: string; imageUrl?: string }[] };
@@ -7173,7 +7411,15 @@ export class SuperAgentConversations {
       const media = success && isAssetReadTool(toolName, toolArgs)
         ? assetReadToolResult(value as AssetReadResult)
         : undefined;
-      const storedValue = media?.structuredContent ?? value;
+      const isLocalDirectRuntime = !active.runtimeId || active.runtimeId === LOCAL_DIRECT_RUNTIME_ID;
+      const isLocalDirectCodex = active.chat.engine === 'codex' && isLocalDirectRuntime;
+      const visual = success && !media && isVisualVerifyTool(toolName, toolArgs)
+        ? await buildVisualVerifyToolResult(value, {
+            mode: isLocalDirectCodex ? 'codex_hint' : 'inline_image',
+            allowedRoots: [this.store.directory],
+          })
+        : undefined;
+      const storedValue = media?.structuredContent ?? visual?.structuredContent ?? value;
       const artifact = success
         ? await this.extractArtifactFromTool(active, toolName, toolArgs, storedValue, runtime.origin).catch(() => undefined)
         : undefined;
@@ -7215,11 +7461,9 @@ export class SuperAgentConversations {
       }, true);
 
       const readMetadata = media?.structuredContent as Omit<AssetReadResult, 'content'> | undefined;
-      const isLocalDirectRuntime = !active.runtimeId || active.runtimeId === LOCAL_DIRECT_RUNTIME_ID;
       const useCompactCodexAssetRead = Boolean(
         media
-        && active.chat.engine === 'codex'
-        && isLocalDirectRuntime
+        && isLocalDirectCodex
         && (readMetadata?.previewPath || readMetadata?.previews?.some(preview => preview.previewPath)),
       );
       const contentItems = useCompactCodexAssetRead
@@ -7232,7 +7476,9 @@ export class SuperAgentConversations {
                   ? { type: 'inputImage', imageUrl: `data:${item.mimeType};base64,${item.data}` }
                   : { type: 'inputAudio', audioUrl: `data:${item.mimeType};base64,${item.data}` },
             )
-          : [{ type: 'inputText', text: JSON.stringify(value) }];
+          : visual
+            ? visual.codexContentItems
+            : [{ type: 'inputText', text: JSON.stringify(storedValue) }];
 
       return { success, storedValue, contentItems };
     })();
@@ -7484,17 +7730,31 @@ export class SuperAgentConversations {
             const media = isAssetReadTool(toolName, toolArgs)
               ? assetReadToolResult(value as AssetReadResult)
               : undefined;
-            const storedValue = media?.structuredContent ?? value;
+            const visual = !media && isVisualVerifyTool(toolName, toolArgs)
+              ? await buildVisualVerifyToolResult(value, {
+                  mode: 'inline_image',
+                  allowedRoots: [this.store.directory],
+                })
+              : undefined;
+            const storedValue = media?.structuredContent ?? visual?.structuredContent ?? value;
             await this.extractArtifactFromTool(active, toolName, toolArgs, storedValue, runtime.origin).catch(() => undefined);
             const text = JSON.stringify(storedValue);
             return {
               isError: false,
-              content: media ? media.content : [{ type: 'text', text }],
+              content: media ? media.content : visual ? visual.mcpContent : [{ type: 'text', text }],
+              ...(visual ? { structuredContent: storedValue } : {}),
             };
           } catch (error) {
+            const degradedVisual = extractDegradedVisualErrorFields(error);
+            const errPayload = {
+              error: error instanceof Error ? error.message : 'Tool execution failed',
+              ...((error as { code?: unknown })?.code ? { code: (error as { code: unknown }).code } : {}),
+              ...(degradedVisual ?? {}),
+            };
             return {
               isError: true,
-              content: [{ type: 'text', text: JSON.stringify({ error: error instanceof Error ? error.message : 'Tool execution failed' }) }],
+              content: [{ type: 'text', text: JSON.stringify(errPayload) }],
+              ...(degradedVisual ? { structuredContent: errPayload } : {}),
             };
           } finally {
             res.off('close', onResponseClose);
@@ -8406,9 +8666,13 @@ export class SuperAgentConversations {
         artifact.buildPhase = 'building';
       }
       const stored = await this.presentChatArtifact(active, artifact);
+      const designVisualVerification = artifact.kind === 'design-project' && typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim()
+        ? await designProjectsFor(this.store.directory).getVisualVerificationStatus(rawArgs.projectId.trim(), stored.revision).catch(() => undefined)
+        : undefined;
       return {
         presented: true,
         artifact: stored,
+        ...(designVisualVerification ? { visualVerification: designVisualVerification } : {}),
         ...(gameValidationFailed ? { validationPassed: false, diagnostics: gameValidationFailed.diagnostics } : {}),
       };
     }
@@ -8467,6 +8731,7 @@ export class SuperAgentConversations {
           }
           const stored = await this.presentChatArtifact(active, artifact);
           const game = await games.detail(projectId).catch(() => current);
+          const visualState = await games.getVisualVerification(projectId).catch(() => null);
           return {
             presented: true,
             studio: 'game',
@@ -8474,6 +8739,13 @@ export class SuperAgentConversations {
             ...(game ? { game } : {}),
             previewUrl: `${runtime.origin}/studios/game?game=${encodeURIComponent(projectId)}`,
             artifact: stored,
+            ...(visualState?.status === 'degraded'
+              ? {
+                  visualVerification: 'degraded' as const,
+                  ...(visualState.reason ? { visualVerificationReason: visualState.reason } : {}),
+                  visualVerificationHint: DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
+                }
+              : {}),
             ...(gameValidationFailed ? { validationPassed: false, diagnostics: gameValidationFailed.diagnostics } : {}),
           };
         }
@@ -8481,12 +8753,16 @@ export class SuperAgentConversations {
           const projectId = normalizedPresentArgs.projectId.trim();
           const artifact = await this.resolvePresentedArtifact({ kind: 'design-project', projectId });
           const stored = await this.presentChatArtifact(active, artifact);
+          const visualVerification = await designProjectsFor(this.store.directory)
+            .getVisualVerificationStatus(projectId, stored.revision)
+            .catch(() => undefined);
           return {
             presented: true,
             studio: 'design',
             projectId,
             previewUrl: stored.url,
             artifact: stored,
+            ...(visualVerification ? { visualVerification } : {}),
           };
         }
         if ((normalizedPresentArgs.studio === 'motion' || !normalizedPresentArgs.studio) && (normalizedPresentArgs.projectId || normalizedPresentArgs.sessionId)) {
@@ -8916,7 +9192,9 @@ export class SuperAgentConversations {
           const draftCandidates = collectChatGameAttachments(active.chat);
           for (const candidate of draftCandidates) {
             if (active.wroteGameFilesIds?.has(candidate.id) || active.writtenGameCodeIds?.has(candidate.id)) continue;
-            const artifact = active.chat.artifacts.find(item => item.id === `game:${candidate.id}`);
+            const artifact = [...active.chat.artifacts]
+              .reverse()
+              .find(item => item.kind === 'game-project' && (item.projectId === candidate.id || item.id === `game:${candidate.id}`));
             if (artifact && (artifact.buildPhase === 'ready' || artifact.buildPhase === 'playable_preview')) continue;
             const reused = await games.reuseDraft(candidate.id, rawBrief);
             if (reused) {
@@ -9175,7 +9453,18 @@ export class SuperAgentConversations {
     if (kind === 'game-project') {
       const gameId = String(args.projectId || '');
       const game = await gameProjectsFor(this.store.directory).get(gameId);
-      const playUrl = (game.playUrl || `/api/games/${encodeURIComponent(game.id)}/play/index.html`).replace(/^\/api\//, '/motion-api/');
+      const explicitShelfRevision = typeof args.shelfRevision === 'string' && args.shelfRevision.trim()
+        ? args.shelfRevision.trim()
+        : undefined;
+      const pinnedRevision = explicitShelfRevision ?? (
+        game.source === 'mine' && game.shelfProjectId
+          ? (game.deliveredShelfRevision || game.shelfRevision || undefined)
+          : undefined
+      );
+      const basePlayUrl = (game.playUrl || `/api/games/${encodeURIComponent(game.id)}/play/index.html`).replace(/^\/api\//, '/motion-api/');
+      const playUrl = pinnedRevision && !/[?&](?:revision|rev)=/.test(basePlayUrl)
+        ? `${basePlayUrl}${basePlayUrl.includes('?') ? '&' : '?'}revision=${encodeURIComponent(pinnedRevision)}`
+        : basePlayUrl;
       const previewUrl = resolveGameArtifactPreviewUrl(game.id, game.cover);
       const revision = String(game.updatedAt || now);
       const fingerprint = game.source === 'mine'
@@ -9185,7 +9474,7 @@ export class SuperAgentConversations {
         ? 'ready'
         : 'playable_preview';
       return {
-        id: `game:${game.id}`,
+        id: pinnedRevision ? `game:${game.id}@${pinnedRevision}` : `game:${game.id}`,
         kind: 'game-project',
         title: game.titleCustomized ? game.title : customTitle || game.title,
         subtitle: `${game.genre} · ${game.playableAd ? 'Playable ad' : game.multiplayer ? 'Multiplayer' : 'Game Studio'}`,
@@ -9194,7 +9483,7 @@ export class SuperAgentConversations {
         scenario: game.orientation === 'portrait' ? 'portrait' : 'landscape',
         revision,
         buildPhase,
-        playableRevision: fingerprint ?? revision,
+        playableRevision: pinnedRevision ?? fingerprint ?? revision,
         url: playUrl,
         ...(previewUrl ? { previewUrl } : {}),
         createdAt: now,
@@ -9826,7 +10115,17 @@ export class SuperAgentConversations {
       }
       if (gameCard?.id) {
         const gameId = String(gameCard.id);
-        const artifactId = `game:${gameId}`;
+        const isShelfBacked = gameCard.source === 'mine' && Boolean(gameCard.shelfProjectId);
+        const deliveredRevisionForTurn = active.deliveredGameRevisions?.get(gameId);
+        const isPendingPilotDelivery = isShelfBacked
+          && (active.runtimeId === PILOT_RUNTIME_ID || active.chat.runtimeId === PILOT_RUNTIME_ID || Boolean(active.pilotGrant))
+          && !deliveredRevisionForTurn;
+        const cardShelfRevision = isShelfBacked
+          ? (deliveredRevisionForTurn
+            || (typeof gameCard.deliveredShelfRevision === 'string' && gameCard.deliveredShelfRevision.trim() ? gameCard.deliveredShelfRevision.trim() : undefined)
+            || (typeof gameCard.shelfRevision === 'string' && gameCard.shelfRevision.trim() ? gameCard.shelfRevision.trim() : undefined))
+          : undefined;
+        const artifactId = cardShelfRevision ? `game:${gameId}@${cardShelfRevision}` : `game:${gameId}`;
         if (gameAction === 'present') {
           active.touchedGameIds ??= new Set();
           active.touchedGameIds.add(gameId);
@@ -9845,6 +10144,10 @@ export class SuperAgentConversations {
               gameValidationFailed = true;
             }
           }
+          if (isPendingPilotDelivery) {
+            (active.mutatedGameIds ??= new Set()).add(gameId);
+            return undefined;
+          }
           const presented = await this.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId }).catch(() => null);
           if (presented) {
             if (gameValidationFailed && presented.kind === 'game-project') {
@@ -9853,7 +10156,10 @@ export class SuperAgentConversations {
             return this.presentChatArtifact(active, presented);
           }
         }
-        const existing = active.chat.artifacts.find(item => item.id === artifactId);
+        const existing = active.chat.artifacts.find(item => item.id === artifactId)
+          ?? (isShelfBacked
+            ? [...active.chat.artifacts].reverse().find(item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`))
+            : undefined);
         const alreadyInChat = Boolean(existing);
         const waitingForPlayable = existing?.buildPhase === 'building' && existing.presentedAt === undefined;
         const attachedToTurn = Boolean(
@@ -9903,7 +10209,10 @@ export class SuperAgentConversations {
         const rawPlayUrl = typeof gameCard.playUrl === 'string' && gameCard.playUrl.startsWith('/')
           ? gameCard.playUrl
           : `/api/games/${encodeURIComponent(gameId)}/play/index.html`;
-        const playUrl = rawPlayUrl.replace(/^\/api\//, '/motion-api/');
+        const basePlayUrl = rawPlayUrl.replace(/^\/api\//, '/motion-api/');
+        const playUrl = cardShelfRevision && !/[?&](?:revision|rev)=/.test(basePlayUrl)
+          ? `${basePlayUrl}${basePlayUrl.includes('?') ? '&' : '?'}revision=${encodeURIComponent(cardShelfRevision)}`
+          : basePlayUrl;
         const gameTitle = typeof gameCard.title === 'string' && gameCard.title.trim() ? gameCard.title.trim() : 'Game Project';
         const titleUpdated = gameAction === 'update_meta' && !active.chat.titleCustomized && gameTitle !== 'Game Project';
         if (titleUpdated) {
@@ -9958,11 +10267,13 @@ export class SuperAgentConversations {
           : alreadyPlayable
             ? 'playable_preview'
             : 'building';
-        const nextPlayableRevision = earlyPlayableValidated
-          ? (validatedFingerprint ?? existing?.playableRevision ?? revision)
-          : (isReady && (gameAction === 'publish' || gameAction === 'set_status'))
-            ? (readyFingerprint ?? existing?.playableRevision ?? revision)
-            : existing?.playableRevision;
+        const nextPlayableRevision = cardShelfRevision
+          ? cardShelfRevision
+          : earlyPlayableValidated
+            ? (validatedFingerprint ?? existing?.playableRevision ?? revision)
+            : (isReady && (gameAction === 'publish' || gameAction === 'set_status'))
+              ? (readyFingerprint ?? existing?.playableRevision ?? revision)
+              : existing?.playableRevision;
 
         // Preserve a localized/custom title set by present when status transitions concurrently.
         const artifactTitle = gameAction === 'update_meta'
@@ -9987,15 +10298,20 @@ export class SuperAgentConversations {
         };
 
         const alreadyPresentedThisTurn = Boolean(active.presentedArtifactIds?.has(artifactId));
-        const shouldPresentEarlyPlayable = earlyPlayableValidated && !alreadyPresentedThisTurn
+        // For Shelf-backed games, defer ready presentation until a concrete Shelf revision is known
+        // (and on Pilot turns, until deliverPilotGame finalizes this turn's revision) so one turn
+        // never emits both a mutable unversioned `game:<id>` card and a pinned `game:<id>@<rev>` card.
+        const deferShelfPresentation = isShelfBacked && (!cardShelfRevision || isPendingPilotDelivery);
+        const shouldPresentEarlyPlayable = !deferShelfPresentation
+          && earlyPlayableValidated && !alreadyPresentedThisTurn
           && (!alreadyInChat || waitingForPlayable);
-        const shouldPresentFinalReady =
-          (gameAction === 'publish' || (gameAction === 'set_status' && isReady))
+        const shouldPresentFinalReady = !deferShelfPresentation
+          && (gameAction === 'publish' || (gameAction === 'set_status' && isReady))
           && !alreadyPresentedThisTurn;
         const shouldPresentNow =
           shouldPresentEarlyPlayable
           || shouldPresentFinalReady
-          || ((gameAction === 'create' || gameAction === 'duplicate') && isReady && !alreadyInChat);
+          || (!deferShelfPresentation && (gameAction === 'create' || gameAction === 'duplicate') && isReady && !alreadyInChat);
 
         if (shouldPresentNow) {
           if (alreadyPresentedThisTurn && existing?.revision === revision && existing?.buildPhase === nextBuildPhase) {
@@ -10015,11 +10331,12 @@ export class SuperAgentConversations {
           return undefined;
         }
 
-        const shouldSilentUpsert =
+        const shouldSilentUpsert = !deferShelfPresentation && (
           earlyPlayableValidated
           || ((gameAction === 'publish' || (gameAction === 'set_status' && isReady)) && alreadyPresentedThisTurn)
           || (alreadyInChat && !waitingForPlayable
-            && (gameAction === 'update_meta' || gameAction === 'capture_cover' || wroteRunnableCode));
+            && (gameAction === 'update_meta' || gameAction === 'capture_cover' || wroteRunnableCode))
+        );
 
         if (shouldSilentUpsert) {
           const stored = this.upsertTurnArtifact(active, artifactDraft, false);
@@ -10125,37 +10442,79 @@ export class SuperAgentConversations {
         ...(active.mutatedGameIds ?? []),
       ]);
       for (const gameId of candidateGameIds) {
-        const artifactId = `game:${gameId}`;
-        const existing = active.chat.artifacts.find(item => item.id === artifactId);
+        const deliveredRevision = active.deliveredGameRevisions?.get(gameId);
+        const latestForGame = [...active.chat.artifacts]
+          .reverse()
+          .find(item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`));
         const wroteRunnable = Boolean(active.writtenGameCodeIds?.has(gameId));
         const wroteAnyFiles = Boolean(active.wroteGameFilesIds?.has(gameId));
-        const alreadyPresentedThisTurn = Boolean(active.presentedArtifactIds?.has(artifactId));
-        const wroteToDeliveredGame = wroteAnyFiles && existing
-          && (existing.buildPhase !== 'building' || existing.presentedAt !== undefined);
-        if ((isTimeout || malformedDeepSeekTurn) && !wroteRunnable && !alreadyPresentedThisTurn && !wroteToDeliveredGame) continue;
+        const presentedForGameThisTurn = Boolean(
+          active.presentedArtifactIds && [...active.presentedArtifactIds].some(
+            id => id === `game:${gameId}` || id.startsWith(`game:${gameId}@`),
+          ),
+        );
+        const wroteToDeliveredGame = wroteAnyFiles && latestForGame
+          && (latestForGame.buildPhase !== 'building' || latestForGame.presentedAt !== undefined);
+        if ((isTimeout || malformedDeepSeekTurn) && !wroteRunnable && !presentedForGameThisTurn && !wroteToDeliveredGame) continue;
         let game = await games.get(gameId).catch(() => null);
         if (!game) continue;
         // Gate auto-promotion from `draft`/`building` -> `ready` across ALL engines (Codex, Claude, DeepSeek, timeouts):
         // require passing server-side validation and reject unmodified starter kits, while preserving games that are
         // already `ready`/`published` (including Fast Path built-in template remixes or explicit set_status("ready")).
-        if (game.source === 'mine' && (game.status === 'building' || game.status === 'draft') && (wroteRunnable || alreadyPresentedThisTurn || wroteToDeliveredGame)) {
+        if (game.source === 'mine' && (game.status === 'building' || game.status === 'draft') && (wroteRunnable || presentedForGameThisTurn || wroteToDeliveredGame)) {
           const validation = await games.validate(gameId).catch(() => null);
           const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
             || await games.isUntouchedDraft(gameId).catch(() => false);
           if (!validation?.passed || isUnmodifiedStarter) continue;
           game = await games.status(gameId, 'ready').catch(() => game);
         }
+        const pinnedRevision = deliveredRevision ?? (
+          game.source === 'mine' && game.shelfProjectId
+            ? (game.deliveredShelfRevision || game.shelfRevision || undefined)
+            : undefined
+        );
+        const artifactId = pinnedRevision ? `game:${gameId}@${pinnedRevision}` : `game:${gameId}`;
+        const existing = active.chat.artifacts.find(item => item.id === artifactId);
+        const alreadyPresentedThisTurn = Boolean(active.presentedArtifactIds?.has(artifactId));
         const isReady = game.status === 'ready' || game.status === 'published';
         const updatedThisTurn = Boolean(active.turnArtifactIds?.has(artifactId));
-        if (isReady && (wroteRunnable || wroteAnyFiles || alreadyPresentedThisTurn || updatedThisTurn)) {
+        if (isReady && (wroteRunnable || wroteAnyFiles || presentedForGameThisTurn || updatedThisTurn)) {
           gameReadyAfterTurn = true;
         }
         if (!wroteRunnable && existing && existing.revision === String(game.updatedAt || '') && existing.buildPhase === 'ready') continue;
         if (!isReady) continue;
         if (alreadyPresentedThisTurn && existing?.revision === String(game.updatedAt || '') && existing?.buildPhase === 'ready') continue;
-        const preservedTitle = existing?.title && existing.title !== 'Game Project' ? existing.title : undefined;
-        const artifact = await this.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId, title: preservedTitle }).catch(() => null);
+        const previous = existing ?? latestForGame;
+        const preservedTitle = previous?.title && previous.title !== 'Game Project' ? previous.title : undefined;
+        const artifact = await this.resolvePresentedArtifact({
+          kind: 'game-project',
+          projectId: gameId,
+          title: preservedTitle,
+          ...(pinnedRevision ? { shelfRevision: pinnedRevision } : {}),
+        }).catch(() => null);
         if (artifact) {
+          if (pinnedRevision) {
+            // Drop any mutable unversioned `game:<id>` card created earlier in this turn (e.g. a
+            // building stage placeholder) so this turn resolves to a single pinned revision card.
+            const unversionedId = `game:${gameId}`;
+            const unversioned = active.chat.artifacts.find(item => item.id === unversionedId);
+            const dropUnversioned = Boolean(
+              unversioned && (
+                unversioned.buildPhase === 'building'
+                || unversioned.presentedAt === undefined
+                || active.presentedArtifactIds?.has(unversionedId)
+                || active.turnArtifactIds?.has(unversionedId)
+              ),
+            );
+            if (dropUnversioned) {
+              active.chat.artifacts = active.chat.artifacts.filter(item => item.id !== unversionedId);
+              active.presentedArtifactIds?.delete(unversionedId);
+              active.turnArtifactIds?.delete(unversionedId);
+              if (active.chat.activeArtifactId === unversionedId) {
+                active.chat.activeArtifactId = artifact.id;
+              }
+            }
+          }
           if (alreadyPresentedThisTurn) {
             this.upsertTurnArtifact(active, { ...artifact, buildPhase: 'ready' }, false);
             this.syncProjectDir(active.chat);
@@ -10943,6 +11302,28 @@ export class SuperAgentConversations {
     };
     await writeFile(filePath, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
     return { id, createdAt, filePath };
+  }
+
+  /**
+   * Mounts a project into the conversation's running Pilot session while turn `turnId` runs (OPEND-6489). Any
+   * process can do it: the session ID is kept in the conversation and the turn's Pilot grant in the turn store, so
+   * the call is made with the grant of the turn that asked for it.
+   */
+  async mountPilotProject(
+    chatId: string,
+    turnId: string,
+    project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
+    signal?: AbortSignal,
+  ): Promise<PilotProjectMount> {
+    const chat = await this.get(chatId);
+    const input = chat.remote?.activeInput;
+    const stored = await this.turns.readGrant(chatId);
+    if (!input || input.stopRequested || input.requestId !== turnId || !chat.threadId || stored?.requestId !== turnId) {
+      throw Object.assign(new Error('The turn that asked for this project is no longer running.'), { status: 409, code: 'pilot_turn_ended' });
+    }
+    const client = createPilotClient(process.env, { getTicket: async () => stored.grant.token });
+    if (!client) throw Object.assign(new Error('The cloud Agent is not configured.'), { status: 503, code: 'pilot_unavailable' });
+    return mountSessionProject(client, chat.threadId, project, signal);
   }
 
   async stopPilotSession(sessionKey: string): Promise<void> {

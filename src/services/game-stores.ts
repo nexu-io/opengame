@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import {
@@ -10,11 +9,12 @@ import {
   type GameStoresByOwner,
   type StoredGameRecord,
 } from '../contracts/game-store.ts';
-import type { Database, DbExecutor } from '../db/client.ts';
+import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { workspaceGames } from '../db/schema/games.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
 import { jsonbText } from './agent-conversations.ts';
+import { heldAdvisoryLocks } from './pg-held-lock.ts';
 
 /** How long a delivery waits for another replica delivering the same game, as the desktop's file lock does. */
 const DELIVERY_LOCK_WAIT_MS = 30_000;
@@ -38,15 +38,9 @@ const conflict = () => Object.assign(new Error('requestId was already used for a
  * Game files are in Shelf, so the stage folders this store is given hold nothing it needs to keep.
  */
 export function createPgGameStores(pool: Database): GameStoresByOwner {
-  /**
-   * The transaction holding a delivery lock, while `work` runs: the store's queries made for that work use its
-   * connection, so a delivery takes one pool connection, not one more for each query (OPEND-6399).
-   */
-  const delivering = new AsyncLocalStorage<{ tx: DbExecutor; open: boolean }>();
-  const executor = (): DbExecutor => {
-    const held = delivering.getStore();
-    return held?.open ? held.tx : pool;
-  };
+  // A delivery holds one pool connection: the store's queries made for its work use the lock's connection.
+  const deliveries = heldAdvisoryLocks(pool, { waitMs: DELIVERY_LOCK_WAIT_MS, retryMs: DELIVERY_LOCK_RETRY_MS });
+  const executor = deliveries.executor;
   return {
     forOwner(owner: GameOwner): GameStore {
       const gameRow = (gameId: string): SQL => and(
@@ -177,32 +171,10 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
           await executor().insert(workspaceGames).values(addGame(game));
         },
 
-        async withDeliveryLock(gameId, work) {
-          // The holder keeps the lock, and its transaction's connection, until `work` ends; it blocks only deliveries
-          // of this game. The work's game reads and saves use that connection too, so it holds no second one across
-          // its Shelf calls. A delivery that finds the lock taken gives its connection back while it waits.
-          const lock = `og-game-delivery:${owner.workspaceId}:${owner.userId}:${gameId}`;
-          const deadline = Date.now() + DELIVERY_LOCK_WAIT_MS;
-          for (;;) {
-            const done = await pool.transaction(async tx => {
-              const { rows } = await tx.execute<{ acquired: boolean }>(
-                sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${lock}, 0)) AS acquired`,
-              );
-              if (!rows[0]?.acquired) return undefined;
-              const held = { tx, open: true };
-              try {
-                return { result: await delivering.run(held, work) };
-              } finally {
-                // Anything the work left running uses the pool after the transaction ends.
-                held.open = false;
-              }
-            });
-            if (done) return done.result;
-            if (Date.now() >= deadline) {
-              throw Object.assign(new Error(`Timed out waiting for another delivery of game ${gameId}`), { code: 'PROCESS_LOCK_TIMEOUT' });
-            }
-            await new Promise(resolve => setTimeout(resolve, DELIVERY_LOCK_RETRY_MS));
-          }
+        withDeliveryLock(gameId, work) {
+          // The lock blocks only deliveries of this game.
+          return deliveries.withLock(`og-game-delivery:${owner.workspaceId}:${owner.userId}:${gameId}`, work,
+            `Timed out waiting for another delivery of game ${gameId}`);
         },
       };
     },

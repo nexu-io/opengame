@@ -504,6 +504,82 @@ it('carries and preselects the hub model on remix and hero CTA only when returne
   expect(guestCinemaResolved.preferred?.id).toBe('opendesign:doubao-seedance-2-5-260628');
 });
 
+it('renders Nano Banana 3 and Happywan showcase hubs first with lightbox remix handoff and empty-state fallback', async () => {
+  const { modelHubs } = await import('./modelHubs');
+  expect(modelHubs[0].id).toBe('nano-banana-3');
+  expect(modelHubs[1].id).toBe('happywan');
+
+  for (const hubId of ['nano-banana-3', 'happywan'] as const) {
+    const hub = findModelHub(hubId)!;
+    expect(hub.cases!.length).toBeGreaterThan(0);
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    const onScene = vi.fn();
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+
+    expect(container.querySelector('h1')?.textContent).toBe(hub.latestModel);
+    const cards = container.querySelectorAll<HTMLElement>('.om-hub-showcase-card');
+    expect(cards.length).toBe(hub.cases!.length);
+    const kindBadge = cards[0].querySelector<HTMLElement>('.om-hub-showcase-kind')!;
+    const expectedModality = hubId === 'nano-banana-3' ? 'image' : 'video';
+    expect(kindBadge.dataset.kind).toBe(expectedModality);
+
+    await act(async () => cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    const promptBox = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(promptBox.value.length).toBeGreaterThan(0);
+    if (hubId === 'happywan') {
+      const expectedDuration = Math.round(hub.cases![0].durationSec ?? 5);
+      expect(dialog.querySelector('.om-hub-lightbox-chips')?.textContent).toContain(`${expectedDuration} 秒`);
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('video');
+      expect(draft).toMatchObject({
+        modality: 'video',
+        prompt: promptBox.value,
+        references: [],
+        shotPreferences: { duration: expectedDuration },
+      });
+    } else {
+      await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+      expect(onScene).toHaveBeenCalledOnce();
+      const [destination, draft] = onScene.mock.calls[0];
+      expect(destination.scene.modality).toBe('image');
+      expect(draft).toMatchObject({ modality: 'image', prompt: promptBox.value, references: [] });
+    }
+
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+
+    // Empty showcase array still stays on the showcase layout with a clean empty state instead of falling back to Gemini 4.
+    const originalCases = hub.cases;
+    hub.cases = [];
+    try {
+      container = document.createElement('div'); document.body.append(container);
+      root = createRoot(container);
+      await act(async () => root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ModelHub id={hubId} onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+        </I18nProvider>,
+      ));
+      expect(container.querySelector('.om-model-hub-showcase')).not.toBeNull();
+      expect(container.querySelector('.om-hub-showcase-empty')?.textContent).toContain('模板持续上新中');
+    } finally {
+      hub.cases = originalCases;
+    }
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+  }
+});
+
 it('keeps the BF pill impression entry_id aligned with the first click when account status resolves afterwards', async () => {
   await loadReportingTransport();
   vi.useFakeTimers({ toFake: ['Date'] });

@@ -281,6 +281,31 @@ export function createPgConversationStores(db: Database, options: { holder?: str
                 set: asUpdate(agentUploads, { data: sql`excluded.data`, updatedAt: sql`now()` }),
               });
           },
+          // One conditional update, so the database decides the one claim that binds an upload nobody holds yet:
+          // replicas claiming it at the same time cannot both read it unbound and both save their own conversation.
+          async claimChat(uploadId, chatId) {
+            const claimed = await db
+              .update(agentUploads)
+              .set(asUpdate(agentUploads, {
+                data: sql`jsonb_set(${agentUploads.data}, '{chatId}', to_jsonb(${chatId}::text), true)`,
+                updatedAt: sql`now()`,
+              }))
+              .where(and(uploadRow(uploadId), sql`${agentUploads.data}->>'chatId' is null`))
+              .returning({ uploadId: agentUploads.uploadId });
+            if (claimed.length) return 'claimed';
+            const [found] = await db.select({ data: agentUploads.data }).from(agentUploads).where(uploadRow(uploadId));
+            if (!found) return 'not_found';
+            const bound = found.data.chatId;
+            return typeof bound === 'string' && bound.toLowerCase() === chatId.toLowerCase()
+              ? 'already_claimed_same'
+              : 'conflict';
+          },
+          async releaseChat(uploadId, chatId) {
+            await db
+              .update(agentUploads)
+              .set(asUpdate(agentUploads, { data: sql`${agentUploads.data} - 'chatId'`, updatedAt: sql`now()` }))
+              .where(and(uploadRow(uploadId), sql`lower(${agentUploads.data}->>'chatId') = lower(${chatId}::text)`));
+          },
         },
       };
     },

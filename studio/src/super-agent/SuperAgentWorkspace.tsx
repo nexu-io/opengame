@@ -12,6 +12,7 @@ import { assetRequest } from '../motion/assetClient';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
+import { selectedGameRevision } from '../../../shared/taptap-publish';
 import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentedAssetIds } from './assetPresentation';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
@@ -55,7 +56,7 @@ import {
 } from '../motion/game/externalPlayableGames';
 import { useGameFeedController } from '../motion/game/gameFeedEngine';
 import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
-import { ORIGINAL_SKIN_ID, buildRemixCustomization, claimAgentEdit, clearAgentEdit, flushPendingRemixSaves, getRemixState, hydrateGameCopyFromServer, readRemixSpec, recordGameCopy } from '../motion/game/gameSkins';
+import { ORIGINAL_SKIN_ID, buildRemixCustomization, claimAgentEdit, clearAgentEdit, flushPendingRemixSaves, getRemixState, hydrateGameCopyFromServer, readRemixSpec, recordGameCopy, startAgentEdit } from '../motion/game/gameSkins';
 import type { GameRemixOverrides } from './GameRemixHost';
 import { reportGameAction, reportGameClick, reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitBanner, notifyBuildFinishedInBackground } from './GameBuildWait';
@@ -258,6 +259,23 @@ export function resolveInternalArtifactRoute(
     }
   }
 
+  const requestedGameRevision = parsed.searchParams.get('revision')?.trim() || parsed.searchParams.get('rev')?.trim() || '';
+  const findMatchingGameArtifact = (gameId: string) => {
+    const matches = artifacts.filter(
+      item => item.kind === 'game-project'
+        && (item.projectId === gameId || item.id === `game:${gameId}` || item.id.startsWith(`game:${gameId}@`)),
+    );
+    if (!matches.length) return undefined;
+    if (requestedGameRevision) {
+      const exact = matches.find(
+        item => item.id === `game:${gameId}@${requestedGameRevision}`
+          || selectedGameRevision(gameId, item.url) === requestedGameRevision,
+      );
+      if (exact) return exact;
+    }
+    return matches[matches.length - 1];
+  };
+
   const gamePlayMatch = pathname.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\/play(?:\/(.+))?$/i);
   if (gamePlayMatch) {
     const gameId = decodePathSegment(gamePlayMatch[1]);
@@ -267,18 +285,14 @@ export function resolveInternalArtifactRoute(
     if (rawSubpath && detectGameAssetPreview(rawSubpath) !== null) {
       return { kind: 'workspace-file', path: rawSubpath, rootKey: `game:${gameId}` };
     }
-    const existing = artifacts.find(
-      item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`),
-    );
+    const existing = findMatchingGameArtifact(gameId);
     if (existing) return { kind: 'artifact', artifactId: existing.id };
   }
 
   const gameMatch = pathname.match(/^\/(?:motion-api|api)\/games\/([^/?#]+)\//i);
   if (gameMatch) {
     const gameId = decodePathSegment(gameMatch[1]);
-    const existing = artifacts.find(
-      item => item.kind === 'game-project' && (item.projectId === gameId || item.id === `game:${gameId}`),
-    );
+    const existing = findMatchingGameArtifact(gameId);
     if (existing) return { kind: 'artifact', artifactId: existing.id };
   }
 
@@ -2467,7 +2481,7 @@ export function SuperAgentWorkspace({
     const current = viewerArtifacts.find(item => item.id === activeTabId);
     if (!current || current.kind !== 'game-project') return null;
     if (current.projectId) return current.projectId;
-    return current.id.startsWith('game:') ? current.id.slice('game:'.length) : null;
+    return current.id.startsWith('game:') ? current.id.slice('game:'.length).split('@')[0] : null;
   }, [viewerOpen, activeTabId, viewerArtifacts]);
 
   const openedGame = cloud && !cloudGuest && isGameStudioRoute && !chatId && playingGameId
@@ -2855,7 +2869,7 @@ export function SuperAgentWorkspace({
 
   // A ready-made edit request about one game: that game is attached whatever the draft currently holds.
   const handleSendGamePrompt = async (artifact: SuperAgentArtifact, prompt: string) => {
-    const id = artifact.projectId || artifact.id.replace(/^game:/, '');
+    const id = artifact.projectId || artifact.id.replace(/^game:/, '').split('@')[0];
     const game = playedGamesRef.current.get(id) ?? null;
     const att = game ? toGameResourceAttachment(game, localizedGameTitle(game, locale)) : artifactToResourceAttachment(artifact);
     // A hand-off of this copy belongs to the conversation the request goes to; if it is never sent, it is cleared.
@@ -2971,9 +2985,9 @@ export function SuperAgentWorkspace({
     }
   }, [onOpenAccountSettings, onOpenModelSettings, onOpenProviderSettings]);
 
-  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides) => {
+  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string) => {
     if (isMultiplayerGameArtifact(artifact) || remixingTrial.current) return;
-    const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length) : '');
+    const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
     if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
     let game: GameCard | null =
       (gameId ? playedGamesRef.current.get(gameId) ?? null : null)
@@ -3017,9 +3031,20 @@ export function SuperAgentWorkspace({
         applyChatSnapshot(conversation, true);
         setActiveTabId(`game:${copy.id}`);
         setViewerOpen(true);
-        setAttachments([toGameResourceAttachment(copy, title)]);
+        const copyAttachment = toGameResourceAttachment(copy, title);
+        setAttachments([copyAttachment]);
         setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game', remix: !overrides });
         if (!routedChatIdRef.current) materializedChatIdsRef.current.add(conversation.id);
+        if (firstPrompt) {
+          // AI drawing asked from the trial: the new copy's conversation sends it as its first turn once it is
+          // routed (held without announcing, so it is not applied against the conversation being left).
+          startAgentEdit(copy.id, { prompt: firstPrompt, kind: 'draw' });
+          claimAgentEdit(copy.id, conversation.id);
+          holdSuperAgentHandoff({
+            prompt: firstPrompt, attachments: [copyAttachment], mode: 'game',
+            existingChatId: conversation.id, openExistingChat: true, autoSend: true,
+          });
+        }
         onChatIdChange(conversation.id, true);
         if (!overrides) showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
         return copy;

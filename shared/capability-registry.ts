@@ -522,7 +522,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
   {
     id: 'image-to-video',
     title: 'Image to video',
-    summary: 'Animate 1 pinned first-frame image asset into a motion video clip.',
+    summary: 'Animate pinned first/end frames or reference image assets into a motion video clip.',
     modality: 'video',
     category: 'generate',
     icon: 'movie-line',
@@ -530,13 +530,13 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'medium',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 1, maxReferences: 1 },
+    input: { promptRequired: true, minReferences: 1, maxReferences: 5 },
     executor: { kind: 'model', mode: 'text-to-video' },
   },
   {
     id: 'camera-control',
     title: 'Camera control',
-    summary: 'Direct structured camera movement and pacing with an optional pinned first frame.',
+    summary: 'Direct structured camera movement and pacing with optional pinned frames or reference images.',
     modality: 'video',
     category: 'atomic-edit',
     icon: 'camera-line',
@@ -544,7 +544,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'medium',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 0, maxReferences: 1, controls: cameraControlCapabilityControls },
+    input: { promptRequired: true, minReferences: 0, maxReferences: 5, controls: cameraControlCapabilityControls },
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
@@ -563,7 +563,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'high',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 0, maxReferences: 1, controls: multiShotCapabilityControls },
+    input: { promptRequired: true, minReferences: 0, maxReferences: 5, controls: multiShotCapabilityControls },
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,
@@ -583,7 +583,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: false, mcp: true },
     costTier: 'medium',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 0, maxReferences: 1, controls: nativeAudioCapabilityControls },
+    input: { promptRequired: true, minReferences: 0, maxReferences: 5, controls: nativeAudioCapabilityControls },
     executor: {
       kind: 'prompt-preset',
       providers: openDesignFeatureProviders,

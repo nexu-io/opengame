@@ -44,12 +44,12 @@ function invalidGrant(reason: string): CloudError {
 
 function sameTurn(grant: PilotTurnGrantRecord, claims: PilotTurnClaims): boolean {
   return grant.workspaceId === claims.workspaceId && grant.userId === claims.userId
-    && (grant.gameId ?? undefined) === claims.gameId && grant.chatId === claims.chatId && grant.turnId === claims.turnId;
+    && grant.chatId === claims.chatId && grant.turnId === claims.turnId;
 }
 
 function turnClaims(claims: PilotTurnClaims): PilotTurnClaims {
-  const { workspaceId, userId, gameId, chatId, turnId } = claims;
-  return { workspaceId, userId, ...(gameId !== undefined ? { gameId } : {}), chatId, turnId };
+  const { workspaceId, userId, chatId, turnId } = claims;
+  return { workspaceId, userId, chatId, turnId };
 }
 
 /** The longest `mcpTokenExpiresIn` Pilot's `sendInput` accepts; a longer grant is refreshed once a day. */

@@ -538,6 +538,35 @@ it('publishes with the hosted web session and refreshes an outdated game without
   expect(methods).toEqual(['GET', 'POST']);
 });
 
+it('scopes Share status and publish requests to a pinned historical game revision when pinRevision=true (SA-09)', async () => {
+  setCachedCloudDisklessMode(true);
+  const url = 'https://preview.games.test/share/game/slug/index.html';
+  const publication = { url, status: 'published', filePath: 'index.html', sourceRevision: '18' };
+  const calls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+    calls.push({ method, url: String(input), body });
+    if (method === 'POST') {
+      return jsonResponse({ publication, deployment: publication, url, updated: true });
+    }
+    return jsonResponse({ active: null, accountSignedIn: true, publications: [], freshness: 'unknown' });
+  }));
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <WebPublishPopover targetKind="game" targetId="game-sa09" revision="18" pinRevision autoOpen />
+    </I18nProvider>,
+  ));
+  await flushUi();
+  expect(calls[0]).toEqual({ method: 'GET', url: '/motion-api/web-publish/game/game-sa09?revision=18', body: undefined });
+  const deploy = [...document.body.querySelectorAll('button')].find(button => button.textContent?.includes('Deploy & copy link'));
+  expect(deploy).toBeTruthy();
+  await act(async () => deploy!.click());
+  await flushUi();
+  expect(calls[1]?.method).toBe('POST');
+  expect(calls[1]?.body).toMatchObject({ revision: '18', pinRevision: true, deployMode: 'publish' });
+});
+
 it('publishes, copies, updates, closes and reopens a Motion preview with the browser session', async () => {
   setCachedCloudDisklessMode(true);
   const url = 'https://preview.example.test/share/motion/same-link/index.html';

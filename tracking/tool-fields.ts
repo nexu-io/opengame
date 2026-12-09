@@ -244,7 +244,7 @@ export function resolveKernelToolStudioId(tool: string, input: unknown, result?:
   }
   if (tool === 'opendesign_catalog') {
     if (isGameAssetCatalogKind(args.kind)) return 'media';
-    if (args.kind === 'design_systems') return 'design';
+    if (args.kind === 'design_systems' || args.kind === 'scenarios' || args.kind === 'craft') return 'design';
     if (args.kind === 'community') return 'game';
     if (args.kind === 'workflows' && typeof args.id === 'string') {
       const domain = args.id.split('/')[0];
@@ -322,7 +322,7 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
     case 'opendesign_show_templates':
       return 'motion_show_template_recommendations';
     case 'opendesign_catalog': {
-      if (kind === 'design_systems') return 'motion_design_catalog';
+      if (kind === 'design_systems' || kind === 'scenarios' || kind === 'craft') return 'motion_design_catalog';
       if (kind === 'community') return 'motion_game_community';
       if (isGameAssetCatalogKind(kind)) return 'motion_asset_manage';
       if (kind === 'templates') {
@@ -404,7 +404,12 @@ export function resolveCanonicalMcpToolName(rawTool: string, input: unknown, res
         if (action === 'export' || action === 'import' || action === 'open_in') return 'motion_design_project';
       }
       if (studio === 'motion') {
-        if (action === 'export') return 'motion_export_request';
+        if (action === 'export') {
+          const params = args.params && typeof args.params === 'object' && !Array.isArray(args.params)
+            ? args.params as Record<string, unknown>
+            : undefined;
+          return params?.subAction === 'cancel' ? 'motion_export_cancel' : 'motion_export_request';
+        }
         if (action === 'canvas') return 'motion_edit_project';
         if (action === 'work_round') return 'motion_open_preview';
         if (action === 'archive') return 'motion_project_archive';

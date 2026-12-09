@@ -1,27 +1,18 @@
-import { pilotTurnGameTools } from './pilot-game-kernel.ts';
+import type { KernelToolDefinition } from '../../shared/opendesign-kernel-tools.ts';
+import { pilotTurnKernelTools } from './pilot-game-kernel.ts';
 
 /**
- * Motion tools a cloud Pilot turn gets on every turn, with or without a game (OPEND-6350). The user can hand the
- * Agent a Motion Skill or template from the cloud Skills and Templates pages; the Agent then reads it, makes and
- * edits a Motion project, previews it and requests an export, the same way a local Agent does.
+ * Exact `opendesign_*` Kernel v2 tools exposed on every cloud Pilot turn.
+ * All 7 legacy `openmotion_*` Motion tools are retired on Pilot turns and consolidated into these Kernel v2 tools.
  */
-export const PILOT_TURN_MOTION_TOOL_NAMES: ReadonlySet<string> = new Set([
-  'openmotion_get_skill',
-  'openmotion_get_template',
-  'openmotion_create_project',
-  'openmotion_edit_project',
-  'openmotion_get_project',
-  'openmotion_open_preview',
-  'openmotion_export_request',
-]);
+export const PILOT_TURN_TOOL_NAMES: ReadonlySet<string> = new Set(
+  pilotTurnKernelTools.map(tool => tool.name),
+);
 
-/** The tools a Pilot turn lists: the Motion tools, and the game tools when the turn's conversation has a game. */
-export function pilotTurnTools<T extends { readonly name: string }>(
-  registryTools: readonly T[],
-  pilotTurn: { readonly gameId?: string },
-): Array<T | (typeof pilotTurnGameTools)[number]> {
-  return [
-    ...registryTools.filter(tool => PILOT_TURN_MOTION_TOOL_NAMES.has(tool.name)),
-    ...(pilotTurn.gameId ? pilotTurnGameTools : []),
-  ];
+/**
+ * Returns the pure `opendesign_*` Kernel v2 tool definitions for a cloud Pilot turn.
+ * Accepts an optional registry argument for call-site compatibility with `createPerRequestMcpServer`.
+ */
+export function pilotTurnTools(_registryTools?: readonly { readonly name: string }[]): KernelToolDefinition[] {
+  return [...pilotTurnKernelTools];
 }

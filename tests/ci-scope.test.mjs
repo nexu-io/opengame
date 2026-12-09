@@ -134,7 +134,7 @@ test('CI computes scope once without credentials and gates each full job before 
     assert(!lane.includes('steps.scope.'), job);
   }
   const checks = jobBody(ci, 'checks');
-  const trusted = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main' && github.event.pull_request.head.repo.full_name == github.repository";
+  const trusted = "github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ ${trusted} && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
   for (const job of ['studio', 'distribution']) {

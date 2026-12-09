@@ -3,14 +3,17 @@ import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.
 import {
   hasMinRole,
   hasScope,
+  ROLE_RANK,
   type AuthContext,
   type AuthEntry,
+  type EffectiveWriteAccess,
   type PatScope,
   type WorkspaceRole,
 } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
-import type { AmrIdentityClient } from './amr-identity.ts';
+import { createLogger } from '../infra/logger.ts';
+import { mapAmrRoleToMotionRole, type AmrIdentityClient } from './amr-identity.ts';
 import { createDevTenantProvisioner, verifyDevPat } from './dev-auth.ts';
 import {
   buildOAuth21Config,
@@ -59,7 +62,17 @@ export interface AuthMiddlewareDeps {
    * (503 while the bridge shuts down) is returned as is, so Pilot retries instead of ending the turn.
    */
   isPilotTurnActive?: (claims: PilotTurnClaims) => Promise<boolean>;
+  /**
+   * Stops a running Pilot turn whose person can no longer change projects (OPEND-6489), so the Agent stops editing
+   * the files mounted in its sandbox. Wired to the cloud bridge.
+   */
+  stopPilotTurn?: (claims: PilotTurnClaims, reason: string) => Promise<void>;
 }
+
+const pilotTurnLog = createLogger({ bindings: { component: 'pilot-turn-auth' } });
+
+/** Shown in the conversation when a Pilot turn is stopped because its person lost write access (OPEND-6489). */
+export const PILOT_TURN_ACCESS_LOST_MESSAGE = 'You can no longer edit in this workspace, so the cloud Agent stopped.';
 
 /**
  * What the cloud Pilot Agent may do on `/mcp` during one turn: game, Motion project, media and export tools, no
@@ -185,10 +198,41 @@ async function resolvePilotTurnAuth(
   const membership = await deps.store.findMembership(claims.workspaceId, claims.userId);
   if (!membership) return 'invalid';
   if (!(await deps.isPilotTurnActive(claims))) return 'ended';
+  // The person's current role and whether the workspace accepts writes, as for a browser request (60s AMR cache).
+  let role: WorkspaceRole = membership.role;
+  let effectiveWriteAccess: EffectiveWriteAccess | undefined;
+  if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity && membership.workspace.externalWorkspaceId) {
+    try {
+      const lookup = await deps.amrIdentity.lookupIdentity(membership.user.oidcSub, {
+        externalWorkspaceId: membership.workspace.externalWorkspaceId,
+      });
+      if (lookup.kind !== 'ok' || !lookup.data.workspace) return 'invalid';
+      // AMR has no viewer role, so the lower of the two roles counts.
+      const amrRole = mapAmrRoleToMotionRole(lookup.data.workspace.role);
+      if (ROLE_RANK[amrRole] < ROLE_RANK[role]) role = amrRole;
+      effectiveWriteAccess = lookup.data.workspace.effectiveWriteAccess;
+    } catch {
+      // AMR cannot be asked now: reads go on, writes wait until it answers.
+      effectiveWriteAccess = 'unknown';
+    }
+  }
+  // Files the Agent edits in its sandbox reach Shelf without a tool call, so a turn whose person can no longer write
+  // is stopped, not only refused writes (OPEND-6489). An unknown answer does not stop it.
+  if ((ROLE_RANK[role] < ROLE_RANK.editor || effectiveWriteAccess === 'read_only') && deps.stopPilotTurn) {
+    // Not awaited: Pilot waits for this call while it is asked to cancel the input.
+    void deps.stopPilotTurn(claims, PILOT_TURN_ACCESS_LOST_MESSAGE).catch(error => {
+      pilotTurnLog.warn('Could not stop a Pilot turn after its person lost write access', {
+        chatId: claims.chatId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
   return {
     workspaceId: membership.workspace.id,
     userId: membership.user.id,
-    role: 'editor',
+    // The Agent acts as the person, never above editor: a viewer's turn cannot write.
+    role: ROLE_RANK[role] < ROLE_RANK.editor ? role : 'editor',
+    ...(effectiveWriteAccess !== undefined ? { effectiveWriteAccess } : {}),
     scopes: PILOT_TURN_SCOPES,
     authMode: deps.config.AUTH_MODE,
     authMethod: 'pilot_turn',
@@ -202,7 +246,6 @@ async function resolvePilotTurnAuth(
     displayName: membership.user.displayName,
     avatarUrl: membership.user.avatarUrl,
     pilotTurn: {
-      ...(claims.gameId !== undefined ? { gameId: claims.gameId } : {}),
       chatId: claims.chatId,
       turnId: claims.turnId,
     },

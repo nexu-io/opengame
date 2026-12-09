@@ -1,4 +1,4 @@
-import type { AuthContext } from '../../src/contracts/auth.ts';
+import type { AuthContext, WorkspaceRole } from '../../src/contracts/auth.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Hono } from 'hono';
@@ -8,17 +8,33 @@ import {
   createPat,
   type AuthEnv,
 } from '../../src/auth/index.ts';
-import { signPilotTurnToken, type PilotTurnClaims } from '../../src/auth/pilot-turn-token.ts';
+import { signPilotTurnToken, type PilotShelfRevisions, type PilotTurnClaims } from '../../src/auth/pilot-turn-token.ts';
+import type { PilotDesignCreation, PilotGameCreation } from '../../src/mcp/pilot-game-kernel.ts';
 import { PAT_SCOPES } from '../../src/contracts/auth.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
+import { PILOT_TURN_ACCESS_LOST_MESSAGE } from '../../src/auth/middleware.ts';
+import type { AmrIdentityClient, AmrIdentityLookupResult, AmrWorkspaceSnapshot } from '../../src/auth/amr-identity.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import {
   InMemoryMcpSessionStore,
   McpToolDispatcher,
   createMcpHttpRoutes,
 } from '../../src/mcp/index.ts';
-const KERNEL_NAMES = ['opendesign_project_read', 'opendesign_verify', 'opendesign_project_write', 'opendesign_studio_action', 'opendesign_publish'];
-const MOTION_NAMES = [
+import { pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
+import { evaluateKernelGates } from '../../shared/opendesign-kernel-tools.ts';
+import { KERNEL_GATE_LIMITS } from '../../shared/registries/types.ts';
+
+const KERNEL_NAMES = [
+  'opendesign_catalog',
+  'opendesign_project_read',
+  'opendesign_file_read',
+  'opendesign_verify',
+  'opendesign_project_write',
+  'opendesign_file_write',
+  'opendesign_studio_action',
+  'opendesign_publish',
+];
+const RETIRED_MOTION_NAMES = [
   'openmotion_get_skill', 'openmotion_get_template', 'openmotion_create_project', 'openmotion_edit_project',
   'openmotion_get_project', 'openmotion_open_preview', 'openmotion_export_request',
 ];
@@ -48,7 +64,6 @@ function makeConfig(): AppConfig {
 function seedGrant(store: InMemoryAuthStore, claims: PilotTurnClaims): void {
   store.pilotTurnGrants.set(claims.turnId, {
     ...claims,
-    gameId: claims.gameId ?? null,
     refreshNonceHash: '0'.repeat(64),
     generation: 0,
     rotatedAt: null,
@@ -58,21 +73,44 @@ function seedGrant(store: InMemoryAuthStore, claims: PilotTurnClaims): void {
   });
 }
 
-type BridgeCall = { claims: PilotTurnClaims; call: { name: string; args: Record<string, unknown>; revision: string } };
+type BridgeCall = {
+  claims: PilotTurnClaims;
+  call: { gameId: string; name: string; args: Record<string, unknown>; write: boolean; revisions: PilotShelfRevisions };
+};
 
-function setup(options: { active?: boolean; activeError?: Error; withBridge?: boolean; bridgeError?: Error; gameless?: boolean } = {}) {
+/** AMR's answer for the person's workspace: a member with the given write access. */
+function amrWorkspace(effectiveWriteAccess: AmrWorkspaceSnapshot['effectiveWriteAccess']): AmrIdentityLookupResult {
+  return {
+    kind: 'ok',
+    data: {
+      active: true, status: 'active', authUserId: 'auth-1', appUserId: 'app-1', email: null, name: null, image: null,
+      workspace: {
+        workspaceId: 'amr-ws-1', workspaceName: 'Team', workspaceType: 'team', workspaceMemberId: 'member-1',
+        role: 'member', lifecycleState: 'active', effectiveWriteAccess,
+      },
+    },
+  };
+}
+
+function setup(options: {
+  active?: boolean; activeError?: Error; withBridge?: boolean; bridgeError?: Error; role?: WorkspaceRole;
+  /** AMR's live answer for the person's workspace; without it the turn uses the local membership only. */
+  amr?: () => Promise<AmrIdentityLookupResult>;
+} = {}) {
   const config = makeConfig();
   const store = new InMemoryAuthStore();
-  const tenant = store.seedWorkspace({ displayName: 'Pilot Tester' });
+  const tenant = store.seedWorkspace({ displayName: 'Pilot Tester', ...(options.role ? { role: options.role } : {}) });
+  if (options.amr) (tenant.workspace as { externalWorkspaceId: string | null }).externalWorkspaceId = 'amr-ws-1';
+  const stops: Array<{ claims: PilotTurnClaims; reason: string }> = [];
   const claims: PilotTurnClaims = {
     workspaceId: tenant.workspace.id,
     userId: tenant.user.id,
-    ...(options.gameless ? {} : { gameId: GAME_ID }),
     chatId: 'chat-1',
     turnId: 'turn-1',
   };
   const activeChecks: PilotTurnClaims[] = [];
   const bridgeCalls: BridgeCall[] = [];
+  const creations: Array<{ claims: PilotTurnClaims; call: PilotGameCreation | PilotDesignCreation }> = [];
   const motionCalls: Array<{ name: string; auth: AuthContext; args: Record<string, unknown> }> = [];
   const withBridge = options.withBridge ?? true;
   const auth = {
@@ -85,33 +123,98 @@ function setup(options: { active?: boolean; activeError?: Error; withBridge?: bo
             if (options.activeError) throw options.activeError;
             return options.active ?? true;
           },
+          stopPilotTurn: async (c: PilotTurnClaims, reason: string) => {
+            stops.push({ claims: c, reason });
+          },
         }
       : {}),
+    ...(options.amr ? { amrIdentity: { lookupIdentity: options.amr } as unknown as AmrIdentityClient } : {}),
   };
   const motion = (name: string) => async (auth: AuthContext, args: Record<string, unknown>) => {
     motionCalls.push({ name, auth, args });
     return { ok: true, name };
   };
   const dispatcher = new McpToolDispatcher(config, {
+    projects: {
+      getProject: motion('getProject'),
+      createProject: motion('createProject'),
+      editProject: motion('editProject'),
+      openPreview: motion('openPreview'),
+      manageProject: motion('manageProject'),
+    },
+    versions: {
+      listVersions: motion('listVersions'),
+      restoreVersion: motion('restoreVersion'),
+    },
     catalog: {
-      listTemplates: motion('listTemplates'),
-      getTemplate: motion('getTemplate'),
-      listSkills: motion('listSkills'),
-      getSkill: motion('getSkill'),
+      listTemplates: async (a, args) => {
+        motionCalls.push({ name: 'listTemplates', auth: a, args });
+        return {
+          source: 'prism',
+          catalogVersion: 'v1',
+          total: 1,
+          templates: [{
+            id: 'product-launch',
+            title: 'Product Launch',
+            subtitle: 'Promo',
+            description: 'Clean product launch trailer',
+            collection: 'builtin',
+            kind: 'builtin',
+            tags: ['promo'],
+            hasHtmlProject: true,
+          }],
+        };
+      },
+      getTemplate: async (a, args) => {
+        motionCalls.push({ name: 'getTemplate', auth: a, args });
+        return {
+          id: args.templateId,
+          title: 'Product Launch',
+          instructions: 'Clone using openmotion_create_project with projectType=template and the templateId above.',
+        };
+      },
+      listSkills: async (a, args) => {
+        motionCalls.push({ name: 'listSkills', auth: a, args });
+        return {
+          source: 'library-skills',
+          skillVersion: 'sv1',
+          total: 1,
+          skills: [{ id: 'brand-promo', kind: 'skill', title: 'Brand Promo', description: 'Kinetic brand film', tags: ['brand'], files: ['SKILL.md'] }],
+        };
+      },
+      getSkill: async (a, args) => {
+        motionCalls.push({ name: 'getSkill', auth: a, args });
+        return {
+          id: args.skillId,
+          nextStep: 'When a new project is needed, use openmotion_create_project with projectType=natural_language.',
+          motionDocument: { path: 'SKILL.md', content: '# Brand Promo' },
+        };
+      },
     },
     exports: { exportRequest: motion('exportRequest'), exportCancel: motion('exportCancel') },
     pilotGames: {
       async callGameTool(c, call) {
         bridgeCalls.push({ claims: c, call });
         if (options.bridgeError) throw options.bridgeError;
-        if (call.name === 'openmotion_game_get') return { id: call.args.id, files: ['index.html'], revision: call.revision };
-        return { id: call.args.id, revision: call.revision, ok: true };
+        const revision = call.revisions.single ?? null;
+        if (call.name === 'openmotion_game_get') return { id: call.args.id, files: ['index.html'], revision };
+        return { id: call.args.id, revision, ok: true };
+      },
+      async createGame(c, call) {
+        creations.push({ claims: c, call });
+        if (options.bridgeError) throw options.bridgeError;
+        return { studio: 'game', projectId: 'game-new', mount: { path: '/workspace/projects/game-new/', writable: true } };
+      },
+      async createDesign(c, call) {
+        creations.push({ claims: c, call });
+        if (options.bridgeError) throw options.bridgeError;
+        return { studio: 'design', projectId: 'design-new', mount: { path: '/workspace/projects/design-new/', writable: true } };
       },
     },
   });
   const app = createMcpHttpRoutes({ config, dispatcher, sessionStore: new InMemoryMcpSessionStore(), auth });
   seedGrant(store, claims);
-  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, motionCalls };
+  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, creations, motionCalls, stops };
 }
 
 async function rpc(
@@ -210,13 +313,10 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(res.status, 401);
   });
 
-  it('rejects a valid token with 401 when its turn grant was revoked, or names another game', async () => {
+  it('rejects a valid token with 401 when its turn grant was revoked', async () => {
     const { app, claims, store, token } = setup();
-    const otherGame = signPilotTurnToken({ ...claims, gameId: 'game-2' }, SECRET, { ttlSec: 3600 });
-    let res = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, { Authorization: `Bearer ${otherGame}` });
-    assert.equal(res.status, 401);
     await store.revokePilotTurnGrant(claims.turnId);
-    res = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
+    const res = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
     assert.equal(res.status, 401);
     assert.match(res.headers.get('www-authenticate') ?? '', /invalid_token/);
   });
@@ -258,10 +358,16 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(res.status, 401);
   });
 
-  it('keeps the Pilot turn contract separate from the hosted project and media tools available to a PAT', async () => {
+  it('keeps the Pilot turn contract pure Kernel v2 (opendesign_*) and within byte budgets, separate from PAT tools', async () => {
     const { app, token, store, tenant, bridgeCalls } = setup();
     const pilotNames = await listToolNames(app, token);
-    assert.deepEqual([...pilotNames].sort(), [...KERNEL_NAMES, ...MOTION_NAMES].sort());
+    assert.deepEqual([...pilotNames].sort(), [...KERNEL_NAMES].sort());
+    assert.equal(pilotNames.some(name => name.startsWith('openmotion_')), false);
+
+    const gates = evaluateKernelGates(pilotTurnTools());
+    assert.equal(gates.ok, true, JSON.stringify(gates.violations));
+    assert.ok(gates.maxSingleToolBytes <= KERNEL_GATE_LIMITS.maxSingleToolBytes);
+    assert.ok(gates.totalPayloadBytes <= KERNEL_GATE_LIMITS.maxTotalPayloadBytes);
 
     const pat = await createPat(
       store,
@@ -287,9 +393,27 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bridgeCalls.length, 0);
   });
 
-  it('rejects media, asset-library and other non-game tools in a Pilot turn with 404', async () => {
+  it('rejects all 7 retired legacy Motion tools and Pilot-overlapping media/job/present tools with 404', async () => {
     const { app, token, bridgeCalls } = setup();
-    for (const name of ['openmotion_media_use', 'openmotion_assets_use', 'openmotion_assets', 'openmotion_list_skills', 'openmotion_import_assets', 'openmotion_game_write_files', 'openmotion_game_get', 'opendesign_file_write', 'opendesign_capability_run']) {
+    for (const name of [
+      ...RETIRED_MOTION_NAMES,
+      'openmotion_media_use',
+      'openmotion_assets_use',
+      'openmotion_assets',
+      'openmotion_list_skills',
+      'openmotion_list_templates',
+      'openmotion_import_assets',
+      'openmotion_game_write_files',
+      'openmotion_game_get',
+      'opendesign_discover',
+      'opendesign_capability_run',
+      'opendesign_job_read',
+      'opendesign_job_write',
+      'opendesign_asset_read',
+      'opendesign_asset_write',
+      'opendesign_present',
+      'opendesign_automation',
+    ]) {
       const body = await callTool(app, token, name, {});
       assert.equal(body.result.isError, true, name);
       assert.equal(body.result.structuredContent.error?.status, 404, name);
@@ -297,54 +421,135 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bridgeCalls.length, 0);
   });
 
-  it('gives every turn the Motion Skill, template, project and export tools (OPEND-6350)', async () => {
+  it('routes Motion catalog, project, file, work_round, verify and export calls through opendesign_* Kernel v2', async () => {
     const { app, token, bridgeCalls, motionCalls } = setup();
-    const skill = await callTool(app, token, 'openmotion_get_skill', { skillId: 'brand-promo' }, null);
-    assert.equal(skill.result.isError, undefined);
-    const exported = await callTool(app, token, 'openmotion_export_request', { projectId: '00000000-0000-4000-8000-000000000001', requestId: 'req-1' }, null);
+    const motionProjectId = '00000000-0000-4000-8000-000000000001';
+    const revision = 'a'.repeat(64);
+
+    const skill = await callTool(app, token, 'opendesign_catalog', {
+      studio: 'motion', kind: 'skills', action: 'get', id: 'brand-promo',
+    }, null);
+    assert.equal(skill.result.isError, undefined, JSON.stringify(skill.result.structuredContent));
+    assert.match(String(skill.result.structuredContent.nextStep), /opendesign_project_write/);
+    assert.doesNotMatch(String(skill.result.structuredContent.nextStep), /openmotion_create_project/);
+
+    const template = await callTool(app, token, 'opendesign_catalog', {
+      studio: 'motion', kind: 'templates', action: 'get', id: 'product-launch',
+    }, null);
+    assert.equal(template.result.isError, undefined, JSON.stringify(template.result.structuredContent));
+    assert.match(String(template.result.structuredContent.instructions), /opendesign_project_write/);
+
+    const created = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'motion',
+      action: 'create',
+      requestId: 'req-create-1',
+      projectType: 'natural_language',
+      title: 'Launch Film',
+      requirements: '12s kinetic product reveal',
+    }, null);
+    assert.equal(created.result.isError, undefined, JSON.stringify(created.result.structuredContent));
+
+    const fileRead = await callTool(app, token, 'opendesign_file_read', {
+      studio: 'motion', projectId: motionProjectId, path: 'index.html', offset: 0, length: 4000,
+    }, null);
+    assert.equal(fileRead.result.isError, undefined, JSON.stringify(fileRead.result.structuredContent));
+
+    const fileWrite = await callTool(app, token, 'opendesign_file_write', {
+      studio: 'motion',
+      action: 'write',
+      projectId: motionProjectId,
+      requestId: 'req-write-1',
+      expectedRevision: revision,
+      expectedVersionId: 'v1',
+      files: [{ path: 'index.html', content: '<!doctype html><html><body>Hi</body></html>' }],
+      summary: 'Initial scene',
+    }, null);
+    assert.equal(fileWrite.result.isError, undefined, JSON.stringify(fileWrite.result.structuredContent));
+
+    const workRound = await callTool(app, token, 'opendesign_studio_action', {
+      studio: 'motion',
+      action: 'work_round',
+      projectId: motionProjectId,
+      requestId: 'req-round-1',
+      params: { subAction: 'begin', mode: 'create' },
+    }, null);
+    assert.equal(workRound.result.isError, undefined, JSON.stringify(workRound.result.structuredContent));
+
+    const exported = await callTool(app, token, 'opendesign_studio_action', {
+      studio: 'motion',
+      action: 'export',
+      projectId: motionProjectId,
+      requestId: 'req-export-1',
+      params: { subAction: 'request', expectedRevision: revision, versionId: 'v2' },
+    }, null);
     assert.equal(exported.result.isError, undefined, JSON.stringify(exported.result.structuredContent));
-    assert.deepEqual(motionCalls.map(call => [call.name, call.auth.authMethod]), [['getSkill', 'pilot_turn'], ['exportRequest', 'pilot_turn']]);
+
+    const polled = await callTool(app, token, 'opendesign_project_read', {
+      studio: 'motion',
+      action: 'get',
+      projectId: motionProjectId,
+      exportJobId: 'job-1',
+    }, null);
+    assert.equal(polled.result.isError, undefined, JSON.stringify(polled.result.structuredContent));
+
+    assert.deepEqual(
+      motionCalls.map(call => [call.name, call.auth.authMethod]),
+      [
+        ['getSkill', 'pilot_turn'],
+        ['getTemplate', 'pilot_turn'],
+        ['createProject', 'pilot_turn'],
+        ['getProject', 'pilot_turn'],
+        ['editProject', 'pilot_turn'],
+        ['openPreview', 'pilot_turn'],
+        ['exportRequest', 'pilot_turn'],
+        ['getProject', 'pilot_turn'],
+      ],
+    );
     assert.equal(bridgeCalls.length, 0);
   });
 
-  it('lists only the Motion tools and refuses game tools in a conversation without a game', async () => {
-    const { app, token, bridgeCalls, activeChecks } = setup({ gameless: true });
-    assert.deepEqual((await listToolNames(app, token)).sort(), [...MOTION_NAMES].sort());
-    assert.equal(activeChecks[0]?.gameId, undefined);
-    const body = await callTool(app, token, 'opendesign_project_read', { ...project, action: 'get' });
-    assert.equal(body.result.isError, true);
-    assert.equal(body.result.structuredContent.error?.status, 404);
-    assert.equal(bridgeCalls.length, 0);
-    const skill = await callTool(app, token, 'openmotion_get_skill', { skillId: 'brand-promo' }, null);
-    assert.equal(skill.result.isError, undefined);
-  });
-
-  it('requires the X-Shelf-Revision header without calling the bridge', async () => {
+  it('sends a call without revision headers to the bridge, which decides whether the game needs one (OPEND-6489)', async () => {
     const { app, token, bridgeCalls } = setup();
-    const body = await callTool(app, token, 'opendesign_verify', { ...project, verifier: 'validate' }, null);
-    assert.equal(body.result.isError, true);
-    assert.equal(body.result.structuredContent.error?.code, 'shelf_revision_required');
-    assert.equal(body.result.structuredContent.error?.status, 400);
-    assert.equal(bridgeCalls.length, 0);
+    const body = await callTool(app, token, 'opendesign_project_write', { ...project, action: 'set_status', status: 'ready' }, null);
+    assert.notEqual(body.result.isError, true, JSON.stringify(body));
+    assert.deepEqual(bridgeCalls.map(entry => entry.call.revisions), [{}]);
   });
 
-  it('rejects a malformed X-Shelf-Revision header', async () => {
-    const { app, token } = setup();
+  it('passes the X-Shelf-Revisions map to the bridge (OPEND-6489)', async () => {
+    const { app, token, bridgeCalls } = setup();
     const res = await rpc(
       app,
-      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'opendesign_project_read', arguments: { ...project, action: 'get' } } },
-      { Authorization: `Bearer ${token}`, 'X-Shelf-Revision': 'a'.repeat(201) },
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'opendesign_verify', arguments: { ...project, verifier: 'validate' } } },
+      { Authorization: `Bearer ${token}`, 'X-Shelf-Revisions': JSON.stringify({ 'shelf-a': 'rev-a', 'shelf-b': 'rev-b' }) },
     );
-    assert.equal(res.status, 400);
+    assert.equal(res.status, 200);
+    assert.deepEqual(bridgeCalls.map(entry => entry.call.revisions), [{ byProject: { 'shelf-a': 'rev-a', 'shelf-b': 'rev-b' } }]);
   });
 
-  it('rejects a game other than the turn game with 403 game_not_in_turn', async () => {
+  it('rejects a malformed X-Shelf-Revision or X-Shelf-Revisions header', async () => {
     const { app, token, bridgeCalls } = setup();
-    const body = await callTool(app, token, 'opendesign_project_read', { ...project, projectId: 'other-game', action: 'get' });
-    assert.equal(body.result.isError, true);
-    assert.equal(body.result.structuredContent.error?.code, 'game_not_in_turn');
-    assert.equal(body.result.structuredContent.error?.status, 403);
+    const malformed: Array<Record<string, string>> = [
+      { 'X-Shelf-Revision': 'a'.repeat(201) },
+      { 'X-Shelf-Revisions': 'not json' },
+      { 'X-Shelf-Revisions': '["rev-1"]' },
+      { 'X-Shelf-Revisions': JSON.stringify({ 'shelf-a': 7 }) },
+      { 'X-Shelf-Revisions': JSON.stringify({ '../shelf': 'rev-1' }) },
+    ];
+    for (const headers of malformed) {
+      const res = await rpc(
+        app,
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'opendesign_project_read', arguments: { ...project, action: 'get' } } },
+        { Authorization: `Bearer ${token}`, ...headers },
+      );
+      assert.equal(res.status, 400, JSON.stringify(headers));
+    }
     assert.equal(bridgeCalls.length, 0);
+  });
+
+  it('passes the requested game to the bridge, which checks it against the conversation projects (OPEND-6489)', async () => {
+    const { app, token, bridgeCalls } = setup();
+    await callTool(app, token, 'opendesign_project_read', { ...project, projectId: 'other-game', action: 'get' });
+    assert.deepEqual(bridgeCalls.map(entry => [entry.call.gameId, entry.call.args.id]), [['other-game', 'other-game']]);
   });
 
   it('passes the claims, revision and arguments to the bridge and returns its result', async () => {
@@ -352,15 +557,35 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const body = await callTool(app, token, 'opendesign_project_read', { ...project, action: 'get' });
     assert.notEqual(body.result.isError, true);
     assert.deepEqual(body.result.structuredContent, { id: GAME_ID, studio: 'game', revision: 'rev-42', files: ['index.html'] });
-    assert.deepEqual(bridgeCalls, [{ claims, call: { name: 'openmotion_game_get', args: { id: GAME_ID }, revision: 'rev-42' } }]);
+    assert.deepEqual(bridgeCalls, [{
+      claims,
+      call: { gameId: GAME_ID, name: 'openmotion_game_get', args: { id: GAME_ID }, write: false, revisions: { single: 'rev-42' } },
+    }]);
   });
 
-  it('tells the Agent where file reading, playtests and simulations moved without calling the bridge', async () => {
+  it('tells the Agent where sandbox-mounted file operations, playtests and simulations moved without calling the bridge', async () => {
     const { app, token, bridgeCalls } = setup();
-    const fileRead = await callTool(app, token, 'opendesign_file_read', { ...project, path: 'index.html' });
-    assert.equal(fileRead.result.isError, true);
-    assert.equal(fileRead.result.structuredContent.error?.status, 404);
-    assert.match(JSON.stringify(fileRead.result.structuredContent), /directly under \/workspace/);
+    for (const studio of ['game', 'design'] as const) {
+      const fileRead = await callTool(app, token, 'opendesign_file_read', { studio, projectId: GAME_ID, path: 'index.html' });
+      assert.equal(fileRead.result.isError, true);
+      assert.equal(fileRead.result.structuredContent.error?.status, 400);
+      assert.equal((fileRead.result.structuredContent.error as Record<string, unknown>)?.invalid_field, 'studio');
+      assert.match(JSON.stringify(fileRead.result.structuredContent), /mounted directory under \/workspace\/projects\//);
+
+      const fileWrite = await callTool(app, token, 'opendesign_file_write', {
+        studio,
+        action: 'write',
+        projectId: GAME_ID,
+        requestId: 'req-1',
+        expectedRevision: 'a'.repeat(64),
+        expectedVersionId: 'v1',
+        files: [{ path: 'index.html', content: '' }],
+      });
+      assert.equal(fileWrite.result.isError, true);
+      assert.equal(fileWrite.result.structuredContent.error?.status, 400);
+      assert.equal((fileWrite.result.structuredContent.error as Record<string, unknown>)?.invalid_field, 'studio');
+      assert.match(JSON.stringify(fileWrite.result.structuredContent), /mounted directory under \/workspace\/projects\//);
+    }
     for (const [verifier, hint] of [['playtest', /sandbox browser/], ['simulate', /Node/]] as const) {
       const body = await callTool(app, token, 'opendesign_verify', { ...project, verifier });
       assert.equal(body.result.isError, true, verifier);
@@ -371,29 +596,170 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bridgeCalls.length, 0);
   });
 
-  it('routes each enabled operation to the game and revision authorized for this turn', async () => {
+  it('routes each enabled operation to its game, revisions and actual write access', async () => {
     const { app, token, bridgeCalls, claims } = setup();
-    const cases: Array<[string, Record<string, unknown>, string, Record<string, unknown>]> = [
-      ['project_read', { action: 'get' }, 'get', {}],
-      ['verify', { verifier: 'validate' }, 'validate', {}],
-      ['verify', { verifier: 'compliance', params: { triage: true } }, 'compliance_audit', { triage: true }],
-      ['project_write', { action: 'update_meta', title: 'Updated' }, 'update_meta', { title: 'Updated' }],
-      ['project_write', { action: 'set_status', status: 'ready' }, 'set_status', { status: 'ready' }],
-      ['studio_action', { action: 'search_game_props', params: { query: 'hover' } }, 'search_game_props', { query: 'hover' }],
-      ['studio_action', { action: 'import_game_prop', params: { catalogId: 'opengame-kits:vehicles/drift_coupe', palette: 'ember' } }, 'import_game_prop', { catalogId: 'opengame-kits:vehicles/drift_coupe', palette: 'ember' }],
-      ['studio_action', { action: 'customize', params: { subAction: 'get' } }, 'customize', { subAction: 'get' }],
-      ['studio_action', { action: 'customize', params: { subAction: 'save', customization: { skinId: 'blue' }, shelfRevision: 'rev-42' } }, 'customize', { subAction: 'save', customization: { skinId: 'blue' }, shelfRevision: 'rev-42' }],
-      ['studio_action', { action: 'capture_cover', params: { delayMs: 20 } }, 'capture_cover', { delayMs: 20 }],
-      ['studio_action', { action: 'tune', params: { subAction: 'commit', patch: { speed: 2 } } }, 'tune', { action: 'commit', patch: { speed: 2 } }],
-      ['publish', { target: 'local_market', action: 'publish' }, 'publish', {}],
+    const cases: Array<[string, Record<string, unknown>, string, Record<string, unknown>, boolean]> = [
+      ['project_read', { action: 'get' }, 'get', {}, false],
+      ['verify', { verifier: 'validate' }, 'validate', {}, false],
+      ['verify', { verifier: 'compliance', params: { triage: true } }, 'compliance_audit', { triage: true }, false],
+      ['project_write', { action: 'update_meta', title: 'Updated' }, 'update_meta', { title: 'Updated' }, true],
+      ['project_write', { action: 'set_status', status: 'ready' }, 'set_status', { status: 'ready' }, true],
+      ['studio_action', { action: 'search_game_props', params: { query: 'hover' } }, 'search_game_props', { query: 'hover' }, false],
+      ['studio_action', { action: 'import_game_prop', params: { catalogId: 'opengame-kits:vehicles/drift_coupe', palette: 'ember' } }, 'import_game_prop', { catalogId: 'opengame-kits:vehicles/drift_coupe', palette: 'ember' }, true],
+      ['studio_action', { action: 'customize', params: { subAction: 'get' } }, 'customize', { subAction: 'get' }, false],
+      ['studio_action', { action: 'customize', params: { subAction: 'save', customization: { skinId: 'blue' }, shelfRevision: 'rev-42' } }, 'customize', { subAction: 'save', customization: { skinId: 'blue' }, shelfRevision: 'rev-42' }, true],
+      ['studio_action', { action: 'capture_cover', params: { delayMs: 20 } }, 'capture_cover', { delayMs: 20 }, true],
+      ['studio_action', { action: 'tune', params: { subAction: 'get' } }, 'tune', { action: 'get' }, false],
+      ['studio_action', { action: 'tune', params: { subAction: 'commit', patch: { speed: 2 } } }, 'tune', { action: 'commit', patch: { speed: 2 } }, true],
+      ['publish', { target: 'local_market', action: 'publish' }, 'publish', {}, true],
     ];
-    for (const [tool, args, op, expected] of cases) {
+    for (const [tool, args, op, expected, write] of cases) {
       const body = await callTool(app, token, 'opendesign_' + tool, { ...project, ...args });
       assert.notEqual(body.result.isError, true, JSON.stringify(body));
       assert.deepEqual(bridgeCalls.at(-1), {
-        claims, call: { name: 'openmotion_game_' + op, revision: 'rev-42', args: { id: GAME_ID, ...expected } },
-      });
+        claims,
+        call: { gameId: GAME_ID, name: 'openmotion_game_' + op, args: { id: GAME_ID, ...expected }, write, revisions: { single: 'rev-42' } },
+      }, op);
     }
+  });
+
+  it('lets the Agent create a game or copy a mounted one, with a request ID (OPEND-6489)', async () => {
+    const { app, token, bridgeCalls, creations, claims } = setup();
+    const created = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'game', action: 'create', requestId: 'req-1', prompt: 'Pop balloons for points', genre: 'casual', orientation: 'portrait',
+    }, null);
+    assert.notEqual(created.result.isError, true, JSON.stringify(created));
+    assert.deepEqual(created.result.structuredContent, {
+      studio: 'game', projectId: 'game-new', mount: { path: '/workspace/projects/game-new/', writable: true },
+    });
+    const copied = await callTool(app, token, 'opendesign_project_write', { ...project, action: 'duplicate', requestId: 'req-2' }, null);
+    assert.notEqual(copied.result.isError, true, JSON.stringify(copied));
+    assert.deepEqual(creations, [
+      { claims, call: { action: 'create', requestId: 'req-1', fields: { prompt: 'Pop balloons for points', genre: 'casual', orientation: 'portrait' } } },
+      { claims, call: { action: 'duplicate', requestId: 'req-2', sourceGameId: GAME_ID } },
+    ]);
+    assert.equal(bridgeCalls.length, 0);
+  });
+
+  it('lets the Agent create a design project from a template, and refuses other design writes (OPEND-6489)', async () => {
+    const { app, token, bridgeCalls, creations, claims } = setup();
+    const created = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'design', action: 'create', requestId: 'req-d', title: 'Launch deck', scenario: 'deck', templateId: 'dashboard',
+    }, null);
+    assert.notEqual(created.result.isError, true, JSON.stringify(created));
+    assert.deepEqual(created.result.structuredContent, {
+      studio: 'design', projectId: 'design-new', mount: { path: '/workspace/projects/design-new/', writable: true },
+    });
+    assert.deepEqual(creations, [{ claims, call: { requestId: 'req-d', title: 'Launch deck', scenario: 'deck', templateId: 'dashboard' } }]);
+    for (const args of [
+      { studio: 'design', action: 'update_meta', projectId: 'design-new', title: 'Renamed' },
+      { studio: 'design', action: 'create', title: 'No request ID' },
+      { studio: 'design', action: 'create', requestId: 'req-e', prompt: 'not a design field' },
+    ]) {
+      const body = await callTool(app, token, 'opendesign_project_write', args, null);
+      assert.equal(body.result.isError, true, JSON.stringify(body));
+    }
+    assert.equal(creations.length, 1);
+    assert.equal(bridgeCalls.length, 0);
+
+    const viewer = setup({ role: 'viewer' });
+    const refused = await callTool(viewer.app, viewer.token, 'opendesign_project_write', { studio: 'design', action: 'create', requestId: 'req-d' }, null);
+    assert.match(JSON.stringify(refused.result), /read-only/);
+    assert.equal(viewer.creations.length, 0);
+  });
+
+  it('keeps a viewer\'s turn read-only: game writes and creation return 403 without reaching storage (OPEND-6489)', async () => {
+    const { app, token, bridgeCalls, creations } = setup({ role: 'viewer' });
+    for (const args of [
+      { studio: 'game', action: 'create', requestId: 'req-1', prompt: 'Pop balloons for points' },
+      { ...project, action: 'duplicate', requestId: 'req-2' },
+      { ...project, action: 'set_status', status: 'ready' },
+    ]) {
+      const body = await callTool(app, token, 'opendesign_project_write', args, null);
+      assert.equal(body.result.isError, true, JSON.stringify(body));
+      assert.match(JSON.stringify(body.result), /read-only/);
+    }
+    assert.equal(creations.length, 0);
+    assert.equal(bridgeCalls.length, 0);
+    const read = await callTool(app, token, 'opendesign_project_read', { ...project, action: 'get' });
+    assert.notEqual(read.result.isError, true, JSON.stringify(read));
+    assert.equal(bridgeCalls.length, 1);
+  });
+
+  it('stops the running turn of a viewer, since sandbox edits reach Shelf without a tool call (OPEND-6489)', async () => {
+    const { app, token, claims, stops } = setup({ role: 'viewer' });
+    const read = await callTool(app, token, 'opendesign_project_read', { ...project, action: 'get' });
+    assert.notEqual(read.result.isError, true, JSON.stringify(read));
+    assert.deepEqual(stops, [{ claims, reason: PILOT_TURN_ACCESS_LOST_MESSAGE }]);
+
+    const editor = setup();
+    await callTool(editor.app, editor.token, 'opendesign_project_read', { ...project, action: 'get' });
+    assert.deepEqual(editor.stops, []);
+  });
+
+  it('checks AMR on each call: a read-only workspace refuses writes and stops the turn (OPEND-6489)', async () => {
+    const readOnly = setup({ amr: async () => amrWorkspace('read_only') });
+    const write = await callTool(readOnly.app, readOnly.token, 'opendesign_project_write', { ...project, action: 'set_status', status: 'ready' }, null);
+    assert.equal(write.result.isError, true, JSON.stringify(write));
+    assert.match(JSON.stringify(write.result), /read-only/);
+    assert.equal(readOnly.bridgeCalls.length, 0);
+    assert.deepEqual(readOnly.stops.map(stop => stop.reason), [PILOT_TURN_ACCESS_LOST_MESSAGE]);
+
+    // AMR has no viewer role: a local viewer stays a viewer when AMR lists a member.
+    const viewer = setup({ role: 'viewer', amr: async () => amrWorkspace('writable') });
+    const refused = await callTool(viewer.app, viewer.token, 'opendesign_project_write', { ...project, action: 'set_status', status: 'ready' }, null);
+    assert.equal(refused.result.isError, true, JSON.stringify(refused));
+    assert.equal(viewer.stops.length, 1);
+
+    const writable = setup({ amr: async () => amrWorkspace('writable') });
+    const allowed = await callTool(writable.app, writable.token, 'opendesign_project_write', { ...project, action: 'set_status', status: 'ready' }, null);
+    assert.notEqual(allowed.result.isError, true, JSON.stringify(allowed));
+    assert.deepEqual(writable.stops, []);
+  });
+
+  it('holds writes without stopping the turn while AMR cannot be asked, and rejects a person AMR no longer lists', async () => {
+    const down = setup({ amr: async () => { throw new CloudError('AUTH_UNAVAILABLE', 'AMR is down', { status: 503 }); } });
+    const write = await callTool(down.app, down.token, 'opendesign_project_write', { ...project, action: 'set_status', status: 'ready' }, null);
+    assert.equal(write.result.isError, true, JSON.stringify(write));
+    const read = await callTool(down.app, down.token, 'opendesign_project_read', { ...project, action: 'get' });
+    assert.notEqual(read.result.isError, true, JSON.stringify(read));
+    assert.deepEqual(down.stops, []);
+
+    const gone = setup({ amr: async () => ({ kind: 'workspace_not_found' }) });
+    const res = await rpc(gone.app, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { Authorization: `Bearer ${gone.token}` });
+    assert.equal(res.status, 401);
+  });
+
+  it('rejects a create or duplicate call without a request ID, or with fields it does not use', async () => {
+    const { app, token, creations } = setup();
+    const invalid: Array<Record<string, unknown>> = [
+      { action: 'create', prompt: 'A game' },
+      { action: 'create', requestId: 'req-1' },
+      { action: 'create', requestId: 'req-1', prompt: 'A game', projectId: GAME_ID },
+      { action: 'create', requestId: 'req-1', prompt: 'A game', status: 'ready' },
+      { action: 'duplicate', requestId: 'req-1' },
+      { action: 'duplicate', requestId: 'req-1', projectId: GAME_ID, title: 'Copy' },
+      { action: 'update_meta', title: 'No game' },
+    ];
+    for (const args of invalid) {
+      const body = await callTool(app, token, 'opendesign_project_write', { studio: 'game', ...args }, null);
+      assert.equal(body.result.isError, true, JSON.stringify(args));
+      assert.equal(body.result.structuredContent.error?.status, 400, JSON.stringify(args));
+    }
+    assert.equal(creations.length, 0);
+  });
+
+  it('requires write scope to create a game', async () => {
+    const { dispatcher, claims, creations } = setup();
+    const result = await dispatcher.dispatch('opendesign_project_write', {
+      studio: 'game', action: 'create', requestId: 'req-1', prompt: 'A game',
+    }, { supportsMcpAppsUi: false, auth: {
+      workspaceId: claims.workspaceId, userId: claims.userId, role: 'editor', authMode: 'oidc', authMethod: 'pilot_turn',
+      scopes: ['mcp:tools', 'projects:read'], pilotTurn: claims,
+    } });
+    assert.equal(result.isError, true);
+    assert.match(JSON.stringify(result.structuredContent), /projects:write/);
+    assert.equal(creations.length, 0);
   });
 
   it('rejects unsupported studios, actions and nested identity overrides before dispatch', async () => {
@@ -401,7 +767,6 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const invalid: Array<[string, Record<string, unknown>]> = [
       ['project_read', { action: 'get', studio: 'design' }],
       ['project_read', { action: 'list' }],
-      ['project_write', { action: 'create' }],
       ['project_write', { action: 'update_meta', params: { id: 'another-game' } }],
       ['verify', { verifier: 'validate', params: { projectId: 'another-game' } }],
       ['verify', { verifier: 'compliance', params: { action: 'export' } }],
@@ -420,7 +785,7 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const { dispatcher, claims, bridgeCalls } = setup();
     const result = await dispatcher.dispatch('opendesign_studio_action', {
       ...project, action: 'tune', params: { subAction: 'commit', patch: { speed: 2 } },
-    }, { supportsMcpAppsUi: false, shelfRevision: 'rev-42', auth: {
+    }, { supportsMcpAppsUi: false, shelfRevisions: { single: 'rev-42' }, auth: {
       workspaceId: claims.workspaceId, userId: claims.userId, role: 'editor', authMode: 'oidc', authMethod: 'pilot_turn',
       scopes: ['mcp:tools', 'projects:read'], pilotTurn: claims,
     } });

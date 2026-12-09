@@ -2315,6 +2315,10 @@ async function openDouyinPublishPanel(lookup: 'linked' | 'empty' | 'failed', loo
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     if (url === '/cloud-api/games') return Response.json({ games: [game] });
+    if (url === `/motion-api/games/${game.id}` || url === `/cloud-api/games/${game.id}`) return Response.json({ id: game.id });
+    if (url.startsWith(`/motion-api/games/${game.id}/export`) || url.startsWith(`/cloud-api/games/${game.id}/export`)) return new Response('', { status: 404 });
+    if (url === `/motion-api/games/${game.id}/files` || url === `/cloud-api/games/${game.id}/files`) return Response.json({ files: [{ path: 'index.html' }] });
+    if (url === `/motion-api/games/${game.id}/play/index.html` || url === `/cloud-api/games/${game.id}/play/index.html`) return new Response('<!DOCTYPE html><html><head><title>Sling Castle</title></head><body></body></html>', { headers: { 'content-type': 'text/html' } });
     if (url === '/motion-api/settings/account') return Response.json({ state: 'signed-out' });
     if (url.startsWith(chatPath) && init?.method === 'POST') {
       postToChat(url, JSON.parse(String(init.body)));
@@ -2609,11 +2613,11 @@ it('completes Douyin Mini Game publishing directly inside the right-hand panel w
   expect(onChatIdChange).not.toHaveBeenCalled();
   expect(postToChat).not.toHaveBeenCalled();
   expect(panel()?.querySelector('h2')?.textContent).toBe('Douyin Mini Game');
-  expect(panel()?.textContent).toContain('Get a Mini Game AppID');
-  const nextStep = [...panel()!.querySelectorAll('button')].find(button => button.textContent === 'Next step');
-  expect(nextStep).toBeTruthy();
-  await act(async () => nextStep!.click());
-  expect(panel()?.textContent).toContain('I uploaded it');
+  expect(panel()?.textContent).toContain('Configure Douyin ad unit IDs');
+  const buildBtn = [...panel()!.querySelectorAll('button')].find(button => button.textContent === 'Build package');
+  expect(buildBtn).toBeTruthy();
+  await act(async () => buildBtn!.click());
+  expect(panel()?.textContent).toContain('Download the Douyin Mini Game package');
   expect(postToChat).not.toHaveBeenCalled();
 });
 
@@ -5150,7 +5154,74 @@ it.each(['game route', 'reskin tile'] as const)('copies the opened Prism trial f
   expect(chat.artifacts[0].projectId).toBe('second-trial-copy');
 });
 
-it('creates one Shelf game before opening its Pilot conversation for a blank-template brief', async () => {
+it('copies a cloud trial and sends AI hero drawing as the copy conversation\'s first turn', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
+  const settings = window.happyDOM.settings;
+  const loadFrames = settings.enableIframePageLoading;
+  settings.enableIframePageLoading = false;
+  onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
+  const card = { ...communityGames[0], id: 'trial-hero', title: 'Trial Hero', genre: 'platformer' as const,
+    source: 'template' as const, external: undefined, multiplayer: false, templatePublicationId: firstGamePublication,
+    remix: { skins: [{ id: 'original', name: 'Original', thumb: 'assets/original.png', hero: 'assets/hero.png' }], params: [],
+      heroAsset: 'hero', heroAi: { enabled: true } },
+    playUrl: '/api/games/trial-hero/play/index.html' };
+  const copy = { ...card, id: 'my-hero-copy', title: 'My Trial Hero', status: 'draft', source: 'mine', templatePublicationId: undefined,
+    remixOf: card.id, remixOfPublicationId: card.templatePublicationId, shelfProjectId: 'prj_0123456789abcdef01234568', shelfRevision: '1' };
+  const turns: Array<{ prompt?: string; message?: string; attachments: { kind: string; id: string }[] }> = [];
+  let chat: SuperAgentChat = { ...sampleChat, id: '5ae7bcbc-ae79-40bd-97d9-563f71df4795', state: 'idle', intent: 'game', messages: [], approvals: [], artifacts: [] };
+  const fallback = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => {
+    const url = String(input);
+    if (url === '/cloud-api/games') return Response.json({ games: [card, copy], templateSource: 'prism' });
+    if (url.startsWith('/cloud-api/games?')) return Response.json({ games: [card], counts: { all: 1 }, total: 1, nextOffset: null });
+    if (url.startsWith(`/cloud-api/games/${card.id}/card`)) return Response.json(card);
+    if (url === `/cloud-api/games/${copy.id}/card`) return Response.json(copy);
+    if (url === `/cloud-api/games/${copy.id}/remix-state`) return Response.json(copy);
+    if (url === `/cloud-api/games/${card.id}/remix`) return Response.json({ game: copy, agentInstruction: 'Edit the independent game.' });
+    if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') {
+      const { initialArtifact } = JSON.parse(String(init.body));
+      chat = { ...chat, artifacts: [{ ...initialArtifact, createdAt: 1, updatedAt: 1 }] };
+      return Response.json({ conversation: chat });
+    }
+    if (url === `${SUPER_AGENT_API}/chats/${chat.id}`) return Response.json({ conversation: chat });
+    if (url.endsWith('/turn') && init?.method === 'POST') {
+      turns.push(JSON.parse(String(init.body)));
+      return Response.json({ conversation: chat });
+    }
+    return fallback(input, init);
+  });
+  onTestFinished(() => { globalThis.fetch = fallback; });
+  // The route follows the conversation the workspace opens, as the app shell does.
+  function Routed() {
+    const [chatId, setChatId] = useState<string | null>(null);
+    return (
+      <SuperAgentWorkspace active chatId={chatId} requestedMode="game" requestedGameId={chatId ? undefined : card.id}
+        onChatIdChange={id => setChatId(id)} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+    );
+  }
+  await act(async () => root.render(<I18nProvider initialLocale="en"><Routed /></I18nProvider>));
+  await flush();
+  await flush();
+  const heroAi = await vi.waitFor(() => {
+    const button = container.querySelector<HTMLButtonElement>('[data-testid="game-remix-panel"] [data-testid="remix-hero-ai"]');
+    expect(button).toBeTruthy();
+    return button!;
+  });
+  await act(async () => heroAi.click());
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('[data-testid="remix-hero-example"]')[0]!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="remix-hero-generate"]')!.click());
+  await flush();
+  await flush();
+  await vi.waitFor(() => expect(turns).toHaveLength(1));
+  expect(JSON.stringify(turns[0])).toContain('Draw a new hero for this game with AI: ');
+  expect(turns[0].attachments).toEqual([expect.objectContaining({ kind: 'game-project', id: copy.id })]);
+  expect(chat.artifacts[0].projectId).toBe(copy.id);
+});
+
+it('sends a blank-template brief to the cloud Agent without creating a game first (OPEND-6489)', async () => {
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('authenticated');
   onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
@@ -5196,12 +5267,14 @@ it('creates one Shelf game before opening its Pilot conversation for a blank-tem
   expect(send.disabled, send.outerHTML).toBe(false);
   await act(async () => send.click());
   await flush();
-  expect(calls.map(call => call.operation)).toEqual(['game', 'chat', 'turn']);
-  const [game, conversation, turn] = calls.map(call => call.body);
-  expect(game.requestId).toMatch(/^og-first:/);
-  expect([conversation.requestId, turn.requestId]).toEqual([game.requestId, game.requestId]);
+  // The cloud Agent creates the game itself, so Studio makes no game before the turn.
+  expect(calls.map(call => call.operation)).toEqual(['chat', 'turn']);
+  const [conversation, turn] = calls.map(call => call.body);
+  expect(conversation.requestId).toMatch(/^og-first:/);
+  expect(turn.requestId).toBe(conversation.requestId);
   expect(conversation.intent).toBe('game');
-  expect(turn.attachments).toEqual(expect.arrayContaining([expect.objectContaining({ id: gameId, kind: 'game-project' })]));
+  expect(turn.text).toContain('Build a space racer');
+  expect(turn.attachments ?? []).not.toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'game-project' })]));
 });
 
 it('keeps the selected publication and composer remix options through a failed cloud copy', async () => {

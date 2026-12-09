@@ -1964,7 +1964,12 @@ export class OpenDesignAccount {
       }
     }
     return (await this.models()).filter(model => model.enabled && ['image', 'video', 'audio'].includes(model.kind)).map(model => {
-      const maxInputs = model.kind === 'video' && model.maxInputImages === undefined && Number.isInteger(model.nativeOptions?.max_input_images) && (model.nativeOptions!.max_input_images as number) > 0 ? 1 : model.maxInputImages;
+      const nativeVideoMax = model.kind === 'video' && Number.isInteger(model.nativeOptions?.max_input_images) && (model.nativeOptions!.max_input_images as number) > 0
+        ? model.nativeOptions!.max_input_images as number
+        : undefined;
+      const maxInputs = model.kind === 'video' && nativeVideoMax !== undefined
+        ? Math.max(model.maxInputImages ?? 0, nativeVideoMax)
+        : model.maxInputImages;
       return { ...model, ...(maxInputs !== undefined ? { maxInputImages: maxInputs } : {}), modality: model.kind as Model['modality'], mode: model.mode! };
     });
   }
@@ -2008,11 +2013,9 @@ export class OpenDesignAccount {
       }
       const inputReferences = kind === 'audio'
         ? []
-        : kind === 'video'
-          ? (await this.normalizeReferences(reference, references)).slice(0, 1)
-          : await this.normalizeReferences(reference, references);
+        : await this.normalizeReferences(reference, references);
       const uploadedIds = await this.uploadMediaInputs(access, job, params, inputReferences, signal, progress);
-      const { endpoint, payload } = buildOpenDesignMediaRequest(job, params, uploadedIds);
+      const { endpoint, payload } = buildOpenDesignMediaRequest(job, params, uploadedIds, inputReferences.map(item => item.role));
       submitted = await this.postMedia(access, endpoint, payload, job, signal, progress);
     }
     if (typeof submitted.task_id !== 'string' || !/^[\w-]{1,180}$/.test(submitted.task_id)) throw new Error('Account provider did not return a task ID');

@@ -12,9 +12,10 @@ import {
   resetTrackingV2ForTests,
 } from './trackingV2';
 
+const mediaCatalogState: { catalog: unknown; failed: boolean } = { catalog: null, failed: true };
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('./useMediaCatalog', () => ({
-  useMediaCatalog: () => ({ catalog: null, failed: true }),
+  useMediaCatalog: () => mediaCatalogState,
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,6 +30,8 @@ let container: HTMLDivElement;
 let captured: CapturedBatchEvent[];
 
 beforeEach(() => {
+  mediaCatalogState.catalog = null;
+  mediaCatalogState.failed = true;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
   resetTrackingV2ForTests();
@@ -128,4 +131,25 @@ it('emits paired v2 element_viewed and element_clicked for the HomeModelGrid cam
     entry_id: gridCardView?.properties.entry_id,
   });
   expect(typeof gridCardView?.properties.entry_id).toBe('string');
+});
+
+it('omits empty model tile skeletons beside the Black Friday campaign card while cloud catalog is loading', () => {
+  mediaCatalogState.catalog = undefined;
+  mediaCatalogState.failed = false;
+
+  act(() => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <HomeModelGrid
+          active
+          showCampaign
+          onExpireCampaign={() => {}}
+          onNavigate={() => {}}
+        />
+      </I18nProvider>,
+    );
+  });
+
+  expect(container.querySelector('.om-home-grid-campaign')).not.toBeNull();
+  expect(container.querySelectorAll('.om-home-model-tile-skeleton').length).toBe(0);
 });

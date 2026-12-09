@@ -79,6 +79,19 @@ export interface WechatPublishGuidance {
   summary: string;
 }
 
+export interface WechatAdUnitsInput {
+  rewardedUnitId?: string;
+  interstitialUnitId?: string;
+  bannerUnitId?: string;
+}
+
+export interface WechatAdsConfigSummary {
+  rewardedUnitId: string;
+  interstitialUnitId: string;
+  bannerUnitId: string;
+  declaredPlacements: Array<{ id: string; kind: 'rewarded' | 'interstitial' | 'banner'; label?: string }>;
+}
+
 /** Publish progress the local service keeps per game; updated by right-panel actions and local CI. */
 export interface WechatPublishStatus {
   gameId: string;
@@ -90,6 +103,7 @@ export interface WechatPublishStatus {
   steps: Array<{ key: WechatStepKey; status: 'done' | 'todo' | 'blocked' | 'unknown'; later: boolean; at?: string; detail?: string }>;
   current: WechatStepKey | null;
   guidance?: WechatPublishGuidance;
+  adsConfig?: WechatAdsConfigSummary;
   ipCheck?: { allowed: boolean; ip?: string; checkedAt: string } | null;
   preview: { createdAt: string; qrcodeUrl: string } | null;
   upload?: { state: 'done' | 'failed' | 'unknown'; version: string; desc?: string; at: string; error?: string } | null;
@@ -122,8 +136,11 @@ export const wechatClient = {
     call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/confirm-upload`, { method: 'POST', body: JSON.stringify({ present }) }),
   ipCheck: (gameId: string) =>
     call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/ip-check`, { method: 'POST', body: '{}' }),
-  preview: (gameId: string) =>
-    call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/preview`, { method: 'POST', body: '{}' }),
-  upload: (gameId: string, input: { version: string; desc: string; confirmMissing?: boolean }) =>
+  preview: (gameId: string, adUnits?: WechatAdUnitsInput) =>
+    call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/preview`, {
+      method: 'POST',
+      body: JSON.stringify(adUnits ?? {}),
+    }),
+  upload: (gameId: string, input: { version: string; desc: string; confirmMissing?: boolean } & WechatAdUnitsInput) =>
     call<WechatPublishStatus>(`/state/${encodeURIComponent(gameId)}/upload`, { method: 'POST', body: JSON.stringify(input) }),
 };

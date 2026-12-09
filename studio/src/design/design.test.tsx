@@ -14,6 +14,7 @@ import { DesignProjectList } from './DesignProjectList';
 import { DesignTemplateDetailModal } from './DesignTemplateDetailModal';
 import { ScaledPreviewThumb, MAX_ACTIVE_THUMBS } from './ScaledPreviewThumb';
 import { buildBridgeSrcDoc, looksLikeDeck, parseDeckSlides, parseSpeakerNotes } from './previewBridge';
+import { designCommentToAttachment } from './designSuperAgentBridge';
 import { SCROLL_SETTLE_MS } from '../utils/scrollActivity';
 
 const projectId = '22222222-2222-4222-8222-222222222222';
@@ -591,6 +592,260 @@ describe('DesignProjectEditor', () => {
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent?.trim() === 'v1')).toBe(true);
   });
 
+  it('previews a cloud project on its signed preview address, without allow-same-origin', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0, 0));
+    try {
+      // Tokens shaped like the service's (`om_dpt_<base64url claims>.<signature>`), signed on a service clock that runs
+      // 20 minutes behind the viewer's: renewal must follow the token's own lifetime, not the two clocks.
+      const minute = 60_000;
+      const token = (name: string) => {
+        const iat = Math.floor((Date.now() - 20 * minute) / 1000);
+        return `om_dpt_${btoa(JSON.stringify({ iat, exp: iat + 3600 })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.${name}`;
+      };
+      const base = (tok: string) => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${tok}/`;
+      let project = { ...mockProject, previewBase: base(token('t1')) };
+      const firstBase = project.previewBase;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+      vi.spyOn(designClient, 'getProject').mockImplementation(async () => ({ project }));
+      vi.spyOn(designClient, 'getState').mockImplementation(async () => ({
+        revision: project.revision, versionId: project.versionId, openComments: project.openComments, updatedAt: project.updatedAt,
+      }));
+      vi.spyOn(designClient, 'readFile').mockImplementation(async (_id, file) => ({
+        path: file, content: '<h1>Deck</h1>', revision: project.revision, size: 13, nextOffset: null,
+      }));
+      const frame = () => container.querySelector('.om-design-iframe');
+      const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+      await act(async () => {
+        root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded /></I18nProvider>);
+      });
+      await advance(0);
+      expect(frame()?.getAttribute('src')).toContain(`${firstBase}index.html?r=0`);
+      expect(frame()?.getAttribute('sandbox')).not.toContain('allow-same-origin');
+
+      // Reloads that only rotate the token keep the open page where it is: a new comment after two minutes, the
+      // project's own half-hourly reload, and the page scrolling in between.
+      project = { ...project, previewBase: base(token('t2')), openComments: project.openComments + 1 };
+      await advance(2 * minute);
+      project = { ...project, previewBase: base(token('t3')) };
+      await advance(29 * minute);
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent('message', {
+          source: frame()!.contentWindow,
+          data: {
+            type: 'om:design-scroll',
+            token: new URL(frame()!.getAttribute('src')!, window.location.href).searchParams.get('omBridge'),
+            scroll: { x: 0, y: 120 },
+          },
+        }));
+      });
+      await advance(20 * minute);
+      expect(frame()?.getAttribute('src')).toContain(firstBase);
+
+      // Five minutes before the open page's token ends, the project reloads and the frame takes the newest address.
+      const renewed = base(token('t4'));
+      project = { ...project, previewBase: renewed };
+      await advance(5 * minute);
+      expect(frame()?.getAttribute('src')).toContain(renewed);
+
+      // A new revision reloads the frame, with the newest token.
+      const revised = base(token('t5'));
+      project = { ...project, previewBase: revised, revision: 'c'.repeat(64) };
+      await advance(3_000);
+      expect(frame()?.getAttribute('src')).toContain(revised);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reloads the project list for new preview tokens before cloud thumbnails stop loading', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0, 0));
+    try {
+      const minute = 60_000;
+      const token = (name: string) => {
+        const iat = Math.floor((Date.now() + 20 * minute) / 1000);
+        return `om_dpt_${btoa(JSON.stringify({ iat, exp: iat + 3600 })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.${name}`;
+      };
+      let previewBase = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${token('t1')}/`;
+      const listSpy = vi.spyOn(designClient, 'listProjects').mockImplementation(async () => ({ projects: [{ ...mockProject, previewBase }], total: 1 }));
+      vi.spyOn(designClient, 'detectEditors').mockResolvedValue({ editors: [] });
+      const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+      await act(async () => {
+        root.render(<I18nProvider><DesignProjectList onOpen={vi.fn()} /></I18nProvider>);
+      });
+      await advance(54 * minute);
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      // Shortly before the tokens end (on the viewer's clock, from when the list arrived) the list reloads quietly.
+      previewBase = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${token('t2')}/`;
+      await advance(2 * minute);
+      expect(listSpy).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain('Test Prototype');
+      await advance(10 * minute);
+      expect(listSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the newest project list when a background refresh answers after a filter change', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0, 0));
+    try {
+      const minute = 60_000;
+      const iat = Math.floor(Date.now() / 1000);
+      const tok = `om_dpt_${btoa(JSON.stringify({ iat, exp: iat + 3600 })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.s`;
+      const active = { ...mockProject, title: 'Active Concept', previewBase: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${tok}/` };
+      const binned = { ...active, id: 'proj-binned', title: 'Binned Concept', trashedAt: 1700000005000 };
+      let releaseBackground: (() => void) | null = null;
+      vi.spyOn(designClient, 'listProjects').mockImplementation(async ({ trashed } = {}) => {
+        if (trashed) return { projects: [binned], total: 1 };
+        if (Date.now() > Date.UTC(2026, 11, 9, 10, 30, 0)) {
+          await new Promise<void>(resolve => { releaseBackground = resolve; });
+        }
+        return { projects: [active], total: 1 };
+      });
+      vi.spyOn(designClient, 'detectEditors').mockResolvedValue({ editors: [] });
+      const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+      await act(async () => {
+        root.render(<I18nProvider><DesignProjectList onOpen={vi.fn()} /></I18nProvider>);
+      });
+      await advance(56 * minute);
+      expect(releaseBackground).not.toBeNull();
+      const trashButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent?.includes('Trash'))!;
+      await act(async () => { trashButton.click(); });
+      await advance(0);
+      expect(container.textContent).toContain('Binned Concept');
+      await act(async () => { releaseBackground!(); });
+      await advance(0);
+      expect(container.textContent).toContain('Binned Concept');
+      expect(container.textContent).not.toContain('Active Concept');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a cloud preview token out of design attachments sent to the conversation', async () => {
+    const previewBase = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/om_dpt_payload.sig/`;
+    const project = { ...mockProject, previewBase };
+    const plainPath = designRoutes.raw(projectId, 'index.html');
+
+    // A saved comment sent to the Agent.
+    const fromComment = await designCommentToAttachment({ project, comment: mockComment, chatId: null });
+    expect(fromComment.kind === 'browser-annotation' && fromComment.annotation?.pageUrl).toBe(plainPath);
+    expect(JSON.stringify(fromComment)).not.toContain('om_dpt_');
+
+    // A code selection attached from the editor.
+    const onAttachToChat = vi.fn();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+    vi.spyOn(designClient, 'getProject').mockImplementation(async () => ({ project }));
+    vi.spyOn(designClient, 'getState').mockImplementation(async () => ({
+      revision: project.revision, versionId: project.versionId, openComments: project.openComments, updatedAt: project.updatedAt,
+    }));
+    vi.spyOn(designClient, 'readFile').mockImplementation(async (_id, file) => ({
+      path: file, content: '<h1>Hello</h1>\n<p>World</p>', revision: project.revision, size: 27, nextOffset: null,
+    }));
+    await act(async () => {
+      root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded controlledViewMode="code" onAttachToChat={onAttachToChat} /></I18nProvider>);
+    });
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Edit source'))!.click(); });
+    const editor = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Source editor"]')!;
+    await act(async () => {
+      editor.setSelectionRange(0, 14);
+      editor.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    });
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes('Attach selection'))!.click(); });
+    expect(onAttachToChat).toHaveBeenCalledTimes(1);
+    const [attachment] = onAttachToChat.mock.calls[0]!;
+    expect(attachment.annotation.pageUrl).toBe(`${plainPath}`);
+    expect(JSON.stringify(attachment)).not.toContain('om_dpt_');
+
+    // An element picked in the preview and attached from the draft.
+    await act(async () => {
+      root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded controlledViewMode="preview" onAttachToChat={onAttachToChat} /></I18nProvider>);
+    });
+    const frame = container.querySelector<HTMLIFrameElement>('.om-design-iframe')!;
+    expect(frame.getAttribute('src')).toContain(previewBase);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Comment"]')!.click();
+      window.dispatchEvent(new MessageEvent('message', {
+        source: frame.contentWindow,
+        data: {
+          type: 'om:design-pick',
+          token: new URL(frame.getAttribute('src')!, window.location.href).searchParams.get('omBridge'),
+          element: { tagName: 'h1', selector: 'h1', label: 'Heading' },
+        },
+      }));
+    });
+    await act(async () => {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Attach to chat')!.click();
+      await vi.waitFor(() => expect(onAttachToChat).toHaveBeenCalledTimes(2));
+    });
+    const [draftAttachment] = onAttachToChat.mock.calls[1]!;
+    expect(draftAttachment.annotation.pageUrl).toBe(plainPath);
+    expect(JSON.stringify(draftAttachment)).not.toContain('om_dpt_');
+  });
+
+  it('shows a cloud comment on the live page, and offers only the exports the cloud makes', async () => {
+    const base = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/t1/`;
+    const project = { ...mockProject, previewBase: base };
+    const scrolled = {
+      ...mockComment,
+      id: '55555555-5555-4555-8555-555555555555',
+      text: 'Tighten the pricing row',
+      anchor: { filePath: 'pricing.html', viewport: { id: 'desktop' as const, width: 1440, height: 900 }, scroll: { x: 0, y: 1200 }, region: { x: 100, y: 200, width: 400, height: 100 } },
+    };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input);
+      if (url.includes('/comments')) return Response.json({ comments: [scrolled, mockComment], sourceRevision: revision });
+      if (url.includes('/editors')) return Response.json({ editors: [] });
+      return Response.json({});
+    });
+    vi.spyOn(designClient, 'getProject').mockImplementation(async () => ({ project }));
+    vi.spyOn(designClient, 'getState').mockImplementation(async () => ({
+      revision: project.revision, versionId: project.versionId, openComments: project.openComments, updatedAt: project.updatedAt,
+    }));
+    vi.spyOn(designClient, 'readFile').mockImplementation(async (_id, file) => ({
+      path: file, content: '<h1>Deck</h1>', revision: project.revision, size: 13, nextOffset: null,
+    }));
+    vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
+    try {
+      await act(async () => {
+        root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} /></I18nProvider>);
+      });
+      const commentsTab = Array.from(container.querySelectorAll('[role="tablist"] button')).find(b => b.textContent?.includes('Comments'));
+      await act(async () => { commentsTab!.click(); await Promise.resolve(); });
+      const card = (text: string) => Array.from(container.querySelectorAll('.om-design-comment-card')).find(item => item.textContent?.includes(text))!;
+
+      // The page loads at the comment's viewport as a still thumbnail and scrolls itself, so `100vh` keeps its size.
+      const page = card(scrolled.text).querySelector<HTMLIFrameElement>('.om-design-annotation-live iframe')!;
+      expect(page.getAttribute('src')).toBe(`${base}pricing.html?thumb=1&scrollY=1200`);
+      expect(page.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(page.style.height).toBe('900px');
+      expect(card(scrolled.text).querySelector('.om-design-annotation-snapshot-image')).toBeNull();
+      expect(card(scrolled.text).querySelector('.om-design-annotation-snapshot-overlay')).toBeNull();
+      await act(async () => { page.dispatchEvent(new Event('load')); });
+      expect(card(scrolled.text).querySelector('.om-design-annotation-snapshot-overlay rect')?.getAttribute('y')).toBe('200');
+      // A comment on a later slide cannot be shown live, so it shows its outline.
+      expect(card(mockComment.text).querySelector('.om-design-annotation-live')).toBeNull();
+      expect(card(mockComment.text).querySelector('.om-design-annotation-map')).toBeTruthy();
+      expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/preview'))).toBe(false);
+
+      const exportButton = Array.from(container.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Export');
+      await act(async () => { exportButton!.click(); });
+      const labels = Array.from(document.querySelectorAll('button')).map(b => b.textContent?.trim());
+      expect(labels).toContain('Standalone HTML (.html)');
+      expect(labels).not.toContain('PDF document (.pdf)');
+      expect(labels).not.toContain('PNG screenshot (.png)');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('renders line numbers and syntax token classes in CodeViewer', async () => {
     await act(async () => {
       root.render(<CodeViewer content={'<!-- hero -->\n<h1 class="title">Hello</h1>\nconst count = 42;'} />);
@@ -625,6 +880,32 @@ describe('DesignProjectEditor', () => {
     expect(openBtn).toBeTruthy();
     await act(async () => { openBtn!.click(); });
     expect(opened).toEqual([projectId]);
+  });
+
+  it('starts a cloud presenter window from a newly signed preview address', async () => {
+    const base = (tok: string) => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${tok}/`;
+    let project = { ...mockProject, scenario: 'deck' as const, previewBase: base('om_dpt_first.sig') };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+    vi.spyOn(designClient, 'getProject').mockImplementation(async () => ({ project }));
+    vi.spyOn(designClient, 'getState').mockImplementation(async () => ({
+      revision: project.revision, versionId: project.versionId, openComments: project.openComments, updatedAt: project.updatedAt,
+    }));
+    vi.spyOn(designClient, 'readFile').mockImplementation(async (_id, file) => ({
+      path: file, content: '<section class="slide">One</section><section class="slide">Two</section>', revision: project.revision, size: 70, nextOffset: null,
+    }));
+    const written: string[] = [];
+    const popup = { closed: false, document: { write: (html: string) => written.push(html), close: () => {} } };
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+
+    await act(async () => {
+      root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded /></I18nProvider>);
+    });
+    project = { ...project, previewBase: base('om_dpt_fresh.sig') };
+    const presenter = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent?.trim() === 'Presenter view')!;
+    await act(async () => { presenter.click(); });
+    await vi.waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).toContain(base('om_dpt_fresh.sig'));
+    expect(written[0]).not.toContain('om_dpt_first');
   });
 
   it('sandboxes Presenter popup iframe and escapes title and speaker notes', () => {

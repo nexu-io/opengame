@@ -13,6 +13,14 @@
 import { TAPTAP_ZIP_LIMIT } from '../../../../shared/taptap-publish';
 import { parse, type Literal, type Node } from 'acorn';
 import {
+  buildMiniGameAdsConfig,
+  buildMiniGameBridgeScript,
+  countConfiguredMiniGameUnits,
+  injectMiniGameBridgeHtml,
+  MINIGAME_ADS_CONFIG_FILE,
+  MINIGAME_BRIDGE_SCRIPT_FILE,
+} from '../../../../shared/game-sdk/minigame-bridge';
+import {
   buildOpenPaaSAdsConfig,
   buildOpenPaaSBridgeScript,
   injectOpenPaaSBridgeHtml,
@@ -66,7 +74,7 @@ import {
   CRAZYGAMES_TOTAL_LIMIT_MB,
 } from './crazygamesPackage';
 
-export type GamePackageTarget = 'itch' | 'douyin' | 'xiaohongshu' | 'taptap' | 'taptap-store' | 'playgama' | 'crazygames' | 'openpaas' | 'playable';
+export type GamePackageTarget = 'itch' | 'douyin' | 'douyin-minigame' | 'xiaohongshu' | 'taptap' | 'taptap-store' | 'playgama' | 'crazygames' | 'openpaas' | 'playable';
 
 export interface GamePackageCheck {
   /** English source key. */
@@ -1630,7 +1638,7 @@ export function splitInlineScripts(
   return { html: `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`, scripts, inlineHandlers };
 }
 
-const PLATFORM_LIMIT_MB: Partial<Record<GamePackageTarget, number>> = { douyin: 8, xiaohongshu: 8, playgama: PLAYGAMA_MAX_ARCHIVE_MB };
+const PLATFORM_LIMIT_MB: Partial<Record<GamePackageTarget, number>> = { douyin: 8, 'douyin-minigame': 8, xiaohongshu: 8, playgama: PLAYGAMA_MAX_ARCHIVE_MB };
 
 interface PlaygamaZipMeta {
   bridgeSdkOk: boolean;
@@ -2560,6 +2568,16 @@ function platformZipChecks(
       ? { label: 'OpenPaaS ad units', value: '{count} ad unit ID(s) bound', vars: { count: configuredCount }, tone: 'ok', notice: true }
       : { label: 'OpenPaaS ad units', value: 'No adUnitId set yet: ad calls stay disabled until configured', tone: 'warn', notice: true });
   }
+  if (target === 'douyin-minigame') {
+    const bridgeIncluded = Boolean(options.minigameBridgeIncluded);
+    checks.push(bridgeIncluded
+      ? { label: 'Douyin SDK bridge', value: 'opengame-minigame-bridge.js and publish/ads-config.json included', tone: 'ok' }
+      : { label: 'Douyin SDK bridge', value: 'Missing opengame-minigame-bridge.js or publish/ads-config.json', tone: 'fail' });
+    const configuredCount = options.minigameConfiguredCount ?? 0;
+    checks.push(configuredCount > 0
+      ? { label: 'Douyin ad units', value: '{count} ad unit ID(s) bound', vars: { count: configuredCount }, tone: 'ok', notice: true }
+      : { label: 'Douyin ad units', value: 'No adUnitId set yet: ad calls stay disabled until configured', tone: 'warn', notice: true });
+  }
   checks.push(missing.length
     ? {
       label: 'Local files',
@@ -2593,7 +2611,7 @@ function platformZipChecks(
 
 export function buildPlatformZip(
   loaded: LoadedGameHtml,
-  target: Exclude<GamePackageTarget, 'playable' | 'taptap' | 'taptap-store' | 'openpaas'>,
+  target: Exclude<GamePackageTarget, 'playable' | 'taptap' | 'taptap-store' | 'openpaas' | 'douyin-minigame'>,
   slug: string,
   options?: { placements?: readonly GameAdPlacement[] },
 ): GamePackageResult {
@@ -2636,6 +2654,9 @@ export interface PlatformPackageOptions {
   openpaasRuntime3Status?: OpenPaaSRuntime3Status;
   openpaasFromPortDir?: boolean;
   openpaasExternalHosts?: string[];
+  minigameUnits?: OpenPaaSExportUnits;
+  minigameConfiguredCount?: number;
+  minigameBridgeIncluded?: boolean;
 }
 
 async function loadGameAdsPlacements(gameId: string, fetchImpl: typeof fetch): Promise<readonly GameAdPlacement[]> {
@@ -2695,6 +2716,7 @@ export async function buildPlatformPackage(
   }
   const folder = target === 'taptap' ? taptapFolderName(slug) : undefined;
   let openpaasBundle: { bridgeJs: string; configJson: string; configuredCount: number } | undefined;
+  let douyinMinigameBundle: { bridgeJs: string; configJson: string; configuredCount: number } | undefined;
   if (target === 'openpaas') {
     const placements = await loadGameAdsPlacements(gameId, fetchImpl);
     const config = buildOpenPaaSAdsConfig({ placements, ...(options.openpaasUnits ?? {}) });
@@ -2703,12 +2725,28 @@ export async function buildPlatformPackage(
       configJson: `${JSON.stringify(config, null, 2)}\n`,
       configuredCount: countConfiguredOpenPaaSUnits(config),
     };
+  } else if (target === 'douyin-minigame') {
+    const placements = options.placements ?? await loadGameAdsPlacements(gameId, fetchImpl);
+    const bridgeOptions = {
+      platform: 'douyin' as const,
+      gameId,
+      placements,
+      ...(options.minigameUnits ?? {}),
+    };
+    const config = buildMiniGameAdsConfig(bridgeOptions);
+    douyinMinigameBundle = {
+      bridgeJs: buildMiniGameBridgeScript(bridgeOptions),
+      configJson: `${JSON.stringify(config, null, 2)}\n`,
+      configuredCount: countConfiguredMiniGameUnits(config),
+    };
   }
   const checkOptions = {
     ...options,
     folder,
     openpaasConfiguredCount: openpaasBundle?.configuredCount,
     openpaasBridgeIncluded: Boolean(openpaasBundle),
+    minigameConfiguredCount: douyinMinigameBundle?.configuredCount,
+    minigameBridgeIncluded: Boolean(douyinMinigameBundle),
   };
   if (openpaasBundle) {
     const portDir = await loadOpenPaaSPortDirectory(gameId, fetchImpl);
@@ -2803,6 +2841,16 @@ export async function buildPlatformPackage(
         if (lower === 'index.html' || lower === OPENPAAS_BRIDGE_SCRIPT_FILE || lower === OPENPAAS_ADS_CONFIG_FILE) continue;
         entries.push({ name: rel, data: bytes });
       }
+    } else if (douyinMinigameBundle) {
+      html = injectMiniGameBridgeHtml(html);
+      entries.push({ name: 'index.html', data: html });
+      entries.push({ name: MINIGAME_BRIDGE_SCRIPT_FILE, data: douyinMinigameBundle.bridgeJs });
+      entries.push({ name: MINIGAME_ADS_CONFIG_FILE, data: douyinMinigameBundle.configJson });
+      for (const [rel, bytes] of directory.files) {
+        const lower = rel.toLowerCase();
+        if (lower === 'index.html' || lower === MINIGAME_BRIDGE_SCRIPT_FILE || lower === MINIGAME_ADS_CONFIG_FILE) continue;
+        entries.push({ name: rel, data: bytes });
+      }
     } else {
       entries.push({ name: 'index.html', data: html });
       for (const [rel, bytes] of directory.files) {
@@ -2849,6 +2897,10 @@ export async function buildPlatformPackage(
         && entryNames.has(OPENPAAS_ADS_CONFIG_FILE)
         && hasExecutableBridgeScript(html, `./${OPENPAAS_BRIDGE_SCRIPT_FILE}`)
         && (openpaasRuntime3Status !== 'ready-root' || openpaasRootLoadsBridge),
+      minigameBridgeIncluded: target === 'douyin-minigame'
+        && entryNames.has(MINIGAME_BRIDGE_SCRIPT_FILE)
+        && entryNames.has(MINIGAME_ADS_CONFIG_FILE)
+        && hasExecutableBridgeScript(html, `./${MINIGAME_BRIDGE_SCRIPT_FILE}`),
     };
     const missing = [
       ...new Set([
@@ -2895,6 +2947,13 @@ export async function buildPlatformPackage(
       { name: OPENPAAS_BRIDGE_SCRIPT_FILE, data: openpaasBundle.bridgeJs },
       { name: OPENPAAS_ADS_CONFIG_FILE, data: openpaasBundle.configJson },
     ];
+  } else if (douyinMinigameBundle) {
+    html = injectMiniGameBridgeHtml(html);
+    files = [
+      { name: 'index.html', data: html },
+      { name: MINIGAME_BRIDGE_SCRIPT_FILE, data: douyinMinigameBundle.bridgeJs },
+      { name: MINIGAME_ADS_CONFIG_FILE, data: douyinMinigameBundle.configJson },
+    ];
   }
   const fileNames = new Set(files.map(item => item.name));
   const verifiedFallbackOptions = {
@@ -2905,6 +2964,10 @@ export async function buildPlatformPackage(
       && fileNames.has(OPENPAAS_BRIDGE_SCRIPT_FILE)
       && fileNames.has(OPENPAAS_ADS_CONFIG_FILE)
       && hasExecutableBridgeScript(html, `./${OPENPAAS_BRIDGE_SCRIPT_FILE}`),
+    minigameBridgeIncluded: target === 'douyin-minigame'
+      && fileNames.has(MINIGAME_BRIDGE_SCRIPT_FILE)
+      && fileNames.has(MINIGAME_ADS_CONFIG_FILE)
+      && hasExecutableBridgeScript(html, `./${MINIGAME_BRIDGE_SCRIPT_FILE}`),
   };
   const missing = [...new Set([...loaded.missing, ...findUnresolvedStudioUrls(files)])];
   const data = await zipDeflate(folder ? inTaptapFolder(files, folder) : files);

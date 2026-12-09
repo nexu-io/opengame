@@ -2,17 +2,12 @@ import { gemini4Spotlight } from './gemini4Spotlight';
 import { gemini4Videos, type HubVideo } from './gemini4Videos';
 import { findMediaStudio } from '../../../shared/studio-catalog';
 import { studioDestination, type StudioDestination } from './creativeStudios';
-import seedanceHeroPoster from './model-hubs/seedance-2-5/hero.webp?no-inline';
-import gptImageHeroPoster from './model-hubs/gpt-image-2-6/hero.webp?no-inline';
-import castleValleyPoster from './game/community/omw-castle-valley.jpg';
+import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
+import { buildNanoBanana3ShowcaseCases } from './model-hubs/nanoBanana3Cases';
+import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
 import { MODEL_HUB_LATEST_MODELS, MODEL_HUB_MATCHERS } from './modelHubMeta';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
-
-/** Local posters for posts whose X cover is a blank first frame; captured mid-video. */
-const posterOverrides: Record<string, string> = Object.fromEntries(Object.entries(import.meta.glob('./model-hubs/gemini-4/posters/*.avif', { query: '?url', import: 'default', eager: true }) as Record<string, string>)
-  .map(([path, url]) => [path.split('/').pop()!.replace(/\.avif$/, ''), url]));
-const withPoster = (video: HubVideo): HubVideo => posterOverrides[video.id] ? { ...video, poster: posterOverrides[video.id] } : video;
 
 export interface HubShowcaseCase {
   id: string;
@@ -29,6 +24,8 @@ export interface HubShowcaseCase {
   sourceUrl?: string;
   /** Natural width/height ratio used for staggered masonry layout (e.g. 9/16, 4/3, 16/9, 1). */
   aspectRatio: number;
+  /** Optional clip duration in seconds for video templates (shown in lightbox metadata chip). */
+  durationSec?: number;
   prompt: string;
   destination: StudioDestination;
 }
@@ -40,8 +37,8 @@ export interface HubShowcaseCase {
  */
 export interface ModelHub {
   id: string;
-  /** Optional hub surface kind; `'game'` renders the playable game collection & remix showcase. */
-  kind?: 'game';
+  /** Optional hub surface kind; `'game'` renders the playable game collection & remix showcase, `'showcase'` renders the masonry template gallery. */
+  kind?: 'game' | 'showcase';
   title: string;
   /** Full name of the model people can use today, shown wherever access is explained. */
   modelName: string;
@@ -83,16 +80,51 @@ const designTextToImage = studioDestination(design, 'text-to-image');
 
 export const modelHubs: ModelHub[] = [
   {
-    id: 'seedance-2-5',
-    title: 'Seedance 2.5',
+    ...modelHubCardById['nano-banana-3'],
+    modelName: 'Nano Banana 3',
+    latestModel: MODEL_HUB_LATEST_MODELS['nano-banana-3'],
+    eyebrow: 'New model',
+
+    summary: 'Up to 8K photorealistic image generation, layered editing & up to 14 reference images.',
+
+    provider: 'opendesign',
+    modelPattern: MODEL_HUB_MATCHERS['nano-banana-3'].modelPattern,
+    companionPattern: /nano-banana|gpt[\s._/-]*image|seedream|imagen|flux/i,
+    primaryDestination: designTextToImage,
+    primaryCta: 'Create Image',
+
+    casesHeading: 'Featured Image Recipes',
+
+    cases: buildNanoBanana3ShowcaseCases(designTextToImage),
+    videos: [],
+  },
+  {
+    ...modelHubCardById['happywan'],
+    modelName: 'Happywan',
+    latestModel: MODEL_HUB_LATEST_MODELS['happywan'],
+    eyebrow: 'New model',
+
+    summary: 'Expressive AI video generation with natural motion, cinematic lighting & reference-driven control.',
+
+    provider: 'opendesign',
+    modelPattern: MODEL_HUB_MATCHERS['happywan'].modelPattern,
+    companionPattern: /wan|seedance|magi|kling|veo/i,
+    primaryDestination: cinemaTextToVideo,
+    primaryCta: 'Start Creating',
+
+    casesHeading: '1-Click Cinema Templates',
+
+    cases: buildHappywanShowcaseCases(cinemaTextToVideo),
+    videos: [],
+  },
+  {
+    ...modelHubCardById['seedance-2-5'],
     modelName: 'Seedance 2.5',
     latestModel: MODEL_HUB_LATEST_MODELS['seedance-2-5'],
-    vendor: 'ByteDance',
     eyebrow: 'Black Friday 50% Off',
 
     summary: 'Multi-shot cinema video generation · Unlock with Plus or above.',
 
-    poster: seedanceHeroPoster,
     provider: 'opendesign',
     modelPattern: MODEL_HUB_MATCHERS['seedance-2-5'].modelPattern,
     companionPattern: /seedream|kling|veo|wan/i,
@@ -107,16 +139,13 @@ export const modelHubs: ModelHub[] = [
     videos: [],
   },
   {
-    id: 'gpt-image-2-6',
-    title: 'GPT Image 2.0',
+    ...modelHubCardById['gpt-image-2-6'],
     modelName: 'GPT Image 2.0',
     latestModel: MODEL_HUB_LATEST_MODELS['gpt-image-2-6'],
-    vendor: 'OpenAI',
     eyebrow: 'Black Friday Unlimited',
 
     summary: 'Annual Pro & Max 7-day unlimited · Includes Nano Banana 2, Seedream 5.0 & 5.5 (API supported on first 3).',
 
-    poster: gptImageHeroPoster,
     provider: 'opendesign',
     modelPattern: MODEL_HUB_MATCHERS['gpt-image-2-6'].modelPattern,
     companionPattern: /seedream|nano-banana|flux|imagen/i,
@@ -132,17 +161,12 @@ export const modelHubs: ModelHub[] = [
     videos: [],
   },
   {
-    id: FABLE_5_2_HUB_ID,
-    kind: 'game',
-    title: 'Claude Fable 5.2',
+    ...modelHubCardById[FABLE_5_2_HUB_ID],
     modelName: 'Claude Fable 5.2',
-    latestModel: 'Claude Fable 5.2',
-    vendor: 'Anthropic',
     eyebrow: 'New model',
 
     summary: 'Turn one prompt into a playable 3D or web game. Try real games built with Fable 5.2 below, or start making your own.',
 
-    poster: castleValleyPoster,
     provider: 'opendesign',
     modelPattern: /fable[\s._/-]*5[.\s_-]2(?!\d|\.\d)/i,
     companionPattern: /claude|sonnet|opus/i,
@@ -156,9 +180,8 @@ export const modelHubs: ModelHub[] = [
   },
   {
     ...gemini4Spotlight,
-    modelPattern: /gemini-4/i,
     companionPattern: /google\/|nano-banana|veo|imagen/i,
-    videos: gemini4Videos.map(withPoster),
+    videos: gemini4Videos,
   },
 ];
 

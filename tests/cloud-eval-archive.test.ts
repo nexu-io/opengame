@@ -159,6 +159,7 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
             } as never;
           },
           getSession: async () => ({ sessionId: 'pilot-sess-cand1' }) as never,
+          mountProject: (() => {}) as never,
           sendInput: (() => {}) as never,
           cancel: (() => {}) as never,
           getInput: (() => {}) as never,
@@ -169,10 +170,10 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
       });
       const createdSession = await sessions.ensureSession({ chat: okBody.conversation });
       assert.equal(createdSession.sessionId, 'pilot-sess-cand1');
-      assert.deepEqual(capturedConfig?.skills, {
+      assert.deepEqual(capturedConfig?.skills, [{
         resourceId: DEFAULT_PILOT_SKILLS_RESOURCE_ID,
         version: '2026.12.07-cand1',
-      });
+      }]);
     } finally {
       await bridge.close();
       await new Promise<void>(resolve => server.close(() => resolve()));

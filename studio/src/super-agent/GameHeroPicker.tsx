@@ -24,7 +24,7 @@ const EXAMPLES = ['A corgi driving a tiny excavator', 'A robot miner with a glow
 type Gate = RemixGate;
 type Failure = 'failed' | 'timeout' | 'no_model' | 'concurrency';
 
-export function GameHeroPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings }: {
+export function GameHeroPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings, onAskAgent }: {
   /** The game whose bundle the hero pictures are read from. */
   gameId: string;
   template: GameSkinTemplate;
@@ -35,6 +35,8 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   onOpenAccount?: () => void;
   /** The Super Agent's card settings handler: "use your own key" opens Model providers with the card's entry. */
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
+  /** In the cloud the conversation's Agent draws the hero into the game: the description is handed to it. */
+  onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
   const remix = useRemixState();
@@ -350,12 +352,20 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                     disabled={!prompt.trim() || drawing !== 'idle'}
                     onClick={() => {
                       reportGameRemixClick('hero_ai_generate', game ?? gameId);
+                      if (onAskAgent) {
+                        onAskAgent(prompt.trim());
+                        setPrompt('');
+                        changeOpen(false);
+                        return;
+                      }
                       void start(prompt.trim());
                     }}
                   >
                     <RemixIcon name="sparkling-fill" size={15} /><span>{t('Draw my hero')}</span>
                   </Button>
-                  <p className="om-remix-hint">{t('About {seconds} seconds each. Needs sign-in and a plan with AI media.', { seconds: HERO_AI_SECONDS })}</p>
+                  <p className="om-remix-hint">{onAskAgent
+                    ? t('The Agent draws it in this game\'s conversation with your account\'s AI credits.')
+                    : t('About {seconds} seconds each. Needs sign-in and a plan with AI media.', { seconds: HERO_AI_SECONDS })}</p>
                   {failure && (
                     <p className="om-remix-notice" data-tone="error" role="alert" data-testid="remix-hero-failed">
                       {failureText}

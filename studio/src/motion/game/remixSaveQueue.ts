@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { GameCard, GameCustomization } from '../../../../shared/game-contract';
+import { remixStateCustomization } from '../../../../shared/game-remix-inject';
 import { gameApi } from './gameCatalog';
 import { getPrivateSwrIdentity } from '../swrCache';
 import { getCachedCloudDisklessMode, getCloudAuthHint } from '../../utils/cloudRuntime';
@@ -104,15 +105,8 @@ export function persistAgentHero(id: string) {
     kind: 'agent',
     build: async () => {
       const game = await gameApi.remixState(id);
-      const state = game.remixState;
-      const themeId = state?.skinId.startsWith('ai-') ? state.skinId : undefined;
-      return { game, selection: {
-        skinId: themeId ? game.remix?.skins[0]?.id : state?.skinId,
-        ...(themeId ? { themeId } : {}),
-        params: state?.params,
-        images: Object.fromEntries(Object.entries(state?.assets ?? {}).map(([name, asset]) => [name, asset.src])),
-        agentHero: true,
-      } };
+      const { hero: _replaced, ...saved } = remixStateCustomization(game.remixState, game.remix);
+      return { game, selection: { ...saved, agentHero: true } };
     },
   });
 }

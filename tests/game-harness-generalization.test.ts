@@ -320,18 +320,25 @@ window.__omGame = {
     assert.equal(client.screenshots?.[3].label, 'motion_2');
     assert.equal(client.authoritative?.state?.diagnosticStage, 'boss_phase2');
     assert.equal(client.authoritative?.stats?.drawCalls, 1);
-    if (client.contactSheetPath) {
-      const sheetBytes = await readFile(client.contactSheetPath);
-      assert.ok(sheetBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'contactSheetPath should be a valid PNG');
-      assert.match(client.contactSheetLegend ?? '', /r1c1=after_entry/);
-      assert.match(client.contactSheetLegend ?? '', /r1c2=boss_phase2/);
-      assert.match(client.contactSheetLegend ?? '', /r2c1=motion_1/);
-      assert.match(client.contactSheetLegend ?? '', /r2c2=motion_2/);
-    }
-    const missingSheet = await buildPlaytestContactSheet(client.screenshots!, path.join(service.root, 'missing-sheet.png'), {
+    assert.ok(client.contactSheetPath, 'playtest with >= 2 screenshots should always build an ffmpeg-free contact sheet');
+    const sheetBytes = await readFile(client.contactSheetPath!);
+    const isPng = sheetBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    const isJpeg = sheetBytes[0] === 0xff && sheetBytes[1] === 0xd8;
+    assert.ok(isPng || isJpeg, 'contactSheetPath should be a valid PNG or JPEG');
+    assert.ok(sheetBytes.length <= 150 * 1024, `contactSheetPath should fit <= 150KB budget (got ${sheetBytes.length})`);
+    assert.match(client.contactSheetLegend ?? '', /r1c1=after_entry/);
+    assert.match(client.contactSheetLegend ?? '', /r1c2=boss_phase2/);
+    assert.match(client.contactSheetLegend ?? '', /r2c1=motion_1/);
+    assert.match(client.contactSheetLegend ?? '', /r2c2=motion_2/);
+    const nodeSheet = await buildPlaytestContactSheet(client.screenshots!, path.join(service.root, 'no-ffmpeg-sheet.png'), {
       ffmpeg: '/nonexistent/ffmpeg-binary',
     });
-    assert.equal(missingSheet, null, 'buildPlaytestContactSheet should degrade gracefully when ffmpeg is unavailable');
+    assert.ok(nodeSheet, 'buildPlaytestContactSheet should compose contact sheets without requiring ffmpeg');
+    const missingSheet = await buildPlaytestContactSheet(
+      [{ label: 'a', path: path.join(service.root, 'missing-a.png') }, { label: 'b', path: path.join(service.root, 'missing-b.png') }],
+      path.join(service.root, 'missing-sheet.png'),
+    );
+    assert.equal(missingSheet, null, 'buildPlaytestContactSheet should degrade gracefully when input screenshots are unreadable');
     assert.equal(client.assertions.find((a: any) => a.name === 'phase')?.passed, true);
     assert.equal(client.assertions.find((a: any) => a.name === 'scriptedMovement')?.passed, true);
     assert.equal(client.assertions.find((a: any) => a.name === 'kinematics:hero:noWalkFlicker')?.passed, true);

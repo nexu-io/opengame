@@ -16,12 +16,15 @@ import {
   preparePilotAttachments,
   type PilotAttachmentSources,
 } from '../gateway/cloud/pilot/attachments.ts';
+import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
+import { createPilotSessions } from '../gateway/cloud/pilot/sessions.ts';
 import { loadLibrarySkills, loadSkillCards } from '../shared/library-skill-catalog.ts';
 import { ATTACHMENT_MESSAGES, attachmentProjectRequestId, shelfAttachmentStore } from '../gateway/cloud/shelf/attachments.ts';
 import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
 import { collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import { SuperAgentConversations, setConversationStores, uploadRelativePath } from '../gateway/super-agent.ts';
+import type { ConversationStores } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
 import { fixture } from './fixtures.ts';
 import { sharedConversations } from './shared-conversations.ts';
@@ -145,7 +148,7 @@ const annotation = (extra: Partial<NonNullable<SuperAgentResourceAttachment['ann
 });
 
 function parse(text: string): Array<Record<string, any>> {
-  const match = /^<openmotion-attachments>\n([\s\S]*)\n<\/openmotion-attachments>$/.exec(text);
+  const match = /^<opendesign_turn_attachments>\n([\s\S]*)\n<\/opendesign_turn_attachments>$/.exec(text);
   assert.ok(match, text);
   return JSON.parse(match[1]);
 }
@@ -272,7 +275,7 @@ test('an attachment the cloud Agent cannot get stops the send', async () => {
   );
   await rejects([{ id: 'u-9', kind: 'file', title: 'gone.txt', rootKey: 'upload' }], 400, PILOT_ATTACHMENT_MESSAGES.missing);
   await rejects([annotation({ screenshotUrl: '/cloud-api/super-agent/chats/chat-1/annotations/shot-9.png' })], 400, PILOT_ATTACHMENT_MESSAGES.missing);
-  await rejects([{ id: 'kit-1', kind: 'brand-kit', title: 'Brand' }], 400, PILOT_ATTACHMENT_MESSAGES.unsupported);
+  await rejects([{ id: 'kit-1', kind: 'brand-kit', title: 'Brand' }], 400, PILOT_ATTACHMENT_MESSAGES.ownBrandKit);
   await rejects([{ id: 'custom:/etc:passwd', kind: 'file', title: 'passwd', rootKey: 'custom:/etc', filePath: 'passwd' }], 400, PILOT_ATTACHMENT_MESSAGES.unsupported);
   await rejects([{ id: 'x', kind: 'file', title: 'x', rootKey: 'game:game-1', filePath: '../other/x' }], 400, PILOT_ATTACHMENT_MESSAGES.unsupported);
   await rejects([annotation({ projectId: 'game-elsewhere' })], 404, PILOT_ATTACHMENT_MESSAGES.gameNotFound);
@@ -354,7 +357,7 @@ test('a cloud turn hands Pilot its uploads from Shelf, and an unknown upload fai
     assert.equal(done.state, 'idle', done.error);
     assert.equal(pilot.received.length, 1);
     const [sent] = pilot.received;
-    assert.ok(sent.text.startsWith('Use these level maps\n\n<openmotion-attachments>'), sent.text);
+    assert.ok(sent.text.startsWith('Use these level maps\n\n<opendesign_turn_attachments>'), sent.text);
     // This conversation has no game, so the files are named but cannot be put where Pilot reads them.
     assert.match(sent.text, /"name": "levels\/one\/map.json"/);
     assert.match(sent.text, /"name": "levels\/two\/map.json"/);
@@ -469,6 +472,52 @@ test('an upload written to Shelf is handed to the library; screenshots are not, 
   assert.ok(shelf.has(kept.shelf!.projectId, 'u-2/b.png'));
 }));
 
+test('a design template is handed to the Agent by its ID and catalog title; an attached design project is mounted, not handed over (OPEND-6489)', async () => {
+  const withCatalog = sources({
+    catalogEntry: async (kind, id) => (kind === 'design-template' && id === 'dashboard' ? { title: 'Dashboard' } : null),
+  });
+  const template: SuperAgentResourceAttachment = { id: 'dashboard', kind: 'design-template', title: 'Old title' };
+  const project: SuperAgentResourceAttachment = { id: 'design-1', kind: 'design-project', title: 'Deck' };
+  const { text, attachments } = await handOver([template, project], { sources: withCatalog });
+  assert.deepEqual(parse(text), [{ type: 'design-template', templateId: 'dashboard', title: 'Dashboard' }]);
+  assert.deepEqual(attachments, []);
+  await assert.rejects(preparePilotAttachments([{ ...template, id: 'gone' }], withCatalog),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'template_not_found');
+});
+
+test('a design Skill and a catalog Brand Kit reach the Agent by ID; the user\'s own Brand Kit and a missing design project are refused (OPEND-6489)', async () => {
+  const lookups: string[] = [];
+  const designs = new Set(['design-1']);
+  const withCatalog = sources({
+    catalogEntry: async (kind, id) => {
+      lookups.push(`${kind}:${id}`);
+      if (kind === 'design-skill' && id === 'pitch-deck') return { title: 'Pitch deck', scenario: 'deck' };
+      if (kind === 'design-system' && id === 'linear') return { title: 'Linear' };
+      if (kind === 'skill') return undefined;
+      return null;
+    },
+    hasDesign: async projectId => designs.has(projectId),
+  });
+  const skill: SuperAgentResourceAttachment = { id: 'pitch-deck', kind: 'design-skill', title: 'Old' };
+  const kit: SuperAgentResourceAttachment = { id: 'catalog:linear', kind: 'brand-kit', title: 'Linear' };
+  const { text } = await handOver([skill, kit, { id: 'design-1', kind: 'design-project', title: 'Deck' }], { sources: withCatalog });
+  assert.deepEqual(parse(text), [
+    { type: 'design-skill', skillId: 'pitch-deck', title: 'Pitch deck', scenario: 'deck' },
+    { type: 'design-system', designSystemId: 'linear', title: 'Linear' },
+  ]);
+  assert.deepEqual(lookups, ['design-skill:pitch-deck', 'design-system:linear']);
+
+  const rejects = (attachment: SuperAgentResourceAttachment, code: string, message: string) =>
+    assert.rejects(preparePilotAttachments([attachment], withCatalog),
+      (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === code && error.message === message);
+  await rejects({ ...skill, id: 'gone' }, 'skill_not_found', PILOT_ATTACHMENT_MESSAGES.skillNotFound);
+  await rejects({ ...kit, id: 'catalog:gone' }, 'brand_kit_not_found', PILOT_ATTACHMENT_MESSAGES.brandKitNotFound);
+  await rejects({ ...kit, id: 'kit-of-mine' }, 'brand_kit_unsupported', PILOT_ATTACHMENT_MESSAGES.ownBrandKit);
+  await rejects({ id: 'design-gone', kind: 'design-project', title: 'Deck' }, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
+  // A catalog this deployment does not have refuses the attachment rather than calling it missing.
+  await rejects({ id: 'brand-promo', kind: 'skill', title: 'Brand promo' }, 'attachment_unsupported', PILOT_ATTACHMENT_MESSAGES.unsupported);
+});
+
 test('a Motion Skill or template is named by its ID and catalog title, with or without a game (OPEND-6350)', async () => {
   const lookups: string[] = [];
   const withCatalog = sources({
@@ -525,3 +574,216 @@ test('a Skills page technique card without a library SKILL.md hands the Agent it
     ...(card.repository ? { repository: card.repository } : {}),
   }]);
 });
+
+test('uploads enforce conversation ownership across start, enqueueMessage, and updateQueuedMessage (OPEND-6430)', () => fixture(async store => {
+  const saved = { ...process.env };
+  const shelf = fakeShelf();
+  const pilot = startPilot();
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  setGameShelfForTesting(shelf.client);
+  let service: SuperAgentConversations | undefined;
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const client = createPilotClient(process.env)!;
+    service = new SuperAgentConversations(store, {
+      pilotSessions: createPilotSessions({
+        workspaceDir: store.directory,
+        persist: async () => {},
+        client: () => client,
+      }),
+    });
+    const runtime = { origin: 'http://127.0.0.1:4173', phase1: () => { throw new Error('not used'); } } as any;
+
+    const chatG1 = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+    const chatG2 = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+
+    // Invalid chatId is rejected at upload time.
+    await assert.rejects(
+      service.saveUploadedFile('bad.txt', Buffer.from('x'), 'text/plain', undefined, '../bad'),
+      /Invalid conversation ID/,
+    );
+
+    // Upload explicitly scoped to G1 cannot be attached to G2 via start, queue, or queue edit.
+    const g1Upload = await service.saveUploadedFile(
+      'g1-only.txt',
+      Buffer.from('belongs to G1'),
+      'text/plain',
+      'g1-only.txt',
+      chatG1.id,
+    );
+    const isMismatch = (error: unknown) =>
+      error instanceof CloudTurnError && error.status === 409 && error.code === 'ATTACHMENT_CHAT_MISMATCH';
+
+    await assert.rejects(
+      service.start(chatG2.id, { requestId: 'req-g2-start', text: 'Use G1 file', attachments: [g1Upload] }, runtime),
+      isMismatch,
+    );
+    await assert.rejects(
+      service.enqueueMessage(chatG2.id, { requestId: 'req-g2-queue', text: 'Queue G1 file', attachments: [g1Upload] }),
+      isMismatch,
+    );
+
+    // Queue a valid message in G2, then verify patching it to attach G1's upload is rejected.
+    const queuedInG2 = await service.enqueueMessage(chatG2.id, { requestId: 'req-g2-valid', text: 'Valid queued message' });
+    const queuedId = queuedInG2.queuedMessages?.[0]?.id;
+    assert.ok(queuedId);
+    await assert.rejects(
+      service.updateQueuedMessage(chatG2.id, queuedId!, { text: 'Hijack G1 upload', attachments: [g1Upload] }),
+      isMismatch,
+    );
+    assert.equal(pilot.received.length, 0, 'mismatched upload never reaches Pilot');
+
+    // G1 itself can use its own upload cleanly.
+    await service.start(chatG1.id, { requestId: 'req-g1-ok', text: 'Use my G1 file', attachments: [g1Upload] }, runtime);
+    assert.equal((await service.waitForChat(chatG1.id)).state, 'idle');
+    assert.equal(pilot.received.length, 1);
+
+    // An unbound draft upload is NOT claimed if a start fails (e.g. nonexistent conversation ID).
+    const draftUpload = await service.saveUploadedFile('draft.txt', Buffer.from('draft notes'), 'text/plain');
+    await assert.rejects(
+      service.start('00000000-0000-4000-8000-000000000404', { requestId: 'req-missing-chat', text: 'Missing chat', attachments: [draftUpload] }, runtime),
+      /CONVERSATION_NOT_FOUND/,
+    );
+    assert.equal((await service.uploadMeta(draftUpload.id))?.chatId, undefined, 'failed start must not claim unbound upload');
+
+    // Once accepted by G1, the draft upload is claimed and then blocked from G2.
+    await service.start(chatG1.id, { requestId: 'req-g1-claim', text: 'Claim draft upload', attachments: [draftUpload] }, runtime);
+    assert.equal((await service.waitForChat(chatG1.id)).state, 'idle');
+    assert.equal((await service.uploadMeta(draftUpload.id))?.chatId, chatG1.id);
+
+    await assert.rejects(
+      service.start(chatG2.id, { requestId: 'req-g2-reuse-draft', text: 'Reuse claimed draft', attachments: [draftUpload] }, runtime),
+      isMismatch,
+    );
+  } finally {
+    await service?.close();
+    process.env = saved;
+    setGameShelfForTesting(undefined);
+    pilot.server.closeAllConnections?.();
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+/** Holds every claim until `count` have arrived, so the claims of a test really are in flight together. */
+function claimBarrier(count: number) {
+  let arrived = 0;
+  let release = () => {};
+  const all = new Promise<void>(resolve => { release = resolve; });
+  // A test that never reaches the count ends by itself instead of hanging on the barrier.
+  setTimeout(release, 5_000).unref?.();
+  return async () => {
+    arrived += 1;
+    if (arrived >= count) release();
+    await all;
+  };
+}
+
+/** The stores, with every upload claim waiting for the others of the test before it is made. */
+function racingClaims(stores: ConversationStores, arrive: () => Promise<void>): ConversationStores {
+  return {
+    ...stores,
+    uploads: {
+      ...stores.uploads,
+      claimChat: async (uploadId, chatId) => {
+        await arrive();
+        return await stores.uploads.claimChat(uploadId, chatId);
+      },
+    },
+  };
+}
+
+test('a queued edit another replica drops before the save does not lock its draft upload (OPEND-6430)', () => fixture(async store => {
+  const conversations = sharedConversations();
+  setConversationStores(store.directory, conversations.replica('replica-a'));
+  const service = new SuperAgentConversations(store);
+  try {
+    const editing = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+    const other = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+    const draft = await service.saveUploadedFile('draft.txt', Buffer.from('draft notes'), 'text/plain');
+    assert.equal((await service.uploadMeta(draft.id))?.chatId, undefined, 'an upload without a conversation is a draft');
+    const queueId = (await service.enqueueMessage(editing.id, { requestId: 'req-edit-1', text: 'Draft without the file' }))
+      .queuedMessages?.[0]?.id;
+    const otherQueueId = (await service.enqueueMessage(other.id, { requestId: 'req-other-1', text: 'Draft without the file' }))
+      .queuedMessages?.[0]?.id;
+    assert.ok(queueId && otherQueueId);
+
+    // The queued message is gone before this edit's save lands, so the edit cannot be saved at all.
+    conversations.beforeSave.push(() => conversations.saveElsewhere(editing.id, saved => {
+      saved.queuedMessages = saved.queuedMessages?.filter(item => item.id !== queueId);
+    }));
+    await assert.rejects(
+      service.updateQueuedMessage(editing.id, queueId!, { text: 'Send the draft', attachments: [draft] }),
+      /Queued message is no longer pending|CHAT_SAVE_CONFLICT/,
+    );
+    assert.equal((await service.uploadMeta(draft.id))?.chatId, undefined, 'a rejected edit claims no draft upload');
+    assert.equal(
+      conversations.stored(editing.id).queuedMessages?.some(item => item.id === queueId) ?? false,
+      false,
+      'the queued message another replica removed stays removed',
+    );
+
+    // The person moves the same draft into the other conversation, which is still allowed to claim it.
+    await service.updateQueuedMessage(other.id, otherQueueId!, { text: 'Send the draft here', attachments: [draft] });
+    assert.equal((await service.uploadMeta(draft.id))?.chatId, other.id, 'the draft is attachable elsewhere after the failed edit');
+  } finally {
+    await service.close();
+  }
+}));
+
+test('two conversations claiming one draft upload at once: one wins and the other is refused (OPEND-6430)', () => fixture(async store => {
+  const conversations = sharedConversations();
+  const arrive = claimBarrier(2);
+  setConversationStores(store.directory, racingClaims(conversations.replica('replica-a'), arrive));
+  const replicaA = new SuperAgentConversations(store);
+  setConversationStores(store.directory, racingClaims(conversations.replica('replica-b'), arrive));
+  const replicaB = new SuperAgentConversations(store);
+  try {
+    const chatA = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+    const chatB = await replicaA.create({ engine: 'codex', permissionMode: 'on-request' });
+    const draft = await replicaA.saveUploadedFile('shared.txt', Buffer.from('one file, two conversations'), 'text/plain');
+
+    // Both replicas queue a message with the same draft upload; both claims are in flight before either is made.
+    const settle = (run: Promise<unknown>) => run.then(() => 'queued' as const, (error: unknown) => error);
+    const outcomes = await Promise.all([
+      settle(replicaA.enqueueMessage(chatA.id, { requestId: 'req-a-1', text: 'Use it here', attachments: [draft] })),
+      settle(replicaB.enqueueMessage(chatB.id, { requestId: 'req-b-1', text: 'Use it there', attachments: [draft] })),
+    ]);
+    const winner = outcomes.findIndex(outcome => outcome === 'queued');
+    assert.equal(outcomes.filter(outcome => outcome === 'queued').length, 1, 'exactly one conversation claims the draft');
+    const refused = outcomes[1 - winner];
+    assert.ok(
+      refused instanceof CloudTurnError && refused.status === 409 && refused.code === 'ATTACHMENT_CHAT_MISMATCH',
+      'the claim that lost reports the draft as another conversation\'s',
+    );
+    const winnerId = winner === 0 ? chatA.id : chatB.id;
+    const loserId = winner === 0 ? chatB.id : chatA.id;
+    assert.equal((await replicaA.uploadMeta(draft.id))?.chatId, winnerId, 'the winner keeps the draft');
+    assert.equal((await replicaA.get(loserId)).queuedMessages?.length ?? 0, 0, 'the refused message is not left queued');
+
+    // The losing claim never overwrites the winner: that conversation cannot take the draft afterwards either.
+    await assert.rejects(
+      replicaA.enqueueMessage(loserId, { requestId: 'req-loser-2', text: 'Try the draft again', attachments: [draft] }),
+      (error: unknown) => error instanceof CloudTurnError && error.code === 'ATTACHMENT_CHAT_MISMATCH',
+    );
+    assert.equal((await replicaA.uploadMeta(draft.id))?.chatId, winnerId, 'the winner\'s conversation is unchanged');
+
+    // The upload record itself refuses the second claim, not only the queue in front of it.
+    const direct = await replicaA.saveUploadedFile('direct.txt', Buffer.from('claimed once'), 'text/plain');
+    const claims = await Promise.all([
+      conversations.replica('replica-a').uploads.claimChat(direct.id, 'chat-one'),
+      conversations.replica('replica-b').uploads.claimChat(direct.id, 'chat-two'),
+    ]);
+    assert.deepEqual([...claims].sort(), ['claimed', 'conflict'], 'one claim binds the upload and the other is refused');
+    const boundTo = claims[0] === 'claimed' ? 'chat-one' : 'chat-two';
+    assert.equal(
+      (await conversations.replica('replica-a').uploads.read(direct.id))?.chatId,
+      boundTo,
+      'the refused claim never overwrites the winner',
+    );
+  } finally {
+    await replicaA.close();
+    await replicaB.close();
+  }
+}));

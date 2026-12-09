@@ -20,6 +20,7 @@ import type {
   WebPageState,
 } from '../../../shared/browser';
 import {
+  designEditorHref,
   designRoutes,
   designViewports,
   type DesignViewportId,
@@ -1222,7 +1223,7 @@ export interface GameFeedPaneBridge {
 }
 
 function matchCurrentFeedGame(artifact: SuperAgentArtifact, game?: GameCard | null) {
-  if (!game || (game.id !== artifact.projectId && artifact.id !== `game:${game.id}`)) return null;
+  if (!game || (game.id !== artifact.projectId && artifact.id !== `game:${game.id}` && !artifact.id.startsWith(`game:${game.id}@`))) return null;
   const publication = gameTrialPublication(artifact.url);
   return !publication || game.templatePublicationId === publication ? game : null;
 }
@@ -2676,7 +2677,7 @@ export function ArtifactBrowserPane({
   onClosePane: () => void;
   onAttachArtifact: (artifact: SuperAgentArtifact) => void;
   onSendGamePrompt?: (artifact: SuperAgentArtifact, prompt: string) => Promise<boolean>;
-  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides) => void | Promise<GameCard | null | void>;
+  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string) => void | Promise<GameCard | null | void>;
   pendingDeployArtifactId?: string | null;
   onConsumeDeployRequest?: () => void;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
@@ -3028,15 +3029,15 @@ export function ArtifactBrowserPane({
     bundledMatch?.multiplayer || gameMeta?.multiplayer || isMultiplayerGameArtifact(activeArtifact)
   ));
   const activeGameId = activeArtifact?.kind === 'game-project'
-    ? (activeArtifact.projectId || (activeArtifact.id.startsWith('game:') ? activeArtifact.id.slice('game:'.length) : activeArtifact.id))
+    ? (activeArtifact.projectId || (activeArtifact.id.startsWith('game:') ? activeArtifact.id.slice('game:'.length).split('@')[0] : activeArtifact.id))
     : '';
   const isPlayOnlyExternalGame = Boolean(activeGameId && isExternalEmbedRemixBlocked(activeGameId));
   const trialPin = requestedPublication
     ?? (gameFeed?.currentGame?.id === activeGameProjectId ? gameFeed?.currentGame?.templatePublicationId : undefined)
     ?? gameMeta?.game?.templatePublicationId;
   const toolbarGameAction = isGameTrial && !isMultiplayerGame && !isPlayOnlyExternalGame && onUseGameInAgent
-    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides) => overrides
-      ? onUseGameInAgent(artifact, trialPin, overrides)
+    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string) => overrides
+      ? onUseGameInAgent(artifact, trialPin, overrides, firstPrompt)
       : trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact)
     : undefined;
 
@@ -3603,7 +3604,9 @@ export function ArtifactBrowserPane({
     : undefined;
   const externalHref = activeArtifact
     ? activeArtifact.kind === 'design-project' && activeArtifact.projectId
-      ? designRoutes.raw(activeArtifact.projectId, activeArtifact.entry || 'index.html')
+      // The cloud serves project pages only on the isolated preview origin, under a short-lived token, so the
+      // project opens in its editor there instead.
+      ? cloud ? designEditorHref(activeArtifact.projectId) : designRoutes.raw(activeArtifact.projectId, activeArtifact.entry || 'index.html')
       : activeArtifact.kind === 'game-project'
         ? activeArtifact.projectId
           ? gameTrialPath(activeArtifact.projectId, isGameTrial ? trialPin : undefined)
@@ -3944,6 +3947,7 @@ export function ArtifactBrowserPane({
       targetId={activeArtifact.kind === 'game-project' ? gameCloudTarget!.targetId : activeArtifact.projectId!}
       embedUrl={gameCloudTarget?.embedUrl}
       revision={gameCloudTarget?.revision}
+      pinRevision={Boolean(gameCloudTarget?.revision)}
       filePath={activeArtifact.kind === 'game-project' ? gameCloudTarget?.filePath : activeArtifact.entry}
       title={activeArtifact.title}
       triggerClassName={hasTrialActionRail ? 'om-gf-action-btn' : 'om-sa-share-trigger'}
@@ -5314,7 +5318,7 @@ export function ArtifactBrowserPane({
             reloadKey={reloadKey}
             feedRail={hasTrialActionRail}
             audio={{ muted: gameAudioMuted, volume: gameAudioVolume }}
-            onMakeMine={toolbarGameAction ? overrides => toolbarGameAction(activeArtifact, overrides) : undefined}
+            onMakeMine={toolbarGameAction ? (overrides, firstPrompt) => toolbarGameAction(activeArtifact, overrides, firstPrompt) : undefined}
             onSendPrompt={onSendGamePrompt ? prompt => onSendGamePrompt(activeArtifact, prompt) : undefined}
             onShare={() => openGameShareFromRemix(viewerRef.current?.querySelector<HTMLButtonElement>('.om-sa-share-trigger'))}
             onSignIn={() => void startDirectAccountSignIn('game_remix_signin', onOpenAccountSettings)}

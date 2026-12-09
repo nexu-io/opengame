@@ -52,7 +52,7 @@ export class MotionWebPublishService {
     return this.deps.source(auth, isUuid(id) ? id.toLowerCase() : id);
   }
 
-  async status(auth: AuthContext, id: string): Promise<WebPublishStatusResponse> {
+  async status(auth: AuthContext, id: string, _revision?: string): Promise<WebPublishStatusResponse> {
     const project = await this.project(auth, id);
     const row = await this.deps.store.byGame(publicationKey(auth, id));
     checkOwner(row, auth);
@@ -79,7 +79,7 @@ export class MotionWebPublishService {
     };
   }
 
-  async approvalSelection(auth: AuthContext, id: string, mode: WebPublishMode | 'stop') {
+  async approvalSelection(auth: AuthContext, id: string, mode: WebPublishMode | 'stop', _pinnedRevision?: string) {
     const project = await this.project(auth, id, true);
     const row = await this.deps.store.byGame(publicationKey(auth, id));
     checkOwner(row, auth);
@@ -87,7 +87,7 @@ export class MotionWebPublishService {
     return { digest: cloudPublicationDigest(row), revision, publication: row ? publicationRecord({ ...row, status: 'published' }, 'motion', this.origin, id).url ?? undefined : undefined };
   }
 
-  async change(auth: AuthContext, id: string, mode: WebPublishMode | 'stop', expectedRevision?: string, expectedPublication?: string) {
+  async change(auth: AuthContext, id: string, mode: WebPublishMode | 'stop', expectedRevision?: string, expectedPublication?: string, _options?: { pinRevision?: boolean }) {
     const project = await this.project(auth, id, true);
     const key = publicationKey(auth, id);
     const freeze = mode === 'publish' || mode === 'new_link';

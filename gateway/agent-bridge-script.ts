@@ -1238,7 +1238,7 @@ async function runMcpRelay() {
     } else if (msg.method === 'tools/list') {
       reply({ jsonrpc: '2.0', id: msg.id, result: { tools: tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) } });
     } else if (msg.method === 'tools/call') {
-      const toolName = String(msg.params?.name || '').replace(/^mcp__openmotion__/, '');
+      const toolName = String(msg.params?.name || '').replace(/^mcp_+(?:openmotion|opengame|opendesign)_+/, '');
       const toolArgs = msg.params?.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {};
       try {
         const res = await fetch(\`\${serverUrl}\${API_PREFIX}/bridge/tool-call\`, {
@@ -1247,11 +1247,51 @@ async function runMcpRelay() {
           body: JSON.stringify({ runId, callId: String(msg.id), tool: toolName, arguments: toolArgs }),
         });
         const data = await res.json();
+        const verifyParams = toolArgs.params && typeof toolArgs.params === 'object' ? toolArgs.params : {};
+        const hasDesignVerifyOpts = toolArgs.viewports !== undefined || toolArgs.steps !== undefined || toolArgs.checkExportedPptx !== undefined || toolArgs.exportId !== undefined || verifyParams.viewports !== undefined || verifyParams.steps !== undefined || verifyParams.checkExportedPptx !== undefined || verifyParams.exportId !== undefined;
+        const isVisualVerify = (toolName === 'opendesign_verify' && ((toolArgs.studio === 'game' && toolArgs.verifier === 'playtest') || (toolArgs.studio === 'design' && (toolArgs.verifier === 'verify' || hasDesignVerifyOpts))))
+          || toolName === 'openmotion_game_playtest'
+          || toolName === 'openmotion_design_verify';
+        const toBridgeMcpContent = payload => {
+          if (payload && payload.error) return [{ type: 'text', text: String(payload.error) }];
+          const items = Array.isArray(payload && payload.contentItems) ? payload.contentItems : [];
+          if (!items.length) return [{ type: 'text', text: JSON.stringify((payload && payload.structuredContent) ?? {}) }];
+          const maxImages = isVisualVerify ? 1 : Infinity;
+          let imageCount = 0;
+          const blocks = [];
+          const dataUriRe = /^data:([a-z0-9.+-]+\\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\\s]+)$/i;
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            if (item.type === 'image' || item.type === 'inputImage') {
+              if (imageCount >= maxImages) continue;
+              if (typeof item.mimeType === 'string' && typeof item.data === 'string' && item.data.length > 0) {
+                blocks.push({ type: 'image', mimeType: item.mimeType, data: item.data });
+                imageCount++;
+              } else if (typeof item.imageUrl === 'string') {
+                const match = dataUriRe.exec(item.imageUrl.trim());
+                if (match) {
+                  blocks.push({ type: 'image', mimeType: match[1].toLowerCase(), data: match[2].replace(/\\s+/g, '') });
+                  imageCount++;
+                }
+              }
+            } else if (item.type === 'audio' || item.type === 'inputAudio') {
+              if (typeof item.mimeType === 'string' && typeof item.data === 'string' && item.data.length > 0) {
+                blocks.push({ type: 'audio', mimeType: item.mimeType, data: item.data });
+              } else if (typeof item.audioUrl === 'string') {
+                const match = dataUriRe.exec(item.audioUrl.trim());
+                if (match) blocks.push({ type: 'audio', mimeType: match[1].toLowerCase(), data: match[2].replace(/\\s+/g, '') });
+              }
+            } else if (typeof item.text === 'string') {
+              blocks.push({ type: 'text', text: item.text });
+            }
+          }
+          return blocks.length ? blocks : [{ type: 'text', text: JSON.stringify((payload && payload.structuredContent) ?? {}) }];
+        };
         reply({
           jsonrpc: '2.0',
           id: msg.id,
           result: {
-            content: [{ type: 'text', text: data.error || JSON.stringify(data.structuredContent ?? {}) }],
+            content: toBridgeMcpContent(data),
             ...(data.structuredContent !== undefined ? { structuredContent: data.structuredContent } : {}),
             ...(!res.ok || data.ok === false ? { isError: true } : {}),
           },

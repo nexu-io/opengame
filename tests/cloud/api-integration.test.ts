@@ -35,6 +35,7 @@ import {
   verifyPreviewToken,
 } from '../../src/auth/preview-token.ts';
 import { extractGamePreviewToken } from '../../src/auth/game-preview-token.ts';
+import { signDesignPreviewToken } from '../../src/auth/design-preview-token.ts';
 import { InMemoryGameInteractionStore } from '../../src/services/game-interaction-service.ts';
 import { InMemoryGameProjectReadPort } from '../../src/services/game-search-service.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
@@ -7869,5 +7870,77 @@ describe('Cloud API Entrypoint — Motion active-turn soft lock (OPEND-6424)', (
     const status = await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`);
     assert.equal(status.status, 200);
     assert.equal(((await status.json()) as { activeAgentTurn: unknown }).activeAgentTurn, null);
+  });
+});
+
+describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
+  const MAIN_ORIGIN = 'https://motion.example.test';
+  const PREVIEW_ORIGIN = 'https://preview.example.test';
+  const PROJECT_ID = '11111111-2222-4333-8444-555555555555';
+  const OTHER_PROJECT_ID = '11111111-2222-4333-8444-666666666666';
+  const designConfig = {
+    AUTH_MODE: 'dev',
+    APP_PUBLIC_ORIGIN: MAIN_ORIGIN,
+    PREVIEW_PUBLIC_ORIGIN: PREVIEW_ORIGIN,
+    APP_DATA_DIR: '/tmp/workspace-data',
+  };
+
+  it('serves project files only on the isolated preview origin with a token for that project', async () => {
+    setGameShelfForTesting({} as never);
+    try {
+      const { app } = createApiFixture({ config: designConfig });
+      const secret = resolvePreviewTokenSecret(makeConfig(designConfig));
+      const raw = (projectId: string, token: string) =>
+        `${PREVIEW_ORIGIN}/motion-api/design/raw/${projectId}/~t/${encodeURIComponent(token)}/index.html`;
+
+      const forged = await app.request(raw(PROJECT_ID, 'om_dpt_forged.sig'));
+      assert.equal(forged.status, 401);
+      assert.equal(forged.headers.get('set-cookie'), null);
+      const otherToken = signDesignPreviewToken({ projectId: OTHER_PROJECT_ID, workspaceId: PROJECT_ID, userId: PROJECT_ID }, secret).token;
+      assert.equal((await app.request(raw(PROJECT_ID, otherToken))).status, 401, 'a token reads only its own project');
+      const expired = signDesignPreviewToken({ projectId: PROJECT_ID, workspaceId: PROJECT_ID, userId: PROJECT_ID, nowMs: Date.now() - 2 * 3600_000 }, secret).token;
+      assert.equal((await app.request(raw(PROJECT_ID, expired))).status, 401, 'an expired token is refused');
+
+      // The app origin never serves project pages, and the routes that need a headless browser or the person's own
+      // computer stay deferred.
+      for (const [method, url] of [
+        ['GET', `/motion-api/design/raw/${PROJECT_ID}/index.html`],
+        ['GET', `/motion-api/design/projects/${PROJECT_ID}/comments/${OTHER_PROJECT_ID}/preview`],
+        ['POST', `/motion-api/design/projects/${PROJECT_ID}/verify`],
+        ['POST', '/motion-api/design/import'],
+      ] as const) {
+        const res = await app.request(`${MAIN_ORIGIN}${url}`, { method });
+        assert.equal(res.status, 501, `expected 501 for ${method} ${url}`);
+        assert.equal(((await res.json()) as { code: string }).code, 'FEATURE_DEFERRED_P2');
+      }
+      // Project routes the cloud serves go to the per-person service (the bridge needs the native request here).
+      for (const [method, url] of [
+        ['GET', '/motion-api/design/projects'],
+        ['POST', `/motion-api/design/projects/${PROJECT_ID}/write`],
+        ['POST', `/motion-api/design/projects/${PROJECT_ID}/import-asset`],
+        ['GET', `/motion-api/design/projects/${PROJECT_ID}/comments`],
+        ['PATCH', `/motion-api/design/projects/${PROJECT_ID}/comments/${OTHER_PROJECT_ID}`],
+        ['POST', `/motion-api/design/projects/${PROJECT_ID}/export`],
+        ['GET', `/motion-api/design/projects/${PROJECT_ID}/exports/${OTHER_PROJECT_ID}`],
+      ] as const) {
+        const res = await app.request(`${MAIN_ORIGIN}${url}`, { method });
+        assert.equal(res.status, 503, `expected the bridge for ${method} ${url}`);
+        assert.equal(((await res.json()) as { code: string }).code, 'CLOUD_BRIDGE_UNAVAILABLE');
+      }
+    } finally {
+      setGameShelfForTesting(undefined);
+    }
+  });
+
+  it('stays deferred without the isolated preview origin', async () => {
+    setGameShelfForTesting({} as never);
+    try {
+      const { app } = createApiFixture({ config: { ...designConfig, PREVIEW_PUBLIC_ORIGIN: undefined } });
+      const res = await app.request(`${MAIN_ORIGIN}/motion-api/design/projects`);
+      assert.equal(res.status, 501);
+      assert.equal(((await res.json()) as { code: string }).code, 'FEATURE_DEFERRED_P2');
+    } finally {
+      setGameShelfForTesting(undefined);
+    }
   });
 });

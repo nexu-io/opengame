@@ -373,9 +373,25 @@ export type ArtifactDeliverableCardProps = {
  * Motion video, media asset, Brand Kit, or web page) straight into Preview/Play,
  * OpenDesign Cloud deploy & sharing, or direct export/download.
  */
-function withRevisionQuery(url: string, revision?: string): string {
-  if (!revision || /[?&]rev=/.test(url)) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}rev=${encodeURIComponent(revision)}`;
+function withGameCoverQuery(url: string, pinnedRevision?: string, cacheBuster?: string): string {
+  const isRelative = url.startsWith('/');
+  if (!isRelative && !/^https?:/i.test(url)) return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url, 'http://studio.local');
+  } catch {
+    return url;
+  }
+  const isPlayAsset = /^\/(?:motion-api|cloud-api|api)\/games\/[^/]+\/play(?:\/|$)/.test(parsed.pathname);
+  if (!isPlayAsset) return url;
+  if (pinnedRevision && !parsed.searchParams.has('revision') && !parsed.searchParams.has('rev')) {
+    parsed.searchParams.set('revision', pinnedRevision);
+  }
+  if (cacheBuster && cacheBuster !== pinnedRevision && !parsed.searchParams.has('updatedAt')) {
+    // `/play/*` interprets `rev`/`revision` as a Shelf file revision; use `updatedAt` for cache-busting.
+    parsed.searchParams.set('updatedAt', cacheBuster);
+  }
+  return isRelative ? `${parsed.pathname}${parsed.search}${parsed.hash}` : parsed.href;
 }
 
 function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
@@ -389,13 +405,14 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
   };
 
   if (artifact.kind === 'game-project') {
+    const pinnedRevision = resolveGameCloudTarget(artifact)?.revision;
     if (artifact.previewUrl) {
-      pushUnique(withRevisionQuery(artifact.previewUrl, artifact.revision));
+      pushUnique(withGameCoverQuery(artifact.previewUrl, pinnedRevision, artifact.revision));
     }
     if (artifact.projectId) {
       const base = `/motion-api/games/${encodeURIComponent(artifact.projectId)}/play`;
-      pushUnique(withRevisionQuery(`${base}/assets/cover.png`, artifact.revision));
-      pushUnique(withRevisionQuery(`${base}/cover.webp`, artifact.revision));
+      pushUnique(withGameCoverQuery(`${base}/assets/cover.png`, pinnedRevision, artifact.revision));
+      pushUnique(withGameCoverQuery(`${base}/cover.webp`, pinnedRevision, artifact.revision));
     }
     return candidates;
   }
@@ -663,6 +680,7 @@ export function ArtifactDeliverableCard({
           targetId={cloudTarget.targetId}
           embedUrl={cloudTarget.embedUrl}
           revision={cloudTarget.revision}
+          pinRevision={Boolean(cloudTarget.revision)}
           filePath={cloudTarget.filePath}
           title={artifact.title}
           revisionKey={artifact.revision ?? String(artifact.updatedAt)}

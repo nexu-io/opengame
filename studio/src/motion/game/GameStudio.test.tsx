@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameCard, GameCreated } from '../../../../shared/game-contract';
 import type { AccountSummary } from '../../../../shared/provider-directory';
@@ -317,6 +318,45 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     });
     expect(document.querySelector('[data-testid="balance-gate-dialog"]')).not.toBeNull();
     expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('in the cloud, sends the brief and its options to the Agent instead of creating a game first', async () => {
+    const posts: string[] = [];
+    customFetchHandler = (url, method) => {
+      if (method === 'POST') posts.push(url);
+      return null;
+    };
+    setCachedCloudDisklessMode(true);
+    try {
+      const chrome = makeChrome();
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <WorkspaceChromeContext.Provider value={chrome}>
+              <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+      const textarea = container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Dodge falling stars');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!.click();
+      });
+      await flushUi();
+      expect(posts.filter(url => url === '/cloud-api/games')).toEqual([]);
+      // The chosen options travel in the text too: a handoff queued before the Agent is ready keeps only the text.
+      expect(chrome.openInSuperAgent).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: expect.stringMatching(/Shooter.*Dodge falling stars/), mode: 'game', newChat: true, autoSend: true,
+        contextTags: expect.arrayContaining([expect.objectContaining({ kind: 'mode' }), expect.objectContaining({ kind: 'param' })]),
+      }));
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
   });
 
   it('opens the sign-in modal on real HTTP 401 AUTH_REQUIRED, refreshes billing via useAccountSignIn to reveal Free plan gate, and retries create', async () => {

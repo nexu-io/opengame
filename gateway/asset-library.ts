@@ -113,8 +113,11 @@ export class AssetLibrary {
     }
     if (input.references !== undefined && !Array.isArray(input.references)) throw new Error('Asset references must be an array');
     for (const reference of input.references ?? []) {
-      if (!reference || typeof reference !== 'object' || Array.isArray(reference) || Object.keys(reference).some(key => !['assetId', 'versionId'].includes(key))
+      if (!reference || typeof reference !== 'object' || Array.isArray(reference) || Object.keys(reference).some(key => !['assetId', 'versionId', 'role'].includes(key))
         || !libraryId(reference.assetId) || !libraryId(reference.versionId)) throw new Error('Invalid asset reference (expected { assetId, versionId })');
+      if (reference.role !== undefined && !['first_frame', 'last_frame', 'reference'].includes(reference.role)) {
+        throw new Error('Invalid asset reference role (expected first_frame, last_frame, or reference)');
+      }
       await this.resolve(reference);
     }
   }

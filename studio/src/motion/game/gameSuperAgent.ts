@@ -88,13 +88,11 @@ export function toGameResourceAttachment(game: GameCard, displayTitle: string): 
 }
 
 export function buildGameContextTags(
-  game: Pick<GameCard, 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer'> & { playableAd?: boolean },
+  game: { [K in 'genre' | 'style' | 'setting' | 'orientation' | 'multiplayer']?: GameCard[K] | null } & { playableAd?: boolean },
   t: (text: string) => string,
 ): SuperAgentContextTag[] {
-  const tags: SuperAgentContextTag[] = [
-    { kind: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent' },
-    { kind: 'param', label: t(genreLabels[game.genre]) },
-  ];
+  const tags: SuperAgentContextTag[] = [{ kind: 'mode', label: t('Game'), icon: 'gamepad-line', tone: 'agent' }];
+  if (game.genre) tags.push({ kind: 'param', label: t(genreLabels[game.genre]) });
   if (game.style) tags.push({ kind: 'param', label: t(styleLabels[game.style]) });
   if (game.setting) tags.push({ kind: 'param', label: t(worldSettingLabels[game.setting]) });
   tags.push({ kind: 'param', label: game.orientation === 'portrait' ? '9:16' : '16:9' });

@@ -261,17 +261,45 @@ describe("Studio entry shell dependency boundary", () => {
     }
   });
 
-  it("keeps ExploreStudios decoupled from heavy ModelHub showcase catalogs", () => {
+  it("keeps ExploreStudios, HomeLanding, and BriefStep decoupled from heavy ModelHub showcase catalogs", () => {
     const explore = path.resolve(studioSrcDir, "motion/ExploreStudios.tsx");
-    const graph = collectStaticImportGraph(explore);
-    expect(graph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridayHero.tsx"))).toBe(true);
-    expect(graph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridaySpotlight.tsx"))).toBe(true);
+    const exploreGraph = collectStaticImportGraph(explore);
+    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridayHero.tsx"))).toBe(true);
+    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridaySpotlight.tsx"))).toBe(true);
     for (const heavyModule of [
       "motion/modelHubs.ts",
       "motion/gemini4Videos.ts",
       "motion/model-hubs/curatedCases.ts",
+      "motion/model-hubs/nanoBanana3Cases.ts",
+      "motion/model-hubs/happywanCases.ts",
     ]) {
-      expect(graph.files.has(path.resolve(studioSrcDir, heavyModule)), `ExploreStudios must not statically import ${heavyModule}`).toBe(false);
+      expect(exploreGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `ExploreStudios must not statically import ${heavyModule}`).toBe(false);
+    }
+
+    const homeLanding = path.resolve(studioSrcDir, "motion/HomeLanding.tsx");
+    const homeGraph = collectStaticImportGraph(homeLanding);
+    expect(homeGraph.files.has(path.resolve(studioSrcDir, "motion/modelHubCards.ts"))).toBe(true);
+    expect(homeGraph.files.has(path.resolve(studioSrcDir, "motion/HorizontalRail.tsx"))).toBe(true);
+    for (const heavyModule of [
+      "motion/modelHubs.ts",
+      "motion/gemini4Videos.ts",
+      "motion/model-hubs/curatedCases.ts",
+      "motion/model-hubs/nanoBanana3Cases.ts",
+      "motion/model-hubs/happywanCases.ts",
+    ]) {
+      expect(homeGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `HomeLanding must not statically import ${heavyModule}`).toBe(false);
+    }
+
+    const briefStep = path.resolve(studioSrcDir, "scenario/steps/BriefStep.tsx");
+    const briefGraph = collectStaticImportGraph(briefStep);
+    expect(briefGraph.files.has(path.resolve(studioSrcDir, "motion/gemini4Spotlight.ts"))).toBe(true);
+    for (const heavyModule of [
+      "motion/modelHubs.ts",
+      "motion/model-hubs/curatedCases.ts",
+      "motion/model-hubs/nanoBanana3Cases.ts",
+      "motion/model-hubs/happywanCases.ts",
+    ]) {
+      expect(briefGraph.files.has(path.resolve(studioSrcDir, heavyModule)), `BriefStep must not statically import ${heavyModule}`).toBe(false);
     }
   });
 
@@ -307,6 +335,7 @@ describe("Studio entry shell dependency boundary", () => {
     const [
       { cinemaTemplates },
       { modelHubs },
+      { modelHubCards },
       { scenarioCategories, scenarioDefinitions },
       { scenarioStudio },
       { blackFridaySkillIds },
@@ -315,12 +344,24 @@ describe("Studio entry shell dependency boundary", () => {
     ] = await Promise.all([
       import("./motion/cinemaTemplates"),
       import("./motion/modelHubs"),
+      import("./motion/modelHubCards"),
       import("../../shared/scenarios"),
       import("./scenario/scenarioStudios"),
       import("../../shared/black-friday-collection"),
       import("./motion/sceneShowcase"),
       import("./motion/skillCoverMedia"),
     ]);
+
+    expect(modelHubCards).toEqual(
+      modelHubs.map((hub) => ({
+        id: hub.id,
+        ...(hub.kind ? { kind: hub.kind } : {}),
+        title: hub.title,
+        latestModel: hub.latestModel,
+        vendor: hub.vendor,
+        poster: hub.poster,
+      })),
+    );
 
     expect(routingMeta.CINEMA_TEMPLATE_SCENES).toEqual(
       Object.fromEntries(cinemaTemplates.map((tpl) => [tpl.id, tpl.scene])),

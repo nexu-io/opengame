@@ -8,14 +8,39 @@ function invalid(message: string): never {
   throw Object.assign(new Error(message), { status: 400 });
 }
 
-function imageBytes(value: string) {
-  const data = /^data:image\/(?:jpeg|png|webp);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(value)?.[1];
-  if (!data || data.length > 4 * 1024 * 1024) invalid('Invalid remix image');
-  const bytes = Buffer.from(data, 'base64');
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+/** A picture the Agent generated into the copy's own files (Pilot `generate_media` writes under `assets/`). */
+const generatedImage = /^assets\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:png|webp|jpe?g)$/i;
+/** Drafts the Agent drew only for the remix settings: saving moves them into remix-assets/ instead of leaving a copy. */
+const remixDraft = /^assets\/remix\//;
+
+function checkedImage(bytes: Buffer) {
   if (!bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) &&
       !bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) &&
       !(bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP')) invalid('Invalid remix image format');
   return bytes;
+}
+
+function imageBytes(value: string) {
+  const data = /^data:image\/(?:jpeg|png|webp);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(value)?.[1];
+  if (!data) invalid('Invalid remix image');
+  // Bound the base64 text before decoding, then apply the same limit as generated files to the decoded bytes.
+  if (data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4) invalid('Remix image is larger than 4 MiB');
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.length > MAX_IMAGE_BYTES) invalid('Remix image is larger than 4 MiB');
+  return checkedImage(bytes);
+}
+
+async function generatedImageBytes(path: string, files: RemixFiles) {
+  let bytes: Buffer;
+  try {
+    bytes = await files.read(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as { status?: number }).status === 404) invalid('Unknown remix image ' + path);
+    throw error;
+  }
+  if (bytes.length > MAX_IMAGE_BYTES) invalid('Remix image is larger than 4 MiB: ' + path);
+  return checkedImage(bytes);
 }
 
 export function remixSelectionInput(raw: unknown): GameCustomization {
@@ -72,14 +97,21 @@ export function obsoleteRemixAssetPaths(previous?: GameRemixState, next?: GameRe
   return managedAssets(previous).filter(src => !kept.has(src));
 }
 
-async function materialize(value: string, files: RemixFiles, retained?: string, presets: string[] = []) {
-  if (value.startsWith('data:')) {
-    const bytes = imageBytes(value);
+/**
+ * Stores a picture under remix-assets/ by content: an upload (data URL) or a picture the Agent generated into the
+ * copy's assets/. Template pictures and the copy's current remix pictures are referenced as they are.
+ */
+async function materialize(value: string, files: RemixFiles, drafts: Set<string>, retained?: string, presets: string[] = []) {
+  const generated = value !== retained && !presets.includes(value) && generatedImage.test(value);
+  if (value.startsWith('data:') || generated) {
+    const bytes = generated ? await generatedImageBytes(value, files) : imageBytes(value);
+    if (generated && remixDraft.test(value)) drafts.add(value);
     const ext = bytes[0] === 0x89 ? 'png' : bytes[0] === 0xff ? 'jpg' : 'webp';
     const name = 'remix-assets/' + digest(bytes) + '.' + ext;
     if (name !== retained) await files.write(name, bytes);
     return name;
   }
+  if (value.startsWith('/')) invalid('Remix images are paths inside the game, such as assets/remix/scene.png: ' + value);
   if (!validAsset.test(value) || !(value === retained || presets.includes(value))) invalid('Unknown remix image');
   await files.read(value);
   return value;
@@ -129,6 +161,7 @@ export async function applyRemixSelection(
     if (!param || value < param.min || value > param.max) invalid('Invalid value for remix parameter ' + key);
   }
   const assets: Record<string, GameRemixAssetOverride> = Object.create(null);
+  const drafts = new Set<string>();
   let hero = options.hero;
   for (const [name, value] of Object.entries(options.images ?? {})) {
     if (options.agentHero && name === spec.heroAsset) continue;
@@ -139,11 +172,13 @@ export async function applyRemixSelection(
     }
     const part = spec.themeAi?.parts.find(item => item.asset === name);
     if (!part) invalid('Unknown remix artwork ' + name);
-    assets[name] = { src: await materialize(value, files, previous?.assets?.[name]?.src), fit: partFit(part) };
+    assets[name] = { src: await materialize(value, files, drafts, previous?.assets?.[name]?.src), fit: partFit(part) };
   }
   if (hero && !spec.heroAsset) invalid('Unknown hero image');
-  const heroPath = hero && !options.agentHero ? await materialize(hero, files, previous?.hero,
+  const heroPath = hero && !options.agentHero ? await materialize(hero, files, drafts, previous?.hero,
     spec.skins.flatMap(item => [...(item.hero ? [item.hero] : []), ...(item.heroes ?? []).map(hero => hero.src)])) : undefined;
+  // Every picture is read; the drafts now live on under remix-assets/.
+  if (files.remove) for (const draft of drafts) await files.remove(draft);
   let state = normalizePersistedRemixState({
     skinId: options.themeId ?? skin.id, params, hero: heroPath, heroAsset: spec.heroAsset, assets, agentHero: options.agentHero,
   }) ?? undefined;

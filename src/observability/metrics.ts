@@ -31,6 +31,7 @@ const PILOT_REQUEST_OPS = new Set<string>([
   'cancel',
   'read_history',
   'list_models',
+  'mount_project',
 ]);
 
 const PILOT_GRANT_OPS = new Set<string>(['issue', 'refresh']);
@@ -98,7 +99,8 @@ export type PilotRequestOp =
   | 'wait_for_input'
   | 'cancel'
   | 'read_history'
-  | 'list_models';
+  | 'list_models'
+  | 'mount_project';
 export type BinaryOutcome = 'ok' | 'error';
 export type PilotGrantTokenOp = 'issue' | 'refresh';
 export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed';

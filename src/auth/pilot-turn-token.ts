@@ -4,14 +4,15 @@
  * For each Pilot turn OpenGame issues an access token and a refresh token and hands both to Pilot with
  * `sendInput`. Pilot sends the access token as `Authorization: Bearer` when the Agent calls OpenGame's cloud
  * MCP during that turn. The access token expires with the turn's grant (OPEND-6432), so it normally lasts the
- * whole turn; Pilot can still exchange the refresh token at `POST /oauth/token` for a new pair. Both tokens name the user, the workspace, the turn and, in a game conversation, the game
- * (OPEND-6350: a conversation without a game still gets tokens for the Motion tools). The access token is
+ * whole turn; Pilot can still exchange the refresh token at `POST /oauth/token` for a new pair. Both tokens name the user, the workspace, the conversation and the turn,
+ * not a project: the projects recorded for the conversation decide what its tool calls may touch (OPEND-6489). The access token is
  * never stored; the verifier also confirms the turn is still running, so it stops working as soon as its turn
  * ends. The refresh token carries the generation of the turn's grant (`pilot-turn-grants.ts`), which stores
  * only a hash of the current one.
  *
- * Pilot commits the sandbox changes to a new Shelf revision before each MCP call and names it in the
- * `X-Shelf-Revision` header, so the game tools read exactly what the Agent just wrote.
+ * Pilot commits the sandbox changes to new Shelf revisions before each MCP call and names them in the
+ * `X-Shelf-Revisions` header (or, for a single mounted project, `X-Shelf-Revision`), so the tools read exactly
+ * what the Agent just wrote.
  */
 import {
   signSignedTokenEnvelope,
@@ -23,8 +24,49 @@ export const PILOT_TURN_TOKEN_TYPE = 'og_pilot_turn' as const;
 export const PILOT_TURN_TOKEN_PREFIX = 'og_ptt_' as const;
 export const PILOT_TURN_REFRESH_TOKEN_TYPE = 'og_pilot_turn_refresh' as const;
 export const PILOT_TURN_REFRESH_TOKEN_PREFIX = 'og_ptr_' as const;
-/** The request header in which Pilot names the Shelf revision it committed before the MCP call. */
+/** The request header in which Pilot names the Shelf revision it committed before the MCP call (one project). */
 export const PILOT_SHELF_REVISION_HEADER = 'x-shelf-revision' as const;
+/** The request header in which Pilot names each mounted project's revision: a JSON object by Shelf project ID. */
+export const PILOT_SHELF_REVISIONS_HEADER = 'x-shelf-revisions' as const;
+
+/** The Shelf revisions Pilot committed before an MCP call: by Shelf project, or one for a single mounted project. */
+export type PilotShelfRevisions = { byProject?: Readonly<Record<string, string>>; single?: string };
+
+const SHELF_REVISION = /^\S{1,200}$/;
+const SHELF_PROJECT = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
+const MAX_REVISIONS = 64;
+
+/**
+ * Reads both revision headers. Returns undefined when neither is sent and null when either is malformed: the
+ * revisions header must be a JSON object of Shelf project IDs to revisions.
+ */
+export function readPilotShelfRevisions(headers: { get(name: string): string | null }): PilotShelfRevisions | null | undefined {
+  const rawSingle = headers.get(PILOT_SHELF_REVISION_HEADER);
+  const rawMap = headers.get(PILOT_SHELF_REVISIONS_HEADER);
+  if (rawSingle === null && rawMap === null) return undefined;
+  const out: { byProject?: Record<string, string>; single?: string } = {};
+  if (rawSingle !== null) {
+    const single = rawSingle.trim();
+    if (!SHELF_REVISION.test(single)) return null;
+    out.single = single;
+  }
+  if (rawMap !== null) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawMap);
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const entries = Object.entries(parsed);
+    if (entries.length > MAX_REVISIONS) return null;
+    for (const [project, revision] of entries) {
+      if (!SHELF_PROJECT.test(project) || typeof revision !== 'string' || !SHELF_REVISION.test(revision)) return null;
+    }
+    out.byProject = Object.fromEntries(entries) as Record<string, string>;
+  }
+  return out;
+}
 const PILOT_TURN_ENVELOPE: SignedTokenEnvelopeFormat = {
   prefix: PILOT_TURN_TOKEN_PREFIX,
   keyDomain: 'opengame:pilot-turn-token:hmac-sha256:v1',
@@ -43,8 +85,6 @@ const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/;
 export interface PilotTurnClaims {
   readonly workspaceId: string;
   readonly userId: string;
-  /** The conversation's game; absent in a conversation without one, whose turns get no game tools. */
-  readonly gameId?: string;
   readonly chatId: string;
   /** The Pilot input request ID of the turn. */
   readonly turnId: string;
@@ -64,7 +104,7 @@ export interface PilotTurnTokens {
   readonly expiresIn: number;
 }
 
-type ClaimPayload = { wid: string; uid: string; gid?: string; cid: string; tid: string };
+type ClaimPayload = { wid: string; uid: string; cid: string; tid: string };
 
 type Payload = ClaimPayload & {
   typ: typeof PILOT_TURN_TOKEN_TYPE;
@@ -83,30 +123,26 @@ export function isPilotTurnToken(token: string | null | undefined): boolean {
 }
 
 function claimPayload(claims: PilotTurnClaims): ClaimPayload {
-  const ids = [claims.workspaceId, claims.userId, claims.chatId, claims.turnId];
-  if (claims.gameId !== undefined) ids.push(claims.gameId);
-  for (const value of ids) {
+  for (const value of [claims.workspaceId, claims.userId, claims.chatId, claims.turnId]) {
     if (!ID_RE.test(value)) throw new Error('Invalid Pilot turn token claim');
   }
   return {
     wid: claims.workspaceId,
     uid: claims.userId,
-    ...(claims.gameId !== undefined ? { gid: claims.gameId } : {}),
     cid: claims.chatId,
     tid: claims.turnId,
   };
 }
 
+/** Reads the claims; a `gid` left by tokens issued before OPEND-6489 is ignored. */
 function readClaims(raw: Record<string, unknown>): PilotTurnClaims | null {
-  const { wid, uid, gid, cid, tid } = raw;
+  const { wid, uid, cid, tid } = raw;
   for (const value of [wid, uid, cid, tid]) {
     if (typeof value !== 'string' || !ID_RE.test(value)) return null;
   }
-  if (gid !== undefined && (typeof gid !== 'string' || !ID_RE.test(gid))) return null;
   return {
     workspaceId: wid as string,
     userId: uid as string,
-    ...(gid !== undefined ? { gameId: gid as string } : {}),
     chatId: cid as string,
     turnId: tid as string,
   };

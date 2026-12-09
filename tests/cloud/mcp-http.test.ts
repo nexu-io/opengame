@@ -365,7 +365,7 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
         assert.equal((await invoke(name, args, actor)).structuredContent.error.code, 'FORBIDDEN');
       }
     }
-    const pilot: AuthContext = { ...auth, authMethod: 'pilot_turn', pilotTurn: { gameId: 'game-1', chatId: 'chat', turnId: 'turn' } };
+    const pilot: AuthContext = { ...auth, authMethod: 'pilot_turn', pilotTurn: { chatId: 'chat', turnId: 'turn' } };
     const pilotNames = (await rpc('tools/list', {}, pilot)).tools.map((tool: { name: string }) => tool.name);
     assert.ok(pilotNames.includes('opendesign_verify'));
     assert.ok(!pilotNames.includes(present));

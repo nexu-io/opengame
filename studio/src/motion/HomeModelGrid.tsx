@@ -123,6 +123,7 @@ export function HomeModelGrid({ active, showCampaign, onExpireCampaign, onMarkCh
   onNavigate: (target: StudioDestination) => void;
 }) {
   const { t } = useI18n();
+  const cloud = useCloudDisklessMode();
   // Resolve a restored sign-in's plan first, so the grid picks account models (billed to credits), not an API key.
   const { catalog, failed } = useMediaCatalog(active, true);
   const availableModels = catalog?.models.filter(model => {
@@ -135,7 +136,9 @@ export function HomeModelGrid({ active, showCampaign, onExpireCampaign, onMarkCh
     if (!model) return [];
     try { return [{ entry, model, target: modelDestination(model) }]; } catch { return []; }
   });
-  const hideTiles = failed || (catalog && !tiles.length);
+  // In cloud mode beside the Black Friday campaign card, wait for runnable models instead of flashing
+  // 6 empty grey skeleton tiles that collapse when the account has no runnable cloud models.
+  const hideTiles = failed || (catalog ? !tiles.length : (cloud && showCampaign));
   if (hideTiles && !showCampaign) return null;
   const open = (model: Model, target: StudioDestination, position: number) => {
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'select_model', nav_target: 'media-editor',

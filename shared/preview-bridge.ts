@@ -6,10 +6,12 @@ import type { SuperAgentBrowserAnnotation, SuperAgentResourceAttachment } from '
 
 const BRIDGE_TOKEN_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 export const PREVIEW_CAPTURE_MAX_EDGE = 1600;
-const PREVIEW_PATH_TOKEN_RE = /(\/play\/)(?:~t\/[^/\s?#)'"]+|t\/om_gpt_[^/\s?#)'"]+)(?:\/|$)/g;
-const PREVIEW_PATH_HAS_TOKEN_RE = /\/play\/(?:~t\/[^/?#]+|t\/om_gpt_[^/?#]+)(?:\/|$)/;
-const GAME_PLAY_PATH_RE = /^\/(?:motion-api|cloud-api|api)\/games\/[^/]+\/play(?:\/|$)/;
-const RAW_GAME_PREVIEW_TOKEN_RE = /\bom_gpt_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])/g;
+// Signed preview paths: a game's `/play/~t/<token>/` (or `/play/t/om_gpt_.../`) and a cloud design project's
+// `/design/raw/<id>/~t/<token>/` (OPEND-6489). Redaction keeps the prefix and drops the token segment.
+const PREVIEW_PATH_TOKEN_RE = /(\/play\/|\/design\/raw\/[^/\s?#)'"]+\/)(?:~t\/[^/\s?#)'"]+|t\/om_gpt_[^/\s?#)'"]+)(?:\/|$)/g;
+const PREVIEW_PATH_HAS_TOKEN_RE = /(?:\/play\/|\/design\/raw\/[^/?#]+\/)(?:~t\/[^/?#]+|t\/om_gpt_[^/?#]+)(?:\/|$)/;
+const PREVIEW_ROUTE_PATH_RE = /^\/(?:motion-api|cloud-api|api)\/(?:games\/[^/]+\/play|design\/raw\/[^/]+)(?:\/|$)/;
+const RAW_PREVIEW_TOKEN_RE = /\bom_(?:gpt|dpt)_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])/g;
 const CLOUDFLARE_BEACON_SCRIPT_RE = /^https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js(?:\/v[0-9a-fA-F]+)?(?:[?#]|$)/;
 
 export function isValidPreviewBridgeToken(raw: unknown): raw is string {
@@ -42,9 +44,9 @@ function stripBridgeQueryParams(input: string): string {
 }
 
 /**
- * Redact signed game preview path tokens (`/~t/om_gpt_.../` or `/t/om_gpt_.../`),
- * query tokens (`omBridge`, `gpt`), and raw `om_gpt_` strings from console messages
- * and stack traces before persisting or forwarding them to an Agent.
+ * Redact signed game and design preview path tokens (`/~t/om_gpt_.../`, `/t/om_gpt_.../` or
+ * `/design/raw/<id>/~t/om_dpt_.../`), query tokens (`omBridge`, `gpt`), and raw `om_gpt_`/`om_dpt_`
+ * strings from console messages and stack traces before persisting or forwarding them to an Agent.
  */
 export function sanitizePreviewBridgeText(text: string, isolatedOrigin?: string | null): string {
   if (!text) return text;
@@ -52,11 +54,11 @@ export function sanitizePreviewBridgeText(text: string, isolatedOrigin?: string 
   const normalizedIsolated = normalizeOrigin(isolatedOrigin);
   if (normalizedIsolated) {
     const escapedOrigin = normalizedIsolated.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(`${escapedOrigin}(?=/(?:motion-api|cloud-api|api)/games/[^/\\s]+/play(?:/|$))`, 'g'), '');
+    out = out.replace(new RegExp(`${escapedOrigin}(?=/(?:motion-api|cloud-api|api)/(?:games/[^/\\s]+/play|design/raw/[^/\\s]+)(?:/|$))`, 'g'), '');
   }
   out = out.replace(/http:\/\/opengame-preview-[a-f0-9]{24}\.localhost:\d+(?=\/(?:motion-api|cloud-api|api)\/games\/[^/\s]+\/play(?:\/|$))/gi, '');
   const withoutQueryTokens = stripBridgeQueryParams(out);
-  return withoutQueryTokens.replace(RAW_GAME_PREVIEW_TOKEN_RE, '[redacted]');
+  return withoutQueryTokens.replace(RAW_PREVIEW_TOKEN_RE, '[redacted]');
 }
 
 /**
@@ -80,7 +82,7 @@ export function sanitizePreviewPageUrl(rawUrl: string, isolatedOrigin?: string |
       isAbsolute && (
         (normalizedIsolated && parsed.origin === normalizedIsolated)
         || localGamePreviewHostPattern.test(parsed.hostname)
-        || (hadPathToken && GAME_PLAY_PATH_RE.test(parsed.pathname))
+        || (hadPathToken && PREVIEW_ROUTE_PATH_RE.test(parsed.pathname))
       ),
     );
     parsed.pathname = parsed.pathname.replace(PREVIEW_PATH_TOKEN_RE, '$1');
@@ -185,10 +187,10 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
   var MAX_CONSOLE = 200;
 
   function sanitizeText(raw) {
-    var out = String(raw || '').replace(/(\\/play\\/)(?:~t\\/[^/\\s?#)'"]+|t\\/om_gpt_[^/\\s?#)'"]+)(?:\\/|$)/g, '$1');
+    var out = String(raw || '').replace(/(\\/play\\/|\\/design\\/raw\\/[^/\\s?#)'"]+\\/)(?:~t\\/[^/\\s?#)'"]+|t\\/om_gpt_[^/\\s?#)'"]+)(?:\\/|$)/g, '$1');
     if (PARENT_ORIGIN && location && location.origin && location.origin !== 'null') {
       var escapedLoc = location.origin.replace(/[.*+?^$\{\}()|[\\]\\\\]/g, '\\\\$&');
-      out = out.replace(new RegExp(escapedLoc + '(?=\\/(?:motion-api|cloud-api|api)\\/games\\/[^/\\\\s]+\\/play(?:\\/|$))', 'g'), '');
+      out = out.replace(new RegExp(escapedLoc + '(?=\\/(?:motion-api|cloud-api|api)\\/(?:games\\/[^/\\\\s]+\\/play|design\\/raw\\/[^/\\\\s]+)(?:\\/|$))', 'g'), '');
     }
     for (var pass = 0; pass < 4; pass++) {
       var next = out.replace(/([?&])(?:omBridge|gpt)=[A-Za-z0-9_.~%-]*(&)?/g, function(_, p, amp) {
@@ -198,18 +200,18 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
       if (next === out) break;
       out = next;
     }
-    return out.replace(/\\bom_gpt_[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])/g, '[redacted]');
+    return out.replace(/\\bom_(?:gpt|dpt)_[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])/g, '[redacted]');
   }
 
   function sanitizeUrl(raw) {
     if (!raw) return '';
     try {
       var parsed = new URL(String(raw), location.href);
-      var hadToken = /\\/play\\/(?:~t\\/[^/?#]+|t\\/om_gpt_[^/?#]+)(?:\\/|$)/.test(parsed.pathname);
-      parsed.pathname = parsed.pathname.replace(/(\\/play\\/)(?:~t\\/[^/?#]+|t\\/om_gpt_[^/?#]+)(?:\\/|$)/g, '$1');
+      var hadToken = /(?:\\/play\\/|\\/design\\/raw\\/[^/?#]+\\/)(?:~t\\/[^/?#]+|t\\/om_gpt_[^/?#]+)(?:\\/|$)/.test(parsed.pathname);
+      parsed.pathname = parsed.pathname.replace(/(\\/play\\/|\\/design\\/raw\\/[^/?#]+\\/)(?:~t\\/[^/?#]+|t\\/om_gpt_[^/?#]+)(?:\\/|$)/g, '$1');
       parsed.searchParams.delete('omBridge');
       parsed.searchParams.delete('gpt');
-      if (hadToken && /^\\/(?:motion-api|cloud-api|api)\\/games\\/[^/]+\\/play(?:\\/|$)/.test(parsed.pathname)) {
+      if (hadToken && /^\\/(?:motion-api|cloud-api|api)\\/(?:games\\/[^/]+\\/play|design\\/raw\\/[^/]+)(?:\\/|$)/.test(parsed.pathname)) {
         return parsed.pathname + parsed.search + parsed.hash;
       }
       return parsed.href;

@@ -1,7 +1,9 @@
 /**
  * Decides whether a completed Pilot turn delivered a playable game (OPEND-6092).
  *
- * A changed Shelf file list with a game page identifies an immutable playable delivery.
+ * A changed Shelf file list with a game page identifies an immutable playable delivery. When Pilot reported the
+ * revision it committed for the game's project at the end of the turn, that revision is read rather than the
+ * latest one, which may already hold someone else's later change (OPEND-6489).
  */
 import { createHash } from 'node:crypto';
 import { listShelfFilesAt, SHELF_ATTACHMENTS_DIR, SHELF_GAME_ENTRY, type ShelfClient, type ShelfFileEntry } from '../shelf/client.ts';
@@ -10,9 +12,20 @@ import { gameMediaFiles, type LibraryIndexer } from '../shelf/library-index.ts';
 export type PilotDeliveryGames = {
   withShelfDeliveryLock<T>(gameId: string, check: () => Promise<T>): Promise<T>;
   /** The game's Shelf project and the file-list digest recorded at its last delivery. */
-  shelfProject(gameId: string): Promise<{ projectId: string; filesDigest?: string } | undefined>;
+  shelfProject(gameId: string): Promise<{
+    projectId: string;
+    filesDigest?: string;
+    cover?: string;
+    gameplayScreenshots?: readonly string[];
+  } | undefined>;
   /** Records the new digest and, when playable, sets the game ready. */
-  recordShelfDelivery(gameId: string, filesDigest: string, playable: boolean, revision: string): Promise<{ title?: string } | undefined>;
+  recordShelfDelivery(
+    gameId: string,
+    filesDigest: string,
+    playable: boolean,
+    revision: string,
+    playableDigest?: string,
+  ): Promise<{ title?: string } | undefined>;
 };
 
 export type PilotDelivery =
@@ -32,14 +45,73 @@ export const PILOT_DELIVERY_NOTICES = {
   'no-entry': `This turn did not produce a playable game: ${SHELF_GAME_ENTRY} is missing from the game files.`,
 } as const;
 
+export type ShelfDigestExclusions = {
+  cover?: string | null;
+  gameplayScreenshots?: readonly string[];
+};
+
+const COVER_CAPTURE_PATH_RE = /^assets\/cover\.(?:png|jpe?g|webp|avif|gif|svg|ico)$/i;
+const PLAYTEST_SCREENSHOT_PATH_RE = /^assets\/playtest(?:s(?:\/|$)|(?:[-_.][^/]+)?\.(?:png|jpe?g|webp|avif|gif)$)/i;
+const NON_PLAYABLE_AUX_PATH_RE = /^(?:game\.json|tuning\.json|trailer|design|exports|publish|wechat-minigame|openpaas-minigame|assets\/playtests|assets-raw)(?:\/|$)/i;
+
+function normalizeShelfRelativePath(value: string): string {
+  return value.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+function excludedScreenshotSet(options?: ShelfDigestExclusions): Set<string> | undefined {
+  if (!options?.cover && !options?.gameplayScreenshots?.length) return undefined;
+  const set = new Set<string>();
+  if (typeof options.cover === 'string' && options.cover.trim() && !/^(?:[a-z]+:|\/)/i.test(options.cover)) {
+    set.add(normalizeShelfRelativePath(options.cover));
+  }
+  for (const shot of options.gameplayScreenshots ?? []) {
+    if (typeof shot === 'string' && shot.trim()) set.add(normalizeShelfRelativePath(shot));
+  }
+  return set.size ? set : undefined;
+}
+
+/** True for cover captures and playtest screenshots that must not cause spurious delivery or self-test loops. */
+export function isScreenshotArtifactPath(filePath: string, options?: ShelfDigestExclusions): boolean {
+  const normalized = normalizeShelfRelativePath(filePath);
+  if (COVER_CAPTURE_PATH_RE.test(normalized) || PLAYTEST_SCREENSHOT_PATH_RE.test(normalized)) return true;
+  return excludedScreenshotSet(options)?.has(normalized) ?? false;
+}
+
+/** True for files outside the playable game runtime (attachments, cover/playtest screenshots, tuning, exports, ports). */
+export function isNonPlayableShelfPath(filePath: string, options?: ShelfDigestExclusions): boolean {
+  const normalized = normalizeShelfRelativePath(filePath);
+  if (!normalized || normalized.startsWith(`${SHELF_ATTACHMENTS_DIR}/`)) return true;
+  if (normalized.split('/').some(part => part.startsWith('.'))) return true;
+  if (NON_PLAYABLE_AUX_PATH_RE.test(normalized)) return true;
+  return isScreenshotArtifactPath(normalized, options);
+}
+
 /**
- * A digest of a file list that changes when any file is added, removed or rewritten. Attachments copied into the
- * project before a turn are not game files and do not count.
+ * A digest of a file list that changes when any game file is added, removed or rewritten. Attachments copied into the
+ * project before a turn and cover / playtest screenshot captures do not count as playable deliveries.
  */
-export function shelfFilesDigest(files: readonly ShelfFileEntry[]): string {
+export function shelfFilesDigest(files: readonly ShelfFileEntry[], options?: ShelfDigestExclusions): string {
+  const excluded = excludedScreenshotSet(options);
   const hash = createHash('sha256');
   for (const file of files) {
-    if (file.path.startsWith(`${SHELF_ATTACHMENTS_DIR}/`)) continue;
+    const normalized = normalizeShelfRelativePath(file.path);
+    if (normalized.startsWith(`${SHELF_ATTACHMENTS_DIR}/`)) continue;
+    if (COVER_CAPTURE_PATH_RE.test(normalized) || PLAYTEST_SCREENSHOT_PATH_RE.test(normalized) || excluded?.has(normalized)) continue;
+    hash.update(`${file.path}\t${file.size}\t${file.etag}\n`);
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Deterministic digest of playable game files only, used to bind `GameSelfTestVerification` to the playable source
+ * without invalidating self-tests when `assets/cover.png`, `assets/playtest-shot-*.png`, `tuning.json`, or channel
+ * export directories change afterwards.
+ */
+export function playableFilesDigest(files: readonly ShelfFileEntry[], options?: ShelfDigestExclusions): string {
+  const hash = createHash('sha256');
+  const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  for (const file of sorted) {
+    if (isNonPlayableShelfPath(file.path, options)) continue;
     hash.update(`${file.path}\t${file.size}\t${file.etag}\n`);
   }
   return hash.digest('hex');
@@ -55,6 +127,8 @@ type PilotDeliveryInput = {
   indexLibrary?: LibraryIndexer;
   /** Immutable version of a changed, playable project after recording its delivery. */
   onDelivered?: (revision: string) => void;
+  /** The revision Pilot committed for the game's Shelf project this turn; the latest one when absent. */
+  revision?: string;
 };
 
 async function recordLatestDelivery(input: PilotDeliveryInput) {
@@ -72,26 +146,27 @@ async function recordLatestDelivery(input: PilotDeliveryInput) {
   let files: ShelfFileEntry[];
   let revision: string;
   try {
-    ({ files, revision } = await listShelfFilesAt(shelf, project.projectId, input.signal));
+    ({ files, revision } = await listShelfFilesAt(shelf, project.projectId, input.signal, input.revision));
     if (!revision?.trim()) return 'unreadable';
   } catch (error) {
     log('Could not list the game files in Shelf', { gameId, projectId: project.projectId, error: (error as Error)?.message });
     return 'unreadable';
   }
-  const digest = shelfFilesDigest(files);
+  const digest = shelfFilesDigest(files, project);
   if (digest === project.filesDigest) return 'unchanged';
   const playable = files.some(file => file.path === SHELF_GAME_ENTRY);
-  const card = await games.recordShelfDelivery(gameId, digest, playable, revision);
+  const playableDigest = playableFilesDigest(files, project);
+  const card = await games.recordShelfDelivery(gameId, digest, playable, revision, playableDigest);
   if (!card) return 'unchanged';
-  return { projectId: project.projectId, revision, files, playable, card };
+  return { projectId: project.projectId, revision, files, playable, card, exclusions: project };
 }
 
 export async function checkPilotDelivery(input: PilotDeliveryInput): Promise<PilotDelivery> {
   const { gameId, games } = input;
   const recorded = await games.withShelfDeliveryLock(gameId, () => recordLatestDelivery(input));
   if (typeof recorded === 'string') return recorded;
-  const { projectId, revision, files, playable, card } = recorded;
-  const media = gameMediaFiles(files);
+  const { projectId, revision, files, playable, card, exclusions } = recorded;
+  const media = gameMediaFiles(files).filter(file => !isScreenshotArtifactPath(file.path, exclusions));
   if (input.indexLibrary && media.length) {
     await input.indexLibrary({
       projectId,

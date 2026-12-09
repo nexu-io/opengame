@@ -1,84 +1,344 @@
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import { gameTools } from '../../shared/game-tools.ts';
-import { getKernelTool, inferGameTuneSubAction, normalizeGameKernelArgs } from '../../shared/opendesign-kernel-tools.ts';
+import {
+  getKernelTool,
+  inferGameTuneSubAction,
+  normalizeGameKernelArgs,
+  type KernelToolDefinition,
+} from '../../shared/opendesign-kernel-tools.ts';
 import { normalizeToolInput, validateInput } from '../../shared/phase1-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { CloudError } from '../contracts/errors.ts';
 
 type Args = Record<string, unknown>;
 
-/** Publish only the game operations this credential can execute against its bound Shelf project. */
-function pilotTool(
+function buildScopedKernelTool(
   name: string,
   description: string,
   fields: readonly string[],
-  selectors: Record<string, string[]> = {},
-) {
+  selectors: Record<string, readonly string[]> = {},
+  options: {
+    studios?: readonly string[];
+    includeProjectId?: boolean;
+    projectIdRequired?: boolean;
+    compactParams?: boolean;
+    requiredExtra?: readonly string[];
+  } = {},
+): KernelToolDefinition {
   const tool = getKernelTool(name)!;
   const source = tool.inputSchema.properties as Args;
-  const properties = Object.fromEntries(fields.map(key => [key, source[key]]));
-  properties.studio = { enum: ['game'] };
-  properties.projectId = source.projectId;
-  for (const [key, values] of Object.entries(selectors)) properties[key] = { enum: values };
+  const properties: Args = Object.fromEntries(fields.map(key => [key, source[key]]));
+  if (options.compactParams) {
+    properties.params = { type: 'object', additionalProperties: true };
+  }
+  if (options.studios) {
+    properties.studio = { enum: [...options.studios] };
+  }
+  if (options.includeProjectId ?? true) {
+    properties.projectId = source.projectId;
+  }
+  for (const [key, values] of Object.entries(selectors)) {
+    properties[key] = { enum: [...values] };
+  }
+  const required = [
+    ...(options.studios && !(options.requiredExtra && options.requiredExtra.includes('studio_optional')) ? ['studio'] : []),
+    ...(options.projectIdRequired ? ['projectId'] : []),
+    ...Object.keys(selectors),
+    ...(options.requiredExtra?.filter(key => key !== 'studio_optional') ?? []),
+  ];
   return {
-    ...tool, description,
-    inputSchema: { type: 'object', properties, required: ['studio', 'projectId', ...Object.keys(selectors)], additionalProperties: false },
+    ...tool,
+    description,
+    inputSchema: {
+      type: 'object',
+      properties,
+      required,
+      additionalProperties: false,
+    },
   };
 }
 
-export const pilotTurnGameTools = [
-  pilotTool('opendesign_project_read', 'Read the current game and its file inventory.', [], { action: ['get'] }),
-  pilotTool('opendesign_verify', 'Validate or audit the current game revision. Play the game and run its logic in your sandbox.', ['params'], { verifier: ['validate', 'compliance'] }),
-  pilotTool('opendesign_project_write', 'Update game metadata or its status.', [
-    'status', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'params',
-  ], { action: ['update_meta', 'set_status'] }),
-  pilotTool('opendesign_studio_action', 'Capture a game cover or inspect and adjust tuning with params.subAction (get, apply_draft, propose_presets, commit or reset). Use customize with params.subAction=get or save to edit an owned remix. Save takes customization and shelfRevision. search_game_props takes optional params.query. import_game_prop takes params.catalogId and optional params.palette (original, glacier or ember) and returns a game-relative GLB path.', ['params'], { action: ['capture_cover', 'tune', 'customize', 'search_game_props', 'import_game_prop'] }),
-  pilotTool('opendesign_publish', 'Publish the current game to its workspace market when requested.', [], { target: ['local_market'], action: ['publish'] }),
-];
-const toolsByName = new Map(pilotTurnGameTools.map(tool => [tool.name, tool]));
 /**
- * Operations a cloud Pilot turn no longer offers (OPEND-6301), with what the Agent does instead. Sessions created
- * with earlier instructions may still ask for them, so the error says where the work moved.
+ * Strict game-only schemas used to validate `studio="game"` calls in `pilotGameCreation` and `pilotGameOperation`
+ * so game-specific action/field constraints stay exact while `pilotTurnKernelTools` unifies Game + Motion + Catalog.
  */
-const retiredTools: Record<string, string> = {
-  opendesign_file_read: 'Read the game files directly under /workspace.',
+const gameScopedTools = [
+  buildScopedKernelTool(
+    'opendesign_project_read',
+    'Read the current game and its file inventory.',
+    [],
+    { action: ['get'] },
+    { studios: ['game'], projectIdRequired: true },
+  ),
+  buildScopedKernelTool(
+    'opendesign_verify',
+    'Validate or audit the current game revision. Play the game and run its logic in your sandbox.',
+    ['params'],
+    { verifier: ['validate', 'compliance'] },
+    { studios: ['game'], projectIdRequired: true },
+  ),
+  buildScopedKernelTool(
+    'opendesign_project_write',
+    'Create a game, duplicate a mounted game, or update a game metadata or status.',
+    ['status', 'title', 'genre', 'style', 'setting', 'orientation', 'playableAd', 'params', 'prompt', 'requestId'],
+    { action: ['create', 'duplicate', 'update_meta', 'set_status'] },
+    { studios: ['game'], projectIdRequired: false },
+  ),
+  buildScopedKernelTool(
+    'opendesign_studio_action',
+    'Run an in-workspace game action.',
+    [],
+    { action: ['capture_cover', 'tune', 'customize', 'search_game_props', 'import_game_prop'] },
+    { studios: ['game'], projectIdRequired: true, compactParams: true },
+  ),
+  buildScopedKernelTool(
+    'opendesign_publish',
+    'Publish the current game to its workspace market when requested.',
+    [],
+    { target: ['local_market'], action: ['publish'] },
+    { studios: ['game'], projectIdRequired: true },
+  ),
+];
+
+const gameToolsByName = new Map(gameScopedTools.map(tool => [tool.name, tool]));
+
+/**
+ * Unified OpenDesign Kernel v2 tools exposed on every cloud Pilot turn.
+ * Consolidates all Game, Motion, and read-only Design Catalog capabilities into 8 `opendesign_*` tools
+ * while strictly excluding Pilot-overlapping media/job tools and sandbox-mounted file read/write.
+ */
+export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
+  buildScopedKernelTool(
+    'opendesign_catalog',
+    'Search or read templates, skills/styles, design systems, scenarios, and craft references across Motion, Design, and Game studios. Filter by studio, query, scenario, or category; fetch a full entry or referencePath with action=get.',
+    ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
+    {
+      kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft'],
+      action: ['list', 'search', 'get'],
+    },
+    {
+      studios: ['game', 'design', 'motion'],
+      includeProjectId: false,
+      requiredExtra: ['studio_optional'],
+    },
+  ),
+  buildScopedKernelTool(
+    'opendesign_project_read',
+    'Read workspace projects without mutating state. Game: action=get reads a mounted game and its file inventory. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions.',
+    ['sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
+    { action: ['get', 'list', 'versions'] },
+    { studios: ['game', 'motion'], projectIdRequired: false },
+  ),
+  buildScopedKernelTool(
+    'opendesign_file_read',
+    'Read UTF-8 source files or list file inventory inside a workspace Motion project. Omit path to list files, or pass relative path with optional offset/length. Game and HTML files live directly under /workspace/projects/ instead.',
+    ['path', 'offset', 'length'],
+    {},
+    { studios: ['motion'], projectIdRequired: true },
+  ),
+  buildScopedKernelTool(
+    'opendesign_verify',
+    'Validate or inspect a project. Game: verifier=validate|compliance checks the mounted game revision (play games and run logic directly in your sandbox). Motion: verifier=info|lint inspects composition elements and tracks.',
+    ['params'],
+    { verifier: ['validate', 'compliance', 'lint', 'info'] },
+    { studios: ['game', 'motion'], projectIdRequired: true },
+  ),
+  buildScopedKernelTool(
+    'opendesign_project_write',
+    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    [
+      'requestId',
+      'expectedRevision',
+      'expectedVersionId',
+      'versionId',
+      'status',
+      'title',
+      'prompt',
+      'genre',
+      'style',
+      'setting',
+      'orientation',
+      'playableAd',
+      'projectType',
+      'requirements',
+      'namingLanguage',
+      'sessionId',
+      'templateId',
+      'scenario',
+      'designSystemId',
+      'referenceVideoId',
+      'referenceUrl',
+      'params',
+    ],
+    { action: ['create', 'duplicate', 'update_meta', 'set_status', 'archive', 'restore', 'restore_version'] },
+    { studios: ['game', 'design', 'motion'], projectIdRequired: false },
+  ),
+  buildScopedKernelTool(
+    'opendesign_file_write',
+    'Write UTF-8 source files into a workspace Motion project with requestId, expectedRevision, and expectedVersionId concurrency locks. Edit Game and HTML files directly in their mounted /workspace/projects/ directory instead.',
+    ['requestId', 'expectedRevision', 'expectedVersionId', 'files', 'summary', 'params'],
+    { action: ['write'] },
+    {
+      studios: ['motion'],
+      projectIdRequired: true,
+      requiredExtra: ['requestId', 'expectedRevision', 'expectedVersionId'],
+    },
+  ),
+  buildScopedKernelTool(
+    'opendesign_studio_action',
+    'Run studio actions. Game: capture_cover; tune (params.subAction: get|apply_draft|propose_presets|commit|reset); customize (params.subAction: get|save—get returns ready-to-save customization; write <=4 MiB PNG/JPEG/WebP under assets/remix/, call get again for the new shelfRevision, then save with game-relative assets/remix/... paths); search_game_props; import_game_prop (params.catalogId, optional palette). Motion: export (MP4 request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open).',
+    ['requestId'],
+    {
+      action: [
+        'capture_cover',
+        'tune',
+        'customize',
+        'search_game_props',
+        'import_game_prop',
+        'export',
+        'canvas',
+        'work_round',
+      ],
+    },
+    { studios: ['game', 'motion'], projectIdRequired: false, compactParams: true },
+  ),
+  buildScopedKernelTool(
+    'opendesign_publish',
+    'Publish the current game to its workspace market when requested.',
+    [],
+    { target: ['local_market'], action: ['publish'] },
+    { studios: ['game'], projectIdRequired: true },
+  ),
+];
+
+export const pilotTurnToolsByName = new Map(pilotTurnKernelTools.map(tool => [tool.name, tool]));
+
+const retiredSandboxFileGuidance: Record<string, string> = {
+  opendesign_file_read: 'Read the files directly in the project\'s mounted directory under /workspace/projects/.',
+  opendesign_file_write: 'Edit the files directly in the project\'s mounted directory under /workspace/projects/.',
 };
+
 const retiredVerifiers: Record<string, string> = {
-  playtest: 'Open /workspace/index.html in your sandbox browser and play it there.',
+  playtest: 'Open index.html in the game\'s mounted directory in your sandbox browser and play it there.',
   simulate: 'Run logic.js in your sandbox with Node, or load it in the sandbox browser.',
 };
+
 const propOperations = ['search_game_props', 'import_game_prop'].map(action => {
   const read = action === 'search_game_props';
   return {
     name: 'openmotion_game_' + action,
     annotations: { readOnlyHint: read },
-    inputSchema: { type: 'object', properties: {
-      id: { type: 'string' },
-      ...(read ? { query: { type: 'string', maxLength: 200 } }
-        : { catalogId: { type: 'string', maxLength: 256 }, palette: { enum: Object.keys(gamePropPalettes) } }),
-    }, required: read ? ['id'] : ['id', 'catalogId'], additionalProperties: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        ...(read
+          ? { query: { type: 'string', maxLength: 200 } }
+          : { catalogId: { type: 'string', maxLength: 256 }, palette: { enum: Object.keys(gamePropPalettes) } }),
+      },
+      required: read ? ['id'] : ['id', 'catalogId'],
+      additionalProperties: false,
+    },
   };
 });
 const gameOperations = new Map([...gameTools, ...propOperations].map(tool => [tool.name, tool]));
 
-/** Route a validated Kernel operation to the existing revision-aware game bridge. */
-export function pilotGameOperation(name: string, raw: Args, gameId: string) {
-  const tool = toolsByName.get(name);
+/** Throws a descriptive `ToolInputError` when an Agent attempts MCP file read/write on a sandbox-mounted studio. */
+export function assertNotSandboxMountedFileTool(name: string, raw: Args): void {
+  if (!Object.hasOwn(retiredSandboxFileGuidance, name)) return;
+  if (raw.studio === 'game' || raw.studio === 'design') {
+    throw new ToolInputError(
+      `studio="${raw.studio}" is not available on ${name} in cloud. ${retiredSandboxFileGuidance[name]}`,
+      'studio',
+      'invalid_enum',
+    );
+  }
+}
+
+/** A game the Agent asks to create, or to copy from a game its conversation has mounted (OPEND-6489). */
+export type PilotGameCreation = {
+  action: 'create' | 'duplicate';
+  requestId: string;
+  sourceGameId?: string;
+  fields?: { prompt?: string; title?: string; genre?: string; style?: string; setting?: string; orientation?: string; playableAd?: boolean };
+};
+
+/** The create or duplicate request of a `studio="game"` `opendesign_project_write` call, or undefined for any other call. */
+export function pilotGameCreation(name: string, raw: Args): PilotGameCreation | undefined {
+  if (name !== 'opendesign_project_write' || raw.studio !== 'game' || (raw.action !== 'create' && raw.action !== 'duplicate')) {
+    return undefined;
+  }
+  const input = normalizeGameKernelArgs(name, raw) as Args;
+  validateInput(gameToolsByName.get(name)!.inputSchema, input);
+  const { studio: _studio, projectId, action, requestId, params, status, ...fields } = input;
+  if (typeof requestId !== 'string') throw new ToolInputError(`requestId is required to ${action} a game.`, 'requestId', 'missing');
+  if (params !== undefined || status !== undefined) {
+    throw new ToolInputError(`Pass the ${action} fields at the top level; status and params are not used.`, 'params', 'invalid_combination');
+  }
+  if (action === 'duplicate') {
+    if (typeof projectId !== 'string') throw new ToolInputError('Pass the game to copy as projectId.', 'projectId', 'missing');
+    if (Object.keys(fields).length) throw new ToolInputError('duplicate copies the game as it is; update the copy afterwards.', 'action', 'invalid_combination');
+    return { action, requestId, sourceGameId: projectId };
+  }
+  if (projectId !== undefined) throw new ToolInputError('create makes a new game; do not pass projectId.', 'projectId', 'invalid_combination');
+  if (typeof fields.prompt !== 'string' && typeof fields.title !== 'string') {
+    throw new ToolInputError('Describe the new game in prompt, or give it a title.', 'prompt', 'missing');
+  }
+  return { action: 'create', requestId, fields: fields as PilotGameCreation['fields'] };
+}
+
+/** A design project the Agent asks to create; it joins the conversation's projects and is mounted (OPEND-6489). */
+export type PilotDesignCreation = {
+  requestId: string;
+  title?: string;
+  scenario?: string;
+  templateId?: string;
+  designSystemId?: string;
+};
+
+const DESIGN_CREATE_FIELDS = new Set(['studio', 'action', 'requestId', 'title', 'scenario', 'templateId', 'designSystemId']);
+
+/**
+ * The create request of a `studio="design"` `opendesign_project_write` call, or undefined for any other call. A cloud
+ * design project is edited in its mounted directory, so creating it is the only design write.
+ */
+export function pilotDesignCreation(name: string, raw: Args): PilotDesignCreation | undefined {
+  if (name !== 'opendesign_project_write' || raw.studio !== 'design') return undefined;
+  if (raw.action !== 'create') {
+    throw new ToolInputError('Design projects take only action="create"; edit the files in the mounted directory.', 'action', 'invalid_enum');
+  }
+  const extra = Object.keys(raw).find(key => !DESIGN_CREATE_FIELDS.has(key) && raw[key] !== undefined);
+  if (extra) throw new ToolInputError(`${extra} is not used to create a design project.`, extra, 'invalid_combination');
+  validateInput(pilotTurnToolsByName.get(name)!.inputSchema, raw);
+  const { requestId, title, scenario, templateId, designSystemId } = raw;
+  if (typeof requestId !== 'string') throw new ToolInputError('requestId is required to create a design project.', 'requestId', 'missing');
+  return {
+    requestId,
+    ...(typeof title === 'string' ? { title } : {}),
+    ...(typeof scenario === 'string' ? { scenario } : {}),
+    ...(typeof templateId === 'string' ? { templateId } : {}),
+    ...(typeof designSystemId === 'string' ? { designSystemId } : {}),
+  };
+}
+
+/**
+ * Route a validated `studio="game"` Kernel operation to the existing revision-aware game bridge.
+ * Whether the conversation may act on the named game is decided by the caller against mounted projects (OPEND-6489).
+ */
+export function pilotGameOperation(name: string, raw: Args) {
+  assertNotSandboxMountedFileTool(name, raw);
+  const tool = gameToolsByName.get(name);
   if (!tool) {
-    const instead = Object.hasOwn(retiredTools, name) ? `. ${retiredTools[name]}` : '';
-    throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${name}${instead}`, { status: 404, applied: false });
+    throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${name}`, { status: 404, applied: false });
   }
   const input = normalizeGameKernelArgs(name, raw) as Args;
   if (name === 'opendesign_verify' && typeof input.verifier === 'string' && Object.hasOwn(retiredVerifiers, input.verifier)) {
     throw new ToolInputError(`verifier="${input.verifier}" is not available in OpenGame cloud. ${retiredVerifiers[input.verifier]}`, 'verifier', 'invalid_enum');
   }
   validateInput(tool.inputSchema, input);
-  const { studio, projectId, action, target, verifier, params, ...fields } = input;
-  if (projectId !== gameId) {
-    throw new CloudError('FORBIDDEN', `Game tools in this Pilot turn can only act on game ${gameId}.`, {
-      status: 403, applied: false, details: { legacyCode: 'game_not_in_turn', gameId },
-    });
-  }
+  const { studio, projectId, action, target: _target, verifier, params, ...fields } = input;
+  if (typeof projectId !== 'string') throw new ToolInputError('Pass the game as projectId.', 'projectId', 'missing');
+  const gameId = projectId;
   const options = { ...(params as Args), ...fields };
   if (Object.hasOwn(options, 'id') || Object.hasOwn(options, 'projectId') || Object.hasOwn(options, 'studio')) {
     throw new ToolInputError('Pass the game identity as studio and projectId at the top level.', 'params', 'invalid_combination');
@@ -117,5 +377,5 @@ export function pilotGameOperation(name: string, raw: Args, gameId: string) {
   const bridge = gameOperations.get('openmotion_game_' + operation)!;
   const args = normalizeToolInput(bridge.inputSchema, { ...options, id: gameId });
   validateInput(bridge.inputSchema, args);
-  return { bridge, args, result };
+  return { bridge, args, result, gameId };
 }

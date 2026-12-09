@@ -37,9 +37,10 @@ export async function publishGameLink(
   const revision = hasUnsavedRemixChanges(target.targetId)
     ? await resolveRemixOutputRevision(target.targetId, target.revision)
     : remixEditRevision(target.targetId, target.revision);
+  const pinRevision = Boolean(target.revision && revision === target.revision);
   const published = await webPublishClient.publish('game', target.targetId, {
     filePath: target.filePath,
-    ...(revision ? { revision } : {}),
+    ...(revision ? { revision, ...(pinRevision ? { pinRevision: true } : {}) } : {}),
     embedUrl: target.embedUrl,
     deployMode,
     name: target.title,

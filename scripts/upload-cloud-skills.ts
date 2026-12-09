@@ -1,6 +1,7 @@
-// Package the repository game-making Skill for the cloud Pilot Agent and publish it to Prism (OPEND-6188).
-// Include the Pilot entry and the shared game references. Pilot generates assets directly into its mounted
-// project. The server pins the published version per environment through APP_PILOT_SKILLS_VERSION.
+// Package the OpenDesign 2.0 generalized System Prompt (L1 + Cloud L2) and 8 core Tier-1 Skills (`skills-v2/`)
+// for the cloud Pilot Agent and publish them to Prism (OPEND-6188, OpenDesign 2.0 Scheme A).
+// The server pins the published version per environment through APP_PILOT_SKILLS_VERSION (with optional
+// per-conversation `evalSkillsVersion` A/B overrides).
 // Without --publish the script only writes the resource content. With --publish --version it creates that Prism
 // Version, stores the content and publishes it to dev/default; production publication stays a reviewed Prism step.
 // Run from the repository root: node --experimental-strip-types scripts/upload-cloud-skills.ts [--out FILE]
@@ -11,27 +12,61 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { buildPilotInstructions } from '../gateway/cloud/pilot/instructions.ts';
 
 export const DEFAULT_RESOURCE_ID = '01306d95-1eac-45cd-a2f4-35759cd20c0d';
-export const CLOUD_SKILLS = ['openmotion-game'] as const;
+export const CLOUD_SKILLS = [
+  'brand',
+  'game',
+  'media',
+  'poster',
+  'ppt',
+  'prototype',
+  'publish',
+  'video',
+] as const;
+export const DEFAULT_SKILLS_ROOT = path.resolve(import.meta.dirname, '../skills-v2');
 export const USAGE = 'Usage: node --experimental-strip-types scripts/upload-cloud-skills.ts [--out FILE] [--resource-id UUID] [--publish --version SEMVER]';
 /** The resource's single content locale (the OpenGame Prism workspace's default). */
 export const SKILL_PACKAGE_LOCALE = 'en-US';
 
 export type SkillFile = { path: string; content: string; sha256: string; size: number };
 export type CloudSkill = { name: string; description: string; files: SkillFile[] };
-/** The content of the game-skills Prism resource: every Skill file's text, so editors can review and edit it in Prism. */
-export type SkillPackage = { skills: CloudSkill[] };
+export type SkillInstructions = { content: string; sha256: string; size: number };
+/**
+ * The content of the OpenDesign Skills Prism resource: optional generalized session instructions (L1 + Cloud L2)
+ * plus every L3 Skill file's text, so editors can review and version L1+L2+L3 atomically in Prism.
+ */
+export type SkillPackage = {
+  instructions?: SkillInstructions;
+  skills: CloudSkill[];
+};
 
 /**
- * The Prism Schema of the game-skills resource. Pilot reads `skills[].files[]` and writes each file at its `path`.
- * `skills` has no minimum because Prism initializes a new Version from the Schema with an empty list.
+ * The Prism Schema of the Skills resource.
+ * - `instructions` is optional (`required: ['skills']`) so Prism can still initialize an empty Version (`{ skills: [] }`)
+ *   from the Schema and older skill-only versions remain valid.
+ * - When `instructions` is present, Pilot verifies `sha256` and `size` and uses `instructions.content` as the session's
+ *   business + host instructions in place of `createSession`'s fallback `instructions`.
+ * - Pilot serves `skills[].files[]` from its in-memory skill catalog (`read_skill`) and renders `<available_skills>` from `skills[]`.
  */
 export const SKILL_PACKAGE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   required: ['skills'],
   properties: {
+    instructions: {
+      type: 'object',
+      title: 'Instructions',
+      description: 'Generalized System Prompt layers (<business_instructions> and <host_environment>) for Pilot sessions.',
+      additionalProperties: false,
+      required: ['content', 'sha256', 'size'],
+      properties: {
+        content: { type: 'string', title: 'Content', description: 'Exact UTF-8 text of the session instructions.' },
+        sha256: { type: 'string', title: 'SHA-256', pattern: '^[0-9a-f]{64}$', description: 'SHA-256 of the UTF-8 bytes of content.' },
+        size: { type: 'integer', title: 'Size', minimum: 0, description: 'UTF-8 byte length of content.' },
+      },
+    },
     skills: {
       type: 'array',
       title: 'Skills',
@@ -83,24 +118,12 @@ export function frontMatterValue(content: string, key: string): string {
   return value.replace(/^(['"])(.*)\1$/, '$2');
 }
 
-// Pilot uses the shared handbook and model sourcing adapter. Device-side Blender and ML
-// tools, their instructions and binary examples belong to the standalone distribution.
-function isPilotGamePath(relative: string): boolean {
-  if (!relative.startsWith('openmotion-game/')) return true;
-  const file = relative.slice('openmotion-game/'.length);
-  if (file.startsWith('references/')) {
-    return file.endsWith('.md') && !['references/game-local-generation.md', 'references/game-local-parts.md'].includes(file);
-  }
-  return ['SKILL.md', 'PROVENANCE.md', 'LICENSE-HIGGSFIELD', 'references', 'scripts', 'scripts/game_model_tools.py'].includes(file);
-}
-
-// Return the selected regular files in stable order, rejecting symlinks in the package.
+// Return all non-hidden regular files in stable order, rejecting symlinks in the package.
 async function listFiles(directory: string, prefix: string): Promise<string[]> {
   const result: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue;
     const relative = path.posix.join(prefix, entry.name);
-    if (!isPilotGamePath(relative)) continue;
     if (entry.isSymbolicLink()) throw new Error(`Symlinks are not packaged: ${relative}`);
     if (entry.isDirectory()) result.push(...await listFiles(path.join(directory, entry.name), relative));
     else if (entry.isFile()) result.push(relative);
@@ -109,15 +132,38 @@ async function listFiles(directory: string, prefix: string): Promise<string[]> {
   return result.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+/** Encodes UTF-8 session instructions with exact byte size and lowercase hex SHA-256 for Prism validation. */
+export function buildSkillInstructions(content: string = buildPilotInstructions()): SkillInstructions {
+  const bytes = Buffer.from(content, 'utf8');
+  return {
+    content,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    size: bytes.byteLength,
+  };
+}
+
+export type BuildSkillPackageOptions = {
+  /** Optional per-skill SKILL.md entry path overrides for fixtures. */
+  entryFiles?: Readonly<Record<string, string>>;
+  /** Session instructions to bundle; defaults to `buildPilotInstructions()`. Pass `null` to omit `instructions`. */
+  instructions?: string | null;
+};
+
 // The resource content handed to Prism; this is the only function that decides its shape.
-export async function buildSkillPackage(skillsRoot: string, names: readonly string[] = CLOUD_SKILLS, entryFiles: Readonly<Record<string, string>> = {}): Promise<SkillPackage> {
+export async function buildSkillPackage(
+  skillsRoot: string = DEFAULT_SKILLS_ROOT,
+  names: readonly string[] = CLOUD_SKILLS,
+  options: BuildSkillPackageOptions = {},
+): Promise<SkillPackage> {
+  const entryFiles = options.entryFiles ?? {};
+  const instructionsText = options.instructions === undefined ? buildPilotInstructions() : options.instructions;
   const skills: CloudSkill[] = [];
   for (const directory of names) {
     const entryPath = path.posix.join(directory, 'SKILL.md');
     const entryFile = entryFiles[directory] ?? path.join(skillsRoot, entryPath);
-    const instructions = await readFile(entryFile, 'utf8');
-    const name = frontMatterValue(instructions, 'name');
-    const description = frontMatterValue(instructions, 'description');
+    const skillText = await readFile(entryFile, 'utf8');
+    const name = frontMatterValue(skillText, 'name');
+    const description = frontMatterValue(skillText, 'description');
     assert.equal(name, directory, `Skill name must match its directory: ${directory}`);
     assert(description, `Skill has no description: ${directory}`);
     const files: SkillFile[] = [];
@@ -133,7 +179,9 @@ export async function buildSkillPackage(skillsRoot: string, names: readonly stri
     }
     skills.push({ name, description, files });
   }
-  return { skills };
+  return instructionsText !== null
+    ? { instructions: buildSkillInstructions(instructionsText), skills }
+    : { skills };
 }
 
 export function packageDigest(skillPackage: SkillPackage): string {
@@ -141,7 +189,11 @@ export function packageDigest(skillPackage: SkillPackage): string {
 }
 
 export function summarize(skillPackage: SkillPackage, resourceId: string, digest: string, out: string): string {
-  const lines = [`Prism resource: ${resourceId}`, 'Skills:'];
+  const lines = [`Prism resource: ${resourceId}`];
+  if (skillPackage.instructions) {
+    lines.push(`Instructions: ${skillPackage.instructions.size} bytes (sha256:${skillPackage.instructions.sha256.slice(0, 12)})`);
+  }
+  lines.push('Skills:');
   let files = 0;
   let bytes = 0;
   for (const skill of skillPackage.skills) {
@@ -150,7 +202,7 @@ export function summarize(skillPackage: SkillPackage, resourceId: string, digest
     bytes += size;
     lines.push(`  ${skill.name}: ${skill.files.length} files, ${size} bytes`);
   }
-  lines.push(`Total: ${files} files, ${bytes} bytes`, `Content digest: ${digest}`, `Content: ${out}`);
+  lines.push(`Total: ${files} skill files, ${bytes} skill bytes`, `Content digest: ${digest}`, `Content: ${out}`);
   return lines.join('\n');
 }
 
@@ -225,7 +277,7 @@ export async function publishSkillPackage(
     const versionId = typeof existing?.id === 'string' ? existing.id : 'ver_' + randomUUID().replaceAll('-', '');
     if (!existing) {
       await write(['resources', 'versions', 'create', resourceId, '--version', version, '--version-id', versionId,
-        '--note', `Game Skills ${packageDigest(skillPackage).slice(0, 19)}`]);
+        '--note', `OpenDesign Skills ${packageDigest(skillPackage).slice(0, 19)}`]);
     }
     await apply({
       operation: 'replace-contents', resourceId, type: 'version', versionId, schemaId,
@@ -261,11 +313,9 @@ export async function main(argv: string[]): Promise<string> {
   assert(!values.publish || values.version, 'Expected --version with --publish');
   const resourceId = values['resource-id'] ?? DEFAULT_RESOURCE_ID;
   assert.match(resourceId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'Expected --resource-id to be a UUID');
-  const skillPackage = await buildSkillPackage(path.resolve('skills'), CLOUD_SKILLS, {
-    'openmotion-game': path.resolve('gateway/cloud/pilot/game-skill.md'),
-  });
+  const skillPackage = await buildSkillPackage(DEFAULT_SKILLS_ROOT, CLOUD_SKILLS);
   const digest = packageDigest(skillPackage);
-  const out = path.resolve(values.out ?? path.join(tmpdir(), `opengame-cloud-skills-${digest.slice(7, 19)}.json`));
+  const out = path.resolve(values.out ?? path.join(tmpdir(), `opendesign-cloud-skills-${digest.slice(7, 19)}.json`));
   await writeFile(out, JSON.stringify(skillPackage, null, 2) + '\n');
   const summary = summarize(skillPackage, resourceId, digest, out);
   if (!values.publish) return summary + '\nDry run: nothing was uploaded.';

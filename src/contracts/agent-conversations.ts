@@ -66,12 +66,27 @@ export interface StoredUpload {
   [field: string]: unknown;
 }
 
+/**
+ * What binding a draft upload to a conversation did. `claimed` bound it now, `already_claimed_same` found it bound to
+ * that conversation before, `conflict` found another conversation holding it and left that bind alone, and
+ * `not_found` found no such upload.
+ */
+export type UploadChatClaim = 'claimed' | 'already_claimed_same' | 'conflict' | 'not_found';
+
 /** The records of one person's uploaded files. */
 export interface UploadStore {
   /** The record of the upload, or null when there is none. */
   read(uploadId: string): Promise<StoredUpload | null>;
   /** Saves the record, replacing an earlier one of the same upload. */
   save(upload: StoredUpload): Promise<void>;
+  /**
+   * Binds an upload that no conversation holds yet to `chatId`, in one step, so two conversations claiming the same
+   * draft upload at the same time cannot both win (OPEND-6430). A store keeps the first bind: a claim from another
+   * conversation reports `conflict` and leaves `chatId` as it was. The bound `chatId` is stored as given.
+   */
+  claimChat(uploadId: string, chatId: string): Promise<UploadChatClaim>;
+  /** Removes the bind a claim made to `chatId`, when the upload still names it, so a failed turn frees the file. */
+  releaseChat(uploadId: string, chatId: string): Promise<void>;
 }
 
 /** Where one person's conversations, preferences and uploads are kept. */

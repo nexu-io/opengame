@@ -69,7 +69,10 @@ it.each([
     expect(cta).toBeTruthy();
     expect(cta.disabled).toBe(false);
     expect(container.textContent).toContain(model);
-    expect(container.textContent).toContain(parameter);
+    expect(
+      container.textContent?.includes(parameter)
+      || Boolean(container.querySelector(`[aria-label="${parameter}"]`)),
+    ).toBe(true);
     expect(container.textContent).not.toContain('Retry loading models');
     await act(async () => cta.click());
     expect(modal).toHaveBeenCalledOnce();

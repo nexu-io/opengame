@@ -24,14 +24,26 @@ const testPilotAccess = (client: unknown) => {
 };
 
 type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any };
-type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; project?: { shelfProjectId: string } };
+type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
+type Mount = { name: string; shelfProjectId: string; path: string; writable: boolean };
+type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; projects?: ProjectInput[] };
+
+/** Where Pilot mounts a session's projects (OPEND-6526). */
+function mountsOf(session: Created): Mount[] {
+  return (session.projects ?? []).map(project => ({
+    name: project.name,
+    shelfProjectId: project.shelfProjectId,
+    path: `${project.access === 'rw' ? '/workspace/projects' : '/workspace/refs'}/${project.name}/`,
+    writable: project.access === 'rw',
+  }));
+}
 
 /** What Pilot streams for an input before its final reply: draft frames, or settled events without a cursor. */
 type TurnItem = { progress: { text: string; tools: unknown[] } } | Record<string, unknown>;
 
 /** Pilot's HTTP protocol, reduced to the calls a send makes. */
 function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
-  readProject: (session: Created) => Created['project'] = session => session.project,
+  readMounts: (session: Created) => Mount[] | undefined = mountsOf,
   turnItems: (requestId: string) => TurnItem[] = () => []) {
   const requests: Array<{ path: string; method: string; authorization?: string }> = [];
   const sessions = new Map<string, Map<string, string>>();
@@ -89,7 +101,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
       const sessionId = decodeURIComponent(lookup[1]);
       const session = [...created.values()].find(entry => entry.sessionId === sessionId);
       if (!session || !sessions.has(sessionId)) return reply(res, 404, { error: { code: 'not_found' } });
-      return reply(res, 200, { sessionId, state: 'idle', createdBy: null, reason: null, queuedInput: false, project: readProject(session) });
+      return reply(res, 200, { sessionId, state: 'idle', createdBy: null, reason: null, queuedInput: false, mounts: readMounts(session) });
     }
     const match = /^\/v1\/sessions\/([^/]+)\/(inputs|events|history)$/.exec(url.pathname);
     const inputs = match ? sessions.get(decodeURIComponent(match[1])) : undefined;
@@ -124,7 +136,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   return { server, sessions, created, received, requests };
 }
 
-test('cloud turn: the message reaches Pilot once, with game facts, after the send ID is on disk', () => fixture(async store => {
+test('cloud turn: the message reaches Pilot once, with the turn context, after the send ID is on disk', () => fixture(async store => {
   const saved = { ...process.env };
   let chatFile = '';
   const pilot = startPilot(async () => JSON.parse(await readFile(chatFile, 'utf8')));
@@ -156,7 +168,7 @@ test('cloud turn: the message reaches Pilot once, with game facts, after the sen
 
     assert.equal(done.runtimeId, PILOT_RUNTIME_ID);
     assert.equal(pilot.created.size, 1, 'one Pilot session for the conversation');
-    assert.equal('project' in [...pilot.created.values()][0], false);
+    assert.deepEqual([...pilot.created.values()][0].projects, undefined);
     assert.equal(done.threadId, 's-1');
     assert.equal(done.remote?.session?.gameId, gameId);
     assert.equal(done.state, 'idle', done.error);
@@ -166,8 +178,8 @@ test('cloud turn: the message reaches Pilot once, with game facts, after the sen
     assert.equal(sent.requestId, `og-turn:${chat.id}:req-1`);
     assert.equal(sent.sessionId, 's-1');
     assert.equal(sent.recordOnDisk.remote?.activeInput?.requestId, sent.requestId, 'the send ID was on disk before Pilot got the input');
-    assert.ok(sent.text.startsWith('Make the ship faster\n\n<openmotion-game-context>'));
-    assert.match(sent.text, /"title": "A space runner through an asteroid field"/);
+    assert.ok(sent.text.startsWith('Make the ship faster\n\n<opendesign_turn_context>'));
+    assert.match(sent.text, /<title>A space runner through an asteroid field<\/title>/);
     assert.doesNotMatch(sent.text, /openmotion_game_get|openmotion-task-instructions|Task project directory/);
 
     // The browser resending the same request does not reach Pilot again.
@@ -185,8 +197,8 @@ test('cloud turn: the message reaches Pilot once, with game facts, after the sen
       ['s-1', `og-turn:${chat.id}:req-1`],
       ['s-1', `og-turn:${chat.id}:req-2`],
     ]);
-    assert.ok(pilot.received[1].text.startsWith('Add a boss wave\n\n<openmotion-game-context>'));
-    assert.doesNotMatch(pilot.received[1].text, /openmotion-compacted-history/);
+    assert.ok(pilot.received[1].text.startsWith('Add a boss wave\n\n<opendesign_turn_context>'));
+    assert.doesNotMatch(pilot.received[1].text, /opendesign_compacted_history|openmotion-compacted-history/);
     assert.deepEqual(second.remote?.cursor, { sessionId: 's-1', value: '2' });
     assert.deepEqual(second.messages.filter(item => item.role === 'assistant' && item.text.startsWith('Pilot finished ')).map(item => item.text),
       pilot.received.map(item => `Pilot finished ${item.requestId}`));
@@ -200,7 +212,7 @@ test('a Pilot tool card shows its arguments, its result and the artifact a JSON 
   const saved = { ...process.env };
   const service = new SuperAgentConversations(store);
   const presented = { artifact: { id: 'art-1', kind: 'web', title: 'Space Run', url: 'https://example.com/space-run' } };
-  const pilot = startPilot(async () => ({}), () => true, session => session.project, () => [
+  const pilot = startPilot(async () => ({}), () => true, mountsOf, () => [
     // Pilot shows the call in a draft before the model's reply with its arguments settles.
     { progress: { text: '', tools: [{ callId: 'c1', name: 'opendesign_present', status: 'running', text: 'Presenting the game' }] } },
     { type: 'assistant', text: '', calls: [{ id: 'c1', name: 'opendesign_present', arguments: { studio: 'game', projectId: 'p-1' } }],
@@ -319,7 +331,8 @@ test('a Shelf-backed turn sends input only after Pilot confirms the owned projec
   let readback: 'stored' | 'missing' | 'wrong' = 'missing';
   const pilot = startPilot(async () => null, () => true, session => {
     if (readback === 'missing') return undefined;
-    return readback === 'wrong' ? { shelfProjectId: 'another-project' } : session.project;
+    const mounts = mountsOf(session);
+    return readback === 'wrong' ? mounts.map(mount => ({ ...mount, shelfProjectId: 'another-project' })) : mounts;
   });
   await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
   try {
@@ -355,7 +368,7 @@ test('a Shelf-backed turn sends input only after Pilot confirms the owned projec
       readback = mode;
       const failed = await turn(mode);
       assert.equal(failed.state, 'failed');
-      assert.match(failed.error ?? '', /could not confirm the Shelf project/);
+      assert.match(failed.error ?? '', /could not confirm the projects mounted/);
       assert.equal(failed.threadId, undefined);
       assert.equal(failed.remote?.session?.pendingRequestId, undefined);
       assert.equal(pilot.received.length, 0);
@@ -375,7 +388,7 @@ test('a Shelf-backed turn sends input only after Pilot confirms the owned projec
     const rebuilt = await turn('rebuild');
     assert.equal(rebuilt.state, 'idle', rebuilt.error);
     assert.equal(pilot.created.size, 5);
-    for (const session of pilot.created.values()) assert.deepEqual(session.project, { shelfProjectId: 'owned-project' });
+    for (const session of pilot.created.values()) assert.deepEqual(session.projects, [{ shelfProjectId: 'owned-project', name: game.id, access: 'rw' }]);
     assert.deepEqual(pilot.received.map(sent => sent.sessionId), ['s-3', 's-3', 's-4', 's-5']);
     const writes = pilot.requests.filter(call => call.method === 'POST' && call.path.endsWith('/inputs'));
     for (const write of writes) {

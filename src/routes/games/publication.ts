@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { PublishApprovals } from '../../../shared/publish-approval.ts';
 import { isCloudPublishBrowserActor, requireCloudPublishApproval } from '../../services/publish-approval.ts';
-import { Hono, type MiddlewareHandler } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { ShelfError } from '@powerformer-internal/shelf-sdk';
+import { loadShelfSdk } from '../../../gateway/cloud/shelf/client.ts';
 import { withGameRequestHeaders } from '../../../gateway/cloud/shelf/request-context.ts';
 import type { CloudTrackingHandle } from '../../cloud-tracking.ts';
 import {
@@ -12,7 +12,8 @@ import {
   TRACKING_V2_SCHEMA_VERSION,
   type V2ExportFormat,
 } from '../../../tracking/v2/enums.ts';
-import { getAuthContext, type AuthEnv } from '../../auth/middleware.ts';
+import type { AuthEnv } from '../../auth/middleware.ts';
+import type { AuthContext } from '../../contracts/auth.ts';
 import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
@@ -22,19 +23,52 @@ import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
 import { GAME_CDN_ORIGINS } from '../../../shared/game-preview-policy.ts';
 
+/** Prevent browsers and Cloudflare edge caches from storing revocable frozen share assets or errors. */
+const SHARE_NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store',
+  'CDN-Cache-Control': 'no-store',
+  'Cloudflare-CDN-Cache-Control': 'no-store',
+} as const;
+
 export const gameRequestContext: MiddlewareHandler<AuthEnv> = (c, next) =>
   withGameRequestHeaders(c.req.raw.headers, next);
+
+function getAuthContext(c: Context<AuthEnv>): AuthContext {
+  const auth = c.get('auth');
+  if (!auth) throw new CloudError('UNAUTHORIZED', 'Authentication required', { status: 401 });
+  return auth;
+}
+
+function shelfErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null;
+  try {
+    const { ShelfError } = loadShelfSdk();
+    if (error instanceof ShelfError) {
+      const code = (error as { code?: unknown }).code;
+      return typeof code === 'string' ? code : '';
+    }
+  } catch {
+    // Local/standalone runs without @powerformer-internal/shelf-sdk fall back to structural detection.
+  }
+  const { name, code } = error as { name?: unknown; code?: unknown };
+  return name === 'ShelfError' && typeof code === 'string' ? code : null;
+}
 
 function publicationRouter() {
   const router = new Hono<AuthEnv>();
   router.onError((error, c) => {
-    if (error instanceof ShelfError) {
-      error = error.code === 'not_found' ? new CloudError('NOT_FOUND', 'Game file or revision was not found.')
-        : new CloudError('STORAGE_ERROR', 'Game storage could not complete the request.');
+    const shelfCode = shelfErrorCode(error);
+    if (shelfCode !== null) {
+      error = shelfCode === 'not_found' ? new CloudError('NOT_FOUND', 'Game file or revision was not found.')
+        : shelfCode === 'invalid_request' || shelfCode === 'invalid_path'
+          ? new CloudError('INVALID_ARGUMENT', 'Invalid game file or revision.', { status: 400, applied: false })
+          : shelfCode === 'unavailable'
+            ? new CloudError('SERVICE_UNAVAILABLE', 'Game storage is temporarily unavailable.', { status: 503, applied: false })
+            : new CloudError('STORAGE_ERROR', 'Game storage could not complete the request.');
     }
     if (!(error instanceof CloudError)) throw error;
     if (error.status === 423) c.header('Retry-After', String(error.details?.retryAfterSeconds ?? 3));
-    return c.json(error.toJSON(), error.status as ContentfulStatusCode, { 'Cache-Control': 'no-store' });
+    return c.json(error.toJSON(), error.status as ContentfulStatusCode, SHARE_NO_STORE_HEADERS);
   });
   return router;
 }
@@ -162,7 +196,7 @@ export function webPublicationRoutes(
 ) {
   const router = publicationRouter();
   router.use('/:id', gameRequestContext, auth);
-  router.get('/:id', async c => c.json(await service.status(getAuthContext(c), c.req.param('id')), 200, { 'Cache-Control': 'no-store' }));
+  router.get('/:id', async c => c.json(await service.status(getAuthContext(c), c.req.param('id'), c.req.query('revision')), 200, { 'Cache-Control': 'no-store' }));
   router.post('/:id', async c => {
     const payload = await c.req.text();
     let body;
@@ -176,17 +210,24 @@ export function webPublicationRoutes(
     if (body.revision !== undefined && (typeof body.revision !== 'string' || !body.revision)) {
       throw new CloudError('INVALID_ARGUMENT', 'Expected a non-empty revision.');
     }
+    if (body.pinRevision !== undefined && typeof body.pinRevision !== 'boolean') {
+      throw new CloudError('INVALID_ARGUMENT', 'Expected a boolean pinRevision flag.');
+    }
     const id = c.req.param('id');
     let expectedRevision = body.revision as string | undefined;
+    const pinRevision = body.pinRevision === true;
+    if (pinRevision && !expectedRevision) {
+      throw new CloudError('INVALID_ARGUMENT', 'pinRevision requires a revision.');
+    }
     let expectedPublication: string | undefined;
     if (gate && !isCloudPublishBrowserActor(actor, c.req.header('Authorization'))) {
       const approval = await requireCloudPublishApproval(gate.approvals, gate.origin, actor, gate.kind, id, mode, body.revision, body.approvalId,
-        () => service.approvalSelection(actor, id, mode));
+        () => service.approvalSelection(actor, id, mode, pinRevision ? expectedRevision : undefined));
       if (approval.required) return c.json(approval.required, 409, { 'Cache-Control': 'no-store' });
       expectedPublication = approval.expectedPublication;
       expectedRevision = approval.expectedRevision;
     }
-    return c.json(await service.change(actor, id, mode, expectedRevision, expectedPublication));
+    return c.json(await service.change(actor, id, mode, expectedRevision, expectedPublication, pinRevision ? { pinRevision: true } : undefined));
   });
   router.delete('/:id', async c => {
     const actor = getAuthContext(c);
@@ -453,7 +494,9 @@ export function publicPreviewRoutes(
   router.use('*', async (c, next) => {
     c.header('Origin-Agent-Cluster', '?1');
     c.header('Content-Security-Policy', "sandbox; default-src 'none'");
-    c.header('Cache-Control', 'no-store');
+    c.header('Cache-Control', SHARE_NO_STORE_HEADERS['Cache-Control']);
+    c.header('CDN-Cache-Control', SHARE_NO_STORE_HEADERS['CDN-Cache-Control']);
+    c.header('Cloudflare-CDN-Cache-Control', SHARE_NO_STORE_HEADERS['Cloudflare-CDN-Cache-Control']);
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
     await next();
@@ -632,7 +675,7 @@ export function publicPreviewRoutes(
       "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
     ].join('; ');
     return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name), 'Content-Security-Policy': csp, 'Cache-Control': 'no-store',
+      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name), 'Content-Security-Policy': csp, ...SHARE_NO_STORE_HEADERS,
       'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer', 'Origin-Agent-Cluster': '?1',
     } });

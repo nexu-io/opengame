@@ -84,6 +84,7 @@ export function GamePublishPanel({
     let cancelled = false;
     void webPublishClient.getStatus('game', session.gameId, {
       title: session.gameTitle,
+      ...(session.revision ? { revision: session.revision } : {}),
       refresh: false,
     }).then(next => {
       if (!cancelled) {
@@ -92,7 +93,7 @@ export function GamePublishPanel({
       }
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [effectiveShareStatus?.active?.status, session?.gameId, session?.gameTitle, session?.link, session?.linkUrl]);
+  }, [effectiveShareStatus?.active?.status, session?.gameId, session?.gameTitle, session?.link, session?.linkUrl, session?.revision]);
 
   useEffect(() => {
     setCoverFailed(false);

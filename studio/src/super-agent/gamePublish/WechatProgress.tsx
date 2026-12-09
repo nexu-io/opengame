@@ -1,5 +1,5 @@
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
-import { WECHAT_STEPS } from './platforms';
+import { WECHAT_STEPS, openpaasAdUnitsProblem } from './platforms';
 import { Button } from 'open-design-ui/button';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +9,7 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { formatBytes } from './gamePackage';
 import { copyGamePublishLink, diagnoseWechatPortFailure, gamePublishActions, wechatPortComplete, type GamePublishSession } from './gamePublishStore';
 import { OpenDesignLinkStrip } from './PlatformStepControls';
-import { wechatClient, APPID_PATTERN, type WechatConfirmStepKey, type WechatPublishStatus, type WechatStepKey } from './wechatClient';
+import { wechatClient, APPID_PATTERN, type WechatAdUnitsInput, type WechatConfirmStepKey, type WechatPublishStatus, type WechatStepKey } from './wechatClient';
 import './gamePublish.css';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
@@ -631,11 +631,67 @@ function WechatUploadCard({ session, status, byKey }: {
   const [uploadAgain, setUploadAgain] = useState(false);
   const [version, setVersion] = useState(status.nextVersion ?? '1.0.0');
   const [desc, setDesc] = useState(`${session.gameTitle} update`);
+  const [rewardedUnitId, setRewardedUnitId] = useState(status.adsConfig?.rewardedUnitId ?? '');
+  const [interstitialUnitId, setInterstitialUnitId] = useState(status.adsConfig?.interstitialUnitId ?? '');
+  const [bannerUnitId, setBannerUnitId] = useState(status.adsConfig?.bannerUnitId ?? '');
+  const [adsDirty, setAdsDirty] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (status.nextVersion) setVersion(status.nextVersion);
   }, [status.nextVersion]);
+
+  useEffect(() => {
+    if (adsDirty || !status.adsConfig) return;
+    setRewardedUnitId(status.adsConfig.rewardedUnitId ?? '');
+    setInterstitialUnitId(status.adsConfig.interstitialUnitId ?? '');
+    setBannerUnitId(status.adsConfig.bannerUnitId ?? '');
+  }, [adsDirty, status.adsConfig?.rewardedUnitId, status.adsConfig?.interstitialUnitId, status.adsConfig?.bannerUnitId]);
+
+  const declaredPlacements = status.adsConfig?.declaredPlacements ?? [];
+  const rewardedPlacementIds = useMemo(
+    () => declaredPlacements.filter(p => p.kind === 'rewarded').map(p => p.id),
+    [declaredPlacements],
+  );
+  const interstitialPlacementIds = useMemo(
+    () => declaredPlacements.filter(p => p.kind === 'interstitial').map(p => p.id),
+    [declaredPlacements],
+  );
+  const bannerPlacementIds = useMemo(
+    () => declaredPlacements.filter(p => p.kind === 'banner').map(p => p.id),
+    [declaredPlacements],
+  );
+  const filledAdCount = [rewardedUnitId, interstitialUnitId, bannerUnitId].filter(v => v.trim().length > 0).length;
+  const shouldOpenAdsByDefault = declaredPlacements.length > 0 || filledAdCount > 0;
+  const [adsOpen, setAdsOpen] = useState(shouldOpenAdsByDefault);
+  const adsAutoOpenedRef = useRef(shouldOpenAdsByDefault);
+  useEffect(() => {
+    if (!adsAutoOpenedRef.current && shouldOpenAdsByDefault) {
+      adsAutoOpenedRef.current = true;
+      setAdsOpen(true);
+    }
+  }, [shouldOpenAdsByDefault]);
+
+  const collectWechatAdUnits = (): { ok: true; payload?: WechatAdUnitsInput } | { ok: false; errorKey: string } => {
+    const problem = openpaasAdUnitsProblem({
+      'Rewarded adUnitId': rewardedUnitId,
+      'Interstitial adUnitId': interstitialUnitId,
+      'Banner adUnitId': bannerUnitId,
+    });
+    if (problem) return { ok: false, errorKey: problem };
+    const hasSavedOrEdited = adsDirty
+      || filledAdCount > 0
+      || Boolean(status.adsConfig?.rewardedUnitId || status.adsConfig?.interstitialUnitId || status.adsConfig?.bannerUnitId);
+    if (!hasSavedOrEdited) return { ok: true };
+    return {
+      ok: true,
+      payload: {
+        rewardedUnitId: rewardedUnitId.trim(),
+        interstitialUnitId: interstitialUnitId.trim(),
+        bannerUnitId: bannerUnitId.trim(),
+      },
+    };
+  };
 
   const creatingPreview = wechat?.busyAction === 'preview';
   const uploading = wechat?.busyAction === 'upload';
@@ -645,15 +701,40 @@ function WechatUploadCard({ session, status, byKey }: {
   const goLiveDone = GOING_LIVE_ITEMS.filter(item => byKey.get(item.key)?.status === 'done').length;
   const showForm = !uploaded || uploadAgain;
 
+  const handlePreview = async () => {
+    const adUnits = collectWechatAdUnits();
+    if (!adUnits.ok) {
+      setLocalError(t(adUnits.errorKey));
+      return;
+    }
+    setLocalError(null);
+    const ok = await gamePublishActions.createWechatPreview(session.artifactId, adUnits.payload);
+    if (ok) setAdsDirty(false);
+  };
+
   const handleUpload = async () => {
     const cleanVersion = version.trim();
     if (!VERSION_PATTERN.test(cleanVersion)) {
       setLocalError(t('Use a version like 1.0.0.'));
       return;
     }
+    const adUnits = collectWechatAdUnits();
+    if (!adUnits.ok) {
+      setLocalError(t(adUnits.errorKey));
+      return;
+    }
     setLocalError(null);
-    const ok = await gamePublishActions.uploadWechatVersion(session.artifactId, cleanVersion, desc.trim() || 'OpenDesign upload');
-    if (ok) setUploadAgain(false);
+    const ok = await gamePublishActions.uploadWechatVersion(
+      session.artifactId,
+      cleanVersion,
+      desc.trim() || 'OpenDesign upload',
+      undefined,
+      adUnits.payload,
+    );
+    if (ok) {
+      setAdsDirty(false);
+      setUploadAgain(false);
+    }
   };
 
   if (uploadUnknown && status.upload) {
@@ -729,6 +810,85 @@ function WechatUploadCard({ session, status, byKey }: {
               onChange={event => setDesc(event.target.value)}
             />
           </label>
+          <details
+            className="om-gp-wx-ads-box"
+            open={adsOpen}
+            onToggle={event => setAdsOpen(event.currentTarget.open)}
+          >
+            <summary className="om-gp-wx-ads-summary">
+              <span className="om-gp-wx-ads-title">
+                <RemixIcon name={adsOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />
+                <span>{t('Ad unit IDs (optional)')}</span>
+              </span>
+              <span className="om-gp-wx-ads-badge" data-active={filledAdCount > 0 || undefined}>
+                {filledAdCount > 0
+                  ? t('{count} configured', { count: filledAdCount })
+                  : t('Ad-free test')}
+              </span>
+            </summary>
+            <div className="om-gp-wx-ads-body">
+              <label className="om-gp-field">
+                <span className="om-gp-field-label om-gp-wx-ads-label-row">
+                  <span>{t('Rewarded adUnitId')}</span>
+                  {rewardedPlacementIds.length > 0 && (
+                    <span className="om-gp-wx-ads-bind">{rewardedPlacementIds.slice(0, 2).join(', ')}</span>
+                  )}
+                </span>
+                <input
+                  className="om-gp-input"
+                  value={rewardedUnitId}
+                  maxLength={128}
+                  placeholder={t('Leave blank to skip ads during gameplay testing')}
+                  onChange={event => {
+                    setRewardedUnitId(event.target.value);
+                    setAdsDirty(true);
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <label className="om-gp-field">
+                <span className="om-gp-field-label om-gp-wx-ads-label-row">
+                  <span>{t('Interstitial adUnitId')}</span>
+                  {interstitialPlacementIds.length > 0 && (
+                    <span className="om-gp-wx-ads-bind">{interstitialPlacementIds.slice(0, 2).join(', ')}</span>
+                  )}
+                </span>
+                <input
+                  className="om-gp-input"
+                  value={interstitialUnitId}
+                  maxLength={128}
+                  placeholder={t('Optional')}
+                  onChange={event => {
+                    setInterstitialUnitId(event.target.value);
+                    setAdsDirty(true);
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <label className="om-gp-field">
+                <span className="om-gp-field-label om-gp-wx-ads-label-row">
+                  <span>{t('Banner adUnitId')}</span>
+                  {bannerPlacementIds.length > 0 && (
+                    <span className="om-gp-wx-ads-bind">{bannerPlacementIds.slice(0, 2).join(', ')}</span>
+                  )}
+                </span>
+                <input
+                  className="om-gp-input"
+                  value={bannerUnitId}
+                  maxLength={128}
+                  placeholder={t('Optional')}
+                  onChange={event => {
+                    setBannerUnitId(event.target.value);
+                    setAdsDirty(true);
+                    setLocalError(null);
+                  }}
+                />
+              </label>
+              <p className="om-gp-step-note om-gp-wx-ads-privacy">
+                {t('Saved only to local private publish/ads-config.json and auto-injected on preview/upload. Never written to source or shared on Remix.')}
+              </p>
+            </div>
+          </details>
           {creatingPreview ? (
             <div className="om-gp-pkg-building" role="status">
               <RemixIcon name="loader-4-line" size={16} className="om-gp-spin" />
@@ -759,10 +919,7 @@ function WechatUploadCard({ session, status, byKey }: {
                 type="button"
                 className="om-gp-secondary om-gp-btn-full"
                 disabled={busy}
-                onClick={() => {
-                  setLocalError(null);
-                  void gamePublishActions.createWechatPreview(session.artifactId);
-                }}
+                onClick={() => void handlePreview()}
               >
                 {creatingPreview && <RemixIcon name="loader-4-line" size={14} className="om-gp-spin" />}
                 <span>

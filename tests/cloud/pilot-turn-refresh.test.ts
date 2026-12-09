@@ -25,7 +25,6 @@ const PILOT_CLIENT_SECRET = 'p'.repeat(40);
 const CLAIMS: PilotTurnClaims = {
   workspaceId: '0f0c3b8e-1d2a-4c5b-9e7f-1234567890ab',
   userId: '7a6b5c4d-3e2f-4a1b-8c9d-abcdef012345',
-  gameId: 'game-1',
   chatId: 'chat-1',
   turnId: 'og-turn:chat-1:req-1',
 };
@@ -79,7 +78,7 @@ describe('Pilot turn token refresh (OPEND-6188)', () => {
     assert.equal(pilotTurnGrantTtlSec(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES), 90 * 60);
     assert.ok(Math.abs(grant.expiresAt.getTime() - (Date.now() + 90 * 60 * 1000)) < 5_000);
     assert.equal(await isPilotTurnGrantLive(store, CLAIMS), true);
-    assert.equal(await isPilotTurnGrantLive(store, { ...CLAIMS, gameId: 'game-2' }), false);
+    assert.equal(await isPilotTurnGrantLive(store, { ...CLAIMS, chatId: 'chat-2' }), false);
   });
 
   it('keeps the original grant expiry when a running turn is issued tokens again (OPEND-6432)', async () => {
@@ -143,26 +142,13 @@ describe('Pilot turn token refresh (OPEND-6188)', () => {
     assert.equal(await isPilotTurnGrantLive(store, CLAIMS), true);
   });
 
-  it('issues and refreshes the tokens of a turn without a game, which cannot name one (OPEND-6350)', async () => {
+  it('names no game in the tokens or the grant: the conversation projects decide which games a turn may touch (OPEND-6489)', async () => {
     const store = new InMemoryAuthStore();
-    const { gameId: _gameId, ...gameless } = CLAIMS;
-    const first = await issuePilotTurnTokens(store, SECRET, gameless);
-    assert.equal(store.pilotTurnGrants.get(CLAIMS.turnId)?.gameId, null);
-    assert.deepEqual(verifyPilotTurnToken(first.accessToken, SECRET), gameless);
+    const first = await issuePilotTurnTokens(store, SECRET, CLAIMS);
+    assert.equal('gameId' in store.pilotTurnGrants.get(CLAIMS.turnId)!, false);
+    assert.deepEqual(verifyPilotTurnToken(first.accessToken, SECRET), CLAIMS);
     const second = await refreshPilotTurnTokens(store, SECRET, first.refreshToken, active);
-    assert.deepEqual(verifyPilotTurnToken(second.accessToken, SECRET), gameless);
-    assert.equal(await isPilotTurnGrantLive(store, gameless), true);
-    assert.equal(await isPilotTurnGrantLive(store, CLAIMS), false);
-    const refresh = verifyPilotTurnRefreshToken(second.refreshToken, SECRET)!;
-    const withGame = signPilotTurnRefreshToken({ ...refresh, gameId: 'game-1' }, SECRET);
-    await invalidGrant(refreshPilotTurnTokens(store, SECRET, withGame, active), /invalid or expired/);
-
-    // Re-issued after the session was bound to a game, the grant names that game and only its tokens work.
-    const rebound = await issuePilotTurnTokens(store, SECRET, CLAIMS);
-    assert.equal(store.pilotTurnGrants.get(CLAIMS.turnId)?.gameId, 'game-1');
-    assert.equal(await isPilotTurnGrantLive(store, CLAIMS), true);
-    assert.equal(await isPilotTurnGrantLive(store, gameless), false);
-    assert.deepEqual(verifyPilotTurnToken(rebound.accessToken, SECRET), CLAIMS);
+    assert.deepEqual(verifyPilotTurnToken(second.accessToken, SECRET), CLAIMS);
   });
 
   it('refuses an earlier refresh token right after a rotation without revoking the turn', async () => {
@@ -214,11 +200,11 @@ describe('Pilot turn token refresh (OPEND-6188)', () => {
     const refresh = verifyPilotTurnRefreshToken(tokens.refreshToken, SECRET)!;
     const forged = signPilotTurnRefreshToken(refresh, '1'.repeat(32));
     const unknownTurn = signPilotTurnRefreshToken({ ...refresh, turnId: 'og-turn:chat-1:req-2' }, SECRET);
-    const otherGame = signPilotTurnRefreshToken({ ...refresh, gameId: 'game-2' }, SECRET);
+    const otherChat = signPilotTurnRefreshToken({ ...refresh, chatId: 'chat-2' }, SECRET);
     await invalidGrant(refreshPilotTurnTokens(store, SECRET, forged, active), /invalid/);
     await invalidGrant(refreshPilotTurnTokens(store, SECRET, 'og_ptr_garbage', active), /invalid/);
     await invalidGrant(refreshPilotTurnTokens(store, SECRET, unknownTurn, active), /invalid or expired/);
-    await invalidGrant(refreshPilotTurnTokens(store, SECRET, otherGame, active), /invalid or expired/);
+    await invalidGrant(refreshPilotTurnTokens(store, SECRET, otherChat, active), /invalid or expired/);
     assert.equal(await isPilotTurnGrantLive(store, CLAIMS), true);
 
     store.pilotTurnGrants.get(CLAIMS.turnId)!.expiresAt = new Date(Date.now() - 1000);

@@ -48,7 +48,7 @@ export function resolveGameCloudTarget(
   artifact: SuperAgentArtifact | null | undefined,
 ): GamePublishLinkTarget | null {
   if (artifact?.kind !== 'game-project') return null;
-  const targetId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length) : '');
+  const targetId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
   if (!targetId) return null;
   if (artifact.projectId) {
     // The artifact revision is a delivery timestamp. Only a versioned play URL selects file bytes.

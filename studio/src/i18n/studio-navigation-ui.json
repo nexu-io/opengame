@@ -452,7 +452,14 @@
     "Explore Fable 5.2": "探索 Fable 5.2",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "一句话就能生成完整的 3D 与网页游戏，或直接试玩 Fable 5.2 的精选作品",
     "Explore Seedance 2.5": "探索 Seedance 2.5",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "迄今为止能力最强的视频模型！一句话生成电影级4K多镜头大片"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "迄今为止能力最强的视频模型！一句话生成电影级4K多镜头大片",
+    "Cinema & VFX": "电影视效",
+    "Motion & Speed": "速度运镜",
+    "Sci-Fi & Wonder": "科幻奇观",
+    "Story & Narrative": "电影叙事",
+    "Fashion & Visual": "时尚视觉",
+    "Creative Ads": "创意广告",
+    "Filter cinema templates": "按题材筛选影视模板"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -907,7 +914,14 @@
     "Explore Fable 5.2": "Fable 5.2 を見る",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "一言で本格的な 3D・Web ゲームを生成。Fable 5.2 の厳選作品もすぐプレイできます",
     "Explore Seedance 2.5": "Seedance 2.5 を見る",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "史上最強の動画モデル！ひとことで映画級4Kマルチショット映像を生成"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "史上最強の動画モデル！ひとことで映画級4Kマルチショット映像を生成",
+    "Cinema & VFX": "シネマ & VFX",
+    "Motion & Speed": "スピードカメラワーク",
+    "Sci-Fi & Wonder": "SF & ファンタジー",
+    "Story & Narrative": "ストーリー & 演出",
+    "Fashion & Visual": "ファッション映像",
+    "Creative Ads": "クリエイティブ広告",
+    "Filter cinema templates": "シネマテンプレートを絞り込む"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1362,7 +1376,14 @@
     "Explore Fable 5.2": "Fable 5.2 살펴보기",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "한 줄로 완성도 높은 3D 및 웹 게임을 생성하거나 Fable 5.2 엄선작을 바로 플레이하세요",
     "Explore Seedance 2.5": "Seedance 2.5 살펴보기",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "역대 최강의 비디오 모델! 한 문장으로 영화급 4K 멀티샷 영상을 생성하세요"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "역대 최강의 비디오 모델! 한 문장으로 영화급 4K 멀티샷 영상을 생성하세요",
+    "Cinema & VFX": "시네마 & VFX",
+    "Motion & Speed": "스피드 카메라워크",
+    "Sci-Fi & Wonder": "SF & 판타지",
+    "Story & Narrative": "스토리 & 서사",
+    "Fashion & Visual": "패션 비주얼",
+    "Creative Ads": "크리에이티브 광고",
+    "Filter cinema templates": "시네마 템플릿 필터링"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1817,7 +1838,14 @@
     "Explore Fable 5.2": "Fable 5.2 entdecken",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "Erstelle komplette 3D- und Webspiele mit einem Prompt oder spiele kuratierte Fable-5.2-Werke",
     "Explore Seedance 2.5": "Seedance 2.5 entdecken",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Das bisher leistungsstärkste Videomodell! Erstelle filmreife 4K-Multi-Shot-Videos aus einem einzigen Prompt"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Das bisher leistungsstärkste Videomodell! Erstelle filmreife 4K-Multi-Shot-Videos aus einem einzigen Prompt",
+    "Cinema & VFX": "Kino & VFX",
+    "Motion & Speed": "Dynamik & Tempo",
+    "Sci-Fi & Wonder": "Sci-Fi & Fantastik",
+    "Story & Narrative": "Story & Erzählung",
+    "Fashion & Visual": "Mode & Visuals",
+    "Creative Ads": "Kreativwerbung",
+    "Filter cinema templates": "Filmvorlagen filtern"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2272,7 +2300,14 @@
     "Explore Fable 5.2": "Explorer Fable 5.2",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "Générez des jeux 3D et web complets en un prompt, ou essayez la sélection Fable 5.2",
     "Explore Seedance 2.5": "Explorer Seedance 2.5",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Le modèle vidéo le plus puissant à ce jour ! Générez des films 4K multi-plans en une seule phrase"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Le modèle vidéo le plus puissant à ce jour ! Générez des films 4K multi-plans en une seule phrase",
+    "Cinema & VFX": "Cinéma & VFX",
+    "Motion & Speed": "Vitesse & Caméra",
+    "Sci-Fi & Wonder": "Sci-Fi & merveilleux",
+    "Story & Narrative": "Histoire & narration",
+    "Fashion & Visual": "Mode & Visuel",
+    "Creative Ads": "Pubs créatives",
+    "Filter cinema templates": "Filtrer les modèles cinéma"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2727,7 +2762,14 @@
     "Explore Fable 5.2": "Открыть Fable 5.2",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "Создавайте полноценные 3D- и веб-игры одним запросом или играйте в подборку Fable 5.2",
     "Explore Seedance 2.5": "Открыть Seedance 2.5",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Самая мощная видеомодель на сегодня! Создавайте кинематографичные 4K-ролики из одной фразы"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Самая мощная видеомодель на сегодня! Создавайте кинематографичные 4K-ролики из одной фразы",
+    "Cinema & VFX": "Кино и VFX",
+    "Motion & Speed": "Движение и скорость",
+    "Sci-Fi & Wonder": "Фантастика и чудеса",
+    "Story & Narrative": "Сюжет и драма",
+    "Fashion & Visual": "Мода и визуал",
+    "Creative Ads": "Креативная реклама",
+    "Filter cinema templates": "Фильтровать киношаблоны"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3182,7 +3224,14 @@
     "Explore Fable 5.2": "Explorar Fable 5.2",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "Genera juegos 3D y web completos con un solo prompt o prueba los títulos seleccionados de Fable 5.2",
     "Explore Seedance 2.5": "Explorar Seedance 2.5",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "¡El modelo de video más potente hasta ahora! Genera películas 4K multicámara con un solo prompt"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "¡El modelo de video más potente hasta ahora! Genera películas 4K multicámara con un solo prompt",
+    "Cinema & VFX": "Cine y VFX",
+    "Motion & Speed": "Movimiento y Velocidad",
+    "Sci-Fi & Wonder": "Ciencia ficción y fantasía",
+    "Story & Narrative": "Historia y narrativa",
+    "Fashion & Visual": "Moda y Visual",
+    "Creative Ads": "Anuncios creativos",
+    "Filter cinema templates": "Filtrar plantillas de cine"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3637,7 +3686,14 @@
     "Explore Fable 5.2": "Explorar Fable 5.2",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "Gere jogos 3D e web completos com um único prompt ou jogue a seleção de Fable 5.2",
     "Explore Seedance 2.5": "Explorar Seedance 2.5",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "O modelo de vídeo mais poderoso até hoje! Gere filmes 4K multicâmera a partir de um único prompt"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "O modelo de vídeo mais poderoso até hoje! Gere filmes 4K multicâmera a partir de um único prompt",
+    "Cinema & VFX": "Cinema e VFX",
+    "Motion & Speed": "Movimento e Velocidade",
+    "Sci-Fi & Wonder": "Ficção e maravilha",
+    "Story & Narrative": "História e narrativa",
+    "Fashion & Visual": "Moda e Visual",
+    "Creative Ads": "Anúncios criativos",
+    "Filter cinema templates": "Filtrar modelos de cinema"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4092,7 +4148,14 @@
     "Explore Fable 5.2": "Esplora Fable 5.2",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "Genera giochi 3D e web completi con un solo prompt o prova i titoli selezionati di Fable 5.2",
     "Explore Seedance 2.5": "Esplora Seedance 2.5",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Il modello video più potente di sempre! Genera film 4K multi-inquadratura con un solo prompt"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Il modello video più potente di sempre! Genera film 4K multi-inquadratura con un solo prompt",
+    "Cinema & VFX": "Cinema e VFX",
+    "Motion & Speed": "Movimento e Velocità",
+    "Sci-Fi & Wonder": "Sci-Fi e meraviglia",
+    "Story & Narrative": "Storia e narrativa",
+    "Fashion & Visual": "Moda e Visual",
+    "Creative Ads": "Spot creativi",
+    "Filter cinema templates": "Filtra modelli cinema"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4547,6 +4610,13 @@
     "Explore Fable 5.2": "Fable 5.2’yi keşfet",
     "Generate complete 3D and web games from a single prompt, or play curated Fable 5.2 creations": "Tek bir istemle eksiksiz 3D ve web oyunları üretin ya da seçkin Fable 5.2 yapımlarını hemen oynayın",
     "Explore Seedance 2.5": "Seedance 2.5’i keşfet",
-    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Şimdiye kadarki en güçlü video modeli! Tek bir istemle sinematik 4K çok çekimli filmler üretin"
+    "The most capable video model yet! Generate cinematic 4K multi-shot films from a single prompt": "Şimdiye kadarki en güçlü video modeli! Tek bir istemle sinematik 4K çok çekimli filmler üretin",
+    "Cinema & VFX": "Sinema ve VFX",
+    "Motion & Speed": "Hareket ve Hız",
+    "Sci-Fi & Wonder": "Bilim Kurgu ve Fantastik",
+    "Story & Narrative": "Hikâye ve Anlatı",
+    "Fashion & Visual": "Moda ve Görsel",
+    "Creative Ads": "Yaratıcı Reklamlar",
+    "Filter cinema templates": "Sinema şablonlarını filtrele"
   }
 }

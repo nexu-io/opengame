@@ -143,7 +143,7 @@ function stubSignedInApi({ failures = 1 } = {}) {
   return { calls, catalog, createdProjects: () => [...projectsByRequest.values()] };
 }
 
-function stubGameApi(failFirstCreate = false) {
+function stubGameApi(failFirstChat = false) {
   stubSignedInApi();
   const fallback = globalThis.fetch;
   const writes: Call[] = [];
@@ -160,12 +160,12 @@ function stubGameApi(failFirstCreate = false) {
     });
     if (path.endsWith('/games') && method === 'POST') {
       writes.push({ path, method, body });
-      if (failFirstCreate && writes.length === 1) return Response.json({ error: 'Shelf unavailable' }, { status: 503 });
       return Response.json({ game: { id: CREATED, shelfProjectId: 'shelf-race', source: 'mine', status: 'draft', genre: 'casual', orientation: 'landscape', title: chat.title, description: body.prompt, controls: 'Arrows' }, agentInstruction: 'Build the bound game.' });
     }
     if (path === `${SUPER_AGENT_API}/chats` || path === `${SUPER_AGENT_API}/chats/${chat.id}/turn`) {
       if (method === 'POST') {
         writes.push({ path, method, body });
+        if (failFirstChat && writes.length === 1) return Response.json({ error: 'Pilot unavailable' }, { status: 503 });
         return Response.json({ conversation: chat });
       }
       return Response.json({ conversations: [] });
@@ -177,7 +177,7 @@ function stubGameApi(failFirstCreate = false) {
   return writes;
 }
 
-it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot with its newly created game after %s', async entry => {
+it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a hosted Home brief to Pilot without creating a game first after %s', async entry => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   const guest = entry === 'guest sign-in' || entry === 'cancelled sign-in';
@@ -224,18 +224,20 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
     const composerSend = () => host.querySelector<HTMLButtonElement>('.om-sa-send-btn');
     await settle(() => writes.length === 1 && composerSend()?.disabled === false);
     expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(prompt);
-    expect(writes.map(write => write.path)).toEqual(['/cloud-api/games']);
+    expect(writes.map(write => write.path)).toEqual([`${SUPER_AGENT_API}/chats`]);
     expectedKey = String(writes[0].body.requestId);
     await act(async () => composerSend()!.click());
-    await settle(() => writes.length === 4);
+    await settle(() => writes.length === 3);
     writes = writes.slice(1);
   }
-  await settle(() => writes.length >= 3, 3_000);
-  expect(writes.map(write => write.path)).toEqual(['/cloud-api/games', `${SUPER_AGENT_API}/chats`, `${SUPER_AGENT_API}/chats/${SAMPLE_SESSION}/turn`]);
+  await settle(() => writes.length >= 2, 3_000);
+  // The cloud Agent creates the game: the brief and its options are sent without a game made beforehand.
+  expect(writes.map(write => write.path)).toEqual([`${SUPER_AGENT_API}/chats`, `${SUPER_AGENT_API}/chats/${SAMPLE_SESSION}/turn`]);
   expectedKey ??= String(writes[0].body.requestId);
-  expect(writes[0].body).toMatchObject({ prompt, requestId: expectedKey });
-  expect(writes[1].body).toMatchObject({ intent: 'game', runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
-  expect(writes[2].body).toMatchObject({ text: prompt, mode: 'game', runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey, attachments: [{ kind: 'game-project', id: CREATED }] });
+  expect(writes[0].body).toMatchObject({ intent: 'game', runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
+  expect(writes[1].body).toMatchObject({ text: prompt, mode: 'game', runtimeId: PILOT_RUNTIME_ID, requestId: expectedKey });
+  expect(writes[1].body.attachments ?? []).toEqual([]);
+  expect(writes[1].body.contextTags).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'mode' })]));
   expect(readAuthPendingDraft()).toBeNull();
 });
 

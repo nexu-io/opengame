@@ -15,6 +15,7 @@ import { isModelRunnableOnProvider, mediaProviders, modelReferenceLimit, type Mo
 import { compareModelsByDefaultPriority, defaultGatewayProviderRank } from '../shared/opendesign-models.ts';
 import {
   assertOpenDesignMediaRequestParameters,
+  compactModelParameterSummary,
   generationOptions,
   resolveGenerationParameters,
   validateGenerationOptions,
@@ -977,12 +978,12 @@ export async function capabilityDiscover(
     spatialPromise,
   ]);
   const autoCodexAllowed = canAutoRouteCodex(gatewayConfig, host);
-
+  const MCP_MAX_DISCOVERY_BYTES = 11_500;
   const compactCapSummary = (text: string) => {
     const cleaned = text.replace(/\s+/g, ' ').trim();
     return channel === 'mcp' && cleaned.length > 140 ? `${cleaned.slice(0, 139)}…` : cleaned;
   };
-  const summarize = (cap: CapabilityDefinition) => {
+  const summarize = (cap: CapabilityDefinition, referenceCountOverride?: number) => {
     const baseCommon = {
       id: cap.id,
       title: cap.title,
@@ -1027,13 +1028,18 @@ export async function capabilityDiscover(
         compatibleModelCount: count,
       };
     }
-    const compatible = selectCompatibleModels(cap, models, status.providers, cap.input.minReferences, { allowCodex: autoCodexAllowed });
+    const effectiveRefs = referenceCountOverride ?? cap.input.minReferences;
+    const compatible = selectCompatibleModels(cap, models, status.providers, effectiveRefs, { allowCodex: autoCodexAllowed });
     const defaultRoute = cap.modality !== '3d' ? status.routes[cap.modality] : undefined;
     const preferred = (cap.executor.kind === 'model' ? compatible.find(m => m.id === defaultRoute) : undefined) ?? compatible[0];
+    const recommendedModelParameters = channel === 'mcp'
+      ? compactModelParameterSummary(preferred, { hasInputImage: effectiveRefs > 0, maxChoices: 6, maxGroups: 3, maxRatiosPerGroup: 6 })
+      : undefined;
     return {
       ...baseCommon,
       available: cap.status === 'live' && compatible.length > 0,
-      recommendedModel: preferred?.id ?? recommendedModelFor(cap) ?? null,
+      recommendedModel: preferred?.id ?? null,
+      ...(recommendedModelParameters ? { recommendedModelParameters } : {}),
       compatibleModelCount: compatible.length,
     };
   };
@@ -1070,7 +1076,7 @@ export async function capabilityDiscover(
           .toLowerCase();
         return queryTokens.every(token => haystack.includes(token));
       })
-      .map(summarize);
+      .map(cap => summarize(cap));
     const offset = args.offset ?? 0;
     const sliced = args.limit === undefined ? entries.slice(offset) : entries.slice(offset, offset + args.limit);
     const spatialAvailable = inspectModality === '3d' ? (live3d.available || liveWorld.available) : undefined;
@@ -1094,7 +1100,7 @@ export async function capabilityDiscover(
       upgrade?: unknown;
       _upgradeLinkResult?: unknown;
     };
-    return {
+    const listResponse = {
       capabilities: sliced,
       total: entries.length,
       offset,
@@ -1111,12 +1117,65 @@ export async function capabilityDiscover(
       ...(channel === 'mcp' && inspected.upgrade ? { upgrade: inspected.upgrade } : {}),
       ...(channel === 'mcp' && inspected._upgradeLinkResult ? { _upgradeLinkResult: inspected._upgradeLinkResult } : {}),
     };
+    if (channel === 'mcp' && Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+      // Preserve every capability entry while shedding optional parameter hints from tail items first.
+      for (let i = listResponse.capabilities.length - 1; i >= 0; i--) {
+        const capEntry = listResponse.capabilities[i] as Record<string, unknown>;
+        if ('recommendedModelParameters' in capEntry) {
+          delete capEntry.recommendedModelParameters;
+          if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+        }
+      }
+      if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        for (let i = listResponse.capabilities.length - 1; i >= 0; i--) {
+          const capEntry = listResponse.capabilities[i] as Record<string, unknown>;
+          if ('summary' in capEntry) {
+            delete capEntry.summary;
+            if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+          }
+        }
+      }
+      while (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES && listResponse.capabilities.length > 1) {
+        listResponse.capabilities.pop();
+        listResponse.hasMore = true;
+      }
+      if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        const mutableList = listResponse as Record<string, unknown>;
+        for (const optionalKey of ['paidGenerationNote', 'defaults', 'providers'] as const) {
+          if (optionalKey in mutableList) {
+            delete mutableList[optionalKey];
+            mutableList.truncated = true;
+            if (Buffer.byteLength(JSON.stringify(listResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break;
+          }
+        }
+      }
+    }
+    return listResponse;
   }
+
+  const resolveDiscoverReferenceCount = (cap: CapabilityDefinition, rawReferenceCount: unknown): number => {
+    if (rawReferenceCount === undefined) return cap.input.minReferences;
+    if (
+      typeof rawReferenceCount !== 'number'
+      || !Number.isInteger(rawReferenceCount)
+      || rawReferenceCount < cap.input.minReferences
+      || rawReferenceCount > cap.input.maxReferences
+    ) {
+      throw new ToolInputError(
+        `referenceCount must be an integer between ${cap.input.minReferences} and ${cap.input.maxReferences} for ${cap.id}`,
+        'referenceCount',
+        'out_of_range',
+      );
+    }
+    return rawReferenceCount;
+  };
 
   if (args.action === 'describe') {
     const cap = findCapability(args.capabilityId, catalog);
     if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${String(args.capabilityId)}`);
-    const base = summarize(cap);
+    const effectiveReferenceCount = resolveDiscoverReferenceCount(cap, args.referenceCount);
+    const hasInputImage = effectiveReferenceCount > 0;
+    const base = summarize(cap, effectiveReferenceCount);
     const isModelBacked =
       cap.executor.kind === 'model' || cap.executor.kind === 'prompt-preset' || cap.executor.kind === 'dedicated-model';
     const scriptId = cap.executor.kind === 'script' ? cap.executor.scriptId : undefined;
@@ -1126,16 +1185,22 @@ export async function capabilityDiscover(
       return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
     };
     const allCompatible = isModelBacked
-      ? selectCompatibleModels(cap, models, status.providers, cap.input.minReferences, { allowCodex: autoCodexAllowed }).map(m => ({
-          id: m.id,
-          provider: m.provider,
-          modelId: m.modelId,
-          label: m.label,
-          mode: m.mode,
-          ...(trimDesc(m.description) ? { description: trimDesc(m.description) } : {}),
-          ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
-          ...(m.maxInputImages !== undefined ? { maxInputImages: m.maxInputImages } : {}),
-        }))
+      ? selectCompatibleModels(cap, models, status.providers, effectiveReferenceCount, { allowCodex: autoCodexAllowed }).map(m => {
+          const supportedParameters = channel === 'mcp'
+            ? compactModelParameterSummary(m, { hasInputImage, maxChoices: 8, maxGroups: 4, maxRatiosPerGroup: 6 })
+            : undefined;
+          return {
+            id: m.id,
+            provider: m.provider,
+            modelId: m.modelId,
+            label: m.label,
+            mode: m.mode,
+            ...(trimDesc(m.description) ? { description: trimDesc(m.description) } : {}),
+            ...(m.recommendedCapabilities?.length ? { recommendedCapabilities: m.recommendedCapabilities } : {}),
+            ...(m.maxInputImages !== undefined ? { maxInputImages: m.maxInputImages } : {}),
+            ...(supportedParameters ? { supportedParameters } : {}),
+          };
+        })
       : scriptId === 'opendesign-3d' || scriptId === 'opendesign-world'
         ? (() => {
             const discovery = scriptId === 'opendesign-world' ? liveWorld : live3d;
@@ -1161,7 +1226,6 @@ export async function capabilityDiscover(
         : [];
     const describeModelCap = channel === 'mcp' ? 12 : allCompatible.length;
     const compatible = allCompatible.slice(0, describeModelCap);
-    const hasMoreModels = allCompatible.length > compatible.length;
     const describeModality = cap.modality === 'image' || cap.modality === 'video' || cap.modality === 'audio' || cap.modality === '3d'
       ? cap.modality
       : undefined;
@@ -1184,7 +1248,7 @@ export async function capabilityDiscover(
           _upgradeLinkResult?: unknown;
         }
       : undefined;
-    return {
+    const describeResponse = {
       capability: {
         ...base,
         ...(cap.replacementCapabilityId ? { replacementCapabilityId: cap.replacementCapabilityId } : {}),
@@ -1196,7 +1260,7 @@ export async function capabilityDiscover(
           optionsSchema: capabilityControlSchema(cap),
         },
         compatibleModels: compatible,
-        ...(hasMoreModels ? { compatibleModelTotal: allCompatible.length, hasMoreModels: true } : {}),
+        ...(allCompatible.length > compatible.length ? { compatibleModelTotal: allCompatible.length, hasMoreModels: true } : {}),
       },
       paidGenerationPolicy,
       ...(inspected?.settingsHandoff ? { settingsHandoff: inspected.settingsHandoff } : {}),
@@ -1205,15 +1269,50 @@ export async function capabilityDiscover(
       ...(channel === 'mcp' && inspected?.upgrade ? { upgrade: inspected.upgrade } : {}),
       ...(channel === 'mcp' && inspected?._upgradeLinkResult ? { _upgradeLinkResult: inspected._upgradeLinkResult } : {}),
     };
+    if (channel === 'mcp') {
+      while (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES && describeResponse.capability.compatibleModels.length > 1) {
+        describeResponse.capability.compatibleModels.pop();
+        (describeResponse.capability as Record<string, unknown>).compatibleModelTotal = allCompatible.length;
+        (describeResponse.capability as Record<string, unknown>).hasMoreModels = true;
+      }
+      if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+        // Pathological single oversized entry: shed optional detail progressively so the MCP byte cap always holds.
+        delete (describeResponse.capability as Record<string, unknown>).recommendedModelParameters;
+        shedDescribe: for (const m of describeResponse.capability.compatibleModels as Record<string, unknown>[]) {
+          for (const optionalKey of ['supportedParameters', 'limits', 'recommendedCapabilities', 'description', 'operations', 'parameterKeys'] as const) {
+            if (m[optionalKey] !== undefined) {
+              delete m[optionalKey];
+              if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') <= MCP_MAX_DISCOVERY_BYTES) break shedDescribe;
+            }
+          }
+        }
+        if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+          (describeResponse.capability as Record<string, unknown>).compatibleModels = (describeResponse.capability.compatibleModels as Record<string, unknown>[])
+            .slice(0, 1)
+            .map(m => ({
+              id: String(m.id ?? '').slice(0, 160),
+              provider: String(m.provider ?? '').slice(0, 64),
+              modelId: String(m.modelId ?? '').slice(0, 160),
+              label: String(m.label ?? '').slice(0, 160),
+              mode: String(m.mode ?? '').slice(0, 64),
+              truncated: true,
+            }));
+          (describeResponse.capability as Record<string, unknown>).truncated = true;
+          if (Buffer.byteLength(JSON.stringify(describeResponse), 'utf8') > MCP_MAX_DISCOVERY_BYTES) {
+            delete (describeResponse.capability as Record<string, unknown>).summary;
+            delete (describeResponse.capability.input as Record<string, unknown>).optionsSchema;
+          }
+        }
+      }
+    }
+    return describeResponse;
   }
 
   if (args.action === 'quote') {
     const cap = findCapability(args.capabilityId, catalog);
     if (!cap) throw new Error(`CAPABILITY_NOT_FOUND: Unknown capability ${String(args.capabilityId)}`);
     const options = validateCapabilityOptions(cap, args.options);
-    const refCount = typeof args.referenceCount === 'number' && Number.isInteger(args.referenceCount) && args.referenceCount >= 0
-      ? args.referenceCount
-      : cap.input.minReferences;
+    const refCount = resolveDiscoverReferenceCount(cap, args.referenceCount);
     const compatible = selectCompatibleModels(cap, models, status.providers, refCount, {
       allowCodex: Boolean(args.model) || autoCodexAllowed,
     });

@@ -61,6 +61,23 @@ export function sharedConversations(holderOf?: (chatId: string) => string | unde
     uploads: {
       read: async uploadId => structuredClone(uploads.get(uploadId)) ?? null,
       save: async upload => { uploads.set(upload.id, structuredClone(upload)); },
+      // Like the database, the first claim of an unbound upload wins; a second conversation is refused without a
+      // turn in between, because the check and the write are one synchronous step.
+      claimChat: async (uploadId, chatId) => {
+        const found = uploads.get(uploadId);
+        if (!found) return 'not_found';
+        const bound = typeof found.chatId === 'string' ? found.chatId : undefined;
+        if (bound) return bound.toLowerCase() === chatId.toLowerCase() ? 'already_claimed_same' : 'conflict';
+        uploads.set(uploadId, { ...found, chatId });
+        return 'claimed';
+      },
+      releaseChat: async (uploadId, chatId) => {
+        const found = uploads.get(uploadId);
+        if (!found || typeof found.chatId !== 'string' || found.chatId.toLowerCase() !== chatId.toLowerCase()) return;
+        const released = { ...found };
+        delete released.chatId;
+        uploads.set(uploadId, released);
+      },
     },
   });
   return {

@@ -8,6 +8,7 @@
  */
 import type { SettledEvent, StreamUpdate, ToolProgress } from '@powerformer-internal/pilot-sdk';
 import type { AgentRunEvent } from '../../../shared/agent-runtimes.ts';
+import type { SuperAgentFileOperation } from '../../../shared/super-agent.ts';
 
 export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
 
@@ -37,6 +38,26 @@ function toolOutput(text: string): unknown {
   return text;
 }
 
+const MEDIA_FILE = /^assets\/(?:[^/\0]+\/)*[^/\0]+$/;
+const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
+
+/**
+ * The file Pilot's `generate_media` wrote into the game, shown as a created file of the turn so the conversation
+ * lists it with the turn's other changes; pictures get a preview from the game's files.
+ */
+function generatedMediaFile(tool: string, ok: boolean, output: unknown, gameId: string | undefined): SuperAgentFileOperation | undefined {
+  if (tool !== 'generate_media' || !ok || !output || typeof output !== 'object') return undefined;
+  const { path, bytes } = output as { path?: unknown; bytes?: unknown };
+  if (typeof path !== 'string' || !MEDIA_FILE.test(path) || path.split('/').some(part => part === '..' || part === '.')) return undefined;
+  return {
+    action: 'create', path, binary: true,
+    ...(typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0 ? { sizeBytes: bytes } : {}),
+    ...(gameId && IMAGE_FILE.test(path)
+      ? { previewUrl: '/motion-api/games/' + encodeURIComponent(gameId) + '/play/' + path.split('/').map(encodeURIComponent).join('/') }
+      : {}),
+  };
+}
+
 type SettledOf<T extends SettledEvent['type']> = Extract<SettledEvent, { type: T }>;
 
 export type PilotEventTranslator = {
@@ -47,6 +68,8 @@ export type PilotEventTranslator = {
 
 /** Where a turn that was already partly shown continues: its settled replies and the text of the reply in progress. */
 export type PilotTranslatorResume = { replies: number; draft: string };
+/** The game the turn works on, whose files generated pictures are previewed from. */
+export type PilotTranslatorContext = { gameId?: string };
 
 /** The conversation message that shows a turn's reply number `index`. */
 export function pilotMessageId(turnKey: string, index: number): string {
@@ -62,6 +85,7 @@ export function createPilotEventTranslator(
   sink: PilotEventSink,
   turnKey: string,
   resume?: PilotTranslatorResume,
+  context: PilotTranslatorContext = {},
 ): PilotEventTranslator {
   let messageIndex = resume?.replies ?? 0;
   let messageId = pilotMessageId(turnKey, messageIndex);
@@ -137,11 +161,13 @@ export function createPilotEventTranslator(
     // Pilot's result text is the tool's full output; the conversation shows it as the card's Output and reads
     // it the same way as a local runtime's result.
     const output = toolOutput(event.text);
+    const fileOp = generatedMediaFile(event.name, event.outcome === 'ok', output, context.gameId);
     await sink({
       type: 'tool.finished',
       callId: event.callId,
       tool: event.name,
       ...(args ? { args } : {}),
+      ...(fileOp ? { fileOp } : {}),
       ok: event.outcome === 'ok',
       ...(output !== undefined ? { output } : {}),
       ...(event.text.trim() ? { summary: clip(event.text) } : {}),

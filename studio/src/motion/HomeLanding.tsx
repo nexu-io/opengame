@@ -11,7 +11,8 @@ import { send, slugField } from './reporting';
 import { gameBriefHandoff, queueSuperAgentHandoff } from './superAgentHandoff';
 import { clearAuthPendingDraft, readAuthPendingDraft } from './authRecoveryStore';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
-import { modelHubs } from './modelHubs';
+import { HorizontalRail } from './HorizontalRail';
+import { modelHubCards, type ModelHubCardMeta } from './modelHubCards';
 import { useRotatingIndex } from './HomePromptBox';
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
 import { HomeModelGrid } from './HomeModelGrid';
@@ -82,7 +83,7 @@ function AgentCard({ hostedGame, onSubmit }: { hostedGame: boolean; onSubmit: (h
   );
 }
 
-function ModelHubCard({ hub, onOpen }: { hub: typeof modelHubs[number]; onOpen: () => void }) {
+function ModelHubCard({ hub, onOpen }: { hub: ModelHubCardMeta; onOpen: () => void }) {
   const { t } = useI18n();
   return (
     <Button variant="plain" type="button" className="om-home-card om-home-studio om-home-model" data-hub={hub.id} onClick={onOpen}>
@@ -107,11 +108,10 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
   onOpenAgent: () => void;
   onOpenModel: (target: StudioDestination) => void;
 }) {
-  const { t } = useI18n();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const hostedGame = useCloudDisklessMode() && currentProductId() === 'opengame';
   const showAgent = !hostedGame || gamesEnabled;
-  const hubs = modelHubs.filter(hub => gamesEnabled || hub.id !== 'fable-5-2');
+  const hubs = modelHubCards.filter(hub => gamesEnabled || hub.id !== 'fable-5-2');
   const track = (extra: Record<string, string>) =>
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', ...extra });
 
@@ -128,11 +128,14 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
           onOpenAgent();
         }} />}
       </div>}
-      <section className="om-home-row om-home-row-studios" aria-label={t('Models')} data-count={hubs.length}>
+      <HorizontalRail
+        label="Models"
+        viewportClassName="om-home-studios-viewport"
+      >
         {hubs.map(hub => (
           <ModelHubCard key={hub.id} hub={hub} onOpen={() => { track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>); onOpenModelHub(hub.id); }} />
         ))}
-      </section>
+      </HorizontalRail>
       <HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
     </div>
   );

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import type { AssetReferenceRole } from '../shared/asset-library.ts';
 import { isSpeechModel } from '../shared/audio-kind.ts';
 import type { GenerationJob, Model } from '../shared/gateway.ts';
 import { apiJson, boundedUpstreamCode, ProviderError, retryRead, withErrorMeta, type Fetcher } from './network.ts';
@@ -16,7 +17,7 @@ export const BUILTIN_SUBMIT_TIMEOUT_MS = 120_000;
 export type ProviderContext = { key: string; fetcher: Fetcher; signal: AbortSignal;
   baseUrl?: string;
   /** Snapshotted input images, in the caller's order. */
-  references?: { file: string; mimeType: string; bytes: number }[];
+  references?: { file: string; mimeType: string; bytes: number; role?: AssetReferenceRole }[];
   /** Keeps provider result metadata (for example speech timestamps) with the job. */
   result?: (data: Record<string, unknown>, remoteTerminal?: boolean) => Promise<void>;
   progress: (phase: string, remoteId?: string) => Promise<void>; pollMs?: number };

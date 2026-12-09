@@ -669,7 +669,11 @@ function uploadPath(file: File): string {
  * general Super Agent uploads. In the cloud every file goes to the conversation's uploads, where the cloud
  * Agent can read it (OPEND-6095).
  */
-export async function uploadSuperAgentFile(file: File, relativePath?: string): Promise<SuperAgentResourceAttachment> {
+export async function uploadSuperAgentFile(
+  file: File,
+  relativePath?: string,
+  options?: { chatId?: string; signal?: AbortSignal },
+): Promise<SuperAgentResourceAttachment> {
   if (!getCachedCloudDisklessMode() && isMediaLibraryCandidate(file)) {
     try {
       const asset = await uploadLibraryAsset(file);
@@ -694,14 +698,17 @@ export async function uploadSuperAgentFile(file: File, relativePath?: string): P
   if (!file.size) {
     throw new Error('Uploaded file cannot be empty');
   }
+  const chatId = options?.chatId?.trim();
   const response = await fetch(`${SUPER_AGENT_API}/uploads`, {
     method: 'POST',
     headers: {
       'Content-Type': file.type || 'application/octet-stream',
       'X-File-Name': encodeURIComponent(file.name || 'uploaded-file.txt'),
       'X-File-Path': encodeURIComponent(relativePath || uploadPath(file)),
+      ...(chatId ? { 'X-Super-Agent-Chat-Id': chatId } : {}),
     },
     body: file,
+    ...(options?.signal ? { signal: options.signal } : {}),
   });
   const value = await response.json().catch(() => null);
   if (!response.ok || !value?.attachment) {

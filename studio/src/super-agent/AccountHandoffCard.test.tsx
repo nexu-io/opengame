@@ -12,7 +12,9 @@ import { resetAccountHandoffAutoOpen } from './AccountHandoffCard';
 import { peekUpgradeIntent, saveUpgradeIntent } from '../motion/upgradeIntent';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { AccountHandoffCard } from './AccountHandoffCard';
+import { GateActionCard } from './ExecutionTimeline';
 import { resetAccountHandoffSessions } from './useAccountHandoff';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 
 vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn() }));
 vi.mock('../motion/useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
@@ -68,6 +70,7 @@ beforeEach(() => {
 });
 function preventNavigation(event: Event) { if ((event.target as Element | null)?.closest?.('a')) event.preventDefault(); }
 afterEach(async () => {
+  setCloudFeatureOverridesForTest(null);
   document.removeEventListener('click', preventNavigation, true);
   await act(async () => root.unmount());
   container.remove();
@@ -585,5 +588,50 @@ describe('AccountHandoffCard — publish sign-in', () => {
     expect(onResume).toHaveBeenCalledTimes(2);
     await render({ ...gameCard });
     expect(onResume).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('cloud modelProviders gate on upgrade cards (OPEND-6553)', () => {
+  it.each(['upgrade_free', 'upgrade_go'] as const)('hides Use my own API key on %s when modelProviders is disabled while preserving upgrade CTA', async kind => {
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    const target: SuperAgentActionCard = { ...card, kind };
+    account = { state: 'signed-in', plan: kind === 'upgrade_go' ? 'go' : 'free', consoleUrl: '' };
+    await render(target);
+    expect(button('Use my own API key')).toBeUndefined();
+    expect(plansLink('Upgrade to Plus')).toBeTruthy();
+  });
+
+  it('keeps Open account settings visible on connector_unavailable failure even when modelProviders is disabled', async () => {
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    loginResult = { state: 'signed-out', consoleUrl: '', errorCode: 'connector_unavailable' };
+    await render({ ...card, kind: 'sign_in' });
+    await click('Sign in & continue');
+    expect(status()).toBe('failed');
+    expect(button('Open account settings')).toBeTruthy();
+    expect(button('Use my own API key')).toBeUndefined();
+  });
+
+  it('hides Use my own API key on tier upgrade GateActionCard when modelProviders is disabled', async () => {
+    setCloudFeatureOverridesForTest({ modelProviders: false });
+    const tierCard: SuperAgentActionCard = { id: 'tier-1', kind: 'upgrade_tier', currentPlan: 'plus', entry: 'agent_media_upgrade_go' };
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GateActionCard card={tierCard} onOpenSettings={onOpenSettings} />
+        </I18nProvider>,
+      );
+    });
+    expect(button('Use my own API key')).toBeUndefined();
+    expect(container.querySelector('[data-primary]')).toBeTruthy();
+
+    setCloudFeatureOverridesForTest({ modelProviders: true });
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <GateActionCard card={tierCard} onOpenSettings={onOpenSettings} />
+        </I18nProvider>,
+      );
+    });
+    expect(button('Use my own API key')).toBeTruthy();
   });
 });

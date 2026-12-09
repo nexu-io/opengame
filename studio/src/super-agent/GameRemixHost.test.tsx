@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import { I18nProvider } from '../i18n/I18n';
 import { gameApi, resolveGameFrameUrl } from '../motion/game/gameCatalog';
-import { resetGameSkinsForTest, resolveRemixOutputRevision } from '../motion/game/gameSkins';
+import { finishAgentEdit, resetGameSkinsForTest, resolveRemixOutputRevision, startAgentEdit } from '../motion/game/gameSkins';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { GameRemixHost } from './GameRemixHost';
@@ -126,6 +126,20 @@ describe('editing an owned Shelf Remix', () => {
     });
     expect(container.querySelector('[data-testid="game-remix-panel"]')).toBeNull();
     expect(container.querySelector('[data-testid="ordinary-preview"]')).not.toBeNull();
+  });
+
+  it('shows the drawing the Agent saved once its turn is over', async () => {
+    const drawn = { ...savedGame, shelfRevision: 'drawn', remixState: { ...savedGame.remixState, skinId: 'ai-night' } };
+    const read = vi.spyOn(gameApi, 'remixState').mockResolvedValueOnce(savedGame).mockResolvedValue(drawn);
+    await open();
+    const panel = () => container.querySelector('[data-testid="game-remix-panel"]');
+    expect(panel()).not.toBeNull();
+    await act(async () => startAgentEdit(card.id, { prompt: 'Draw a new theme for this game with AI: night', kind: 'draw' }));
+    expect(panel()).toBeNull();
+    await act(async () => finishAgentEdit(card.id));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(panel()).not.toBeNull();
+    expect(resolveGameFrameUrl).toHaveBeenLastCalledWith(card.id, expect.any(String), expect.objectContaining({ revision: 'drawn' }));
   });
 
   it('keeps a deliberately selected older delivery in its ordinary preview', async () => {

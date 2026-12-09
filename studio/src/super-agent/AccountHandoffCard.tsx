@@ -9,6 +9,7 @@ import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeRes
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandoff';
 
 // Entries whose finished sign-in already opened the plans dialog by itself (survives remounts of the stream).
@@ -27,6 +28,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
 }) {
   const { locale, t } = useI18n();
   const cloud = useCloudWebMode();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const {
     state, alreadySignedIn, signedInForPlans, entryId, hookId, beginAttempt, start, retry, cancel, refresh, openPlans,
@@ -142,7 +144,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     case 'idle':
       if (alreadySignedIn) { title = t("You're signed in"); description = ''; label = t(publish ? 'Publish again' : 'Continue'); action = () => { beginAttempt(); void start(card); }; }
       else if (!signIn) {
-        secondary = 'settings';
+        if (modelProvidersEnabled) secondary = 'settings';
         // Already signed in on Free/Go: open the pricing page directly; otherwise sign in locally first.
         if (signedInForPlans) { plansAnchor = upgradeLabel; label = ''; }
       }

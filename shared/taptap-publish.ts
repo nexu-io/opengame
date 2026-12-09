@@ -5,10 +5,13 @@ export function gamePublishPath(gameId: string, resource: string, revision?: str
 }
 
 export function gamePlayUrl(gameId: string, playUrl?: string, origin = globalThis.location?.origin) {
-  if (!origin || !playUrl || !URL.canParse(playUrl, origin)) return undefined;
-  const url = new URL(playUrl, origin);
+  const effectiveOrigin = origin && origin !== 'null'
+    ? origin
+    : (playUrl?.startsWith('/') && !playUrl.startsWith('//') ? 'http://studio.local' : undefined);
+  if (!effectiveOrigin || !playUrl || !URL.canParse(playUrl, effectiveOrigin)) return undefined;
+  const url = new URL(playUrl, effectiveOrigin);
   const play = '/games/' + encodeURIComponent(gameId) + '/play';
-  if (url.origin !== origin || !['/motion-api', '/cloud-api', '/api'].some(prefix =>
+  if (url.origin !== effectiveOrigin || !['/motion-api', '/cloud-api', '/api'].some(prefix =>
     url.pathname === prefix + play || url.pathname.startsWith(prefix + play + '/'))) return undefined;
   return url;
 }

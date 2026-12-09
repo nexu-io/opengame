@@ -1,4 +1,5 @@
-import { foreignKey, integer, jsonb, pgTable, primaryKey, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { check, foreignKey, integer, jsonb, pgTable, primaryKey, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 import { users, workspaces } from './auth.ts';
 
 /**
@@ -78,4 +79,33 @@ export const agentUploads = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ name: 'pk_agent_uploads', columns: [t.workspaceId, t.userId, t.uploadId] })],
+);
+
+/**
+ * A project an Agent conversation works on (OPEND-6489). These rows decide which projects the Agent's tool calls in
+ * the conversation may touch and which ones its Pilot session mounts. `shelf_project_id` is null for a project kept
+ * outside Shelf, which is recorded but not mounted.
+ */
+export const agentChatProjects = pgTable(
+  'agent_chat_projects',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    chatId: varchar('chat_id', { length: 200 }).notNull(),
+    studio: varchar('studio', { length: 16 }).notNull(),
+    projectId: varchar('project_id', { length: 200 }).notNull(),
+    shelfProjectId: varchar('shelf_project_id', { length: 200 }),
+    access: varchar('access', { length: 2 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: 'pk_agent_chat_projects', columns: [t.workspaceId, t.userId, t.chatId, t.studio, t.projectId] }),
+    foreignKey({
+      name: 'agent_chat_projects_chat_fk',
+      columns: [t.workspaceId, t.userId, t.chatId],
+      foreignColumns: [agentChats.workspaceId, agentChats.userId, agentChats.chatId],
+    }).onDelete('cascade'),
+    check('chk_agent_chat_projects_studio', sql`${t.studio} IN ('game', 'design', 'motion')`),
+    check('chk_agent_chat_projects_access', sql`${t.access} IN ('rw', 'ro')`),
+  ],
 );

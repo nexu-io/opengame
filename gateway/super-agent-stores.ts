@@ -78,17 +78,53 @@ function diskPreferenceStore(store: WorkspaceStore, root: string): PreferenceSto
   };
 }
 
-/** Keeps each upload's record in `uploads/<id>/meta.json`, next to its bytes. */
+/**
+ * Keeps each upload's record in `uploads/<id>/meta.json`, next to its bytes. A claim is one read and one write run
+ * with no other change of the same record in between, so two conversations claiming one draft upload cannot both
+ * win here. Other processes sharing the folder are the desktop's own windows, which the person drives one at a time.
+ */
 function diskUploadStore(store: WorkspaceStore, root: string): UploadStore {
   const file = (uploadId: string) => store.safePath(`uploads/${uploadId}/meta.json`, root);
+  const read = async (uploadId: string) => {
+    if (!isSuperAgentId(uploadId)) return null;
+    const raw = await readFile(await file(uploadId), 'utf8').catch(() => null);
+    return raw ? JSON.parse(raw) as StoredUpload : null;
+  };
+  const save = async (upload: StoredUpload) => {
+    await atomicAssetJson(await file(upload.id), upload);
+  };
+  /** The changes of each upload queued behind one another, so a claim sees the record its own read left. */
+  const queues = new Map<string, Promise<void>>();
+  const oneAtATime = <T>(uploadId: string, run: () => Promise<T>): Promise<T> => {
+    const queued = (queues.get(uploadId) ?? Promise.resolve()).then(run, run);
+    const settled = queued.then(() => {}, () => {});
+    queues.set(uploadId, settled);
+    void settled.then(() => {
+      if (queues.get(uploadId) === settled) queues.delete(uploadId);
+    });
+    return queued;
+  };
   return {
-    async read(uploadId) {
-      if (!isSuperAgentId(uploadId)) return null;
-      const raw = await readFile(await file(uploadId), 'utf8').catch(() => null);
-      return raw ? JSON.parse(raw) as StoredUpload : null;
+    read,
+    save,
+    claimChat(uploadId, chatId) {
+      return oneAtATime(uploadId, async () => {
+        const found = await read(uploadId);
+        if (!found) return 'not_found';
+        const bound = typeof found.chatId === 'string' ? found.chatId : undefined;
+        if (bound) return bound.toLowerCase() === chatId.toLowerCase() ? 'already_claimed_same' : 'conflict';
+        await save({ ...found, chatId });
+        return 'claimed';
+      });
     },
-    async save(upload) {
-      await atomicAssetJson(await file(upload.id), upload);
+    releaseChat(uploadId, chatId) {
+      return oneAtATime(uploadId, async () => {
+        const found = await read(uploadId);
+        if (!found || typeof found.chatId !== 'string' || found.chatId.toLowerCase() !== chatId.toLowerCase()) return;
+        const released = { ...found };
+        delete released.chatId;
+        await save(released);
+      });
     },
   };
 }

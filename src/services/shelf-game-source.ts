@@ -161,7 +161,15 @@ export class ShelfGameSource implements GamePlayContentSource, GameProjectReadPo
       };
     } catch (error) {
       if (error instanceof CloudError && error.status === 404) return null;
-      if (errorCode(error) === 'not_found' || errorCode(error) === 'invalid_path') return null;
+      const code = errorCode(error);
+      if (code === 'not_found' || code === 'invalid_path') return null;
+      if (code === 'invalid_request' || code === 'invalid_argument' || code === 'invalid_revision') {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision or path.', {
+          status: 400,
+          applied: false,
+          cause: error,
+        });
+      }
       throw error;
     }
   }

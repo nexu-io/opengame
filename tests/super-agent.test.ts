@@ -26,6 +26,7 @@ import {
   resolveGameArtifactPreviewUrl,
   superAgentConversations,
 } from '../gateway/super-agent.ts';
+import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
 import { superAgentHostContext, validHostContext } from '../tracking/host.ts';
 import { normalizeTrackingHost } from '../gateway/media-telemetry.ts';
 import {
@@ -1990,6 +1991,41 @@ test('shared preview-bridge injects safely under strict CSP on Design/Game previ
     ),
     'Error at /motion-api/games/space-invaders/play/main.js:12:4 (token [redacted])',
   );
+  // A cloud design project's signed preview path (OPEND-6489) is redacted the same way.
+  const designPid = '3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e';
+  assert.equal(
+    sanitizePreviewPageUrl(
+      `https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/slides/cover.html?version=v1&omBridge=omb_valid1234`,
+      'https://preview.opengame.test',
+    ),
+    `/motion-api/design/raw/${designPid}/slides/cover.html?version=v1`,
+  );
+  // Without a configured isolated origin, a token-bearing design path still drops both the token and the preview origin.
+  assert.equal(
+    sanitizePreviewPageUrl(`https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/index.html`),
+    `/motion-api/design/raw/${designPid}/index.html`,
+  );
+  assert.equal(
+    sanitizePreviewBridgeText(
+      `Error at https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/app.js:3:9 (token om_dpt_aaa.bbb-)`,
+      'https://preview.opengame.test',
+    ),
+    `Error at /motion-api/design/raw/${designPid}/app.js:3:9 (token [redacted])`,
+  );
+  const designAttachment = sanitizeResourceAttachment({
+    id: 'design-annot',
+    kind: 'browser-annotation',
+    title: 'Hero om_dpt_title.sig-',
+    subtitle: `https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_sub.sig-/index.html`,
+    annotation: {
+      mode: 'select',
+      pageUrl: `https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_page.sig-/index.html?r=0`,
+      comment: 'Tighten the hero',
+      consoleErrors: [`[error] Failed https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_c.sig-/a.png`],
+    },
+  } as SuperAgentResourceAttachment, 'https://preview.opengame.test');
+  assert.equal(designAttachment.kind === 'browser-annotation' && designAttachment.annotation?.pageUrl, `/motion-api/design/raw/${designPid}/index.html?r=0`);
+  assert.doesNotMatch(JSON.stringify(designAttachment), /om_dpt_|~t\/|preview\.opengame\.test/);
 
   // Verify the emitted client bridge sanitizeText regex properly escapes \s (handles game IDs containing 's')
   // and redacts tokens ending in '-'.
@@ -2005,6 +2041,12 @@ test('shared preview-bridge injects safely under strict CSP on Design/Game previ
       'Failed to load https://preview.opengame.test/motion-api/games/space-invaders/play/~t/om_gpt_abc.def-/hero.png?omBridge=omb_valid1234 raw om_gpt_aaa.bbb-',
     ),
     'Failed to load /motion-api/games/space-invaders/play/hero.png raw [redacted]',
+  );
+  assert.equal(
+    runEmittedSanitize(
+      `Failed to load https://preview.opengame.test/motion-api/design/raw/${designPid}/~t/om_dpt_abc.def-/hero.png?omBridge=omb_valid1234 raw om_dpt_aaa.bbb-`,
+    ),
+    `Failed to load /motion-api/design/raw/${designPid}/hero.png raw [redacted]`,
   );
 
   // Verify emitted captureLargestCanvas downscales >1600px canvases onto an offscreen canvas
@@ -3334,6 +3376,49 @@ test('HTTP /motion-api/super-agent uploads, workspace files, file-content, and s
 
   const missingUploadRes = await req('/motion-api/super-agent/uploads/nonexistent-id');
   assert.equal(missingUploadRes.status, 404);
+
+  // 2b. X-Super-Agent-Chat-Id scopes uploads to one conversation and rejects cross-chat attachment (OPEND-6430)
+  const invalidScopeRes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain',
+      'X-File-Name': 'bad.txt',
+      'X-Super-Agent-Chat-Id': '../not-a-uuid',
+    },
+    body: 'invalid-scope',
+  });
+  assert.equal(invalidScopeRes.status, 400);
+
+  const chatG1Res = await req('/motion-api/super-agent/chats', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engine: 'codex' }),
+  });
+  const chatG2Res = await req('/motion-api/super-agent/chats', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engine: 'codex' }),
+  });
+  const chatG1 = (await chatG1Res.json() as { conversation: { id: string } }).conversation;
+  const chatG2 = (await chatG2Res.json() as { conversation: { id: string } }).conversation;
+  const scopedUploadRes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain',
+      'X-File-Name': 'g1-scoped.txt',
+      'X-Super-Agent-Chat-Id': chatG1.id,
+    },
+    body: 'belongs to G1',
+  });
+  assert.equal(scopedUploadRes.status, 200);
+  const scopedAttachment = (await scopedUploadRes.json() as { attachment: any }).attachment;
+  const crossChatTurnRes = await req(`/motion-api/super-agent/chats/${chatG2.id}/turn`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'req-cross-chat-upload', text: 'Use G1 file', attachments: [scopedAttachment] }),
+  });
+  assert.equal(crossChatTurnRes.status, 409);
+  assert.equal((await crossChatTurnRes.json() as { code?: string }).code, 'ATTACHMENT_CHAT_MISMATCH');
 
   // 3. Index and read files/folders under a registered pre-chat workingDir
   const workDir = path.join(store.directory, 'custom-repo');
@@ -7819,6 +7904,131 @@ test('Super Agent exposes the lean 15-tool OpenDesign Kernel v2 and preserves al
       assert.match(resRead.result.contents[0].text, /opendesign_project_write/);
     } finally {
       await bridge.close();
+    }
+  } finally {
+    await service.close();
+  }
+}));
+
+test('SuperAgentConversations pins Shelf-backed game delivery artifacts to distinct per-revision IDs and URLs (SA-09)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const created = await games.create({ prompt: 'Neon Runner', multiplayer: false, genre: 'casual' }, 'Neon Runner');
+  const gameId = created.game.id;
+  const service = new SuperAgentConversations(store);
+  try {
+    const chat = await service.create({ title: 'SA-09 revision pinning', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+
+    let shelfRevision = '18';
+    const originalGet = games.get.bind(games);
+    games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+      const card = await originalGet(id, pin, playDetails);
+      if (id !== gameId) return card;
+      return {
+        ...card,
+        status: 'ready',
+        shelfProjectId: 'shelf-sa09',
+        shelfRevision,
+        deliveredShelfRevision: shelfRevision,
+      };
+    };
+
+    try {
+      const internal = service as unknown as {
+        resolvePresentedArtifact: (ref: { kind: 'game-project'; projectId: string; shelfRevision?: string }) => Promise<{
+          id: string;
+          projectId?: string;
+          url?: string;
+          playableRevision?: string;
+        }>;
+        presentChatArtifactSync: (active: { chat: typeof loaded; presentedArtifactIds?: Set<string> }, artifact: unknown) => unknown;
+      };
+
+      const v1 = await internal.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId, shelfRevision: '18' });
+      assert.equal(v1.id, `game:${gameId}@18`);
+      assert.equal(v1.projectId, gameId);
+      assert.equal(v1.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=18`);
+      assert.equal(v1.playableRevision, '18');
+
+      internal.presentChatArtifactSync({ chat: loaded }, v1);
+      assert.equal(loaded.artifacts.length, 1);
+
+      shelfRevision = '19';
+      const v2 = await internal.resolvePresentedArtifact({ kind: 'game-project', projectId: gameId, shelfRevision: '19' });
+      assert.equal(v2.id, `game:${gameId}@19`);
+      assert.equal(v2.projectId, gameId);
+      assert.equal(v2.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=19`);
+      assert.equal(v2.playableRevision, '19');
+
+      internal.presentChatArtifactSync({ chat: loaded }, v2);
+      assert.equal(loaded.artifacts.length, 2, 'V2 delivery must keep V1 artifact intact as a distinct historical card');
+      assert.equal(loaded.artifacts[0]?.id, `game:${gameId}@18`);
+      assert.equal(loaded.artifacts[0]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=18`);
+      assert.equal(loaded.artifacts[1]?.id, `game:${gameId}@19`);
+      assert.equal(loaded.artifacts[1]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=19`);
+
+      // Mid-turn tool set_status="ready" before Pilot delivery must not create a duplicate mutable unversioned card.
+      const pilotChat = await service.create({ title: 'SA-09 pilot tool dedupe', intent: 'game' });
+      const pilotLoaded = (await service.get(pilotChat.id))!;
+      pilotLoaded.runtimeId = 'pilot';
+      const activePilot: any = {
+        chat: pilotLoaded,
+        runtimeId: 'pilot',
+        stopped: false,
+        deleted: false,
+        timer: setTimeout(() => {}, 60_000),
+        inFlightTools: new Set(),
+        approvals: new Map(),
+        stage: 'running',
+        turnIndex: 1,
+        isResume: false,
+        turnStartedAt: Date.now(),
+        holdToken: '',
+        writes: Promise.resolve(),
+        done: Promise.resolve(),
+        finish: () => {},
+      };
+      const extractTool = (service as unknown as {
+        extractArtifactFromTool: (active: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+      }).extractArtifactFromTool.bind(service);
+
+      // Simulate set_status="building" then set_status="ready" before deliverPilotGame finalizes rev 20.
+      const baseCard = await originalGet(gameId);
+      await extractTool(
+        activePilot,
+        'opendesign_project_write',
+        { kind: 'game', action: 'set_status', projectId: gameId, status: 'building' },
+        { game: { ...baseCard, status: 'building', shelfProjectId: 'shelf-sa09' } },
+        'http://127.0.0.1:4173',
+      );
+      const midTurnReady = await extractTool(
+        activePilot,
+        'opendesign_project_write',
+        { kind: 'game', action: 'set_status', projectId: gameId, status: 'ready' },
+        { game: { ...baseCard, status: 'ready', shelfProjectId: 'shelf-sa09' } },
+        'http://127.0.0.1:4173',
+      );
+      assert.equal(midTurnReady, undefined, 'mid-turn Pilot set_status=ready must defer presentation until Shelf delivery revision is finalized');
+      assert.equal(
+        pilotLoaded.artifacts.some(item => item.id === `game:${gameId}` && item.presentedAt !== undefined),
+        false,
+        'no mutable unversioned game card should be presented mid-turn',
+      );
+
+      // Now deliverPilotGame finalizes revision 20 and turn stop presents the single pinned card, cleaning up any building placeholder.
+      shelfRevision = '20';
+      (activePilot.deliveredGameRevisions ??= new Map()).set(gameId, '20');
+      (activePilot.writtenGameCodeIds ??= new Set()).add(gameId);
+      (service as unknown as { active: Map<string, any> }).active.set(pilotChat.id, activePilot);
+      await service.stop(pilotChat.id, undefined, 'idle');
+      const finishedPilot = (await service.get(pilotChat.id))!;
+      const pilotGameCards = finishedPilot.artifacts.filter(item => item.kind === 'game-project');
+      assert.equal(pilotGameCards.length, 1, 'turn must end with exactly one pinned game delivery card');
+      assert.equal(pilotGameCards[0]?.id, `game:${gameId}@20`);
+      assert.equal(pilotGameCards[0]?.url, `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?revision=20`);
+      assert.equal(finishedPilot.artifacts.some(item => item.id === `game:${gameId}`), false);
+    } finally {
+      games.get = originalGet;
     }
   } finally {
     await service.close();

@@ -2892,7 +2892,6 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     const approvals = new PublishApprovals(new LocalPublishApprovalStore());
     const motionProjectId = randomUUID();
     const gameProjectId = randomUUID();
-    const pilotGameId = randomUUID();
 
     const dispatcher = new McpToolDispatcher(
       config,
@@ -2954,7 +2953,6 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
       pilotTurn: {
         chatId: 'chat_pilot_1',
         turnId: 'turn_pilot_1',
-        gameId: pilotGameId,
       },
     };
 
@@ -2970,10 +2968,10 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
       scopes: ['projects:read', 'projects:write', 'mcp:tools'],
     };
 
-    // 1. Pilot turn calling a Motion tool (#561) must attribute to studio=motion and motion work_id, NOT pilotTurn.gameId.
+    // 1. Pilot turn calling a Kernel v2 tool on a Motion project (#561) must attribute to studio=motion and motion work_id.
     const pilotMotionRes = await dispatcher.dispatch(
-      'openmotion_get_project',
-      { projectId: motionProjectId },
+      'opendesign_project_read',
+      { studio: 'motion', action: 'get', projectId: motionProjectId },
       { auth: pilotAuth, supportsMcpAppsUi: false },
     );
     assert.equal(pilotMotionRes.isError, undefined);

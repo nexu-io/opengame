@@ -10,6 +10,10 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
 import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
 import { CloudTurnError } from '../gateway/cloud/pilot/models.ts';
+import { chatProjectStoreFor } from '../gateway/chat-project-bindings.ts';
+import { setGameShelfForTesting, type ShelfClient } from '../gateway/cloud/shelf/client.ts';
+import { gameProjectsFor } from '../game-projects.ts';
+import { designProjectsFor } from '../design-projects.ts';
 import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
 import {
   PILOT_MESSAGES,
@@ -51,7 +55,12 @@ const usage = { input: 1, output: 1, total: 2, cost: 0 };
 const reply = (cursor: string, text: string): SettledEvent =>
   ({ v: 1, cursor, type: 'assistant', entryId: Number(cursor), text, calls: [], usage, outcome: 'stop' } as SettledEvent);
 
-type Held = { state: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled'; reason: string | null; finalCursor: string | null };
+type Held = {
+  state: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  reason: string | null;
+  finalCursor: string | null;
+  revisions?: Record<string, string>;
+};
 
 /** An in-memory Pilot with one session: it holds inputs, keeps the session's events and obeys cancel. */
 class FakePilot {
@@ -90,8 +99,10 @@ class FakePilot {
     this.notify();
   }
 
-  finish(requestId: string, state: Held['state'], reason: string | null = null) {
-    this.inputs.set(requestId, { state, reason, finalCursor: state === 'completed' ? this.events_.at(-1)?.cursor ?? '0' : null });
+  finish(requestId: string, state: Held['state'], reason: string | null = null, revisions?: Record<string, string>) {
+    this.inputs.set(requestId, {
+      state, reason, finalCursor: state === 'completed' ? this.events_.at(-1)?.cursor ?? '0' : null, ...(revisions ? { revisions } : {}),
+    });
     this.notify();
   }
 
@@ -101,7 +112,16 @@ class FakePilot {
 
   async getSession(sessionId: string) {
     this.ask();
-    return { sessionId, project: (this.sessionConfig as { project?: { shelfProjectId: string } }).project };
+    const projects = (this.sessionConfig as { projects?: { shelfProjectId: string; name: string; access: 'rw' | 'ro' }[] }).projects ?? [];
+    return {
+      sessionId,
+      mounts: projects.map(project => ({
+        name: project.name,
+        shelfProjectId: project.shelfProjectId,
+        path: `${project.access === 'rw' ? '/workspace/projects' : '/workspace/refs'}/${project.name}/`,
+        writable: project.access === 'rw',
+      })),
+    };
   }
 
   createSession(config: unknown, requestId = 'session') {
@@ -189,8 +209,8 @@ function turnSetup(chat = chatRecord()) {
   const controller = new AbortController();
   const shown: AgentRunEvent[] = [];
   const sessions: PilotSessions = {
-    ensureSession: async () => ({ sessionId: 's-1', fresh: !chat.remote?.cursor }),
-    rebuildSession: async () => ({ sessionId: 's-1', fresh: true }),
+    ensureSession: async () => ({ sessionId: 's-1', fresh: !chat.remote?.cursor, projects: [] }),
+    rebuildSession: async () => ({ sessionId: 's-1', fresh: true, projects: [] }),
     sessionSummary: async () => '',
     createPilotClient: () => pilot as any,
   };
@@ -664,6 +684,79 @@ test('cloud turn: Stop cancels the input on Pilot and the conversation can send 
     pilot.emit(reply('1', 'Added.'));
     pilot.finish(pilotInputRequestId(chat.id, 'req-2'), 'completed');
     assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  });
+}));
+
+test('cloud turn: a design project the Agent changed becomes one Agent version and a preview card; an unchanged one adds neither (OPEND-6489)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const designs = designProjectsFor(store.directory);
+    const project = await designs.create({ requestId: 'req-design', title: 'Launch deck' });
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    await chatProjectStoreFor(store.directory).add(chat.id, { studio: 'design', projectId: project.id, shelfProjectId: 'shelf-d', access: 'rw' });
+    const versions = async () => (await designs.listVersions(project.id)).versions.length;
+    const before = await versions();
+
+    const turn = async (requestId: string, revisions: Record<string, string>) => {
+      await service().start(chat.id, { requestId, text: 'Polish the deck' }, runtime);
+      await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, requestId)), 'Pilot holds the input');
+      pilot.emit(reply(requestId, 'Done.'));
+      pilot.finish(pilotInputRequestId(chat.id, requestId), 'completed', null, revisions);
+      return service().waitForChat(chat.id);
+    };
+
+    // The Agent edited the mounted files: the turn records them and presents the project.
+    await writeFile(path.join(designs.projectDir(project.id), project.entry), '<!doctype html><html><body><h1>Agent edit</h1></body></html>');
+    const edited = await turn('req-1', { 'shelf-d': 'r-1' });
+    assert.equal(edited.state, 'idle');
+    assert.equal(await versions(), before + 1);
+    const card = edited.artifacts.find(item => item.id === `design:${project.id}`);
+    assert.equal(card?.kind, 'design-project');
+    assert.equal(card?.revision, (await designs.get(project.id)).revision);
+
+    // Pilot reported the project again but its files did not change: no version, and the card is not presented again.
+    const presentedAt = card?.presentedAt;
+    const unchanged = await turn('req-2', { 'shelf-d': 'r-1' });
+    assert.equal(await versions(), before + 1);
+    assert.equal(unchanged.artifacts.find(item => item.id === `design:${project.id}`)?.presentedAt, presentedAt);
+  });
+}));
+
+test('cloud turn: a design project the Agent created but did not edit is presented once, without a version (OPEND-6489)', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const designs = designProjectsFor(store.directory);
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    let projectId = '';
+
+    const turn = async (requestId: string, during?: () => Promise<void>) => {
+      await service().start(chat.id, { requestId, text: 'Use this template as it is' }, runtime);
+      await until(() => pilot.inputs.has(pilotInputRequestId(chat.id, requestId)), `Pilot holds input ${requestId}`);
+      await during?.();
+      pilot.emit(reply(requestId, 'Created.'));
+      // Pilot reports no revision: the Agent wrote nothing to the new project.
+      pilot.finish(pilotInputRequestId(chat.id, requestId), 'completed', null, {});
+      return service().waitForChat(chat.id);
+    };
+
+    // The Agent creates the project from a template during the turn and stops there.
+    const created = await turn('req-1', async () => {
+      const project = await designs.create({ requestId: 'og-agent:template', title: 'Dashboard', templateId: 'dashboard' });
+      projectId = project.id;
+      await chatProjectStoreFor(store.directory).add(chat.id, { studio: 'design', projectId, shelfProjectId: 'shelf-new', access: 'rw' });
+      // The create call mounts it into the running session.
+      const config = pilot.sessionConfig as { projects?: { shelfProjectId: string; name: string; access: 'rw' | 'ro' }[] };
+      config.projects = [...config.projects ?? [], { shelfProjectId: 'shelf-new', name: projectId, access: 'rw' }];
+    });
+    const versions = (await designs.listVersions(projectId)).versions.length;
+    const card = created.artifacts.find(item => item.id === `design:${projectId}`);
+    assert.equal(card?.kind, 'design-project', 'the new project opens in the conversation');
+    assert.equal(card?.revision, (await designs.get(projectId)).revision);
+
+    // The next turn changes nothing: the project is already shown, so it is neither presented again nor versioned.
+    const next = await turn('req-2');
+    assert.equal(next.artifacts.find(item => item.id === `design:${projectId}`)?.presentedAt, card?.presentedAt);
+    assert.equal((await designs.listVersions(projectId)).versions.length, versions);
   });
 }));
 
@@ -1591,8 +1684,8 @@ test('standalone TapTap publishing mounts the owned Shelf game and preserves its
     }, { ...runtime, origin: 'https://studio.example' });
     const requestId = pilotInputRequestId(chat.id, 'publish');
     await until(() => pilot.inputs.has(requestId), 'Pilot received the TapTap turn');
-    assert.deepEqual((pilot.sessionConfig as { project: unknown }).project, { shelfProjectId: 'owned-shelf' });
-    assert.match(pilot.texts[0], /"title": "Space Game"/);
+    assert.deepEqual((pilot.sessionConfig as { projects: unknown }).projects, [{ shelfProjectId: 'owned-shelf', name: id, access: 'rw' }]);
+    assert.match(pilot.texts[0], /<title>Space Game<\/title>/);
     for (const resource of ['files', 'export', 'play/']) {
       assert.ok(pilot.texts[0].includes('https://studio.example/motion-api/games/space-game/' + resource + '?revision=17'));
     }
@@ -1611,11 +1704,54 @@ test('standalone TapTap publishing mounts the owned Shelf game and preserves its
   });
 }));
 
+test('a completed cloud turn delivers every edited game of the conversation at the revision Pilot committed', t => fixture(async store => {
+  const pilot = new FakePilot();
+  const listed: Array<[string, string | undefined]> = [];
+  setGameShelfForTesting({
+    async list(request: { projectId: string; revision?: string }) {
+      listed.push([request.projectId, request.revision]);
+      return { revision: request.revision ?? 'latest', entries: [{ kind: 'file', path: 'index.html', size: 1, etag: request.projectId }] };
+    },
+  } as unknown as ShelfClient);
+  t.after(() => setGameShelfForTesting(undefined));
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const games = gameProjectsFor(store.directory);
+    for (const id of ['game-a', 'game-b', 'game-c']) {
+      await mkdir(path.join(store.directory, 'games', id), { recursive: true });
+      await writeFile(path.join(store.directory, 'games', id, 'game.json'), JSON.stringify({ id, title: id, source: 'mine', status: 'draft' }));
+    }
+    t.mock.method(games, 'shelfProject', async (id: string) => ({ projectId: `shelf-${id}` }));
+    const recorded: Array<[string, string]> = [];
+    t.mock.method(games, 'recordShelfDelivery', async (id: string, _digest: string, _playable: boolean, revision: string) => {
+      recorded.push([id, revision]);
+      return { title: id };
+    });
+    const chat = await service().create({ title: 'Games' });
+    const projects = chatProjectStoreFor(store.directory);
+    await projects.add(chat.id, { studio: 'game', projectId: 'game-b', shelfProjectId: 'shelf-game-b', access: 'rw' });
+    await projects.add(chat.id, { studio: 'game', projectId: 'game-c', shelfProjectId: 'shelf-game-c', access: 'ro' });
+    await service().start(chat.id, { requestId: 'edit', text: 'Edit both', attachments: [{ id: 'game-a', kind: 'game-project', title: 'A' }] }, runtime);
+    const requestId = pilotInputRequestId(chat.id, 'edit');
+    await until(() => pilot.inputs.has(requestId), 'Pilot received the turn');
+    assert.deepEqual((pilot.sessionConfig as { projects: unknown }).projects, [
+      { shelfProjectId: 'shelf-game-b', name: 'game-b', access: 'rw' },
+      { shelfProjectId: 'shelf-game-c', name: 'game-c', access: 'ro' },
+      { shelfProjectId: 'shelf-game-a', name: 'game-a', access: 'rw' },
+    ]);
+    pilot.emit(reply('1', 'Done.'));
+    pilot.finish(requestId, 'completed', null, { 'shelf-game-a': 'ra', 'shelf-game-b': 'rb', 'shelf-game-c': 'rc' });
+    const done = await service().waitForChat(chat.id);
+    assert.equal(done.state, 'idle', done.error);
+    assert.deepEqual(recorded, [['game-a', 'ra'], ['game-b', 'rb']]);
+    assert.deepEqual(listed, [['shelf-game-a', 'ra'], ['shelf-game-b', 'rb']]);
+  });
+}));
+
 function publishTurn(target: SuperAgentResourceAttachment['publishTarget'], action: SuperAgentResourceAttachment['publishAction']) {
   const attachment: SuperAgentResourceAttachment = { id: 'space-game', title: 'Space Game', kind: 'game-project',
     versionId: '17', publishTarget: target, publishAction: action, publishChecks: ['Entry', 'browser-only-marker'] };
   const setup = turnSetup(chatRecord({ messages: [{ id: 'user-1', role: 'user', text: 'Help with this package', createdAt: 1, attachments: [attachment] }] }));
-  setup.deps.sessions.ensureSession = async () => ({ sessionId: 's-1', fresh: true, game: { gameId: 'space-game', shelfProjectId: 'owned-shelf' } });
+  setup.deps.sessions.ensureSession = async () => ({ sessionId: 's-1', fresh: true, game: { gameId: 'space-game', shelfProjectId: 'owned-shelf' }, projects: [] });
   setup.deps.readGame = async () => ({ title: 'Space Game', description: '', remixOf: null, genre: 'casual', style: 'pixel', setting: 'space', status: 'ready', updatedAt: '2026-12-07' });
   setup.deps.appOrigin = 'https://studio.example';
   setup.deps.readPublishRevision = async id => { assert.equal(id, 'owned-shelf'); return '17'; };
@@ -1624,14 +1760,15 @@ function publishTurn(target: SuperAgentResourceAttachment['publishTarget'], acti
 }
 
 for (const [target, guide, manual] of [
-  ['crazygames', 'crazygames-publish', 'Developer Portal'], ['xiaohongshu', 'xiaohongshu-minitool-publish', 'Builder Hub'],
-  ['openpaas', 'openpaas-runtime3-port', 'HelloPinK'], ['playgama', 'playgama-publish', 'Playgama QA Tool'],
+  ['crazygames', 'crazygames', 'Developer Portal'], ['xiaohongshu', 'xiaohongshu-minitool', 'Builder Hub'],
+  ['openpaas', 'openpaas-runtime3', 'HelloPinK'], ['playgama', 'playgama', 'Playgama QA Tool'],
 ] as const) {
   test(`Pilot receives server-owned ${target} repair guidance for the selected game and revision`, async () => {
     const { pilot, send } = publishTurn(target, 'fix');
     const pending = send();
     await until(() => pilot.inputs.has(sendId), 'Pilot received the repair');
-    assert.ok(pilot.texts[0].includes(`references/${guide}.md`));
+    assert.ok(pilot.texts[0].includes(`Use the publish Skill reference references/${guide}.md`));
+    assert.match(pilot.texts[0], /<opendesign_publish_context>\n[^]*\n<\/opendesign_publish_context>/);
     assert.ok(pilot.texts[0].includes(manual));
     assert.match(pilot.texts[0], /space-game\/play\/\?revision=17/);
     assert.match(pilot.texts[0], /Studio flagged these checks: Entry/);

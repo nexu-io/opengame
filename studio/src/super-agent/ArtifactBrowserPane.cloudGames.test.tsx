@@ -194,6 +194,52 @@ describe('owned cloud game deliveries in the open preview', () => {
     }
   });
 
+  it('switches cleanly between V1 and V2 per-revision delivery tabs and scopes Share status to each revision (SA-09)', async () => {
+    const pane = ownedGamePane('ready', '19');
+    const v1: SuperAgentArtifact = {
+      ...pane.artifact,
+      id: `game:${pane.game.id}@18`,
+      url: `${pane.game.playUrl}?revision=18`,
+      playableRevision: '18',
+    };
+    const v2: SuperAgentArtifact = {
+      ...pane.artifact,
+      id: `game:${pane.game.id}@19`,
+      url: `${pane.game.playUrl}?revision=19`,
+      playableRevision: '19',
+    };
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    const shareUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/preview-url')) {
+        const revision = url.searchParams.get('revision');
+        pane.signedRevisions.push(revision);
+        return Response.json({ url: `/signed/${revision ?? 'current'}/index.html`, revision });
+      }
+      if (url.pathname.includes('/web-publish/game/')) {
+        shareUrls.push(url.pathname + url.search);
+        return Response.json({ active: null, publications: [], accountSignedIn: true, freshness: 'unknown' });
+      }
+      return Response.json({});
+    });
+    try {
+      await pane.render({ artifacts: [v1, v2], openTabIds: [v1.id, v2.id], activeTabId: v1.id });
+      expect(pane.frame()?.src).toContain('/signed/18/index.html');
+      const shareV1 = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Share"]')!;
+      await act(async () => shareV1.click());
+      expect(shareUrls.some(url => url.includes('revision=18'))).toBe(true);
+
+      await pane.render({ artifacts: [v1, v2], openTabIds: [v1.id, v2.id], activeTabId: v2.id });
+      expect(pane.frame()?.src).toContain('/signed/19/index.html');
+      const shareV2 = pane.container.querySelector<HTMLButtonElement>('button[aria-label="Share"]')!;
+      await act(async () => shareV2.click());
+      expect(shareUrls.some(url => url.includes('revision=19'))).toBe(true);
+    } finally {
+      await act(async () => pane.root.unmount());
+    }
+  });
+
   it('checks once on visibility restore and ignores pending reads when the preview becomes hidden or inactive', async () => {
     const pane = ownedGamePane('ready', 'shelf-a');
     let resolveCard!: (game: GameCard) => void;

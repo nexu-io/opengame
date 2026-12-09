@@ -6,14 +6,28 @@ import { randomUUID } from 'node:crypto';
 import { installMotionComponent, listMotionComponents, type MotionComponentFiles } from '../services/motion-component-registry.ts';
 import { readFile } from 'node:fs/promises';
 import { assetReadToolResult, type AssetReadResult } from '../../shared/asset-library.ts';
-import { designScenarios } from '../../shared/design-project.ts';
 import { inlineVideoUri } from '../../shared/inline-video.ts';
 import type { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { requireExternalGameAccess, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { queryHostedCommunityFeed } from '../services/game-community.ts';
-import { pilotGameOperation } from './pilot-game-kernel.ts';
-import { PILOT_TURN_MOTION_TOOL_NAMES } from './pilot-turn-tools.ts';
+import {
+  assertNotSandboxMountedFileTool,
+  pilotDesignCreation,
+  pilotGameCreation,
+  pilotGameOperation,
+  pilotTurnToolsByName,
+  type PilotDesignCreation,
+  type PilotGameCreation,
+} from './pilot-game-kernel.ts';
+import {
+  dispatchCloudCatalog,
+  handleDesignCatalog,
+  normalizeCloudCatalogArgs,
+  normalizeMotionKernelArgs,
+  preparePilotMotionOperation,
+} from './pilot-motion-kernel.ts';
+import { gameToolAnnotations } from '../../shared/game-tools.ts';
 import {
   finalVideoTool,
   validateInput,
@@ -21,7 +35,7 @@ import {
 import { cloudProjectArchiveImportInstructions } from '../../shared/project-archive.ts';
 import { legacyToolName, publicToolName, publicToolResult } from '../../shared/public-names.mjs';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
-import type { PilotTurnClaims } from '../auth/pilot-turn-token.ts';
+import type { PilotShelfRevisions, PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
@@ -121,13 +135,20 @@ export interface McpDomainPorts {
   importAssets?: CloudImportAssetsService;
   gateway?: PlatformModelGateway;
   getWorkspaceDefaultModels?: (workspaceId: string) => Promise<Record<string, string | undefined>>;
-  /** Runs workspace game tools for the cloud Pilot Agent against the Shelf revision Pilot committed (OPEND-6188). */
+  /**
+   * Runs workspace game tools for the cloud Pilot Agent against the Shelf revision Pilot committed (OPEND-6188). The
+   * conversation's project table decides which games the turn may read or write (OPEND-6489).
+   */
   pilotGames?: {
     /** Throws an Error with numeric `status` (and optional string `code`) on failure. */
     callGameTool(
       claims: PilotTurnClaims,
-      call: { name: string; args: Record<string, unknown>; revision: string },
+      call: { gameId: string; name: string; args: Record<string, unknown>; write: boolean; revisions: PilotShelfRevisions },
     ): Promise<unknown>;
+    /** Creates or copies a game, records it for the conversation and mounts it into the Pilot session. */
+    createGame(claims: PilotTurnClaims, call: PilotGameCreation): Promise<unknown>;
+    /** Creates a design project, records it for the conversation and mounts it into the Pilot session. */
+    createDesign?(claims: PilotTurnClaims, call: PilotDesignCreation): Promise<unknown>;
   };
 }
 
@@ -148,8 +169,8 @@ export interface McpDispatchContext {
     args: { templateIds: string[]; onboarding?: boolean; language?: string },
   ) => Record<string, unknown> & { recommendationId: string; onboarding?: boolean };
   onBindSelection?: (selection: { projectId: string; sessionId: string }) => Promise<void> | void;
-  /** The Shelf revision named by `X-Shelf-Revision`; game tools of a Pilot turn read exactly this revision. */
-  shelfRevision?: string;
+  /** The Shelf revisions Pilot sent with this call; game tools of a Pilot turn read exactly these revisions. */
+  shelfRevisions?: PilotShelfRevisions;
 }
 
 export interface McpToolCallResponse {
@@ -187,29 +208,6 @@ function requireToolScopes(auth: AuthContext, scopes: readonly PatScope[]): void
       });
     }
   }
-}
-
-function handleStaticDesignCatalog(args: Record<string, unknown>): Record<string, unknown> {
-  const action = String(args.action ?? 'list_scenarios');
-  if (action === 'list_scenarios') {
-    return {
-      scenarios: designScenarios,
-      cloudMode: 'p1_readonly',
-      note: 'Design Studio project authoring is deferred to P2; static scenario discovery is available.',
-    };
-  }
-  if (action === 'list_templates' || action === 'list_skills' || action === 'list_design_systems') {
-    return {
-      items: [],
-      total: 0,
-      cloudMode: 'p1_readonly',
-      note: 'Design Studio catalog entries beyond scenarios are deferred to P2.',
-    };
-  }
-  throw new CloudError('NOT_FOUND', `Design catalog entry not found for action '${action}'`, {
-    status: 404,
-    applied: false,
-  });
 }
 
 function cloudCodeForStatus(status: number): CloudErrorCode {
@@ -393,7 +391,8 @@ export class McpToolDispatcher {
       return { code: 'internal_error', category: 'infra' };
     };
 
-    const isPilotGameCall = Boolean(pilotTurn && !PILOT_TURN_MOTION_TOOL_NAMES.has(name));
+    // Kernel v2 calls name their studio; a cloud Pilot turn defaults to the game studio (OPEND-6489).
+    const isPilotGameCall = Boolean(pilotTurn && name !== 'opendesign_catalog' && (argsObj.studio ?? 'game') === 'game');
     const traceId =
       ctx.traceId ??
       (typeof argsObj.requestId === 'string' ? sanitizeV2EntityId(argsObj.requestId) : undefined) ??
@@ -415,6 +414,7 @@ export class McpToolDispatcher {
           tool: name,
           outcome: extra?.metricOutcome ?? (outcome === 'success' ? 'ok' : 'error'),
           durationSeconds: elapsedSecondsSince(startNs),
+          knownTool: pilotTurnToolsByName.has(name),
         });
       }
       if (!this.cloudTracking || ctx.skipMcpToolTracking) return;
@@ -430,7 +430,6 @@ export class McpToolDispatcher {
           ? (argsObj.webPublish as { targetKind?: unknown; targetId?: unknown })
           : undefined;
       const rawWorkId =
-        (isPilotGameCall ? pilotTurn?.gameId : undefined) ??
         extra?.workId ??
         (typeof argsObj.gameId === 'string' ? argsObj.gameId : undefined) ??
         (typeof argsObj.projectId === 'string' ? argsObj.projectId : undefined) ??
@@ -516,39 +515,133 @@ export class McpToolDispatcher {
       );
     };
     try {
-      // Workspace game tools of a cloud Pilot turn, run against the Shelf revision Pilot committed. Its Motion
-      // tools (OPEND-6350) take the ordinary path below.
-      if (pilotTurn && !PILOT_TURN_MOTION_TOOL_NAMES.has(name)) {
-        if (!pilotTurn.gameId) {
-          throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${name}. This conversation has no game.`, {
+      // Cloud Pilot turns run strictly against the unified OpenDesign Kernel v2 surface (`opendesign_*`):
+      // Game operations run against the Shelf revision Pilot committed (OPEND-6188/OPEND-6489), Motion operations
+      // run against workspace project/export services, and Catalog queries serve read-only Motion/Design/Game catalogs.
+      if (pilotTurn) {
+        const pilotToolDef = pilotTurnToolsByName.get(name);
+        if (!pilotToolDef) {
+          throw new CloudError('NOT_FOUND', `MCP_TOOL_NOT_EXPOSED: ${rawToolName}`, {
             status: 404,
             applied: false,
           });
         }
-        const operation = pilotGameOperation(name, argsObj, pilotTurn.gameId);
-        requireToolScopes(ctx.auth, [operation.bridge.annotations.readOnlyHint ? 'projects:read' : 'projects:write']);
-        if (!ctx.shelfRevision) {
-          throw new CloudError('INVALID_ARGUMENT', 'The X-Shelf-Revision header is required for game tools in a Pilot turn.', {
-            status: 400,
-            applied: false,
-            details: { legacyCode: 'shelf_revision_required' },
-          });
+
+        if (name === 'opendesign_catalog') {
+          const catalogInput = normalizeCloudCatalogArgs(argsObj) as Record<string, unknown>;
+          validateInput(pilotToolDef.inputSchema, catalogInput);
+          requireToolScopes(ctx.auth, ['projects:read']);
+          accepted = true;
+          const rawResult = await dispatchCloudCatalog(ctx.auth, this.ports, catalogInput);
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success');
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
         }
-        if (!this.ports.pilotGames) {
+
+        assertNotSandboxMountedFileTool(name, argsObj);
+        if (name === 'opendesign_file_read' || name === 'opendesign_file_write') {
+          validateInput(pilotToolDef.inputSchema, normalizeMotionKernelArgs(name, argsObj));
+        }
+
+        if (argsObj.studio === 'motion' && name !== 'opendesign_publish') {
+          const motionInput = normalizeMotionKernelArgs(name, argsObj) as Record<string, unknown>;
+          validateInput(pilotToolDef.inputSchema, motionInput);
+          const prepared = preparePilotMotionOperation(name, motionInput);
+          requireToolScopes(ctx.auth, prepared.scopes);
+          if (
+            prepared.write
+            && (!hasMinRole(ctx.auth, 'editor') || (ctx.auth.effectiveWriteAccess !== undefined && ctx.auth.effectiveWriteAccess !== 'writable'))
+          ) {
+            throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { status: 403, applied: false });
+          }
+          accepted = true;
+          const rawResult = await prepared.execute(ctx.auth, this.ports, ctx.boundSessionId);
+          if (
+            typeof rawResult.projectId === 'string'
+            && typeof rawResult.sessionId === 'string'
+            && ctx.onBindSelection
+          ) {
+            await ctx.onBindSelection({
+              projectId: rawResult.projectId,
+              sessionId: rawResult.sessionId,
+            });
+          }
+          const replayed = typeof rawResult.replayed === 'boolean' ? rawResult.replayed : undefined;
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success', {
+            replayed,
+            ...(typeof rawResult.projectId === 'string' ? { workId: rawResult.projectId } : {}),
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+
+        const claims = { workspaceId: ctx.auth.workspaceId, userId: ctx.auth.userId, ...pilotTurn };
+        // The Agent creates design projects itself too; the new project joins the conversation's projects (OPEND-6489).
+        const designCreation = pilotDesignCreation(name, argsObj);
+        if (designCreation) {
+          requireToolScopes(ctx.auth, ['projects:write']);
+          if (!hasMinRole(ctx.auth, 'editor') || (ctx.auth.effectiveWriteAccess !== undefined && ctx.auth.effectiveWriteAccess !== 'writable')) {
+            throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { status: 403, applied: false });
+          }
+          const createDesign = this.ports.pilotGames?.createDesign;
+          if (!createDesign) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
+          }
+          accepted = true;
+          let value: unknown;
+          try {
+            value = await createDesign(claims, designCreation);
+          } catch (error) {
+            throw pilotGameToolError(error);
+          }
+          const result = publicToolResult(value) as Record<string, unknown>;
+          emitToolFinished('success', {
+            replayed: Boolean(result.replayed),
+            ...(typeof result.projectId === 'string' ? { workId: result.projectId } : {}),
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+        // The Agent creates or copies games itself; the new game joins the conversation's projects (OPEND-6489).
+        const creation = pilotGameCreation(name, argsObj);
+        const operation = creation ? undefined : pilotGameOperation(name, argsObj);
+        // Discovery describes the most permissive action; authorization uses the actual one (`customize get` reads).
+        const write = !operation
+          || !(gameToolAnnotations(operation.bridge.name, operation.args) ?? operation.bridge.annotations).readOnlyHint;
+        requireToolScopes(ctx.auth, [write ? 'projects:write' : 'projects:read']);
+        // The Agent acts as the person: a viewer's turn, or a read-only workspace, cannot write.
+        if (write && (!hasMinRole(ctx.auth, 'editor') || (ctx.auth.effectiveWriteAccess !== undefined && ctx.auth.effectiveWriteAccess !== 'writable'))) {
+          throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { status: 403, applied: false });
+        }
+        const pilotGames = this.ports.pilotGames;
+        if (!pilotGames) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.', { status: 503, applied: false });
         }
         accepted = true;
         let value: unknown;
         try {
-          value = await this.ports.pilotGames.callGameTool(
-            { workspaceId: ctx.auth.workspaceId, userId: ctx.auth.userId, ...pilotTurn },
-            { name: operation.bridge.name, args: operation.args, revision: ctx.shelfRevision },
-          );
+          value = creation
+            ? await pilotGames.createGame(claims, creation)
+            : await pilotGames.callGameTool(claims, {
+                gameId: operation!.gameId,
+                name: operation!.bridge.name,
+                args: operation!.args,
+                write,
+                revisions: ctx.shelfRevisions ?? {},
+              });
         } catch (error) {
           throw pilotGameToolError(error);
         }
         const result = (value && typeof value === 'object' && !Array.isArray(value)
-          ? operation.result(publicToolResult(value) as Record<string, unknown>)
+          ? (operation?.result ?? (item => item))(publicToolResult(value) as Record<string, unknown>)
           : { result: value ?? null }) as Record<string, unknown>;
         emitToolFinished('success', { replayed: Boolean(result.replayed) });
         return {
@@ -832,7 +925,7 @@ export class McpToolDispatcher {
       }
       case 'openmotion_design_catalog': {
         requireToolScopes(auth, ['projects:read']);
-        return handleStaticDesignCatalog(args);
+        return handleDesignCatalog(args);
       }
 
       case 'openmotion_get_project': {

@@ -5,6 +5,8 @@ import { createServer, request } from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
+import { DesignError, designProjectsFor } from '../design-projects.ts';
+import { GameError, gameProjectsFor } from '../game-projects.ts';
 import { McpHttpGateway, McpTokenStore, mcpHttpFor } from '../gateway/mcp-http.ts';
 import { handler, startServer } from '../server.ts';
 import { designTools } from '../shared/design-tools.ts';
@@ -354,3 +356,154 @@ test('MCP static annotations snapshot covers destructive operations and cloud pu
     assert.equal(annotations(name)?.destructiveHint, true, name);
   }
 });
+
+test('read-scoped HTTP MCP verification never mutates game.json or design last-verify.json while write scope persists', t => fixture(async store => {
+  const running = await startServer(store, 0, { editor: false });
+  const origin = `http://127.0.0.1:${(running.server.address() as { port: number }).port}`;
+  const gateway = mcpHttpFor(store);
+  const games = gameProjectsFor(store.directory);
+  const design = designProjectsFor(store.directory);
+  try {
+    const { token: readToken } = await gateway.tokenStore.create('Read verifier', 'read', origin + '/mcp');
+    const { token: writeToken } = await gateway.tokenStore.create('Write verifier', 'write', origin + '/mcp');
+
+    const callMcp = async (token: string, params: { name: string; arguments: Record<string, unknown> }, modern = false) => {
+      const version = '2026-07-28';
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      };
+      if (modern) {
+        headers.Accept = 'application/json, text/event-stream';
+        headers['Mcp-Protocol-Version'] = version;
+        headers['Mcp-Method'] = 'tools/call';
+        headers['Mcp-Name'] = params.name;
+      }
+      const res = await fetch(origin + '/mcp', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: modern
+            ? {
+                ...params,
+                _meta: {
+                  [PROTOCOL_VERSION_META_KEY]: version,
+                  [CLIENT_INFO_META_KEY]: { name: 'Read-only verify regression', version: '1.0.0' },
+                  [CLIENT_CAPABILITIES_META_KEY]: {},
+                },
+              }
+            : params,
+        }),
+      });
+      assert.equal(res.status, 200);
+      return res.json() as Promise<any>;
+    };
+
+    // 1. Seed a game with a persisted degraded visualVerification record.
+    const { game } = await games.create({ prompt: 'Read-only playtest authorization guard', multiplayer: false });
+    const runBrowserMock = t.mock.method(games as any, 'runBrowser', async () => {
+      throw new GameError('Headless game browser failed to launch: No usable sandbox!', 500, 'GAME_BROWSER_LAUNCH_FAILED', false);
+    });
+    await assert.rejects(games.playtest(game.id), { code: 'GAME_BROWSER_LAUNCH_FAILED' });
+    assert.equal((await games.getVisualVerification(game.id))?.status, 'degraded');
+
+    const gameJsonPath = path.join(store.directory, 'games', game.id, 'game.json');
+    const beforeGameJson = await readFile(gameJsonPath, 'utf8');
+
+    // Read-scoped token can still run plain playtest (both standard & modern HTTP), even if caller tries to smuggle persistVerification=true,
+    // and MUST leave game.json byte-for-byte unchanged (preserving prior degraded state & omitting externalMcpOrigin).
+    runBrowserMock.mock.mockImplementation(async () => ({
+      visualVerification: 'verified',
+      clients: [{ consoleErrors: [], failedRequests: [], assertions: [] }],
+    }));
+    for (const modern of [false, true]) {
+      const readReply = await callMcp(
+        readToken,
+        {
+          name: 'opendesign_verify',
+          arguments: {
+            studio: 'game',
+            projectId: game.id,
+            verifier: 'playtest',
+            params: { persistVerification: true },
+          },
+        },
+        modern,
+      );
+      assert.equal(readReply.error, undefined, JSON.stringify(readReply));
+      assert.equal(Boolean(readReply.result?.isError), false, JSON.stringify(readReply));
+      assert.equal(readReply.result?.structuredContent?.visualVerification, 'verified');
+      assert.equal(await readFile(gameJsonPath, 'utf8'), beforeGameJson, `read-scoped playtest (modern=${modern}) must not mutate game.json`);
+      assert.equal((await games.getVisualVerification(game.id))?.status, 'degraded');
+    }
+
+    // Write-scoped token DOES persist verified status into game.json.
+    const writeReply = await callMcp(writeToken, {
+      name: 'opendesign_verify',
+      arguments: { studio: 'game', projectId: game.id, verifier: 'playtest' },
+    });
+    assert.equal(writeReply.error, undefined, JSON.stringify(writeReply));
+    assert.equal(Boolean(writeReply.result?.isError), false, JSON.stringify(writeReply));
+    assert.equal((await games.getVisualVerification(game.id))?.status, 'verified');
+
+    // Read-scoped degraded failure MUST NOT overwrite an existing verified record in game.json.
+    const verifiedGameJson = await readFile(gameJsonPath, 'utf8');
+    runBrowserMock.mock.mockImplementationOnce(async () => {
+      throw new GameError('Headless game browser failed to launch: read-only probe', 500, 'GAME_BROWSER_LAUNCH_FAILED', false);
+    });
+    const readDegradedReply = await callMcp(readToken, {
+      name: 'opendesign_verify',
+      arguments: { studio: 'game', projectId: game.id, verifier: 'playtest' },
+    });
+    assert.equal(readDegradedReply.result?.isError, true);
+    assert.equal(readDegradedReply.result?.structuredContent?.visualVerification, 'degraded');
+    assert.equal(await readFile(gameJsonPath, 'utf8'), verifiedGameJson, 'read-scoped degraded playtest must not mutate game.json');
+    assert.equal((await games.getVisualVerification(game.id))?.status, 'verified');
+
+    // 2. Design Studio verify obeys the exact same read-scope isolation for last-verify.json.
+    const createdDesign = await design.create({
+      requestId: 'read-scope-design-verify',
+      scenario: 'prototype',
+      title: 'Read-only Design Verify Guard',
+    });
+    await (design as any).recordVisualVerification(createdDesign.id, {
+      revision: createdDesign.revision,
+      verifiedAt: 123456,
+      status: 'degraded',
+      ok: false,
+      reason: 'original degraded reason',
+    });
+    const lastVerifyPath = path.join(store.directory, 'design', 'diagnostics', createdDesign.id, 'last-verify.json');
+    const beforeDesignVerifyJson = await readFile(lastVerifyPath, 'utf8');
+
+    const launchMock = t.mock.method(design as any, 'launchHeadless', async () => {
+      throw new DesignError('UNSUPPORTED', 'Headless browser failed to launch for visual export: read-only design probe', 503);
+    });
+    const readDesignReply = await callMcp(readToken, {
+      name: 'opendesign_verify',
+      arguments: { studio: 'design', projectId: createdDesign.id, verifier: 'verify' },
+    });
+    assert.equal(readDesignReply.result?.isError, true);
+    assert.equal(readDesignReply.result?.structuredContent?.visualVerification, 'degraded');
+    assert.equal(await readFile(lastVerifyPath, 'utf8'), beforeDesignVerifyJson, 'read-scoped design verify must not mutate last-verify.json');
+    assert.equal((await design.getVisualVerificationStatus(createdDesign.id)).reason, 'original degraded reason');
+
+    // Write-scoped Design verify updates last-verify.json cleanly.
+    const writeDesignReply = await callMcp(writeToken, {
+      name: 'opendesign_verify',
+      arguments: { studio: 'design', projectId: createdDesign.id, verifier: 'verify' },
+    });
+    assert.equal(writeDesignReply.result?.isError, true);
+    assert.equal(writeDesignReply.result?.structuredContent?.visualVerification, 'degraded');
+    assert.match(
+      (await design.getVisualVerificationStatus(createdDesign.id)).reason ?? '',
+      /read-only design probe/,
+    );
+    launchMock.mock.restore();
+  } finally {
+    await running.close();
+  }
+}, false));

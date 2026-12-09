@@ -35,6 +35,7 @@ import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from 
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
@@ -2093,7 +2094,7 @@ function resolveUserMessageAttachments(
     if (projectPrefix) {
       const matchesChatArtifact = chat.artifacts.some(
         artifact => artifact.kind === att.kind
-          && (artifact.projectId === att.id || artifact.id === `${projectPrefix}${att.id}`),
+          && (artifact.projectId === att.id || artifact.id === `${projectPrefix}${att.id}` || artifact.id.startsWith(`${projectPrefix}${att.id}@`)),
       );
       if (matchesChatArtifact) continue;
     }
@@ -3226,6 +3227,7 @@ export function GateActionCard({
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { t } = useI18n();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const meta = actionCardMeta(card);
   const hookId = actionCardHookId(card.kind);
@@ -3515,7 +3517,7 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
-            {onOpenSettings && (
+            {onOpenSettings && modelProvidersEnabled && (
               <Button
                 variant="plain"
                 type="button"

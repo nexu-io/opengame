@@ -186,11 +186,11 @@ export class GameBundleFiles {
   }
 
   /** Hash the exact bytes copied into a staging directory, then atomically expose it by digest. */
-  async inspect(game: GameFileLocation, freeze: boolean, scope: GameReleaseFiles = 'web', exportLimit?: number) {
+  async inspect(game: GameFileLocation, freeze: boolean, scope: GameReleaseFiles = 'web', exportLimit?: number, pinnedRevision?: string) {
     let revision: string;
     let files: GameFile[];
     if (this.shelf && game.shelfProjectId) {
-      revision = (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
+      revision = pinnedRevision || (await this.shelf.getRevision({ projectId: game.shelfProjectId })).revision;
       files = await this.releaseFiles(game, revision, scope);
       if (freeze) requireGameEntry(files, scope);
     } else {

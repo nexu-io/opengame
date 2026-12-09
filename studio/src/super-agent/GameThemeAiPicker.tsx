@@ -25,7 +25,7 @@ const EXAMPLES = ['Cyberpunk night market', 'Candy volcano island', 'Ancient Egy
 const PART_LABEL: Record<ThemeAiPart['role'], string> = { scene: 'scene', sky: 'sky', hero: 'hero', prop: 'prop' };
 type Failure = 'failed' | 'timeout' | 'no_model' | 'concurrency';
 
-export function GameThemeAiPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings }: {
+export function GameThemeAiPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings, onAskAgent }: {
   gameId: string;
   template: GameSkinTemplate;
   selection: GameSkinSelection;
@@ -33,6 +33,8 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
   game: GameCard | null;
   onOpenAccount?: () => void;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
+  /** In the cloud the conversation's Agent draws the theme into the game: the description is handed to it. */
+  onAskAgent?: (description: string) => void;
 }) {
   const { t } = useI18n();
   const parts = template.themeAi?.parts ?? [];
@@ -271,13 +273,21 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                 disabled={!prompt.trim() || drawing !== 'idle'}
                 onClick={() => {
                   reportGameRemixClick('theme_ai_generate', game ?? gameId);
+                  if (onAskAgent) {
+                    onAskAgent(prompt.trim());
+                    setPrompt('');
+                    setOpen(false);
+                    return;
+                  }
                   void start(prompt.trim());
                 }}
               >
                 <RemixIcon name="sparkling-fill" size={15} /><span>{t('Draw this theme')}</span>
               </Button>
               <p className="om-remix-hint" data-testid="remix-theme-cost">
-                {t('Uses your account\'s AI credits: {count} pictures ({parts}), about {seconds} seconds. Needs sign-in and a plan with AI media.', { count: parts.length, parts: parts.map(part => t(PART_LABEL[part.role])).join(t(', ')), seconds: THEME_AI_SECONDS })}
+                {onAskAgent
+                  ? t('The Agent draws {count} pictures ({parts}) in this game\'s conversation with your account\'s AI credits.', { count: parts.length, parts: parts.map(part => t(PART_LABEL[part.role])).join(t(', ')) })
+                  : t('Uses your account\'s AI credits: {count} pictures ({parts}), about {seconds} seconds. Needs sign-in and a plan with AI media.', { count: parts.length, parts: parts.map(part => t(PART_LABEL[part.role])).join(t(', ')), seconds: THEME_AI_SECONDS })}
               </p>
               {failure && (
                 <div className="om-remix-notice" data-tone="error" role="alert" data-testid="remix-theme-failed">

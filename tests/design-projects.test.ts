@@ -136,6 +136,26 @@ test('design project lifecycle: create blank/template, revision conflict, idempo
   } finally { await cleanup(); }
 });
 
+test('files an Agent changed in place become one Agent version, and unchanged files add none (OPEND-6489)', async () => {
+  const { service, cleanup } = await tempService();
+  try {
+    const created = await service.create({ requestId: 'req-agent', title: 'Deck' });
+    assert.equal((await service.recordAgentChange(created.id)).version, null, 'nothing changed since creation');
+
+    await writeFile(path.join(service.projectDir(created.id), created.entry), '<!doctype html><html><body><h1>Agent edit</h1></body></html>');
+    const recorded = await service.recordAgentChange(created.id);
+    assert.equal(recorded.version?.source, 'agent');
+    assert.equal(recorded.project.revision, (await service.get(created.id)).revision);
+    assert.equal((await service.listVersions(created.id)).currentVersionId, recorded.version?.id);
+
+    assert.equal((await service.recordAgentChange(created.id)).version, null, 'the same files are not recorded twice');
+    assert.equal(await service.shelfProject(created.id), undefined, 'a project kept on disk has no Shelf project');
+    await assert.rejects(service.recordAgentChange('00000000-0000-4000-8000-0000000000ff'), (e: unknown) => e instanceof DesignError && e.code === 'NOT_FOUND');
+  } finally {
+    await cleanup();
+  }
+});
+
 test('version restore switches between distinct snapshots with identical files and entry', async () => {
   const { service, cleanup } = await tempService();
   try {

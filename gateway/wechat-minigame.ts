@@ -17,9 +17,9 @@ import { readGameAdsManifest } from '../shared/game-sdk/schema.ts';
 
 import { appId, validAppid, keyRejection, unknownUpload, newVersionUploaded, previewUrl, PublishError,
   updateManualSteps, validateWechatAction, wechatPublishStatus, parseWechatAdUnits, hasWechatAdUnitInput,
-  type PublishState, type WechatAdUnitInput } from '../shared/wechat-publish.ts';
+  type PublishState, type WechatAdUnitInput, type WechatAdsConfigSummary } from '../shared/wechat-publish.ts';
 export { deriveWechatGuidance, PublishError, type ConfirmStep, type StepKey, type WechatGuidanceOwner,
-  type WechatCallableAction, type WechatPublishGuidance } from '../shared/wechat-publish.ts';
+  type WechatCallableAction, type WechatPublishGuidance, type WechatAdsConfigSummary } from '../shared/wechat-publish.ts';
 const gameBusy = new Set<string>();
 const TEMP_CLEANUP_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
 
@@ -176,7 +176,18 @@ export class WechatMinigame {
     const keyEntry = state.appid ? await this.keyInfo(state.appid) : undefined;
     const hasKey = Boolean(keyEntry);
     const keyRejected = Boolean(hasKey && state.keyRejected && keyEntry!.mtime.getTime() <= Date.parse(state.keyRejected.at));
-    const status = wechatPublishStatus(id, state, { ...project, portReady }, game, hasKey, keyRejected);
+    const adsState = await this.readWechatAdsState(path.dirname(project.projectDir));
+    const adsConfig: WechatAdsConfigSummary = {
+      rewardedUnitId: adsState.defaultRewardedUnitId ?? '',
+      interstitialUnitId: adsState.defaultInterstitialUnitId ?? '',
+      bannerUnitId: adsState.defaultBannerUnitId ?? '',
+      declaredPlacements: adsState.placements.map(p => ({
+        id: p.id,
+        kind: p.kind,
+        ...(p.label ? { label: p.label } : {}),
+      })),
+    };
+    const status = wechatPublishStatus(id, state, { ...project, portReady }, game, hasKey, keyRejected, adsConfig);
     return { ...status, project: { ...status.project,
       mainPackageBytes: project.mainPackageBytes, totalLimitBytes: project.totalLimitBytes,
       subpackageRoots: project.subpackageRoots, missingSubpackageEntries: project.missingSubpackageEntries, sizeWarning,
@@ -345,15 +356,7 @@ export class WechatMinigame {
     if (smokeTest !== 'passed') return { ready: false, reason: 'Port is not verified: run the smoke test and write port-report.json with "smokeTest":"passed" first' };
     return { ready: true };
   }
-  /**
-   * When `wechat-minigame/game.js` explicitly requires `./opengame-minigame-bridge(.js)`,
-   * generates a fresh ES5-safe `opengame-minigame-bridge.js` backed by `wx.*` and ad unit IDs
-   * passed via `preview`/`upload` parameters or stored in `publish/ads-config.json` (while
-   * leaving minimal ports that do not require it untouched). If ad unit IDs are supplied in the
-   * call, persists the merged config into `publish/ads-config.json` so subsequent uploads reuse it.
-   */
-  private async ensureWechatSdkBridge(projectDir: string, gameId: string, adInput?: WechatAdUnitInput): Promise<void> {
-    const gameDir = path.dirname(projectDir);
+  private async readWechatAdsState(gameDir: string) {
     let placements: ReturnType<typeof readGameAdsManifest> extends infer T
       ? T extends { placements: infer P } ? P : never
       : never = [];
@@ -389,13 +392,44 @@ export class WechatMinigame {
       }
     } catch { /* optional publish/ads-config.json */ }
 
+    return { placements, units, defaultRewardedUnitId, defaultInterstitialUnitId, defaultBannerUnitId };
+  }
+  /**
+   * When `wechat-minigame/game.js` explicitly requires `./opengame-minigame-bridge(.js)`,
+   * generates a fresh ES5-safe `opengame-minigame-bridge.js` backed by `wx.*` and ad unit IDs
+   * passed via `preview`/`upload` parameters or stored in `publish/ads-config.json` (while
+   * leaving minimal ports that do not require it untouched). If ad unit IDs are supplied in the
+   * call, persists the merged config into `publish/ads-config.json` so subsequent uploads reuse it.
+   */
+  private async ensureWechatSdkBridge(projectDir: string, gameId: string, adInput?: WechatAdUnitInput): Promise<void> {
+    const gameDir = path.dirname(projectDir);
+    const state = await this.readWechatAdsState(gameDir);
+    const { placements, units } = state;
+    let { defaultRewardedUnitId, defaultInterstitialUnitId, defaultBannerUnitId } = state;
+
     if (adInput) {
-      if (adInput.rewardedUnitId) defaultRewardedUnitId = adInput.rewardedUnitId;
-      if (adInput.interstitialUnitId) defaultInterstitialUnitId = adInput.interstitialUnitId;
-      if (adInput.bannerUnitId) defaultBannerUnitId = adInput.bannerUnitId;
+      const clearInheritedForKind = (kind: 'rewarded' | 'interstitial' | 'banner', prevDefault: string | undefined) => {
+        if (!prevDefault) return;
+        for (const p of placements) {
+          if (p.kind === kind && units[p.id] === prevDefault) delete units[p.id];
+        }
+      };
+      if (adInput.rewardedUnitId !== undefined) {
+        clearInheritedForKind('rewarded', defaultRewardedUnitId);
+        defaultRewardedUnitId = adInput.rewardedUnitId || undefined;
+      }
+      if (adInput.interstitialUnitId !== undefined) {
+        clearInheritedForKind('interstitial', defaultInterstitialUnitId);
+        defaultInterstitialUnitId = adInput.interstitialUnitId || undefined;
+      }
+      if (adInput.bannerUnitId !== undefined) {
+        clearInheritedForKind('banner', defaultBannerUnitId);
+        defaultBannerUnitId = adInput.bannerUnitId || undefined;
+      }
       if (adInput.adUnits) {
         for (const [k, v] of Object.entries(adInput.adUnits)) {
           if (typeof v === 'string' && v.trim()) units[k] = v.trim();
+          else delete units[k];
         }
       }
       if (hasWechatAdUnitInput(adInput)) {

@@ -1,4 +1,4 @@
-import type { GameRemixAssetOverride, GameRemixFileOverride, GameRemixState } from './game-contract.ts';
+import type { GameCustomization, GameRemixAssetOverride, GameRemixFileOverride, GameRemixSpec, GameRemixState } from './game-contract.ts';
 
 const SAFE_SKIN_OR_THEME_ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const SAFE_BUILT_IN_SKIN_ID = SAFE_SKIN_OR_THEME_ID;
@@ -11,6 +11,23 @@ export const REMIX_HOST_QUERY_PARAM = 'omRemixHost';
 
 function isSafeRelPath(value: unknown): value is string {
   return typeof value === 'string' && SAFE_REL_PATH.test(value) && !value.includes('..') && value.length <= 240;
+}
+
+/**
+ * The saved selection as the customization that saves it again unchanged: a drawn theme (`ai-…`) is layered over
+ * the first skin, and its pictures and the hero keep their stored paths. Edit only what changes and save the rest.
+ */
+export function remixStateCustomization(state: GameRemixState | undefined, spec: Pick<GameRemixSpec, 'skins'> | undefined): GameCustomization {
+  const themeId = state?.skinId.startsWith('ai-') ? state.skinId : undefined;
+  const images = Object.fromEntries(Object.entries(state?.assets ?? {}).map(([name, asset]) => [name, asset.src]));
+  return {
+    skinId: themeId || !state ? spec?.skins[0]?.id : state.skinId,
+    ...(themeId ? { themeId } : {}),
+    params: { ...state?.params },
+    ...(Object.keys(images).length ? { images } : {}),
+    ...(state?.hero ? { hero: state.hero } : {}),
+    ...(state?.agentHero ? { agentHero: true } : {}),
+  };
 }
 
 /**

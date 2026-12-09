@@ -14,6 +14,7 @@ import {
   type AgentToolCallResponse,
 } from '../shared/agent-runtimes.ts';
 import { isMain } from '../shared/entry.ts';
+import { isVisualVerifyTool, toMcpContentBlocks } from '../shared/visual-verification.ts';
 import { localAgents, type AgentDefinition, type LocalAgent } from '../shared/local-agents.ts';
 import {
   countUnifiedDiffStats,
@@ -267,7 +268,7 @@ export async function runMcpRelayFromEnv(): Promise<void> {
         },
       });
     } else if (msg.method === 'tools/call') {
-      const toolName = String(msg.params?.name || '').replace(/^mcp_+openmotion_+/, '');
+      const toolName = String(msg.params?.name || '').replace(/^mcp_+(?:openmotion|opengame|opendesign)_+/, '');
       const toolArgs = msg.params?.arguments && typeof msg.params.arguments === 'object' ? msg.params.arguments : {};
       try {
         const response = await fetch(`${serverUrl}${AGENT_RUNTIMES_API}/bridge/tool-call`, {
@@ -284,14 +285,14 @@ export async function runMcpRelayFromEnv(): Promise<void> {
           }),
         });
         const data = (await response.json()) as AgentToolCallResponse;
-        const textContent = data.error
-          ? data.error
-          : JSON.stringify(data.structuredContent ?? {});
+        const content = toMcpContentBlocks(data, {
+          maxImages: isVisualVerifyTool(toolName, toolArgs) ? 1 : undefined,
+        });
         reply({
           jsonrpc: '2.0',
           id: msg.id,
           result: {
-            content: [{ type: 'text', text: textContent }],
+            content,
             ...(data.structuredContent !== undefined ? { structuredContent: data.structuredContent } : {}),
             ...(!response.ok || data.ok === false ? { isError: true } : {}),
           },

@@ -663,6 +663,13 @@ export function GameStudio({
     return 'detail';
   };
   const createError = (error: unknown) => error instanceof TypeError || offline ? 'service_unavailable' as const : 'rejected' as const;
+  /** The cloud Agent creates new games itself: send it the brief and the chosen options instead of a game. */
+  const briefCloudAgent = (prompt: string, options: Parameters<typeof buildGameContextTags>[0]) => {
+    if (!cloud || !chrome?.openInSuperAgent) return false;
+    setOpenIdState(null);
+    chrome.openInSuperAgent({ prompt, contextTags: buildGameContextTags(options, t), mode: 'game', newChat: true, autoSend: true });
+    return true;
+  };
   const continueInSuperAgent = (game: GameCard, instruction: string) => {
     if (!chrome?.openInSuperAgent || game.multiplayer) return;
     const displayTitle = getGameTitle(game);
@@ -767,6 +774,8 @@ export function GameStudio({
     // Choosing options without typing is enough to start: the composed brief becomes the prompt.
     try {
       const input = { prompt: prompt.trim() || brief, genre, style, setting, multiplayer: false, orientation, playableAd: adBuild };
+      // The composed brief carries the chosen options in the text, which a handoff waiting for the Agent keeps.
+      if (briefCloudAgent(brief, input)) { setPrompt(''); return; }
       const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, JSON.stringify(input)) });
       createRequest.current = null;
       reportGameCreate('brief', { game: created.game, handoff: started(created) }, tracked); setPrompt('');
@@ -783,6 +792,7 @@ export function GameStudio({
     if (remixPending.current || game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
     if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; }
     // Community games are not copied: a new original game is briefed from their genre, style and description.
+    if (game.external && briefCloudAgent(communityRemixPrompt(game), { ...game, multiplayer: false })) return;
     remixPending.current = true;
     try {
       if (remixIntent.current?.game.id !== game.id || remixIntent.current.game.templatePublicationId !== game.templatePublicationId) {
