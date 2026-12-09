@@ -2582,6 +2582,13 @@ export class GameProjects {
   }
   private get shelfClient() { return this.configuredShelf ?? gameShelf(); }
   private get shelfOwnerKey() { return dataDirKey(path.dirname(this.root), this.shelfDataDir ?? runtimeEnv.get('dataDir')); }
+  private gameIdForRequest(requestId: string): string {
+    const ownerKey = this.shelfOwnerKey;
+    if (/^ws\/[^/]+\/u\/[^/]+$/i.test(ownerKey)) {
+      return uuidForRequest(`og-game:${ownerKey}`, requestId);
+    }
+    return uuidForRequest('og-game', requestId);
+  }
   private shelfRemixWriter?: ShelfRemixWriter;
   private shelfFileReader?: ShelfFileReader;
   private shelfFileLister?: ShelfFileLister;
@@ -3090,7 +3097,7 @@ export class GameProjects {
     const { requestId, ...brief } = briefInput(raw), now = new Date().toISOString();
     const title = requestedTitle?.trim();
     if (title && title.length > 200) throw new GameError('Invalid metadata title (1–200 characters)');
-    const id = requestId ? uuidForRequest('og-game', requestId) : randomUUID();
+    const id = requestId ? this.gameIdForRequest(requestId) : randomUUID();
     const shelf = this.shelfClient;
     const key = requestId || shelf ? receiptKey(requestId ?? id) : undefined;
     // Untitled requests must still match receipts and game.json hashes from earlier versions.
@@ -3204,7 +3211,7 @@ export class GameProjects {
       }
 
       const archiveDigest = createHash('sha256').update(zipBytes).digest('hex');
-      const id = requestId ? uuidForRequest('og-game', requestId) : randomUUID();
+      const id = requestId ? this.gameIdForRequest(requestId) : randomUUID();
       const shelf = this.shelfClient;
       const key = requestId || shelf ? receiptKey(requestId ?? id) : undefined;
       const fingerprint = requestDigest(['import-archive', archiveDigest, requestedTitle ?? null]);
@@ -3681,7 +3688,7 @@ export class GameProjects {
     const { requestId, ...overrides } = options;
     const fingerprint = receiptKey(JSON.stringify([id, options]));
     const shelf = this.shelfClient;
-    const firstSendId = requestId ? uuidForRequest('og-game', requestId) : undefined;
+    const firstSendId = requestId ? this.gameIdForRequest(requestId) : undefined;
     let gameId = firstSendId ?? randomUUID();
     if (requestId && !writer && !shelf && !requestId.startsWith('og-first:')) {
       gameId = uuidForRequest('og-local-remix', JSON.stringify([this.root, requestId]));

@@ -29,7 +29,7 @@ export const wechatPublishStates = pgTable('wechat_publish_states', {
   keyRejected: jsonb('key_rejected').$type<{ at: string }>(),
   updatedAt: updated(),
 }, t => [
-  unique().on(t.workspaceId, t.gameId),
+  unique('wechat_publish_states_workspace_owner_game_unique').on(t.workspaceId, t.ownerId, t.gameId),
   index('idx_wechat_publish_states_uploaded_updated_id')
     .on(t.updatedAt.desc(), t.id.desc())
     .where(sql`${t.uploadInfo} IS NOT NULL`),

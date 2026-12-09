@@ -178,11 +178,15 @@ test('Shelf creates and copies stay independent for each workspace and user shar
   const bytes = (projectId: string) => Buffer.from(`Game files for ${projectId}`);
   client.list = async ({ projectId }) => ({ revision: '1', entries: [{ kind: 'file', path: 'index.html', size: bytes(projectId).length, etag: '1' }] });
   client.read = async ({ projectId }) => ({ status: 'ok', body: bytes(projectId), revision: '1', etag: '1' });
+  const createdIds = new Set<string>();
+  const remixedIds = new Set<string>();
   for (const [index, owner] of owners.entries()) {
     const games = gameProjectsFor(cloudDataDir(store.directory, owner));
     games.setShelfClient(client, store.directory);
     const { game } = await games.create({ ...brief, requestId: 'og-first:create' });
     const copy = await games.remix(game.id, { requestId: 'og-first:remix' });
+    createdIds.add(game.id);
+    remixedIds.add(copy.game.id);
     const ownerKey = `ws/${owner.workspaceId}/u/${owner.userId}`;
     const sourceProject = `p-${2 * index + 1}`;
     assert.equal(await games.getShelfBinding(game.id), sourceProject);
@@ -190,7 +194,12 @@ test('Shelf creates and copies stay independent for each workspace and user shar
     assert.equal(calls[2 * index].requestId, `og-game:${ownerKey}:${game.id}`);
     assert.equal(calls[2 * index + 1].requestId, `og-game:${ownerKey}:${copy.game.id}`);
     assert.deepEqual(calls[2 * index + 1].files, [{ path: 'index.html', body: bytes(sourceProject) }]);
+    // Idempotent retry by the same owner returns the same salted gameId.
+    const retried = await games.create({ ...brief, requestId: 'og-first:create' });
+    assert.equal(retried.game.id, game.id);
   }
+  assert.equal(createdIds.size, owners.length, 'each tenant receives a distinct salted gameId for identical create requestId');
+  assert.equal(remixedIds.size, owners.length, 'each tenant receives a distinct salted gameId for identical remix requestId');
 }));
 
 test('a first-send remix copies one remote revision into an independent Shelf project', t => fixture(async store => {

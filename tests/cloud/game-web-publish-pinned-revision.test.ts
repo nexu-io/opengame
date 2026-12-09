@@ -18,20 +18,23 @@ import type { GamePublication, GamePublicationStore } from '../../src/services/g
 import { GameWebPublishService } from '../../src/services/game-web-publish.ts';
 
 function memoryPublicationStore(): GamePublicationStore {
-  const byGameId = new Map<string, GamePublication>();
+  const byKey = new Map<string, GamePublication>();
   const bySlugMap = new Map<string, GamePublication>();
+  const storeKey = (id: string, owner?: { workspaceId: string; ownerId: string }) =>
+    owner ? `${owner.workspaceId}:${owner.ownerId}:${id}` : id;
   return {
-    async byGame(id) {
-      return byGameId.get(id) ?? null;
+    async byGame(id, owner) {
+      return byKey.get(storeKey(id, owner)) ?? null;
     },
     async bySlug(slug) {
       return bySlugMap.get(slug) ?? null;
     },
-    async mutate(id, update) {
-      const previous = byGameId.get(id) ?? null;
+    async mutate(id, update, owner) {
+      const key = storeKey(id, owner);
+      const previous = byKey.get(key) ?? null;
       const next = await update(previous);
       if (previous && previous.slug !== next.slug) bySlugMap.delete(previous.slug);
-      byGameId.set(id, next);
+      byKey.set(key, next);
       bySlugMap.set(next.slug, next);
       return next;
     },
@@ -325,6 +328,89 @@ test('GET /:id/export?revision=4 exports historical R1 ZIP bytes even after HEAD
     const headEntries = readProjectZip(Buffer.from(await headRes.arrayBuffer()));
     assert.equal(sha256(headEntries.get('index.html')!), sha256(r2Html));
     assert.equal(sha256(headEntries.get('game.js')!), sha256(r2Js));
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('OPEND-6667: GameWebPublishService scopes publications by (workspaceId, ownerId, gameId) without cross-tenant 403', async () => {
+  const sharedGameId = randomUUID();
+  const tenantA: AuthContext = {
+    userId: randomUUID(),
+    workspaceId: randomUUID(),
+    role: 'owner',
+    authMode: 'oidc',
+    authMethod: 'session_cookie',
+    scopes: ['projects:read', 'projects:write'],
+  };
+  const tenantB: AuthContext = {
+    userId: randomUUID(),
+    workspaceId: randomUUID(),
+    role: 'owner',
+    authMode: 'oidc',
+    authMethod: 'session_cookie',
+    scopes: ['projects:read', 'projects:write'],
+  };
+  const gamesByTenant = new Map<string, GameProjectRecord>([
+    [`${tenantA.workspaceId}:${tenantA.userId}`, {
+      id: sharedGameId,
+      workspaceId: tenantA.workspaceId,
+      ownerUserId: tenantA.userId,
+      title: 'Tenant A Game',
+      description: '',
+      genre: 'casual',
+      style: null,
+      cover: null,
+      revision: '1',
+      status: 'ready',
+      shelfProjectId: 'shelf-a',
+      updatedAt: '2026-12-09T00:00:00Z',
+    }],
+    [`${tenantB.workspaceId}:${tenantB.userId}`, {
+      id: sharedGameId,
+      workspaceId: tenantB.workspaceId,
+      ownerUserId: tenantB.userId,
+      title: 'Tenant B Game',
+      description: '',
+      genre: 'casual',
+      style: null,
+      cover: null,
+      revision: '1',
+      status: 'ready',
+      shelfProjectId: 'shelf-b',
+      updatedAt: '2026-12-09T00:00:00Z',
+    }],
+  ]);
+  const shelf = mockShelfForRevisions(
+    { '1': { 'index.html': '<!doctype html><html><body>ok</body></html>' } },
+    '1',
+  );
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'opengame-6667-publish-'));
+  try {
+    const service = new GameWebPublishService({
+      files: new GameBundleFiles(dataDir, shelf),
+      projects: {
+        async getProject(auth, id) {
+          return id === sharedGameId ? (gamesByTenant.get(`${auth.workspaceId}:${auth.userId}`) ?? null) : null;
+        },
+        async searchProjects() { return []; },
+      },
+      store: memoryPublicationStore(),
+      origin: 'https://opengame.example.test',
+    });
+
+    const pubA = await service.change(tenantA, sharedGameId, 'publish');
+    const pubB = await service.change(tenantB, sharedGameId, 'publish');
+    assert.notEqual(pubA.publication.slug, pubB.publication.slug);
+
+    const statusA = await service.status(tenantA, sharedGameId);
+    const statusB = await service.status(tenantB, sharedGameId);
+    assert.equal(statusA.active?.slug, pubA.publication.slug);
+    assert.equal(statusB.active?.slug, pubB.publication.slug);
+
+    await service.change(tenantA, sharedGameId, 'stop');
+    assert.equal((await service.status(tenantA, sharedGameId)).active?.status, 'stopped');
+    assert.equal((await service.status(tenantB, sharedGameId)).active?.status, 'published');
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

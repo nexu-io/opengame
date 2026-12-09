@@ -169,6 +169,13 @@
       "when": 1797494400000,
       "tag": "0023_render_outputs_in_library",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797580800000,
+      "tag": "0024_tenant_scoped_publications",
+      "breakpoints": true
     }
   ]
 }

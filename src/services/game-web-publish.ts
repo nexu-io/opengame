@@ -67,7 +67,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
 
   async status(auth: AuthContext, id: string, revision?: string): Promise<WebPublishStatusResponse> {
     const game = await this.project(auth, id);
-    const row = await this.store.byGame(id);
+    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const row = await this.store.byGame(id, owner);
     if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId)) throw forbidden();
     const active = row ? publicationRecord(row, 'game', this.origin) : null;
     const list = active ? [active] : [];
@@ -114,7 +115,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     pinnedRevision?: string,
   ) {
     const game = await this.project(auth, id, true);
-    const row = await this.store.byGame(id);
+    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const row = await this.store.byGame(id, owner);
     if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId)) throw forbidden();
     const revision = mode === 'publish' || mode === 'new_link'
       ? (await this.files.inspect(game, false, 'web', undefined, pinnedRevision)).revision
@@ -131,6 +133,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     options?: { pinRevision?: boolean },
   ) {
     const game = await this.project(auth, id, true);
+    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
     let updated = false;
     const next = await this.store.mutate(id, async previous => {
       if (previous && (previous.ownerId !== auth.userId || previous.workspaceId !== auth.workspaceId)) throw forbidden();
@@ -161,7 +164,7 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
         frozenRevision: snapshot.revision, webSdkFallback: !game.playableAd, status: 'published', publishedAt: now, updatedAt: now,
         version: (previous?.version ?? 0) + 1, fileCount: snapshot.fileCount, totalBytes: snapshot.totalBytes,
       };
-    });
+    }, owner);
     const publication = publicationRecord(next, 'game', this.origin);
     if ((mode === 'publish' && !updated) || mode === 'new_link') {
       const caller: V2Caller =

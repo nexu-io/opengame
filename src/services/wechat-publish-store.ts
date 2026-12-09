@@ -54,7 +54,11 @@ export class WechatPublishStore {
     return {
       credential: appid => this.credential(actor, appid, db),
       read: async () => {
-        const [row] = await db.select().from(states).where(and(eq(states.workspaceId, scope.workspaceId), eq(states.gameId, gameId)));
+        const [row] = await db.select().from(states).where(and(
+          eq(states.workspaceId, scope.workspaceId),
+          eq(states.ownerId, scope.ownerId),
+          eq(states.gameId, gameId),
+        ));
         if (!row) return { confirmed: {}, updatedAt: new Date().toISOString() };
         if (row.ownerId !== scope.ownerId) throw new PublishError(403, 'FORBIDDEN', 'You do not own this publish state.');
         return {
@@ -77,7 +81,7 @@ export class WechatPublishStore {
           previewInfo: state.preview ?? null, uploadInfo: state.upload ?? null, uploadedVersion: state.uploadedVersion ?? null,
           keyRejected: state.keyRejected ?? null, updatedAt: new Date() };
         await tx.insert(states).values({ ...scope, ...values })
-          .onConflictDoUpdate({ target: [states.workspaceId, states.gameId], set: values, setWhere: eq(states.ownerId, scope.ownerId) });
+          .onConflictDoUpdate({ target: [states.workspaceId, states.ownerId, states.gameId], set: values });
       }),
     };
   }
@@ -85,7 +89,7 @@ export class WechatPublishStore {
   /** Hold a session lock across autocommits so an interrupted upload leaves a durable uncertain result. */
   async locked<T>(actor: AuthContext, gameId: string, run: (access: WechatStateAccess) => Promise<T>) {
     const client = await this.db.$client.connect();
-    const args = ['wechat-publish:' + actor.workspaceId + ':' + gameId];
+    const args = ['wechat-publish:' + actor.workspaceId + ':' + actor.userId + ':' + gameId];
     let destroy = false;
     try {
       const lock = await client.query('select pg_try_advisory_lock(hashtextextended($1, 0)) as acquired', args);
