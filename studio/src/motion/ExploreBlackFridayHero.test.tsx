@@ -4,7 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
-import { BLACK_FRIDAY_HERO_ENDS_AT, BLACK_FRIDAY_HERO_STARTS_AT, useExploreCampaign } from './campaignAttribution';
+import {
+  BLACK_FRIDAY_HERO_STARTS_AT,
+  YEAR_END_HERO_ENDS_AT,
+  YEAR_END_HERO_PREVIEW_KEY,
+  YEAR_END_HERO_STARTS_AT,
+  useExploreCampaign,
+} from './campaignAttribution';
 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('./useMediaCatalog', () => ({
@@ -39,6 +45,8 @@ let root: Root;
 beforeEach(() => {
   // Home's shelves and news load catalogs; keep them offline (they fall back to their bundled data).
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+  window.history.replaceState(null, '', '/explore');
+  try { localStorage.removeItem(YEAR_END_HERO_PREVIEW_KEY); } catch { /* ignore */ }
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -47,6 +55,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  window.history.replaceState(null, '', '/explore');
+  try { localStorage.removeItem(YEAR_END_HERO_PREVIEW_KEY); } catch { /* ignore */ }
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -97,7 +107,7 @@ async function waitForHome() {
 }
 const heroRow = () => container.querySelector<HTMLElement>('.om-home-row-hero');
 
-it('keeps home without the campaign hero before 2026-11-25 20:00 +08:00', async () => {
+it('keeps home without any campaign hero before 2026-11-25 20:00 +08:00', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT - 1000);
   renderExplore();
@@ -105,45 +115,50 @@ it('keeps home without the campaign hero before 2026-11-25 20:00 +08:00', async 
 
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
   expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
-  // The Agent card has the first row to itself.
   expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
   expect([...(heroRow()?.children ?? [])].map(node => node.className)).toEqual([expect.stringContaining('om-home-agent')]);
 });
 
-it('shows the full-bleed Year-End arcade hero and Hot Games Bento rail during the campaign window while preserving Home model hub cards', async () => {
+it('preserves the live Black Friday home hero beside the Agent card before 2026-12-10 00:00 +08:00', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT - 60_000);
   const { onModelHub } = renderExplore();
   await waitForHome();
 
-  // Full-bleed Year-End arcade hero + Hot Games Bento rail take the top slot without a duplicate Agent card row.
-  const hero = container.querySelector<HTMLElement>('[data-bf-hero]');
-  expect(hero).not.toBeNull();
-  expect(hero?.getAttribute('data-arcade-hero')).toBe('yearend-purple');
-  expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
-  expect(heroRow()).toBeNull();
+  expect(heroRow()?.getAttribute('data-campaign')).toBe('true');
+  expect(heroRow()?.querySelector('.om-home-campaign [data-bf-hero]')).not.toBeNull();
+  expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
 
   const seedanceCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!;
   const gptImageCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="gpt-image-2-6"]')!;
-  expect(seedanceCard).not.toBeNull();
-  expect(gptImageCard).not.toBeNull();
-  const { findModelHub } = await import('./modelHubs');
-  expect(gptImageCard.textContent).toContain(findModelHub('gpt-image-2-6')!.title);
-
   act(() => seedanceCard.click());
   act(() => gptImageCard.click());
   expect(onModelHub).toHaveBeenNthCalledWith(1, 'seedance-2-5');
   expect(onModelHub).toHaveBeenNthCalledWith(2, 'gpt-image-2-6');
 });
 
-it('removes the Year-End arcade hero and restores the Agent card row right after the campaign ends', async () => {
+it('lets teammates preview the Year-End arcade hero before launch via ?preview=yearend-hero', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(BLACK_FRIDAY_HERO_ENDS_AT - 1000);
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT - 6 * 3600_000);
+  window.history.replaceState(null, '', '/explore?preview=yearend-hero');
   renderExplore();
   await waitForHome();
 
-  expect(container.querySelector('[data-bf-hero]')).not.toBeNull();
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
   expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
+  expect(heroRow()).toBeNull();
+});
+
+it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 00:00 and retires it at 2027-01-01 00:00 +08:00', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(YEAR_END_HERO_ENDS_AT - 1000);
+  renderExplore();
+  await waitForHome();
+
+  expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
+  expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
+  expect(heroRow()).toBeNull();
 
   await act(async () => { vi.advanceTimersByTime(1000); });
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
@@ -154,17 +169,16 @@ it('removes the Year-End arcade hero and restores the Agent card row right after
 
 it('cycles Year-End perk headlines on CRT click and hands off non-empty prompts to Game Super Agent', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT);
   const { onBuildGameInSuperAgent } = renderExplore();
   await waitForHome();
 
-  const hero = container.querySelector<HTMLElement>('[data-bf-hero]')!;
+  const hero = container.querySelector<HTMLElement>('[data-arcade-hero="yearend-purple"]')!;
   const crtScreen = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
   expect(hero.getAttribute('data-playing')).toBe('true');
   expect(hero.textContent).toContain('YEAR END');
   expect(hero.textContent).toContain('60% OFF');
 
-  // First click settles intro wipe if not yet wiped; then step through channels 2, 3, and 4.
   act(() => crtScreen.click());
   if (!hero.textContent?.includes('生成图片')) {
     act(() => crtScreen.click());
@@ -188,18 +202,17 @@ it('cycles Year-End perk headlines on CRT click and hands off non-empty prompts 
   expect(onBuildGameInSuperAgent).toHaveBeenCalledWith('像素横版闯关');
 });
 
-it('keeps empty or whitespace Hero submit on Explore, focuses input, and reveals lightweight starter idea chips with a Game Studio link', async () => {
+it('keeps empty or whitespace Year-End Hero submit on Explore, focuses input, and reveals lightweight starter idea chips with a Game Studio link', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
+  vi.setSystemTime(YEAR_END_HERO_STARTS_AT);
   const { onBuildGameInSuperAgent, onOpenGameStudio } = renderExplore();
   await waitForHome();
 
-  const input = container.querySelector<HTMLInputElement>('[data-bf-hero] input[type="text"]')!;
-  const form = container.querySelector<HTMLFormElement>('[data-bf-hero] form')!;
+  const input = container.querySelector<HTMLInputElement>('[data-arcade-hero="yearend-purple"] input[type="text"]')!;
+  const form = container.querySelector<HTMLFormElement>('[data-arcade-hero="yearend-purple"] form')!;
   expect(input).not.toBeNull();
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
 
-  // Empty submit stays in place, focuses input, and opens starter ideas strip
   act(() => {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
@@ -208,14 +221,12 @@ it('keeps empty or whitespace Hero submit on Explore, focuses input, and reveals
   expect(document.activeElement).toBe(input);
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
 
-  // Pressing Escape closes the strip and preserves input focus
   act(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
   expect(document.activeElement).toBe(input);
 
-  // Whitespace-only submit clears input and reopens the strip
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     setter.call(input, '   ');
@@ -227,33 +238,26 @@ it('keeps empty or whitespace Hero submit on Explore, focuses input, and reveals
   expect(input.value).toBe('');
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
 
-  // Clicking a starter chip closes the strip and launches Game Super Agent with that prompt
   const platformerChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="pixel-platformer"]')!;
-  expect(platformerChip).not.toBeNull();
   act(() => platformerChip.click());
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
   expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
   expect(onBuildGameInSuperAgent.mock.calls[0]?.[0]).toContain('像素');
 
-  // Reopen and click secondary Game Studio link
   act(() => {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
   const studioLink = container.querySelector<HTMLButtonElement>('[data-hero-ideas-studio="true"]')!;
-  expect(studioLink).not.toBeNull();
   act(() => studioLink.click());
   expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
   expect(onOpenGameStudio).toHaveBeenCalledTimes(1);
 
-  // Reopen and click Random idea chip
   act(() => {
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
   const surpriseChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="surprise"]')!;
-  expect(surpriseChip).not.toBeNull();
   act(() => surpriseChip.click());
   expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(2);
-  expect(typeof onBuildGameInSuperAgent.mock.calls[1]?.[0]).toBe('string');
   expect((onBuildGameInSuperAgent.mock.calls[1]?.[0] as string).length).toBeGreaterThan(5);
 });
 

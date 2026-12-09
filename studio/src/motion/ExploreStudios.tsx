@@ -30,6 +30,7 @@ import { StoryCard } from './ModelStoryGallery';
 import { gptImageStory, seedanceStory } from './exploreModelStories';
 import { ExploreSpotlight, featuredSceneIds } from './ExploreSpotlight';
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
+import { ExploreYearEndArcadeHero } from './ExploreYearEndArcadeHero';
 import { NewsColumn } from './HomeNews';
 import { MotionTemplateShelf } from './MotionTemplateShelf';
 import { HomeGameShelf } from './HomeGameShelf';
@@ -681,7 +682,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const { t, locale } = useI18n();
   const { openLibrary, openSkills } = useWorkspaceChrome();
   const [firstPages] = useState(() => new Map<string, TemplatePage>());
-  const { showHero: showBlackFridayHero, expire: expireHeroCampaign } = props.campaign;
+  const { showHero: showBlackFridayHero, showYearEndHero, expire: expireHeroCampaign } = props.campaign;
   const community = exploreCommunities.find(item => item.id === props.filters.community);
   const isExploreHome = !community && !props.filters.medium;
   const openGame = (gameId?: string, view?: 'templates') => {
@@ -695,8 +696,8 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
     </main>;
   }
   return <main className="om-explore" data-home-landing={isExploreHome || undefined}>
-    {showBlackFridayHero && (
-      <ExploreBlackFridayHero
+    {showYearEndHero && (
+      <ExploreYearEndArcadeHero
         active={props.active}
         onExpire={expireHeroCampaign}
         onMarkCheckoutReturn={props.onMarkHeroCheckoutReturn}
@@ -704,7 +705,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         onOpenGameStudio={() => openGame()}
       />
     )}
-    {isExploreHome && showBlackFridayHero && (
+    {isExploreHome && showYearEndHero && (
       <div className="om-discovery-page om-home-editorial-band">
         <header className="om-discovery-heading om-discovery-heading-compact">
           <h2 className="om-editorial-picks-heading">{t('Play Hot Games, Remix in 1 Click')}</h2>
@@ -720,9 +721,16 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
         />
       </div>
     )}
-    {isExploreHome && <Suspense fallback={null}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showBlackFridayHero} active={props.active} onExpireCampaign={expireHeroCampaign}
+    {isExploreHome && <Suspense fallback={null}><HomeLanding showCampaignHero={showBlackFridayHero} heroRenderedExternally={showYearEndHero} active={props.active} onExpireCampaign={expireHeroCampaign}
       onMarkHeroCheckoutReturn={props.onMarkHeroCheckoutReturn} onMarkGridCheckoutReturn={props.onMarkGridCheckoutReturn} onOpenModelHub={props.onModelHub} onOpenModel={target => props.onNavigate(target)}
       onOpenAgent={() => props.onOpenAgent ? props.onOpenAgent() : props.onBuildGameInSuperAgent?.()} /></Suspense>}
+    {showBlackFridayHero && !showYearEndHero && !isExploreHome && (
+      <ExploreBlackFridayHero
+        active={props.active}
+        onExpire={expireHeroCampaign}
+        onMarkCheckoutReturn={props.onMarkHeroCheckoutReturn}
+      />
+    )}
     {isExploreHome ? <div className="om-discovery-page om-home-templates" ref={homeTemplatesRoot}>
       <ExploreFableGames onOpenGame={id => openGame(id)} onOpenCollection={props.onModelHub} />
       <HomeGameShelf onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />

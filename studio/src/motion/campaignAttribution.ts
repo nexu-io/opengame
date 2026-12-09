@@ -36,10 +36,41 @@ export function blackFridayHeroActive(now = Date.now()) {
   return now >= BLACK_FRIDAY_HERO_STARTS_AT && now < BLACK_FRIDAY_HERO_ENDS_AT;
 }
 
+/**
+ * Explore Year-End purple arcade hero takeover window: launches 2026-12-10 00:00 Beijing time and ends right at
+ * 2027-01-01 00:00 Beijing time. Before launch, teammates can preview it via `?preview=yearend-hero` or
+ * `localStorage.setItem('opengame.preview.yearend-hero', '1')`.
+ */
+export const YEAR_END_HERO_STARTS_AT = Date.parse('2026-12-10T00:00:00+08:00');
+export const YEAR_END_HERO_ENDS_AT = Date.parse('2027-01-01T00:00:00+08:00');
+export const YEAR_END_HERO_PREVIEW_PARAM = 'yearend-hero';
+export const YEAR_END_HERO_PREVIEW_KEY = 'opengame.preview.yearend-hero';
+
+export function isYearEndHeroPreview(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('preview');
+    if (param === YEAR_END_HERO_PREVIEW_PARAM) return true;
+    if (param === '0' || param === 'off' || param === 'false') return false;
+  } catch {
+    // Ignore malformed location search.
+  }
+  try {
+    return localStorage.getItem(YEAR_END_HERO_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function yearEndHeroActive(now = Date.now()): boolean {
+  if (isYearEndHeroPreview()) return true;
+  return now >= YEAR_END_HERO_STARTS_AT && now < YEAR_END_HERO_ENDS_AT;
+}
+
 export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-11-21 18:00 +08:00
 
-export function readBlackFridayCountdown(now = Date.now()) {
-  const remainingMs = Math.max(0, BLACK_FRIDAY_ENDS_AT - now);
+function readRollingCountdown(endsAt: number, now = Date.now()) {
+  const remainingMs = Math.max(0, endsAt - now);
   if (remainingMs <= 0) {
     return { hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S' };
   }
@@ -60,6 +91,14 @@ export function readBlackFridayCountdown(now = Date.now()) {
     seconds: ss,
     datetime: `PT${hh}H${mm}M${ss}S`,
   };
+}
+
+export function readBlackFridayCountdown(now = Date.now()) {
+  return readRollingCountdown(BLACK_FRIDAY_ENDS_AT, now);
+}
+
+export function readYearEndCountdown(now = Date.now()) {
+  return readRollingCountdown(YEAR_END_HERO_ENDS_AT, now);
 }
 
 // A dismissed banner stays hidden for the rest of that local calendar day and returns the next day.
@@ -97,10 +136,20 @@ export function useMinuteCondition(read: () => boolean) {
 const readBlackFridayActive = () => blackFridayActive();
 export const useBlackFridayActive = () => useMinuteCondition(readBlackFridayActive)[0];
 const readBlackFridayHeroActive = () => blackFridayHeroActive();
+const readYearEndHeroActive = () => yearEndHeroActive();
 export function useExploreCampaign(filters: ExploreFilters) {
-  const [active, setActive] = useMinuteCondition(readBlackFridayHeroActive);
-  const expire = useCallback(() => setActive(false), [setActive]);
-  return { showHero: active && !filters.community && !filters.medium, expire };
+  const [legacyActive, setLegacyActive] = useMinuteCondition(readBlackFridayHeroActive);
+  const [yearEndActive, setYearEndActive] = useMinuteCondition(readYearEndHeroActive);
+  const expire = useCallback(() => {
+    setLegacyActive(false);
+    setYearEndActive(false);
+  }, [setLegacyActive, setYearEndActive]);
+  const unfiltered = !filters.community && !filters.medium;
+  return {
+    showHero: (yearEndActive || legacyActive) && unfiltered,
+    showYearEndHero: yearEndActive && unfiltered,
+    expire,
+  };
 }
 export type ExploreCampaign = ReturnType<typeof useExploreCampaign>;
 export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerDismissedToday();

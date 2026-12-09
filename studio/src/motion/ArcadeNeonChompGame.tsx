@@ -2,7 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import styles from './ExploreBlackFridayHero.module.css';
+import styles from './ExploreYearEndArcadeHero.module.css';
 
 export type ArcadeDirection = 'up' | 'down' | 'left' | 'right';
 
@@ -140,9 +140,9 @@ function createInitialState(): GameState {
     phase: 'playing',
     wakaToggle: false,
     drones: [
-      { x: droneX, y: droneY, dir: 'up', color: '#ff5c8a', homeX: droneX, homeY: droneY },
-      { x: droneX - 1, y: droneY, dir: 'left', color: '#a78bfa', homeX: droneX - 1, homeY: droneY },
-      { x: droneX + 1, y: droneY, dir: 'right', color: '#5ce1e6', homeX: droneX + 1, homeY: droneY },
+      { x: droneX, y: droneY, dir: 'up', color: '--motion-game-hero-red', homeX: droneX, homeY: droneY },
+      { x: droneX - 1, y: droneY, dir: 'left', color: '--motion-yearend-arcade-orchid', homeX: droneX - 1, homeY: droneY },
+      { x: droneX + 1, y: droneY, dir: 'right', color: '--motion-game-hero-coin', homeX: droneX + 1, homeY: droneY },
     ],
   };
 }
@@ -496,6 +496,26 @@ export function ArcadeNeonChompGame({
       }
     };
 
+    const readToken = (name: string, fallback: string) => {
+      const value = window.getComputedStyle(canvas).getPropertyValue(name).trim();
+      return value || fallback;
+    };
+    const palette = {
+      bgInner: readToken('--motion-yearend-arcade-scanline', 'Canvas'),
+      bgOuter: readToken('--motion-yearend-arcade-ink-deep', 'Canvas'),
+      wallFill: readToken('--motion-yearend-arcade-neon', 'Highlight'),
+      wallStroke: readToken('--motion-yearend-arcade-orchid', 'Highlight'),
+      pellet: readToken('--motion-yearend-arcade-badge-fg', 'CanvasText'),
+      orbGlow: readToken('--motion-game-hero-red', 'Highlight'),
+      orbFill: readToken('--motion-game-hero-orange', 'Highlight'),
+      fright: readToken('--motion-game-hero-blue', 'Highlight'),
+      eyeWhite: readToken('--motion-yearend-arcade-white', 'CanvasText'),
+      eyePupil: readToken('--motion-yearend-arcade-ink', 'Canvas'),
+      chomper: readToken('--motion-accent', 'Highlight'),
+      scanline: readToken('--motion-yearend-arcade-shadow', 'Canvas'),
+    };
+    const droneColor = (tokenName: string) => readToken(tokenName, palette.wallStroke);
+
     const draw = (st: GameState, now: number) => {
       const w = canvas.width;
       const h = canvas.height;
@@ -503,8 +523,8 @@ export function ArcadeNeonChompGame({
 
       // Obsidian violet CRT glass backdrop
       const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.5, w * 0.65);
-      bg.addColorStop(0, '#160d30');
-      bg.addColorStop(1, '#060410');
+      bg.addColorStop(0, palette.bgInner);
+      bg.addColorStop(1, palette.bgOuter);
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
@@ -528,25 +548,32 @@ export function ArcadeNeonChompGame({
           const x = ox + c * cellSize;
           const y = oy + r * cellSize;
           if (val === 1) {
-            ctx.fillStyle = 'rgba(115, 83, 255, 0.24)';
-            ctx.strokeStyle = 'rgba(173, 152, 255, 0.66)';
             ctx.lineWidth = wallLineWidth;
             const rw = cellSize - wallInset * 2;
             const rh = cellSize - wallInset * 2;
+            ctx.save();
             ctx.beginPath();
             ctx.roundRect(x + wallInset, y + wallInset, rw, rh, wallRadius);
+            ctx.globalAlpha = 0.24;
+            ctx.fillStyle = palette.wallFill;
             ctx.fill();
+            ctx.globalAlpha = 0.66;
+            ctx.strokeStyle = palette.wallStroke;
             ctx.stroke();
+            ctx.restore();
           } else if (val === 0) {
-            ctx.fillStyle = 'rgba(210, 198, 255, 0.88)';
+            ctx.save();
+            ctx.globalAlpha = 0.88;
+            ctx.fillStyle = palette.pellet;
             ctx.beginPath();
             ctx.arc(x + cellSize * 0.5, y + cellSize * 0.5, Math.max(2.4, cellSize * 0.105), 0, Math.PI * 2);
             ctx.fill();
+            ctx.restore();
           } else if (val === 3) {
             ctx.save();
-            ctx.shadowColor = '#ff4f8b';
+            ctx.shadowColor = palette.orbGlow;
             ctx.shadowBlur = 12 * pulse;
-            ctx.fillStyle = '#ff6b9d';
+            ctx.fillStyle = palette.orbFill;
             ctx.beginPath();
             ctx.arc(x + cellSize * 0.5, y + cellSize * 0.5, cellSize * (0.21 + 0.05 * pulse), 0, Math.PI * 2);
             ctx.fill();
@@ -561,9 +588,10 @@ export function ArcadeNeonChompGame({
         const dx = ox + (drone.x + 0.5) * cellSize;
         const dy = oy + (drone.y + 0.5) * cellSize;
         const rad = cellSize * 0.36;
+        const fill = frightened ? palette.fright : droneColor(drone.color);
         ctx.save();
-        ctx.fillStyle = frightened ? '#4f7cff' : drone.color;
-        ctx.shadowColor = frightened ? '#4f7cff' : drone.color;
+        ctx.fillStyle = fill;
+        ctx.shadowColor = fill;
         ctx.shadowBlur = 8;
         ctx.beginPath();
         ctx.arc(dx, dy - rad * 0.12, rad, Math.PI, 0, false);
@@ -577,19 +605,19 @@ export function ArcadeNeonChompGame({
         ctx.restore();
 
         // Eyes
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = palette.eyeWhite;
         ctx.beginPath();
         ctx.arc(dx - rad * 0.32, dy - rad * 0.16, rad * 0.2, 0, Math.PI * 2);
         ctx.arc(dx + rad * 0.32, dy - rad * 0.16, rad * 0.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#090910';
+        ctx.fillStyle = palette.eyePupil;
         ctx.beginPath();
         ctx.arc(dx - rad * 0.28, dy - rad * 0.16, rad * 0.1, 0, Math.PI * 2);
         ctx.arc(dx + rad * 0.36, dy - rad * 0.16, rad * 0.1, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Draw OpenDesign brand-green Neon Chomper (#81fc58)
+      // Draw OpenDesign brand-green Neon Chomper
       const px = ox + (st.px + 0.5) * cellSize;
       const py = oy + (st.py + 0.5) * cellSize;
       const pRad = cellSize * 0.4;
@@ -601,9 +629,9 @@ export function ArcadeNeonChompGame({
               : Math.PI * 1.5;
 
       ctx.save();
-      ctx.shadowColor = '#81fc58';
+      ctx.shadowColor = palette.chomper;
       ctx.shadowBlur = now < st.boostUntil ? 18 : 10;
-      ctx.fillStyle = '#81fc58';
+      ctx.fillStyle = palette.chomper;
       ctx.beginPath();
       ctx.moveTo(px, py);
       ctx.arc(px, py, pRad, baseAngle + mouth, baseAngle + Math.PI * 2 - mouth);
@@ -612,10 +640,13 @@ export function ArcadeNeonChompGame({
       ctx.restore();
 
       // Subtle CRT scanlines
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+      ctx.save();
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = palette.scanline;
       for (let sy = 0; sy < h; sy += 4) {
         ctx.fillRect(0, sy, w, 1);
       }
+      ctx.restore();
     };
 
     const tick = (now: number) => {
