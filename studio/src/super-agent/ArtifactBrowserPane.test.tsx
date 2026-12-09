@@ -1609,4 +1609,78 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(iframeV3?.getAttribute('src')).toContain('rev=fp-v3');
     expect(container.querySelector('.om-sa-game-update-pill')).toBeNull();
   });
+
+  it('renders GameBuildWaitStage immediately while game metadata is loading or still draft during an active Cloud Pilot build, then transitions cleanly once playable', async () => {
+    let resolveLookup!: (res: Response) => void;
+    const pendingLookup = new Promise<Response>(resolve => {
+      resolveLookup = resolve;
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/games/cloud-draft-1')) {
+        return pendingLookup;
+      }
+      return new Response(JSON.stringify({ games: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const buildingGame: SuperAgentArtifact = {
+      id: 'game:cloud-draft-1',
+      kind: 'game-project',
+      title: 'Starfall Tactics',
+      projectId: 'cloud-draft-1',
+      scenario: 'landscape',
+      url: '/motion-api/games/cloud-draft-1/play/index.html',
+      revision: '100',
+      buildPhase: 'building',
+      createdAt: 100,
+      updatedAt: 100,
+    };
+
+    const { rerenderOptions } = await renderViewer([buildingGame], buildingGame.id, {
+      studioMode: 'game',
+      chatRunning: true,
+    });
+
+    // 1. Before game lookup resolves (gameMeta === null), GameBuildWaitStage shows immediately without flashing an iframe.
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeTruthy();
+    expect(container.querySelector('iframe[title="Starfall Tactics"]')).toBeNull();
+
+    // 2. When lookup returns a mine/draft game while the Pilot turn is still running, GameBuildWaitStage stays visible.
+    await act(async () => {
+      resolveLookup(new Response(JSON.stringify({
+        id: 'cloud-draft-1',
+        title: 'Starfall Tactics',
+        source: 'mine',
+        status: 'draft',
+        genre: 'strategy',
+        orientation: 'landscape',
+        playUrl: '/api/games/cloud-draft-1/play/index.html',
+        updatedAt: '2026-12-09T10:00:00.000Z',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeTruthy();
+    expect(container.querySelector('iframe[title="Starfall Tactics"]')).toBeNull();
+
+    // 3. When the turn stops without becoming playable, the build wait clears instead of spinning forever.
+    await rerenderOptions({ studioMode: 'game', chatRunning: false }, [buildingGame]);
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeNull();
+
+    // 4. Once playable_preview / ready arrives, the preview iframe unlocks smoothly.
+    const playableGame: SuperAgentArtifact = {
+      ...buildingGame,
+      buildPhase: 'playable_preview',
+      playableRevision: 'rev-ready-1',
+      updatedAt: 200,
+    };
+    await rerenderOptions({ studioMode: 'game', chatRunning: true }, [playableGame]);
+    expect(container.querySelector('.om-sa-build-wait-track')).toBeNull();
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title="Starfall Tactics"]');
+    expect(iframe).toBeTruthy();
+    expect(iframe?.getAttribute('src')).toContain('rev=rev-ready-1');
+  });
 });

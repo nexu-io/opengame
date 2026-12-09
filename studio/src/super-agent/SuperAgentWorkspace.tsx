@@ -907,7 +907,7 @@ export function SuperAgentWorkspace({
     setViewerOpen(false);
     setViewerExpanded(false);
     handledRequestedGameRef.current = null;
-    lastArtifactStateRef.current = { chatId: null, sig: '', artifactIds: [], presentedById: {} };
+    lastArtifactStateRef.current = { chatId: null, sig: '', artifactIds: [], presentedById: {}, buildPhaseById: {} };
   }, [releasePreviewWebTabs]);
   const chatArtifacts = useMemo(() => {
     const result = presentChatArtifacts(activeChat?.artifacts ?? []);
@@ -959,11 +959,13 @@ export function SuperAgentWorkspace({
     sig: string;
     artifactIds: string[];
     presentedById: Record<string, number>;
+    buildPhaseById: Record<string, string>;
   }>({
     chatId: null,
     sig: '',
     artifactIds: [],
     presentedById: {},
+    buildPhaseById: {},
   });
   const prevBusyRef = useRef(false);
   const viewedPresentations = useRef(new Map<string, string>());
@@ -1346,13 +1348,17 @@ export function SuperAgentWorkspace({
       : undefined;
     const allIds = artifacts.map(item => item.id);
     const presentedById: Record<string, number> = {};
+    const buildPhaseById: Record<string, string> = {};
     for (const item of artifacts) {
       if (typeof item.presentedAt === 'number') {
         presentedById[item.id] = item.presentedAt;
       }
+      if (item.buildPhase) {
+        buildPhaseById[item.id] = item.buildPhase;
+      }
     }
     const sig = artifacts
-      .map(item => `${item.id}:${item.revision ?? ''}:${item.presentedAt ?? item.updatedAt}`)
+      .map(item => `${item.id}:${item.revision ?? ''}:${item.buildPhase ?? ''}:${item.presentedAt ?? item.updatedAt}`)
       .join('|');
     const prev = lastArtifactStateRef.current;
     const chatSwitched = prev.chatId !== next.id;
@@ -1376,6 +1382,7 @@ export function SuperAgentWorkspace({
         sig,
         artifactIds: allIds,
         presentedById,
+        buildPhaseById,
       };
       const localIds = switchedBetweenChats
         ? []
@@ -1386,6 +1393,14 @@ export function SuperAgentWorkspace({
         ? activeId
         : allIds.at(-1) ?? localIds.at(-1) ?? NEW_VIEWER_TAB_ID;
       setActiveTabId(current => (!switchedBetweenChats && previewArtifactIdsRef.current.has(current) ? current : initialActive));
+      const initialArtifact = artifacts.find(item => item.id === initialActive);
+      if (
+        (next.state === 'running' || next.state === 'waiting')
+        && initialArtifact?.kind === 'game-project'
+        && initialArtifact.buildPhase === 'building'
+      ) {
+        setViewerOpen(true);
+      }
     } else if (sig !== prev.sig || activeId !== prev.activeId) {
       const newIds = allIds.filter(id => !prev.artifactIds.includes(id) && !pendingPublicTrials.current.has(id));
       const activePresentedAt = activeId ? presentedById[activeId] : undefined;
@@ -1393,9 +1408,17 @@ export function SuperAgentWorkspace({
       const activeRePresented = activePresentedAt !== undefined && activePresentedAt > prevActivePresentedAt;
       const activeChanged = Boolean(activeId && activeId !== prev.activeId);
       const activeArtifact = artifacts.find(item => item.id === activeId);
+      const prevBuildPhase = activeId ? prev.buildPhaseById[activeId] : undefined;
+      const activeBecamePlayable = Boolean(
+        activeArtifact?.kind === 'game-project'
+        && prevBuildPhase === 'building'
+        && (activeArtifact.buildPhase === 'playable_preview' || activeArtifact.buildPhase === 'ready')
+        && !previewArtifactIdsRef.current.has(activeTabIdRef.current),
+      );
       const shouldPresent = activeArtifact && !pendingPublicTrials.current.has(activeArtifact.id) && !isMediaArtifact(activeArtifact.kind) && activeArtifact.kind !== 'workspace-file' && (
         activeRePresented
         || activeChanged
+        || activeBecamePlayable
         || (activeId ? newIds.includes(activeId) : false)
       );
       lastArtifactStateRef.current = {
@@ -1404,6 +1427,7 @@ export function SuperAgentWorkspace({
         sig,
         artifactIds: allIds,
         presentedById,
+        buildPhaseById,
       };
       setOpenTabIds(current => {
         const merged = [...new Set(current.map(id => replaced.get(id) ?? id))]
@@ -2789,21 +2813,36 @@ export function SuperAgentWorkspace({
     }
   }, [activeChat, buildStartedAt, buildWait, gameFeed.currentGame, handleSwitchFeedGame, onPlayCommunityGame, pickSurpriseGame, resetViewerState, showToast, t]);
 
+  const findBuildWaitArtifact = useCallback((artifacts: readonly SuperAgentArtifact[], targetId: string) => {
+    const exact = artifacts.find(item => item.id === targetId);
+    if (exact) return exact;
+    if (targetId.startsWith('game:') && !targetId.includes('@')) {
+      const prefix = `${targetId}@`;
+      const projectId = targetId.slice(5);
+      return [...artifacts].reverse().find(
+        item => item.kind === 'game-project' && (item.id.startsWith(prefix) || item.projectId === projectId),
+      );
+    }
+    return undefined;
+  }, []);
+
   const returnToBuiltGame = useCallback((element: 'back_to_build' | 'play_built_game') => {
     if (!buildWait) return;
     reportGameClick('game_build_wait', element);
-    const builtId = buildWait.artifactId;
+    const resolved = activeChat ? findBuildWaitArtifact(activeChat.artifacts, buildWait.artifactId) : undefined;
+    const builtId = resolved?.id ?? buildWait.artifactId;
     setOpenTabIds(prev => (prev.includes(builtId) ? prev : [...prev, builtId]));
     setActiveTabId(builtId);
     setViewerOpen(true);
     // Still building: keep tracking it, so leaving again brings the strip back and its end is announced.
     if (buildWait.phase !== 'building') writeBuildWait(null);
-  }, [buildWait]);
+  }, [activeChat, buildWait, findBuildWaitArtifact]);
 
   // The agent names the game while it builds (its first title is the prompt): keep the followed name current.
-  const buildWaitArtifactTitle = buildWait && activeChat?.id === buildWait.chatId
-    ? buildWaitTitleFrom(activeChat.artifacts.find(item => item.id === buildWait.artifactId))
-    : null;
+  const buildWaitArtifact = buildWait && activeChat?.id === buildWait.chatId
+    ? findBuildWaitArtifact(activeChat.artifacts, buildWait.artifactId)
+    : undefined;
+  const buildWaitArtifactTitle = buildWaitArtifact ? buildWaitTitleFrom(buildWaitArtifact) : null;
   useEffect(() => {
     if (!buildWait || buildWait.phase !== 'building' || !buildWaitArtifactTitle) return;
     if (buildWaitArtifactTitle !== buildWait.title) updateBuildWait({ title: buildWaitArtifactTitle });
@@ -2813,10 +2852,11 @@ export function SuperAgentWorkspace({
   useEffect(() => {
     if (!buildWait || buildWait.phase !== 'building') return;
     if (activeChat?.id !== buildWait.chatId || activeChatRunning) return;
-    const artifact = activeChat.artifacts.find(item => item.id === buildWait.artifactId);
+    const artifact = findBuildWaitArtifact(activeChat.artifacts, buildWait.artifactId);
+    const resolvedId = artifact?.id ?? buildWait.artifactId;
     const phase = finishedBuildPhase(activeChat.state, artifact);
     const title = buildWaitTitleFrom(artifact);
-    if (active && viewerOpen && activeTabId === buildWait.artifactId) {
+    if (active && viewerOpen && (activeTabId === buildWait.artifactId || activeTabId === resolvedId)) {
       // The build finished on screen. Only a hidden page (another browser tab) still needs the system notification.
       if (!buildWait.notified) {
         notifyBuildFinishedInBackground(phase === 'stopped' ? t('Your game stopped building') : t('Your game is ready'), title ?? buildWait.title);
@@ -2825,20 +2865,25 @@ export function SuperAgentWorkspace({
       return;
     }
     // Phase and final name land together, so the app-level notification already uses the final name.
-    updateBuildWait(title ? { phase, title } : { phase });
-  }, [active, activeChat, activeChatRunning, activeTabId, buildWait, t, viewerOpen]);
+    updateBuildWait({
+      ...(resolvedId !== buildWait.artifactId ? { artifactId: resolvedId } : {}),
+      ...(title ? { title } : {}),
+      phase,
+    });
+  }, [active, activeChat, activeChatRunning, activeTabId, buildWait, findBuildWaitArtifact, t, viewerOpen]);
 
   // Arriving from the app-level notice: open the built game once its chat is on screen.
   useEffect(() => {
     if (!buildWait?.focusRequested || activeChat?.id !== buildWait.chatId) return;
-    if (!activeChat.artifacts.some(item => item.id === buildWait.artifactId)) return;
-    const builtId = buildWait.artifactId;
+    const resolved = findBuildWaitArtifact(activeChat.artifacts, buildWait.artifactId);
+    if (!resolved) return;
+    const builtId = resolved.id;
     setOpenTabIds(prev => (prev.includes(builtId) ? prev : [...prev, builtId]));
     setActiveTabId(builtId);
     setViewerOpen(true);
     if (buildWait.phase === 'building') updateBuildWait({ focusRequested: false });
     else writeBuildWait(null);
-  }, [activeChat, buildWait]);
+  }, [activeChat, buildWait, findBuildWaitArtifact]);
 
   // Hidden only while the built game itself is on screen.
   // Only the on-screen workspace owns the strip; a kept-alive one in the background leaves it to the app-level notice.

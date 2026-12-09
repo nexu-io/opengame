@@ -23,6 +23,11 @@ import {
   type PilotTurnDeps,
 } from '../gateway/cloud/pilot/run.ts';
 import { ATTACHMENT_MESSAGES } from '../gateway/cloud/shelf/attachments.ts';
+import {
+  normalizeTurnMediaPolicy,
+  resolvePilotTurnMediaPolicy,
+  withMediaPolicyCompat,
+} from '../gateway/cloud/pilot/client.ts';
 import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
@@ -82,7 +87,7 @@ class FakePilot implements PilotInputClient {
   readonly held = new Map<string, Map<string, string>>(); // sessionId -> requestId -> text
   readonly sends: {
     sessionId: string; requestId: string; text: string; persisted: unknown; attachments?: readonly AttachmentRef[];
-    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number;
+    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: unknown;
   }[] = [];
   readonly sessions = new Set<string>(['s-1']);
   steps: Step[] = [];
@@ -111,7 +116,7 @@ class FakePilot implements PilotInputClient {
     sessionId: string,
     text: string,
     requestId = 'generated',
-    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number },
+    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: unknown },
   ) {
     return {
       requestId,
@@ -125,6 +130,7 @@ class FakePilot implements PilotInputClient {
           ...(options?.mcpToken ? { mcpToken: options.mcpToken } : {}),
           ...(options?.mcpRefreshToken ? { mcpRefreshToken: options.mcpRefreshToken } : {}),
           ...(options?.mcpTokenExpiresIn ? { mcpTokenExpiresIn: options.mcpTokenExpiresIn } : {}),
+          ...(options?.mediaPolicy !== undefined ? { mediaPolicy: options.mediaPolicy } : {}),
         });
         const step = this.steps.shift() ?? 'ok';
         if (step === 'hang') {
@@ -996,4 +1002,50 @@ test('pilot turn: explicit game attachment outranks visible activeArtifactId in 
     await runPilotTurn(publishForeign.turn, { requestId: 'req-pub-foreign', text: 'Publish Foreign' }, publishForeign.deps),
     { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' },
   );
+});
+
+test('pilot client: mediaPolicy normalization, fail-closed mapping, compat forwarding, and onGameBound hook', async () => {
+  assert.deepEqual(normalizeTurnMediaPolicy({ paidGeneration: 'forbid', extra: true }), { paidGeneration: 'forbid' });
+  assert.deepEqual(normalizeTurnMediaPolicy({ paidGeneration: 'allow' }), { paidGeneration: 'allow' });
+  assert.equal(normalizeTurnMediaPolicy({ paidGeneration: 'invalid' }), undefined);
+  assert.equal(normalizeTurnMediaPolicy(null), undefined);
+
+  assert.deepEqual(resolvePilotTurnMediaPolicy('forbid'), { paidGeneration: 'forbid' });
+  assert.deepEqual(resolvePilotTurnMediaPolicy('ask'), { paidGeneration: 'forbid' });
+  assert.deepEqual(resolvePilotTurnMediaPolicy('ask', { generationAutoApproved: true }), { paidGeneration: 'allow' });
+  assert.deepEqual(resolvePilotTurnMediaPolicy('ask', { generationAutoApproved: true, failFastOnApproval: true }), { paidGeneration: 'forbid' });
+  assert.deepEqual(resolvePilotTurnMediaPolicy('auto'), { paidGeneration: 'allow' });
+  assert.deepEqual(resolvePilotTurnMediaPolicy(undefined), { paidGeneration: 'allow' });
+
+  // Compat wrapper injects mediaPolicy through client.command when SDK sendInput predates native support.
+  const commands: Array<{ path: string; fields: Record<string, unknown>; requestId?: string }> = [];
+  const legacyClient = {
+    sendInput(_id: string, _text: string, _requestId?: string) {
+      throw new Error('legacy sendInput should be bypassed');
+    },
+    command(path: string, fields: Record<string, unknown>, _key: 'sessionId' | 'commandId', requestId?: string) {
+      commands.push({ path, fields, requestId });
+      return { requestId: requestId ?? 'r', execute: async () => ({ commandId: 'cmd-1' }) };
+    },
+  };
+  withMediaPolicyCompat(legacyClient as any);
+  await (legacyClient as any).sendInput('s-1', 'Hello', 'req-1', {
+    model: 'vela/m',
+    mediaPolicy: { paidGeneration: 'forbid', ignored: 1 },
+  }).execute();
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].path, '/v1/sessions/s-1/inputs');
+  assert.deepEqual(commands[0].fields.mediaPolicy, { paidGeneration: 'forbid' });
+
+  // runPilotTurn invokes onGameBound when a bound game is loaded and forwards sanitized mediaPolicy.
+  const { turn, deps, pilot } = setup();
+  const boundGames: string[] = [];
+  deps.onGameBound = (gameId, loaded) => {
+    boundGames.push(`${gameId}:${loaded?.title ?? ''}`);
+  };
+  deps.mediaPolicy = { paidGeneration: 'forbid' };
+  const result = await runPilotTurn(turn, { requestId: 'req-bound', text: 'Build a puzzle game' }, deps);
+  assert.equal(result.state, 'idle');
+  assert.deepEqual(boundGames, ['g-1:Star Runner']);
+  assert.deepEqual(pilot.sends[0].mediaPolicy, { paidGeneration: 'forbid' });
 });

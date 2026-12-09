@@ -1317,12 +1317,21 @@ function getGamePreviewBuildState(
     || artifact?.buildPhase === 'ready'
     || artifact?.playableRevision,
   );
+  const activeArtifactBuild = Boolean(
+    artifact?.projectId
+    && artifact.buildPhase === 'building'
+    && !hasPlayablePreview
+    && (chatId ? chatRunning === true : false),
+  );
   const unfinishedLocalGame = Boolean(artifact?.projectId && game?.source === 'mine' && !isPlayableGameCopy(game) && !isPlayableRemixDraft(game));
-  const unfinishedBuild = unfinishedLocalGame && game?.status === 'building' && !hasPlayablePreview;
+  const unfinishedBuild = !hasPlayablePreview && (
+    (unfinishedLocalGame && (game?.status === 'building' || (game?.status === 'draft' && activeArtifactBuild)))
+    || (!game && activeArtifactBuild)
+  );
   const isBuilding = unfinishedBuild && (chatId ? chatRunning === true : true);
   // Keep the stopped card when the turn ended without producing a playable preview.
-  const stalledBuild = unfinishedBuild && !isBuilding && artifact?.buildPhase === 'building';
-  const isDraftOrFailed = (unfinishedLocalGame && (game?.status === 'draft' || game?.status === 'failed')) || stalledBuild;
+  const stalledBuild = unfinishedLocalGame && game?.status === 'building' && !hasPlayablePreview && !isBuilding && artifact?.buildPhase === 'building';
+  const isDraftOrFailed = (!isBuilding && unfinishedLocalGame && (game?.status === 'draft' || game?.status === 'failed')) || stalledBuild;
   return { hasPlayablePreview, isBuilding, stalledBuild, isDraftOrFailed };
 }
 

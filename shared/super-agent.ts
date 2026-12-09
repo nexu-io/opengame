@@ -542,7 +542,7 @@ export type SuperAgentActionCard = {
 
 /** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
 export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
 export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
 export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
@@ -1167,6 +1167,19 @@ export function resolveStructuredToolEventMeta(
     }
   }
 
+  if (normalized === 'list_skills') {
+    return { domain: 'workspace', operation: 'skills:list', readOnly: true, progressKey: 'catalog:skills', healKey: 'catalog:skills' };
+  }
+  if (normalized === 'read_skill') {
+    return { domain: 'workspace', operation: 'skills:get', readOnly: true, progressKey: 'catalog:workflows', healKey: 'catalog:workflows' };
+  }
+  if (normalized === 'list_media_models') {
+    return { domain: 'media', operation: 'models', readOnly: true, progressKey: 'discover:models', healKey: 'discover:models' };
+  }
+  if (normalized === 'generate_media') {
+    return { domain: 'media', operation: 'generate', readOnly: false, progressKey: 'capability_run', healKey: 'capability_run:generate_media' };
+  }
+
   // Legacy openmotion_* / motion_* structured semantics
   const canonical = normalized.replace(/^motion_/, 'openmotion_');
   if (canonical === 'openmotion_game_validate') return { domain: 'game', operation: 'validate', readOnly: true, progressKey: 'verify:validate', healKey: 'verify:validate' };
@@ -1236,7 +1249,19 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       case 'opendesign_asset_read':
         return action === 'read' ? 'Inspected workspace asset' : action.startsWith('brand_kit') ? 'Read brand kit' : 'Listed workspace assets';
       case 'opendesign_verify':
-        return verifier === 'playtest' ? 'Playtested game in headless browser' : verifier === 'simulate' ? 'Simulated game rules' : verifier === 'lint' ? 'Linted motion composition' : verifier === 'verify' ? 'Verified design layout & visuals' : 'Validated project';
+        return verifier === 'playtest'
+          ? 'Playtested game in headless browser'
+          : verifier === 'simulate'
+            ? 'Simulated game rules'
+            : verifier === 'compliance'
+              ? 'Audited game originality & store compliance'
+              : verifier === 'lint'
+                ? 'Linted motion composition'
+                : verifier === 'info'
+                  ? 'Inspected motion composition'
+                  : verifier === 'verify'
+                    ? 'Verified design layout & visuals'
+                    : 'Validated project';
       case 'opendesign_project_write':
         if (args?.studio === 'game') {
           return action === 'create'
@@ -1281,6 +1306,11 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
                   : 'Tuned game feel parameters';
         }
         if (action === 'comments') return 'Updated design annotations';
+        if (action === 'customize') return 'Updated game customization';
+        if (action === 'search_game_props') return 'Searched 3D prop catalog';
+        if (action === 'import_game_prop') return 'Imported 3D prop into game';
+        if (action === 'canvas') return 'Updated canvas layout';
+        if (action === 'work_round') return 'Updated composition progress';
         if (action === 'export') return args?.studio === 'game' ? 'Exported game package' : 'Requested export';
         return `Ran studio action (${action || 'action'})`;
       }
@@ -1301,6 +1331,14 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
     }
   }
   switch (normalized) {
+    case 'list_skills':
+      return 'Browsed skills';
+    case 'read_skill':
+      return 'Read workflow guide';
+    case 'list_media_models':
+      return 'Listed media models';
+    case 'generate_media':
+      return 'Generated media';
     case 'openmotion_workspace_resources':
       return 'Scanned workspace resources';
     case 'openmotion_asset_models':
@@ -1765,6 +1803,22 @@ export function classifySuperAgentTool(
     }
     const defaultSummary = firstString(args.capabilityId, args.model, args.title, args.verifier, args.target, args.kind, args.action);
     return { ...semantics, category: 'mcp', label: humanLabel, ...(defaultSummary ? { summary: defaultSummary } : {}) };
+  }
+
+  // 0b. Cloud Pilot built-in skill & legacy media tools
+  if (normalized === 'list_skills' || normalized === 'read_skill' || normalized === 'list_media_models' || normalized === 'generate_media') {
+    const humanLabel = formatSuperAgentToolLabel(normalized, args);
+    const summary = normalized === 'read_skill'
+      ? firstString(args.name, args.skill, args.id, args.path)
+      : normalized === 'generate_media'
+        ? firstString(args.filename, args.kind, args.model)
+        : undefined;
+    return {
+      ...semantics,
+      category: 'mcp',
+      label: humanLabel,
+      ...(summary ? { summary } : {}),
+    };
   }
 
   // 1. OpenMotion first-class MCP tools

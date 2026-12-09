@@ -23,14 +23,21 @@
  * while this input is the conversation's active input, and revokes them once the input is cleared.
  */
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AttachmentRef, InputStatus, PilotClient, SendInputOptions } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, InputStatus, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { AttachmentTarget, PilotHandover } from './attachments.ts';
-import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorResume } from './events.ts';
+import { normalizeTurnMediaPolicy, type PilotSendInputOptions, type TurnMediaPolicy } from './client.ts';
+import {
+  createPilotEventTranslator,
+  pilotMessageId,
+  type PilotEventSink,
+  type PilotTranslatorContext,
+  type PilotTranslatorResume,
+} from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
 import {
@@ -142,6 +149,14 @@ export type PilotTurnDeps = {
   signal: AbortSignal;
   /** Receives the turn's progress as conversation run events; without it progress is not shown. */
   onEvent?: PilotEventSink;
+  /** Receives structured live media job creation, progress, and completion updates from Pilot. */
+  onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
+  /** Resolves the active game ID dynamically when a turn creates a game mid-turn. */
+  getGameId?: () => string | undefined;
+  /** Called as soon as a bound game is loaded for the turn so Studio can open its waiting stage immediately. */
+  onGameBound?: (gameId: string, game: PilotGame) => Promise<void> | void;
+  /** Per-turn paid media generation policy sent to Pilot (`{ paidGeneration: 'allow' | 'forbid' }`). */
+  mediaPolicy?: TurnMediaPolicy;
   /**
    * The turn's attachments, checked when the turn started (OPEND-6095): copies them into a project mounted into the
    * session and returns the attachment list and the images to show the model.
@@ -489,6 +504,8 @@ export async function followPilotTurn(input: {
   requestId: string;
   after: string | null | undefined;
   onEvent?: PilotEventSink;
+  onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
+  getGameId?: () => string | undefined;
   /** Continues a turn whose earlier events are already shown. */
   resume?: PilotTranslatorResume;
   /** The game the turn works on. */
@@ -507,7 +524,11 @@ export async function followPilotTurn(input: {
 }): Promise<{ final: FinalInput; cursor: string | null }> {
   const { client, sessionId, requestId, signal } = input;
   const translator = input.onEvent && input.after !== undefined
-    ? createPilotEventTranslator(input.onEvent, requestId, input.resume, { gameId: input.gameId })
+    ? createPilotEventTranslator(input.onEvent, requestId, input.resume, {
+        gameId: input.gameId,
+        ...(input.getGameId ? { getGameId: input.getGameId } : {}),
+        ...(input.onMediaJobs ? { onMediaJobs: input.onMediaJobs } : {}),
+      })
     : null;
   let cursor = input.after ?? null;
   const shown = (eventCursor: string) => {
@@ -690,6 +711,8 @@ async function followToEnd(input: {
       requestId: record.requestId,
       after: input.after,
       onEvent: deps.onEvent,
+      ...(deps.onMediaJobs ? { onMediaJobs: deps.onMediaJobs } : {}),
+      ...(deps.getGameId ? { getGameId: deps.getGameId } : {}),
       resume: input.resume,
       ...(input.game ? { gameId: input.game.gameId } : {}),
       onProgress: (cursor, replies) => {
@@ -814,13 +837,25 @@ export async function runPilotTurn(
     // Stop may have been requested while the turn got here (OPEND-6671); nothing has reached Pilot yet.
     if (chat.remote?.activeInput?.requestId === requestId && chat.remote.activeInput.stopRequested) return { kind: 'stopped' };
     const tokens = await mcpTokens();
-    const options: SendInputOptions = {
+    const mediaPolicy = normalizeTurnMediaPolicy(deps.mediaPolicy);
+    const options: PilotSendInputOptions = {
       ...(attachments.length ? { attachments } : {}),
       ...(tokens
         ? { mcpToken: tokens.accessToken, mcpRefreshToken: tokens.refreshToken, mcpTokenExpiresIn: tokens.expiresIn }
         : {}),
+      ...(mediaPolicy ? { mediaPolicy } : {}),
     };
-    const command = client.sendInput(sessionId, text, requestId, Object.keys(options).length ? options : undefined);
+    const command = (client.sendInput as (
+      id: string,
+      inputText: string,
+      inputRequestId?: string,
+      inputOptions?: PilotSendInputOptions,
+    ) => ReturnType<PilotInputClient['sendInput']>)(
+      sessionId,
+      text,
+      requestId,
+      Object.keys(options).length ? options : undefined,
+    );
     let result = await attempt(command);
     if (result.kind !== 'uncertain') return result;
     result = await attempt(command);
@@ -893,6 +928,7 @@ export async function runPilotTurn(
         checkStopped();
         return { state: 'failed', error: PILOT_MESSAGES.gameNotFound };
       }
+      await deps.onGameBound?.(session.game.gameId, game);
     }
 
     // Hints carried on conversation artifacts or user message attachments (e.g. Design Studio scenario and title).
