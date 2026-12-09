@@ -790,6 +790,22 @@ export class GamePlayService {
     return { source, entry };
   }
 
+  async resolveAuthorizedPlayKind(input: {
+    gameId: string;
+    auth: AuthContext | null;
+    revision?: string;
+    previewToken?: GamePreviewTokenPayload | null;
+  }): Promise<GamePlayKind> {
+    const gameId = normalizeGameId(input.gameId);
+    const { entry } = await this.resolveAuthorizedEntry(gameId, {
+      auth: input.auth,
+      preferredKind: input.previewToken?.kind,
+      revision: input.previewToken?.rev ?? input.revision,
+      previewToken: input.previewToken,
+    });
+    return entry.kind;
+  }
+
   async resolvePreviewUrl(input: {
     auth: AuthContext | null;
     gameId: string;

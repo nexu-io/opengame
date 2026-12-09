@@ -331,20 +331,6 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
     }
 
     const explicitRevisionQuery = reqUrl.searchParams.get('revision');
-    if (explicitRevisionQuery !== null && !pin && !revisionVersioned && !verifiedToken && relativePath === 'index.html') {
-      if (!isSafeRevisionSegment(explicitRevisionQuery)) {
-        throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
-      }
-      // Pin untokenized ?revision=<rev> entry loads into a /.revision/<rev>/ path prefix so
-      // relative subresources inherit the same revision and cannot tear across concurrent writes.
-      reqUrl.pathname = `${base}/.revision/${encodeURIComponent(explicitRevisionQuery)}/index.html`;
-      reqUrl.searchParams.delete('revision');
-      reqUrl.searchParams.delete('rev');
-      c.header('Cache-Control', 'no-store');
-      if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
-      c.header('Referrer-Policy', 'no-referrer');
-      return c.redirect(reqUrl.pathname + reqUrl.search, 302);
-    }
 
     try {
       if (pin && !versioned && relativePath === 'index.html') {
@@ -358,6 +344,33 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
         if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
         c.header('Referrer-Policy', 'no-referrer');
         return c.redirect(reqUrl.pathname + reqUrl.search, 302);
+      }
+
+      if (explicitRevisionQuery !== null && !pin && !revisionVersioned && !verifiedToken && relativePath === 'index.html') {
+        if (!isSafeRevisionSegment(explicitRevisionQuery)) {
+          if (isStudioEntry) return respondStudioStartupFailure(400);
+          throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
+        }
+        // Authorize and resolve entry before redirecting so revoked shares (410),
+        // unauthorized drafts (401/403), missing games (404), and share redirects
+        // are handled authoritatively instead of leaking a blind 302.
+        const resolvedKind = await deps.play.resolveAuthorizedPlayKind({
+          gameId: id,
+          auth: isolatedPreview ? null : getOptionalAuth(c),
+          revision: explicitRevisionQuery,
+          previewToken: verifiedToken,
+        });
+        if (resolvedKind !== 'share') {
+          // Pin untokenized ?revision=<rev> entry loads into a /.revision/<rev>/ path prefix so
+          // relative subresources inherit the same revision and cannot tear across concurrent writes.
+          reqUrl.pathname = `${base}/.revision/${encodeURIComponent(explicitRevisionQuery)}/index.html`;
+          reqUrl.searchParams.delete('revision');
+          reqUrl.searchParams.delete('rev');
+          c.header('Cache-Control', 'no-store');
+          if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
+          c.header('Referrer-Policy', 'no-referrer');
+          return c.redirect(reqUrl.pathname + reqUrl.search, 302);
+        }
       }
 
       const served = await deps.play.servePlayFile({

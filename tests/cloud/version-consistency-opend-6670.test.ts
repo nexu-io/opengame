@@ -69,6 +69,12 @@ describe('OPEND-6670 version consistency regressions', () => {
       resolvePublishedTemplate: async () => {
         throw new Error('not expected');
       },
+      resolveAuthorizedPlayKind: async (input: { gameId: string }) => {
+        if (input.gameId === 'revoked-share') {
+          throw new CloudError('NOT_FOUND', 'Shared game link is no longer active', { status: 410, applied: false });
+        }
+        return 'project' as const;
+      },
       servePlayFile: async (input: { relativePath: string; query: { rev?: string } }) => {
         serveCalls.push({ relativePath: input.relativePath, rev: input.query.rev });
         const body = Buffer.from(`served:${input.relativePath}@${input.query.rev ?? 'latest'}`, 'utf8');
@@ -117,6 +123,11 @@ describe('OPEND-6670 version consistency regressions', () => {
       'https://app.example.test/motion-api/games/game-1/play/.revision/rev-42/index.html?revision=rev-99',
     );
     assert.equal(conflictRes.status, 400);
+
+    const revokedShareRes = await app.request(
+      'https://app.example.test/motion-api/games/revoked-share/play/index.html?revision=rev-42',
+    );
+    assert.equal(revokedShareRes.status, 410);
   });
 
   it('GameBundleFiles pins snapshot revision for default ZIP export and rejects torn file byte lengths', async () => {
