@@ -1,21 +1,24 @@
 import { Button } from 'open-design-ui/button';
 import {
   memo,
+  Fragment,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
-  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
   type MouseEvent,
-  type MutableRefObject,
   type PointerEvent,
 } from 'react';
 import { currentProductId, type ProductId } from '../../../shared/product-identity';
 import { useI18n, type Translate } from '../i18n/I18n';
 import styles from './ExploreBlackFridayHero.module.css';
-import { MODEL_LOGO_ASSETS, type ModelLogoAsset } from './exploreModelLogos';
-import { BLACK_FRIDAY_CORRIDOR_ARTWORKS } from './blackFridayCorridorArtworks';
+import modernArcadeShellPlate from './scene-art/yearend-arcade-pov-violet.jpg';
+import arcadeCleanPlate from './scene-art/yearend-arcade-clean-plate.jpg';
+import arcadeLeftRig from './scene-art/yearend-arcade-left-rig.png';
+import arcadeRightHand from './scene-art/yearend-arcade-right-hand.png';
+import { ArcadeNeonChompGame, type ArcadeDirection } from './ArcadeNeonChompGame';
 import {
   BLACK_FRIDAY_CAMPAIGN,
   blackFridayHeroActive,
@@ -33,43 +36,220 @@ import {
 import { trackMotion } from './tracking';
 import { routeUpgradeClick } from './upgradeRouting';
 
-const RING_COUNT = 6;
-const FOREGROUND_RING_INDEX = RING_COUNT - 2;
-const EAGER_RING_THRESHOLD = RING_COUNT - 3;
-const SIDE_ROWS = 3;
-const BASE_CRUISE_SPEED = 56; // px/sec forward glide along +Z
-const AUTO_COLLAPSE_DELAY_MS = 3200; // hold full-screen opening briefly, then glide to reveal Explore cards
+const WIPE_DELAY_MS = 1420;
+const UI_REVEAL_DELAY_MS = 1540;
+const PARALLAX_READY_DELAY_MS = 1980;
+const WIPE_BEAM_DURATION_MS = 440;
 
-// Model names stay identical across locales; keep each one on a single line inside the widely tracked hero copy
-const HERO_MODEL_NAMES = ['DeepSeek V4.1 Flash', 'GPT Image 2.0', 'Nano Banana 2', 'Seedream 5.5'] as const;
-const HERO_MODEL_NAME_PATTERN = new RegExp(`(${HERO_MODEL_NAMES.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
+const COSMOS_STARS: readonly { x: number; y: number; r: number; o: number; c: string; layer: 0 | 1 }[] = [
+  // Left deep-space flank (organic astrophotography distribution: faint dust pinpoints + sparse crisp stars)
+  { x: 24, y: 38, r: 0.65, o: 0.36, c: '#d9d4ff', layer: 0 },
+  { x: 48, y: 74, r: 0.9, o: 0.58, c: '#ffffff', layer: 1 },
+  { x: 72, y: 26, r: 0.55, o: 0.3, c: '#c7d2fe', layer: 0 },
+  { x: 96, y: 58, r: 1.15, o: 0.72, c: '#f5f3ff', layer: 1 },
+  { x: 118, y: 92, r: 0.6, o: 0.34, c: '#ddd6fe', layer: 0 },
+  { x: 142, y: 42, r: 0.8, o: 0.5, c: '#ffffff', layer: 0 },
+  { x: 168, y: 76, r: 0.55, o: 0.28, c: '#e0e7ff', layer: 1 },
+  { x: 194, y: 34, r: 1.05, o: 0.66, c: '#ffffff', layer: 1 },
+  { x: 218, y: 66, r: 0.65, o: 0.38, c: '#c4b5fd', layer: 0 },
+  { x: 246, y: 28, r: 0.75, o: 0.46, c: '#ffffff', layer: 0 },
+  { x: 274, y: 54, r: 0.55, o: 0.3, c: '#e2e8f0', layer: 1 },
+  { x: 304, y: 22, r: 0.85, o: 0.44, c: '#ddd6fe', layer: 0 },
+  { x: 36, y: 128, r: 0.7, o: 0.42, c: '#ffffff', layer: 0 },
+  { x: 64, y: 156, r: 1.1, o: 0.68, c: '#ede9fe', layer: 1 },
+  { x: 88, y: 118, r: 0.55, o: 0.28, c: '#c7d2fe', layer: 0 },
+  { x: 114, y: 148, r: 0.8, o: 0.48, c: '#ffffff', layer: 1 },
+  { x: 152, y: 126, r: 0.6, o: 0.36, c: '#f8fafc', layer: 0 },
+  { x: 184, y: 154, r: 1.25, o: 0.78, c: '#ffffff', layer: 1 },
+  { x: 214, y: 118, r: 0.65, o: 0.38, c: '#c4b5fd', layer: 0 },
+  { x: 242, y: 146, r: 0.75, o: 0.45, c: '#ffffff', layer: 0 },
+  { x: 268, y: 108, r: 0.55, o: 0.3, c: '#e0e7ff', layer: 1 },
+  { x: 18, y: 196, r: 0.6, o: 0.34, c: '#ddd6fe', layer: 0 },
+  { x: 52, y: 222, r: 0.85, o: 0.52, c: '#ffffff', layer: 1 },
+  { x: 84, y: 188, r: 0.55, o: 0.3, c: '#e0e7ff', layer: 0 },
+  { x: 126, y: 216, r: 1.05, o: 0.64, c: '#f5f3ff', layer: 1 },
+  { x: 162, y: 196, r: 0.65, o: 0.38, c: '#ffffff', layer: 0 },
+  { x: 198, y: 228, r: 0.8, o: 0.5, c: '#ddd6fe', layer: 1 },
+  { x: 232, y: 192, r: 0.55, o: 0.32, c: '#ffffff', layer: 0 },
+  { x: 258, y: 236, r: 0.9, o: 0.54, c: '#ede9fe', layer: 1 },
+  { x: 34, y: 274, r: 0.75, o: 0.44, c: '#ffffff', layer: 0 },
+  { x: 74, y: 298, r: 0.6, o: 0.34, c: '#c4b5fd', layer: 1 },
+  { x: 108, y: 264, r: 0.95, o: 0.58, c: '#ffffff', layer: 0 },
+  { x: 148, y: 288, r: 0.6, o: 0.34, c: '#e0e7ff', layer: 1 },
+  { x: 186, y: 272, r: 0.75, o: 0.44, c: '#ffffff', layer: 0 },
+  { x: 224, y: 296, r: 0.55, o: 0.3, c: '#ddd6fe', layer: 1 },
+  { x: 58, y: 342, r: 0.7, o: 0.36, c: '#ffffff', layer: 0 },
+  { x: 116, y: 334, r: 0.55, o: 0.28, c: '#c4b5fd', layer: 1 },
+  { x: 168, y: 346, r: 0.8, o: 0.4, c: '#f5f3ff', layer: 0 },
+  { x: 92, y: 378, r: 0.6, o: 0.24, c: '#ffffff', layer: 0 },
+  { x: 28, y: 326, r: 0.55, o: 0.26, c: '#e0e7ff', layer: 1 },
+  // Fine dust cluster left
+  { x: 78, y: 84, r: 0.45, o: 0.24, c: '#c4b5fd', layer: 0 },
+  { x: 134, y: 68, r: 0.45, o: 0.26, c: '#ffffff', layer: 1 },
+  { x: 164, y: 104, r: 0.45, o: 0.22, c: '#ddd6fe', layer: 0 },
+  { x: 98, y: 174, r: 0.45, o: 0.26, c: '#ffffff', layer: 1 },
+  { x: 146, y: 172, r: 0.45, o: 0.22, c: '#c7d2fe', layer: 0 },
+  { x: 208, y: 178, r: 0.5, o: 0.28, c: '#ffffff', layer: 1 },
+  { x: 64, y: 248, r: 0.45, o: 0.24, c: '#ddd6fe', layer: 0 },
+  { x: 174, y: 246, r: 0.45, o: 0.26, c: '#ffffff', layer: 1 },
+  { x: 132, y: 312, r: 0.45, o: 0.22, c: '#c4b5fd', layer: 0 },
+  { x: 242, y: 78, r: 0.5, o: 0.28, c: '#ffffff', layer: 1 },
+
+  // Right deep-space flank
+  { x: 1136, y: 24, r: 0.8, o: 0.44, c: '#ddd6fe', layer: 0 },
+  { x: 1168, y: 58, r: 0.6, o: 0.34, c: '#ffffff', layer: 1 },
+  { x: 1196, y: 32, r: 1.05, o: 0.66, c: '#f5f3ff', layer: 0 },
+  { x: 1228, y: 72, r: 0.65, o: 0.38, c: '#c7d2fe', layer: 1 },
+  { x: 1258, y: 40, r: 0.85, o: 0.54, c: '#ffffff', layer: 0 },
+  { x: 1288, y: 84, r: 0.55, o: 0.3, c: '#ddd6fe', layer: 1 },
+  { x: 1318, y: 34, r: 1.15, o: 0.74, c: '#ffffff', layer: 1 },
+  { x: 1352, y: 66, r: 0.7, o: 0.44, c: '#c4b5fd', layer: 0 },
+  { x: 1384, y: 28, r: 0.8, o: 0.48, c: '#ffffff', layer: 1 },
+  { x: 1414, y: 62, r: 0.6, o: 0.36, c: '#e0e7ff', layer: 0 },
+  { x: 1178, y: 112, r: 0.7, o: 0.42, c: '#ffffff', layer: 0 },
+  { x: 1212, y: 144, r: 0.55, o: 0.32, c: '#c4b5fd', layer: 1 },
+  { x: 1246, y: 118, r: 1.25, o: 0.78, c: '#ffffff', layer: 1 },
+  { x: 1278, y: 156, r: 0.65, o: 0.4, c: '#ede9fe', layer: 0 },
+  { x: 1314, y: 128, r: 0.85, o: 0.54, c: '#ffffff', layer: 0 },
+  { x: 1348, y: 162, r: 0.6, o: 0.36, c: '#ddd6fe', layer: 1 },
+  { x: 1378, y: 116, r: 1.0, o: 0.64, c: '#f8fafc', layer: 0 },
+  { x: 1408, y: 148, r: 0.75, o: 0.46, c: '#ffffff', layer: 1 },
+  { x: 1164, y: 188, r: 0.6, o: 0.34, c: '#e0e7ff', layer: 0 },
+  { x: 1204, y: 214, r: 0.9, o: 0.56, c: '#ffffff', layer: 1 },
+  { x: 1238, y: 186, r: 0.55, o: 0.3, c: '#c4b5fd', layer: 0 },
+  { x: 1274, y: 222, r: 1.1, o: 0.68, c: '#f5f3ff', layer: 1 },
+  { x: 1308, y: 196, r: 0.65, o: 0.38, c: '#ffffff', layer: 0 },
+  { x: 1344, y: 228, r: 0.85, o: 0.52, c: '#ddd6fe', layer: 1 },
+  { x: 1386, y: 198, r: 0.6, o: 0.34, c: '#ffffff', layer: 0 },
+  { x: 1418, y: 234, r: 0.95, o: 0.58, c: '#ede9fe', layer: 1 },
+  { x: 1188, y: 268, r: 0.75, o: 0.44, c: '#ffffff', layer: 0 },
+  { x: 1226, y: 294, r: 0.6, o: 0.34, c: '#c4b5fd', layer: 1 },
+  { x: 1264, y: 264, r: 0.95, o: 0.56, c: '#ffffff', layer: 0 },
+  { x: 1302, y: 298, r: 0.65, o: 0.36, c: '#e0e7ff', layer: 1 },
+  { x: 1338, y: 274, r: 0.8, o: 0.46, c: '#ffffff', layer: 0 },
+  { x: 1374, y: 306, r: 0.6, o: 0.34, c: '#ddd6fe', layer: 1 },
+  { x: 1406, y: 282, r: 0.75, o: 0.42, c: '#ffffff', layer: 0 },
+  { x: 1216, y: 338, r: 0.65, o: 0.32, c: '#ffffff', layer: 0 },
+  { x: 1278, y: 344, r: 0.55, o: 0.28, c: '#c4b5fd', layer: 1 },
+  { x: 1332, y: 348, r: 0.8, o: 0.38, c: '#f5f3ff', layer: 0 },
+  { x: 1388, y: 342, r: 0.6, o: 0.3, c: '#ffffff', layer: 1 },
+  { x: 1358, y: 382, r: 0.55, o: 0.22, c: '#e0e7ff', layer: 0 },
+  // Fine dust cluster right
+  { x: 1192, y: 84, r: 0.45, o: 0.26, c: '#ffffff', layer: 0 },
+  { x: 1268, y: 68, r: 0.45, o: 0.24, c: '#c4b5fd', layer: 1 },
+  { x: 1332, y: 92, r: 0.45, o: 0.26, c: '#ffffff', layer: 0 },
+  { x: 1226, y: 168, r: 0.45, o: 0.24, c: '#ddd6fe', layer: 1 },
+  { x: 1294, y: 174, r: 0.5, o: 0.28, c: '#ffffff', layer: 0 },
+  { x: 1364, y: 144, r: 0.45, o: 0.24, c: '#c7d2fe', layer: 1 },
+  { x: 1244, y: 242, r: 0.45, o: 0.26, c: '#ffffff', layer: 0 },
+  { x: 1318, y: 248, r: 0.45, o: 0.24, c: '#c4b5fd', layer: 1 },
+  { x: 1396, y: 256, r: 0.45, o: 0.22, c: '#ffffff', layer: 0 },
+  { x: 1254, y: 316, r: 0.45, o: 0.22, c: '#ddd6fe', layer: 1 },
+] as const;
+
+type ArcadeChannel = {
+  id: string;
+  hudLabel: string;
+  l1: string;
+  l2: string;
+  subKey: string;
+  headlineKey: string;
+};
+
+const ARCADE_CHANNELS: readonly ArcadeChannel[] = [
+  {
+    id: 'year-end-60',
+    hudLabel: 'UP TO 60% OFF',
+    l1: 'YEAR END',
+    l2: '60% OFF',
+    subKey: 'Year-End countdown',
+    headlineKey: 'Build a [[playable game]] from one prompt · <<8 flagships up to 365 days unlimited>>',
+  },
+  {
+    id: 'nano-banana-happywan',
+    hudLabel: 'NANO BANANA 3 · HAPPYWAN UNLIMITED',
+    l1: 'NANO BANANA 3 · HAPPYWAN',
+    l2: 'UNLIMITED',
+    subKey: 'Limited countdown',
+    headlineKey: '[[Nano Banana 3]] image gen · [[HappyWan]] video · <<up to 365 days unlimited>>',
+  },
+  {
+    id: 'play-remix-studio',
+    hudLabel: 'PLAY & REMIX',
+    l1: 'PLAY & REMIX',
+    l2: 'GAME STUDIO',
+    subKey: 'Limited countdown',
+    headlineKey: '[[1-click remix]] trending games · Characters, worlds & trailers <<in one studio>>',
+  },
+  {
+    id: 'plans-from-7',
+    hudLabel: 'FROM $7/MO',
+    l1: 'YEAR-END PASS',
+    l2: 'FROM $7/MO',
+    subKey: 'Year-End lowest price',
+    headlineKey: 'Go from [[$7/mo]], Pro / Max / Ultra <<up to 60% off>> · All studios included',
+  },
+] as const;
+
+type HeroStarterIdea = {
+  id: string;
+  labelKey: string;
+  promptKey: string;
+};
+
+const HERO_STARTER_IDEAS: readonly HeroStarterIdea[] = [
+  {
+    id: 'pixel-platformer',
+    labelKey: 'Pixel platformer',
+    promptKey: 'Build a retro pixel side-scrolling platformer with double jump, coin combos, secret blocks, and a final boss',
+  },
+  {
+    id: 'neon-racer',
+    labelKey: '3D neon racer',
+    promptKey: 'Build a 3D neon cyberpunk street racing game with nitro drift, glowing highway curves, and lap timer',
+  },
+  {
+    id: 'garden-td',
+    labelKey: 'Garden tower defense',
+    promptKey: 'Build a colorful cartoon garden tower defense game with upgradeable plants, wave bosses, and sun energy',
+  },
+] as const;
+
+const HERO_SURPRISE_PROMPT_KEYS: readonly string[] = [
+  ...HERO_STARTER_IDEAS.map(item => item.promptKey),
+  'Build a cozy cafe merge puzzle game with cute pastry orders, combo boosts, and shop upgrades',
+  'Build a neon space rogue-lite bullet-hell shooter with weapon upgrades, shield dashes, and boss waves',
+] as const;
 
 /**
- * OpenGame and OpenMotion share this hero. OpenGame leads with games ("Games Unlimited", unlimited game
- * characters, scenes and props) and intentionally omits eligibility, which the pricing page and checkout state.
- * OpenMotion keeps the model-led copy, and only its meta line carries "Go Pro / Go Max only · images need annual".
+ * Resolve localized campaign hero copy for OpenGame (Year-End Up to 60% OFF · 8 Flagships Unlimited) and OpenMotion.
  */
 export function resolveExploreHeroCopy(t: Translate, productId: ProductId = currentProductId()) {
   const shared = {
     sectionLabel: t('Black Friday flagship image 7 days unlimited hero'),
-    campaign: 'Black Friday',
+    campaign: 'Year-End Sale',
     serifLead: '7 Days',
     serifItalic: 'Unlimited',
-    offerNote: t('Up to 50% off annual'),
-    primaryCta: t('Claim 50% Off'),
+    offerNote: t('Up to 60% off annual'),
+    primaryCta: t('Claim Up to 60% Off'),
     scrollHintAria: t('Collapse hero to explore'),
+    promptPlaceholder: t('Describe the game you want to build (e.g. pixel platformer, 3D racer)...'),
+    promptSubmit: t('Start creating'),
+    switchChannelAria: t('Switch Year-End perk channel'),
+    crtScreenTitle: t('Click to switch campaign perk channel'),
   };
   if (productId === 'opengame') {
     return {
       ...shared,
       sectionLabel: t('Black Friday game assets 7 days unlimited hero'),
-      serifLead: 'Games',
-      cnHeadline: t('Unlimited game characters, scenes & props for 7 days'),
+      serifLead: 'YEAR END',
+      serifItalic: '60% OFF',
+      cnHeadline: t('8 flagships unlimited up to 365 days for game art, trailers & code'),
       modalities: [
-        t('Unlimited GPT Image 2.0, Nano Banana 2 & Seedream 5.5'),
-        t('Unlimited DeepSeek V4.1 Flash'),
+        t('Unlimited Nano Banana 3, GPT Image 2.6 Flare & Seedream 5.5'),
+        t('Unlimited GLM-5.4 & MiniMax M4'),
       ] as readonly string[],
-      // OpenGame drops the fine-print line (PM decision 2026-12-01); the CTA still carries the 50% off claim
+      primaryCta: t('Up to 60% Off'),
       offerNote: '',
     };
   }
@@ -80,136 +260,55 @@ export function resolveExploreHeroCopy(t: Translate, productId: ProductId = curr
   };
 }
 
-function keepModelNamesTogether(text: string) {
-  return text.split(HERO_MODEL_NAME_PATTERN).map((part, idx) =>
-    (HERO_MODEL_NAMES as readonly string[]).includes(part)
-      ? <span key={idx} className={styles.modelName}>{part}</span>
-      : part,
-  );
-}
-
-type TileSpec = {
-  id: string;
-  src: string | null;
-  logo?: ModelLogoAsset;
-  rot?: number;
-};
-
-type CorridorRingSpec = {
-  index: number;
-  eager: boolean;
-  left: TileSpec[];
-  right: TileSpec[];
-  top: TileSpec[];
-  bottom: TileSpec[];
-};
-
-// Pick exactly `artCount` staggered slot indices out of `slotCount` so every wall has balanced rhythm
-function pickArtSlots(slotCount: number, artCount: number, seed: number): Set<number> {
-  const chosen = new Set<number>();
-  const target = Math.min(slotCount, artCount);
-  const start = Math.abs(seed) % slotCount;
-  // Golden-ratio-like step coprime to 3, 4, 5, 6, 7 when scanning cyclically
-  let cursor = start;
-  let guard = 0;
-  while (chosen.size < target && guard < slotCount * 4) {
-    chosen.add(cursor % slotCount);
-    cursor += slotCount === 4 ? 1 : 2;
-    if (chosen.size < target && chosen.has(cursor % slotCount)) {
-      cursor += 1;
+function renderFormattedHeadline(text: string) {
+  const tokens = text.split(/(\[\[[^\]]+\]\]|<<[^>]+>>)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith('[[') && part.endsWith(']]')) {
+      return <span key={idx} className={styles.hlOrch}>{part.slice(2, -2)}</span>;
     }
-    guard += 1;
-  }
-  return chosen;
-}
-
-function buildCorridorRings(topCols: number): CorridorRingSpec[] {
-  const artworkCount = BLACK_FRIDAY_CORRIDOR_ARTWORKS.length;
-  // Deal front-to-back so the closest foreground rings receive bundled local AVIF/WebP covers first.
-  return Array.from({ length: RING_COUNT }, (_, ringIdx) => {
-    const distanceFromFront = RING_COUNT - 1 - ringIdx;
-    const baseDeckOffset = distanceFromFront * 9;
-
-    // 2 art on left, 2 art on right, 5 art split (2+3 or 3+2) across top & bottom = 9 total per ring
-    const topArtCount = ringIdx % 2 === 0 ? 3 : 2;
-    const bottomArtCount = 5 - topArtCount;
-
-    // Keep the front-left center tile on the hero foreground ring as a clean model logo tile.
-    const leftSlots = ringIdx === FOREGROUND_RING_INDEX ? new Set([0, 2]) : pickArtSlots(SIDE_ROWS, 2, ringIdx * 2 + 1);
-    const rightSlots = pickArtSlots(SIDE_ROWS, 2, ringIdx * 2 + 2);
-    const topSlots = pickArtSlots(topCols, topArtCount, ringIdx * 3 + 1);
-    const bottomSlots = pickArtSlots(topCols, bottomArtCount, ringIdx * 3 + 3);
-
-    const ringDeck = Array.from(
-      { length: 9 },
-      (_, k) => BLACK_FRIDAY_CORRIDOR_ARTWORKS[(baseDeckOffset + k) % artworkCount] ?? null,
-    );
-
-    let cursor = 0;
-    let logoCursor = ringIdx * 5;
-    const fillWall = (wallIdx: number, count: number, artSlots: Set<number>): TileSpec[] =>
-      Array.from({ length: count }, (_, slot) => {
-        const src = artSlots.has(slot) ? ringDeck[cursor++] : null;
-        if (src) {
-          return { id: `${ringIdx}-${wallIdx}-${slot}`, src };
-        }
-        const logoIndex = logoCursor++;
-        return {
-          id: `${ringIdx}-${wallIdx}-${slot}`,
-          src: null,
-          logo: MODEL_LOGO_ASSETS[logoIndex % MODEL_LOGO_ASSETS.length],
-          rot: ((logoIndex % 5) - 2) * 4,
-        };
-      });
-
-    return {
-      index: ringIdx,
-      eager: ringIdx >= EAGER_RING_THRESHOLD,
-      left: fillWall(0, SIDE_ROWS, leftSlots),
-      right: fillWall(1, SIDE_ROWS, rightSlots),
-      top: fillWall(2, topCols, topSlots),
-      bottom: fillWall(3, topCols, bottomSlots),
-    };
+    if (part.startsWith('<<') && part.endsWith('>>')) {
+      return <span key={idx} className={styles.hlLime}>{part.slice(2, -2)}</span>;
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
   });
 }
 
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
+function renderDisplayLines(l1: string, l2: string) {
+  const leadClass = l1.length >= 16
+    ? `${styles.crtDisplayLine} ${styles.crtDisplayLineLeadTight}`
+    : styles.crtDisplayLine;
+  const secondaryClass = l2.length >= 10
+    ? `${styles.crtDisplayLine} ${styles.crtDisplayLineSecondary} ${styles.crtDisplayLineCompact}`
+    : l2.length >= 9
+      ? `${styles.crtDisplayLine} ${styles.crtDisplayLineSecondary} ${styles.crtDisplayLineMedium}`
+      : `${styles.crtDisplayLine} ${styles.crtDisplayLineSecondary}`;
+  return (
+    <>
+      <span className={leadClass}>{l1}</span>
+      <span className={secondaryClass}>{l2}</span>
+    </>
+  );
 }
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
-}
-
-function easeOutQuart(t: number): number {
-  const inv = 1 - clamp01(t);
-  return 1 - inv * inv * inv * inv;
-}
-
-function easeOutExpo(t: number): number {
-  const c = clamp01(t);
-  return c >= 1 ? 1 : 1 - Math.pow(2, -10 * c);
-}
-
-/** Isolated countdown clock so 1s ticks and opening digit roll never re-render the 3D corridor. */
-const BlackFridayCountdown = memo(function BlackFridayCountdown({
+/** Isolated millisecond-precision LCD countdown so 1s / 60fps ms ticks never re-render the arcade stage. */
+const ArcadeCountdown = memo(function ArcadeCountdown({
   playing,
-  skipIntro = false,
   onExpire,
 }: {
   playing: boolean;
-  skipIntro?: boolean;
   onExpire?: () => void;
 }) {
   const { t } = useI18n();
   const [time, setTime] = useState(() => readBlackFridayCountdown());
-  const [displayDigits, setDisplayDigits] = useState<[string, string, string] | null>(null);
+  const msRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     if (!playing) return;
     const tick = () => {
-      if (!blackFridayHeroActive()) { onExpire?.(); return; }
+      if (!blackFridayHeroActive()) {
+        onExpire?.();
+        return;
+      }
       const next = readBlackFridayCountdown();
       setTime(prev => (prev.datetime === next.datetime ? prev : next));
     };
@@ -218,73 +317,25 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
     return () => window.clearInterval(timer);
   }, [onExpire, playing]);
 
-  // Precision staggered countdown digit roll-in synced with the signature opening sequence
   useEffect(() => {
-    if (!playing || skipIntro) {
-      setDisplayDigits(null);
-      return;
-    }
+    if (!playing) return;
     const prefersReduced =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
-      setDisplayDigits(null);
-      return;
-    }
+    if (prefersReduced) return;
 
-    const startMs = 660;
-    const durationMs = 760;
-    const startAt = performance.now();
     let rafId = 0;
-    let lastEmit = 0;
-
-    const stepRoll = (now: number) => {
-      const elapsed = now - startAt;
-      if (elapsed < startMs) {
-        if (lastEmit === 0) {
-          setDisplayDigits(['00', '00', '00']);
-          lastEmit = now;
-        }
-        rafId = window.requestAnimationFrame(stepRoll);
-        return;
+    const tickMs = () => {
+      if (msRef.current) {
+        const ms = 999 - (Date.now() % 1000);
+        msRef.current.textContent = `.${String(ms).padStart(3, '0')}`;
       }
-
-      const rel = elapsed - startMs;
-      if (rel >= durationMs) {
-        setDisplayDigits(null);
-        return;
-      }
-
-      if (now - lastEmit >= 32) {
-        lastEmit = now;
-        const live = readBlackFridayCountdown();
-        const targets = [Number(live.hours), Number(live.minutes), Number(live.seconds)];
-        const ranges = [23, 59, 59];
-        const next: [string, string, string] = ['00', '00', '00'];
-
-        for (let idx = 0; idx < 3; idx++) {
-          // Stagger lock-in left-to-right: HRS -> MIN -> SEC
-          const unitEnd = durationMs * (0.64 + idx * 0.18);
-          const p = clamp01(rel / unitEnd);
-          if (p >= 1) {
-            next[idx] = String(targets[idx]).padStart(2, '0');
-          } else {
-            const eased = easeOutQuart(p);
-            const spinOffset = Math.round((1 - eased) * (ranges[idx] + 18 + idx * 7));
-            const val = (targets[idx] + spinOffset) % (ranges[idx] + 1);
-            next[idx] = String(val).padStart(2, '0');
-          }
-        }
-        setDisplayDigits(next);
-      }
-
-      rafId = window.requestAnimationFrame(stepRoll);
+      rafId = window.requestAnimationFrame(tickMs);
     };
-
-    rafId = window.requestAnimationFrame(stepRoll);
+    rafId = window.requestAnimationFrame(tickMs);
     return () => window.cancelAnimationFrame(rafId);
-  }, [playing, skipIntro]);
+  }, [playing]);
 
   const countdownAria = t('Black Friday round ends in {hours} hours {minutes} minutes {seconds} seconds', {
     hours: time.hours,
@@ -292,145 +343,17 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
     seconds: time.seconds,
   });
 
-  const segments = [
-    { key: 'hours', value: displayDigits ? displayDigits[0] : time.hours, label: 'HRS' },
-    { key: 'minutes', value: displayDigits ? displayDigits[1] : time.minutes, label: 'MIN' },
-    { key: 'seconds', value: displayDigits ? displayDigits[2] : time.seconds, label: 'SEC' },
-  ] as const;
-
   return (
     <time
-      className={styles.thinClockRow}
+      className={styles.crtTimerPill}
       dateTime={time.datetime}
       role="timer"
       aria-live="off"
       aria-label={countdownAria}
     >
-      {segments.map((seg, idx) => (
-        <div key={seg.key} className={styles.thinClockItem}>
-          <div className={styles.thinClockUnit}>
-            <span className={styles.thinClockDigits}>{seg.value}</span>
-            <span className={styles.thinClockLabel} aria-hidden="true">{seg.label}</span>
-          </div>
-          {idx < segments.length - 1 && (
-            <span className={styles.thinClockColon} aria-hidden="true">
-              <span className={styles.thinColonSq} />
-              <span className={styles.thinColonSq} />
-            </span>
-          )}
-        </div>
-      ))}
+      <span>{`${time.hours}:${time.minutes}:${time.seconds}`}</span>
+      <span ref={msRef} className={styles.crtTimerMs} aria-hidden="true">.420</span>
     </time>
-  );
-});
-
-const CorridorStage = memo(function CorridorStage({
-  rings,
-  stageRef,
-  cameraRef,
-  ringRefs,
-  wallRefs,
-  onTileHoverChange,
-}: {
-  rings: readonly CorridorRingSpec[];
-  stageRef: MutableRefObject<HTMLDivElement | null>;
-  cameraRef: MutableRefObject<HTMLDivElement | null>;
-  ringRefs: MutableRefObject<(HTMLDivElement | null)[]>;
-  wallRefs: MutableRefObject<(HTMLDivElement | null)[][]>;
-  onTileHoverChange: (hovering: boolean) => void;
-}) {
-  const handlePointerOver = useCallback((event: PointerEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement | null;
-    onTileHoverChange(Boolean(target?.closest('[data-corridor-tile]')));
-  }, [onTileHoverChange]);
-
-  const handlePointerLeave = useCallback(() => {
-    onTileHoverChange(false);
-  }, [onTileHoverChange]);
-
-  const renderTile = (tile: TileSpec, eager: boolean) => {
-    if (!tile.src) {
-      if (tile.logo) {
-        return (
-          <div key={tile.id} className={styles.tileLogo} data-corridor-tile="logo">
-            <div
-              className={styles.tileLogoInner}
-              style={{ '--tile-rot': `${tile.rot ?? 0}deg` } as CSSProperties}
-            >
-              <div className={styles.tileLogoBadge}>
-                <img
-                  className={styles.tileLogoImg}
-                  src={tile.logo.src}
-                  alt={tile.logo.label}
-                  draggable={false}
-                  decoding="async"
-                />
-              </div>
-              <span className={styles.tileLogoName}>{tile.logo.label}</span>
-            </div>
-          </div>
-        );
-      }
-      return <div key={tile.id} className={styles.tileVoid} />;
-    }
-    return (
-      <div key={tile.id} className={styles.tileArt} data-corridor-tile="art">
-        <img
-          src={tile.src}
-          alt=""
-          draggable={false}
-          loading={eager ? 'eager' : 'lazy'}
-          fetchPriority="low"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={event => { event.currentTarget.style.display = 'none'; }}
-        />
-      </div>
-    );
-  };
-
-  const setWallRef = (ringIdx: number, wallIdx: number) => (el: HTMLDivElement | null) => {
-    let row = wallRefs.current[ringIdx];
-    if (!row) {
-      row = [null, null, null, null];
-      wallRefs.current[ringIdx] = row;
-    }
-    row[wallIdx] = el;
-  };
-
-  return (
-    <div
-      ref={stageRef}
-      className={styles.corridorStage}
-      aria-hidden="true"
-      onPointerOver={handlePointerOver}
-      onPointerLeave={handlePointerLeave}
-    >
-      <div ref={cameraRef} className={styles.corridorCamera}>
-        {rings.map((ring, idx) => (
-          <div
-            key={ring.index}
-            ref={el => {
-              ringRefs.current[idx] = el;
-            }}
-            className={styles.ring}
-          >
-            <div ref={setWallRef(idx, 0)} className={`${styles.wall} ${styles.wallLeft}`}>
-              {ring.left.map(tile => renderTile(tile, ring.eager))}
-            </div>
-            <div ref={setWallRef(idx, 1)} className={`${styles.wall} ${styles.wallRight}`}>
-              {ring.right.map(tile => renderTile(tile, ring.eager))}
-            </div>
-            <div ref={setWallRef(idx, 2)} className={`${styles.wall} ${styles.wallTop}`}>
-              {ring.top.map(tile => renderTile(tile, ring.eager))}
-            </div>
-            <div ref={setWallRef(idx, 3)} className={`${styles.wall} ${styles.wallBottom}`}>
-              {ring.bottom.map(tile => renderTile(tile, ring.eager))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
   );
 });
 
@@ -439,53 +362,97 @@ const CorridorStage = memo(function CorridorStage({
  * `<Activity>`, so a claim made here still refreshes after Explore is hidden. Without it the hero
  * owns its own listener, which keeps standalone usage and tests working.
  */
-export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckoutReturn }: {
+export function ExploreBlackFridayHero({
+  active = true,
+  onExpire,
+  onMarkCheckoutReturn,
+  onStartGame,
+  onOpenGameStudio,
+}: {
   active?: boolean;
   onExpire?: () => void;
   onMarkCheckoutReturn?: (entryId: string) => void;
+  onStartGame?: (prompt?: string) => void;
+  onOpenGameStudio?: () => void;
 } = {}) {
   const { locale, t } = useI18n();
   const script = locale.startsWith('zh') ? 'zh' : (locale === 'ja' || locale === 'ko') ? 'cjk' : 'latin';
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const [startedCollapsed] = useState(() => (
+  const [startedInstant] = useState(() => (
     (typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches) ||
     shouldSkipExploreHeroIntro()
   ));
   const [magi2ModalOpen, setMagi2ModalOpen] = useState(() => isMagi2ModalOpen());
-  const [collapsed, setCollapsed] = useState(startedCollapsed);
-  const collapsedRef = useRef(collapsed);
-  collapsedRef.current = collapsed;
-  const collapseStartedAtRef = useRef<number | null>(startedCollapsed ? -10_000 : null);
+  const [collapsed, setCollapsed] = useState(() => startedInstant || isMagi2ModalOpen());
   const [introActivated, setIntroActivated] = useState(() => active);
   const introActivatedRef = useRef(active);
-  const [scrolledPastIntro, setScrolledPastIntro] = useState(false);
-  const collapseRemainingRef = useRef(AUTO_COLLAPSE_DELAY_MS);
-  const ctaEngagedRef = useRef(false);
-  const collapseTimerRef = useRef<number | null>(null);
-  const collapseTimerStartRef = useRef<number>(0);
+  const [wiped, setWiped] = useState(() => startedInstant || isMagi2ModalOpen());
+  const [uiVisible, setUiVisible] = useState(() => startedInstant || isMagi2ModalOpen());
+  const [wipeSweeping, setWipeSweeping] = useState(false);
+  const [channelIdx, setChannelIdx] = useState(0);
+  const [hasSwitchedChannel, setHasSwitchedChannel] = useState(false);
+  const [crtHovered, setCrtHovered] = useState(false);
+  const [promptFocused, setPromptFocused] = useState(false);
+  const [promptValue, setPromptValue] = useState('');
+  const [ideasOpen, setIdeasOpen] = useState(false);
+  const [emptyNudge, setEmptyNudge] = useState(false);
 
   const heroRef = useRef<HTMLElement>(null);
-  const heroRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const cameraRef = useRef<HTMLDivElement>(null);
-  const ringRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const wallRefs = useRef<(HTMLDivElement | null)[][]>([]);
-  const [stageSize, setStageSize] = useState({ width: 1280, height: 660 });
-  const [collapsedHeight, setCollapsedHeight] = useState<number | null>(null);
-  const introStartRef = useRef<number>(
-    (typeof performance !== 'undefined' ? performance.now() : 0) - (startedCollapsed ? 10_000 : 0),
-  );
+  const sceneRef = useRef<HTMLDivElement>(null);
+  const promptWrapRef = useRef<HTMLDivElement>(null);
+  const promptInputRef = useRef<HTMLInputElement>(null);
+  const lastSurpriseIdxRef = useRef<number>(-1);
+  const nudgeTimerRef = useRef<number | null>(null);
+  const nudgeRafRef = useRef<number>(0);
+  const parallaxReadyRef = useRef(startedInstant && !isMagi2ModalOpen());
+  const introTimersRef = useRef<number[]>([]);
+  const sweepTimerRef = useRef<number | null>(null);
+  const wipeRafRef = useRef<number>(0);
 
-  // Sync with the MAGI-2 launch modal: immediately settle into the compact hero and pause background 3D motion while open.
+  const clearIntroTimers = useCallback(() => {
+    for (const id of introTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    introTimersRef.current = [];
+  }, []);
+
+  const triggerWipeBeam = useCallback(() => {
+    if (sweepTimerRef.current !== null) {
+      window.clearTimeout(sweepTimerRef.current);
+      sweepTimerRef.current = null;
+    }
+    if (wipeRafRef.current) {
+      window.cancelAnimationFrame(wipeRafRef.current);
+      wipeRafRef.current = 0;
+    }
+    setWipeSweeping(false);
+    wipeRafRef.current = window.requestAnimationFrame(() => {
+      wipeRafRef.current = 0;
+      setWipeSweeping(true);
+      sweepTimerRef.current = window.setTimeout(() => {
+        setWipeSweeping(false);
+        sweepTimerRef.current = null;
+      }, WIPE_BEAM_DURATION_MS);
+    });
+  }, []);
+
+  useEffect(() => () => {
+    if (wipeRafRef.current) window.cancelAnimationFrame(wipeRafRef.current);
+    if (sweepTimerRef.current !== null) window.clearTimeout(sweepTimerRef.current);
+  }, []);
+
+  // Sync with the MAGI-2 launch modal: immediately settle into revealed state and pause motion while open.
   useEffect(() => {
     const syncModalOpen = (open: boolean) => {
       setMagi2ModalOpen(open);
       if (open) {
-        introStartRef.current = (typeof performance !== 'undefined' ? performance.now() : 0) - 10_000;
-        collapseStartedAtRef.current = -10_000;
+        clearIntroTimers();
         setCollapsed(true);
+        setWiped(true);
+        setUiVisible(true);
+        parallaxReadyRef.current = false;
       }
     };
     if (isMagi2ModalOpen()) syncModalOpen(true);
@@ -496,24 +463,49 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     };
     window.addEventListener(MAGI2_MODAL_OPEN_EVENT, onModalChange);
     return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, onModalChange);
-  }, []);
+  }, [clearIntroTimers]);
 
-  // Trigger the full-screen opening choreography the first time Explore actually becomes active,
-  // instead of burning through the intro/auto-collapse timer while Explore sits mounted behind another tab.
   useEffect(() => {
     if (!active || introActivatedRef.current) return;
     introActivatedRef.current = true;
-    introStartRef.current =
-      (typeof performance !== 'undefined' ? performance.now() : 0) - (startedCollapsed ? 10_000 : 0);
-    collapseRemainingRef.current = AUTO_COLLAPSE_DELAY_MS;
     setIntroActivated(true);
-  }, [active, startedCollapsed]);
+  }, [active]);
 
+  // Mode A one-breath entrance choreography: pull-back -> 1280ms CRT wipe -> 1420ms UI reveal -> 2000ms parallax ready
   useEffect(() => {
-    if (collapsed && collapseStartedAtRef.current === null) {
-      collapseStartedAtRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (!introActivated || startedInstant || magi2ModalOpen) return;
+    clearIntroTimers();
+    parallaxReadyRef.current = false;
+    if (sceneRef.current) {
+      sceneRef.current.style.transform = 'translate3d(0,0,0) rotateX(0deg) rotateY(0deg)';
     }
-  }, [collapsed]);
+
+    const tWipe = window.setTimeout(() => {
+      setWipeSweeping(true);
+      setWiped(true);
+      sweepTimerRef.current = window.setTimeout(() => {
+        setWipeSweeping(false);
+        sweepTimerRef.current = null;
+      }, WIPE_BEAM_DURATION_MS);
+    }, WIPE_DELAY_MS);
+
+    const tUi = window.setTimeout(() => {
+      setUiVisible(true);
+    }, UI_REVEAL_DELAY_MS);
+
+    const tParallax = window.setTimeout(() => {
+      parallaxReadyRef.current = true;
+    }, PARALLAX_READY_DELAY_MS);
+
+    introTimersRef.current = [tWipe, tUi, tParallax];
+    return () => {
+      clearIntroTimers();
+      if (sweepTimerRef.current !== null) {
+        window.clearTimeout(sweepTimerRef.current);
+        sweepTimerRef.current = null;
+      }
+    };
+  }, [clearIntroTimers, introActivated, magi2ModalOpen, startedInstant]);
 
   const [visible, setVisible] = useState(() => !document.hidden);
   useEffect(() => {
@@ -528,360 +520,90 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     observer?.observe(hero);
     document.addEventListener('visibilitychange', update);
     update();
-    return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', update); };
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', update);
+    };
   }, [active]);
+
   const playing = active && visible && !magi2ModalOpen;
 
-  // Interactive physics state kept in refs to avoid React re-renders at 60fps
-  const interactionRef = useRef({
-    targetPointerX: 0,
-    targetPointerY: 0,
-    pointerX: 0,
-    pointerY: 0,
-    boostVelocity: 0,
-    hoveringTile: false,
-    scrollZ: 0,
-  });
-
-  const handleTileHoverChange = useCallback((hovering: boolean) => {
-    interactionRef.current.hoveringTile = hovering;
-  }, []);
-
-  // Measure the exact compact Spotlight row below so the collapsed Black Friday hero stays large (~64-68% viewport)
-  // while keeping the entire row of Spotlight cards 100% visible above the fold with zero bottom clipping.
-  useEffect(() => {
-    const heroEl = heroRef.current;
-    if (!heroEl) return;
-    const scroller = heroEl.closest('.om-explore') as HTMLElement | null;
-    if (!scroller) return;
-
-    const measure = () => {
-      const discovery = scroller.querySelector('.om-discovery-page') as HTMLElement | null;
-      const features = discovery?.querySelector('.om-explore-features') as HTMLElement | null;
-      const viewportH = scroller.clientHeight;
-      if (!discovery || !features || viewportH <= 0) return;
-
-      const discoveryTop = discovery.getBoundingClientRect().top;
-      const featuresBottom = features.getBoundingClientRect().bottom;
-      const neededBelow = Math.max(0, featuresBottom - discoveryTop) + 16;
-      const maxHero = Math.round(viewportH * 0.72);
-      const minHero = viewportH < 720 ? 340 : 400;
-      const next = Math.max(minHero, Math.min(maxHero, Math.round(viewportH - neededBelow)));
-      setCollapsedHeight(prev => (prev === next ? prev : next));
-    };
-
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(scroller);
-    const features = scroller.querySelector('.om-explore-features');
-    if (features) ro.observe(features);
-    return () => ro.disconnect();
-  }, []);
-
-  const triggerCollapse = () => {
-    setCollapsed(true);
-  };
-
-  const clearCollapseTimer = useCallback(() => {
-    if (collapseTimerRef.current !== null) {
-      window.clearTimeout(collapseTimerRef.current);
-      collapseTimerRef.current = null;
-      const elapsed = performance.now() - collapseTimerStartRef.current;
-      collapseRemainingRef.current = Math.max(0, collapseRemainingRef.current - elapsed);
+  const selectChannel = useCallback((nextIdx: number) => {
+    const normalized = ((nextIdx % ARCADE_CHANNELS.length) + ARCADE_CHANNELS.length) % ARCADE_CHANNELS.length;
+    setChannelIdx(normalized);
+    setHasSwitchedChannel(true);
+    if (!wiped) {
+      clearIntroTimers();
+      setWiped(true);
+      setUiVisible(true);
+      parallaxReadyRef.current = true;
     }
-  }, []);
+    triggerWipeBeam();
+  }, [clearIntroTimers, triggerWipeBeam, wiped]);
 
-  const scheduleCollapseTimer = useCallback(() => {
-    if (collapseTimerRef.current !== null || !active || !introActivated || collapsedRef.current || ctaEngagedRef.current) {
-      return;
+  const handleCrtActivate = useCallback(() => {
+    if (!wiped) {
+      clearIntroTimers();
+      triggerWipeBeam();
+      setWiped(true);
+      setUiVisible(true);
+      parallaxReadyRef.current = true;
+    } else {
+      selectChannel(channelIdx + 1);
     }
-    const waitMs = Math.max(700, collapseRemainingRef.current);
-    collapseRemainingRef.current = waitMs;
-    collapseTimerStartRef.current = performance.now();
-    collapseTimerRef.current = window.setTimeout(() => {
-      collapseTimerRef.current = null;
-      const scroller = heroRef.current?.closest('.om-explore');
-      if (scroller && scroller.scrollTop > 20) return;
-      setCollapsed(true);
-    }, waitMs);
-  }, [active, introActivated]);
+  }, [channelIdx, clearIntroTimers, selectChannel, triggerWipeBeam, wiped]);
 
-  // Present full-viewport opening for a few seconds once Explore is active,
-  // pausing while hidden or while the user hovers/focuses the CTA so the button never moves away under their cursor.
-  useEffect(() => {
-    if (!active || !introActivated || collapsed) {
-      clearCollapseTimer();
-      return;
+  const handleCrtKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      handleCrtActivate();
     }
-    scheduleCollapseTimer();
-    return clearCollapseTimer;
-  }, [active, introActivated, collapsed, clearCollapseTimer, scheduleCollapseTimer]);
+  }, [handleCrtActivate]);
 
-  const setCtaEngaged = useCallback((engaged: boolean) => {
-    if (ctaEngagedRef.current === engaged) return;
-    ctaEngagedRef.current = engaged;
-    if (engaged) clearCollapseTimer();
-    else scheduleCollapseTimer();
-  }, [clearCollapseTimer, scheduleCollapseTimer]);
+  const [easterEggActive, setEasterEggActive] = useState(false);
 
-  // Invalidate cached hero bounds whenever collapse state or container scroll shifts the hero box.
+  // Auto-rotate Year-End perk channels inside the CRT + lower benefit headline once revealed.
+  // Pauses cleanly during Neon Chomp easter egg, CRT hover, prompt typing, open idea picker, or reduced-motion.
   useEffect(() => {
-    heroRectRef.current = null;
-    const heroEl = heroRef.current;
-    if (!heroEl) return;
-    const invalidate = () => { heroRectRef.current = null; };
-    const scroller = heroEl.closest('.om-explore') as HTMLElement | null;
-    heroEl.addEventListener('transitionend', invalidate);
-    scroller?.addEventListener('scroll', invalidate, { passive: true });
-    return () => {
-      heroEl.removeEventListener('transitionend', invalidate);
-      scroller?.removeEventListener('scroll', invalidate);
-    };
-  }, [collapsed]);
-
-  // If the user manually drags the scrollbar before auto-collapse fires, keep below-the-fold cards at full opacity.
-  useEffect(() => {
-    if (collapsed) return;
-    const scroller = heroRef.current?.closest('.om-explore') as HTMLElement | null;
-    if (!scroller) return;
-    const onScroll = () => {
-      if (scroller.scrollTop > 12) {
-        setScrolledPastIntro(true);
-      }
-    };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => scroller.removeEventListener('scroll', onScroll);
-  }, [collapsed]);
-
-  // Keep 3D corridor walls flush with viewport corners across resizes.
-  // Observe the centered full-height stage rather than the collapsible section
-  // so the 3D tunnel never reflows or swaps rings during the height glide.
-  useEffect(() => {
-    const el = stageRef.current ?? heroRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        const width = Math.round(rect.width);
-        const height = Math.round(rect.height);
-        setStageSize(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
-      }
-      const heroRect = heroRef.current?.getBoundingClientRect();
-      if (heroRect && heroRect.width > 0 && heroRect.height > 0) {
-        heroRectRef.current = {
-          left: heroRect.left,
-          top: heroRect.top,
-          width: heroRect.width,
-          height: heroRect.height,
-        };
-      }
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const geometry = useMemo(() => {
-    const { width, height } = stageSize;
-    const tileZ = Math.max(150, Math.round(height / SIDE_ROWS));
-    const topCols = Math.max(4, Math.min(7, Math.round(width / tileZ)));
-    const perspective = Math.round(Math.max(520, Math.min(width, height) * 0.94));
-    const totalDepth = RING_COUNT * tileZ;
-    return { width, height, tileZ, topCols, perspective, totalDepth };
-  }, [stageSize]);
-
-  const rings = useMemo(() => buildCorridorRings(geometry.topCols), [geometry.topCols]);
-
-  // 60fps infinite ring-recycling + signature opening camera choreography + mouse parallax + wheel inertia
-  useEffect(() => {
-    if (!active || !visible) return;
+    if (!playing || !wiped || easterEggActive || crtHovered || promptFocused || ideasOpen) return;
     const prefersReduced =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
 
-    const { tileZ, totalDepth, perspective: basePerspective } = geometry;
-    const zMax = tileZ + 6;
-    const zMin = zMax - totalDepth;
+    const timer = window.setInterval(() => {
+      setChannelIdx(prev => (prev + 1) % ARCADE_CHANNELS.length);
+      setHasSwitchedChannel(true);
+      triggerWipeBeam();
+    }, 4200);
+    return () => window.clearInterval(timer);
+  }, [channelIdx, crtHovered, easterEggActive, ideasOpen, playing, promptFocused, triggerWipeBeam, wiped]);
 
-    const applyWallOpacity = (ringIdx: number, opacity: number) => {
-      const walls = wallRefs.current[ringIdx];
-      if (!walls) return;
-      const value = opacity.toFixed(3);
-      for (let w = 0; w < walls.length; w++) {
-        const wall = walls[w];
-        if (wall) wall.style.opacity = value;
-      }
-    };
-
-    const applyStatic = () => {
-      if (stageRef.current) {
-        stageRef.current.style.perspective = `${basePerspective}px`;
-      }
-      if (cameraRef.current) {
-        cameraRef.current.style.transform = 'translate3d(0, 0, 0)';
-      }
-      for (let i = 0; i < RING_COUNT; i++) {
-        const el = ringRefs.current[i];
-        if (!el) continue;
-        let raw = (tileZ * 0.45 + i * tileZ) % totalDepth;
-        if (raw < 0) raw += totalDepth;
-        const z = zMin + raw;
-        const depthRatio = clamp01((zMax - z) / (totalDepth * 0.9));
-        const opacity = clamp01(Math.pow(1 - depthRatio, 1.65));
-        el.style.transform = `translate3d(0, 0, ${z.toFixed(2)}px)`;
-        applyWallOpacity(i, opacity);
-      }
-    };
-
-    if (prefersReduced || magi2ModalOpen) {
-      applyStatic();
-      return;
-    }
-
-    let rafId = 0;
-    let lastTime = performance.now();
-    let lastPerspective = -1;
-    let lastCamTransform = '';
-    const lastRingOpacity = new Float32Array(RING_COUNT).fill(-1);
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-
-      const introT = Math.max(0, (now - introStartRef.current) / 1000);
-
-      const state = interactionRef.current;
-      const damp = 1 - Math.exp(-6.5 * dt);
-      state.pointerX += (state.targetPointerX - state.pointerX) * damp;
-      state.pointerY += (state.targetPointerY - state.pointerY) * damp;
-      if (Math.abs(state.targetPointerX - state.pointerX) < 0.0005) state.pointerX = state.targetPointerX;
-      if (Math.abs(state.targetPointerY - state.pointerY) < 0.0005) state.pointerY = state.targetPointerY;
-
-      state.boostVelocity *= Math.exp(-4.5 * dt);
-      if (Math.abs(state.boostVelocity) < 0.2) state.boostVelocity = 0;
-
-      // Signature opening: warp brake + wide-angle lens pullback + subtle steadicam roll settle
-      const speedMultiplier = introT < 2.2 ? 1 + 7.5 * Math.exp(-3.6 * introT) : 1;
-      const perspectiveScale = introT < 1.25 ? 0.64 + 0.36 * easeOutQuart(introT / 1.25) : 1;
-      const introCamZ = introT < 1.1 ? -65 * (1 - easeOutExpo(introT / 1.1)) : 0;
-      const introRollDeg = introT < 1.15 ? -2.4 * (1 - easeOutQuart(introT / 1.15)) : 0;
-
-      // Gentle momentum settle as the full-screen opening glides smoothly into the compact hero
-      const collapseT = collapseStartedAtRef.current !== null
-        ? Math.max(0, (now - collapseStartedAtRef.current) / 1000)
-        : null;
-      const collapseSpeedBoost = collapseT !== null && collapseT < 2.0 ? 1.45 * Math.exp(-3.2 * collapseT) : 0;
-      const collapseSettleZ = collapseT !== null && collapseT < 0.72
-        ? -18 * Math.sin(Math.min(1, collapseT / 0.72) * Math.PI)
-        : 0;
-
-      const baseSpeed = collapsedRef.current ? BASE_CRUISE_SPEED * 0.58 : BASE_CRUISE_SPEED;
-      const cruiseBase = state.hoveringTile ? baseSpeed * 0.28 : baseSpeed;
-      const activeSpeed = cruiseBase * (speedMultiplier + collapseSpeedBoost) + state.boostVelocity;
-      state.scrollZ = (state.scrollZ + activeSpeed * dt) % totalDepth;
-
-      const nextPerspective = Math.round(basePerspective * perspectiveScale);
-      if (stageRef.current && nextPerspective !== lastPerspective) {
-        lastPerspective = nextPerspective;
-        stageRef.current.style.perspective = `${nextPerspective}px`;
-      }
-
-      const cam = cameraRef.current;
-      if (cam) {
-        const parallaxGain = introT >= 1.2 ? 1 : smoothstep(0.4, 1.2, introT);
-        const rotY = -state.pointerX * 4.2 * parallaxGain;
-        const rotX = state.pointerY * 2.8 * parallaxGain;
-        const shiftX = -state.pointerX * 18 * parallaxGain;
-        const shiftY = -state.pointerY * 12 * parallaxGain;
-        const nextCamTransform = `translate3d(${shiftX.toFixed(2)}px, ${shiftY.toFixed(2)}px, ${(introCamZ + collapseSettleZ).toFixed(2)}px) rotateX(${rotX.toFixed(3)}deg) rotateY(${rotY.toFixed(3)}deg) rotateZ(${introRollDeg.toFixed(3)}deg)`;
-        if (nextCamTransform !== lastCamTransform) {
-          lastCamTransform = nextCamTransform;
-          cam.style.transform = nextCamTransform;
-        }
-      }
-
-      const wave = (introT - 0.06) / 0.78;
-      const waveDone = wave >= 1.4;
-      for (let i = 0; i < RING_COUNT; i++) {
-        const el = ringRefs.current[i];
-        if (!el) continue;
-        let raw = (state.scrollZ + i * tileZ) % totalDepth;
-        if (raw < 0) raw += totalDepth;
-        const z = zMin + raw;
-        const depthRatio = clamp01((zMax - z) / (totalDepth * 0.9));
-        let opacity = clamp01(Math.pow(1 - depthRatio, 1.65));
-        if (!waveDone) {
-          const ringOrder = 1 - depthRatio;
-          const ringLit = smoothstep(ringOrder - 0.35, ringOrder + 0.12, wave);
-          opacity *= 0.18 + 0.82 * ringLit;
-        }
-
-        el.style.transform = `translate3d(0, 0, ${z.toFixed(2)}px)`;
-        // Mutate each .wall's opacity directly instead of a CSS custom property on .ring
-        // so Blink never recalculates inherited styles across all tile descendants every frame.
-        if (Math.abs(opacity - lastRingOpacity[i]) >= 0.004) {
-          lastRingOpacity[i] = opacity;
-          applyWallOpacity(i, opacity);
-        }
-      }
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [active, geometry, magi2ModalOpen, visible]);
-
-  // Passive wheel listener for kinetic corridor speed nudge; downward scroll while expanded immediately triggers collapse.
-  useEffect(() => {
-    const el = heroRef.current;
-    if (!el) return;
-    const onWheel = (event: WheelEvent) => {
-      const impulse = Math.max(-220, Math.min(220, event.deltaY * 1.45));
-      interactionRef.current.boostVelocity = Math.max(
-        -260,
-        Math.min(340, interactionRef.current.boostVelocity + impulse),
-      );
-      if (!collapsed && event.deltaY > 12) {
-        const scroller = el.closest('.om-explore');
-        if (!scroller || scroller.scrollTop <= 20) {
-          setCollapsed(true);
-        }
-      }
-    };
-    el.addEventListener('wheel', onWheel, { passive: true });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [collapsed]);
-
-  const handlePointerEnter = (event: PointerEvent<HTMLElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      heroRectRef.current = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    }
-  };
-
-  const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
-    let rect = heroRectRef.current;
-    if (!rect || rect.width <= 0 || rect.height <= 0) {
-      const measured = event.currentTarget.getBoundingClientRect();
-      if (measured.width <= 0 || measured.height <= 0) return;
-      rect = { left: measured.left, top: measured.top, width: measured.width, height: measured.height };
-      heroRectRef.current = rect;
-    }
+  // Gentle 3D parallax on pointer move after entrance completes (paused while playing CRT easter egg)
+  const handlePointerMove = useCallback((event: PointerEvent<HTMLElement>) => {
+    if (!parallaxReadyRef.current || !playing || easterEggActive) return;
+    const heroEl = heroRef.current;
+    const sceneEl = sceneRef.current;
+    if (!heroEl || !sceneEl) return;
+    const rect = heroEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = ((event.clientY - rect.top) / rect.height) * 2 - 1;
-    interactionRef.current.targetPointerX = Math.max(-1, Math.min(1, nx));
-    interactionRef.current.targetPointerY = Math.max(-1, Math.min(1, ny));
-  };
+    sceneEl.style.setProperty('--scene-px', `${(-nx * 6).toFixed(1)}px`);
+    sceneEl.style.setProperty('--scene-py', `${(-ny * 4).toFixed(1)}px`);
+    sceneEl.style.setProperty('--scene-rx', `${(-ny * 1.8).toFixed(2)}deg`);
+    sceneEl.style.setProperty('--scene-ry', `${(nx * 2.5).toFixed(2)}deg`);
+  }, [easterEggActive, playing]);
 
-  const handlePointerLeave = () => {
-    interactionRef.current.targetPointerX = 0;
-    interactionRef.current.targetPointerY = 0;
-    interactionRef.current.hoveringTile = false;
-  };
+  const handlePointerLeave = useCallback(() => {
+    if (sceneRef.current) {
+      sceneRef.current.style.setProperty('--scene-px', '0px');
+      sceneRef.current.style.setProperty('--scene-py', '0px');
+      sceneRef.current.style.setProperty('--scene-rx', '0deg');
+      sceneRef.current.style.setProperty('--scene-ry', '0deg');
+    }
+  }, []);
 
   const localMarkHeroCheckoutReturn = useCheckoutReturnRefresh('explore', 'explore_bf_hero', undefined, {
     enabled: !onMarkCheckoutReturn,
@@ -907,125 +629,714 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     markHeroCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId);
-    routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, { report: destination => void trackMotion('ui_click', {
-      page_name: 'explore',
-      area: 'campaign_banner',
-      element: 'claim_offer',
-      hook_id: 'explore_bf_hero',
-      campaign_id: BLACK_FRIDAY_CAMPAIGN,
-      entry_id: clickedId,
-      destination,
-      interaction_method: interactionMethod,
-    }) });
+    routeUpgradeClick(event, 'opengame_explore_bf_hero', clickedId, {
+      report: destination => void trackMotion('ui_click', {
+        page_name: 'explore',
+        area: 'campaign_banner',
+        element: 'claim_offer',
+        hook_id: 'explore_bf_hero',
+        campaign_id: BLACK_FRIDAY_CAMPAIGN,
+        entry_id: clickedId,
+        destination,
+        interaction_method: interactionMethod,
+      }),
+    });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
 
+  const [directionSignal, setDirectionSignal] = useState<{ dir: ArcadeDirection; seq: number } | null>(null);
+  const [joystickState, setJoystickState] = useState<{ dragging: boolean; vx: number; vy: number; dir: ArcadeDirection | null }>({
+    dragging: false,
+    vx: 0,
+    vy: 0,
+    dir: null,
+  });
+  const [joystickHoverHint, setJoystickHoverHint] = useState(false);
+  const [joystickNudge, setJoystickNudge] = useState(false);
+  const keyStickTimerRef = useRef<number | null>(null);
+  const hoverHintTimerRef = useRef<number | null>(null);
+  const hoverNudgeTimerRef = useRef<number | null>(null);
+  const joystickCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    joystickCleanupRef.current?.();
+    if (keyStickTimerRef.current !== null) window.clearTimeout(keyStickTimerRef.current);
+    if (hoverHintTimerRef.current !== null) window.clearTimeout(hoverHintTimerRef.current);
+    if (hoverNudgeTimerRef.current !== null) window.clearTimeout(hoverNudgeTimerRef.current);
+  }, []);
+
+  const clearHoverInvite = useCallback(() => {
+    if (hoverHintTimerRef.current !== null) {
+      window.clearTimeout(hoverHintTimerRef.current);
+      hoverHintTimerRef.current = null;
+    }
+    if (hoverNudgeTimerRef.current !== null) {
+      window.clearTimeout(hoverNudgeTimerRef.current);
+      hoverNudgeTimerRef.current = null;
+    }
+    setJoystickHoverHint(false);
+    setJoystickNudge(false);
+  }, []);
+
+  const launchEasterEgg = useCallback((initialDir?: ArcadeDirection) => {
+    clearHoverInvite();
+    setWiped(true);
+    setEasterEggActive(prev => {
+      if (!prev) triggerWipeBeam();
+      return true;
+    });
+    if (initialDir) {
+      setDirectionSignal(prev => ({ dir: initialDir, seq: (prev?.seq ?? 0) + 1 }));
+      setJoystickState(prev => ({ ...prev, dir: initialDir }));
+    }
+  }, [clearHoverInvite, triggerWipeBeam]);
+
+  const exitEasterEgg = useCallback(() => {
+    setEasterEggActive(false);
+    triggerWipeBeam();
+  }, [triggerWipeBeam]);
+
+  const handleKeyFeedback = useCallback((dir: ArcadeDirection) => {
+    const vec: Record<ArcadeDirection, { vx: number; vy: number }> = {
+      left: { vx: -19, vy: 0 },
+      right: { vx: 19, vy: 0 },
+      up: { vx: 0, vy: -19 },
+      down: { vx: 0, vy: 19 },
+    };
+    const { vx, vy } = vec[dir];
+    setJoystickState({ dragging: false, vx, vy, dir });
+    if (keyStickTimerRef.current !== null) window.clearTimeout(keyStickTimerRef.current);
+    keyStickTimerRef.current = window.setTimeout(() => {
+      setJoystickState(prev => (prev.dragging ? prev : { ...prev, vx: 0, vy: 0 }));
+      keyStickTimerRef.current = null;
+    }, 240);
+  }, []);
+
+  // Secret gamer trigger: while Explore hero is settled and no input/dialog/menu is open, Arrow keys boot Neon Chomp
+  useEffect(() => {
+    if (!playing || !wiped || easterEggActive) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      let dir: ArcadeDirection | null = null;
+      if (event.key === 'ArrowUp') dir = 'up';
+      else if (event.key === 'ArrowDown') dir = 'down';
+      else if (event.key === 'ArrowLeft') dir = 'left';
+      else if (event.key === 'ArrowRight') dir = 'right';
+      if (!dir) return;
+      event.preventDefault();
+      launchEasterEgg(dir);
+      handleKeyFeedback(dir);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [easterEggActive, handleKeyFeedback, launchEasterEgg, playing, wiped]);
+
+  // Keep cabinet steady (no 3D parallax wobble) while playing the CRT easter egg
+  useEffect(() => {
+    if (easterEggActive && sceneRef.current) {
+      sceneRef.current.style.setProperty('--scene-px', '0px');
+      sceneRef.current.style.setProperty('--scene-py', '0px');
+      sceneRef.current.style.setProperty('--scene-rx', '0deg');
+      sceneRef.current.style.setProperty('--scene-ry', '0deg');
+    }
+    if (!easterEggActive) {
+      joystickCleanupRef.current?.();
+      setJoystickState({ dragging: false, vx: 0, vy: 0, dir: null });
+    }
+  }, [easterEggActive]);
+
+  const sendDirection = useCallback((dir: ArcadeDirection) => {
+    launchEasterEgg(dir);
+  }, [launchEasterEgg]);
+
+  const handleJoystickPointerEnter = () => {
+    if (easterEggActive || !wiped) return;
+    clearHoverInvite();
+    hoverHintTimerRef.current = window.setTimeout(() => {
+      hoverHintTimerRef.current = null;
+      setJoystickHoverHint(true);
+      setJoystickNudge(true);
+      hoverNudgeTimerRef.current = window.setTimeout(() => {
+        hoverNudgeTimerRef.current = null;
+        setJoystickNudge(false);
+      }, 280);
+    }, 350);
+  };
+
+  const handleJoystickPointerLeave = () => {
+    clearHoverInvite();
+  };
+
+  const handleJoystickPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    joystickCleanupRef.current?.();
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+
+    // Leashed analog anchor: steers past 10px, and leashes at 32px so rapid direction reversals feel effortless
+    const anchor = {
+      x: event.clientX,
+      y: event.clientY,
+      lastDir: null as ArcadeDirection | null,
+    };
+
+    const emitDir = (dir: ArcadeDirection, vx: number, vy: number) => {
+      if (dir !== anchor.lastDir) {
+        anchor.lastDir = dir;
+        sendDirection(dir);
+      }
+      setJoystickState({ dragging: true, vx, vy, dir });
+    };
+
+    // Clicking an outer quadrant of the stick also steers immediately (4-way D-pad fallback)
+    const tapDx = event.clientX - cx;
+    const tapDy = event.clientY - cy;
+    const tapLen = Math.hypot(tapDx, tapDy);
+    if (tapLen > 16) {
+      const tapDir: ArcadeDirection = Math.abs(tapDx) >= Math.abs(tapDy)
+        ? (tapDx > 0 ? 'right' : 'left')
+        : (tapDy > 0 ? 'down' : 'up');
+      const clampedScale = Math.min(18, tapLen) / tapLen;
+      emitDir(tapDir, tapDx * clampedScale, tapDy * clampedScale);
+    } else {
+      launchEasterEgg();
+      setJoystickState(prev => ({ ...prev, dragging: true, vx: 0, vy: 0 }));
+    }
+
+    const onWindowMove = (moveEvent: globalThis.PointerEvent) => {
+      const dx = moveEvent.clientX - anchor.x;
+      const dy = moveEvent.clientY - anchor.y;
+      const len = Math.hypot(dx, dy);
+
+      // Leash anchor at 32px so sliding from Right -> Up or Left -> Down turns immediately
+      if (len > 32) {
+        anchor.x = moveEvent.clientX - (dx / len) * 32;
+        anchor.y = moveEvent.clientY - (dy / len) * 32;
+      }
+
+      const clampedScale = len > 20 ? 20 / len : 1;
+      const vx = dx * clampedScale;
+      const vy = dy * clampedScale;
+
+      if (len >= 10) {
+        const dir: ArcadeDirection = Math.abs(dx) >= Math.abs(dy)
+          ? (dx > 0 ? 'right' : 'left')
+          : (dy > 0 ? 'down' : 'up');
+        emitDir(dir, vx, vy);
+      } else {
+        setJoystickState(prev => ({ ...prev, dragging: true, vx, vy }));
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onWindowMove);
+      window.removeEventListener('pointerup', onWindowUp);
+      window.removeEventListener('pointercancel', onWindowUp);
+      joystickCleanupRef.current = null;
+    };
+
+    const onWindowUp = () => {
+      cleanup();
+      setJoystickState(prev => ({ ...prev, dragging: false, vx: 0, vy: 0 }));
+    };
+
+    window.addEventListener('pointermove', onWindowMove);
+    window.addEventListener('pointerup', onWindowUp);
+    window.addEventListener('pointercancel', onWindowUp);
+    joystickCleanupRef.current = cleanup;
+  };
+
+  const handleRemixEasterEgg = useCallback(() => {
+    setEasterEggActive(false);
+    const prompt = t('Build a retro neon maze chomp arcade game with glowing purple walls, power orbs, and chasing pixel drones');
+    onStartGame?.(prompt);
+  }, [onStartGame, t]);
+
+  useEffect(() => {
+    if (!active) setIdeasOpen(false);
+  }, [active]);
+
+  useEffect(() => () => {
+    if (nudgeTimerRef.current !== null) window.clearTimeout(nudgeTimerRef.current);
+    if (nudgeRafRef.current) window.cancelAnimationFrame(nudgeRafRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!ideasOpen) return;
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && promptWrapRef.current?.contains(target)) return;
+      setIdeasOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIdeasOpen(false);
+        promptInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [ideasOpen]);
+
+  const triggerEmptyPromptNudge = useCallback(() => {
+    if (nudgeTimerRef.current !== null) {
+      window.clearTimeout(nudgeTimerRef.current);
+      nudgeTimerRef.current = null;
+    }
+    if (nudgeRafRef.current) {
+      window.cancelAnimationFrame(nudgeRafRef.current);
+      nudgeRafRef.current = 0;
+    }
+    setEmptyNudge(false);
+    nudgeRafRef.current = window.requestAnimationFrame(() => {
+      nudgeRafRef.current = 0;
+      setEmptyNudge(true);
+      nudgeTimerRef.current = window.setTimeout(() => {
+        setEmptyNudge(false);
+        nudgeTimerRef.current = null;
+      }, 780);
+    });
+  }, []);
+
+  const handleSelectStarterIdea = useCallback((prompt: string) => {
+    setIdeasOpen(false);
+    setEmptyNudge(false);
+    setPromptValue('');
+    onStartGame?.(prompt);
+  }, [onStartGame]);
+
+  const handleSurpriseIdea = useCallback(() => {
+    const count = HERO_SURPRISE_PROMPT_KEYS.length;
+    let idx = Math.floor(Math.random() * count);
+    if (count > 1 && idx === lastSurpriseIdxRef.current) {
+      idx = (idx + 1) % count;
+    }
+    lastSurpriseIdxRef.current = idx;
+    const promptKey = HERO_SURPRISE_PROMPT_KEYS[idx] ?? HERO_SURPRISE_PROMPT_KEYS[0];
+    handleSelectStarterIdea(t(promptKey));
+  }, [handleSelectStarterIdea, t]);
+
+  const handleBrowseStudio = useCallback(() => {
+    setIdeasOpen(false);
+    setEmptyNudge(false);
+    if (onOpenGameStudio) {
+      onOpenGameStudio();
+    } else {
+      onStartGame?.(undefined);
+    }
+  }, [onOpenGameStudio, onStartGame]);
+
+  const handlePromptSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = promptValue.trim();
+    if (!trimmed) {
+      if (promptValue) setPromptValue('');
+      promptInputRef.current?.focus();
+      setIdeasOpen(true);
+      triggerEmptyPromptNudge();
+      return;
+    }
+    setIdeasOpen(false);
+    setEmptyNudge(false);
+    setPromptValue('');
+    onStartGame?.(trimmed);
+  };
+
   const copy = resolveExploreHeroCopy(t);
-
-  const collapsedEditorialScale = collapsedHeight !== null
-    ? Math.min(0.96, Math.max(0.78, (collapsedHeight - 36) / 480))
-    : 0.94;
-
-  const heroClassName = collapsed ? `${styles.hero} ${styles.heroCollapsed}` : styles.hero;
+  const activeChannel = ARCADE_CHANNELS[channelIdx] ?? ARCADE_CHANNELS[0];
+  const instantMode = startedInstant || magi2ModalOpen;
 
   return (
     <section
       ref={heroRef}
-      className={heroClassName}
+      className={styles.hero}
       data-bf-hero="true"
+      data-arcade-hero="yearend-purple"
+      data-hardware="arcade"
       data-script={script}
       data-intro-active={introActivated ? 'true' : 'false'}
+      data-animating-intro={!instantMode ? 'true' : 'false'}
       data-playing={playing ? 'true' : 'false'}
       data-collapsed={collapsed ? 'true' : 'false'}
-      data-instant={startedCollapsed ? 'true' : undefined}
-      data-curtain={collapsed || scrolledPastIntro ? 'open' : 'closed'}
+      data-instant={instantMode ? 'true' : undefined}
+      data-ui={uiVisible ? 'visible' : 'hidden'}
+      data-curtain={uiVisible ? 'open' : 'closed'}
       aria-label={copy.sectionLabel}
-      onPointerEnter={handlePointerEnter}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      style={
-        {
-          '--corridor-perspective': `${geometry.perspective}px`,
-          '--corridor-tile-z': `${geometry.tileZ}px`,
-          '--corridor-cols': `${geometry.topCols}`,
-          '--corridor-rows': `${SIDE_ROWS}`,
-          ...(collapsedHeight !== null ? { '--hero-collapsed-height': `${collapsedHeight}px` } : {}),
-          '--hero-collapsed-scale': collapsedEditorialScale.toFixed(3),
-        } as CSSProperties
-      }
     >
-      <CorridorStage
-        rings={rings}
-        stageRef={stageRef}
-        cameraRef={cameraRef}
-        ringRefs={ringRefs}
-        wallRefs={wallRefs}
-        onTileHoverChange={handleTileHoverChange}
-      />
+      <div className={styles.arcadeAmbient} aria-hidden="true" />
 
-      <div className={styles.stageGlow} aria-hidden="true" />
-      <div className={styles.voidVignette} aria-hidden="true" />
+      {/* Atmospheric deep-space starfield & cosmic dust haze flanking the tapering arcade cabinet */}
+      <div className={styles.cosmosBackdrop} aria-hidden="true">
+        <svg
+          className={styles.cosmosSvg}
+          viewBox="0 0 1440 640"
+          preserveAspectRatio="xMidYMid slice"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            <radialGradient id="bfNebulaLeft" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#6d4eff" stopOpacity="0.14" />
+              <stop offset="48%" stopColor="#3b1d7a" stopOpacity="0.06" />
+              <stop offset="100%" stopColor="#050507" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="bfNebulaRight" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.16" />
+              <stop offset="46%" stopColor="#4c1d95" stopOpacity="0.07" />
+              <stop offset="100%" stopColor="#050507" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="bfStarGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.52" />
+              <stop offset="45%" stopColor="#c4b5fd" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#c4b5fd" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="bfMeteorFineL" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+              <stop offset="72%" stopColor="#d8ccff" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0.72" />
+            </linearGradient>
+            <linearGradient id="bfMeteorFineR" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+              <stop offset="70%" stopColor="#c7b8ff" stopOpacity="0.26" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0.68" />
+            </linearGradient>
+          </defs>
 
-      <div className={styles.editorial}>
-        <div className={styles.kicker} lang="en">
-          <span className={styles.kickerText}>{copy.campaign}</span>
+          {/* Subtle long-exposure cosmic nebula dust clouds in deep space */}
+          <ellipse cx="110" cy="175" rx="230" ry="155" transform="rotate(-18 110 175)" fill="url(#bfNebulaLeft)" />
+          <ellipse cx="1330" cy="185" rx="245" ry="165" transform="rotate(16 1330 185)" fill="url(#bfNebulaRight)" />
+
+          {/* Optical diffraction halos on the 4 brightest distant stars */}
+          <g className={styles.cosmosStarsTwinkle}>
+            <circle cx="96" cy="58" r="5.5" fill="url(#bfStarGlow)" />
+            <circle cx="184" cy="154" r="6.5" fill="url(#bfStarGlow)" />
+            <circle cx="1246" cy="118" r="6.5" fill="url(#bfStarGlow)" />
+            <circle cx="1318" cy="34" r="5.5" fill="url(#bfStarGlow)" />
+          </g>
+
+          {/* Multi-depth pinpoint starfield */}
+          <g className={styles.cosmosStarsSlow}>
+            {COSMOS_STARS.filter(star => star.layer === 0).map((star, i) => (
+              <circle key={`s0-${i}`} cx={star.x} cy={star.y} r={star.r} fill={star.c} opacity={star.o} />
+            ))}
+          </g>
+          <g className={styles.cosmosStarsTwinkle}>
+            {COSMOS_STARS.filter(star => star.layer === 1).map((star, i) => (
+              <circle key={`s1-${i}`} cx={star.x} cy={star.y} r={star.r} fill={star.c} opacity={star.o} />
+            ))}
+          </g>
+
+          {/* Two hair-thin optical shooting star filaments */}
+          <g className={styles.cosmosMeteors}>
+            <line x1="66" y1="36" x2="152" y2="118" stroke="url(#bfMeteorFineL)" strokeWidth="0.9" strokeLinecap="round" />
+            <circle cx="152" cy="118" r="1.2" fill="#ffffff" opacity="0.72" />
+            <line x1="1256" y1="42" x2="1338" y2="120" stroke="url(#bfMeteorFineR)" strokeWidth="0.85" strokeLinecap="round" />
+            <circle cx="1338" cy="120" r="1.15" fill="#f5f3ff" opacity="0.68" />
+          </g>
+        </svg>
+      </div>
+
+      {/* Aspect-Locked Wide-Angle Modern Console Stage */}
+      <div className={styles.arcadeStage}>
+        <div className={styles.arcadeCamera}>
+          <div ref={sceneRef} className={styles.arcadeScene}>
+            <img
+              className={styles.arcadePlate}
+              src={easterEggActive || joystickHoverHint ? arcadeCleanPlate : modernArcadeShellPlate}
+              alt=""
+              draggable={false}
+              decoding="async"
+            />
+
+            {/* Exact normalized silhouette clip for foreground hands & crimson joystick so CRT flashes stay physically behind them */}
+            <svg className={styles.arcadeHandsClipDef} aria-hidden="true" width="0" height="0" focusable="false">
+              <defs>
+                <clipPath id="bfArcadeHandsClip" clipPathUnits="objectBoundingBox">
+                  {/* Left hand + crimson joystick ball-top */}
+                  <path d="M 0.16 0.60 C 0.195 0.585 0.228 0.576 0.262 0.574 C 0.278 0.573 0.290 0.578 0.300 0.594 C 0.311 0.612 0.319 0.634 0.324 0.656 C 0.326 0.668 0.323 0.677 0.318 0.682 C 0.325 0.698 0.331 0.718 0.331 0.731 C 0.330 0.740 0.323 0.743 0.314 0.741 C 0.318 0.754 0.320 0.768 0.318 0.785 L 0.16 0.785 Z" />
+                  {/* Right hand + index/middle fingers */}
+                  <path d="M 0.82 0.625 C 0.790 0.618 0.766 0.611 0.745 0.612 C 0.728 0.614 0.714 0.626 0.701 0.646 C 0.688 0.666 0.677 0.692 0.668 0.720 C 0.662 0.738 0.660 0.752 0.661 0.764 L 0.672 0.764 C 0.680 0.754 0.688 0.740 0.696 0.728 C 0.701 0.722 0.704 0.724 0.704 0.736 L 0.704 0.785 L 0.82 0.785 Z" />
+                </clipPath>
+              </defs>
+            </svg>
+
+            {/* Luminous Lavender-Orchid CRT Screen */}
+            <div
+              className={styles.crtPurpleScreen}
+              data-arcade-hero-control="true"
+              data-wiped={wiped ? 'true' : 'false'}
+              role="button"
+              tabIndex={0}
+              title={copy.crtScreenTitle}
+              aria-label={copy.crtScreenTitle}
+              onClick={handleCrtActivate}
+              onKeyDown={handleCrtKeyDown}
+              onMouseEnter={() => setCrtHovered(true)}
+              onMouseLeave={() => setCrtHovered(false)}
+            >
+              {/* Layer 1: Pure cinema title card — LET'S PLAY A GAME */}
+              <div className={styles.crtIntroScreen} aria-hidden={wiped}>
+                <div className={`${styles.pixelWordStack} ${styles.crtIntroWordStack}`} lang="en">
+                  <span className={`${styles.crtDisplayLine} ${styles.crtIntroLineLead}`}>LET&apos;S PLAY</span>
+                  <span className={`${styles.crtDisplayLine} ${styles.crtDisplayLineSecondary} ${styles.crtIntroLineHero}`}>A GAME</span>
+                </div>
+              </div>
+
+              {/* Layer 2: Active Year-End Channel + Live Millisecond Countdown */}
+              {!easterEggActive && (
+                <div className={styles.crtMainScreen}>
+                  <span className={styles.crtTopMeta}>
+                    <span className={styles.crtMetaLabel}>{t(activeChannel.subKey)}</span>
+                    <span className={styles.crtMetaSep} aria-hidden="true" />
+                    <ArcadeCountdown playing={playing} onExpire={onExpire} />
+                  </span>
+                  <div
+                    key={activeChannel.id}
+                    className={styles.pixelWordStack}
+                    data-channel-swap={hasSwitchedChannel ? 'true' : undefined}
+                    lang="en"
+                  >
+                    {renderDisplayLines(activeChannel.l1, activeChannel.l2)}
+                  </div>
+                  <a
+                    className={styles.crtDashedStart}
+                    data-arcade-hero-control="true"
+                    href={pricingHref}
+                    title={copy.primaryCta}
+                    {...pricingLinkTargetProps()}
+                    onClick={event => {
+                      event.stopPropagation();
+                      claimOffer(event);
+                    }}
+                    onAuxClick={event => {
+                      event.stopPropagation();
+                      if (event.button === 1) claimOffer(event);
+                    }}
+                    onKeyDown={event => event.stopPropagation()}
+                    lang="en"
+                  >
+                    ▶ START
+                  </a>
+                </div>
+              )}
+
+              {/* Layer 3: Playable Neon Chomp Arcade Easter Egg inside the CRT glass */}
+              {easterEggActive && (
+                <ArcadeNeonChompGame
+                  directionSignal={directionSignal}
+                  pricingHref={pricingHref}
+                  pricingLinkProps={pricingLinkTargetProps()}
+                  onClaimOffer={claimOffer}
+                  onRemixGame={handleRemixEasterEgg}
+                  onExit={exitEasterEgg}
+                  onKeyFeedback={handleKeyFeedback}
+                />
+              )}
+
+              <div className={styles.crtIgnitionFlash} aria-hidden="true" />
+              <div className={styles.crtBeam} aria-hidden="true" />
+              <div
+                className={wipeSweeping ? `${styles.crtWipeBeam} ${styles.crtWipeBeamSweeping}` : styles.crtWipeBeam}
+                aria-hidden="true"
+              />
+            </div>
+
+            {/* Foreground hands & crimson joystick rendered ABOVE the CRT screen.
+                During Neon Chomp (or subtle hover invite), left hand + crimson joystick articulates in real time. */}
+            {easterEggActive || joystickHoverHint ? (
+              <>
+                <img
+                  className={styles.arcadeLeftRigLayer}
+                  data-dragging={joystickState.dragging ? 'true' : undefined}
+                  src={arcadeLeftRig}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  decoding="async"
+                  style={{
+                    transform: (() => {
+                      if (!easterEggActive && joystickNudge) {
+                        return 'translate3d(2px, 0px, 0) rotate(2.8deg)';
+                      }
+                      const nx = Math.max(-1, Math.min(1, joystickState.vx / 20));
+                      const ny = Math.max(-1, Math.min(1, joystickState.vy / 20));
+                      const rot = (nx * 10.5).toFixed(2);
+                      const tx = (nx * 6).toFixed(1);
+                      const ty = (ny * 8.5).toFixed(1);
+                      const sx = (1 + ny * 0.024).toFixed(4);
+                      const sy = (1 + ny * 0.056).toFixed(4);
+                      return `translate3d(${tx}px, ${ty}px, 0) rotate(${rot}deg) scale(${sx}, ${sy})`;
+                    })(),
+                  }}
+                />
+                <img
+                  className={styles.arcadeRightHandLayer}
+                  src={arcadeRightHand}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                  decoding="async"
+                />
+              </>
+            ) : (
+              <img
+                className={styles.arcadeHandsFront}
+                src={modernArcadeShellPlate}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                decoding="async"
+              />
+            )}
+
+            {/* Pure transparent joystick hotspot directly over the crimson joystick (joystick-only control) */}
+            <Button
+              variant="plain"
+              type="button"
+              className={styles.arcadeJoystickHotspot}
+              data-arcade-easter-joystick="true"
+              data-easter-playing={easterEggActive ? 'true' : 'false'}
+              data-dragging={joystickState.dragging ? 'true' : 'false'}
+              title={t('Nudge or drag joystick to play Neon Chomp')}
+              aria-label={t('Nudge or drag joystick to play Neon Chomp')}
+              onPointerEnter={handleJoystickPointerEnter}
+              onPointerLeave={handleJoystickPointerLeave}
+              onPointerDown={handleJoystickPointerDown}
+            />
+
+            {/* Whisper-quiet hover invite label right below the joystick base (hidden at rest & while playing) */}
+            <span
+              className={styles.arcadeJoystickInvite}
+              data-visible={joystickHoverHint && !easterEggActive ? 'true' : 'false'}
+              aria-hidden="true"
+            >
+              {t('Nudge joystick to play')}
+            </span>
+          </div>
         </div>
+      </div>
 
-        <h2 className={styles.headline}>
-          <span className={styles.serifDisplay} lang="en">
-            <span className={styles.serifRoman}>{copy.serifLead}</span>
-            <em className={styles.serifItalic}>{copy.serifItalic}</em>
-          </span>
-          <span className={styles.cnHeadline}>{keepModelNamesTogether(copy.cnHeadline)}</span>
+      <div className={styles.arcadeVignette} aria-hidden="true" />
+
+      {/* Simplified Airy Lower Control Deck */}
+      <div className={styles.arcadeDeckOverlay} data-ideas-open={ideasOpen ? 'true' : undefined}>
+        <h2
+          key={activeChannel.id}
+          className={styles.orchidHeadline}
+          data-channel-swap={hasSwitchedChannel ? 'true' : undefined}
+        >
+          {renderFormattedHeadline(t(activeChannel.headlineKey))}
         </h2>
 
-        <BlackFridayCountdown playing={playing} skipIntro={startedCollapsed || collapsed} onExpire={onExpire} />
-
-        <p className={styles.metaLine}>
-          <span className={styles.metaGroup}>
-            {copy.modalities.map((item, idx) => (
-              <span key={item} className={styles.metaItem}>
-                {idx > 0 && <span className={styles.metaBar} aria-hidden="true" />}
-                <span>{keepModelNamesTogether(item)}</span>
-              </span>
-            ))}
-          </span>
-          {copy.offerNote && <span>{copy.offerNote}</span>}
-        </p>
-
-        <div className={styles.actions}>
+        <div className={styles.actionStrip}>
           <a
-            className={styles.ctaBeam}
+            className={styles.arcadeCta}
+            data-arcade-hero-control="true"
             href={pricingHref}
             {...pricingLinkTargetProps()}
             onClick={claimOffer}
             onAuxClick={event => {
               if (event.button === 1) claimOffer(event);
             }}
-            onPointerEnter={() => setCtaEngaged(true)}
-            onPointerLeave={() => setCtaEngaged(false)}
-            onFocus={() => setCtaEngaged(true)}
-            onBlur={() => setCtaEngaged(false)}
           >
-            <span className={styles.ctaBeamInner}>
-              <span>{copy.primaryCta}</span>
-            </span>
+            <span>{copy.primaryCta}</span>
           </a>
+
+          <div className={styles.arcadePromptWrap} ref={promptWrapRef}>
+            {ideasOpen && (
+              <div
+                className={styles.arcadeIdeasStrip}
+                data-hero-ideas-popover="true"
+                role="region"
+                aria-label={t('Game starter ideas')}
+              >
+                <div className={styles.arcadeIdeasChips}>
+                  {HERO_STARTER_IDEAS.map(idea => (
+                    <Button
+                      key={idea.id}
+                      variant="plain"
+                      type="button"
+                      className={styles.arcadeIdeaChip}
+                      data-hero-idea={idea.id}
+                      onClick={() => handleSelectStarterIdea(t(idea.promptKey))}
+                    >
+                      {t(idea.labelKey)}
+                    </Button>
+                  ))}
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className={`${styles.arcadeIdeaChip} ${styles.arcadeIdeaChipSurprise}`}
+                    data-hero-idea="surprise"
+                    onClick={handleSurpriseIdea}
+                  >
+                    <span aria-hidden="true">✦</span>
+                    <span>{t('Random idea')}</span>
+                  </Button>
+                </div>
+                {onOpenGameStudio && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className={styles.arcadeIdeasStudioLink}
+                    data-hero-ideas-studio="true"
+                    onClick={handleBrowseStudio}
+                  >
+                    <span>{t('Game Studio')}</span>
+                    <span aria-hidden="true">→</span>
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <form
+              className={styles.arcadePromptForm}
+              data-empty-nudge={emptyNudge ? 'true' : undefined}
+              data-ideas-open={ideasOpen ? 'true' : undefined}
+              onSubmit={handlePromptSubmit}
+            >
+              <input
+                ref={promptInputRef}
+                className={styles.arcadePromptInput}
+                type="text"
+                value={promptValue}
+                onChange={event => {
+                  const next = event.target.value;
+                  setPromptValue(next);
+                  if (next.trim() && ideasOpen) setIdeasOpen(false);
+                }}
+                onFocus={() => setPromptFocused(true)}
+                onBlur={() => setPromptFocused(false)}
+                placeholder={copy.promptPlaceholder}
+                aria-label={copy.promptPlaceholder}
+              />
+              <Button
+                className={styles.arcadePromptGo}
+                variant="plain"
+                data-arcade-hero-control="true"
+                type="submit"
+              >
+                {copy.promptSubmit}
+              </Button>
+            </form>
+          </div>
         </div>
       </div>
-
-      <Button
-        type="button"
-        variant="plain"
-        data-bf-hero-scroll="true"
-        className={styles.scrollHint}
-        aria-label={copy.scrollHintAria}
-        tabIndex={collapsed ? -1 : 0}
-        aria-hidden={collapsed}
-        onClick={triggerCollapse}
-      >
-        <span className={styles.scrollHairline} />
-      </Button>
     </section>
   );
 }

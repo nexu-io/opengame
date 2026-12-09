@@ -72,9 +72,11 @@ function ModelHubCard({ hub, onOpen }: { hub: ModelHubCardMeta; onOpen: () => vo
 }
 
 /** The landscape home page: the campaign hero beside the Agent entry, the model hubs, then the model grid. */
-export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel }: {
+export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, active, onExpireCampaign, onMarkHeroCheckoutReturn, onMarkGridCheckoutReturn, onOpenModelHub, onOpenAgent, onOpenModel }: {
   /** The Black Friday hero shows while the campaign runs and the visitor has not dismissed it. */
   showCampaignHero: boolean;
+  /** When Explore renders the full-bleed Year-End arcade hero above HomeLanding, omit the duplicate top hero row. */
+  heroRenderedExternally?: boolean;
   active: boolean;
   onExpireCampaign: () => void;
   onMarkHeroCheckoutReturn?: (entryId: string) => void;
@@ -89,17 +91,19 @@ export function HomeLanding({ showCampaignHero, active, onExpireCampaign, onMark
 
   return (
     <div className="om-home-landing">
-      <div className="om-home-row om-home-row-hero" data-campaign={showCampaignHero || undefined}>
-        {showCampaignHero && <div className="om-home-campaign">
-          <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
-        </div>}
-        <AgentCard onSubmit={handoff => {
-          // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
-          track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
-          queueSuperAgentHandoff(handoff);
-          onOpenAgent();
-        }} />
-      </div>
+      {!heroRenderedExternally && (
+        <div className="om-home-row om-home-row-hero" data-campaign={showCampaignHero || undefined}>
+          {showCampaignHero && <div className="om-home-campaign">
+            <ExploreBlackFridayHero active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkHeroCheckoutReturn} />
+          </div>}
+          <AgentCard onSubmit={handoff => {
+            // nav_target must be a hyphenated slug: an event with an invalid field is dropped whole.
+            track({ ...slugField('studio_id', handoff.mode ?? 'agent'), nav_target: 'super-agent' } as Record<string, string>);
+            queueSuperAgentHandoff(handoff);
+            onOpenAgent();
+          }} />
+        </div>
+      )}
       <HorizontalRail
         label="Models"
         viewportClassName="om-home-studios-viewport"

@@ -19,7 +19,6 @@ vi.mock('./ExploreTemplates', () => ({
 }));
 vi.mock('../design/scenes/ExploreDesignSection', () => ({ ExploreDesignSection: () => null }));
 
-import { BLACK_FRIDAY_CORRIDOR_ARTWORKS } from './blackFridayCorridorArtworks';
 import { ExploreBlackFridaySpotlight } from './ExploreBlackFridaySpotlight';
 import { ExploreStudios } from './ExploreStudios';
 
@@ -52,7 +51,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderExplore(onModelHub = vi.fn()) {
+function renderExplore(
+  onModelHub = vi.fn(),
+  onBuildGameInSuperAgent = vi.fn(),
+  onOpenGameStudio = vi.fn(),
+) {
   function ExploreTestPage() {
     const filters = { community: null, medium: null };
     const campaign = useExploreCampaign(filters);
@@ -75,12 +78,14 @@ function renderExplore(onModelHub = vi.fn()) {
           onCreators={vi.fn()}
           onMcp={vi.fn()}
           onStartScenario={vi.fn()}
+          onOpenGameStudio={onOpenGameStudio}
+          onBuildGameInSuperAgent={onBuildGameInSuperAgent}
         />
       </WorkspaceChromeContext.Provider>
     </I18nProvider>;
   }
   act(() => root.render(<ExploreTestPage />));
-  return { onModelHub };
+  return { onModelHub, onBuildGameInSuperAgent, onOpenGameStudio };
 }
 
 /** Home lazy-loads its landing; wait for it (real timeouts, only Date and intervals are faked). */
@@ -90,7 +95,7 @@ async function waitForHome() {
   }
   expect(container.querySelector('.om-home-landing')).not.toBeNull();
 }
-const heroRow = () => container.querySelector<HTMLElement>('.om-home-row-hero')!;
+const heroRow = () => container.querySelector<HTMLElement>('.om-home-row-hero');
 
 it('keeps home without the campaign hero before 2026-11-25 20:00 +08:00', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
@@ -99,28 +104,29 @@ it('keeps home without the campaign hero before 2026-11-25 20:00 +08:00', async 
   await waitForHome();
 
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
-  expect(container.querySelector('.om-home-campaign')).toBeNull();
+  expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
   // The Agent card has the first row to itself.
-  expect(heroRow().hasAttribute('data-campaign')).toBe(false);
-  expect([...heroRow().children].map(node => node.className)).toEqual([expect.stringContaining('om-home-agent')]);
+  expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
+  expect([...(heroRow()?.children ?? [])].map(node => node.className)).toEqual([expect.stringContaining('om-home-agent')]);
 });
 
-it('shows the Black Friday hero on home during the campaign window and opens the Seedance / GPT Image hubs from the model cards', async () => {
+it('shows the full-bleed Year-End arcade hero and Hot Games Bento rail during the campaign window while preserving Home model hub cards', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
   const { onModelHub } = renderExplore();
   await waitForHome();
 
-  // The hero sits in the first row's left cell, beside the Agent card.
-  expect(heroRow().getAttribute('data-campaign')).toBe('true');
-  expect(heroRow().querySelector('.om-home-campaign [data-bf-hero]')).not.toBeNull();
-  expect(heroRow().querySelector('.om-home-agent')).not.toBeNull();
+  // Full-bleed Year-End arcade hero + Hot Games Bento rail take the top slot without a duplicate Agent card row.
+  const hero = container.querySelector<HTMLElement>('[data-bf-hero]');
+  expect(hero).not.toBeNull();
+  expect(hero?.getAttribute('data-arcade-hero')).toBe('yearend-purple');
+  expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
+  expect(heroRow()).toBeNull();
 
   const seedanceCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!;
   const gptImageCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="gpt-image-2-6"]')!;
   expect(seedanceCard).not.toBeNull();
   expect(gptImageCard).not.toBeNull();
-  // Home model cards carry the hub's own title (the old spotlight card had its own copy).
   const { findModelHub } = await import('./modelHubs');
   expect(gptImageCard.textContent).toContain(findModelHub('gpt-image-2-6')!.title);
 
@@ -130,75 +136,130 @@ it('shows the Black Friday hero on home during the campaign window and opens the
   expect(onModelHub).toHaveBeenNthCalledWith(2, 'gpt-image-2-6');
 });
 
-it('removes the Black Friday hero from home right after 2026-12-11 23:59:59 +08:00', async () => {
+it('removes the Year-End arcade hero and restores the Agent card row right after the campaign ends', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_HERO_ENDS_AT - 1000);
   renderExplore();
   await waitForHome();
 
   expect(container.querySelector('[data-bf-hero]')).not.toBeNull();
-  expect(heroRow().getAttribute('data-campaign')).toBe('true');
+  expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
 
   await act(async () => { vi.advanceTimersByTime(1000); });
   expect(container.querySelector('[data-bf-hero]')).toBeNull();
-  expect(container.querySelector('.om-home-campaign')).toBeNull();
-  expect(heroRow().hasAttribute('data-campaign')).toBe(false);
-  expect(heroRow().querySelector('.om-home-agent')).not.toBeNull();
+  expect(container.querySelector('[data-bf-spotlight]')).toBeNull();
+  expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
+  expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
 });
 
-it('keeps the Black Friday 3D corridor artwork deck bounded to owned WebP/AVIF hub covers and lazy-loads deeper rings', async () => {
-  expect(BLACK_FRIDAY_CORRIDOR_ARTWORKS.length).toBeGreaterThanOrEqual(18);
-  expect(BLACK_FRIDAY_CORRIDOR_ARTWORKS.length).toBeLessThanOrEqual(24);
-  expect(new Set(BLACK_FRIDAY_CORRIDOR_ARTWORKS).size).toBe(BLACK_FRIDAY_CORRIDOR_ARTWORKS.length);
-  for (const src of BLACK_FRIDAY_CORRIDOR_ARTWORKS) {
-    expect(src).not.toMatch(/\.png(?:\?|$)/i);
-    expect(src).not.toContain('higgsfield.ai');
-    expect(src).not.toContain('/api/app-image');
-    expect(src).not.toContain('pbs.twimg.com');
-    if (/^https?:\/\//i.test(src)) {
-      expect(src).toMatch(/^https:\/\/releases\.open-design\.ai\//);
-    }
-  }
-
+it('cycles Year-End perk headlines on CRT click and hands off non-empty prompts to Game Super Agent', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
-  renderExplore();
+  const { onBuildGameInSuperAgent } = renderExplore();
   await waitForHome();
 
-  const hero = container.querySelector<HTMLElement>('[data-bf-hero]');
-  expect(hero?.getAttribute('data-playing')).toBe('true');
+  const hero = container.querySelector<HTMLElement>('[data-bf-hero]')!;
+  const crtScreen = hero.querySelector<HTMLElement>('[role="button"][tabindex="0"]')!;
+  expect(hero.getAttribute('data-playing')).toBe('true');
+  expect(hero.textContent).toContain('YEAR END');
+  expect(hero.textContent).toContain('60% OFF');
 
-  const corridorImgs = [...container.querySelectorAll<HTMLImageElement>('[data-bf-hero] [data-corridor-tile="art"] img')];
-  expect(corridorImgs.length).toBeGreaterThan(0);
-  expect(corridorImgs.some(img => img.getAttribute('loading') === 'eager')).toBe(true);
-  expect(corridorImgs.some(img => img.getAttribute('loading') === 'lazy')).toBe(true);
-  expect(corridorImgs.every(img => img.getAttribute('fetchpriority') === 'low')).toBe(true);
-  expect(new Set(corridorImgs.map(img => img.getAttribute('src'))).size).toBeLessThanOrEqual(24);
+  // First click settles intro wipe if not yet wiped; then step through channels 2, 3, and 4.
+  act(() => crtScreen.click());
+  if (!hero.textContent?.includes('生成图片')) {
+    act(() => crtScreen.click());
+  }
+  expect(hero.textContent).toContain('Nano Banana 3 生成图片');
+  act(() => crtScreen.click());
+  expect(hero.textContent).toContain('PLAY & REMIX');
+  act(() => crtScreen.click());
+  expect(hero.textContent).toContain('Go 低至 $7/月，Pro / Max / Ultra 低至 4 折 · 全工作室通用');
+
+  const input = hero.querySelector<HTMLInputElement>('input[type="text"]')!;
+  const form = hero.querySelector<HTMLFormElement>('form')!;
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(input, '像素横版闯关');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledWith('像素横版闯关');
 });
 
-it('does not schedule idle requestAnimationFrame loops in a visible ExploreBlackFridaySpotlight until edge-pan interaction', () => {
-  const OriginalIO = globalThis.IntersectionObserver;
-  const OriginalRO = globalThis.ResizeObserver;
-  let ioCallback: IntersectionObserverCallback | null = null;
-  let ioTarget: Element | null = null;
-  let roCallback: ResizeObserverCallback | null = null;
+it('keeps empty or whitespace Hero submit on Explore, focuses input, and reveals lightweight starter idea chips with a Game Studio link', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(BLACK_FRIDAY_HERO_STARTS_AT);
+  const { onBuildGameInSuperAgent, onOpenGameStudio } = renderExplore();
+  await waitForHome();
 
-  class MockIntersectionObserver {
-    constructor(cb: IntersectionObserverCallback) { ioCallback = cb; }
-    observe(target: Element) { ioTarget = target; }
-    unobserve() {}
-    disconnect() {}
-  }
-  class MockResizeObserver {
-    constructor(cb: ResizeObserverCallback) { roCallback = cb; }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
+  const input = container.querySelector<HTMLInputElement>('[data-bf-hero] input[type="text"]')!;
+  const form = container.querySelector<HTMLFormElement>('[data-bf-hero] form')!;
+  expect(input).not.toBeNull();
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
 
-  globalThis.IntersectionObserver = MockIntersectionObserver as unknown as typeof IntersectionObserver;
-  globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+  // Empty submit stays in place, focuses input, and opens starter ideas strip
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(onBuildGameInSuperAgent).not.toHaveBeenCalled();
+  expect(onOpenGameStudio).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input);
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
+
+  // Pressing Escape closes the strip and preserves input focus
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(document.activeElement).toBe(input);
+
+  // Whitespace-only submit clears input and reopens the strip
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(input, '   ');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(input.value).toBe('');
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).not.toBeNull();
+
+  // Clicking a starter chip closes the strip and launches Game Super Agent with that prompt
+  const platformerChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="pixel-platformer"]')!;
+  expect(platformerChip).not.toBeNull();
+  act(() => platformerChip.click());
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(1);
+  expect(onBuildGameInSuperAgent.mock.calls[0]?.[0]).toContain('像素');
+
+  // Reopen and click secondary Game Studio link
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  const studioLink = container.querySelector<HTMLButtonElement>('[data-hero-ideas-studio="true"]')!;
+  expect(studioLink).not.toBeNull();
+  act(() => studioLink.click());
+  expect(container.querySelector('[data-hero-ideas-popover="true"]')).toBeNull();
+  expect(onOpenGameStudio).toHaveBeenCalledTimes(1);
+
+  // Reopen and click Random idea chip
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  const surpriseChip = container.querySelector<HTMLButtonElement>('[data-hero-idea="surprise"]')!;
+  expect(surpriseChip).not.toBeNull();
+  act(() => surpriseChip.click());
+  expect(onBuildGameInSuperAgent).toHaveBeenCalledTimes(2);
+  expect(typeof onBuildGameInSuperAgent.mock.calls[1]?.[0]).toBe('string');
+  expect((onBuildGameInSuperAgent.mock.calls[1]?.[0] as string).length).toBeGreaterThan(5);
+});
+
+it('renders the Hot Games Bento rail without idle animation loops and opens Game Studio on card click', () => {
   const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+  const onOpenGame = vi.fn();
   try {
     act(() => root.render(
       <I18nProvider initialLocale="en">
@@ -209,61 +270,17 @@ it('does not schedule idle requestAnimationFrame loops in a visible ExploreBlack
           motionEditorDisabled={false}
           onOpenBlackFriday={vi.fn()}
           onModelHub={vi.fn()}
+          onOpenGame={onOpenGame}
         />
       </I18nProvider>,
     ));
 
-    const viewport = container.querySelector<HTMLDivElement>('.om-spotlight-edge-viewport')!;
-    const track = container.querySelector<HTMLDivElement>('.om-spotlight-edge-track')!;
-    expect(viewport).not.toBeNull();
-    expect(track).not.toBeNull();
-    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 1000 });
-    Object.defineProperty(viewport, 'scrollWidth', { configurable: true, value: 1800 });
-    Object.defineProperty(track, 'scrollWidth', { configurable: true, value: 1800 });
-    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      right: 1000,
-      width: 1000,
-      top: 0,
-      bottom: 400,
-      height: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    } as DOMRect);
-
-    act(() => {
-      roCallback?.([], {} as ResizeObserver);
-      ioCallback?.([{ isIntersecting: true, target: ioTarget! } as IntersectionObserverEntry], {} as IntersectionObserver);
-    });
     expect(rafSpy).not.toHaveBeenCalled();
-
-    act(() => {
-      viewport.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 950, pointerType: 'mouse' }));
-    });
-    expect(rafSpy).toHaveBeenCalledTimes(1);
+    const firstCard = container.querySelector<HTMLButtonElement>('[data-bf-spotlight] [data-scene="plants-vs-zombies"]')!;
+    expect(firstCard).not.toBeNull();
+    act(() => firstCard.click());
+    expect(onOpenGame).toHaveBeenCalledWith('plants-vs-zombies');
   } finally {
     rafSpy.mockRestore();
-    globalThis.IntersectionObserver = OriginalIO;
-    globalThis.ResizeObserver = OriginalRO;
   }
-});
-
-it('keeps the featured Motion Studio card still on hover', () => {
-  act(() => root.render(
-    <I18nProvider initialLocale="en">
-      <ExploreBlackFridaySpotlight
-        active
-        onNavigate={vi.fn()}
-        onOpenMotionEditor={vi.fn()}
-        motionEditorDisabled={false}
-        onOpenBlackFriday={vi.fn()}
-        onModelHub={vi.fn()}
-      />
-    </I18nProvider>,
-  ));
-  const card = container.querySelector<HTMLButtonElement>('[data-scene="motion"]')!;
-  act(() => card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(card.querySelector('img')).not.toBeNull();
-  expect(card.querySelector('video')).toBeNull();
 });

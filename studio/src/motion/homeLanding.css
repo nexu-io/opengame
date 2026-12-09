@@ -13,6 +13,23 @@
   background: var(--motion-bg);
   border-bottom: 1px solid var(--motion-border-subtle);
 }
+
+/* Pure pitch-black first-screen canvas & top bar on Explore when Year-End arcade hero is active */
+:where([data-motion-ui][data-theme='dark'], [data-motion-ui][data-motion-studio]:not([data-theme='paper'])):has(.om-explore-host:not([hidden]) [data-bf-hero='true']),
+:where([data-motion-ui][data-theme='dark'], [data-motion-ui][data-motion-studio]:not([data-theme='paper'])):has(.om-explore-host:not([hidden]) [data-bf-hero='true']) body {
+  background: var(--motion-yearend-arcade-shadow);
+}
+:where([data-motion-ui][data-theme='dark'], [data-motion-ui][data-motion-studio]:not([data-theme='paper'])):has(.om-explore-host:not([hidden]) [data-bf-hero='true']) .om-home-topnav {
+  background: var(--motion-yearend-arcade-shadow);
+  border-bottom-color: color-mix(in srgb, var(--motion-yearend-arcade-white) 8%, transparent);
+}
+:where([data-motion-ui][data-theme='dark'], [data-motion-ui][data-motion-studio]:not([data-theme='paper'])) .om-explore-host:not([hidden]):has([data-bf-hero='true']),
+:where([data-motion-ui][data-theme='dark'], [data-motion-ui][data-motion-studio]:not([data-theme='paper'])) .om-explore-host:not([hidden]):has([data-bf-hero='true']) .om-explore {
+  background: var(--motion-yearend-arcade-shadow);
+}
+.om-home-editorial-band {
+  padding-bottom: 0;
+}
 [data-desktop='true'] .om-home-topnav {
   -webkit-app-region: drag;
   user-select: none;
