@@ -28,6 +28,7 @@ export interface WebFallbackAnalyticsOptions {
   enabled?: boolean;
   endpoint?: string;
   spmA?: number;
+  scopeId?: string;
   environment?: 'prod' | 'test';
   captureRuntimeErrors?: boolean;
 }
@@ -95,6 +96,7 @@ export function buildWebFallbackSdkScript(options: WebFallbackSdkOptions = {}): 
       transport: hasTracertConfig ? 'tracert' : 'noop',
       enabled: options.analytics?.enabled !== false,
       gameId: options.gameId,
+      scopeId: options.analytics?.scopeId ?? options.gameId,
       publicationId: options.publicationId,
       publishVersion: options.publishVersion,
       channel: options.channel ?? 'web_publish',

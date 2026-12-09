@@ -129,6 +129,7 @@ function resolveTransport(
       transport: createTracertCollectorTransport({
         endpoint: options.endpoint,
         spmA: options.spmA,
+        scopeId: options.scopeId ?? options.gameId,
         globalScope: ctx.host,
         respectDoNotTrack: options.respectDoNotTrack,
         isExternalCallsSupported: externalCallsGate,

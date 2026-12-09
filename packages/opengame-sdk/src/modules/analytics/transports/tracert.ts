@@ -13,6 +13,7 @@
  */
 import {
   isDoNotTrackEnabled,
+  sanitizeScopeId,
   TRACERT_MAX_BATCH_BYTES,
   TRACERT_MAX_BATCH_EVENTS,
   TRACERT_MAX_ENVELOPE_BYTES,
@@ -30,6 +31,8 @@ import type {
 export interface TracertTransportOptions {
   endpoint: string;
   spmA: number;
+  /** Optional top-level `CollectRequest.scope_id` (sibling of `spmA`, e.g. `gameId` for UGC site `spmA: 5`). */
+  scopeId?: string;
   globalScope?: Record<string, unknown>;
   respectDoNotTrack?: boolean;
   isExternalCallsSupported?: () => boolean;
@@ -80,8 +83,17 @@ export function buildTracertEnvelope(
 export function partitionTracertEnvelopes(
   envelopes: readonly TracertCollectorEnvelope[],
   spmA: number,
+  scopeId?: string,
 ): TracertCollectorEnvelope[][] {
-  const wrapperOverhead = utf8ByteLength(JSON.stringify({ schema_version: 1, spmA, batch: [] }));
+  const cleanScopeId = sanitizeScopeId(scopeId);
+  const wrapperOverhead = utf8ByteLength(
+    JSON.stringify({
+      schema_version: 1,
+      spmA,
+      ...(cleanScopeId ? { scope_id: cleanScopeId } : {}),
+      batch: [],
+    }),
+  );
   const chunks: TracertCollectorEnvelope[][] = [];
   let current: TracertCollectorEnvelope[] = [];
   let currentBytes = wrapperOverhead;
@@ -122,6 +134,7 @@ function waitMs(ms: number): Promise<void> {
 export function createTracertCollectorTransport(options: TracertTransportOptions): AnalyticsTransport {
   const endpoint = options.endpoint.trim();
   const spmA = Math.floor(options.spmA);
+  const scopeId = sanitizeScopeId(options.scopeId);
   const scope = options.globalScope ?? (typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : {});
   const maxRetries = Math.max(0, Math.min(3, options.maxRetries ?? 2));
   const baseRetryDelayMs = Math.max(0, options.baseRetryDelayMs ?? 250);
@@ -177,6 +190,7 @@ export function createTracertCollectorTransport(options: TracertTransportOptions
     const payload: TracertCollectorBatchPayload = {
       schema_version: 1,
       spmA,
+      ...(scopeId ? { scope_id: scopeId } : {}),
       batch: chunk,
     };
     const body = JSON.stringify(payload);
@@ -242,7 +256,7 @@ export function createTracertCollectorTransport(options: TracertTransportOptions
         return { ok: false, dropped: true, circuitTripped, code: circuitTripped ? 'CIRCUIT_OPEN' : 'SUPPRESSED' };
       }
       const envelopes = events.map((ev) => buildTracertEnvelope(ev, meta));
-      const chunks = partitionTracertEnvelopes(envelopes, spmA);
+      const chunks = partitionTracertEnvelopes(envelopes, spmA, scopeId);
       let lastResult: AnalyticsSendResult = { ok: true };
       for (const chunk of chunks) {
         lastResult = await postChunk(chunk, Boolean(sendOpts?.urgent), true);
