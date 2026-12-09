@@ -842,6 +842,8 @@ function createApiFixture(overrides: {
     logger: SILENT_LOGGER,
     runtimeRoot: REPO_ROOT,
     library,
+    // This in-memory PostgreSQL fake does not model the `agent_turns` join behind the Motion soft lock.
+    resolveActiveAgentTurn: async () => null,
     ...overrides.deps,
   });
 
@@ -4437,6 +4439,7 @@ describe('Cloud API Entrypoint — Studio UI Wiring Parity (/preview/open, Works
     assert.deepEqual(await summary.json(), {
       projectId: statusBody.projectId, projectTitle: statusBody.projectTitle,
       sessionId: statusBody.sessionId, revision: statusBody.revision, exportJob: null,
+      activeAgentTurn: null,
     });
     assert.equal(load.mock.callCount(), 0);
     assert.equal(list.mock.callCount(), 0);
@@ -7798,4 +7801,73 @@ describe('Cloud Motion preview publication', () => {
       assert.equal(existsSync(path.join(dataDir, 'motion-share-snapshots', first.publication.versionId)), disk);
     });
   }
+});
+
+describe('Cloud API Entrypoint — Motion active-turn soft lock (OPEND-6424)', () => {
+  const createProject = async (app: ReturnType<typeof createApiFixture>['app'], title: string) => {
+    const response = await app.request('/motion-api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    assert.equal(response.status, 201);
+    return (await response.json()) as { projectId: string };
+  };
+  const callPhase1 = (app: ReturnType<typeof createApiFixture>['app'], name: string, args: Record<string, unknown>) =>
+    app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, arguments: args }),
+    });
+
+  it('rejects legacy motion_* write aliases while an agent turn is active', async () => {
+    const activeTurns = new Map<string, { chatId: string; state: 'running' | 'waiting' }>();
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: { resolveActiveAgentTurn: async (_auth, projectId) => activeTurns.get(projectId) ?? null },
+    });
+    const project = await createProject(app, 'Alias Soft Lock');
+    activeTurns.set(project.projectId, { chatId: 'chat-alias-1', state: 'running' });
+
+    for (const name of ['motion_edit_project', 'openmotion_edit_project']) {
+      const response = await callPhase1(app, name, { projectId: project.projectId, instruction: 'stale window' });
+      assert.equal(response.status, 409, name);
+      const body = (await response.json()) as { code: string; applied: boolean; details: { activeAgentTurn: unknown } };
+      assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', name);
+      assert.equal(body.applied, false, name);
+      assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-alias-1', state: 'running' }, name);
+    }
+
+    // Read-only tools keep working under the same alias normalization.
+    const read = await callPhase1(app, 'motion_get_project', { projectId: project.projectId });
+    assert.equal(read.status, 200);
+
+    activeTurns.clear();
+    const unlocked = await callPhase1(app, 'motion_edit_project', { projectId: project.projectId, instruction: 'window B' });
+    assert.notEqual(unlocked.status, 409);
+  });
+
+  it('fails closed with a retryable 503 when the active-turn lookup is unavailable', async () => {
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: {
+        resolveActiveAgentTurn: async () => {
+          throw new Error('connection terminated unexpectedly');
+        },
+      },
+    });
+    const project = await createProject(app, 'Unavailable Lookup');
+
+    const response = await callPhase1(app, 'motion_edit_project', { projectId: project.projectId, instruction: 'stale window' });
+    assert.equal(response.status, 503);
+    const body = (await response.json()) as { code: string; retryable: boolean; applied: boolean };
+    assert.equal(body.code, 'AGENT_TURN_CHECK_UNAVAILABLE');
+    assert.equal(body.retryable, true);
+    assert.equal(body.applied, false);
+
+    // Read-only status polling stays fail-open so the Studio keeps rendering.
+    const status = await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`);
+    assert.equal(status.status, 200);
+    assert.equal(((await status.json()) as { activeAgentTurn: unknown }).activeAgentTurn, null);
+  });
 });

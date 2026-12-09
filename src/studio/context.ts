@@ -19,6 +19,7 @@ import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
 import type { ActiveProjectAgentTurn } from '../services/agent-turns.ts';
+import { assertNoActiveMotionAgentTurn } from './agent-turn-lock.ts';
 import type { AssetNamesService } from '../services/asset-names-service.ts';
 import type { EventBusPort, HotTextCachePort, ProjectFilesService } from '../services/project-files-service.ts';
 import type { VersionHistoryService } from '../services/version-history-service.ts';
@@ -120,30 +121,18 @@ export function assertAuthAccess(
   }
 }
 
-/** Reject browser Studio writes while Super Agent holds an active turn on the project. */
+/**
+ * Reject browser Studio writes while Super Agent holds an active turn on the project.
+ * The lookup fails closed: an unverifiable lock state returns a retryable 503 instead of
+ * silently allowing an overwrite during a database timeout or migration mismatch.
+ */
 export async function assertNoActiveAgentTurn(
   deps: DisklessStudioDeps,
   auth: AuthContext,
   projectId: string,
 ): Promise<void> {
   if (auth.authMethod === 'pilot_turn' || !deps.resolveActiveAgentTurn) return;
-  let activeAgentTurn: ActiveProjectAgentTurn | null = null;
-  try {
-    activeAgentTurn = await deps.resolveActiveAgentTurn(auth, projectId);
-  } catch {
-    return;
-  }
-  if (activeAgentTurn) {
-    throw new CloudError(
-      'PROJECT_AGENT_ACTIVE',
-      'Super Agent is updating this project. Wait for the run to finish before editing.',
-      {
-        status: 409,
-        applied: false,
-        details: { activeAgentTurn },
-      },
-    );
-  }
+  await assertNoActiveMotionAgentTurn((targetProjectId) => deps.resolveActiveAgentTurn!(auth, targetProjectId), projectId);
 }
 
 /** Legacy semantic HTTP routes remain available to authenticated API integrations. */

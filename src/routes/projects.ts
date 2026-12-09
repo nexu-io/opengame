@@ -18,6 +18,7 @@ import type { WorkRoundsService } from '../services/work-rounds-service.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
+import { assertNoActiveMotionAgentTurn, PROJECT_AGENT_ACTIVE_MESSAGE } from '../studio/agent-turn-lock.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
 import type { WorkspaceService } from '../services/workspace-service.ts';
 import { assertAuthAccess } from '../studio/context.ts';
@@ -49,6 +50,7 @@ export interface ProjectsRouterDeps {
   readonly resolveAuth?: (c: Context<{ Variables: ProductRouteVariables }>) => AuthContext | Promise<AuthContext>;
 }
 
+/** Read-only status projections stay fail-open so status polling degrades instead of erroring. */
 async function resolveActiveAgentTurnSafe(
   resolver: ProjectsRouterDeps['resolveActiveAgentTurn'],
   auth: AuthContext,
@@ -290,17 +292,15 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   const assertNoActiveAgentTurn = async (
     auth: AuthContext,
     projectId: string,
-    message = 'Super Agent is updating this project. Wait for the run to finish before editing.',
+    message = PROJECT_AGENT_ACTIVE_MESSAGE,
   ): Promise<void> => {
     if (auth.authMethod === 'pilot_turn' || !projectId) return;
-    const activeAgentTurn = await resolveActiveAgentTurnSafe(deps.resolveActiveAgentTurn, auth, projectId);
-    if (activeAgentTurn) {
-      throw new CloudError('PROJECT_AGENT_ACTIVE', message, {
-        status: 409,
-        applied: false,
-        details: { activeAgentTurn },
-      });
-    }
+    // Writes fail closed: an unverifiable lock state returns a retryable 503 instead of allowing the write.
+    await assertNoActiveMotionAgentTurn(
+      deps.resolveActiveAgentTurn ? (targetProjectId) => deps.resolveActiveAgentTurn!(auth, targetProjectId) : undefined,
+      projectId,
+      message,
+    );
   };
 
   // PATCH /motion-api/projects/:id — Rename project.
