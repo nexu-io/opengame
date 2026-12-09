@@ -9,7 +9,7 @@ import { InspectorAction } from './gameAssetPreview/InspectorControls';
 import { loadModelPreviewSource, offlineMessage } from './modelPreviewSource';
 import './modelAssetPreview.css';
 
-type Props = { src: string; title: string; animation?: string; active?: boolean };
+type Props = { src: string; title: string; animation?: string; active?: boolean; /** Slowly turns the model until the viewer drags it; off when the reader prefers reduced motion. */ autoRotate?: boolean };
 
 export function ModelAssetPreview({ active = true, ...props }: Props) {
   const root = useRef<HTMLDivElement>(null);
@@ -33,7 +33,7 @@ export function ModelAssetPreview({ active = true, ...props }: Props) {
   return <div ref={root} className="om-game-preview-inspector">{active && visible && <ModelStage key={props.src} {...props} />}</div>;
 }
 
-function ModelStage({ src, title, animation }: Props) {
+function ModelStage({ src, title, animation, autoRotate = false }: Props) {
   const { t, locale, formatNumber } = useI18n();
   const stage = useRef<HTMLDivElement>(null);
   const viewer = useRef<ModelViewerElement | null>(null);
@@ -81,6 +81,11 @@ function ModelStage({ src, title, animation }: Props) {
       element.setAttribute('interaction-prompt', 'none');
       element.setAttribute('animation-crossfade-duration', '0');
       element.setAttribute('loading', 'eager');
+      if (autoRotate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        element.setAttribute('auto-rotate', '');
+        element.setAttribute('auto-rotate-delay', '0');
+        element.setAttribute('rotation-per-second', '24deg');
+      }
       const syncPlayback = () => {
         setPlaying(!element!.paused);
         setTime(element!.currentTime);
@@ -105,7 +110,7 @@ function ModelStage({ src, title, animation }: Props) {
     }
     void start().catch(reason => failed(reason?.message === offlineMessage ? offlineMessage : 'Preview unavailable'));
     return () => { controller.abort(); release(); };
-  }, [src, attempt]);
+  }, [src, attempt, autoRotate]);
 
   useEffect(() => {
     if (viewer.current) {

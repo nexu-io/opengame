@@ -22,6 +22,7 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/game/GameStudio.tsx',
   'motion/AssetsPage.tsx',
   'motion/SkillsPage.tsx',
+  'motion/ThreeDStudioPage.tsx',
   'motion/ModelOverview.tsx',
   'motion/ModelHub.tsx',
   'motion/SettingsCenter.tsx',
@@ -43,6 +44,7 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'motion/game/GameStudio.tsx': ['game', 'super-agent'],
   'motion/AssetsPage.tsx': ['assets', 'game', 'super-agent'],
   'motion/SkillsPage.tsx': ['skills', 'assets'],
+  'motion/ThreeDStudioPage.tsx': ['assets', 'skills'],
   'motion/ModelOverview.tsx': ['model-hub'],
   'motion/ModelHub.tsx': ['model-hub', 'game'],
   'motion/SettingsCenter.tsx': ['settings', 'super-agent'],
@@ -64,6 +66,7 @@ export type LazyPageKey =
   | 'game'
   | 'assets'
   | 'skills'
+  | 'threeD'
   | 'modelOverview'
   | 'modelHub'
   | 'settings'
@@ -134,7 +137,9 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
     case 'assets': return 'assets';
     case 'skills':
       // RouteViewport renders LazyScenarioHub for the ads specialty and LazySkillsPage otherwise.
-      return page.specialty?.id === 'ads' && !page.skills ? 'scenarioHub' : 'skills';
+      if (page.specialty?.id === 'ads' && !page.skills) return 'scenarioHub';
+      // RouteViewport renders the 3D generation page for the 3D studio until a Skill is opened.
+      return page.specialty?.id === '3d' && !page.skills && !page.skill ? 'threeD' : 'skills';
     case 'design': return page.designProject ? 'designEditor' : 'design';
     case 'brand-kit': return 'brandKit';
     case 'settings': return 'settings';
@@ -251,6 +256,10 @@ LAZY_PAGE_I18N_MANIFEST['motion/AssetsPage.tsx']);
 export const LazySkillsPage = lazyPage('skills', () =>
   import('../motion/SkillsPage').then(module => ({ default: module.SkillsPage })),
 LAZY_PAGE_I18N_MANIFEST['motion/SkillsPage.tsx']);
+
+export const LazyThreeDStudioPage = lazyPage('threeD', () =>
+  import('../motion/ThreeDStudioPage').then(module => ({ default: module.ThreeDStudioPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/ThreeDStudioPage.tsx']);
 
 export const LazyModelOverview = lazyPage('modelOverview', () =>
   import('../motion/ModelOverview').then(module => ({ default: module.ModelOverview })),

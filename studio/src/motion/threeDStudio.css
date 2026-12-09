@@ -1,0 +1,130 @@
+/* 3D Studio: same two-pane shape as the image and video studios (form left, results right). */
+.om-3d-studio {
+  display: grid;
+  grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
+  height: 100%; min-height: 0;
+  background: var(--motion-bg);
+  color: var(--motion-text);
+}
+.om-3d-form {
+  display: flex; flex-direction: column; gap: var(--motion-space-16);
+  min-height: 0; overflow-y: auto;
+  padding: var(--motion-space-16);
+  border-right: 1px solid var(--motion-border-subtle);
+  background: var(--motion-panel);
+}
+.om-3d-heading { display: grid; gap: var(--motion-space-4); }
+.om-3d-heading .om-title { display: flex; align-items: center; gap: var(--motion-space-6); margin: 0; font-size: var(--motion-text-lg, 1.125rem); font-weight: var(--motion-weight-semibold); }
+.om-3d-heading p { margin: 0; font-size: var(--motion-text-sm); }
+.om-3d-section { display: grid; gap: var(--motion-space-8); }
+.om-3d-section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); }
+.om-3d-section h2 { margin: 0; }
+.om-3d-count { font-variant-numeric: tabular-nums; color: var(--motion-muted); }
+.om-3d-hint { margin: 0; font-size: var(--motion-text-xs); line-height: 1.45; }
+.om-3d-upload {
+  padding: var(--motion-space-10);
+  border: 1px dashed var(--motion-border);
+  border-radius: var(--motion-radius-lg);
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out), background-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+.om-3d-upload[data-dragging] { border-color: var(--motion-accent); background: var(--motion-accent-soft); }
+.om-3d-upload-button { justify-self: start; gap: var(--motion-space-6); }
+.om-3d-thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--motion-space-6); }
+.om-3d-thumb { position: relative; aspect-ratio: 1; overflow: hidden; border-radius: var(--motion-radius-md); background: var(--motion-inset); }
+.om-3d-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.om-3d-thumb-remove {
+  position: absolute; top: var(--motion-space-2); right: var(--motion-space-2);
+  width: 1.375rem; height: 1.375rem; border-radius: var(--motion-radius-full);
+  background: var(--motion-scrim-solid); color: var(--motion-overlay-ink);
+}
+.om-3d-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--motion-space-6); }
+.om-3d-choice {
+  display: grid; gap: var(--motion-space-2); align-content: start; text-align: left;
+  padding: var(--motion-space-8);
+  border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-md);
+  background: var(--motion-inset); color: var(--motion-text); cursor: pointer;
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out), background-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+.om-3d-choice:hover:not(:disabled) { background: var(--motion-hover); }
+.om-3d-choice[aria-checked='true'] { border-color: var(--motion-accent); background: var(--motion-accent-soft); }
+.om-3d-choice:disabled { opacity: 0.4; cursor: not-allowed; }
+.om-3d-choice:focus-visible { outline: 2px solid var(--motion-accent); outline-offset: 2px; }
+.om-3d-choice-label { font-size: var(--motion-text-sm); font-weight: var(--motion-weight-medium); }
+.om-3d-choice-hint { font-size: var(--motion-text-xs); color: var(--motion-muted); line-height: 1.35; }
+.om-3d-model-skeleton { height: var(--motion-control); border-radius: var(--motion-radius-md); }
+.om-3d-setup { display: grid; gap: var(--motion-space-8); justify-items: start; }
+.om-3d-setup p { margin: 0; font-size: var(--motion-text-sm); }
+.om-3d-submit { display: grid; gap: var(--motion-space-6); margin-top: auto; padding-top: var(--motion-space-8); }
+.om-3d-submit .om-creation-submit-button { width: 100%; justify-content: center; gap: var(--motion-space-6); }
+
+.om-3d-stage {
+  display: flex; flex-direction: column; gap: var(--motion-space-16);
+  min-width: 0; min-height: 0; overflow-y: auto;
+  padding: var(--motion-space-16) var(--motion-space-24);
+}
+.om-3d-tabs { align-self: flex-start; }
+.om-3d-pending, .om-3d-error {
+  display: flex; align-items: flex-start; gap: var(--motion-space-12);
+  padding: var(--motion-space-12) var(--motion-space-16);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-raised); border: 1px solid var(--motion-border-subtle);
+}
+.om-3d-pending p, .om-3d-error p { margin: 0; }
+.om-3d-pending-title { font-weight: var(--motion-weight-medium); }
+.om-3d-pending .om-muted { font-size: var(--motion-text-sm); margin-top: var(--motion-space-2); }
+.om-3d-error { border-color: color-mix(in srgb, var(--motion-danger) 45%, transparent); color: var(--motion-text); }
+.om-3d-error > svg, .om-3d-error > i { color: var(--motion-danger); flex: none; }
+.om-3d-error-text { display: grid; gap: var(--motion-space-8); min-width: 0; overflow-wrap: anywhere; }
+.om-3d-error-actions { display: flex; flex-wrap: wrap; gap: var(--motion-space-6); }
+
+.om-3d-guide, .om-3d-history { display: grid; gap: var(--motion-space-20); align-content: start; }
+.om-3d-guide section { display: grid; gap: var(--motion-space-8); }
+.om-3d-guide h2 { margin: 0; }
+.om-3d-examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--motion-space-10); }
+.om-3d-example {
+  display: grid; gap: var(--motion-space-6); align-content: start; text-align: left;
+  padding: var(--motion-space-12);
+  border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel); color: var(--motion-text); cursor: pointer;
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+.om-3d-example:hover { border-color: var(--motion-border); }
+.om-3d-example:focus-visible { outline: 2px solid var(--motion-accent); outline-offset: 2px; }
+.om-3d-example-icon {
+  display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
+  border-radius: var(--motion-radius-md); background: var(--motion-accent-soft); color: var(--motion-accent);
+}
+.om-3d-example-title { font-weight: var(--motion-weight-medium); font-size: var(--motion-text-sm); }
+.om-3d-example-prompt { font-size: var(--motion-text-xs); line-height: 1.45; }
+.om-3d-flow ol { margin: 0; padding-left: 1.25rem; display: grid; gap: var(--motion-space-4); color: var(--motion-muted); font-size: var(--motion-text-sm); }
+.om-3d-skills { display: flex; flex-wrap: wrap; gap: var(--motion-space-6); }
+
+.om-3d-result {
+  display: grid; grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0; overflow: hidden;
+  border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+}
+.om-3d-result-stage { position: relative; height: 16rem; min-height: 0; background: var(--motion-inset); }
+.om-3d-result[data-featured] .om-3d-result-stage { height: clamp(18rem, 48vh, 30rem); }
+.om-3d-result-body {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--motion-space-8) var(--motion-space-12);
+  padding: var(--motion-space-10) var(--motion-space-12);
+  border-top: 1px solid var(--motion-border-subtle);
+}
+.om-3d-result-text { display: grid; gap: var(--motion-space-2); min-width: 0; flex: 1 1 10rem; }
+.om-3d-result-title { margin: 0; font-size: var(--motion-text-sm); font-weight: var(--motion-weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.om-3d-result-facts { margin: 0; font-size: var(--motion-text-xs); font-variant-numeric: tabular-nums; }
+.om-3d-result-actions { display: flex; flex-wrap: wrap; gap: var(--motion-space-6); }
+.om-3d-result-actions .om-button { gap: var(--motion-space-6); }
+.om-3d-history-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--motion-space-12); }
+.om-3d-history-skeleton { height: 16rem; border-radius: var(--motion-radius-lg); }
+.om-3d-empty { margin: 0; padding: var(--motion-space-24) 0; text-align: center; }
+
+@media (max-width: 767px) {
+  .om-3d-studio { grid-template-columns: minmax(0, 1fr); align-content: start; overflow-y: auto; }
+  .om-3d-form { border-right: 0; border-bottom: 1px solid var(--motion-border-subtle); overflow: visible; }
+  .om-3d-stage { overflow: visible; padding: var(--motion-space-16); }
+  .om-3d-choices { grid-template-columns: minmax(0, 1fr); }
+}

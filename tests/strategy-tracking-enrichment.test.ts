@@ -1736,9 +1736,16 @@ test('pre-gateway rejections (/api/generations 503, /api/capabilities/run 503, p
       const r2 = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: baseUrl },
-        body: JSON.stringify({ capabilityId: '3d-asset', requestId: 'k-503-cap', prompt: 'Hero statue' }),
+        body: JSON.stringify({ capabilityId: 'multi-shot', requestId: 'k-503-cap', prompt: 'Hero statue' }),
       });
       assert.equal(r2.status, 503);
+      // 3D assets go straight to the asset library, so the 3D Studio can generate them without the editor open.
+      const r3 = await fetch(`${baseUrl}/motion-api/capabilities/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({ capabilityId: '3d-asset', requestId: 'k-503-3d', prompt: 'Hero statue' }),
+      });
+      assert.notEqual(r3.status, 503);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
@@ -1807,7 +1814,8 @@ test('pre-gateway rejections (/api/generations 503, /api/capabilities/run 503, p
     assert.equal(video503Req?.properties.reference_count, 2);
     assert.equal(video503Req?.properties.is_edit, true);
     assert.ok(studioNotOpen.some(e => e.properties.modality === 'video' && e.properties.executor_kind === 'gateway' && e.properties.entry_surface === 'studio'));
-    assert.ok(studioNotOpen.some(e => e.properties.modality === '3d' && e.properties.executor_kind === 'script' && e.properties.spatial_kind === 'asset'));
+    assert.ok(studioNotOpen.some(e => e.properties.capability_id === 'multi-shot' && e.properties.executor_kind === 'gateway'));
+    assert.ok(!studioNotOpen.some(e => e.properties.modality === '3d'));
 
     assert.ok(rejected.some(e => e.properties.rejection_reason === 'CAPABILITY_UNAVAILABLE' && e.properties.capability_id === 'text-to-image'));
     assert.ok(rejected.some(e => e.properties.rejection_reason === 'INVALID_PARAMETERS' && e.properties.entry_surface === 'mcp_assets_use'));

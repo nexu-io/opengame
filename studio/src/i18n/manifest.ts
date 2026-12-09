@@ -84,6 +84,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/design-ui.json', namespace: 'design' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/design-editor-ui.json', namespace: 'design' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/sound-studio-ui.json', namespace: 'assets' },
+  { kind: 'multi-locale-json', path: 'studio/src/i18n/three-d-studio-ui.json', namespace: 'assets' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/audio-nav-menu-ui.json', namespace: 'assets' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-studio-ui.json', namespace: 'game' },
   { kind: 'multi-locale-json', path: 'studio/src/i18n/game-feed-ui.json', namespace: 'game' },

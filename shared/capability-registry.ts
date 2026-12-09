@@ -835,7 +835,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     category: 'generate',
     icon: 'box-3-line',
     status: 'live',
-    channels: { gui: false, mcp: true },
+    channels: { gui: true, mcp: true },
     costTier: 'high',
     requiresExplicitApproval: true,
     input: { promptRequired: false, minReferences: 0, maxReferences: 8, controls: asset3dCapabilityControls },

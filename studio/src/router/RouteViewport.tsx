@@ -40,6 +40,7 @@ import {
   LazySettingsCenter,
   LazySkillsPage,
   LazySuperAgentWorkspace,
+  LazyThreeDStudioPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
@@ -205,6 +206,8 @@ export function RouteViewport({
   const superAgentActive = page.superAgent && !templatesPage && !settings;
   const gameStudioActive = page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
   const adsStudioActive = page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
+  // The 3D studio is a generation page; its 3D video Skills still open in the Skills detail.
+  const threeDStudioActive = page.specialty?.id === '3d' && !page.skill && !skillsOpen && !settings && !templatesPage;
   const unifiedSuperAgentActive = superAgentActive || gameStudioActive;
   const designWorkflowEntry = page.scenarioEntry === 'design';
   const mcpPage = settings === 'mcp' && (
@@ -641,6 +644,7 @@ export function RouteViewport({
       {(skillsOpen || page.specialty) &&
         !(page.specialty?.id === 'game' && !skillsOpen) &&
         !(page.specialty?.id === 'ads' && !skillsOpen) &&
+        !threeDStudioActive &&
         !settings &&
         !templatesPage && (
           <div className="om-skills-host om-route-surface">
@@ -662,6 +666,14 @@ export function RouteViewport({
             </RouteSurface>
           </div>
         )}
+
+      {threeDStudioActive && (
+        <div className="om-skills-host om-route-surface">
+          <RouteSurface>
+            <LazyThreeDStudioPage hasProject={Boolean(projectId)} onOpenSkill={skill => navigatePage({ skill })} />
+          </RouteSurface>
+        </div>
+      )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
 

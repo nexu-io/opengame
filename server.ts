@@ -1868,8 +1868,11 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           throw new ToolInputError('arguments must be an object', 'arguments', 'invalid_type');
         }
         const isDryRun = parseDryRunFlag(body.dryRun);
-        if (!isDryRun && !context.studio?.alive()) {
-          const cap = typeof body?.capabilityId === 'string' ? findCapability(body.capabilityId) : undefined;
+        const requestedCapability = typeof body?.capabilityId === 'string' ? findCapability(body.capabilityId) : undefined;
+        // 3D assets are saved straight to the asset library, so the 3D Studio page can generate them without the video editor running.
+        const libraryOnly3d = requestedCapability?.id === '3d-asset';
+        if (!isDryRun && !libraryOnly3d && !context.studio?.alive()) {
+          const cap = requestedCapability;
           const resolvedModality = isMediaTelemetryModality(cap?.modality)
             ? cap.modality
             : isMediaTelemetryModality(body?.modality) ? body.modality : undefined;
