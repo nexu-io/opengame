@@ -360,8 +360,19 @@ export function canPreScaffoldForEngine(input: {
   return true;
 }
 
-const EXPLICIT_NO_CREATE_ADVISORY_RE =
-  /(?:不要|别|勿|无需|不用|暂不|先不|先别|请勿)\s*(?:创建|新建|生成|建立|修改|改动|编辑)(?:任何)?(?:游戏|项目|工程|草稿|文件|模板|代码)|(?:只|仅|只要|只需|仅仅)\s*(?:给|提供|要|做|回答|聊聊?)\s*(?:建议|方案|思路|咨询|问答|分析|对比|选项)|(?:do\s+not|don['’]t|never|without)\s+(?:create|creating|scaffold|scaffolding|make|making|build|building|modify|modifying|edit|editing)\s+(?:a|an|any|the)?\s*(?:new\s+)?(?:game|project|draft|repo|files?|code)\b|\badvice\s+only\b|\b(?:only|just)\s+(?:give|provide|share)\s+(?:advice|suggestions?|recommendations?|options?)\b/i;
+const ZH_NO_CREATE_VERB = '(?:创建|新建|生成|建立|建|修改|改动|编辑)';
+const ZH_NO_CREATE_QUALIFIER = '(?:任何|一个|个|空白|空|新的|新)';
+const EN_NO_CREATE_VERB = '(?:create|creating|scaffold|scaffolding|make|making|build|building|modify|modifying|edit|editing)';
+const EXPLICIT_NO_CREATE_ADVISORY_RE = new RegExp(
+  [
+    `(?:不要|别|勿|无需|不用|暂不|先不|先别|请勿)\\s*${ZH_NO_CREATE_VERB}(?:\\s*(?:或|或者|和|与|、|以及|并)\\s*${ZH_NO_CREATE_VERB})*\\s*(?:${ZH_NO_CREATE_QUALIFIER}\\s*)*(?:游戏|项目|工程|草稿|文件|模板|代码)`,
+    '(?:只|仅|只要|只需|仅仅)\\s*(?:给|提供|要|做|回答|聊聊?)\\s*(?:建议|方案|思路|咨询|问答|分析|对比|选项)',
+    `(?:do\\s+not|don['’]t|never|without)\\s+${EN_NO_CREATE_VERB}(?:\\s*(?:or|and|\\/)\\s*${EN_NO_CREATE_VERB})*\\s+(?:(?:a|an|any|the|new|empty|blank)\\s+)*(?:game|project|draft|repo|files?|code)\\b`,
+    '\\badvice\\s+only\\b',
+    '\\b(?:only|just)\\s+(?:give|provide|share)\\s+(?:advice|suggestions?|recommendations?|options?)\\b',
+  ].join('|'),
+  'i',
+);
 
 /**
  * True when the user's prompt explicitly asks for advice/Q&A only or explicitly instructs the

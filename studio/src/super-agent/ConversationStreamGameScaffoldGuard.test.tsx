@@ -659,12 +659,18 @@ it('in the cloud, sends briefs, community remixes and Motion templates to the Ag
 
 it('isExplicitNoCreateAdvisoryPrompt detects explicit no-create/advice-only prompts in Chinese and English without blocking normal game briefs', () => {
   expect(isExplicitNoCreateAdvisoryPrompt('只给建议，不要创建或修改工程。请列出可用来做 2D 跳跃游戏的模板或引擎选项。')).toBe(true);
-  expect(isExplicitNoCreateAdvisoryPrompt('仅给建议，先别建项目，帮我对比几个引擎')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要创建或修改工程。')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要创建新项目，先说明架构')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('先别建项目，帮我对比几个引擎')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('不要新建或编辑任何新游戏文件')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt('Do not create or modify a project.')).toBe(true);
+  expect(isExplicitNoCreateAdvisoryPrompt("Don't create or edit a new game yet.")).toBe(true);
   expect(isExplicitNoCreateAdvisoryPrompt('Advice only, do not create a project. What 2D platformer engines work best?')).toBe(true);
   expect(isExplicitNoCreateAdvisoryPrompt("Please don't modify any game files, just give suggestions.")).toBe(true);
 
   expect(isExplicitNoCreateAdvisoryPrompt('')).toBe(false);
   expect(isExplicitNoCreateAdvisoryPrompt('做一个像素风 2D 跳跃游戏')).toBe(false);
+  expect(isExplicitNoCreateAdvisoryPrompt('创建一个打砖块小游戏')).toBe(false);
   expect(isExplicitNoCreateAdvisoryPrompt('Build a neon arcade platformer with double jump')).toBe(false);
   expect(isExplicitNoCreateAdvisoryPrompt('Remix Lantern Hop with cyber neon art')).toBe(false);
 });
