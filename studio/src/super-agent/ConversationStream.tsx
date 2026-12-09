@@ -243,7 +243,7 @@ export function resolveCreationModeEntry(
   return { modeId: mode };
 }
 
-const COMPOSER_MODES = (['game', 'design', 'motion', 'research', 'visualization', 'audio', 'media', 'coding'] satisfies SuperAgentCreationModeId[])
+const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio', 'media'] satisfies SuperAgentCreationModeId[])
   .map(findSuperAgentMode)
   .filter(mode => mode !== null);
 
@@ -504,7 +504,7 @@ export function ConversationStream({
   permissionMode: SuperAgentPermissionMode;
   followUpBehavior?: SuperAgentFollowUpMode;
   onBack?: () => void;
-  onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null) => void;
+  onChangeRequestedMode?: (mode: SuperAgentCreationModeId | null, designModule?: SuperAgentDesignModuleId | null) => void;
   onPlayGame?: (game: GameCard, leaderboardOrigin?: LeaderboardOrigin) => void;
   onDeployGame?: (game: GameCard) => void;
   onRemixGame?: (game: GameCard) => void | Promise<GameCard | null | void>;
@@ -1267,12 +1267,12 @@ export function ConversationStream({
   useEffect(() => {
     if (!active) return;
     if (homeVisit !== previousHomeVisit.current) {
-      // Top-nav Super Agent visits reset in-component mode/template state to the requested route mode (defaulting to game).
+      // A new visit resets in-component mode/template state to match the requested route mode.
       invalidatePendingUploads();
       firstSendRef.current = null;
       if (!seededThisCommitRef.current) pendingGameBrief.current = null;
       setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
-      enterMode(requestedMode ?? 'game', requestedDesignModule);
+      enterMode(requestedMode, requestedDesignModule);
     } else if (requestedMode && !chat?.messages.length) {
       enterMode(requestedMode, requestedDesignModule);
     } else if (!requestedMode && previousRequestedMode.current && !chat?.id && !draftSeed?.mode) {
@@ -2851,6 +2851,13 @@ export function ConversationStream({
               active={active}
               onEnterMode={(mode, designModule, options) => {
                 enterMode(mode, designModule, options);
+                if (mode === 'game' && onOpenGameStudio) {
+                  onOpenGameStudio();
+                  return;
+                }
+                if (mode === 'design') {
+                  onChangeRequestedMode?.('design', designModule ?? null);
+                }
                 focusEditor();
               }}
             />
@@ -3520,7 +3527,7 @@ export function ConversationStream({
                 </Button>
               )}
 
-              {active && activeMode && !gameConversation && activeMode.id !== 'design' && (
+              {active && activeMode && !isGameStudioRoute && !gameConversation && activeMode.id !== 'game' && activeMode.id !== 'design' && (
                 <span className="om-sa-active-mode-pill" data-mode={activeMode.id}>
                   <Select
                     appearance="boxed"

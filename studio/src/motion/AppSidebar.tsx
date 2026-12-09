@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Modality } from '../../../shared/gateway';
 import type { ScenarioId } from '../../../shared/scenarios';
@@ -520,6 +520,111 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
   ) : controls;
 }
 
+export type ActiveStudioContext = 'game' | 'motion' | 'design' | null;
+
+let rememberedStudioContext: ActiveStudioContext = null;
+const studioContextListeners = new Set<() => void>();
+
+function setRememberedStudioContext(next: ActiveStudioContext) {
+  if (rememberedStudioContext === next) return;
+  rememberedStudioContext = next;
+  for (const listener of studioContextListeners) listener();
+}
+
+function subscribeRememberedStudioContext(listener: () => void) {
+  studioContextListeners.add(listener);
+  return () => { studioContextListeners.delete(listener); };
+}
+
+function getRememberedStudioContext() {
+  return rememberedStudioContext;
+}
+
+/**
+ * Resolves which primary vertical studio owns the current view or active task,
+ * so both the persistent top bar highlight and the left rail's "New task" action
+ * stay anchored to the user's current studio context.
+ */
+export function resolveActiveStudioContext({
+  specialty,
+  motionActive,
+  designActive,
+  activeChatIntent,
+}: {
+  specialty?: { id: string } | null;
+  motionActive?: boolean;
+  designActive?: boolean;
+  activeChatIntent?: string | null;
+}): ActiveStudioContext {
+  if (specialty?.id === 'game') return 'game';
+  if (motionActive) return 'motion';
+  if (designActive) return 'design';
+  if (activeChatIntent === 'game') return 'game';
+  if (activeChatIntent === 'design' || activeChatIntent === 'website' || activeChatIntent === 'slides') return 'design';
+  if (activeChatIntent === 'video') return 'motion';
+  return null;
+}
+
+/**
+ * Keeps the user's active vertical studio context sticky across workspace utility views
+ * like Library (`库`) and Settings, and clears it when explicitly navigating to Explore,
+ * MCP, media tools, or general Agent.
+ */
+export function useEffectiveStudioContext({
+  currentPage,
+  activeChatId,
+  specialty,
+  motionActive,
+  designActive,
+  cinemaActive,
+  scenarioActive,
+  destination,
+  soundTab,
+  activeChatIntent,
+}: {
+  currentPage: 'explore' | 'mcp' | 'agent' | null;
+  activeChatId?: string | null;
+  specialty?: { id: string } | null;
+  motionActive?: boolean;
+  designActive?: boolean;
+  cinemaActive?: boolean;
+  scenarioActive?: ScenarioId | 'hub' | null;
+  destination?: StudioDestination | null;
+  soundTab?: SoundTabId | null;
+  activeChatIntent?: string | null;
+}): ActiveStudioContext {
+  const remembered = useSyncExternalStore(
+    subscribeRememberedStudioContext,
+    getRememberedStudioContext,
+    () => null,
+  );
+  const direct = resolveActiveStudioContext({
+    specialty,
+    motionActive,
+    designActive,
+    activeChatIntent,
+  });
+  const onExplicitNonStudio =
+    currentPage === 'explore'
+    || currentPage === 'mcp'
+    || Boolean(cinemaActive)
+    || Boolean(scenarioActive)
+    || Boolean(specialty && specialty.id !== 'game')
+    || Boolean(soundTab)
+    || Boolean(destination)
+    || (currentPage === 'agent' && !activeChatId && !designActive)
+    || (currentPage === 'agent' && Boolean(activeChatId) && Boolean(activeChatIntent) && !direct);
+
+  useEffect(() => {
+    if (direct) setRememberedStudioContext(direct);
+    else if (onExplicitNonStudio) setRememberedStudioContext(null);
+  }, [direct, onExplicitNonStudio]);
+
+  if (direct) return direct;
+  if (onExplicitNonStudio) return null;
+  return remembered;
+}
+
 export function AppSidebar({
   currentPage,
   activeChatId,
@@ -557,11 +662,13 @@ export function AppSidebar({
   onAfterNavigate,
   onPricingCheckout,
   inDrawer = false,
+  workspaceOnly = false,
 }: AppNavigationProps & {
   onCollapse: () => void;
   onAfterNavigate?: () => void;
   onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
+  workspaceOnly?: boolean;
 }) {
   const { t } = useI18n();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
@@ -614,7 +721,7 @@ export function AppSidebar({
     if (!sidebarEl || sidebarEl.closest('[aria-hidden="true"]')) return null;
     const sidebarRect = sidebarEl.getBoundingClientRect();
     const left = Math.round(sidebarRect.right) || 240;
-    const baseTop = Math.round(sidebarRect.top) + 48;
+    const baseTop = Math.round(sidebarRect.top) + (workspaceOnly && !inDrawer ? 12 : 48);
     const rowBottom = anchorEl ? Math.round(anchorEl.getBoundingClientRect().bottom) : baseTop;
     const maxTop = Math.max(baseTop, window.innerHeight - FLYOUT_MIN_HEIGHT_PX - 12);
     const top = rowBottom > baseTop + FLYOUT_MIN_HEIGHT_PX
@@ -626,7 +733,7 @@ export function AppSidebar({
       maxWidth: Math.max(280, window.innerWidth - left - FLYOUT_GUTTER_PX - 12),
       maxHeight: Math.max(240, window.innerHeight - top - 12),
     };
-  }, []);
+  }, [workspaceOnly, inDrawer]);
 
   const closeFlyoutNow = useCallback(() => {
     clearFlyoutTimers();
@@ -701,6 +808,21 @@ export function AppSidebar({
   const activeExternalMirrorId = activeGameId && externalTasks.some(item => item.projectId === activeGameId)
     ? activeGameId
     : null;
+  const activeChatIntent = currentPage === 'agent' && activeChatId
+    ? conversations.find(item => item.id === activeChatId)?.intent ?? null
+    : null;
+  const activeStudioContext = useEffectiveStudioContext({
+    currentPage,
+    activeChatId,
+    specialty,
+    motionActive,
+    designActive,
+    cinemaActive,
+    scenarioActive,
+    destination,
+    soundTab,
+    activeChatIntent,
+  });
 
   const syncScrollFade = useCallback(() => {
     const el = scrollRef.current;
@@ -827,10 +949,37 @@ export function AppSidebar({
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const isNewTaskActive = currentPage === 'agent' && !activeChatId && !settings && !assetsOpen;
+  const onStudioHome = workspaceOnly && !activeChatId && !activeGameId && !settings && !assetsOpen && (
+    specialty?.id === 'game' || Boolean(motionActive) || Boolean(designActive)
+  );
+  const isNewTaskActive = (currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive) || onStudioHome;
+  const workspaceTitle = (() => {
+    if (activeStudioContext === 'game') return t('Game Studio');
+    if (activeStudioContext === 'motion') return t('Motion Studio');
+    if (activeStudioContext === 'design') return t('Design Studio');
+    if (cinemaActive) return t('Cinema Studio');
+    if (scenarioActive) return t('Workflows');
+    if (specialty) return t(specialty.title);
+    if (destination?.scene.modality === 'image') return t('Image');
+    if (destination?.scene.modality === 'video') return t('Video');
+    if (Boolean(soundTab) || destination?.scene.modality === 'audio') return t('Audio');
+    if (assetsOpen || settings === 'brand-kit') return t('Library');
+    if (settings) return t('Settings');
+    return t('Workspace');
+  })();
+  const openContextNewTask = () => {
+    if (workspaceOnly && activeStudioContext) {
+      const targetStudio = creativeStudios.find(entry => entry.id === activeStudioContext);
+      if (targetStudio) {
+        onChooseStudio(targetStudio);
+        return;
+      }
+    }
+    onNewTask();
+  };
 
-  const taskActionsRef = useRef({ onSelectChat, onOpenGame, onNewTask, onNotify, onAfterNavigate, closeFlyoutNow });
-  taskActionsRef.current = { onSelectChat, onOpenGame, onNewTask, onNotify, onAfterNavigate, closeFlyoutNow };
+  const taskActionsRef = useRef({ onSelectChat, onOpenGame, openContextNewTask, onNotify, onAfterNavigate, closeFlyoutNow });
+  taskActionsRef.current = { onSelectChat, onOpenGame, openContextNewTask, onNotify, onAfterNavigate, closeFlyoutNow };
   const handleSelectTask = useCallback((chatId: string) => {
     const actions = taskActionsRef.current;
     actions.closeFlyoutNow();
@@ -844,7 +993,7 @@ export function AppSidebar({
     actions.onAfterNavigate?.();
   }, []);
   const handleNewTaskFromList = useCallback(() => {
-    taskActionsRef.current.onNewTask();
+    taskActionsRef.current.openContextNewTask();
   }, []);
   const handleNotifyFromList = useCallback((message: string, tone?: 'info' | 'error') => {
     taskActionsRef.current.onNotify?.(message, tone);
@@ -1017,96 +1166,136 @@ export function AppSidebar({
     <aside
       ref={sidebarRef}
       className="om-app-sidebar"
+      data-workspace-only={workspaceOnly || undefined}
       aria-label={t('Application navigation')}
       onPointerLeave={() => scheduleCloseFlyout()}
     >
-      <div className="om-app-sidebar-head" onPointerEnter={() => scheduleCloseFlyout(70)}>
-        <Tooltip label={brand.editorName} side="bottom">
-          <Button
-            variant="plain"
-            type="button"
-            className="om-nav-item om-app-brand"
-            aria-label={brand.editorName}
-            onClick={() => navigateAndClose(() => onOpenPage('explore'))}
-          >
-            <BrandLogo variant="editor" compact />
-          </Button>
-        </Tooltip>
-        <div className="om-app-sidebar-head-actions">
-          <WorkspaceSearchTrigger
-            onSkill={onSkill}
-            destination={destination}
-            onLibrary={openAssets}
-            onAccount={() => openSettings('account')}
-            onAsset={openAsset}
-            onScene={onNavigate}
-            onStudio={onChooseStudio}
-            onCommunity={onCommunity}
-            onNewAgentChat={onNewTask}
-            onAgentChat={onSelectChat}
-            onOpenDesignScene={onOpenDesignScene}
-            onOpenDesignProject={onOpenDesignProject}
-            onOpenMotionProject={onOpenMotionProject}
-            onOpenGame={onOpenGame}
-            onOpenBrandKit={onOpenBrandKit}
-            onOpenMcp={onOpenMcp}
-            onOpenSettings={openSettings}
-            onOpenScenario={onOpenScenario}
-            onOpenScenarioHub={onOpenScenarioHub}
-            onNotify={onNotify}
-          />
-          <Tooltip label={t('Collapse sidebar')} side="bottom">
-            <IconButton
-              variant="ghost"
+      {!workspaceOnly ? (
+        <div className="om-app-sidebar-head" onPointerEnter={() => scheduleCloseFlyout(70)}>
+          <Tooltip label={brand.editorName} side="bottom">
+            <Button
+              variant="plain"
               type="button"
-              className="motion-icon-button"
-              aria-label={t('Collapse sidebar')}
-              onClick={() => {
-                closeFlyoutNow();
-                onCollapse();
-              }}
-              icon={<RemixIcon name="side-bar-line" size={16} />}
-            />
+              className="om-nav-item om-app-brand"
+              aria-label={brand.editorName}
+              onClick={() => navigateAndClose(() => onOpenPage('explore'))}
+            >
+              <BrandLogo variant="editor" compact />
+            </Button>
           </Tooltip>
+          <div className="om-app-sidebar-head-actions">
+            <WorkspaceSearchTrigger
+              onSkill={onSkill}
+              destination={destination}
+              onLibrary={openAssets}
+              onAccount={() => openSettings('account')}
+              onAsset={openAsset}
+              onScene={onNavigate}
+              onStudio={onChooseStudio}
+              onCommunity={onCommunity}
+              onNewAgentChat={onNewTask}
+              onAgentChat={onSelectChat}
+              onOpenDesignScene={onOpenDesignScene}
+              onOpenDesignProject={onOpenDesignProject}
+              onOpenMotionProject={onOpenMotionProject}
+              onOpenGame={onOpenGame}
+              onOpenBrandKit={onOpenBrandKit}
+              onOpenMcp={onOpenMcp}
+              onOpenSettings={openSettings}
+              onOpenScenario={id => onOpenScenario?.(id)}
+              onOpenScenarioHub={onOpenScenarioHub}
+              onNotify={onNotify}
+            />
+            <Tooltip label={t('Collapse sidebar')} side="bottom">
+              <IconButton
+                variant="ghost"
+                type="button"
+                className="motion-icon-button"
+                aria-label={t('Collapse sidebar')}
+                onClick={() => {
+                  closeFlyoutNow();
+                  onCollapse();
+                }}
+                icon={<RemixIcon name="side-bar-line" size={16} />}
+              />
+            </Tooltip>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="om-app-sidebar-head om-app-sidebar-head-workspace" onPointerEnter={() => scheduleCloseFlyout(70)}>
+          <span className="om-app-sidebar-drawer-title">{workspaceTitle}</span>
+          <div className="om-app-sidebar-head-actions">
+            <Tooltip label={t('Collapse sidebar')} side="bottom">
+              <IconButton
+                variant="ghost"
+                type="button"
+                className="motion-icon-button"
+                aria-label={t('Collapse sidebar')}
+                onClick={() => {
+                  closeFlyoutNow();
+                  onCollapse();
+                }}
+                icon={<RemixIcon name="side-bar-line" size={16} />}
+              />
+            </Tooltip>
+          </div>
+        </div>
+      )}
 
       <div className="om-app-sidebar-primary">
-        <div
-          className="om-app-sidebar-split om-app-sidebar-new-task-wrap"
-          data-active={isNewTaskActive || undefined}
-          data-open={openFlyout === 'agent' || undefined}
-          onPointerEnter={event => scheduleOpenFlyout('agent', event.currentTarget)}
-        >
+        {workspaceOnly ? (
           <Button
             variant="plain"
             type="button"
-            className="om-app-sidebar-item om-app-sidebar-new-task om-app-sidebar-split-main"
+            className="om-app-sidebar-item om-app-sidebar-new-task"
             data-active={isNewTaskActive || undefined}
             aria-current={isNewTaskActive ? 'page' : undefined}
-            onPointerEnter={() => prefetchStudioTarget('agent')}
-            onFocus={() => prefetchStudioTarget('agent')}
-            onClick={() => navigateAndClose(onNewTask)}
+            onPointerEnter={() => prefetchStudioTarget(activeStudioContext === 'motion' ? 'motion' : 'agent')}
+            onFocus={() => prefetchStudioTarget(activeStudioContext === 'motion' ? 'motion' : 'agent')}
+            onClick={() => navigateAndClose(openContextNewTask)}
           >
             <span className="om-app-sidebar-item-icon" aria-hidden="true">
               <RemixIcon name="edit-line" size={16} />
             </span>
             <span className="om-app-sidebar-item-label">{t('New task')}</span>
           </Button>
-          {!inDrawer && (
+        ) : (
+          <div
+            className="om-app-sidebar-split om-app-sidebar-new-task-wrap"
+            data-active={isNewTaskActive || undefined}
+            data-open={openFlyout === 'agent' || undefined}
+            onPointerEnter={event => scheduleOpenFlyout('agent', event.currentTarget)}
+          >
             <Button
               variant="plain"
               type="button"
-              className="om-app-sidebar-split-trigger"
-              aria-label={`${t('New task')} · ${t('Features')}`}
-              aria-expanded={openFlyout === 'agent'}
-              aria-controls={openFlyout === 'agent' ? 'om-sidebar-flyout-agent' : undefined}
-              onClick={event => toggleFlyoutClick('agent', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
+              className="om-app-sidebar-item om-app-sidebar-new-task om-app-sidebar-split-main"
+              data-active={isNewTaskActive || undefined}
+              aria-current={isNewTaskActive ? 'page' : undefined}
+              onPointerEnter={() => prefetchStudioTarget('agent')}
+              onFocus={() => prefetchStudioTarget('agent')}
+              onClick={() => navigateAndClose(onNewTask)}
             >
-              <RemixIcon name="arrow-right-s-line" size={14} />
+              <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                <RemixIcon name="edit-line" size={16} />
+              </span>
+              <span className="om-app-sidebar-item-label">{t('New task')}</span>
             </Button>
-          )}
-        </div>
+            {!inDrawer && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-app-sidebar-split-trigger"
+                aria-label={`${t('New task')} · ${t('Features')}`}
+                aria-expanded={openFlyout === 'agent'}
+                aria-controls={openFlyout === 'agent' ? 'om-sidebar-flyout-agent' : undefined}
+                onClick={event => toggleFlyoutClick('agent', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
+              >
+                <RemixIcon name="arrow-right-s-line" size={14} />
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       <div
@@ -1118,30 +1307,32 @@ export function AppSidebar({
       >
         <nav className="om-app-sidebar-nav" aria-label={t('Creative studio')}>
           <div className="om-app-sidebar-section" onPointerEnter={() => scheduleCloseFlyout(70)}>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-app-sidebar-item"
-              data-active={currentPage === 'explore' || undefined}
-              aria-current={currentPage === 'explore' ? 'page' : undefined}
-              onPointerEnter={() => {
-                preloadWorkspacePage('explore');
-                prefetchStudioTarget('explore');
-              }}
-              onFocus={() => {
-                preloadWorkspacePage('explore');
-                prefetchStudioTarget('explore');
-              }}
-              onClick={() => {
-                reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
-                navigateAndClose(() => onOpenPage('explore'));
-              }}
-            >
-              <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                <RemixIcon name="global-line" size={16} />
-              </span>
-              <span className="om-app-sidebar-item-label">{t('Explore')}</span>
-            </Button>
+            {!workspaceOnly && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-app-sidebar-item"
+                data-active={currentPage === 'explore' || undefined}
+                aria-current={currentPage === 'explore' ? 'page' : undefined}
+                onPointerEnter={() => {
+                  preloadWorkspacePage('explore');
+                  prefetchStudioTarget('explore');
+                }}
+                onFocus={() => {
+                  preloadWorkspacePage('explore');
+                  prefetchStudioTarget('explore');
+                }}
+                onClick={() => {
+                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_explore', { navTarget: 'explore', inOverflow: false });
+                  navigateAndClose(() => onOpenPage('explore'));
+                }}
+              >
+                <span className="om-app-sidebar-item-icon" aria-hidden="true">
+                  <RemixIcon name="global-line" size={16} />
+                </span>
+                <span className="om-app-sidebar-item-label">{t('Explore')}</span>
+              </Button>
+            )}
 
             <Button
               variant="plain"
@@ -1166,7 +1357,9 @@ export function AppSidebar({
             </Button>
           </div>
 
-          <div className="om-app-sidebar-section" role="group" aria-label={t('Assets')}>
+          {!workspaceOnly && (
+            <>
+              <div className="om-app-sidebar-section" role="group" aria-label={t('Assets')}>
             <h2 className="om-app-sidebar-section-title">{t('Assets')}</h2>
             {(['image', 'video', 'audio'] as const).map(kind => {
               const active = isModalityActive(kind);
@@ -1372,6 +1565,8 @@ export function AppSidebar({
               )}
             </div>
           </div>
+            </>
+          )}
         </nav>
 
         <SidebarTasksSection
@@ -1397,30 +1592,42 @@ export function AppSidebar({
       <div className="om-app-sidebar-upgrade" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <PricingEntry trackingPage={trackingPage} layout="sidebar" onCheckout={onPricingCheckout} />
       </div>
-      <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
-        <div className="om-app-sidebar-foot-account">
-          <ApplicationAccountMenu
-            variant="sidebar"
-            settings={settings}
-            openSettings={section => navigateAndClose(() => openSettings(section))}
-            trackingPage={trackingPage}
-          />
+      {!workspaceOnly && (
+        <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
+          <div className="om-app-sidebar-foot-account">
+            <ApplicationAccountMenu
+              variant="sidebar"
+              settings={settings}
+              openSettings={section => navigateAndClose(() => openSettings(section))}
+              trackingPage={trackingPage}
+            />
+          </div>
+          <div className="om-app-sidebar-links">
+            <CommunityLink />
+            <GitHubLink />
+          </div>
         </div>
-        <div className="om-app-sidebar-links">
-          <CommunityLink />
-          <GitHubLink />
-        </div>
-      </div>
+      )}
       {flyoutPortal}
     </aside>
   );
 }
 
 export function AppCollapsedTopBar({
+  underTopNav = false,
   sidebarCollapsed = true,
   variant = 'bar',
   overDarkHero = false,
   onExpand,
+  currentPage,
+  activeChatId,
+  specialty,
+  motionActive,
+  designActive,
+  cinemaActive,
+  scenarioActive,
+  soundTab,
+  destination,
   openSettings,
   settings,
   trackingPage,
@@ -1428,6 +1635,14 @@ export function AppCollapsedTopBar({
   onOpenPage,
 }: Pick<
   AppNavigationProps,
+  | 'currentPage'
+  | 'activeChatId'
+  | 'specialty'
+  | 'motionActive'
+  | 'designActive'
+  | 'cinemaActive'
+  | 'scenarioActive'
+  | 'soundTab'
   | 'onOpenPage'
   | 'onNewTask'
   | 'onSelectChat'
@@ -1450,6 +1665,7 @@ export function AppCollapsedTopBar({
   | 'settings'
   | 'trackingPage'
 > & {
+  underTopNav?: boolean;
   sidebarCollapsed?: boolean;
   variant?: 'bar' | 'overlay';
   overDarkHero?: boolean;
@@ -1457,12 +1673,38 @@ export function AppCollapsedTopBar({
   pageTitle?: string;
 }) {
   const { t } = useI18n();
+  const agentTasks = useOptionalAgentTasks();
   const isOverlay = variant === 'overlay';
+  const activeChatIntent = currentPage === 'agent' && activeChatId
+    ? agentTasks?.conversations.find(item => item.id === activeChatId)?.intent ?? null
+    : null;
+  const activeStudioContext = useEffectiveStudioContext({
+    currentPage,
+    activeChatId,
+    specialty,
+    motionActive,
+    designActive,
+    cinemaActive,
+    scenarioActive,
+    destination,
+    soundTab,
+    activeChatIntent,
+  });
+  const effectiveTitle = pageTitle ?? (underTopNav
+    ? activeStudioContext === 'game'
+      ? t('Game Studio')
+      : activeStudioContext === 'motion'
+        ? t('Motion Studio')
+        : activeStudioContext === 'design'
+          ? t('Design Studio')
+          : t('Workspace')
+    : undefined);
 
   return (
     <header
       className="om-app-collapsed-bar"
       data-variant={variant}
+      data-under-top-nav={underTopNav || undefined}
       data-over-dark-hero={overDarkHero || undefined}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
     >
@@ -1482,8 +1724,8 @@ export function AppCollapsedTopBar({
           </div>
         )}
         {!isOverlay && sidebarCollapsed && <span className="om-app-collapsed-divider" aria-hidden="true" />}
-        {!isOverlay && (pageTitle ? (
-          <span className="om-app-collapsed-title">{pageTitle}</span>
+        {!isOverlay && (effectiveTitle ? (
+          <span className="om-app-collapsed-title">{effectiveTitle}</span>
         ) : sidebarCollapsed ? (
           <Button
             variant="plain"
@@ -1497,25 +1739,27 @@ export function AppCollapsedTopBar({
         ) : null)}
       </div>
 
-      <div className="om-app-collapsed-bar-right">
-        <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
-          {sidebarCollapsed && (
-            <div className="om-app-header-links">
-              <CommunityLink />
-              <GitHubLink />
-            </div>
-          )}
-          {sidebarCollapsed && (
-            <ApplicationAccountMenu
-              variant="header"
-              settings={settings}
-              openSettings={openSettings}
-              trackingPage={trackingPage}
-            />
-          )}
+      {!underTopNav && (
+        <div className="om-app-collapsed-bar-right">
+          <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
+            {sidebarCollapsed && (
+              <div className="om-app-header-links">
+                <CommunityLink />
+                <GitHubLink />
+              </div>
+            )}
+            {sidebarCollapsed && (
+              <ApplicationAccountMenu
+                variant="header"
+                settings={settings}
+                openSettings={openSettings}
+                trackingPage={trackingPage}
+              />
+            )}
+          </div>
+          <DesktopWindowControls />
         </div>
-        <DesktopWindowControls />
-      </div>
+      )}
     </header>
   );
 }

@@ -941,14 +941,38 @@ it('shows the localized Game Studio capsule with Game selected and preserves the
   const composer = getComposerEditor(container);
   await typeInComposer(composer, '做一个赛车游戏');
   const draft = composer.textContent;
-  const modeSelect = container.querySelector<HTMLButtonElement>('.om-sa-active-mode-pill[data-mode="game"] [role="combobox"]')!;
-  expect(modeSelect.textContent).toBe('游戏工作室');
+  // Dedicated studios (Design / Game) hide the redundant cross-studio mode switcher pill.
+  expect(container.querySelector('[role="combobox"][aria-label="创作模式"]')).toBeNull();
+
+  // Lightweight Agent modes retain the creation mode switcher (excluding top-bar studios) and preserve drafts.
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="zh-CN">
+        <SuperAgentWorkspace
+          active
+          chatId={null}
+          requestedMode="motion"
+          onChangeRequestedMode={onChangeRequestedMode}
+          onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  const modeSelect = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="创作模式"]')!;
+  expect(modeSelect.textContent).toBe('动态视频');
   await act(async () => modeSelect.click());
   const modes = [...document.querySelectorAll<HTMLElement>('.om-sa-creation-mode-menu [role="option"]')];
   expect(modes.map(option => option.textContent)).toEqual([
-    '游戏工作室', '设计工作室', '动态视频', '深度研究', '数据可视化', '音频与音效', '电影镜头', '编程任务',
+    '深度研究', '数据可视化', '编程任务', '动态视频', '音频与音效', '电影镜头',
   ]);
-  expect(modes[0].getAttribute('aria-selected')).toBe('true');
+  expect(modes.find(option => option.textContent === '动态视频')?.getAttribute('aria-selected')).toBe('true');
   const audio = modes.find(option => option.textContent === '音频与音效')!;
   await act(async () => audio.click());
   expect(onChangeRequestedMode).toHaveBeenCalledWith('audio');
@@ -4412,14 +4436,9 @@ it.each([
   expect(createCalls).toHaveLength(0);
   expect(onChatIdChange).toHaveBeenCalledWith(null, false, 'game');
   expect(document.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('game');
-  expect(document.querySelector('.om-sa-active-mode-pill .om-sa-mode-select .om-select-icon')).not.toBeNull();
-  expect(document.querySelector('.om-sa-active-mode-pill .om-sa-mode-select [data-select-arrow]')).not.toBeNull();
+  // Dedicated Game Studio mode omits the redundant cross-studio composer switcher pill.
+  expect(document.querySelector('.om-sa-active-mode-pill')).toBeNull();
   expect(document.querySelector('.om-sa-viewer')).toBeNull();
-
-  // Clearing the active mode from the composer pill returns to the creation home.
-  await act(async () => document.querySelector<HTMLButtonElement>('.om-sa-chip-remove[aria-label="Clear mode"]')!.click());
-  await flush();
-  expect(document.body.textContent).toContain('What would you like to create today?');
 });
 
 it('renders persistent live progress dock, ticking step timers, and Continue recovery card for stopped or failed runs', async () => {
@@ -9794,7 +9813,25 @@ it('enters Slide deck from primary Create slides card and Document from Explore 
   expect(container.querySelector('.om-sa-showcase-tabs [data-active="true"]')?.textContent).toContain('Slide deck');
   expect(container.textContent).toContain('Series A Pitch Deck');
 
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-mode-hero-close [aria-label="Close"]')!.click());
+  // Return to creation home (new homeVisit) since dedicated Design Studio omits the composer Clear mode pill.
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace
+          active
+          chatId={null}
+          homeVisit={2}
+          onChatIdChange={vi.fn()}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
   await flushMore();
 
   // 2) Explore more -> Document -> Design Studio Document module + A4 Portrait pill + scaffold

@@ -1,10 +1,30 @@
-/* Landscape home: top bar + card rows. Studios keep their sidebar. Colours come from design tokens only. */
-.om-home-topnav {
-  position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: 16px;
-  height: 56px; padding: 0 24px;
+/* Persistent global top bar + landscape home shelves. Colours come from design tokens only. */
+.om-home-topnav,
+.om-home-topnav-placeholder {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  min-height: 52px;
+  padding: 0 16px;
   background: var(--motion-bg);
   border-bottom: 1px solid var(--motion-border-subtle);
+}
+[data-desktop='true'] .om-home-topnav {
+  -webkit-app-region: drag;
+  user-select: none;
+  padding-inline-start: calc(16px + var(--om-desktop-inset-left, 0px));
+  padding-inline-end: calc(16px + var(--om-desktop-inset-right, 0px));
+}
+[data-desktop='true'] .om-home-topnav :is(button, a, input, [role='button'], [role='menuitem'], .om-nav-item, .om-desktop-window-controls) {
+  -webkit-app-region: no-drag;
+}
+.om-home-topnav-sidebar-toggle[data-active='true'] {
+  color: var(--motion-strong);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
 }
 .om-home-topnav-brand { flex: none; }
 .om-home-topnav-links { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -12,7 +32,8 @@
   display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 12px;
   border-radius: 8px; font-size: 14px; white-space: nowrap; color: var(--motion-muted);
 }
-.om-home-topnav-link:hover, .om-home-topnav-link[aria-current='page'] { color: var(--motion-text); background: var(--motion-hover); }
+.om-home-topnav-link:hover { color: var(--motion-text); background: var(--motion-hover); }
+.om-home-topnav-link[aria-current='page'] { color: var(--motion-strong); background: var(--motion-hover); font-weight: var(--motion-weight-medium); }
 .om-home-topnav-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--motion-border); flex: none; }
 .om-home-topnav-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 

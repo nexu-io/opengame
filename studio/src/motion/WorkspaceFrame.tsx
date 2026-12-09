@@ -1079,12 +1079,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
-  const navCurrentPage = navTemplatesPage || navPage.explore || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : navSuperAgentActive ? 'agent' : null;
+  const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
 
   const openNewAgentTask = useCallback(() => {
-    navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: 'game', settings: null, assets: false, skills: false, templates: false, template: null });
+    navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, settings: null, assets: false, skills: false, templates: false, template: null });
     setAgentHomeVisit(visit => visit + 1);
   }, [navigatePage]);
 
@@ -1119,14 +1119,45 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const isAgentOwnedHeader = navPage.superAgent && !navPage.settings && !navTemplatesPage;
   const isEditorSurface = navEditorActive || (!navSettings && !navTemplatesPage && Boolean(navPage.designScene));
   const showTopHeaderBase = !hostChrome && (!appSidebarOpen || narrow || (!isAgentOwnedHeader && !isEditorSurface));
-  // Home (Explore without a community or medium filter) is landscape: a top bar instead of the left sidebar.
-  // Only studios keep a sidebar: home, community and MCP use the top bar.
-  const homeLandscape = !hostChrome && !narrow && !navTemplatesPage
-    && ((navPage.explore && !navPage.community && !navPage.medium && !navSettings) || navCurrentPage === 'mcp' || (navPage.skills && !navSettings)
-      // The Image page (top-bar "Image") is not a studio either.
-      || (!navSettings && !navPage.designScene && !navPage.specialty && !navPage.cinemaLanding
-        && (navPage.studio?.scene.modality === 'image' || (navPage.studio?.scene.modality === 'video' && location.pathname.startsWith('/create/')))));
-  const showTopHeader = showTopHeaderBase && !homeLandscape;
+  // Unified Option 1 navigation: persistent top bar across all desktop pages.
+  // Browse pages (Explore home, Community, MCP, Skills) and standalone media generators
+  // (Image, Video, Audio) keep full-bleed width; only Studios, Agent tasks, and Library
+  // dock the left workspace rail directly below the top bar.
+  const unifiedTopNav = !hostChrome && !narrow;
+  const isMediaToolPage = !navSettings && !navPage.designScene && !navPage.specialty && !navPage.cinemaLanding
+    && (Boolean(navPage.soundTab) || Boolean(navPage.studio?.scene.modality));
+  const isExploreBrowseTemplateLibrary = navTemplatesPage
+    && !navPage.community
+    && !navPage.medium
+    && !navPage.creators
+    && !navPage.motion
+    && !navPage.superAgent
+    && !navPage.specialty
+    && !navPage.designScene
+    && !navPage.cinemaLanding
+    && !navPage.scenario
+    && !navPage.scenarioHub
+    && !navPage.assets
+    && !navSettings;
+  const isBrowseFullWidth = isExploreBrowseTemplateLibrary
+    || (!navTemplatesPage
+      && ((navPage.explore && !navPage.community && !navPage.medium && !navSettings)
+        || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings)
+        || navCurrentPage === 'mcp'
+        || (navPage.skills && !navSettings)
+        || isMediaToolPage));
+  const dockWorkspaceRail = unifiedTopNav && !isBrowseFullWidth;
+  const prevDockWorkspaceRailRef = useRef(dockWorkspaceRail);
+  useEffect(() => {
+    const wasDocked = prevDockWorkspaceRailRef.current;
+    prevDockWorkspaceRailRef.current = dockWorkspaceRail;
+    // Entering a Studio/workspace from a full-width page (e.g. Explore) always expands the workspace rail.
+    if (!wasDocked && dockWorkspaceRail && !appSidebarOpen) {
+      updateAppSidebarOpen(true);
+    }
+  }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
+  const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
+  const showTopHeader = (showTopHeaderBase && !unifiedTopNav) || showCollapsedWorkspaceBar;
 
   const appNavProps: AppNavigationProps = {
     currentPage: navCurrentPage,
@@ -1135,8 +1166,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     destination: navTemplatesPage ? null : navPage.studio,
     soundTab: navTemplatesPage ? null : navPage.soundTab ?? null,
     specialty: navPage.specialty,
-    motionActive: !navTemplatesPage && (navPage.motion || navEditorActive || (navSuperAgentActive && navPage.superAgentMode === 'motion')),
-    designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && navPage.superAgentMode === 'design')),
+    motionActive: !navTemplatesPage && (navPage.motion || navEditorActive || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'motion')),
+    designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'design')),
     cinemaActive: !navTemplatesPage && navPage.cinemaLanding,
     scenarioActive: !navTemplatesPage && !navSettings && !navDesignWorkflow
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))
@@ -1206,63 +1237,83 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {archives.manager}
     <Dialog.Root open={sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
-      <div className="om-app-shell">
-        {!hostChrome && !narrow && !homeLandscape && (
-          <div
-            className="om-app-sidebar-slot"
-            data-collapsed={!appSidebarOpen || undefined}
-            aria-hidden={!appSidebarOpen || undefined}
-            inert={!appSidebarOpen || undefined}
-          >
-            <AppSidebar
+      <div className="om-app-shell" data-unified-nav={unifiedTopNav || undefined}>
+        {unifiedTopNav && (
+          <Suspense fallback={<div className="om-home-topnav-placeholder" aria-hidden="true" />}>
+            <LazyHomeTopNav
               {...appNavProps}
-              onPricingCheckout={markPricingCheckout}
-              onCollapse={() => updateAppSidebarOpen(false)}
+              sidebarDocked={dockWorkspaceRail}
+              sidebarOpen={dockWorkspaceRail ? appSidebarOpen : appSidebarDrawerOpen}
+              onOpenSidebar={() => {
+                if (dockWorkspaceRail) updateAppSidebarOpen(!appSidebarOpen);
+                else setAppSidebarDrawerOpen(open => !open);
+              }}
             />
-          </div>
+          </Suspense>
         )}
-        {!hostChrome && (narrow || homeLandscape) && (
-          <Dialog.Root open={appSidebarDrawerOpen} onOpenChange={setAppSidebarDrawerOpen}>
-            <Dialog.Portal>
-              <Dialog.Backdrop className="hf-overlay-backdrop" />
-              <Dialog.Popup
-                className="om-app-sidebar-drawer"
-                aria-label={t('Application navigation')}
-                onKeyDown={event => event.stopPropagation()}
-              >
-                <AppSidebar
-                  {...appNavProps}
-                  inDrawer
-                  onPricingCheckout={markPricingCheckout}
-                  onCollapse={() => setAppSidebarDrawerOpen(false)}
-                  onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
-                />
-              </Dialog.Popup>
-            </Dialog.Portal>
-          </Dialog.Root>
+        {unifiedTopNav && bfBannerVisible && (
+          <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
-        <div className="om-app-stage">
-          {homeLandscape && <Suspense fallback={null}><LazyHomeTopNav {...appNavProps} onOpenSidebar={() => setAppSidebarDrawerOpen(true)} /></Suspense>}
-          {bfBannerVisible && <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />}
-          {cloudWeb && <AuthRecoveryNotice
-            signedIn={!guestMode && Boolean(workspace.status)}
-            onRetry={workspace.retryConnection}
-            onResumePendingDraft={resumePendingDraft}
-          />}
-          <div className="om-app-stage-body">
-            {!hostChrome && !showTopHeader && <DesktopWindowControls floating />}
-            {showTopHeader && (
-              <AppCollapsedTopBar
+        <div className="om-app-shell-body">
+          {dockWorkspaceRail && (
+            <div
+              className="om-app-sidebar-slot"
+              data-collapsed={!appSidebarOpen || undefined}
+              aria-hidden={!appSidebarOpen || undefined}
+              inert={!appSidebarOpen || undefined}
+            >
+              <AppSidebar
                 {...appNavProps}
-                sidebarCollapsed={!appSidebarOpen || narrow}
-                variant={exploreShowsHero ? 'overlay' : 'bar'}
-                overDarkHero={exploreShowsHero}
-                onExpand={() => narrow ? setAppSidebarDrawerOpen(true) : updateAppSidebarOpen(true)}
-                pageTitle={collapsedPageTitle}
+                workspaceOnly
+                onPricingCheckout={markPricingCheckout}
+                onCollapse={() => updateAppSidebarOpen(false)}
               />
+            </div>
+          )}
+          {!hostChrome && (narrow || !dockWorkspaceRail) && (
+            <Dialog.Root open={appSidebarDrawerOpen} onOpenChange={setAppSidebarDrawerOpen}>
+              <Dialog.Portal>
+                <Dialog.Backdrop className="hf-overlay-backdrop" />
+                <Dialog.Popup
+                  className="om-app-sidebar-drawer"
+                  aria-label={t('Application navigation')}
+                  onKeyDown={event => event.stopPropagation()}
+                >
+                  <AppSidebar
+                    {...appNavProps}
+                    inDrawer
+                    workspaceOnly={unifiedTopNav}
+                    onPricingCheckout={markPricingCheckout}
+                    onCollapse={() => setAppSidebarDrawerOpen(false)}
+                    onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
+                  />
+                </Dialog.Popup>
+              </Dialog.Portal>
+            </Dialog.Root>
+          )}
+          <div className="om-app-stage">
+            {!unifiedTopNav && bfBannerVisible && (
+              <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
             )}
-            <div className="motion-workspace">
-      {!cloudWeb && !hostChrome && <SourceUpdateNotice anchor={sourceUpdateAnchor} onNotify={appNavProps.onNotify} />}
+            {cloudWeb && <AuthRecoveryNotice
+              signedIn={!guestMode && Boolean(workspace.status)}
+              onRetry={workspace.retryConnection}
+              onResumePendingDraft={resumePendingDraft}
+            />}
+            <div className="om-app-stage-body">
+              {!hostChrome && !showTopHeader && !unifiedTopNav && <DesktopWindowControls floating />}
+              {showTopHeader && (
+                <AppCollapsedTopBar
+                  {...appNavProps}
+                  underTopNav={unifiedTopNav}
+                  sidebarCollapsed={!appSidebarOpen || narrow}
+                  variant={exploreShowsHero && !unifiedTopNav ? 'overlay' : 'bar'}
+                  overDarkHero={exploreShowsHero && !unifiedTopNav}
+                  onExpand={() => narrow ? setAppSidebarDrawerOpen(true) : updateAppSidebarOpen(true)}
+                  pageTitle={collapsedPageTitle}
+                />
+              )}
+              <div className="motion-workspace">
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
         <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
@@ -1335,6 +1386,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         selectAssetRoute={selectAssetRoute}
       />
       <OverlayLayer {...overlaySharedProps} placement="in-workspace" />
+      {!cloudWeb && !hostChrome && <SourceUpdateNotice anchor={sourceUpdateAnchor} onNotify={appNavProps.onNotify} />}
+              </div>
             </div>
           </div>
         </div>
