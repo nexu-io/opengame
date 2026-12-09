@@ -1988,7 +1988,10 @@ export async function capabilityRun(
         } catch (error) {
           if (pending3dCommit) await pending3dCommit;
           if (!spendSlotCommitted && reserved3dSlot?.owned) {
-            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           const { reason, category } = classifyRejectionError(error);
           recordMediaGenerationRejected(effectiveTracking, {
@@ -2003,7 +2006,10 @@ export async function capabilityRun(
 
         if (reservation.kind === 'replayed') {
           if (reserved3dSlot?.owned) {
-            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           if (reservation.telemetry) sanitizedReplayAttribution = reservation.telemetry;
           recordMediaGenerationReplayed(effectiveTracking, {
@@ -2151,7 +2157,10 @@ export async function capabilityRun(
               : prepared?.bytes;
             if (committed.replayed && !submittedEmitted) {
               if (!spendSlotCommitted && reserved3dSlot?.owned) {
-                await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+                await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
               }
               if (committed.telemetry) sanitizedReplayAttribution = committed.telemetry;
               terminalRecorded = true;
@@ -2209,7 +2218,10 @@ export async function capabilityRun(
         } catch (error) {
           if (pending3dCommit) await pending3dCommit;
           if (!spendSlotCommitted && reserved3dSlot?.owned) {
-            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           if (!terminalRecorded) {
             terminalRecorded = true;
@@ -2685,7 +2697,10 @@ export async function capabilityRun(
   } catch (error) {
     if (pending3dCommit) await pending3dCommit;
     if (!spendSlotCommitted && reserved3dSlot?.owned) {
-      await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+      await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
     }
     if (!isDryRun && !telemetryOwned) {
       const cap = resolvedCap ?? (typeof args.capabilityId === 'string' ? findCapability(args.capabilityId) : undefined);

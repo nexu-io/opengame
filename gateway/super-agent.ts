@@ -8877,7 +8877,10 @@ export class SuperAgentConversations {
       );
       if (decision.accepted === false) {
         if (reserved3dBudget?.owned) {
-          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] approval-denied rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         if (decision.reason === 'budget_cap_fail_fast' && budget3dCapExceeded) {
           return build3dBudgetCapResponse({
@@ -8909,7 +8912,10 @@ export class SuperAgentConversations {
       }
       if (active.stopped) {
         if (reserved3dBudget?.owned) {
-          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+            console.warn('[budget3d] stopped rollback failed:', err instanceof Error ? err.message : String(err));
+            return false;
+          });
         }
         throw new Error('Conversation stopped');
       }
@@ -9208,13 +9214,25 @@ export class SuperAgentConversations {
               },
             );
           }
-          if (reserved3dBudget) {
-            await commit3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+          const isBudgetCapResult = Boolean(
+            result && typeof result === 'object' && (result as { code?: unknown }).code === 'BUDGET_3D_CAP_REACHED',
+          );
+          if (reserved3dBudget && !isBudgetCapResult) {
+            await commit3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent commit failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
           }
         }
       } catch (error) {
-        if (reserved3dBudget?.owned && !(await is3dSpendSlotCommittedAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId))) {
-          await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId);
+        if (reserved3dBudget?.owned) {
+          const committed = await is3dSpendSlotCommittedAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(() => false);
+          if (!committed) {
+            await rollback3dSpendSlotAsync(reserved3dBudget.workspaceDir, reserved3dBudget.scopeId, reserved3dBudget.requestId).catch(err => {
+              console.warn('[budget3d] super-agent rollback failed:', err instanceof Error ? err.message : String(err));
+              return false;
+            });
+          }
         }
         if (isKernelTool && error && typeof error === 'object' && 'settingsHandoff' in error) {
           const rewritten = rewriteKernelSettingsHandoff({ settingsHandoff: (error as { settingsHandoff?: unknown }).settingsHandoff }) as { settingsHandoff?: unknown };
