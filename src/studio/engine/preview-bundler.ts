@@ -592,9 +592,9 @@ function injectBodyScript(html: string, scriptBody: string, deferred = true): st
   return insertBeforeCloseTag(html, 'body', `${tag}\n`) ?? `${html}\n${tag}`;
 }
 
-export function createPreviewBuildBusyHtml(projectId: string, retryAfterSeconds: number): string {
+export function createPreviewBuildBusyHtml(projectId: string, retryAfterSeconds: number, studioOrigin?: string): string {
   return injectBodyScript('<!doctype html><html><body>Preview builders are busy.</body></html>',
-    previewBuildBusyScript(projectId, retryAfterSeconds), false);
+    previewBuildBusyScript(projectId, retryAfterSeconds, studioOrigin), false);
 }
 
 /**

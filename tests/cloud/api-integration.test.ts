@@ -5158,7 +5158,7 @@ describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomai
       assert.equal(body.code, 'PREVIEW_ORIGIN_ISOLATED');
       assert.equal(
         res.headers.get('content-security-policy'),
-        "frame-ancestors 'self' https://motion.example.test;",
+        'frame-ancestors https://motion.example.test;',
       );
       assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
       assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
@@ -5183,7 +5183,7 @@ describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomai
     assert.equal(viaQuery.status, 200);
     assert.equal(
       viaQuery.headers.get('content-security-policy'),
-      "frame-ancestors 'self' https://motion.example.test;",
+      'frame-ancestors https://motion.example.test;',
     );
     assert.equal(viaQuery.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(viaQuery.headers.get('x-content-type-options'), 'nosniff');
@@ -5526,7 +5526,8 @@ describe('Cloud API Entrypoint — Cloud game play isolated preview gate', () =>
       assert.equal(playRes.headers.get('referrer-policy'), 'no-referrer');
       const csp = playRes.headers.get('content-security-policy') ?? '';
       assert.match(csp, /sandbox [^;]*allow-same-origin/);
-      assert.match(csp, /frame-ancestors 'self' https:\/\/motion\.example\.test/);
+      assert.match(csp, /frame-ancestors https:\/\/motion\.example\.test(?:;|$)/);
+      assert.doesNotMatch(csp, /frame-ancestors [^;]*'self'/);
       assert.match(await playRes.text(), /Cloud Preview Template/);
 
       // Relative subresources inherit the path-embedded token and stay cookie-less.

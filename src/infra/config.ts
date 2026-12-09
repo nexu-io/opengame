@@ -333,6 +333,18 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         'INVALID_CONFIG: PILOT_OAUTH_CLIENT_SECRET is required in production cloud mode when PILOT_URLS is configured.',
       );
     }
+    if (config.WORKER_ROLE === 'api') {
+      if (!config.PREVIEW_PUBLIC_ORIGIN) {
+        throw new Error(
+          'INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be configured in production cloud mode to isolate previews from the app origin.',
+        );
+      }
+      if (new URL(config.PREVIEW_PUBLIC_ORIGIN).origin === new URL(config.APP_PUBLIC_ORIGIN).origin) {
+        throw new Error(
+          'INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be strictly cross-origin from APP_PUBLIC_ORIGIN in production cloud mode.',
+        );
+      }
+    }
   }
 
   // Hard production safety latch: never allow dev auth bypass in production unless explicitly overridden.

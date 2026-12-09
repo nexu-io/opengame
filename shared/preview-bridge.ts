@@ -1008,7 +1008,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
       var current;
       try { current = typeof hook.get === 'function' ? hook.get() : undefined; } catch (e) {}
       try {
-        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: true, current: current }, '*');
+        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: true, current: current }, TARGET_ORIGIN);
       } catch (e) {}
     }
     return true;
@@ -1084,7 +1084,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
         try { current = typeof hook.get === 'function' ? hook.get() : undefined; } catch (e) {}
       }
       try {
-        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: Boolean(hook), current: current }, '*');
+        window.parent.postMessage({ type: 'om:tuning-ready', token: TOKEN, ready: Boolean(hook), current: current }, TARGET_ORIGIN);
       } catch (e) {}
     }
   });

@@ -24,12 +24,19 @@ function scopedScript(configuration: string, body: string): string {
   var token=new globalThis.URL(location.href).searchParams.get('pt');
   if(!token || window.parent===window) return;
   var parentWindow=window.parent;
-  var parentOrigin='*';
-  try { if(document.referrer) parentOrigin=new globalThis.URL(document.referrer).origin; } catch (_) {}
+  var parentOrigin=(typeof studioOrigin==='string'&&studioOrigin)?studioOrigin:'';
+  if(!parentOrigin){
+    try { if(document.referrer) parentOrigin=new globalThis.URL(document.referrer).origin; } catch (_) {}
+  }
+  function resolveTargetOrigin(explicitOrigin){
+    if(explicitOrigin) return explicitOrigin;
+    return (parentOrigin&&parentOrigin!=='null')?parentOrigin:'';
+  }
   function post(type,payload,requestId,transfer,explicitOrigin){
+    var targetOrigin=resolveTargetOrigin(explicitOrigin);
+    if(!targetOrigin) return;
     var message=Object.assign({source:SOURCE,version:VERSION,type:type,projectId:projectId,token:token},payload||{});
     if(requestId) message.requestId=requestId;
-    var targetOrigin=explicitOrigin||(parentOrigin==='null'?'*':parentOrigin);
     if(transfer&&transfer.length) parentWindow.postMessage(message,targetOrigin,transfer);
     else parentWindow.postMessage(message,targetOrigin);
   }
@@ -37,8 +44,10 @@ function scopedScript(configuration: string, body: string): string {
 })();`;
 }
 
-export function previewBuildBusyScript(projectId: string, retryAfterSeconds: number): string {
-  return scopedScript(`var projectId=${JSON.stringify(projectId).replace(/</g, '\\u003c')};`,
+export function previewBuildBusyScript(projectId: string, retryAfterSeconds: number, studioOrigin?: string): string {
+  const safeProjectId = JSON.stringify(projectId).replace(/</g, '\\u003c');
+  const safeStudioOrigin = JSON.stringify(studioOrigin ?? '').replace(/</g, '\\u003c');
+  return scopedScript(`var projectId=${safeProjectId}, studioOrigin=${safeStudioOrigin};`,
     `post('preview-build-busy',{retryAfterMs:${retryAfterSeconds * 1000}});`);
 }
 
@@ -58,7 +67,7 @@ export const PREVIEW_SOURCE_IDENTITY = `
 export const PREVIEW_BRIDGE_SCRIPT = scopedScript(`
   /* Shared preview bridge archive v1. */
   var settings=JSON.parse(document.currentScript.getAttribute('data-openmotion-preview'));
-  var projectId=settings.projectId, compositionPath=settings.compositionPath, sourceVersions=settings.sourceVersions;`, `
+  var projectId=settings.projectId, compositionPath=settings.compositionPath, sourceVersions=settings.sourceVersions, studioOrigin=typeof settings.studioOrigin==='string'?settings.studioOrigin:'';`, `
   ${PREVIEW_SOURCE_IDENTITY}
   const paintCanvasFraming = ${paintCanvasFraming.toString()};
   const canvasFrameTransform = ${canvasFrameTransform.toString()};
@@ -200,9 +209,10 @@ export const PREVIEW_BRIDGE_SCRIPT = scopedScript(`
   }
   ${PREVIEW_BROWSER_EXPORT}
   function respond(requestId,result,error,transfer,explicitOrigin){
+    var targetOrigin=resolveTargetOrigin(explicitOrigin);
+    if(!targetOrigin) return;
     var message=Object.assign({source:SOURCE,version:VERSION,type:'response',projectId:projectId,token:token},error?{ok:false,error:String(error)}:{ok:true,result:result});
     if(requestId) message.requestId=requestId;
-    var targetOrigin=explicitOrigin||(parentOrigin==='null'?'*':parentOrigin);
     if(transfer&&transfer.length) parentWindow.postMessage(message,targetOrigin,transfer);
     else parentWindow.postMessage(message,targetOrigin);
   }
@@ -230,6 +240,7 @@ export const PREVIEW_BRIDGE_SCRIPT = scopedScript(`
   }
   window.addEventListener('message',function(event){
     if(event.source!==parentWindow) return;
+    if(parentOrigin && parentOrigin!=='null' && event.origin!==parentOrigin) return;
     var message=event.data;
     if(!message || message.source!==PARENT || message.version!==VERSION || message.projectId!==projectId || message.token!==token) return;
     var requestId=message.requestId;

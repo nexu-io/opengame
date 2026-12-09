@@ -563,10 +563,24 @@ function GameFeedWarmSlot({
     };
   }, [backgroundLoading, game.id, onBackgroundLoadingChange]);
 
+  const expectedOrigin = useMemo(() => {
+    if (!resolvedUrl || !isIsolatedGameFrame(resolvedUrl)) return null;
+    try {
+      return new URL(resolvedUrl, window.location.href).origin;
+    } catch {
+      return null;
+    }
+  }, [resolvedUrl]);
+
   useEffect(() => {
     if (!hasSource || game.external) return;
     const onMessage = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin && event.origin !== 'null') return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const data = event.data as { type?: unknown; state?: unknown } | null;
       if (data?.type !== 'opengame:startup') return;
       if (data.state === 'loading' || data.state === 'ready' || data.state === 'failed') {
@@ -575,7 +589,7 @@ function GameFeedWarmSlot({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [frameIdentity, game.external, hasSource]);
+  }, [expectedOrigin, frameIdentity, game.external, hasSource]);
 
   useEffect(() => {
     if (!isActive || !usesArchiveLoader || frameLoaded || isFailed) return;
@@ -684,20 +698,25 @@ function GameFeedWarmSlot({
   );
 
   useEffect(() => {
-    postGameAudioState(iframeRef.current, effectiveAudio);
-  }, [effectiveAudio, frameIdentity]);
+    postGameAudioState(iframeRef.current, effectiveAudio, expectedOrigin);
+  }, [effectiveAudio, expectedOrigin, frameIdentity]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin) return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const data = event.data as { type?: unknown } | null;
       if (data?.type === 'vela:game-audio-ready' || data?.type === 'om:audio-guard-ready') {
-        postGameAudioState(iframeRef.current, effectiveAudio);
+        postGameAudioState(iframeRef.current, effectiveAudio, expectedOrigin);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [effectiveAudio]);
+  }, [effectiveAudio, expectedOrigin]);
 
   // Point parent's activeIframeRef at the active slot and transfer keyboard focus on promotion.
   useEffect(() => {
@@ -706,7 +725,7 @@ function GameFeedWarmSlot({
       return;
     }
     activeIframeRef.current = iframeRef.current;
-    postGameAudioState(iframeRef.current, audioPref);
+    postGameAudioState(iframeRef.current, audioPref, expectedOrigin);
     if (!wasActiveRef.current) {
       wasActiveRef.current = true;
       onActiveFrameLoadRef.current?.();
@@ -803,11 +822,12 @@ function GameFeedWarmSlot({
           tabIndex={isActive ? 0 : -1}
           {...(sourceReady && hasSource ? { src: resolvedUrl } : {})}
           sandbox={sandbox}
+          referrerPolicy="no-referrer"
           allow="fullscreen; gamepad; autoplay; clipboard-write"
           onLoad={() => {
             if (!sourceReady) return;
             setLoadedIdentity(frameIdentity);
-            postGameAudioState(iframeRef.current, isActive ? audioPref : { muted: true, volume: 0 });
+            postGameAudioState(iframeRef.current, isActive ? audioPref : { muted: true, volume: 0 }, expectedOrigin);
             if (isActive) onActiveFrameLoad?.();
           }}
           onError={() => {

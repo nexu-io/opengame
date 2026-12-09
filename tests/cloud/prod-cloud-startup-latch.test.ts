@@ -16,6 +16,7 @@ function baseProdCloudEnv(overrides: Record<string, string | undefined> = {}): N
     NODE_ENV: 'production',
     WORKER_ROLE: 'api',
     APP_PUBLIC_ORIGIN: 'https://opengame.example.test',
+    PREVIEW_PUBLIC_ORIGIN: 'https://preview.opengame.example.test',
     AUTH_MODE: 'oidc',
     OIDC_ISSUER: 'https://idp.example.test',
     OIDC_CLIENT_ID: 'opengame-cloud',
@@ -116,6 +117,23 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
     const noPilot = parseConfig(baseProdCloudEnv({ PILOT_URLS: '   ,  ' }));
     assert.equal(noPilot.PILOT_GRANT_ENCRYPTION_KEY, undefined);
     assert.equal(noPilot.PILOT_OAUTH_CLIENT_SECRET, undefined);
+  });
+
+  it('requires a strictly cross-origin PREVIEW_PUBLIC_ORIGIN on api role in production cloud mode', () => {
+    assert.throws(
+      () => parseConfig(baseProdCloudEnv({ PREVIEW_PUBLIC_ORIGIN: undefined })),
+      /INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be configured in production cloud mode/,
+    );
+    assert.throws(
+      () => parseConfig(baseProdCloudEnv({ PREVIEW_PUBLIC_ORIGIN: 'https://opengame.example.test' })),
+      /INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be strictly cross-origin from APP_PUBLIC_ORIGIN in production cloud mode/,
+    );
+    // Background worker roles do not serve HTTP previews and do not require PREVIEW_PUBLIC_ORIGIN.
+    const workerConfig = parseConfig(
+      baseProdCloudEnv({ WORKER_ROLE: 'media', PREVIEW_PUBLIC_ORIGIN: undefined }),
+    );
+    assert.equal(workerConfig.WORKER_ROLE, 'media');
+    assert.equal(workerConfig.PREVIEW_PUBLIC_ORIGIN, undefined);
   });
 
   it('fails closed when NODE_ENV=production in cloud mode and APP_TRACKING_ENV is unset, empty, prod, or unknown', () => {
@@ -522,6 +540,7 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
         requiredConfigKeys: [
           'APP_DEPLOYMENT_MODE',
           'NODE_ENV',
+          'PREVIEW_PUBLIC_ORIGIN',
           'PAT_AUTH_ENABLED',
           'APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE',
           'APP_GAME_ARCHIVE_IMPORT_ENABLED',
@@ -622,6 +641,7 @@ describe('Production cloud startup latch and PG statement_timeout', () => {
       NODE_ENV: composeEnvDefaults.NODE_ENV,
       APP_DEPLOYMENT_MODE: composeEnvDefaults.APP_DEPLOYMENT_MODE,
       APP_PUBLIC_ORIGIN: 'https://opengame.example.test',
+      PREVIEW_PUBLIC_ORIGIN: 'https://preview.opengame.example.test',
       AUTH_MODE: 'oidc',
       OIDC_ISSUER: 'https://idp.example.test',
       OIDC_CLIENT_ID: 'opengame-cloud',

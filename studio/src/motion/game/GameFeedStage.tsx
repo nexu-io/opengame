@@ -626,10 +626,27 @@ export function GameFeedStage({
   useEffect(() => {
     if (useWarmFramePool) return;
     const onMessage = (event: MessageEvent) => {
+      const frame = iframeRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      let expectedOrigin: string | null = null;
+      const rawSrc = frame.getAttribute('src') || frame.src;
+      if (rawSrc) {
+        try {
+          const parsed = new URL(rawSrc, window.location.href);
+          if (parsed.origin !== window.location.origin && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+            expectedOrigin = parsed.origin;
+          }
+        } catch { /* ignore unparseable src */ }
+      }
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin) return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const data = event.data as { type?: unknown } | null;
       if (!data || typeof data !== 'object') return;
       if (data.type === 'vela:game-audio-ready') {
-        postGameAudioState(iframeRef.current, audioPref);
+        postGameAudioState(frame, audioPref, expectedOrigin);
       }
     };
     window.addEventListener('message', onMessage);

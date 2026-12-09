@@ -539,11 +539,11 @@ function applyIsolatedPreviewHeaders(
       if (!/\bframe-ancestors\b/i.test(existingCsp)) {
         headers.set(
           'Content-Security-Policy',
-          `${existingCsp.replace(/;\s*$/, '')}; frame-ancestors 'self' ${appOrigin}`,
+          `${existingCsp.replace(/;\s*$/, '')}; frame-ancestors ${appOrigin}`,
         );
       }
     } else {
-      headers.set('Content-Security-Policy', `frame-ancestors 'self' ${appOrigin};`);
+      headers.set('Content-Security-Policy', `frame-ancestors ${appOrigin};`);
     }
     headers.set('Referrer-Policy', 'no-referrer');
     headers.set('X-Content-Type-Options', 'nosniff');
@@ -906,7 +906,7 @@ let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
  */
 export function isolatedPreviewOrigin(config: Pick<AppConfig, 'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN'>): URL | null {
   const preview = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
-  return preview && preview.host.toLowerCase() !== new URL(config.APP_PUBLIC_ORIGIN).host.toLowerCase() ? preview : null;
+  return preview && preview.origin !== new URL(config.APP_PUBLIC_ORIGIN).origin ? preview : null;
 }
 
 /**

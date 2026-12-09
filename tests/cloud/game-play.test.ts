@@ -296,7 +296,8 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
       assert.match(csp, /worker-src 'none'/);
       assert.match(csp, /sandbox allow-scripts/);
       assert.match(csp, /allow-same-origin/);
-      assert.match(csp, new RegExp(`frame-ancestors 'self' ${APP_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+      assert.match(csp, new RegExp(`frame-ancestors ${APP_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:;|$)`));
+      assert.doesNotMatch(csp, /frame-ancestors [^;]*'self'/);
       assert.equal(htmlRes.headers.get('origin-agent-cluster'), '?1');
       assert.equal(htmlRes.headers.get('referrer-policy'), 'no-referrer');
       const htmlBody = await htmlRes.text();

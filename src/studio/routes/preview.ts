@@ -308,7 +308,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         c.header('Cache-Control', 'no-store');
         c.header('CDN-Cache-Control', 'no-store');
         c.header('Retry-After', String(retryAfterSeconds));
-        if (assetBase) return c.html(createPreviewBuildBusyHtml(projectId, retryAfterSeconds), 503);
+        if (assetBase) return c.html(createPreviewBuildBusyHtml(projectId, retryAfterSeconds, deps.studioOrigin), 503);
         return c.json({ error: 'Preview builders are busy.' }, 503);
       }
       if (compPath !== undefined) throw error;
