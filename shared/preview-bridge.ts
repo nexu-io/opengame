@@ -646,6 +646,31 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
         var visited = 0;
         var MAX_NODES = 1200;
 
+        // Paint visible <canvas> elements first so DOM HUD siblings placed earlier in markup stay visible above the game surface.
+        var allCanvases = document.body.querySelectorAll ? document.body.querySelectorAll('canvas') : [];
+        for (var ci0 = 0; ci0 < Math.min(allCanvases.length, 32); ci0++) {
+          var canvasEl = allCanvases[ci0];
+          if (!canvasEl || canvasEl.width <= 0 || canvasEl.height <= 0) continue;
+          var ccs = getComputedStyle(canvasEl);
+          if (!ccs || ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+          var calpha = parseFloat(ccs.opacity);
+          if (isNaN(calpha)) calpha = 1;
+          if (calpha <= 0.01) continue;
+          var cr = canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : null;
+          if (!cr || cr.width <= 0 || cr.height <= 0 || cr.right <= 0 || cr.bottom <= 0 || cr.left >= vw || cr.top >= vh) continue;
+          if (canvasHasVisiblePixels(canvasEl)) {
+            try {
+              if (includeExternalMedia || isCanvasUntainted(canvasEl)) {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, Math.min(1, calpha));
+                ctx.drawImage(canvasEl, cr.left, cr.top, cr.width, cr.height);
+                ctx.restore();
+                visualCount++;
+              }
+            } catch (e) {}
+          }
+        }
+
         function paintElement(el, parentAlpha) {
           if (!el || visited >= MAX_NODES) return;
           if (el === box || (box && box.contains && box.contains(el))) return;
@@ -670,7 +695,8 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
             var isRoot = el === document.body || el === document.documentElement;
             if (!isRoot) {
               var hasBgColor = isNonTransparentColor(cs.backgroundColor);
-              var hasBgGrad = Boolean(cs.backgroundImage && cs.backgroundImage !== 'none' && cs.backgroundImage.indexOf('gradient(') !== -1);
+              var hasBgImage = Boolean(cs.backgroundImage && cs.backgroundImage !== 'none');
+              var hasBgGrad = hasBgImage && cs.backgroundImage.indexOf('gradient(') !== -1;
               if (hasBgColor || hasBgGrad) {
                 traceRoundedRect(ctx, r.left, r.top, r.width, r.height, radius);
                 if (hasBgColor) {
@@ -681,6 +707,9 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
                 if (hasBgGrad && fillBackgroundGradient(ctx, cs.backgroundImage, r.left, r.top, r.width, r.height)) {
                   visualCount++;
                 }
+              } else if (hasBgImage) {
+                // Non-gradient CSS background-image (e.g. url(...)) still marks visible DOM art.
+                visualCount++;
               }
               var bw = parseFloat(cs.borderTopWidth) || 0;
               if (bw > 0 && cs.borderTopStyle !== 'none' && isNonTransparentColor(cs.borderTopColor)) {
@@ -692,15 +721,8 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
               }
             }
 
-            if (tag === 'CANVAS' && el.width > 0 && el.height > 0) {
-              if (canvasHasVisiblePixels(el)) {
-                try {
-                  if (includeExternalMedia || isCanvasUntainted(el)) {
-                    ctx.drawImage(el, r.left, r.top, r.width, r.height);
-                    visualCount++;
-                  }
-                } catch (e) {}
-              }
+            if (tag === 'CANVAS') {
+              // Already painted in the base canvas pass above so DOM HUD overlays stay on top.
             } else if (tag === 'IMG' && el.complete && el.naturalWidth > 0) {
               if (includeExternalMedia) {
                 try {
@@ -709,21 +731,36 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
                 } catch (e) {}
               }
             } else if (tag === 'SVG') {
-              var svgShapes = el.querySelectorAll ? el.querySelectorAll('rect,circle,ellipse') : [];
-              for (var si = 0; si < Math.min(svgShapes.length, 40); si++) {
+              var svgShapes = el.querySelectorAll ? el.querySelectorAll('rect,circle,ellipse,path,polygon,polyline,line,text') : [];
+              for (var si = 0; si < Math.min(svgShapes.length, 60); si++) {
                 var shape = svgShapes[si];
                 var sr = shape.getBoundingClientRect ? shape.getBoundingClientRect() : null;
                 if (!sr || sr.width <= 0 || sr.height <= 0) continue;
                 var scs = getComputedStyle(shape);
+                var shapeTag = String(shape.tagName || '').toLowerCase();
                 var fill = (scs && scs.fill && scs.fill !== 'none' && isNonTransparentColor(scs.fill)) ? scs.fill : '';
-                if (!fill) continue;
-                ctx.fillStyle = fill;
-                if (String(shape.tagName).toLowerCase() === 'rect') {
-                  ctx.fillRect(sr.left, sr.top, sr.width, sr.height);
-                } else {
+                var stroke = (scs && scs.stroke && scs.stroke !== 'none' && isNonTransparentColor(scs.stroke)) ? scs.stroke : '';
+                if (shapeTag === 'text') {
+                  var svgTxt = String(shape.textContent || '').replace(/\\s+/g, ' ').trim();
+                  if (svgTxt) {
+                    ctx.font = ((parseFloat(scs && scs.fontSize) || 14) + 'px sans-serif');
+                    ctx.fillStyle = fill || (scs && isNonTransparentColor(scs.color) ? scs.color : '#ffffff');
+                    ctx.textBaseline = 'middle';
+                    ctx.textAlign = 'left';
+                    ctx.fillText(svgTxt.slice(0, 120), sr.left, sr.top + sr.height / 2, Math.max(8, sr.width));
+                    visualCount++;
+                  }
+                  continue;
+                }
+                if (!fill && !stroke) continue;
+                if (shapeTag === 'circle' || shapeTag === 'ellipse') {
                   ctx.beginPath();
                   ctx.ellipse(sr.left + sr.width / 2, sr.top + sr.height / 2, sr.width / 2, sr.height / 2, 0, 0, Math.PI * 2);
-                  ctx.fill();
+                  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+                  if (stroke) { ctx.strokeStyle = stroke; ctx.stroke(); }
+                } else {
+                  if (fill) { ctx.fillStyle = fill; ctx.fillRect(sr.left, sr.top, sr.width, sr.height); }
+                  if (stroke) { ctx.strokeStyle = stroke; ctx.strokeRect(sr.left, sr.top, sr.width, sr.height); }
                 }
                 visualCount++;
               }

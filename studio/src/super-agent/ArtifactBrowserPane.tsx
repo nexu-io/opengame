@@ -1122,11 +1122,12 @@ function useIframePreviewBridge({
     const win = iframeRef.current?.contentWindow;
     if (win) {
       const requestId = `cap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const captureTimeoutMs = expectedOrigin ? 2500 : 450;
       const canvasUrl = await new Promise<string | null>(resolve => {
         const timer = setTimeout(() => {
           captureResolversRef.current.delete(requestId);
           resolve(null);
-        }, 2000);
+        }, captureTimeoutMs);
         captureResolversRef.current.set(requestId, dataUrl => {
           clearTimeout(timer);
           resolve(dataUrl);
@@ -1163,7 +1164,7 @@ function useIframePreviewBridge({
       }
     }
     return null;
-  }, [chatId, rawPreviewPath, postTargetOrigin]);
+  }, [chatId, rawPreviewPath, expectedOrigin, postTargetOrigin]);
 
   useEffect(() => {
     if (!captureRef) return;
