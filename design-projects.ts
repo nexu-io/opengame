@@ -25,6 +25,12 @@ import { injectPreviewBridgeHtml, isValidPreviewBridgeToken } from './shared/pre
 import { DESIGN_DECK_INACTIVE_ATTRIBUTE, DESIGN_DECK_ISOLATION_CSS, DESIGN_DECK_SLIDE_SELECTOR } from './shared/design-deck-bridge.ts';
 import { designCatalog } from './shared/design-catalog.ts';
 import {
+  analyzeChangePreservation,
+  PRESERVATION_SOURCE_FILE_RE,
+  type PreservationFileSnapshot,
+  type PreservationWarning,
+} from './shared/change-preservation.ts';
+import {
   auditDesignSystem,
   extractCssCustomProperties,
   injectTokensStylesheetLink,
@@ -1697,9 +1703,19 @@ export class DesignProjects {
   async write(id: string, input: {
     requestId: string; expectedRevision: string; files?: { path: string; content: string }[]; deletes?: string[];
     summary?: string; prompt?: string; source?: 'agent' | 'manual'; entry?: string;
-  }, origin = ''): Promise<{ project: DesignProjectDetail; version: DesignVersion }> {
+  }, origin = ''): Promise<{ project: DesignProjectDetail; version: DesignVersion; preservationWarnings?: PreservationWarning[] }> {
     const pid = validateId(id);
-    return this.lock(() => this.idempotent(`write:${pid}`, input.requestId, { expectedRevision: input.expectedRevision, files: input.files, deletes: input.deletes, summary: input.summary, entry: input.entry }, async () => {
+    return this.lock(() => this.idempotent(
+      `write:${pid}`,
+      input.requestId,
+      {
+        expectedRevision: input.expectedRevision,
+        files: input.files,
+        deletes: input.deletes,
+        summary: input.summary,
+        entry: input.entry,
+      },
+      async () => {
       const catalog = await this.readCatalog();
       const stored = catalog.projects.find(p => p.id === pid && !p.trashedAt);
       if (!stored) throw new DesignError('NOT_FOUND', `Design project ${pid} not found`);
@@ -1743,6 +1759,45 @@ export class DesignProjects {
         throw new DesignError('INVALID_ARGUMENT', 'Write would remove project entry without leaving a valid HTML entry file');
       }
 
+      // Non-blocking write-time semantic preservation check on follow-up edits BEFORE writing.
+      let preservationWarnings: PreservationWarning[] = [];
+      if (currentFiles.length > 0) {
+        const vf = await this.readVersionFile(pid);
+        const isInitialBlankStarter =
+          stored.source === 'blank'
+          && vf.versions.length <= 1
+          && vf.versions.every(v => v.source === 'create');
+        if (!isInitialBlankStarter) {
+          const isPreservationCandidate = (relPath: string): boolean => {
+            const lower = relPath.toLowerCase();
+            return PRESERVATION_SOURCE_FILE_RE.test(lower) && !lower.startsWith('vendor/');
+          };
+          const beforeMap = new Map<string, string>();
+          for (const file of currentFiles) {
+            if (!isPreservationCandidate(file.path) || file.size > 512 * 1024) continue;
+            const raw = await readFile(path.join(dir, file.path), 'utf8').catch(() => null);
+            if (raw !== null) beforeMap.set(file.path, raw);
+          }
+          if (beforeMap.size > 0) {
+            const afterMap = new Map(beforeMap);
+            for (const rel of cleanDeletes) {
+              afterMap.delete(rel);
+            }
+            for (const item of prepared) {
+              if (!isPreservationCandidate(item.path)) continue;
+              afterMap.set(item.path, item.bytes.toString('utf8'));
+            }
+            const toSnapshots = (map: Map<string, string>): PreservationFileSnapshot[] =>
+              [...map.entries()].map(([p, content]) => ({ path: p, content }));
+            preservationWarnings = analyzeChangePreservation({
+              studio: 'design',
+              beforeFiles: toSnapshots(beforeMap),
+              afterFiles: toSnapshots(afterMap),
+            }).warnings;
+          }
+        }
+      }
+
       for (const item of prepared) {
         const full = path.join(dir, item.path);
         await mkdir(path.dirname(full), { recursive: true });
@@ -1767,7 +1822,11 @@ export class DesignProjects {
         prompt: input.prompt ?? null,
         entry: stored.entry,
       });
-      return { project: await this.hydrate(stored, origin), version };
+      return {
+        project: await this.hydrate(stored, origin),
+        version,
+        ...(preservationWarnings.length > 0 ? { preservationWarnings } : {}),
+      };
     }));
   }
 

@@ -337,7 +337,7 @@ export const invalidFields = [
   'filters.tags', 'filters.tags[]', 'filters.since', 'filters.until', 'filters.days',
   'patch', 'focusIds', 'focusIds[]', 'presets', 'presetId', 'note',
   'containerAudit', 'audioAudit', 'personaAudit',
-  'chinaStore', 'triage', 'includeTemplates', 'sourceGameId', 'includeMarkdown',
+  'chinaStore', 'triage', 'includeTemplates', 'sourceGameId', 'includeMarkdown', 'includeAssetManifest',
   'skillId',
   // OpenDesign Kernel v2 input fields (kept in sync with shared/opendesign-kernel-tools.ts via unit test)
   'studio', 'kind', 'verifier', 'surface', 'kitId', 'catalogId', 'dimension', 'command', 'length',

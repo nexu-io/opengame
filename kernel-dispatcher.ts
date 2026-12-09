@@ -492,7 +492,15 @@ export async function dispatchKernelTool(
 
       // action === 'get'
       if (studio === 'game') {
-        const result = await dispatchGameTool('motion_game_get', { id: args.projectId }, store.directory, phase1.runtimeRoot);
+        const result = await dispatchGameTool(
+          'motion_game_get',
+          {
+            id: args.projectId,
+            ...(args.includeAssetManifest === true ? { includeAssetManifest: true } : {}),
+          },
+          store.directory,
+          phase1.runtimeRoot,
+        );
         return { ...(result as Record<string, unknown>), studio: 'game', filePolicy: spec.filePolicy };
       }
       if (studio === 'design') {

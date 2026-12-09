@@ -13,6 +13,13 @@ test('platform export ships its shared prompt and user guide in both profiles', 
     assert.deepEqual(await distributionFiles(profile, file => expected.includes(file)), expected);
   }
 });
+
+test('game asset manifest scanner and semantic preservation guard ship via directory walk in all profiles', async () => {
+  const expected = ['gateway/publish-asset-refs.ts', 'shared/change-preservation.ts'];
+  for (const profile of ['phase1', 'legacy', 'opendesign']) {
+    assert.deepEqual(await distributionFiles(profile, file => expected.includes(file)), expected);
+  }
+});
 import { prepareInlineOnboarding, publishInlineOnboarding } from '../scripts/inline-onboarding.mjs';
 import { runFile } from '../scripts/runtime-assets.mjs';
 
