@@ -85,7 +85,7 @@ import {
 import { CLOUD_P1_FEATURES } from '../../shared/cloud-features.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import { communityGames } from '../../shared/community-games.ts';
-import { gameGalleryPage } from '../../shared/game-gallery.ts';
+import { gameGalleryPage, slimGameCardsForLocale } from '../../shared/game-gallery.ts';
 import { cloudPrismGameCacheDir, isGamePublicationId, prismGameCover, setPrismPublicationIndex } from '../../shared/prism-game-templates.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
@@ -5208,7 +5208,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     c.header('Cache-Control', 'private, no-store');
     const { games, publicationId, templateSource, issues } = await templateGames.catalog();
     const params = new URL(c.req.url).searchParams;
-    if (!params.has('limit')) return c.json({ games, templateSource, issues });
+    const locale = params.get('locale')?.trim() || '';
+    if (!params.has('limit')) {
+      return c.json({ games: locale ? slimGameCardsForLocale(games, locale) : games, templateSource, issues });
+    }
     try {
       return c.json({ ...gameGalleryPage([...communityGames, ...games], params), publicationId, issues });
     } catch (error) {

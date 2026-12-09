@@ -7,6 +7,7 @@ import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
 import { reportCreativeClick } from '../../motion/exploreTracking';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
+import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
 import { designClient } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
@@ -27,24 +28,31 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
 }) {
   const { t, locale } = useI18n();
   const { info: integrationInfo } = useIntegrationInfo();
+  const knownCloudGuest = useIsKnownCloudGuest();
+  const accountEpoch = useCloudAccountEpoch();
   const toast = useToast();
   const [templates, setTemplates] = useState<DesignTemplateSummary[]>([]);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [remixing, setRemixing] = useState(false);
   const previewTrigger = useRef<HTMLButtonElement>(null);
-  const loadedRef = useRef(false);
+  const loadedEpochRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (loadedRef.current) return;
+    if (knownCloudGuest) {
+      loadedEpochRef.current = null;
+      setTemplates([]);
+      return;
+    }
+    if (loadedEpochRef.current === accountEpoch) return;
     let active = true;
     designClient.listTemplates({ limit: 8 }).then(res => {
       if (active && Array.isArray(res?.items)) {
-        loadedRef.current = true;
+        loadedEpochRef.current = accountEpoch;
         setTemplates(res.items);
       }
     }).catch(() => { /* optional in offline/mocked tests */ });
     return () => { active = false; };
-  }, []);
+  }, [knownCloudGuest, accountEpoch]);
 
   const openPreview = (index: number, trigger: HTMLButtonElement) => {
     const template = templates[index];

@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { exploreCommunityCards, communityCover } from './game/gameCommunityExplore';
 import { requestCommunityFeed, requestCommunityPost } from './game/gameCommunityFeedData';
@@ -13,10 +13,34 @@ export function NewsColumn({ onOpen }: { onOpen: () => void }) {
   const { t, locale } = useI18n();
   const text = useCommunityText(locale);
   const server = useCommunityServer();
-  useEffect(() => { void loadCommunityServer(); }, []);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [nearView, setNearView] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (nearView) return;
+    const node = sectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setNearView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setNearView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '400px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [nearView]);
+  useEffect(() => {
+    if (!nearView) return;
+    void loadCommunityServer();
+  }, [nearView]);
   const cards = useMemo(() => exploreCommunityCards(undefined, 60, 6), [server.version]);
   return (
-    <section className="om-home-card om-home-news" aria-labelledby="om-home-news-title">
+    <section ref={sectionRef} className="om-home-card om-home-news" aria-labelledby="om-home-news-title">
       <header><h2 id="om-home-news-title">{t('News')}</h2>
         <Button variant="plain" type="button" className="om-home-link" onClick={() => { requestCommunityFeed(); onOpen(); }}>{t('View all')}</Button>
       </header>

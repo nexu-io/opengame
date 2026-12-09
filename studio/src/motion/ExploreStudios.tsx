@@ -1,5 +1,5 @@
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { HorizontalRail } from './HorizontalRail';
 import { collectionFacet, industryCollection } from './templateCollections';
@@ -27,12 +27,10 @@ import { editingPresets, motionSkills, skillCategories, type SkillCategory, type
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import { ExploreActionLabel, ExploreTemplateCard, TemplatePromptAction, useExploreTemplates, useExploreTemplateShelf, type ExploreTemplateFilter } from './ExploreTemplates';
 import { ExploreFableGames, ExploreGameTemplates, ExploreSeedanceBanner, ModelCollection } from './ExploreStories';
-import { GameCommunityExploreSection } from './game/GameCommunityExploreSection';
 import { StoryCard } from './ModelStoryGallery';
 import { gptImageStory, seedanceStory } from './exploreModelStories';
 import { ExploreSpotlight, featuredSceneIds } from './ExploreSpotlight';
 import { ExploreBlackFridayHero } from './ExploreBlackFridayHero';
-import { NewsColumn } from './HomeNews';
 import { MotionTemplateShelf } from './MotionTemplateShelf';
 import { HomeGameShelf } from './HomeGameShelf';
 import { HOME_COMMUNITY_I18N_NAMESPACES, HOME_COMMUNITY_PATH } from './homeRoutes';
@@ -48,8 +46,6 @@ import { useMediaCatalog } from './useMediaCatalog';
 import { destinationTarget, reportCreativeClick, type CreativeTarget } from './exploreTracking';
 import { skillCategoryId } from './pageTracking';
 import { optionId, send, slugField } from './reporting';
-import { ExploreDesignSection } from '../design/scenes/ExploreDesignSection';
-import { HomeDesignShelf } from '../design/scenes/HomeDesignShelf';
 import type { DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
 import { communityGames, coverUrl, genreLabels } from './game/gameCatalog';
@@ -66,6 +62,11 @@ const HomeCommunity = lazyWithChunkReload(async () => {
   ]);
   return { default: page.HomeCommunity };
 });
+// Below-the-fold and tab-specific Explore sections load lazily so designClient and gameCommunityText stay out of Explore's initial bundle.
+const HomeDesignShelf = lazyWithChunkReload(() => import('../design/scenes/HomeDesignShelf').then(m => ({ default: m.HomeDesignShelf })));
+const ExploreDesignSection = lazyWithChunkReload(() => import('../design/scenes/ExploreDesignSection').then(m => ({ default: m.ExploreDesignSection })));
+const GameCommunityExploreSection = lazyWithChunkReload(() => import('./game/GameCommunityExploreSection').then(m => ({ default: m.GameCommunityExploreSection })));
+const NewsColumn = lazyWithChunkReload(() => import('./HomeNews').then(m => ({ default: m.NewsColumn })));
 
 type ExploreArea = Parameters<typeof reportCreativeClick>[1];
 const track = (area: ExploreArea, element: Parameters<typeof reportCreativeClick>[2], target: CreativeTarget = {}) => reportCreativeClick('explore', area, element, target);
@@ -300,7 +301,9 @@ const StudioCollection = memo(function StudioCollection({ active, studio, medium
       <header className="om-discovery-heading"><div><h2>{t(studio.title)}</h2></div>
         <Button variant="ghost" className="om-button h-auto" onClick={() => { track('explore_collection', 'open_studio', { studio: studio.id, collection: studio.id }); onChooseStudio(studio); }}>{t(studio.title)}<RemixIcon name="arrow-right-line" size={16} /></Button>
       </header>
-      <ExploreDesignSection active={active} onSelectDesignScene={onSelectDesignScene} onOpenProject={onOpenDesignProject} />
+      <Suspense fallback={null}>
+        <ExploreDesignSection active={active} onSelectDesignScene={onSelectDesignScene} onOpenProject={onOpenDesignProject} />
+      </Suspense>
     </section>
   </>;
 });
@@ -614,7 +617,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
     {home && <>
       {gamesEnabled && <>
       <ExploreGameTemplates onOpenGame={openGameStudio} />
-      <GameCommunityExploreSection onOpen={openGameCommunity} />
+      <Suspense fallback={null}><GameCommunityExploreSection onOpen={openGameCommunity} /></Suspense>
       <ExploreFableGames onOpenGame={openGameStudio} onOpenCollection={props.onModelHub} />
       </>}
     </>}
@@ -704,6 +707,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const { showHero: showBlackFridayHero, expire: expireHeroCampaign } = props.campaign;
   const community = exploreCommunities.find(item => item.id === props.filters.community);
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const knownCloudGuest = useIsKnownCloudGuest();
   const isExploreHome = !community && !props.filters.medium;
   const openGame = (gameId?: string, view?: 'templates' | 'news') => {
     if (props.onOpenGameStudio) props.onOpenGameStudio(gameId, view);
@@ -727,8 +731,16 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
       {gamesEnabled && <HomeGameShelf onOpenGame={id => openGame(id)} onOpenAll={() => openGame(undefined, 'templates')} />}
       <ExploreSeedanceBanner onNavigate={props.onNavigate} onOpenCollection={props.onModelHub} />
       <MotionTemplateShelf root={homeTemplatesRoot} active={props.active} maxItems={8} onOpenSkill={props.onSkill} tracking={{ page: 'explore', area: 'explore_feed' }} />
-      {props.onSelectDesignScene && props.onOpenDesignProject && <HomeDesignShelf active={props.active} onSelectDesignScene={props.onSelectDesignScene} onOpenProject={props.onOpenDesignProject} />}
-      {gamesEnabled && <NewsColumn onOpen={() => openGame(undefined, 'news')} />}
+      {!knownCloudGuest && props.onSelectDesignScene && props.onOpenDesignProject && (
+        <Suspense fallback={null}>
+          <HomeDesignShelf active={props.active} onSelectDesignScene={props.onSelectDesignScene} onOpenProject={props.onOpenDesignProject} />
+        </Suspense>
+      )}
+      {gamesEnabled && (
+        <Suspense fallback={null}>
+          <NewsColumn onOpen={() => openGame(undefined, 'news')} />
+        </Suspense>
+      )}
     </div> :     <div className="om-discovery-page">
       <header className={showBlackFridayHero || isExploreHome ? 'om-discovery-heading om-discovery-heading-compact' : 'om-discovery-heading'}>
         {!showBlackFridayHero && !isExploreHome && <h1 className="om-explore-title">{t(!community && props.filters.medium ? mediaLabels[props.filters.medium] : 'Explore')}</h1>}

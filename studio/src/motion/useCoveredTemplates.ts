@@ -8,6 +8,7 @@ export type CoveredTemplatesSnapshot = {
   catalogVersion?: string;
   catalogReady?: boolean;
   warning?: string;
+  partial?: boolean;
 };
 
 function coveredTemplatesCacheKey(locale: string, covered: boolean): string {
@@ -16,7 +17,7 @@ function coveredTemplatesCacheKey(locale: string, covered: boolean): string {
 
 export function readCachedCoveredTemplates(locale: string, covered = true): CoveredTemplatesSnapshot | null {
   const cached = readSwrCache<CoveredTemplatesSnapshot>('public', coveredTemplatesCacheKey(locale, covered));
-  if (!cached || !Array.isArray(cached.items) || cached.catalogReady === false) return null;
+  if (!cached || !Array.isArray(cached.items) || cached.catalogReady === false || cached.partial) return null;
   // Older clients persisted the four fallback cards before Prism had a publication.
   return cached.catalogVersion === 'builtin' && !cached.catalogReady ? null : cached;
 }
@@ -37,7 +38,7 @@ export async function loadCoveredTemplates(
   locale: string,
   signal: AbortSignal,
   onFirstPage?: (page: TemplatePage) => void,
-  { covered = true, firstPageSize = 60 } = {},
+  { covered = true, firstPageSize = 60, firstPageOnly = false } = {},
 ) {
   const items = new Map<string, GalleryTemplate>();
   let offset = 0;
@@ -65,16 +66,38 @@ export async function loadCoveredTemplates(
       writeCachedCoveredTemplates(locale, covered, snapshot);
       return snapshot;
     }
-    if (offset === 0) onFirstPage?.(page);
+    if (offset === 0) {
+      onFirstPage?.(page);
+      if (firstPageOnly) {
+        return {
+          items: [...items.values()],
+          catalogVersion: page.catalogVersion,
+          catalogReady: true,
+          warning: page.warning,
+          partial: true,
+        } satisfies CoveredTemplatesSnapshot;
+      }
+    }
     if (!Number.isSafeInteger(page.next) || page.next <= offset) throw new Error('Invalid catalogue cursor');
     offset = page.next;
   }
 }
 
-export function useCoveredTemplates(locale: string, enabled = true, { showFirstPage = false, covered = true } = {}) {
-  const [loaded, setLoaded] = useState<{ locale: string; covered: boolean; items: GalleryTemplate[]; fromCache?: boolean } | null>(() => {
+export function useCoveredTemplates(
+  locale: string,
+  enabled = true,
+  { showFirstPage = false, covered = true, firstPageOnly = false, firstPageSize = 60 } = {},
+) {
+  const [loaded, setLoaded] = useState<{
+    locale: string;
+    covered: boolean;
+    items: GalleryTemplate[];
+    catalogVersion?: string;
+    fromCache?: boolean;
+    partial?: boolean;
+  } | null>(() => {
     const cached = readCachedCoveredTemplates(locale, covered);
-    return cached ? { locale, covered, items: cached.items, fromCache: true } : null;
+    return cached ? { locale, covered, items: cached.items, catalogVersion: cached.catalogVersion, fromCache: true } : null;
   });
   const cachedNow = loaded?.locale === locale && loaded.covered === covered
     ? null
@@ -82,7 +105,12 @@ export function useCoveredTemplates(locale: string, enabled = true, { showFirstP
   const catalog = loaded?.locale === locale && loaded.covered === covered
     ? loaded.items
     : cachedNow?.items ?? null;
-  const freshLoaded = Boolean(loaded?.locale === locale && loaded.covered === covered && !loaded.fromCache);
+  const freshLoaded = Boolean(
+    loaded?.locale === locale
+    && loaded.covered === covered
+    && !loaded.fromCache
+    && (!loaded.partial || firstPageOnly),
+  );
   const [first, setFirst] = useState<{ locale: string; covered: boolean; page: TemplatePage } | null>(null);
   const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   const recovering = useRef<string | null>(null);
@@ -95,11 +123,34 @@ export function useCoveredTemplates(locale: string, enabled = true, { showFirstP
     const key = coveredTemplatesCacheKey(locale, covered);
     async function load() {
       try {
-        const result = await loadCoveredTemplates(locale, controller.signal,
-          showFirstPage && !hasVisibleCatalog.current ? page => setFirst({ locale, covered, page }) : undefined, { covered });
+        const result = await loadCoveredTemplates(
+          locale,
+          controller.signal,
+          showFirstPage && !hasVisibleCatalog.current ? page => setFirst({ locale, covered, page }) : undefined,
+          { covered, firstPageOnly, firstPageSize },
+        );
         if (!controller.signal.aborted) {
           recovering.current = null;
-          setLoaded({ locale, covered, items: result.items, fromCache: false });
+          setLoaded(previous => {
+            if (
+              result.partial
+              && previous?.locale === locale
+              && previous.covered === covered
+              && !previous.partial
+              && previous.catalogVersion !== undefined
+              && previous.catalogVersion === result.catalogVersion
+            ) {
+              return { ...previous, fromCache: false };
+            }
+            return {
+              locale,
+              covered,
+              items: result.items,
+              catalogVersion: result.catalogVersion,
+              fromCache: false,
+              partial: result.partial,
+            };
+          });
           setFailed(false);
         }
       } catch (error) {
@@ -118,6 +169,6 @@ export function useCoveredTemplates(locale: string, enabled = true, { showFirstP
     setFailed(false);
     void load();
     return () => { controller.abort(); clearTimeout(retryTimer); };
-  }, [locale, enabled, attempt, freshLoaded, showFirstPage, covered]);
+  }, [locale, enabled, attempt, freshLoaded, showFirstPage, covered, firstPageOnly, firstPageSize]);
   return { catalog, firstPage: first?.locale === locale && first.covered === covered ? first.page : null, failed, retry: () => setAttempt(value => value + 1) };
 }

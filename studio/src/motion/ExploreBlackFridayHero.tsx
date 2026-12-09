@@ -713,17 +713,7 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
   }, [stageSize]);
 
   const cloud = useCloudDisklessMode();
-  const [cloudArtworks, setCloudArtworks] = useState<readonly string[]>();
-  useEffect(() => {
-    if (!cloud || !active || cloudArtworks) return;
-    let mounted = true;
-    void import('./model-hubs/curatedCases').then(module => {
-      if (mounted) setCloudArtworks(module.buildCorridorArtworks());
-    }).catch(() => {});
-    return () => { mounted = false; };
-  }, [cloud, active, cloudArtworks]);
-  const artworks = cloud && cloudArtworks ? cloudArtworks : BLACK_FRIDAY_CORRIDOR_ARTWORKS;
-  const rings = useMemo(() => buildCorridorRings(geometry.topCols, artworks), [geometry.topCols, artworks]);
+  const rings = useMemo(() => buildCorridorRings(geometry.topCols, BLACK_FRIDAY_CORRIDOR_ARTWORKS), [geometry.topCols]);
 
   // 60fps infinite ring-recycling + signature opening camera choreography + mouse parallax + wheel inertia
   useEffect(() => {
