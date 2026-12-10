@@ -8,7 +8,7 @@ import { runFile } from './runtime-assets.mjs';
 // run stdio MCP and the local server, with Studio assets already built.
 const serviceDependencies = [
   '@aws-sdk/client-s3', '@aws-sdk/s3-request-presigner', '@hono/node-server', '@hyperframes/lint',
-  '@powerformer-internal/pilot-sdk', '@powerformer-internal/shelf-sdk', '@powerformer/tracert', '@zumer/snapdom', 'bullmq', 'drizzle-orm', 'hono', 'ioredis',
+  '@powerformer-internal/auth-ui', '@powerformer-internal/pilot-sdk', '@powerformer-internal/shelf-sdk', '@powerformer/tracert', '@zumer/snapdom', 'bullmq', 'drizzle-orm', 'hono', 'ioredis',
   'ismobilejs', 'jose', 'pg', 'sharp', 'zod',
 ];
 const serviceScripts = [

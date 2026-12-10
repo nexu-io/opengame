@@ -3,6 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
+import type { UseMotionGoogleOneTapOptions } from './googleOneTap';
 import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 
 const confirmed = vi.hoisted(() => vi.fn(async () => ({ state: 'signed-in' })));
@@ -11,7 +12,8 @@ vi.mock('./AccountSettings', () => ({
   useAccountSummary: () => ({ account: { state: 'signed-out' }, error: false }),
   buildLoginUrl: () => '/auth/login?returnTo=%2Fexplore',
 }));
-vi.mock('./googleOneTap', () => ({ MotionGoogleOneTap: () => null }));
+const google = vi.hoisted(() => vi.fn());
+vi.mock('./googleOneTap', () => ({ MotionGoogleOneTap: (props: UseMotionGoogleOneTapOptions) => { google(props); return null; } }));
 
 let host: HTMLElement;
 let root: Root;
@@ -30,20 +32,28 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetcher);
   confirmed.mockClear();
+  google.mockClear();
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   clearAuthPendingDraft();
 });
 
 async function render(props: Partial<ComponentProps<typeof EmbeddedLoginModal>> = {}) {
   await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="header_signin" onClose={() => {}} {...props} />));
 }
-async function fill(name: string, value: string) {
+async function fill(name: 'email' | 'password' | 'otp' | 'name', value: string) {
   await act(async () => {
-    const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    const selector = {
+      email: 'input[autocomplete="email"]',
+      password: 'input[autocomplete="current-password"], input[autocomplete="new-password"]',
+      otp: 'input[autocomplete="one-time-code"]',
+      name: 'input[autocomplete="nickname"]',
+    }[name];
+    const input = host.querySelector<HTMLInputElement>(selector)!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -59,8 +69,12 @@ it('confirms the server session, restores the draft, and never invokes a saved s
   armGuestStudioAutoSubmit('image/fixture');
   await render({ onCompleted, onAuthSuccess, onBeforeAuthRedirect, pendingRedirectDraft: { action: 'create_game', instruction: 'Draft game' } });
   expect(hasPendingGuestStudioAutoSubmit('image/fixture')).toBe(false);
-  expect(host.textContent).toContain('GitHub · Opens provider page');
-  expect(host.textContent).toContain('Apple · Opens provider page');
+  for (const provider of ['GitHub', 'Apple']) {
+    const button = host.querySelector(`[data-auth-provider="${provider.toLowerCase()}"]`);
+    expect(button?.textContent).toBe(`Continue with ${provider}`);
+    expect(button?.getAttribute('aria-description')).toContain('opens hosted sign-in');
+  }
+  expect(host.textContent).toContain("After signing in you'll return to the page you came from.");
   await fill('email', 'fixture@example.test');
   await submit();
   await fill('password', 'fixture-password');
@@ -131,6 +145,7 @@ it('preserves an unrelated authoring draft over a hosted game interaction withou
 });
 
 it('keeps the modal open for an invalid code, supports registration and displays rate limits', async () => {
+  vi.useFakeTimers();
   let attempts = 0;
   fetcher.mockImplementation(async (url: string) => {
     if (url.endsWith('/begin')) return Response.json(defaultBegin);
@@ -145,8 +160,13 @@ it('keeps the modal open for an invalid code, supports registration and displays
   await render({ onCompleted });
   await fill('email', 'fixture@example.test');
   await submit();
-  await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Resend code')!.click(); });
-  expect(host.textContent).toContain('Please wait before requesting another code.');
+  const resend = () => [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('Resend'))!;
+  expect(resend().disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+  expect(resend().disabled).toBe(false);
+  await act(async () => { resend().click(); });
+  expect(host.textContent).toContain('Too many requests. Please wait and try again.');
+  expect(resend().disabled).toBe(true);
   await fill('otp', '000000');
   await submit();
   expect(host.textContent).toContain('Incorrect verification code.');
@@ -178,4 +198,78 @@ it('does not begin a closed controlled modal, and cancels the attempt when open 
   await render({ open: false });
   expect(fetcher.mock.calls.some(([url]) => url === '/auth/embedded/cancel')).toBe(true);
   expect(host.querySelector('dialog')).toBeNull();
+});
+
+it('retains the hosted Google button until the explicit provider is ready and restores it after an error', async () => {
+  vi.stubGlobal('IdentityCredential', class {});
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, providers: ['email', 'google'] })
+    : new Response(null, { status: 204 }));
+  await render();
+  const fallback = () => host.querySelector('[data-auth-provider="google"]');
+  expect(fallback()).not.toBeNull();
+  const props = google.mock.lastCall![0] as UseMotionGoogleOneTapOptions;
+  expect(props.explicitButton).toBe(host.querySelector('.om-embedded-auth-google'));
+  await act(async () => { props.onButtonReady?.(); });
+  expect(fallback()).toBeNull();
+  await act(async () => { props.onError?.('Provider unavailable'); });
+  expect(fallback()).not.toBeNull();
+  expect(host.querySelector('.om-embedded-auth-google')).toBeNull();
+});
+
+it('restarts a consumed BFF attempt after a service failure without replaying the request', async () => {
+  let begins = 0;
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json({ ...defaultBegin, attemptId: 'fixture-' + ++begins });
+    if (url.endsWith('/start')) return Response.json({ code: 'EMAIL_DELIVERY_UNAVAILABLE' }, { status: 503 });
+    return new Response(null, { status: 204 });
+  });
+  await render();
+  await fill('email', 'fixture@example.test');
+  await submit();
+  expect(host.textContent).toContain('Verification code delivery is temporarily unavailable');
+  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  await submit();
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/start'))).toHaveLength(1);
+  await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Start again')!.click(); });
+  expect(begins).toBe(2);
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/cancel'))).toBe(true);
+  expect(host.querySelector<HTMLInputElement>('input[type="email"]')?.value).toBe('');
+});
+
+it('keeps challenge-gated email sign-in on the hosted page', async () => {
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, embeddedEmailEnabled: false, turnstile: { enabled: true } })
+    : new Response(null, { status: 204 }));
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    await render();
+    expect(host.querySelector('input[type="email"]')).toBeNull();
+    const notice = host.querySelector('.amr-auth-notice');
+    expect(notice?.textContent).toBe('Email sign-in continues on OpenDesign.');
+    expect(host.querySelector('.amr-auth-heading')?.nextElementSibling).toBe(notice);
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Continue on OpenDesign')!.click(); });
+    expect(assign).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('orders only configured providers as on hosted login and preserves Google hosted fallback', async () => {
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, providers: ['github', 'email', 'google'] })
+    : new Response(null, { status: 204 }));
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    await render();
+    const providers = [...host.querySelectorAll<HTMLButtonElement>('[data-auth-provider]')];
+    expect(providers.map(button => button.dataset.authProvider)).toEqual(['google', 'github']);
+    expect(providers[0].textContent).toBe('Continue with Google');
+    expect(providers[0].getAttribute('aria-description')).toContain('opens hosted sign-in');
+    await act(async () => { providers[0].click(); });
+    expect(assign).toHaveBeenCalledOnce();
+  } finally {
+    assign.mockRestore();
+  }
 });

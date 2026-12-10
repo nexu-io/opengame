@@ -11978,6 +11978,12 @@ it('reloads a cloud deep link when the signed-in account identity is established
   let chatGets = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === chatUrl && init?.method === 'GET' && ++chatGets === 1) return firstGet;
+    // The model picker also re-verifies the account notification. Return the
+    // same signed-in identity rather than the generic empty (signed-out) mock.
+    if (/\/account\/summary(?:\?|$)/.test(String(input))) return Response.json({
+      authenticated: true, user: { id: 'test-user' }, activeWorkspace: { id: 'test-workspace' },
+      billing: { plan: 'free' },
+    });
     return fallback(input, init);
   });
 

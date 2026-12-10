@@ -3,23 +3,45 @@
   inset: var(--om-desktop-safe-top, 0px) 0 0;
   margin: auto;
   height: fit-content;
-  width: min(calc(424px + 2 * var(--motion-space-24)), calc(100vw - var(--motion-space-32)));
+  width: min(1080px, calc(100vw - var(--motion-space-32)));
   max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - var(--motion-space-32));
+  padding: var(--motion-space-16);
   overflow: auto;
   box-sizing: border-box;
 }
 .om-embedded-auth::backdrop { background: var(--motion-overlay); }
-.om-embedded-auth-account { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); }
+.om-embedded-auth-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  height: min(680px, calc(100dvh - var(--om-desktop-safe-top, 0px) - 2 * var(--motion-space-32) - 2px));
+}
+.om-embedded-auth-form-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: stretch;
+  min-width: 0;
+  padding: var(--motion-space-32);
+  overflow-y: auto;
+}
+.om-embedded-auth-showcase { min-width: 0; min-height: 0; }
 .om-embedded-auth-heading { position: relative; text-align: center; margin-bottom: var(--motion-space-24); padding-top: var(--motion-space-16); }
 .om-embedded-auth-heading h1 { font-size: var(--motion-text-step-28); line-height: var(--motion-leading-tight); font-weight: var(--motion-weight-bold); }
 .om-embedded-auth-heading p { margin-top: var(--motion-space-8); font-size: var(--motion-text-body); }
-.om-embedded-auth-close { position: absolute; top: calc(-1 * var(--motion-space-12)); right: calc(-1 * var(--motion-space-12)); }
+.om-embedded-auth-close { position: absolute; top: 0; right: var(--motion-space-8); }
 
-.om-embedded-auth-form { display: grid; gap: var(--motion-space-12); min-width: 0; }
-.om-embedded-auth-form label { display: grid; gap: var(--motion-space-6); }
-.om-embedded-auth-form input { width: 100%; min-width: 0; }
-.om-embedded-auth-form .om-muted { text-align: center; }
-.om-embedded-auth-account span { overflow-wrap: anywhere; min-width: 0; }
-.om-embedded-auth-error { color: var(--motion-danger); }
+/* The package owns the form appearance; reserve space for the host close action. */
+.om-embedded-auth .amr-auth-surface { padding-top: var(--motion-space-16); flex-shrink: 0; }
 .om-embedded-auth-loading { display: flex; align-items: center; justify-content: center; gap: var(--motion-space-8); padding-block: var(--motion-space-32); }
 .om-embedded-auth-google { width: 100%; min-width: 0; }
+
+@media (width < 960px) {
+  [data-motion-studio] .om-embedded-auth {
+    width: min(calc(424px + 2 * var(--motion-space-24)), calc(100vw - var(--motion-space-32)));
+  }
+  .om-embedded-auth-layout { display: block; height: auto; }
+  .om-embedded-auth-form-pane { padding: var(--motion-space-24) 0 var(--motion-space-8); overflow: visible; }
+  .om-embedded-auth-close { right: 0; }
+  .om-embedded-auth-showcase { display: none; }
+}

@@ -300,7 +300,7 @@ test('test npm artifacts contain their application, locked manifest and no bundl
     for (const name of ['@aws-sdk/client-s3', 'bullmq', 'drizzle-orm', 'ioredis', 'pg']) {
       assert(!Object.hasOwn(installedLock.packages[''].dependencies, name), `Hosted service dependency in local manifest: ${name}`);
     }
-    for (const name of ['@powerformer-internal/pilot-sdk', '@powerformer-internal/shelf-sdk']) {
+    for (const name of ['@powerformer-internal/auth-ui', '@powerformer-internal/pilot-sdk', '@powerformer-internal/shelf-sdk']) {
       assert(!Object.hasOwn(installedLock.packages, `node_modules/${name}`), `Private SDK in local dependency tree: ${name}`);
     }
     for (const name of ['@phosphor-icons/react', '@base-ui/react', '@codemirror/view', 'dockview-react', 'mediabunny']) {

@@ -2173,7 +2173,7 @@ it('assigns first_frame and last_frame roles for dropped/pasted files in video f
 
 it('opens Community showcase inside Image and Video generators, syncs composer models, and remixes templates in place', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
+  vi.setSystemTime(new Date('2026-12-11T12:00:00+08:00'));
   try {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const gptFlare = {
@@ -2328,10 +2328,10 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   await act(async () => videoModelTabs[2].click());
   await flush();
   expect(chooseVideoModel).not.toHaveBeenCalled();
-  // Seedance 2.5 preserves its Black Friday promo pill inside the in-studio Community showcase.
+  // Seedance 2.5 preserves its Year-End promo pill inside the in-studio Community showcase.
   const bfPill = container.querySelector<HTMLAnchorElement>('.om-hub-promo-pill');
   expect(bfPill).not.toBeNull();
-  expect(bfPill!.textContent).toContain('Black Friday 50% Off');
+  expect(bfPill!.textContent).toContain('Up to 60% Off');
   expect(bfPill!.href).toContain('od_entry_source=model_hub_bf_pill');
   expect(bfPill!.href).toContain('od_campaign_id=black_friday_2026');
   // Clicking Remix on a Seedance 2.5 template DOES switch the composer to Seedance 2.5.

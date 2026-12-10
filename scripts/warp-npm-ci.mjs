@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const mountedSdkDir = process.env.WARP_NPM_BUILD_DIR;
 const privateDir = mountedSdkDir ?? path.join(process.env.RUNNER_TEMP, 'opengame-ci-npm');
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-for (const name of ['pilot-sdk', 'shelf-sdk']) {
+for (const name of ['pilot-sdk', 'shelf-sdk', 'auth-ui']) {
   lock.packages[`node_modules/@powerformer-internal/${name}`].resolved =
     pathToFileURL(path.join(privateDir, `${name}.tgz`)).href;
 }

@@ -13,7 +13,7 @@ const build = new URL('../studio/build/', import.meta.url);
 const designSystem = new URL('../packages/design-system/', import.meta.url);
 const prompt = 'Build a canyon glider race.';
 const agent = { id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in', models: [{ id: 'cloud-model', label: 'Cloud model', default: true }] };
-const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.json': 'application/json' };
+const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.json': 'application/json' };
 
 test('Embedded email sign-in and registration preserve the document and drafts; hosted provider fallback returns without sending', { timeout: 120_000 }, async () => {
   const html = await readFile(new URL('index.html', build), 'utf8');
@@ -25,12 +25,17 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
       ['register', '/studios/game', 'light', { width: 390, height: 844 }],
       ['github', '/studios/game', 'dark', { width: 1366, height: 768 }],
       ['apple', '/explore', 'light', { width: 1366, height: 768 }],
+      ['google', '/explore', 'light', { width: 1366, height: 768 }],
+      ['google', '/explore', 'dark', { width: 390, height: 844 }],
+      ['restart', '/explore', 'dark', { width: 1366, height: 960 }],
+      ['turnstile', '/studios/game', 'light', { width: 390, height: 844 }],
     ]) {
-      const context = await browser.newContext({ viewport, locale: 'en-US', serviceWorkers: 'block' });
+      const context = await browser.newContext({ viewport, locale: 'en-US', serviceWorkers: 'block', reducedMotion: 'reduce' });
       let signedIn = false;
       const writes = [];
-      let passwordAttempts = 0, otpAttempts = 0;
-      let returnTo = routePath + '?od_bf_seen=1';
+      let passwordAttempts = 0, otpAttempts = 0, beginAttempts = 0, startAttempts = 0;
+      const cancelledAttempts = [];
+      let returnTo = routePath;
       let origin, idp;
       const product = createServer((req, res) => {
         void (async () => {
@@ -54,8 +59,15 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
               return send(await readFile(new URL(relative, dir)), types[path.extname(pathname)] || 'application/octet-stream');
             } catch { return send('', 'text/plain', 404); }
           }
-          if (pathname === '/auth/embedded/begin') return json({ providers: ['email', 'github', 'apple'], attemptId: 'fixture', embeddedEmailEnabled: true, turnstile: { enabled: false } });
-          if (pathname === '/auth/embedded/start') return json({ kind: method === 'register' ? 'register' : 'password' });
+          if (pathname === '/auth/embedded/begin') return json({
+            providers: method === 'apple' ? ['email', 'github', 'apple'] : ['github', 'email', 'google'], attemptId: 'fixture-' + ++beginAttempts,
+            embeddedEmailEnabled: method !== 'turnstile', turnstile: { enabled: method === 'turnstile' },
+          });
+          if (pathname === '/auth/embedded/start') {
+            startAttempts++;
+            if (method === 'restart' && startAttempts === 1) return json({ code: 'EMAIL_FLOW_EXPIRED' }, 400);
+            return json({ kind: method === 'register' ? 'register' : 'password' });
+          }
           if (pathname === '/auth/embedded/resend') return json({ code: 'OTP_RATE_LIMITED', retryAfterSeconds: 60 }, 429);
           if (pathname === '/auth/embedded/verify') return ++otpAttempts === 1 ? json({ code: 'INVALID_OTP' }, 400) : json({ stage: 'profile', needsName: true });
           if (pathname === '/auth/embedded/password' && ++passwordAttempts === 1) return json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, 401);
@@ -63,6 +75,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
             signedIn = true;
             return json({ authenticated: true });
           }
+          if (pathname === '/auth/embedded/cancel') cancelledAttempts.push(req.headers['x-embedded-attempt']);
           if (['/auth/embedded/cancel', '/auth/embedded/finish', '/auth/one-tap/cancel', '/api/security/csp-report'].includes(pathname)) return send('', 'text/plain', 204);
           if (pathname === '/auth/login') {
             assert.equal(url.searchParams.get('returnTo'), returnTo);
@@ -106,12 +119,8 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         await page.goto(origin + returnTo);
         const home = routePath === '/explore';
         const input = home ? page.getByRole('textbox', { name: 'Create anything' }) : page.locator('.om-sa-composer-editor');
-        const promo = page.getByRole('button', { name: 'Close Black Friday popup' });
-        if (await promo.isVisible()) await promo.click();
         await input.fill(prompt);
-        // The lazily mounted campaign modal consumes this one-shot fixture flag.
-        // Capture the authentication return URL only after that history update.
-        await page.waitForFunction(() => !new URLSearchParams(location.search).has('od_bf_seen'));
+        // Capture the canonical route before authentication starts.
         const current = new URL(page.url());
         returnTo = current.pathname + current.search + current.hash;
         const originalDocument = await page.evaluate(() => window.__documentMarker);
@@ -122,7 +131,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         await page.getByRole('button', { name: home ? 'Send' : 'Sign in to send', exact: true }).first().click();
         const modal = page.locator('dialog.om-embedded-auth');
         await modal.waitFor();
-        await modal.getByRole('button', { name: 'Continue', exact: true }).waitFor();
+        await modal.locator('.amr-auth-surface').waitFor();
         await page.waitForFunction(() => getComputedStyle(document.querySelector('dialog.om-embedded-auth')).opacity === '1');
         const geometry = await modal.evaluate(node => {
           const { x, y, width, height } = node.getBoundingClientRect();
@@ -131,44 +140,118 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         assert.ok(Math.abs(geometry.x + geometry.width / 2 - geometry.viewportWidth / 2) < 2, 'modal is horizontally centered');
         assert.ok(Math.abs(geometry.y + geometry.height / 2 - geometry.viewportHeight / 2) < 2, 'modal is vertically centered');
         assert.match(geometry.background, /^rgb\(/, 'modal uses a solid theme surface');
-        const inputHeight = await modal.getByLabel('Email', { exact: true }).evaluate(node => node.getBoundingClientRect().height);
-        const actionHeight = await modal.getByRole('button', { name: 'Continue', exact: true }).evaluate(node => node.getBoundingClientRect().height);
-        assert.equal(inputHeight, actionHeight, 'authentication input and primary action share the auth density');
-        assert.equal(actionHeight, viewport.height < 660 ? 44 : 48);
+        const wide = viewport.width >= 960;
+        const showcase = modal.locator('.om-embedded-auth-showcase');
+        assert.equal(await showcase.count(), wide ? 1 : 0, 'showcase only mounts on wide screens');
+        if (wide) {
+          await showcase.getByRole('heading', { name: 'Sign in to build games' }).waitFor();
+          const art = await showcase.boundingBox();
+          assert.ok(art.width > 400 && art.height > 500, 'showcase reserves a full-height pane');
+          await page.waitForFunction(() => {
+            const imgs = [...document.querySelectorAll('.om-embedded-auth-showcase img')];
+            return imgs.length >= 16 && imgs.every(img => img.complete && img.naturalWidth > 0);
+          });
+          if (method === 'github') {
+            await showcase.getByRole('button', { name: 'create it all' }).click();
+            await showcase.getByRole('heading', { name: 'Sign in to create it all' }).waitFor();
+            await showcase.getByRole('button', { name: 'access top AI models' }).click();
+            await showcase.getByRole('heading', { name: 'Sign in to access top AI models' }).waitFor();
+            await showcase.getByRole('button', { name: 'build games' }).click();
+            await showcase.getByRole('heading', { name: 'Sign in to build games' }).waitFor();
+          }
+        }
+        const overflow = await modal.evaluate(node => {
+          const pane = node.querySelector('.om-embedded-auth-form-pane');
+          return node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1
+            || pane.scrollWidth > pane.clientWidth + 1 || pane.scrollHeight > pane.clientHeight + 1;
+        });
+        assert.equal(overflow, false, 'initial layout has no clipped or scrolling content');
+        const providerLayout = await modal.locator('.amr-auth-surface').evaluate(surface => {
+          const bounds = surface.getBoundingClientRect();
+          return Array.from(surface.querySelectorAll('.amr-auth-provider')).map(button => {
+            const rect = button.getBoundingClientRect();
+            const text = button.querySelector('span');
+            return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+              && text.scrollWidth <= text.clientWidth + 1
+              && text.getBoundingClientRect().height <= Number.parseFloat(getComputedStyle(text).lineHeight) + 1;
+          });
+        });
+        assert.ok(providerLayout.every(Boolean), 'provider buttons and hosted redirect notices fit the form');
+        assert.deepEqual(await modal.locator('[data-auth-provider]').evaluateAll(buttons => buttons.map(button => button.dataset.authProvider)),
+          method === 'apple' ? ['github', 'apple'] : ['google', 'github']);
+        if (method !== 'turnstile') {
+          if (!wide) assert.equal(await modal.getByLabel('Email address', { exact: true }).getAttribute('placeholder'), 'Enter your email address');
+          const inputHeight = await modal.getByLabel('Email address', { exact: true }).evaluate(node => node.getBoundingClientRect().height);
+          const actionHeight = await modal.getByRole('button', { name: 'Continue', exact: true }).evaluate(node => node.getBoundingClientRect().height);
+          assert.equal(inputHeight, actionHeight, 'authentication input and primary action share the auth density');
+          assert.equal(actionHeight, viewport.height <= 860 ? 44 : 48);
+          const submit = modal.getByRole('button', { name: 'Continue', exact: true });
+          await submit.hover();
+          assert.equal(await submit.evaluate(node => getComputedStyle(node).backgroundColor),
+            theme === 'dark' ? 'rgb(223, 229, 220)' : 'rgb(51, 51, 51)', 'shared auth hover keeps its primary fill');
+          await page.mouse.move(0, 0);
+        }
+        const themeInk = await modal.locator('.amr-auth-surface').evaluate(node => getComputedStyle(node).getPropertyValue('--amr-auth-text').trim());
+        assert.equal(themeInk, theme === 'dark' ? '#f2f4f0' : '#202020');
 
         if (process.env.EMBEDDED_AUTH_SCREENSHOT_DIR) {
-          await modal.getByRole('button', { name: 'Continue', exact: true }).waitFor();
-          await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `embedded-auth-${method}-${theme}.png`) });
+          await page.screenshot({ path: path.join(process.env.EMBEDDED_AUTH_SCREENSHOT_DIR, `embedded-auth-${method}-${theme}-${viewport.width}.png`) });
         }
 
-        if (method === 'github' || method === 'apple') {
-          const provider = method === 'github' ? 'GitHub' : 'Apple';
+        if (method === 'github') {
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+          await showcase.getByRole('heading', { name: 'Sign in to create it all' }).waitFor();
+        }
+        if (method === 'github' || method === 'apple' || method === 'google' || method === 'turnstile') {
+          const provider = { github: 'GitHub', apple: 'Apple', google: 'Google' }[method];
           assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'initial document has no CSP violation');
-          await modal.getByRole('button', { name: new RegExp(provider + '.*Opens provider page') }).click();
+          if (method === 'turnstile') {
+            assert.equal(await modal.getByLabel('Email address', { exact: true }).count(), 0);
+            const headingBeforeNotice = await modal.locator('.amr-auth-surface').evaluate(surface => {
+              const heading = surface.querySelector('h1');
+              const notice = surface.querySelector('.amr-auth-notice');
+              return Boolean(heading && notice && heading.getBoundingClientRect().bottom <= notice.getBoundingClientRect().top);
+            });
+            assert.equal(headingBeforeNotice, true, 'hosted-only guidance follows the shared heading');
+            await modal.getByRole('button', { name: 'Continue on OpenDesign', exact: true }).click();
+          } else {
+            const button = modal.getByRole('button', { name: 'Continue with ' + provider, exact: true });
+            assert.match(await button.getAttribute('aria-description'), /opens hosted sign-in/);
+            await button.click();
+          }
+          assert.equal(startAttempts, 0);
           await page.waitForURL(idp + '/login');
           await page.getByRole('link', { name: 'Complete fixture login' }).click();
           await page.waitForURL(origin + returnTo);
           assert.equal(navigations, 2);
         } else {
-          await modal.getByLabel('Email', { exact: true }).fill('fixture@example.test');
+          await modal.getByLabel('Email address', { exact: true }).fill('fixture@example.test');
           await modal.getByRole('button', { name: 'Continue', exact: true }).click();
+          if (method === 'restart') {
+            await modal.getByRole('alert').getByText('This code has expired. Send a new code.').waitFor();
+            assert.equal(await modal.getByRole('button', { name: 'Continue', exact: true }).isDisabled(), true);
+            await modal.getByRole('button', { name: 'Start again', exact: true }).click();
+            await modal.getByLabel('Email address', { exact: true }).fill('fixture@example.test');
+            assert.equal(beginAttempts, 2);
+            assert.ok(cancelledAttempts.includes('fixture-1'));
+            await modal.getByRole('button', { name: 'Continue', exact: true }).click();
+          }
           if (method === 'register') {
-            await modal.getByRole('button', { name: 'Resend code' }).click();
-            await modal.getByRole('alert').getByText('Please wait before requesting another code.').waitFor();
+            assert.equal(await modal.getByRole('button', { name: /Resend in \d+s/ }).isDisabled(), true, 'registration starts with a resend cooldown');
             await modal.getByLabel('Verification code').fill('000000');
-            await modal.getByRole('button', { name: 'Verify', exact: true }).click();
-            await modal.getByRole('alert').getByText('Incorrect verification code.').waitFor();
+            await modal.getByRole('button', { name: 'Verify email', exact: true }).click();
+            await modal.getByRole('alert').getByText('Incorrect verification code. Check the code and try again.').waitFor();
             await modal.getByLabel('Verification code').fill('123456');
-            await modal.getByRole('button', { name: 'Verify', exact: true }).click();
-            await modal.getByLabel('Your name', { exact: true }).fill('Fixture');
+            await modal.getByRole('button', { name: 'Verify email', exact: true }).click();
+            await modal.getByLabel('Nickname', { exact: true }).fill('Fixture');
             await modal.getByLabel('Password', { exact: true }).fill('fixture-password');
-            await modal.getByRole('button', { name: 'Create account' }).click();
+            await modal.getByRole('button', { name: 'Create your account' }).click();
           } else {
             await modal.getByLabel('Password', { exact: true }).fill('fixture-password');
-            await modal.getByRole('button', { name: 'Sign in', exact: true }).click();
-            await modal.getByRole('alert').getByText('Incorrect email or password.').waitFor();
+            await modal.getByRole('button', { name: 'Log in', exact: true }).click();
+            await modal.getByRole('alert').getByText('Incorrect password.').waitFor();
             await modal.getByLabel('Password', { exact: true }).fill('fixture-password');
-            await modal.getByRole('button', { name: 'Sign in', exact: true }).click();
+            await modal.getByRole('button', { name: 'Log in', exact: true }).click();
           }
           await modal.waitFor({ state: 'hidden' });
           assert.equal(await page.evaluate(() => window.__documentMarker), originalDocument);
