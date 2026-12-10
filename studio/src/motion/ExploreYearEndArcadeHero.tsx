@@ -448,6 +448,7 @@ export function ExploreYearEndArcadeHero({
   const dockScrimRef = useRef<HTMLDivElement>(null);
   const dockWrapRef = useRef<HTMLDivElement>(null);
   const dockInputRef = useRef<HTMLInputElement>(null);
+  const dockInputFocusedRef = useRef(false);
   const dockProgressRef = useRef(0);
   const dockTargetRef = useRef(0);
   const dockAnimRafRef = useRef(0);
@@ -1291,6 +1292,7 @@ export function ExploreYearEndArcadeHero({
   };
 
   const handleDismissFloatingDock = useCallback(() => {
+    dockInputFocusedRef.current = false;
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl instanceof HTMLElement && dockRef.current?.contains(activeEl)) {
       activeEl.blur();
@@ -1311,10 +1313,17 @@ export function ExploreYearEndArcadeHero({
   useEffect(() => {
     if (floatingDockVisible) return;
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-    if (!(activeEl instanceof HTMLElement) || !dockRef.current?.contains(activeEl)) return;
-    if (activeEl === dockInputRef.current && active && !dockDismissed && uiVisible && !magi2ModalOpen) {
+    const dockContainsActive = activeEl instanceof HTMLElement && Boolean(dockRef.current?.contains(activeEl));
+    const restoreToHero =
+      (dockInputFocusedRef.current || activeEl === dockInputRef.current) &&
+      active &&
+      !dockDismissed &&
+      uiVisible &&
+      !magi2ModalOpen;
+    dockInputFocusedRef.current = false;
+    if (restoreToHero) {
       promptInputRef.current?.focus({ preventScroll: true });
-    } else {
+    } else if (dockContainsActive && activeEl instanceof HTMLElement) {
       activeEl.blur();
     }
   }, [active, dockDismissed, floatingDockVisible, magi2ModalOpen, uiVisible]);
@@ -1401,6 +1410,12 @@ export function ExploreYearEndArcadeHero({
                 type="text"
                 tabIndex={floatingDockVisible ? 0 : -1}
                 value={promptValue}
+                onFocus={() => { dockInputFocusedRef.current = true; }}
+                onBlur={() => {
+                  if (!dockRef.current?.hasAttribute('inert')) {
+                    dockInputFocusedRef.current = false;
+                  }
+                }}
                 onChange={event => {
                   const next = event.target.value;
                   setPromptValue(next);

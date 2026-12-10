@@ -268,10 +268,19 @@ it('shows the bottom-floating prompt dock after the hero prompt scrolls out, syn
   expect(onStartGame).toHaveBeenCalledTimes(2);
   expect(dock().querySelector('[data-floating-ideas-popover="true"]')).toBeNull();
 
-  // Scrolling back to the hero while focused inside the dock transfers focus to the hero input and marks the dock inert.
+  // Scrolling back to the hero while focused inside the dock transfers focus to the hero input even if setting `inert`
+  // synchronously blurs the dock input before React's passive effect runs (as real browsers do).
   act(() => { dockInput.focus(); });
   expect(document.activeElement).toBe(dockInput);
+  const origSetAttribute = dock().setAttribute.bind(dock());
+  const setAttrSpy = vi.spyOn(dock(), 'setAttribute').mockImplementation((name, value) => {
+    origSetAttribute(name, value);
+    if (name === 'inert' && document.activeElement === dockInput) {
+      dockInput.blur();
+    }
+  });
   act(() => { emitIntersection!({ isIntersecting: true, boundingClientRect: { bottom: 320 } as DOMRectReadOnly }); });
+  setAttrSpy.mockRestore();
   expect(dock().dataset.visible).toBe('false');
   expect(dock().hasAttribute('inert')).toBe(true);
   expect(document.activeElement).toBe(heroInput);
