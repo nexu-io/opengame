@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { createPortal } from 'react-dom';
 import {
   memo,
   Fragment,
@@ -437,6 +438,7 @@ export function ExploreYearEndArcadeHero({
   const [dockDismissed, setDockDismissed] = useState(() => readFloatingPromptDismissed());
   const [dockIdeasOpen, setDockIdeasOpen] = useState(false);
   const [dockEmptyNudge, setDockEmptyNudge] = useState(false);
+  const [dockPortalHost, setDockPortalHost] = useState<HTMLElement | null>(null);
 
   const heroRef = useRef<HTMLElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -983,6 +985,10 @@ export function ExploreYearEndArcadeHero({
   }, [applyDockProgressStyles]);
 
   useEffect(() => {
+    setDockPortalHost(heroRef.current?.closest<HTMLElement>('.om-explore-host') ?? null);
+  }, []);
+
+  useEffect(() => {
     if (!active) {
       setIdeasOpen(false);
       setDockIdeasOpen(false);
@@ -1285,6 +1291,10 @@ export function ExploreYearEndArcadeHero({
   };
 
   const handleDismissFloatingDock = useCallback(() => {
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (activeEl instanceof HTMLElement && dockRef.current?.contains(activeEl)) {
+      activeEl.blur();
+    }
     setDockIdeasOpen(false);
     setDockEmptyNudge(false);
     setDockDismissed(true);
@@ -1297,6 +1307,135 @@ export function ExploreYearEndArcadeHero({
   const activeChannel = ARCADE_CHANNELS[channelIdx] ?? ARCADE_CHANNELS[0];
   const instantMode = startedInstant || magi2ModalOpen;
   const floatingDockVisible = active && uiVisible && heroPromptScrolledOut && !dockDismissed && !magi2ModalOpen;
+
+  useEffect(() => {
+    if (floatingDockVisible) return;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!(activeEl instanceof HTMLElement) || !dockRef.current?.contains(activeEl)) return;
+    if (activeEl === dockInputRef.current && active && !dockDismissed && uiVisible && !magi2ModalOpen) {
+      promptInputRef.current?.focus({ preventScroll: true });
+    } else {
+      activeEl.blur();
+    }
+  }, [active, dockDismissed, floatingDockVisible, magi2ModalOpen, uiVisible]);
+
+  const floatingDockNode = (
+    <>
+      <div
+        ref={dockScrimRef}
+        className={styles.floatingPromptScrim}
+        data-visible={floatingDockVisible ? 'true' : 'false'}
+        aria-hidden="true"
+      />
+
+      <div
+        ref={dockRef}
+        className={styles.floatingPromptDock}
+        data-explore-floating-prompt="true"
+        data-visible={floatingDockVisible ? 'true' : 'false'}
+        role="region"
+        aria-label={t('Floating game prompt')}
+        aria-hidden={!floatingDockVisible}
+        inert={!floatingDockVisible}
+      >
+        <div className={styles.floatingPromptRow}>
+          <div className={styles.floatingPromptWrap} ref={dockWrapRef}>
+            {dockIdeasOpen && floatingDockVisible && (
+              <div
+                className={styles.floatingIdeasStrip}
+                data-floating-ideas-popover="true"
+                role="region"
+                aria-label={t('Game starter ideas')}
+              >
+                <div className={styles.arcadeIdeasChips}>
+                  {HERO_STARTER_IDEAS.map((idea, ideaIdx) => (
+                    <Button
+                      key={idea.id}
+                      variant="plain"
+                      type="button"
+                      className={styles.arcadeIdeaChip}
+                      data-floating-idea={idea.id}
+                      onClick={() => {
+                        reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
+                        handleSelectStarterIdea(t(idea.promptKey));
+                      }}
+                    >
+                      {t(idea.labelKey)}
+                    </Button>
+                  ))}
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className={`${styles.arcadeIdeaChip} ${styles.arcadeIdeaChipSurprise}`}
+                    data-floating-idea="surprise"
+                    onClick={handleSurpriseIdea}
+                  >
+                    <span aria-hidden="true">✦</span>
+                    <span>{t('Random idea')}</span>
+                  </Button>
+                </div>
+                {onOpenGameStudio && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className={styles.arcadeIdeasStudioLink}
+                    data-floating-ideas-studio="true"
+                    onClick={handleBrowseStudio}
+                  >
+                    <span>{t('Game Studio')}</span>
+                    <span aria-hidden="true">→</span>
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <form
+              className={styles.floatingPromptForm}
+              data-empty-nudge={dockEmptyNudge ? 'true' : undefined}
+              data-ideas-open={dockIdeasOpen ? 'true' : undefined}
+              onSubmit={handleDockPromptSubmit}
+            >
+              <input
+                ref={dockInputRef}
+                className={styles.arcadePromptInput}
+                type="text"
+                tabIndex={floatingDockVisible ? 0 : -1}
+                value={promptValue}
+                onChange={event => {
+                  const next = event.target.value;
+                  setPromptValue(next);
+                  if (next.trim() && dockIdeasOpen) setDockIdeasOpen(false);
+                }}
+                placeholder={copy.promptPlaceholder}
+                aria-label={copy.promptPlaceholder}
+              />
+              <Button
+                className={styles.floatingPromptGo}
+                variant="plain"
+                type="submit"
+                tabIndex={floatingDockVisible ? 0 : -1}
+              >
+                {copy.promptSubmit}
+              </Button>
+            </form>
+          </div>
+
+          <Button
+            variant="plain"
+            type="button"
+            className={styles.floatingPromptClose}
+            data-floating-prompt-dismiss="true"
+            tabIndex={floatingDockVisible ? 0 : -1}
+            title={t('Dismiss floating game prompt')}
+            aria-label={t('Dismiss floating game prompt')}
+            onClick={handleDismissFloatingDock}
+          >
+            <RemixIcon name="close-line" size={14} />
+          </Button>
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <>
@@ -1686,118 +1825,7 @@ export function ExploreYearEndArcadeHero({
       </div>
     </section>
 
-    <div
-      ref={dockScrimRef}
-      className={styles.floatingPromptScrim}
-      data-visible={floatingDockVisible ? 'true' : 'false'}
-      aria-hidden="true"
-    />
-
-    <div
-      ref={dockRef}
-      className={styles.floatingPromptDock}
-      data-explore-floating-prompt="true"
-      data-visible={floatingDockVisible ? 'true' : 'false'}
-      role="region"
-      aria-label={t('Floating game prompt')}
-      aria-hidden={!floatingDockVisible}
-    >
-      <div className={styles.floatingPromptRow}>
-        <div className={styles.floatingPromptWrap} ref={dockWrapRef}>
-          {dockIdeasOpen && floatingDockVisible && (
-            <div
-              className={styles.floatingIdeasStrip}
-              data-floating-ideas-popover="true"
-              role="region"
-              aria-label={t('Game starter ideas')}
-            >
-              <div className={styles.arcadeIdeasChips}>
-                {HERO_STARTER_IDEAS.map((idea, ideaIdx) => (
-                  <Button
-                    key={idea.id}
-                    variant="plain"
-                    type="button"
-                    className={styles.arcadeIdeaChip}
-                    data-floating-idea={idea.id}
-                    onClick={() => {
-                      reportYearEndStarterIdea(idea.id, ideaIdx + 1, entryId);
-                      handleSelectStarterIdea(t(idea.promptKey));
-                    }}
-                  >
-                    {t(idea.labelKey)}
-                  </Button>
-                ))}
-                <Button
-                  variant="plain"
-                  type="button"
-                  className={`${styles.arcadeIdeaChip} ${styles.arcadeIdeaChipSurprise}`}
-                  data-floating-idea="surprise"
-                  onClick={handleSurpriseIdea}
-                >
-                  <span aria-hidden="true">✦</span>
-                  <span>{t('Random idea')}</span>
-                </Button>
-              </div>
-              {onOpenGameStudio && (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className={styles.arcadeIdeasStudioLink}
-                  data-floating-ideas-studio="true"
-                  onClick={handleBrowseStudio}
-                >
-                  <span>{t('Game Studio')}</span>
-                  <span aria-hidden="true">→</span>
-                </Button>
-              )}
-            </div>
-          )}
-
-          <form
-            className={styles.floatingPromptForm}
-            data-empty-nudge={dockEmptyNudge ? 'true' : undefined}
-            data-ideas-open={dockIdeasOpen ? 'true' : undefined}
-            onSubmit={handleDockPromptSubmit}
-          >
-            <input
-              ref={dockInputRef}
-              className={styles.arcadePromptInput}
-              type="text"
-              tabIndex={floatingDockVisible ? 0 : -1}
-              value={promptValue}
-              onChange={event => {
-                const next = event.target.value;
-                setPromptValue(next);
-                if (next.trim() && dockIdeasOpen) setDockIdeasOpen(false);
-              }}
-              placeholder={copy.promptPlaceholder}
-              aria-label={copy.promptPlaceholder}
-            />
-            <Button
-              className={styles.floatingPromptGo}
-              variant="plain"
-              type="submit"
-              tabIndex={floatingDockVisible ? 0 : -1}
-            >
-              {copy.promptSubmit}
-            </Button>
-          </form>
-        </div>
-
-        <Button
-          variant="plain"
-          type="button"
-          className={styles.floatingPromptClose}
-          data-floating-prompt-dismiss="true"
-          tabIndex={floatingDockVisible ? 0 : -1}
-          title={t('Dismiss floating game prompt')}
-          aria-label={t('Dismiss floating game prompt')}
-          onClick={handleDismissFloatingDock}
-        >
-          <RemixIcon name="close-line" size={14} />
-        </Button>
-      </div>
-    </div>
+    {dockPortalHost ? createPortal(floatingDockNode, dockPortalHost) : floatingDockNode}
     </>
   );
 }

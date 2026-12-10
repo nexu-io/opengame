@@ -268,9 +268,21 @@ it('shows the bottom-floating prompt dock after the hero prompt scrolls out, syn
   expect(onStartGame).toHaveBeenCalledTimes(2);
   expect(dock().querySelector('[data-floating-ideas-popover="true"]')).toBeNull();
 
-  // Dismissing hides the dock and persists the session dismissal flag.
-  act(() => { dock().querySelector<HTMLButtonElement>('[data-floating-prompt-dismiss="true"]')!.click(); });
+  // Scrolling back to the hero while focused inside the dock transfers focus to the hero input and marks the dock inert.
+  act(() => { dockInput.focus(); });
+  expect(document.activeElement).toBe(dockInput);
+  act(() => { emitIntersection!({ isIntersecting: true, boundingClientRect: { bottom: 320 } as DOMRectReadOnly }); });
   expect(dock().dataset.visible).toBe('false');
+  expect(dock().hasAttribute('inert')).toBe(true);
+  expect(document.activeElement).toBe(heroInput);
+
+  // Scroll back out and verify dismiss blurs focus out of the hidden dock and persists session dismissal.
+  act(() => { emitIntersection!({ isIntersecting: false, boundingClientRect: { bottom: -24 } as DOMRectReadOnly }); });
+  const dismissBtn = dock().querySelector<HTMLButtonElement>('[data-floating-prompt-dismiss="true"]')!;
+  act(() => { dismissBtn.focus(); dismissBtn.click(); });
+  expect(dock().dataset.visible).toBe('false');
+  expect(dock().hasAttribute('inert')).toBe(true);
+  expect(dock().contains(document.activeElement)).toBe(false);
   expect(window.sessionStorage.getItem('opengame.explore.floating-prompt.dismissed')).toBe('1');
 
   vi.useRealTimers();
