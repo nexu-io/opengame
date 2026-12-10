@@ -44,8 +44,8 @@ it('keeps the game source out of the local library filter', async () => {
 it('lists cloud library media found in games from the source filter', async () => {
   cloud = true;
   const options = await openSourceMenu();
-  expect(options.map(node => node.textContent)).toEqual(['All sources', 'AI generated', 'Local upload', 'From games']);
-  await act(async () => options.at(-1)!.click());
+  expect(options.map(node => node.textContent)).toEqual(['All sources', 'AI generated', 'Local upload', 'From games', 'Rendered video']);
+  await act(async () => options.find(node => node.textContent === 'From games')!.click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   const lists = vi.mocked(assetRequest).mock.calls.map(([args]) => args).filter(args => args.action === 'list');
   expect(lists.at(-1)).toMatchObject({ source: 'game', trash: false });
