@@ -510,53 +510,99 @@ export function resolveSuperAgentWorkContext(input: {
 }): { workType: V2WorkType; studio: V2Studio } {
   const { latestGameId, latestMotionId, latestDesignId, latestArtifact, designScenario, intent } = input;
   const rawIntent = typeof intent === 'string' ? intent.trim().toLowerCase() : '';
-  const hasDesignProject = Boolean(latestDesignId || latestArtifact?.kind === 'design-project');
+  const hasGameWork = Boolean(latestGameId || latestArtifact?.kind === 'game-project');
+  const hasMotionWork = Boolean(latestMotionId || latestArtifact?.kind === 'motion-project');
+  const hasDesignWork = Boolean(latestDesignId || latestArtifact?.kind === 'design-project');
   const resolvedScenario =
     designScenario ??
     (latestArtifact?.kind === 'design-project' ? latestArtifact.scenario : undefined);
 
+  // Per OpenDesign Tracking v2 contract: `work_type` represents an actual associated work
+  // and must be `'none'` when no work exists (orthogonal to `studio`).
   let workType: V2WorkType;
-  if (latestGameId || latestArtifact?.kind === 'game-project' || rawIntent === 'game') {
+  if (hasGameWork) {
     workType = 'game';
-  } else if (latestMotionId || latestArtifact?.kind === 'motion-project' || rawIntent === 'video') {
+  } else if (hasMotionWork) {
     workType = 'motion';
-  } else if (resolvedScenario) {
-    workType = designScenarioToV2WorkType(resolvedScenario);
-  } else if (rawIntent === 'website') {
-    workType = 'website';
-  } else if (rawIntent === 'slides' || rawIntent === 'deck') {
-    workType = 'ppt';
-  } else if (rawIntent === 'prototype') {
-    workType = 'prototype';
-  } else if (hasDesignProject || rawIntent === 'design' || rawIntent === 'document' || rawIntent === 'poster') {
-    workType = 'design';
+  } else if (hasDesignWork) {
+    if (resolvedScenario) {
+      workType = designScenarioToV2WorkType(resolvedScenario);
+    } else if (rawIntent === 'website') {
+      workType = 'website';
+    } else if (rawIntent === 'slides' || rawIntent === 'deck') {
+      workType = 'ppt';
+    } else if (rawIntent === 'prototype') {
+      workType = 'prototype';
+    } else {
+      workType = 'design';
+    }
   } else {
     workType = 'none';
   }
 
   const studio: V2Studio =
-    workType === 'game'
+    hasGameWork || rawIntent === 'game'
       ? 'game'
-      : workType === 'motion'
+      : hasMotionWork || rawIntent === 'video' || rawIntent === 'motion'
         ? 'motion'
-        : hasDesignProject || workType === 'design' || workType === 'prototype' || workType === 'ppt' || workType === 'website'
+        : hasDesignWork ||
+            rawIntent === 'design' ||
+            rawIntent === 'website' ||
+            rawIntent === 'slides' ||
+            rawIntent === 'deck' ||
+            rawIntent === 'prototype' ||
+            rawIntent === 'document' ||
+            rawIntent === 'poster'
           ? 'design'
           : 'super_agent';
 
   return { workType, studio };
 }
 
-function mapSuperAgentFeedbackReasonTag(code: string): V2FeedbackReasonTag {
-  const c = code.toLowerCase();
+const SUPER_AGENT_FEEDBACK_REASON_V2_MAP: Readonly<Record<SuperAgentFeedbackReason, V2FeedbackReasonTag>> = {
+  // Positive game & general reasons
+  game_fun: 'great_quality',
+  game_great_visuals: 'great_quality',
+  game_smooth_controls: 'great_quality',
+  game_matches_request: 'fast_and_accurate',
+  great_result: 'great_quality',
+  matches_request: 'fast_and_accurate',
+  fast_delivery: 'fast_and_accurate',
+  clear_and_helpful: 'fast_and_accurate',
+  // Negative game & general reasons
+  game_not_fun: 'game_gameplay_boring',
+  game_weak_visuals: 'poor_visual_quality',
+  game_clunky_controls: 'game_controls_broken',
+  game_buggy_or_broken: 'technical_error',
+  game_missed_request: 'did_not_follow_instructions',
+  missed_request: 'did_not_follow_instructions',
+  low_quality: 'poor_visual_quality',
+  broken_or_error: 'technical_error',
+  too_slow_or_off_track: 'too_slow',
+};
+
+export function mapSuperAgentFeedbackReasonTag(code: string): V2FeedbackReasonTag {
+  const c = code.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(SUPER_AGENT_FEEDBACK_REASON_V2_MAP, c)) {
+    return SUPER_AGENT_FEEDBACK_REASON_V2_MAP[c as SuperAgentFeedbackReason];
+  }
   if (c.includes('playable') || c.includes('launch') || c.includes('start')) return 'game_not_playable';
   if (c.includes('control') || c.includes('input')) return 'game_controls_broken';
-  if (c.includes('boring') || c.includes('gameplay') || c.includes('fun')) return 'game_gameplay_boring';
+  if (c.includes('boring') || c.includes('gameplay') || c.includes('not_fun')) return 'game_gameplay_boring';
   if (c.includes('asset') || c.includes('art')) return 'game_assets_mismatch';
   if (c.includes('slow') || c.includes('latency')) return 'too_slow';
-  if (c.includes('error') || c.includes('bug') || c.includes('crash')) return 'technical_error';
-  if (c.includes('visual') || c.includes('ugly') || c.includes('quality')) return 'poor_visual_quality';
+  if (c.includes('error') || c.includes('bug') || c.includes('crash') || c.includes('broken')) return 'technical_error';
+  if (c.includes('weak_visual') || c.includes('ugly') || c.includes('low_quality') || c.includes('poor_visual')) {
+    return 'poor_visual_quality';
+  }
   if (c.includes('incomplete') || c.includes('missing')) return 'incomplete_result';
-  if (c.includes('instruction') || c.includes('prompt') || c.includes('wrong')) return 'did_not_follow_instructions';
+  if (c.includes('instruction') || c.includes('prompt') || c.includes('wrong') || c.includes('missed') || c.includes('off_track')) {
+    return 'did_not_follow_instructions';
+  }
+  if (c.includes('great') || c.includes('fun')) return 'great_quality';
+  if (c.includes('fast') || c.includes('accurate') || c.includes('matches_request') || c.includes('helpful')) {
+    return 'fast_and_accurate';
+  }
   return 'other';
 }
 

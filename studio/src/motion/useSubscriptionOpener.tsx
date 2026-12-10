@@ -35,8 +35,8 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
     };
   }, [onReturn]);
 
-  async function openSubscription(element: SubscriptionAction, cardAttribution?: EntryAttribution) {
-    const attribution = resolveSettingsAttribution(cardAttribution ?? consumePendingAttribution('subscription', 'settings_subscription'));
+  async function openSubscription(element: SubscriptionAction, cardAttribution?: EntryAttribution, fallbackEntryId?: string) {
+    const attribution = resolveSettingsAttribution(cardAttribution ?? consumePendingAttribution('subscription', 'settings_subscription', fallbackEntryId));
     if (!cardAttribution || options?.trackCardClicks) onClick(element, attribution, Boolean(cardAttribution));
     fallback.current = attribution;
     setSubscriptionUrl(undefined);
@@ -71,7 +71,7 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
       onError(t("Couldn't open your browser. Try again."));
     }
   }
-  const button = (element: 'manage_subscription' | 'view_plans', primary = false) => <Button variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={() => void openSubscription(element)}>
+  const button = (element: 'manage_subscription' | 'view_plans', primary = false, fallbackEntryId?: string) => <Button variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={() => void openSubscription(element, undefined, fallbackEntryId)}>
     {element === 'view_plans' && <RemixIcon name="sparkling-line" size={16} />}{t(element === 'view_plans' ? 'Upgrade to Plus' : 'Manage subscription')}<RemixIcon name="external-link-line" size={15} /></Button>;
   const link = subscriptionUrl && <a className="om-button" data-primary href={subscriptionUrl} target="_blank" rel="noreferrer" onClick={() => { if (fallback.current) markCheckoutReturn(fallback.current); setSubscriptionUrl(undefined); }}>{t('Continue in browser')}<RemixIcon name="external-link-line" size={15} /></a>;
   return { button, link, openSubscription };

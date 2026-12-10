@@ -49,7 +49,7 @@ it('reports one hub view and its hero, filter, video and detail actions by id on
 
   const cover = container.querySelector<HTMLButtonElement>('.om-hub-video .om-gallery-cover')!;
   await act(async () => cover.click());
-  expect(clicks().at(-1)).toMatchObject({ area: 'hub_videos', element: 'open_detail', hub_video_id: expect.stringMatching(/^[a-z0-9-]+$/i), position: 0, signed_in: false });
+  expect(clicks().at(-1)).toMatchObject({ area: 'hub_videos', element: 'open_detail', hub_video_id: expect.stringMatching(/^[a-z0-9-]+$/i), position: 1, signed_in: false });
   const dialog = document.querySelector<HTMLElement>('.om-hub-video-detail')!;
   await act(async () => button('Recreate this template', dialog).click());
   expect(clicks().at(-1)).toMatchObject({ area: 'hub_video_detail', element: 'start_use', template_action: 'recreate' });
@@ -114,7 +114,7 @@ it('reports showcase card impressions, promo pill attribution, category filter, 
           element: 'card',
           hub_id: 'seedance-2-5',
           template_id: firstCase.id,
-          position: 0,
+          position: 1,
           signed_in: false,
           filter_value: 'all',
         },
@@ -165,7 +165,7 @@ it('reports showcase card impressions, promo pill attribution, category filter, 
       element: 'start_use',
       hub_id: 'seedance-2-5',
       template_id: firstCase.id,
-      position: 0,
+      position: 1,
       prompt_edited: false,
     });
     expect(onScene.mock.calls.at(-1)?.[1]).toMatchObject({
@@ -180,7 +180,7 @@ it('reports showcase card impressions, promo pill attribution, category filter, 
       element: 'open_detail',
       hub_id: 'seedance-2-5',
       template_id: firstCase.id,
-      position: 0,
+      position: 1,
       filter_value: 'all',
     });
 
@@ -219,7 +219,7 @@ it('reports showcase card impressions, promo pill attribution, category filter, 
       element: 'start_use',
       hub_id: 'seedance-2-5',
       template_id: firstCase.id,
-      position: 0,
+      position: 1,
       prompt_edited: true,
     });
     expect(onScene.mock.calls.at(-1)?.[1]).toMatchObject({
@@ -399,6 +399,88 @@ it('re-subscribes showcase card impressions after a masonry column re-pack and w
     });
   } finally {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
+    vi.stubGlobal('IntersectionObserver', origIO);
+    vi.useRealTimers();
+  }
+});
+
+it('resolves the nearest scrollable ancestor for non-scrolling containers and preserves 1-based position on v2 card impressions and clicks', async () => {
+  const { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } = await import('./trackingV2');
+  const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config');
+  const { useTemplateImpressions } = await import('./useTemplateImpressions');
+
+  const v2Events: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { events?: Array<{ event_name: string; properties: Record<string, unknown> }> };
+    if (Array.isArray(body.events)) v2Events.push(...body.events);
+    return Response.json({ ok: true, accepted: true });
+  });
+  configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+    protocol: 'v2',
+    env: 'test',
+    surface: 'cloud_web',
+    posthogEnabled: true,
+    allowlistEnabled: true,
+    appVersion: '2.0.0',
+    appCommit: '1234567',
+    testRunId: '55555555-5555-4555-8555-555555555555',
+  }));
+
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const observedRoots: Array<Element | Document | null | undefined> = [];
+  type ObserverCallback = (entries: IntersectionObserverEntry[]) => void;
+  let observerCb: ObserverCallback | undefined;
+  class CapturingIntersectionObserver {
+    constructor(cb: ObserverCallback, init?: IntersectionObserverInit) {
+      observerCb = cb;
+      observedRoots.push(init?.root);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  const origIO = globalThis.IntersectionObserver;
+  vi.stubGlobal('IntersectionObserver', CapturingIntersectionObserver);
+  const { useRef } = await import('react');
+  function NonScrollingGalleryHarness() {
+    const ref = useRef<HTMLElement>(null);
+    useTemplateImpressions(ref, 'harness', true, 'harness', () => true, 'data-template-id');
+    return (
+      <main className="om-explore" style={{ overflowY: 'auto' }}>
+        <section ref={ref} style={{ overflowY: 'visible' }}>
+          <div data-template-id="card-1" />
+        </section>
+      </main>
+    );
+  }
+
+  const hub = findModelHub('seedance-2-5')!;
+  const firstCase = hub.cases![0];
+  try {
+    await act(async () => root.render(<NonScrollingGalleryHarness />));
+    const scrollMain = container.querySelector('main.om-explore');
+    expect(scrollMain).not.toBeNull();
+    expect(observedRoots.at(-1)).toBe(scrollMain);
+
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub id="seedance-2-5" hasProject onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={() => {}} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+    const firstCard = container.querySelector<HTMLElement>(`.om-hub-showcase-card[data-template-id="${firstCase.id}"]`)!;
+    expect(firstCard).not.toBeNull();
+    act(() => {
+      observerCb?.([{ target: firstCard, isIntersecting: true, intersectionRatio: 0.7 } as IntersectionObserverEntry]);
+      vi.advanceTimersByTime(1000);
+    });
+    await act(async () => firstCard.querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    await flushTrackingV2();
+
+    const cardView = v2Events.find(e => e.event_name === 'element_viewed' && e.properties.area === 'hub_videos' && e.properties.element === 'card');
+    const cardClick = v2Events.find(e => e.event_name === 'element_clicked' && e.properties.area === 'hub_videos' && e.properties.element === 'open_detail');
+    expect(cardView?.properties.position).toBe(1);
+    expect(cardClick?.properties.position).toBe(1);
+  } finally {
+    resetTrackingV2ForTests();
     vi.stubGlobal('IntersectionObserver', origIO);
     vi.useRealTimers();
   }

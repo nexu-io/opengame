@@ -9,6 +9,7 @@ import { BlackFridaySkillCarousel } from './BlackFridaySkillCarousel';
 import { motionSkills } from './skillCatalog';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { newTrackingId } from './reporting';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import styles from './BlackFridayCollection.module.css';
 
@@ -36,9 +37,10 @@ export function BlackFridayCollection({ templates, featuredPreviewsEnabled, sele
   const [minimumHeight, setMinimumHeight] = useState<number>();
   const showFeaturedSkills = onOpenSkill !== undefined && featuredSkills.length > 0;
   useEffect(() => title.current?.focus({ preventScroll: true }), []);
+  const bannerEntryIdRef = useRef<string>(newTrackingId());
   useEffect(() => {
     trackV2ElementViewed(
-      { page: 'explore', area: 'campaign_banner', element: 'banner', hook_id: 'campaign_cta' },
+      { page: 'explore', area: 'campaign_banner', element: 'banner', hook_id: 'campaign_cta', entry_id: bannerEntryIdRef.current },
       { viewKey: 'black_friday_collection', studio: 'motion' },
     );
   }, []);
@@ -77,7 +79,7 @@ export function BlackFridayCollection({ templates, featuredPreviewsEnabled, sele
         <p>{t('Find a reference from the first teaser to the last call.')}</p>
         {onStartScenario && (
           <Button variant="ghost" type="button" className="om-button h-auto" data-primary="media" onClick={() => {
-            trackV2ElementClicked({ page: 'explore', area: 'campaign_banner', element: 'cta_primary', hook_id: 'campaign_cta' }, { studio: 'motion' });
+            trackV2ElementClicked({ page: 'explore', area: 'campaign_banner', element: 'cta_primary', hook_id: 'campaign_cta', entry_id: bannerEntryIdRef.current }, { studio: 'motion' });
             onStartScenario();
           }}>
             {t('Start Black Friday workflow')}<RemixIcon name="arrow-right-line" size={16} />

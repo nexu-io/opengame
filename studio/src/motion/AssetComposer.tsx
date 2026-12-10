@@ -669,7 +669,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       }
     }
     const hookId = 'studio_generate';
-    const entryId = tracking.newTrackingId();
+    const entryId = signInGateEntryIdRef.current ?? tracking.newTrackingId();
     const workType = draft.modality === 'video' ? 'motion' : draft.modality === 'image' ? 'design' : 'none';
     send('ui_click', { page_name: trackingPage, area: 'asset_create', element: 'sign_in', hook_id: hookId, entry_id: entryId, studio_id: effectiveStudioId, modality: draft.modality });
     trackV2ElementClicked({ page: mapCreativePageToV2Page(trackingPage), area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId }, { studio: effectiveStudioId, workType });
@@ -836,14 +836,27 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </div>}
   </div>;
 
-  const accountGuideOwned = Boolean(studio && preferred?.provider === 'account' && !selected && accountPrompt === 'sign-in');
+  const accountGuideOwned = Boolean(
+    studio && preferred?.provider === 'account' && !selected && (accountPrompt === 'sign-in' || accountPrompt === 'upgrade'),
+  );
+  const hasNb3Notice = Boolean(nb3FlagshipLocked || nb3GrantMessage);
+  const openDesignSignInVisible = Boolean(
+    !studio?.guestPreview && !failed && gateway && !hasNb3Notice && !cloudUpgradeNeeded && !cloudFeatureUnavailable && openDesignMissing,
+  );
+  const accountSignInVisible = Boolean(
+    !hasNb3Notice && unconfiguredPreferred && preferred?.provider === 'account' && !accountGuideOwned,
+  );
   const signInGateVisible = Boolean(
-    !isDock
-    && (openDesignMissing || (unconfiguredPreferred && preferred?.provider === 'account' && !accountGuideOwned)),
+    !(isDock && dockCollapsed)
+    && !hostedGuest
+    && (openDesignSignInVisible || accountSignInVisible),
   );
   const prevSignInGate = useRef(false);
+  const signInGateEntryIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (signInGateVisible && !prevSignInGate.current) {
+      const gateEntryId = tracking.newTrackingId();
+      signInGateEntryIdRef.current = gateEntryId;
       trackV2ElementViewed(
         {
           page: v2Page,
@@ -851,17 +864,20 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           area: 'entitlement_gate',
           element: 'gate',
           hook_id: normalizeHookId('studio_generate'),
+          entry_id: gateEntryId,
         },
         v2StudioCtx,
       );
       tracking.reportEntitlementGateView(trackingPage, 'studio_generate', { studio_id: effectiveStudioId, modality: draft.modality });
+    } else if (!signInGateVisible) {
+      signInGateEntryIdRef.current = null;
     }
     prevSignInGate.current = signInGateVisible;
   }, [signInGateVisible, trackingPage, effectiveStudioId, draft.modality, v2Page, v2Scene]);
 
   const configureProvider = (providerId: string) => {
     if (providerId === 'account') {
-      const entryId = tracking.newTrackingId();
+      const entryId = signInGateEntryIdRef.current ?? tracking.newTrackingId();
       setPendingAttribution('sign_in', 'studio_generate', entryId, { studioId: effectiveStudioId, modality: draft.modality });
       trackV2ElementClicked(
         {

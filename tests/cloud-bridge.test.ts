@@ -1,7 +1,9 @@
 import { localKitBundle } from '../gateway/game-prop-catalog.ts';
 import { GameProjects, gameProjectsFor } from '../game-projects.ts';
 import { DesignProjects, designScenarioToV2WorkType } from '../design-projects.ts';
-import { resolveSuperAgentWorkContext, superAgentConversations } from '../gateway/super-agent.ts';
+import { mapSuperAgentFeedbackReasonTag, resolveSuperAgentWorkContext, superAgentConversations } from '../gateway/super-agent.ts';
+import { SUPER_AGENT_FEEDBACK_REASONS } from '../shared/super-agent.ts';
+import { V2_FEEDBACK_REASON_TAGS } from '../tracking/v2/enums.ts';
 import { WorkspaceStore } from '../workspace.ts';
 import { WorkUsableMilestoneService } from '../src/services/work-usable-milestones.ts';
 import { zip } from '../scripts/zip.mjs';
@@ -999,6 +1001,41 @@ describe('cloud bridge multi-replica HTTP & session coordination (OPEND-6159)', 
         }),
         { workType: 'prototype', studio: 'design' },
       );
+
+      // No-work consultations must keep `workType: 'none'` (orthogonal to entry `studio`).
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({ intent: 'game' }),
+        { workType: 'none', studio: 'game' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({ intent: 'chat' }),
+        { workType: 'none', studio: 'super_agent' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({ intent: 'design' }),
+        { workType: 'none', studio: 'design' },
+      );
+      assert.deepEqual(
+        resolveSuperAgentWorkContext({ latestGameId: 'game-123', intent: 'game' }),
+        { workType: 'game', studio: 'game' },
+      );
+
+      // Exhaustive SuperAgent feedback reason mapping: every UI reason maps accurately to v2 tags.
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_missed_request'), 'did_not_follow_instructions');
+      assert.equal(mapSuperAgentFeedbackReasonTag('missed_request'), 'did_not_follow_instructions');
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_fun'), 'great_quality');
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_great_visuals'), 'great_quality');
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_smooth_controls'), 'great_quality');
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_matches_request'), 'fast_and_accurate');
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_not_fun'), 'game_gameplay_boring');
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_weak_visuals'), 'poor_visual_quality');
+      assert.equal(mapSuperAgentFeedbackReasonTag('game_clunky_controls'), 'game_controls_broken');
+      const allowedFeedbackTags = new Set<string>(V2_FEEDBACK_REASON_TAGS);
+      for (const reason of SUPER_AGENT_FEEDBACK_REASONS) {
+        const mapped = mapSuperAgentFeedbackReasonTag(reason);
+        assert.ok(allowedFeedbackTags.has(mapped), `${reason} mapped to valid V2FeedbackReasonTag (${mapped})`);
+        assert.notEqual(mapped, 'other', `${reason} must not collapse to 'other'`);
+      }
 
       // 3. GameProjects.recordShelfDelivery emits work_usable_reached and dedups repeats; remix uses actor caller
       const games = new GameProjects(tmpDir);

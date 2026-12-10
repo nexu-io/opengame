@@ -171,7 +171,13 @@ COPY --from=deps-build /app/tracking/dist ./tracking/dist
 COPY --from=deps-build /app/packages/observability/dist ./packages/observability/dist
 
 ARG APP_PRODUCT
+ARG APP_COMMIT=
 ENV APP_PRODUCT=${APP_PRODUCT}
+# Bake build commit metadata into shared/build-info.json so K8s deployments with empty
+# APP_COMMIT ConfigMap entries still emit the real 7-char release commit in Tracking v2.
+RUN if [ -n "${APP_COMMIT}" ]; then \
+      node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7) }) + '\n');" "${APP_COMMIT}"; \
+    fi
 
 # -----------------------------------------------------------------------------
 # Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)

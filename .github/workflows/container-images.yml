@@ -198,6 +198,7 @@ jobs:
           secret-envs: npm_registry=OPENGAME_NPM_REGISTRY
           build-args: |
             APP_PRODUCT=openmotion
+            APP_COMMIT=${{ github.sha }}
             STUDIO_SOURCEMAP=${{ matrix.target == 'api' && 'hidden' || 'false' }}
           cache-from: type=gha,scope=openmotion-${{ matrix.target }}
           cache-to: type=gha,mode=max,ignore-error=true,scope=openmotion-${{ matrix.target }}

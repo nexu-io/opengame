@@ -1,5 +1,26 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
+function isScrollableElement(element: HTMLElement): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return false;
+  const style = window.getComputedStyle(element);
+  return /(auto|scroll|overlay)/.test(style.overflowY) || /(auto|scroll|overlay)/.test(style.overflowX);
+}
+
+/**
+ * Resolves the effective IntersectionObserver root for a gallery container.
+ * Non-scrolling grid/section containers would otherwise report 100% intersection for every
+ * child card on mount; walking up to the nearest scrollable ancestor (or `null` for the
+ * browser viewport) ensures only genuinely visible cards qualify for impressions.
+ */
+function resolveImpressionObserverRoot(container: HTMLElement): HTMLElement | null {
+  let current: HTMLElement | null = container;
+  while (current && current !== document.body && current !== document.documentElement) {
+    if (isScrollableElement(current)) return current;
+    current = current.parentElement;
+  }
+  return null;
+}
+
 /**
  * Calls `onSeen(id)` once a gallery card has stayed at least half visible, in a visible tab, for one unbroken second.
  * One observer per card kind serves the gallery. `resultKey` names the current search, filter and sort combination: when it
@@ -13,6 +34,7 @@ export function useCardImpressions(root: RefObject<HTMLElement | null>, catalogK
     if (!container || !enabled || typeof IntersectionObserver === 'undefined') return;
     // Standalone cards are clipped by their scrolling ancestors and by the viewport.
     const standalone = container.hasAttribute(attribute);
+    const observerRoot = standalone ? null : resolveImpressionObserverRoot(container);
     const covered = () => standalone && Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
     let obscured = covered();
     const inView = new Set<string>(), timers = new Map<string, ReturnType<typeof setTimeout>>(), done = new Set<string>();
@@ -26,7 +48,7 @@ export function useCardImpressions(root: RefObject<HTMLElement | null>, catalogK
         const id = entry.target.getAttribute(attribute)!;
         if (entry.isIntersecting && entry.intersectionRatio >= 0.5) { inView.add(id); start(id); } else { inView.delete(id); stop(id); }
       }
-    }, { root: standalone ? null : container, threshold: 0.5 });
+    }, { root: observerRoot, threshold: 0.5 });
     if (standalone) observer.observe(container);
     else container.querySelectorAll(`[${attribute}]`).forEach(element => observer.observe(element));
     const visibility = () => { for (const id of inView) { if (document.hidden) stop(id); else start(id); } };

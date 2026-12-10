@@ -215,11 +215,18 @@ export function SoundComposer({
   const studioId = studio.destination.studio.id;
   const v2SoundCtx = { studio: 'motion' as const, workType: 'other' as const };
   const signInGateReportedRef = useRef(false);
+  const signInGateEntryIdRef = useRef<string | null>(null);
   useEffect(() => {
-    const showingAccountSignIn = Boolean(unconfiguredPreferred && preferredProvider?.id === 'account');
-    if (!showingAccountSignIn) { signInGateReportedRef.current = false; return; }
+    const showingAccountSignIn = Boolean(!studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && unconfiguredPreferred && preferredProvider?.id === 'account');
+    if (!showingAccountSignIn) {
+      signInGateReportedRef.current = false;
+      signInGateEntryIdRef.current = null;
+      return;
+    }
     if (signInGateReportedRef.current) return;
     signInGateReportedRef.current = true;
+    const gateEntryId = tracking.newTrackingId();
+    signInGateEntryIdRef.current = gateEntryId;
     trackV2ElementViewed(
       {
         page: 'studio',
@@ -227,14 +234,21 @@ export function SoundComposer({
         area: 'entitlement_gate',
         element: 'gate',
         hook_id: normalizeHookId('studio_generate'),
+        entry_id: gateEntryId,
       },
       v2SoundCtx,
     );
     tracking.reportEntitlementGateView('creative_studio', 'studio_generate', { ...(studioId ? { studio_id: studioId } : {}), modality: 'audio' });
-  }, [unconfiguredPreferred, preferredProvider?.id, studioId]);
+  }, [studio.guestPreview, cloudGuestSubmit, hostedPlanUpgrade, unconfiguredPreferred, preferredProvider?.id, studioId]);
   const guestModelGuideVisible = Boolean(cloudGuestSubmit && (failed || cloudEmptyCatalog || cloudMediaLocked));
+  const guestModelGuideEntryIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!guestModelGuideVisible) return;
+    if (!guestModelGuideVisible) {
+      guestModelGuideEntryIdRef.current = null;
+      return;
+    }
+    const guideEntryId = guestModelGuideEntryIdRef.current ?? tracking.newTrackingId();
+    guestModelGuideEntryIdRef.current = guideEntryId;
     trackV2ElementViewed(
       {
         page: 'studio',
@@ -242,6 +256,7 @@ export function SoundComposer({
         area: 'entitlement_gate',
         element: 'gate',
         hook_id: normalizeHookId('studio_generate'),
+        entry_id: guideEntryId,
       },
       { ...v2SoundCtx, viewKey: 'sound_guest_model_guide' },
     );
@@ -749,6 +764,7 @@ export function SoundComposer({
                       variant="ghost"
                       className="om-button h-auto"
                       onClick={() => {
+                        const entryId = guestModelGuideEntryIdRef.current ?? tracking.newTrackingId();
                         trackV2ElementClicked(
                           {
                             page: 'studio',
@@ -756,10 +772,11 @@ export function SoundComposer({
                             area: 'entitlement_gate',
                             element: 'sign_in',
                             hook_id: normalizeHookId('studio_generate'),
+                            entry_id: entryId,
                           },
                           v2SoundCtx,
                         );
-                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId });
                       }}
                     >
                       {t('Sign in with OpenDesign')}
@@ -830,7 +847,7 @@ export function SoundComposer({
                 className="om-button h-auto"
                 onClick={() => {
                   if (preferredProvider!.id === 'account') {
-                    const entryId = tracking.newTrackingId();
+                    const entryId = signInGateEntryIdRef.current ?? tracking.newTrackingId();
                     setPendingAttribution('sign_in', 'studio_generate', entryId, { studioId, modality: 'audio' });
                     trackV2ElementClicked(
                       {

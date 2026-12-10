@@ -10,6 +10,7 @@ import {
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
+import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
   TRACKING_V2_PRODUCT,
@@ -332,12 +333,22 @@ function stripUndefined(obj: Record<string, unknown>): Record<string, unknown> {
  * - Preserves array<enum> properties natively (`tool_sequence`, `attachment_kinds`, `reason_tags`)
  * - Deterministic `event_id` for every business/process/milestone/offline event
  */
+export function resolveCloudTrackingAppCommit(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbackCommit: string | null = BUILD_APP_COMMIT ?? null,
+): string {
+  const explicit = [env.APP_COMMIT, env.GIT_COMMIT, env.VERCEL_GIT_COMMIT_SHA]
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .find((value) => value.length > 0);
+  return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);
+}
+
 export function createCloudTracking(
   appVersion: string,
   env: NodeJS.ProcessEnv = process.env,
   options: CloudTrackingOptions = {},
 ): CloudTrackingHandle {
-  const appCommit = sanitizeAppCommit(env.APP_COMMIT ?? env.GIT_COMMIT ?? env.VERCEL_GIT_COMMIT_SHA);
+  const appCommit = resolveCloudTrackingAppCommit(env);
   const lockReason = cloudTrackingLockReason(env);
   if (lockReason !== null) {
     return disabledCloudTracking(lockReason, 'development', appVersion, appCommit);
@@ -856,8 +867,9 @@ export function createCloudTracking(
           typeof item.app_version === 'string' && item.app_version.trim() && item.app_version.trim().length <= 128
             ? item.app_version.trim()
             : appVersion;
-        const clientAppCommit =
-          typeof item.app_commit === 'string' ? sanitizeAppCommit(item.app_commit) : appCommit;
+        const rawClientAppCommit =
+          typeof item.app_commit === 'string' ? sanitizeAppCommit(item.app_commit) : '0000000';
+        const clientAppCommit = rawClientAppCommit !== '0000000' ? rawClientAppCommit : appCommit;
 
         const record = stripUndefined({
           event_id: eventId,

@@ -96,7 +96,25 @@ export function setPendingAttribution(
   });
 }
 
-export function consumePendingAttribution(kind: AttributionKind, fallbackHookId: EntitlementHookId): EntryAttribution {
+export function peekPendingAttribution(kind: AttributionKind): EntryAttribution | null {
+  const entry = pendingByKind.get(kind);
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  return {
+    hookId: entry.hookId,
+    entryId: entry.entryId,
+    ...(entry.studioId ? { studioId: entry.studioId } : {}),
+    ...(entry.modality ? { modality: entry.modality } : {}),
+    ...(entry.entryFrom ? { entryFrom: entry.entryFrom } : {}),
+    ...(entry.gameId ? { gameId: entry.gameId } : {}),
+    ...(entry.templateId ? { templateId: entry.templateId } : {}),
+  };
+}
+
+export function consumePendingAttribution(
+  kind: AttributionKind,
+  fallbackHookId: EntitlementHookId,
+  fallbackEntryId?: string,
+): EntryAttribution {
   const entry = pendingByKind.get(kind);
   pendingByKind.delete(kind);
   if (entry && entry.expiresAt > Date.now()) {
@@ -110,7 +128,7 @@ export function consumePendingAttribution(kind: AttributionKind, fallbackHookId:
       ...(entry.templateId ? { templateId: entry.templateId } : {}),
     };
   }
-  return { hookId: fallbackHookId, entryId: newTrackingId() };
+  return { hookId: fallbackHookId, entryId: fallbackEntryId || newTrackingId() };
 }
 
 export function resolveSettingsAttribution(attribution: EntryAttribution): EntryAttribution {

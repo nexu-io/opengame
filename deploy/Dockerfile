@@ -44,6 +44,11 @@ COPY --from=build /app/studio/build ./studio/build
 COPY --from=build /app/web/inline-video.html ./web/inline-video.html
 COPY --from=build /app/mcp-ui/template-recommendations/build ./mcp-ui/template-recommendations/build
 
+ARG APP_COMMIT=
+RUN if [ -n "${APP_COMMIT}" ]; then \
+      node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7) }) + '\n');" "${APP_COMMIT}"; \
+    fi
+
 # The server listens on every container interface so Compose can publish the
 # port; Compose publishes it on the host's loopback address only.
 ENV PORT=4173 \

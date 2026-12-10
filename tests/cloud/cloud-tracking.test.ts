@@ -10,6 +10,7 @@ import {
   CLOUD_V2_CLIENT_EVENTS,
   createCloudTracking,
   isCloudBrowserEventAllowed,
+  resolveCloudTrackingAppCommit,
 } from '../../src/cloud-tracking.ts';
 import { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import {
@@ -7622,5 +7623,65 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
       netPolYaml,
       /name:\s*openmotion-tracking-cron[\s\S]*?port:\s*53[\s\S]*?app\.kubernetes\.io\/name:\s*openmotion-api[\s\S]*?port:\s*4173/,
     );
+  });
+
+  it('resolves app_commit past empty K8s ConfigMap strings to baked build-info and inherits server app_commit for client 0000000 payloads', async () => {
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: 'AbCdEf123456' }, 'deadbee'), 'abcdef1');
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: '', GIT_COMMIT: '1234567890abcdef' }, 'deadbee'), '1234567');
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: '   ' }, 'deadbee'), 'deadbee');
+    assert.equal(resolveCloudTrackingAppCommit({ APP_COMMIT: 'not-a-sha' }, 'deadbee'), '0000000');
+    assert.equal(resolveCloudTrackingAppCommit({}, null), '0000000');
+
+    const [servicesDockerfile, standaloneDockerfile, containerWorkflow] = await Promise.all([
+      readFile(path.resolve('deploy/Dockerfile.services'), 'utf8'),
+      readFile(path.resolve('deploy/Dockerfile'), 'utf8'),
+      readFile(path.resolve('.github/workflows/container-images.yml'), 'utf8'),
+    ]);
+    assert.match(servicesDockerfile, /ARG APP_COMMIT=/);
+    assert.match(servicesDockerfile, /shared\/build-info\.json/);
+    assert.match(standaloneDockerfile, /ARG APP_COMMIT=/);
+    assert.match(standaloneDockerfile, /shared\/build-info\.json/);
+    assert.match(containerWorkflow, /APP_COMMIT=\$\{\{\s*github\.sha\s*\}\}/);
+
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '2.0.0',
+      {
+        APP_TRACKING_ENABLED: '1',
+        APP_POSTHOG_TOKEN: 'phc_test_valid_key',
+        APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+        APP_TRACKING_ENV: 'test',
+        APP_TRACKING_TEST_RUN_ID: '55555555-5555-4555-8555-555555555555',
+        APP_COMMIT: '',
+        GIT_COMMIT: 'f701d27840',
+      },
+      { posthogFetch: capture.fetchFn },
+    );
+    assert.equal(tracking.browserConfig().appCommit, 'f701d27');
+    const accepted = tracking.acceptBrowserBatch(
+      {
+        device_id: randomUUID(),
+        events: [
+          {
+            event_id: randomUUID(),
+            event_name: 'page_viewed',
+            schema_version: 2,
+            occurred_at: new Date().toISOString(),
+            emitter: 'client',
+            surface: 'cloud_web',
+            studio: 'none',
+            work_type: 'none',
+            app_commit: '0000000',
+            visit_id: randomUUID(),
+            properties: { page: 'explore', scene: 'gallery' },
+          },
+        ],
+      },
+      { requestHost: 'opengame-cloud.powerformer.net', surface: 'cloud_web' },
+    );
+    assert.equal(accepted, 1);
+    await tracking.flush();
+    assert.equal(capture.events.length, 1);
+    assert.equal(capture.events[0]!.properties.app_commit, 'f701d27');
   });
 });
