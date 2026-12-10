@@ -50,6 +50,15 @@ it('draws the credits left as the avatar ring and flags low quota at or below 25
   expect(paths).toHaveLength(2);
   expect(paths[1].getAttribute('stroke-dasharray')).toBe('62 100');
   expect(paths[1].hasAttribute('data-low')).toBe(false);
+  act(() => root.render(<BalanceRing share={0.93} />));
+  const ninetyThree = container.querySelectorAll('path');
+  expect(ninetyThree[1].getAttribute('stroke-dasharray')).toBe('93 100');
+  expect(ninetyThree[1].getAttribute('stroke-dashoffset')).toBeNull();
+  act(() => root.render(<BalanceRing share={1} />));
+  const full = container.querySelectorAll('path');
+  expect(full[1].getAttribute('stroke-dasharray')).toBe('94 100');
+  expect(full[1].getAttribute('stroke-dashoffset')).toBe('-3');
+  expect(container.querySelector('svg')?.getAttribute('data-share')).toBe('100');
   act(() => root.render(<BalanceRing share={0.25} />));
   const lowPaths = container.querySelectorAll('path');
   expect(lowPaths).toHaveLength(2);

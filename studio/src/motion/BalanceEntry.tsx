@@ -28,18 +28,18 @@ export function quotaShare(quota?: AccountSummary['quota']) {
 
 /** A full 360-degree circle round the avatar, clockwise from 12 o'clock. */
 const OUTLINE = 'M15 1.5 A13.5 13.5 0 1 1 14.999 1.5';
+/** Maximum visual arc length so rounded stroke caps leave a crisp 12 o'clock track notch instead of welding shut. */
+const MAX_VISUAL_ARC = 94;
 
 /** Remaining plan credits as a full-circle progress ring round the avatar; laid over it, the ring adds no size of its own. */
 export function BalanceRing({ share }: { share: number }) {
   const percent = Math.round(share * 100);
   const low = share <= 0.25;
-  // Near full (>= 93%), leave a small symmetric track notch at 12 o'clock so rounded caps never fuse into a plain border.
-  const nearFull = percent >= 93;
-  const dash = nearFull ? '90 100' : `${percent} 100`;
-  const dashOffset = nearFull ? -5 : undefined;
+  const visualArc = Math.min(percent, MAX_VISUAL_ARC);
+  const dashOffset = percent > MAX_VISUAL_ARC ? -(100 - MAX_VISUAL_ARC) / 2 : undefined;
   return <svg className={styles.ring} viewBox="0 0 30 30" aria-hidden="true" data-share={percent} data-low={low || undefined}>
     <path className={styles.ringTrack} d={OUTLINE} pathLength={100} />
-    {percent > 0 && <path className={styles.ringFill} data-low={low || undefined} d={OUTLINE} pathLength={100} strokeDasharray={dash} strokeDashoffset={dashOffset} />}
+    {percent > 0 && <path className={styles.ringFill} data-low={low || undefined} d={OUTLINE} pathLength={100} strokeDasharray={`${visualArc} 100`} strokeDashoffset={dashOffset} />}
   </svg>;
 }
 
