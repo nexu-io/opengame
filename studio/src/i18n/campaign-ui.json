@@ -172,7 +172,9 @@
     "**Images, video, SFX & 3D** in one annual plan": "**原画、视频、音效与 3D** 年付一站畅享",
     "Year-End Sale flagship unlimited hero": "年终特惠旗舰模型无限用主横幅",
     "Year-End Sale game studio hero": "年终特惠游戏创作主横幅",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "年终本轮倒计时剩余 {hours} 小时 {minutes} 分 {seconds} 秒"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "年终本轮倒计时剩余 {hours} 小时 {minutes} 分 {seconds} 秒",
+    "Floating game prompt": "悬浮游戏创作输入框",
+    "Dismiss floating game prompt": "收起悬浮输入框"
   },
   "ja": {
     "Black Friday campaign banner": "ブラックフライデーキャンペーンバナー",
@@ -347,7 +349,9 @@
     "up to 60% off": "最大60% OFF",
     "Year-End Sale flagship unlimited hero": "年末セール フラッグシップモデル無制限ヒーロー",
     "Year-End Sale game studio hero": "年末セール ゲーム制作スタジオヒーロー",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "年末セール本ラウンド終了まで残り {hours}時間 {minutes}分 {seconds}秒"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "年末セール本ラウンド終了まで残り {hours}時間 {minutes}分 {seconds}秒",
+    "Floating game prompt": "フローティングゲーム入力欄",
+    "Dismiss floating game prompt": "フローティング入力欄を閉じる"
   },
   "ko": {
     "Black Friday campaign banner": "블랙프라이데이 캠페인 배너",
@@ -522,7 +526,9 @@
     "up to 60% off": "최대 60% 할인",
     "Year-End Sale flagship unlimited hero": "연말 세일 플래그십 무제한 히어로",
     "Year-End Sale game studio hero": "연말 세일 게임 스튜디오 히어로",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "연말 세일 이번 라운드 종료까지 {hours}시간 {minutes}분 {seconds}초 남음"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "연말 세일 이번 라운드 종료까지 {hours}시간 {minutes}분 {seconds}초 남음",
+    "Floating game prompt": "플로팅 게임 입력창",
+    "Dismiss floating game prompt": "플로팅 입력창 닫기"
   },
   "de": {
     "Black Friday campaign banner": "Black-Friday-Aktionsbanner",
@@ -697,7 +703,9 @@
     "up to 60% off": "bis zu 60 % Rabatt",
     "Year-End Sale flagship unlimited hero": "Jahresend-Sale Flaggschiff-Unbegrenzt-Hero",
     "Year-End Sale game studio hero": "Jahresend-Sale Game-Studio-Hero",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Jahresend-Runde endet in {hours} Stunden {minutes} Minuten {seconds} Sekunden"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Jahresend-Runde endet in {hours} Stunden {minutes} Minuten {seconds} Sekunden",
+    "Floating game prompt": "Schwebende Spiel-Eingabezeile",
+    "Dismiss floating game prompt": "Schwebende Eingabezeile schließen"
   },
   "fr": {
     "Black Friday campaign banner": "Bannière de la campagne Black Friday",
@@ -872,7 +880,9 @@
     "up to 60% off": "jusqu’à -60 %",
     "Year-End Sale flagship unlimited hero": "Bannière principale Offre de fin d’année modèles phares illimités",
     "Year-End Sale game studio hero": "Bannière principale Offre de fin d’année studio de jeu",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "La session de fin d’année se termine dans {hours} heures {minutes} minutes {seconds} secondes"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "La session de fin d’année se termine dans {hours} heures {minutes} minutes {seconds} secondes",
+    "Floating game prompt": "Barre de création de jeu flottante",
+    "Dismiss floating game prompt": "Fermer la barre de création flottante"
   },
   "ru": {
     "Black Friday campaign banner": "Баннер акции «Чёрная пятница»",
@@ -1047,7 +1057,9 @@
     "up to 60% off": "до -60%",
     "Year-End Sale flagship unlimited hero": "Главный баннер новогодней распродажи с безлимитом на флагманы",
     "Year-End Sale game studio hero": "Главный баннер новогодней распродажи игровой студии",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Текущий раунд новогодней распродажи завершится через {hours} ч {minutes} мин {seconds} с"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Текущий раунд новогодней распродажи завершится через {hours} ч {minutes} мин {seconds} с",
+    "Floating game prompt": "Плавающая строка создания игры",
+    "Dismiss floating game prompt": "Скрыть плавающую строку ввода"
   },
   "es": {
     "Black Friday campaign banner": "Banner de la campaña Black Friday",
@@ -1222,7 +1234,9 @@
     "up to 60% off": "hasta 60 % DTO",
     "Year-End Sale flagship unlimited hero": "Banner principal de oferta de fin de año con modelos insignia ilimitados",
     "Year-End Sale game studio hero": "Banner principal de oferta de fin de año del estudio de juegos",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "La ronda de fin de año termina en {hours} horas {minutes} minutos {seconds} segundos"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "La ronda de fin de año termina en {hours} horas {minutes} minutos {seconds} segundos",
+    "Floating game prompt": "Barra flotante para crear juegos",
+    "Dismiss floating game prompt": "Ocultar barra flotante"
   },
   "pt-BR": {
     "Black Friday campaign banner": "Banner da campanha Black Friday",
@@ -1397,7 +1411,9 @@
     "up to 60% off": "até 60% OFF",
     "Year-End Sale flagship unlimited hero": "Banner principal da oferta de fim de ano com modelos principais ilimitados",
     "Year-End Sale game studio hero": "Banner principal da oferta de fim de ano do estúdio de jogos",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "A rodada de fim de ano termina em {hours} horas {minutes} minutos {seconds} segundos"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "A rodada de fim de ano termina em {hours} horas {minutes} minutos {seconds} segundos",
+    "Floating game prompt": "Barra flutuante para criar jogos",
+    "Dismiss floating game prompt": "Fechar barra flutuante"
   },
   "it": {
     "Black Friday campaign banner": "Banner della campagna Black Friday",
@@ -1572,7 +1588,9 @@
     "up to 60% off": "fino al -60%",
     "Year-End Sale flagship unlimited hero": "Hero offerta di fine anno con modelli di punta illimitati",
     "Year-End Sale game studio hero": "Hero offerta di fine anno per lo studio giochi",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Il turno di fine anno termina tra {hours} ore {minutes} minuti {seconds} secondi"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Il turno di fine anno termina tra {hours} ore {minutes} minuti {seconds} secondi",
+    "Floating game prompt": "Barra fluttuante per creare giochi",
+    "Dismiss floating game prompt": "Chiudi barra fluttuante"
   },
   "tr": {
     "Black Friday campaign banner": "Black Friday kampanya banner'ı",
@@ -1747,6 +1765,8 @@
     "up to 60% off": "%60’a varan indirim",
     "Year-End Sale flagship unlimited hero": "Yıl Sonu İndirimi amiral gemisi sınırsız ana afişi",
     "Year-End Sale game studio hero": "Yıl Sonu İndirimi oyun stüdyosu ana afişi",
-    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Yıl sonu turunun bitmesine {hours} saat {minutes} dakika {seconds} saniye kaldı"
+    "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Yıl sonu turunun bitmesine {hours} saat {minutes} dakika {seconds} saniye kaldı",
+    "Floating game prompt": "Yüzen oyun oluşturma çubuğu",
+    "Dismiss floating game prompt": "Yüzen giriş çubuğunu kapat"
   }
 }

@@ -28,6 +28,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.mocked(trackMotion).mockClear();
+  window.sessionStorage.clear();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -207,5 +208,76 @@ it('reports the Hot Games rail view once and leaves arrow browsing unreported', 
   for (const call of calls()) {
     const { event, ...props } = call;
     expect(validProperties(studioEvents, event, props)).toBe(true);
+  }
+});
+
+it('shows the bottom-floating prompt dock after the hero prompt scrolls out, syncs drafts, submits, and dismisses for the session', async () => {
+  vi.useFakeTimers();
+  let emitIntersection: ((entry: Partial<IntersectionObserverEntry>) => void) | null = null;
+  class ControllableObserver {
+    private target: Element | null = null;
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      this.target = target;
+      emitIntersection = (partial) => {
+        if (!this.target) return;
+        const entry = {
+          isIntersecting: false,
+          boundingClientRect: { bottom: -40 } as DOMRectReadOnly,
+          rootBounds: { top: 0, height: 800 } as DOMRectReadOnly,
+          target: this.target,
+          ...partial,
+        } as IntersectionObserverEntry;
+        this.callback([entry], this as unknown as IntersectionObserver);
+      };
+    }
+    disconnect() {}
+    unobserve() {}
+    takeRecords() { return []; }
+  }
+  vi.stubGlobal('IntersectionObserver', ControllableObserver);
+
+  const { hero, onStartGame } = renderHero();
+  // Advance past the hero UI reveal timer so the floating dock is eligible to appear.
+  act(() => { vi.advanceTimersByTime(1700); });
+  const dock = () => container.querySelector<HTMLElement>('[data-explore-floating-prompt="true"]')!;
+  expect(dock().dataset.visible).toBe('false');
+
+  // Typing in the hero input shares the draft with the floating dock once scrolled out.
+  const heroInput = hero.querySelector<HTMLInputElement>('input[type="text"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(heroInput, 'cyber racer');
+    heroInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => { emitIntersection!({ isIntersecting: false, boundingClientRect: { bottom: -24 } as DOMRectReadOnly }); });
+  expect(dock().dataset.visible).toBe('true');
+
+  const dockInput = dock().querySelector<HTMLInputElement>('input[type="text"]')!;
+  expect(dockInput.value).toBe('cyber racer');
+
+  // Submitting from the floating dock sends the shared draft to Game Studio and clears both inputs.
+  act(() => { dock().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(onStartGame).toHaveBeenCalledWith('cyber racer');
+  expect(dockInput.value).toBe('');
+  expect(heroInput.value).toBe('');
+
+  // Empty submit on the floating dock opens starter ideas above the pill.
+  act(() => { dock().querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(dock().querySelector('[data-floating-ideas-popover="true"]')).not.toBeNull();
+  act(() => { dock().querySelector<HTMLButtonElement>('[data-floating-idea="pixel-platformer"]')!.click(); });
+  expect(onStartGame).toHaveBeenCalledTimes(2);
+  expect(dock().querySelector('[data-floating-ideas-popover="true"]')).toBeNull();
+
+  // Dismissing hides the dock and persists the session dismissal flag.
+  act(() => { dock().querySelector<HTMLButtonElement>('[data-floating-prompt-dismiss="true"]')!.click(); });
+  expect(dock().dataset.visible).toBe('false');
+  expect(window.sessionStorage.getItem('opengame.explore.floating-prompt.dismissed')).toBe('1');
+
+  vi.useRealTimers();
+  await flush();
+  expect(byElement('dismiss')).toEqual([expect.objectContaining({ slide_id: 'floating-prompt', campaign_id: 'year_end_2026' })]);
+  for (const call of calls()) {
+    const { event, ...props } = call;
+    expect(validProperties(studioEvents, event, props), `${event} ${String(props.element)}`).toBe(true);
   }
 });

@@ -68,6 +68,11 @@ export function reportYearEndOpenGameStudio(entryId: string) {
   heroClick('nav_item', entryId, { nav_target: 'game' });
 }
 
+/** v2: element_clicked { area: hero, element: dismiss } — the user dismissed the bottom-floating prompt dock. */
+export function reportYearEndFloatingPromptDismiss(entryId: string) {
+  heroClick('dismiss', entryId, slugField('slide_id', 'floating-prompt'));
+}
+
 /** v2: element_viewed { page: explore, area: explore_spotlight, element: banner } — the Hot Games rail became half visible. */
 export function reportHotGamesRailView() {
   send('surface_view', { page_name: 'explore', area: 'explore_spotlight', element: 'banner' });
