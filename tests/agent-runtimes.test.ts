@@ -28,7 +28,7 @@ import { startServer } from '../server.ts';
 import { AGENT_RUNTIMES_API, AGENT_SERVICE_PROTOCOL } from '../shared/agent-runtimes.ts';
 import { localAgents } from '../shared/local-agents.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -255,14 +255,10 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 80; i++) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
-      const body = await poll.json() as any;
-      finalChat = body.conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`)).json()) as any).conversation,
+      chat => chat.state === 'idle' || chat.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.runtimeId, bridgeHandle.runtimeId);
@@ -438,14 +434,10 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 240; i++) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}`);
-      const body = await poll.json() as any;
-      finalChat = body.conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}`)).json()) as any).conversation,
+      snap => snap.state === 'idle' || snap.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.threadId, 'remote-thread-9');
@@ -703,13 +695,10 @@ test('local bridge forwards Coding workingDir and validates it on the bridge mac
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 80; i++) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
-      finalChat = (await poll.json() as any).conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`)).json()) as any).conversation,
+      snap => snap.state === 'idle' || snap.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(capturedCwd, await (await import('node:fs/promises')).realpath(workDir));

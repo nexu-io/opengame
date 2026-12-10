@@ -54,7 +54,7 @@ import { AgentConnectionClosedError, AssetAgentRpc } from '../gateway/asset-chat
 import { buildSuperAgentHandoff } from '../shared/capability-hub.ts';
 import { createTracker, type PendingEvent } from '../tracking/core.ts';
 import { omEvents } from '../tracking/events.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 import { transport } from './http.ts';
 import { applyChatPatch } from '../shared/super-agent-stream.ts';
 
@@ -793,16 +793,12 @@ test('local Claude runtime enforces on-request approvals for paid generation thr
         }),
       });
       // Wait for approval gate to appear
-      for (let i = 0; i < 60; i++) {
-        const current = await service.get(chat.id);
-        if (current.approvals.length > 0) {
-          approvalObserved = true;
-          assert.equal(current.state, 'waiting');
-          assert.equal(generationExecuted, false);
-          await service.answer(chat.id, current.approvals[0].id, true);
-          break;
-        }
-        await new Promise(resolve => setTimeout(resolve, 15));
+      const current = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
+      if (current.approvals.length > 0) {
+        approvalObserved = true;
+        assert.equal(current.state, 'waiting');
+        assert.equal(generationExecuted, false);
+        await service.answer(chat.id, current.approvals[0].id, true);
       }
       const res = await callPromise;
       const body = await res.json() as any;
@@ -820,12 +816,7 @@ test('local Claude runtime enforces on-request approvals for paid generation thr
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(approvalObserved, true);
   assert.equal(generationExecuted, true);
   assert.equal(done.state, 'idle');
@@ -1117,13 +1108,7 @@ test('SuperAgentConversations supports game intent, initial game artifact, openm
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(done.state, 'idle');
   assert.equal(done.intent, 'game');
   assert.equal(done.title, 'Star Drifter 99');
@@ -1343,13 +1328,7 @@ test('game generation opens the waiting stage without delivering starter files a
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceRef.get(chatIdA);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const afterTurn1 = await serviceRef.get(chatIdA);
+  const afterTurn1 = await pollUntil(() => serviceRef.get(chatIdA), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(afterTurn1.state, 'idle');
   assert.equal((await gameProjectsFor(store.directory).get(gameIdA)).status, 'building');
   assert.equal(afterTurn1.artifacts.length, 1);
@@ -1373,13 +1352,7 @@ test('game generation opens the waiting stage without delivering starter files a
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceRef.get(chatIdA);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const afterTurn2 = await serviceRef.get(chatIdA);
+  const afterTurn2 = await pollUntil(() => serviceRef.get(chatIdA), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(afterTurn2.state, 'idle');
   assert.equal(capturedSnapshots.find(s => s.step === 'after_code_still_building')?.phase, 'building');
   assert.equal(capturedSnapshots.find(s => s.step === 'after_meta_still_building')?.phase, 'building');
@@ -1463,12 +1436,7 @@ test('game generation opens the waiting stage without delivering starter files a
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 80; i++) {
-    const snap = await serviceB.get(chatB.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneB = await serviceB.get(chatB.id);
+  const doneB = await pollUntil(() => serviceB.get(chatB.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneB.state, 'idle');
   assert.equal(doneB.activeArtifactId, `game:${gameIdB}`);
   const autoPresented = doneB.artifacts.find(item => item.id === `game:${gameIdB}`);
@@ -1580,13 +1548,7 @@ test('built-in template zero-rebuild delivery presents game artifact immediately
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 80; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-
-  const done = await service.get(chat.id);
+  const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(done.state, 'idle');
   assert.deepEqual(toolCalls, ['present_artifact', 'set_status']);
   assert.equal((await games.get(remixed.game.id)).status, 'ready');
@@ -1735,11 +1697,7 @@ test('extractLocalDevServerUrl, annotation image persistence, and lean Coding pr
     phase1: () => phase1,
   });
 
-  for (let i = 0; i < 60; i++) {
-    const snap = await service.get(chat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
+  await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
 
   assert.ok(capturedPrompt.includes('<openmotion-browser-annotations>'));
   assert.ok(capturedPrompt.includes('button.cta'));
@@ -1845,12 +1803,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await claudeService.get(claudeChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneClaude = await claudeService.get(claudeChat.id);
+  const doneClaude = await pollUntil(() => claudeService.get(claudeChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneClaude.artifacts.some(a => a.kind === 'web' && a.url === 'http://localhost:5174/'), true);
   await claudeService.close();
 
@@ -1894,12 +1847,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await codexService.get(codexChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneCodex = await codexService.get(codexChat.id);
+  const doneCodex = await pollUntil(() => codexService.get(codexChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneCodex.artifacts.some(a => a.kind === 'web' && a.url === 'http://localhost:5175/'), true);
 
   const gameChat = await codexService.create({ engine: 'codex', intent: 'game', permissionMode: 'auto' });
@@ -1907,11 +1855,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4173',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    if ((await codexService.get(gameChat.id)).state === 'idle') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneGame = await codexService.get(gameChat.id);
+  const doneGame = await pollUntil(() => codexService.get(gameChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneGame.state, 'idle');
   assert.equal(doneGame.artifacts.some(a => a.kind === 'web'), false);
   await codexService.close();
@@ -1955,12 +1899,7 @@ test('Coding tool output auto-presents local dev servers while Game Studio keeps
     origin: 'http://127.0.0.1:4188',
     phase1: () => phase1,
   });
-  for (let i = 0; i < 60; i++) {
-    const snap = await readOnlyClaudeService.get(codingInspectChat.id);
-    if (snap.state === 'idle' || snap.state === 'failed') break;
-    await new Promise(resolve => setTimeout(resolve, 15));
-  }
-  const doneInspect = await readOnlyClaudeService.get(codingInspectChat.id);
+  const doneInspect = await pollUntil(() => readOnlyClaudeService.get(codingInspectChat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneInspect.artifacts.some(a => a.kind === 'web'), false);
   await readOnlyClaudeService.close();
 }));
@@ -2687,11 +2626,7 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
     { origin: 'http://127.0.0.1:4173', phase1: () => phase1 },
   );
 
-  let waitingSnap = await service.get(chat.id);
-  for (let i = 0; i < 60 && waitingSnap.approvals.length === 0; i++) {
-    await new Promise(resolve => setTimeout(resolve, 15));
-    waitingSnap = await service.get(chat.id);
-  }
+  const waitingSnap = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
   assert.equal(waitingSnap.approvals.length, 1);
   assert.equal(waitingSnap.approvals[0].target, 'bgm.wav');
   assert.equal(waitingSnap.messages[0].text, '我想做一个2024小游戏');
@@ -2703,11 +2638,7 @@ test('hiddenInstructions stay hidden from stored user messages while reaching th
 
   // Approve with alwaysAllow=true -> switches chat.permissionMode to 'auto' and auto-approves req #42
   await service.answer(chat.id, waitingSnap.approvals[0].id, true, true);
-  let doneSnap = await service.get(chat.id);
-  for (let i = 0; i < 60 && doneSnap.state !== 'idle'; i++) {
-    await new Promise(resolve => setTimeout(resolve, 15));
-    doneSnap = await service.get(chat.id);
-  }
+  const doneSnap = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
   assert.equal(doneSnap.state, 'idle');
   assert.equal(doneSnap.permissionMode, 'auto');
   assert.deepEqual(decisions, ['accept', 'accept']);
@@ -2888,11 +2819,7 @@ test('SuperAgentConversations gates openmotion_capability_run approvals, skips a
     });
 
     // Wait for the approval triggered ONLY by call 202 (NOT call 201 dryRun)
-    let waiting = await service.get(chat.id);
-    for (let i = 0; i < 80 && waiting.approvals.length === 0; i++) {
-      await new Promise(r => setTimeout(r, 15));
-      waiting = await service.get(chat.id);
-    }
+    const waiting = await pollUntil(() => service.get(chat.id), snap => snap.approvals.length > 0);
     assert.equal(responses.has(201), true, 'dryRun should finish without waiting for approval');
     assert.equal(scriptRuns, 0, 'script must not execute before generation approval');
     assert.equal(waiting.approvals.length, 1);
@@ -2901,11 +2828,7 @@ test('SuperAgentConversations gates openmotion_capability_run approvals, skips a
 
     await service.answer(chat.id, waiting.approvals[0].id, true);
 
-    let done = await service.get(chat.id);
-    for (let i = 0; i < 100 && done.state !== 'idle'; i++) {
-      await new Promise(r => setTimeout(r, 15));
-      done = await service.get(chat.id);
-    }
+    const done = await pollUntil(() => service.get(chat.id), snap => snap.state === 'idle' || snap.state === 'failed');
 
     assert.equal(done.state, 'idle');
     assert.equal(scriptRuns, 1);
@@ -3381,11 +3304,8 @@ test('SuperAgentConversations awaits closeAndWait() on steer and retries transie
   await turn1Started;
 
   await service.start(chat.id, { requestId: 'req-race-2', text: 'Immediate steer turn', followUpBehavior: 'steer' }, runtime);
-  const done = await service.waitForChat(chat.id);
-  for (let i = 0; i < 40 && done.state === 'running'; i++) {
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  const finalChat = await service.get(chat.id);
+  await service.waitForChat(chat.id);
+  const finalChat = await pollUntil(() => service.get(chat.id), snap => snap.state !== 'running');
   assert.equal(turn1Closed, true);
   assert.equal(resumeSawTurn1Closed, true);
   assert.equal(resumeCalls, 3);
@@ -4581,8 +4501,8 @@ test('Super Agent carries Codex history when reconnecting after a replacement th
   const chat = await service.create({ engine: 'codex', permissionMode: 'auto' });
   const turn = async (requestId: string, text: string) => {
     await service.start(chat.id, { requestId, text }, runtime);
-    let done = await service.waitForChat(chat.id);
-    for (let i = 0; i < 40 && done.state === 'running'; i++) { await new Promise(resolve => setTimeout(resolve, 25)); done = await service.get(chat.id); }
+    await service.waitForChat(chat.id);
+    await pollUntil(() => service.get(chat.id), snap => snap.state !== 'running');
   };
   await turn('req-1', 'Make a stacking game');
   const first = requests.find(r => r.method === 'thread/start')!;

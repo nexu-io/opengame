@@ -534,7 +534,7 @@ describe('cloud bridge pickup of cloud turns', () => {
       },
     });
     try {
-      for (let i = 0; i < 200 && existsSync(grantFile); i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+      for (const deadline = Date.now() + 10_000; Date.now() < deadline && existsSync(grantFile); ) await new Promise(resolve => setTimeout(resolve, 10));
       assert.equal(existsSync(grantFile), false, 'the grant file is removed');
       assert.deepEqual(revoked, ['grant-orphan']);
       assert.deepEqual(sessions, ['session-hash']);
@@ -789,7 +789,7 @@ describe('cloud bridge multi-replica HTTP & session coordination (OPEND-6159)', 
 
       // Pod A shuts down and broadcasts turn-detached; cold Pod B picks it up via resumeDetachedOwnerTurn.
       await podA.forOwner(owner).publishTurnDetached(chatId);
-      for (let i = 0; i < 100 && !getCloudTrackingBridge(ownerDirB); i += 1) {
+      for (const deadline = Date.now() + 10_000; Date.now() < deadline && !getCloudTrackingBridge(ownerDirB); ) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
 

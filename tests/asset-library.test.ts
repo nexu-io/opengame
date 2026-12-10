@@ -30,7 +30,15 @@ async function image(dir: string, name = 'image.png', color = 'red') {
   assert.equal(result.code, 0, result.stderr); return file;
 }
 const agents = async () => [{ id: 'codex', label: 'Codex', installed: true, authenticated: true, imageGeneration: true, available: true, reason: 'ready' }];
-const until = async (predicate: () => boolean | Promise<boolean>) => { for (let i = 0; i < 100; i++) { if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 20)); } throw new Error('Timed out'); };
+const until = async (predicate: () => boolean | Promise<boolean>, timeoutMs = 10_000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  if (await predicate()) return;
+  throw new Error('Timed out');
+};
 
 test('media download names preserve Unicode and keep version suffixes within portable limits', () => {
   assert.equal(mediaFilename('测试.PNG', '.png'), '测试.png');
