@@ -22,6 +22,8 @@ const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 const VIRTUAL_META_ID = 'virtual:openmotion-i18n/meta';
 const RESOLVED_META_ID = '\0openmotion-i18n/meta.js';
+const VIRTUAL_ALL_LOCALES_ID = 'virtual:openmotion-i18n/all-locales';
+const RESOLVED_ALL_LOCALES_ID = '\0openmotion-i18n/all-locales.js';
 const VIRTUAL_LOCALE_PREFIX = 'virtual:openmotion-i18n/locale/';
 const RESOLVED_LOCALE_PREFIX = '\0openmotion-i18n/locale-';
 
@@ -264,9 +266,11 @@ function isLocaleJsonFile(absolutePath: string): boolean {
  */
 export function openmotionI18nPlugin(): Plugin {
   let cachedCanonicalOwners: Map<string, I18nNamespace> | null = null;
+  let cachedAllLocalesCode: string | null = null;
   const cachedLocaleNamespaces = new Map<NonEnglishLocale, Record<I18nNamespace, Record<string, Message>>>();
   const clearCache = () => {
     cachedCanonicalOwners = null;
+    cachedAllLocalesCode = null;
     cachedLocaleNamespaces.clear();
   };
   const getLocaleNamespaces = (locale: NonEnglishLocale) => {
@@ -293,6 +297,7 @@ export function openmotionI18nPlugin(): Plugin {
     },
     resolveId(id) {
       if (id === VIRTUAL_META_ID) return RESOLVED_META_ID;
+      if (id === VIRTUAL_ALL_LOCALES_ID) return RESOLVED_ALL_LOCALES_ID;
       if (id.startsWith(VIRTUAL_LOCALE_PREFIX)) {
         const parsed = parseLocaleRequest(id.slice(VIRTUAL_LOCALE_PREFIX.length));
         if (parsed) {
@@ -308,6 +313,20 @@ export function openmotionI18nPlugin(): Plugin {
         const { code, watchFiles } = buildMetaModule();
         for (const file of watchFiles) this.addWatchFile(path.resolve(repoRoot, file));
         return code;
+      }
+      if (id === RESOLVED_ALL_LOCALES_ID) {
+        for (const locale of NON_ENGLISH_LOCALES) {
+          for (const file of collectSourceFilesForLocale(locale)) {
+            this.addWatchFile(path.resolve(repoRoot, file));
+          }
+        }
+        if (!cachedAllLocalesCode) {
+          const allDictionaries = Object.fromEntries(
+            NON_ENGLISH_LOCALES.map(locale => [locale, buildLocaleDictionary(locale)]),
+          );
+          cachedAllLocalesCode = `export default JSON.parse(${JSON.stringify(JSON.stringify(allDictionaries))});`;
+        }
+        return cachedAllLocalesCode;
       }
       const parsed = parseResolvedLocaleId(id);
       if (parsed) {
@@ -332,6 +351,7 @@ export function openmotionI18nPlugin(): Plugin {
       const invalidated = [];
       const ids = [
         RESOLVED_META_ID,
+        RESOLVED_ALL_LOCALES_ID,
         ...NON_ENGLISH_LOCALES.flatMap(locale => [
           `${RESOLVED_LOCALE_PREFIX}${locale}.js`,
           ...I18N_NAMESPACES.map(ns => `${RESOLVED_LOCALE_PREFIX}${locale}-${ns}.js`),

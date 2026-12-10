@@ -190,6 +190,20 @@ jobs:
           node-version: '26.11.1'
           # Keep internal npm tarballs on the ephemeral runner.
           package-manager-cache: false
+      - name: Build standalone Chromium test image
+        if: needs.policy.outputs.full == 'true' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
+        timeout-minutes: 6
+        env:
+          WARP_FETCHED: ${{ steps.warp.outcome == 'success' }}
+          OPENGAME_NPM_REGISTRY: ${{ github.event_name != 'pull_request' && vars.OPENGAME_NPM_REGISTRY || '' }}
+        run: |
+          if [[ "$WARP_FETCHED" == true ]]; then
+            sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
+            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
+          else
+            sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
+          fi
+          docker build -f deploy/Dockerfile -t opengame-chromium-smoke:ci "${sdk_inputs[@]}" .
       - name: Install locked dependencies
         shell: bash
         env: &ci-install-env
@@ -247,6 +261,13 @@ jobs:
       - name: Check composition, discovery and install attribution
         if: needs.policy.outputs.full == 'true'
         run: node --test tests/composition-canvas.test.ts tests/short-form-discovery.test.ts tests/install-attribution-worker.test.ts
+      - name: Verify sandboxed Chromium in Docker Compose
+        if: needs.policy.outputs.full == 'true' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
+        timeout-minutes: 6
+        env:
+          OPENMOTION_IMAGE: opengame-chromium-smoke:ci
+          SANDBOX_SMOKE_SKIP_BUILD: '1'
+        run: bash tests/compose-chromium-sandbox.sh
       - name: Write CI timing summary and enforce PR budget
         if: always()
         env:
@@ -330,12 +351,26 @@ jobs:
           node-version: '26.11.1'
           # Keep internal npm tarballs on the ephemeral runner.
           package-manager-cache: false
+      - name: Build standalone Chromium test image
+        if: needs.policy.outputs.full == 'true' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
+        timeout-minutes: 6
+        env:
+          WARP_FETCHED: ${{ steps.warp.outcome == 'success' }}
+          OPENGAME_NPM_REGISTRY: ${{ github.event_name != 'pull_request' && vars.OPENGAME_NPM_REGISTRY || '' }}
+        run: |
+          if [[ "$WARP_FETCHED" == true ]]; then
+            sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
+            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
+          else
+            sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
+          fi
+          docker build -f deploy/Dockerfile -t opengame-chromium-smoke:ci "${sdk_inputs[@]}" .
       - name: Install locked dependencies
         shell: bash
         env: *ci-install-env
         run: *ci-install
       - name: Studio regression
-        run: npm run test:studio -- --maxWorkers=4 --shard=${{ matrix.shard }}/2
+        run: npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2
       - name: Write CI timing summary and enforce PR budget
         if: always()
         env:
@@ -425,30 +460,6 @@ jobs:
             fi
             du -sh "$RUNNER_TEMP/motion-rendering-apt/"*.deb
           fi
-      - name: Set up Docker Buildx
-        if: matrix.suite == 'runtime' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
-        uses: docker/setup-buildx-action@v3
-      - name: Build standalone Chromium test image
-        if: matrix.suite == 'runtime' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
-        timeout-minutes: 8
-        env:
-          WARP_FETCHED: ${{ steps.warp.outcome == 'success' }}
-          OPENGAME_NPM_REGISTRY: ${{ github.event_name != 'pull_request' && vars.OPENGAME_NPM_REGISTRY || '' }}
-        run: |
-          if [[ "$WARP_FETCHED" == true ]]; then
-            sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
-            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
-          else
-            sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
-          fi
-          # Cache only the public runtime-base apt/Chromium stage so internal SDK tarballs never enter shared Actions cache.
-          docker buildx build -f deploy/Dockerfile --target runtime-base \
-            --cache-from type=gha,scope=chromium-runtime-base \
-            --cache-to type=gha,mode=max,scope=chromium-runtime-base \
-            .
-          docker buildx build -f deploy/Dockerfile \
-            --cache-from type=gha,scope=chromium-runtime-base \
-            --load -t opengame-chromium-smoke:ci "${sdk_inputs[@]}" .
       - name: Install locked dependencies
         shell: bash
         env: *ci-install-env
@@ -464,10 +475,12 @@ jobs:
         if: matrix.suite == 'runtime'
         run: |
           node --test tests/design-system.test.ts
-          node --experimental-strip-types --test --test-concurrency=4 \
-            tests/studio-boot-loading-browser.ts tests/studio-login-redirect-browser.mjs tests/studio-upgrade-attribution-browser.mjs tests/studio-embedded-login-browser.mjs tests/nb3-signup-grant-browser.mjs \
-            tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts \
-            tests/cloud/cloud-tracking.test.ts
+          node --test tests/studio-boot-loading-browser.ts
+          node --test tests/studio-login-redirect-browser.mjs
+          node --test tests/studio-upgrade-attribution-browser.mjs
+          node --test tests/studio-embedded-login-browser.mjs
+          node --test tests/nb3-signup-grant-browser.mjs
+          node --experimental-strip-types --test --test-concurrency=4 tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts tests/cloud/cloud-tracking.test.ts
       - name: OpenGame runtime regression
         if: matrix.suite == 'runtime'
         run: |
@@ -548,13 +561,6 @@ jobs:
       - name: Built-in template playback and export regression
         if: matrix.suite == 'runtime'
         run: node --experimental-strip-types --test tests/decision-tree.test.ts
-      - name: Verify sandboxed Chromium in Docker Compose
-        if: matrix.suite == 'runtime' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
-        timeout-minutes: 8
-        env:
-          OPENMOTION_IMAGE: opengame-chromium-smoke:ci
-          SANDBOX_SMOKE_SKIP_BUILD: '1'
-        run: bash tests/compose-chromium-sandbox.sh
       - name: Validate Design Studio projects and comment previews
         if: matrix.suite == 'rendering'
         # Keep Chrome startup separate from the parallel installation and packaging tests.
@@ -626,6 +632,20 @@ jobs:
           node-version: '26.11.1'
           # Keep internal npm tarballs on the ephemeral runner.
           package-manager-cache: false
+      - name: Build standalone Chromium test image
+        if: needs.policy.outputs.full == 'true' && (github.event_name != 'pull_request' || (needs.policy.outputs.docker_smoke == 'true' && steps.warp.outcome == 'success'))
+        timeout-minutes: 6
+        env:
+          WARP_FETCHED: ${{ steps.warp.outcome == 'success' }}
+          OPENGAME_NPM_REGISTRY: ${{ github.event_name != 'pull_request' && vars.OPENGAME_NPM_REGISTRY || '' }}
+        run: |
+          if [[ "$WARP_FETCHED" == true ]]; then
+            sdk_dir="$RUNNER_TEMP/opengame-ci-npm"
+            sdk_inputs=(--secret "id=warp_pilot,src=$sdk_dir/pilot-sdk.tgz" --secret "id=warp_shelf,src=$sdk_dir/shelf-sdk.tgz")
+          else
+            sdk_inputs=(--secret id=npm_registry,env=OPENGAME_NPM_REGISTRY)
+          fi
+          docker build -f deploy/Dockerfile -t opengame-chromium-smoke:ci "${sdk_inputs[@]}" .
       - name: Install locked dependencies
         shell: bash
         env: *ci-install-env
