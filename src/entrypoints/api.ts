@@ -165,12 +165,10 @@ import {
 } from '../services/turn-labeler.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import {
+  resolveCloudProjectMediaAttribution,
   resolveMediaGenerateTrackingAttribution,
   type MediaProjectAttribution,
 } from '../services/media-tracking-attribution.ts';
-import { designScenarioToV2WorkType } from '../../shared/cloud-tracking-bridge.ts';
-import { agentChatProjects } from '../db/schema/agent-conversations.ts';
-import { designProjects } from '../db/schema/design-projects.ts';
 import type {
   CloudTrackingBridgeActor,
   CloudTrackingBridgeHooks,
@@ -1449,7 +1447,9 @@ function createCloudMediaJobsPort(deps: {
       typeof input.requestId === 'string' && input.requestId.trim()
         ? validateStableRequestId(input.requestId)
         : randomUUID();
-    const projectId = typeof input.projectId === 'string' && isUuid(input.projectId) ? input.projectId : null;
+    const rawProjectId =
+      typeof input.projectId === 'string' && input.projectId.trim() ? input.projectId.trim() : null;
+    const projectId = rawProjectId && isUuid(rawProjectId) ? rawProjectId : null;
     if (projectId && auth.authMethod === 'oauth_bearer') {
       await loadProjectOrThrow(deps.db, auth.workspaceId, projectId, { allowTrashed: false, auth });
     }
@@ -1571,50 +1571,20 @@ function createCloudMediaJobsPort(deps: {
       sanitizeV2EntityId(typeof input.turnId === 'string' ? input.turnId : undefined) ??
       canonicalV2TurnId(auth.pilotTurn?.turnId);
     let resolvedProjectAttribution: MediaProjectAttribution | null = null;
-    if (projectId && typeof input.workType !== 'string' && auth.pilotTurn && typeof deps.db?.select === 'function') {
-      try {
-        const [bound] = await deps.db
-          .select({ studio: agentChatProjects.studio })
-          .from(agentChatProjects)
-          .where(
-            and(
-              eq(agentChatProjects.workspaceId, auth.workspaceId),
-              eq(agentChatProjects.userId, auth.userId),
-              eq(agentChatProjects.chatId, auth.pilotTurn.chatId),
-              eq(agentChatProjects.projectId, projectId),
-            ),
-          )
-          .limit(1);
-        if (bound?.studio === 'game') {
-          resolvedProjectAttribution = { workType: 'game', studio: 'game' };
-        } else if (bound?.studio === 'motion') {
-          resolvedProjectAttribution = { workType: 'motion', studio: 'motion' };
-        } else if (bound?.studio === 'design') {
-          const [designRow] = await deps.db
-            .select({ data: designProjects.data })
-            .from(designProjects)
-            .where(
-              and(
-                eq(designProjects.workspaceId, auth.workspaceId),
-                eq(designProjects.userId, auth.userId),
-                eq(designProjects.projectId, projectId),
-              ),
-            )
-            .limit(1);
-          const scenario = typeof designRow?.data?.scenario === 'string' ? designRow.data.scenario : undefined;
-          resolvedProjectAttribution = {
-            workType: designScenarioToV2WorkType(scenario),
-            studio: 'design',
-          };
-        }
-      } catch {
-        // Best-effort project work_type lookup; never block media generation submission.
-      }
+    if (rawProjectId && typeof input.workType !== 'string') {
+      resolvedProjectAttribution = await resolveCloudProjectMediaAttribution(deps.db, {
+        workspaceId: auth.workspaceId,
+        userId: auth.userId,
+        projectId: rawProjectId,
+        chatId,
+      });
     }
+    const trackingWorkId =
+      sanitizeV2EntityId(projectId ?? (resolvedProjectAttribution ? rawProjectId : undefined)) ?? null;
     const { studio: v2Studio, workType: v2WorkType } = resolveMediaGenerateTrackingAttribution({
       caller,
       isPilotTurn: Boolean(auth.pilotTurn),
-      projectId,
+      projectId: trackingWorkId,
       explicitStudio: input.studio,
       explicitWorkType: input.workType,
       resolvedProject: resolvedProjectAttribution,
@@ -1631,6 +1601,7 @@ function createCloudMediaJobsPort(deps: {
       ...(clientApp ? { clientApp } : {}),
       studio: v2Studio,
       workType: v2WorkType,
+      ...(trackingWorkId ? { workId: trackingWorkId } : {}),
       ...(chatId ? { chatId } : {}),
       ...(turnId ? { turnId } : {}),
       traceId: requestId,
@@ -1719,7 +1690,7 @@ function createCloudMediaJobsPort(deps: {
           failure_category: 'infra',
           duration_ms: 0,
           queue_ms: 0,
-          ...(projectId ? { work_id: projectId } : {}),
+          ...(trackingWorkId ? { work_id: trackingWorkId } : {}),
           ...(chatId ? { chat_id: chatId } : {}),
           ...(turnId ? { turn_id: turnId } : {}),
         },
@@ -1914,6 +1885,9 @@ function createCloudMediaJobsPort(deps: {
                 ? payload.modelProvider.trim()
                 : 'opendesign_gateway';
             const billingRoute = payload.billingRoute === 'byok' ? 'byok' : 'platform';
+            const cancelWorkId = sanitizeV2EntityId(
+              updated.projectId ?? (typeof payload.workId === 'string' ? payload.workId : undefined),
+            );
             deps.cloudTracking?.trackGenerationFinished(
               {
                 accountId:
@@ -1931,7 +1905,7 @@ function createCloudMediaJobsPort(deps: {
                 studio: normalizeStudio(
                   typeof payload.studio === 'string'
                     ? payload.studio
-                    : updated.projectId
+                    : cancelWorkId
                       ? 'motion'
                       : caller === 'own_agent'
                         ? 'super_agent'
@@ -1940,7 +1914,7 @@ function createCloudMediaJobsPort(deps: {
                 workType: normalizeWorkType(
                   typeof payload.workType === 'string'
                     ? payload.workType
-                    : updated.projectId
+                    : cancelWorkId
                       ? 'motion'
                       : 'none',
                 ),
@@ -1963,7 +1937,7 @@ function createCloudMediaJobsPort(deps: {
                 outcome: 'cancelled',
                 duration_ms: durationMs,
                 queue_ms: durationMs,
-                ...(updated.projectId ? { work_id: updated.projectId } : {}),
+                ...(cancelWorkId ? { work_id: cancelWorkId } : {}),
                 ...(chatId ? { chat_id: chatId } : {}),
                 ...(turnId ? { turn_id: turnId } : {}),
               },

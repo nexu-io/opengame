@@ -188,6 +188,7 @@ interface ParsedGenerationInput {
   clientApp?: string;
   studio?: string;
   workType?: string;
+  workId?: string;
   chatId?: string;
   turnId?: string;
   traceId?: string;
@@ -315,6 +316,7 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
     clientApp: typeof raw.clientApp === 'string' ? raw.clientApp : undefined,
     studio: typeof raw.studio === 'string' ? raw.studio : undefined,
     workType: typeof raw.workType === 'string' ? raw.workType : undefined,
+    workId: typeof raw.workId === 'string' ? raw.workId : undefined,
     chatId: typeof raw.chatId === 'string' ? raw.chatId : undefined,
     turnId: typeof raw.turnId === 'string' ? raw.turnId : undefined,
     traceId: typeof raw.traceId === 'string' ? raw.traceId : undefined,
@@ -503,7 +505,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const clientApp =
       caller === 'external_client' ? normalizeClientApp(spec?.clientApp).clientApp : undefined;
     const attemptNo = Math.max(1, spec?.attemptNo ?? 1);
-    const workId = sanitizeV2EntityId(claimedJob?.projectId ?? undefined);
+    const workId = sanitizeV2EntityId(claimedJob?.projectId ?? spec?.workId ?? undefined);
     const chatId = sanitizeV2EntityId(spec?.chatId);
     const turnId = sanitizeV2EntityId(spec?.turnId);
     const v2Modality: V2Modality = parsedModality;

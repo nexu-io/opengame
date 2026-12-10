@@ -1,10 +1,12 @@
 /**
- * Translates settled Cloud Pilot built-in media tool calls (`generate_media`) into strict
+ * Translates settled Cloud Pilot built-in media tool calls (`generate_media`,
+ * `opendesign_capability_run`, `opendesign_job_read`, and `opendesign_job_write`) into strict
  * OpenDesign Tracking v2 `generation_finished` events.
  *
- * Pilot's built-in `generate_media` tool calls AMR `/api/v1/media` directly (bypassing OpenGame's
- * `/api/media/generate` job queue), so observing its settled result here closes the cloud SuperAgent
- * media tracking gap without double-counting OpenGame MCP media tools.
+ * Pilot's built-in media tools call AMR's media backend directly (bypassing OpenGame's
+ * `/api/media/generate` job queue), so observing their terminal results here closes the cloud
+ * SuperAgent media tracking gap without double-counting OpenGame MCP media tools or re-emitted
+ * poll responses.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -53,6 +55,17 @@ export interface PilotMediaGenerationInput {
   readonly touchedDesignIds?: ReadonlySet<string>;
 }
 
+const PILOT_BUILTIN_MEDIA_TOOLS = new Set([
+  'generate_media',
+  'opendesign_capability_run',
+  'opendesign_job_read',
+  'opendesign_job_write',
+]);
+
+export function isPilotBuiltinMediaTool(tool: string): boolean {
+  return PILOT_BUILTIN_MEDIA_TOOLS.has(tool);
+}
+
 const MOUNTED_PROJECT_PATH_RE = /^(?:\/?workspace\/)?projects\/([A-Za-z0-9][A-Za-z0-9_.:-]{0,199})(?:\/|$)/i;
 const STANDALONE_EXPORT_PATH_RE = /^(?:\/?workspace\/)?exports(?:\/|$)/i;
 const AMR_MEDIA_ERROR_RE = /\[media_error:([a-z0-9_]+)\]/i;
@@ -60,7 +73,7 @@ const AMR_MEDIA_ERROR_RE = /\[media_error:([a-z0-9_]+)\]/i;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|svg)$/i;
 const AUDIO_EXT_RE = /\.(?:mp3|wav|ogg|m4a|flac|aac|opus)$/i;
 const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|mkv)$/i;
-const MODEL_3D_EXT_RE = /\.(?:glb|gltf|obj|fbx|usdz)$/i;
+const MODEL_3D_EXT_RE = /\.(?:glb|gltf|obj|fbx|usdz|ply|spz)$/i;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -74,11 +87,50 @@ function readString(obj: Record<string, unknown> | null, key: string): string | 
   return typeof val === 'string' && val.trim() ? val.trim() : undefined;
 }
 
+function modalityFromCapabilityId(capabilityId: string | undefined): V2Modality | null {
+  if (!capabilityId) return null;
+  const lower = capabilityId.toLowerCase();
+  if (lower === 'asr-transcribe' || lower.includes('transcribe')) return null;
+  if (lower.includes('3d') || lower.includes('world') || lower.includes('mesh') || lower.includes('rig')) {
+    return '3d';
+  }
+  if (
+    lower.includes('audio') ||
+    lower.includes('music') ||
+    lower.includes('speech') ||
+    lower.includes('sound') ||
+    lower.includes('sfx') ||
+    lower.includes('tts')
+  ) {
+    return 'audio';
+  }
+  if (lower.includes('video') || lower.includes('motion')) return 'video';
+  if (
+    lower.includes('image') ||
+    lower.includes('img') ||
+    lower.includes('sprite') ||
+    lower.includes('texture') ||
+    lower.includes('cutout') ||
+    lower.includes('upscale')
+  ) {
+    return 'image';
+  }
+  return null;
+}
+
 function resolveModalityAndCapability(
   args: Record<string, unknown> | null,
   outputObj: Record<string, unknown> | null,
   rawErrorText: string,
 ): { modality: V2Modality; capabilityId?: string } | null {
+  const explicitCapability = sanitizeV2ShortText(
+    readString(outputObj, 'capabilityId') ?? readString(args, 'capabilityId') ?? '',
+    64,
+  );
+  if (explicitCapability?.toLowerCase() === 'asr-transcribe') {
+    return null;
+  }
+
   const rawKind = (
     readString(outputObj, 'kind') ??
     readString(args, 'kind') ??
@@ -87,42 +139,48 @@ function resolveModalityAndCapability(
     ''
   ).toLowerCase();
 
-  if (rawKind === 'image') return { modality: 'image' };
-  if (rawKind === 'video') return { modality: 'video' };
-  if (rawKind === '3d') return { modality: '3d' };
-  if (rawKind === 'audio') return { modality: 'audio' };
+  if (rawKind === 'image') return { modality: 'image', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (rawKind === 'video') return { modality: 'video', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (rawKind === '3d') return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (rawKind === 'audio') return { modality: 'audio', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
   if (rawKind === 'audio_speech' || rawKind === 'audio_music' || rawKind === 'audio_sound_effects') {
-    return { modality: 'audio', capabilityId: rawKind };
+    return { modality: 'audio', capabilityId: explicitCapability ?? rawKind };
+  }
+
+  const fromCapability = modalityFromCapabilityId(explicitCapability);
+  if (fromCapability) {
+    return { modality: fromCapability, ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
   }
 
   const mime = (readString(outputObj, 'mimeType') ?? readString(outputObj, 'mime_type') ?? '').toLowerCase();
-  if (mime.startsWith('image/')) return { modality: 'image' };
-  if (mime.startsWith('audio/')) return { modality: 'audio' };
-  if (mime.startsWith('video/')) return { modality: 'video' };
-  if (mime.startsWith('model/')) return { modality: '3d' };
+  if (mime.startsWith('image/')) return { modality: 'image', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (mime.startsWith('audio/')) return { modality: 'audio', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (mime.startsWith('video/')) return { modality: 'video', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (mime.startsWith('model/')) return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
 
   const rawPath =
     readString(outputObj, 'path') ??
+    readString(outputObj, 'targetFilename') ??
     readString(args, 'path') ??
     readString(args, 'filename') ??
     readString(args, 'outputPath') ??
     '';
-  if (IMAGE_EXT_RE.test(rawPath)) return { modality: 'image' };
-  if (AUDIO_EXT_RE.test(rawPath)) return { modality: 'audio' };
-  if (VIDEO_EXT_RE.test(rawPath)) return { modality: 'video' };
-  if (MODEL_3D_EXT_RE.test(rawPath)) return { modality: '3d' };
+  if (IMAGE_EXT_RE.test(rawPath)) return { modality: 'image', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (AUDIO_EXT_RE.test(rawPath)) return { modality: 'audio', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (VIDEO_EXT_RE.test(rawPath)) return { modality: 'video', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (MODEL_3D_EXT_RE.test(rawPath)) return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
 
   const format = (readString(outputObj, 'format') ?? '').toLowerCase();
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'].includes(format)) return { modality: 'image' };
-  if (['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus'].includes(format)) return { modality: 'audio' };
-  if (['mp4', 'webm', 'mov'].includes(format)) return { modality: 'video' };
-  if (['glb', 'gltf'].includes(format)) return { modality: '3d' };
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'].includes(format)) return { modality: 'image', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus'].includes(format)) return { modality: 'audio', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (['mp4', 'webm', 'mov'].includes(format)) return { modality: 'video', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (['glb', 'gltf', 'ply', 'spz'].includes(format)) return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
 
   // Last-resort clue from AMR validation messages (e.g., "audio_speech requires a non-empty voice").
   const lowerErr = rawErrorText.toLowerCase();
-  if (lowerErr.includes('audio_speech')) return { modality: 'audio', capabilityId: 'audio_speech' };
-  if (lowerErr.includes('audio_music')) return { modality: 'audio', capabilityId: 'audio_music' };
-  if (lowerErr.includes('audio_sound_effects')) return { modality: 'audio', capabilityId: 'audio_sound_effects' };
+  if (lowerErr.includes('audio_speech')) return { modality: 'audio', capabilityId: explicitCapability ?? 'audio_speech' };
+  if (lowerErr.includes('audio_music')) return { modality: 'audio', capabilityId: explicitCapability ?? 'audio_music' };
+  if (lowerErr.includes('audio_sound_effects')) return { modality: 'audio', capabilityId: explicitCapability ?? 'audio_sound_effects' };
   return null;
 }
 
@@ -153,17 +211,24 @@ function classifyPilotMediaFailure(
 } {
   const lower = rawErrorText.toLowerCase();
   const explicitCategory = (
+    readString(outputObj, 'errorCategory') ??
     readString(outputObj, 'category') ??
     AMR_MEDIA_ERROR_RE.exec(rawErrorText)?.[1] ??
     ''
   ).toLowerCase();
-  const explicitCode = (readString(outputObj, 'code') ?? '').toLowerCase();
+  const explicitCode = (
+    readString(outputObj, 'errorCode') ??
+    readString(outputObj, 'code') ??
+    ''
+  ).toLowerCase();
 
   if (
     explicitCategory === 'aborted' ||
     explicitCategory === 'cancelled' ||
+    explicitCategory === 'canceled' ||
     explicitCode === 'aborted' ||
-    explicitCode === 'cancelled'
+    explicitCode === 'cancelled' ||
+    explicitCode === 'canceled'
   ) {
     return { outcome: 'cancelled' };
   }
@@ -186,7 +251,13 @@ function classifyPilotMediaFailure(
     };
   }
 
-  if (explicitCategory === 'insufficient_quota' || lower.includes('insufficient_quota') || lower.includes('insufficient balance')) {
+  if (
+    explicitCategory === 'insufficient_quota' ||
+    explicitCode === 'insufficient_balance' ||
+    explicitCode === 'insufficient_quota' ||
+    lower.includes('insufficient_quota') ||
+    lower.includes('insufficient balance')
+  ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
@@ -195,7 +266,14 @@ function classifyPilotMediaFailure(
     };
   }
 
-  if (explicitCategory === 'permission_denied' || lower.includes('permission_denied') || lower.includes('entitlement')) {
+  if (
+    explicitCategory === 'permission_denied' ||
+    explicitCode === 'paid_generation_forbidden' ||
+    explicitCode === 'paid_media_forbidden' ||
+    lower.includes('permission_denied') ||
+    lower.includes('paid_generation_forbidden') ||
+    lower.includes('entitlement')
+  ) {
     return {
       outcome: 'failure',
       failureStage: 'upstream',
@@ -340,7 +418,9 @@ function resolvePilotMediaWorkContext(
   // 1. Explicit target path tells us unambiguously whether the output belongs to a mounted project or standalone export.
   const rawPath = (
     readString(outputObj, 'path') ??
+    readString(outputObj, 'targetFilename') ??
     readString(args, 'path') ??
+    readString(args, 'filename') ??
     readString(args, 'outputPath') ??
     ''
   )
@@ -357,8 +437,12 @@ function resolvePilotMediaWorkContext(
     }
   }
 
-  // 2. Explicit projectId / gameId in tool arguments.
-  const explicitProjectId = readString(args, 'projectId') ?? readString(args, 'gameId');
+  // 2. Explicit projectId / gameId in tool arguments or job output.
+  const explicitProjectId =
+    readString(outputObj, 'projectId') ??
+    readString(outputObj, 'gameId') ??
+    readString(args, 'projectId') ??
+    readString(args, 'gameId');
   if (explicitProjectId) {
     const matched = findByProjectId(explicitProjectId);
     if (matched) return matched;
@@ -389,49 +473,54 @@ function resolvePilotMediaWorkContext(
   return standalone;
 }
 
-function buildDeterministicPilotGenerationId(callId: string): string {
-  const candidate = sanitizeV2EntityId(`pilot:${callId}`);
+function buildDeterministicPilotGenerationId(rawKey: string): string {
+  const candidate = sanitizeV2EntityId(`pilot:${rawKey}`);
   if (candidate) return candidate;
-  const hash = createHash('sha256').update(callId).digest('hex').slice(0, 32);
+  const hash = createHash('sha256').update(rawKey).digest('hex').slice(0, 32);
   return `pilot:${hash}`;
 }
 
-/**
- * Extracts a strict OpenDesign Tracking v2 `generation_finished` payload from a settled Pilot
- * `generate_media` tool result. Returns `null` for non-media tools or calls whose modality
- * cannot be determined reliably.
- */
-export function extractPilotMediaGenerationEvent(
+function normalizeTerminalJobState(raw: string | undefined): 'completed' | 'failed' | 'cancelled' | null {
+  const lower = (raw ?? '').trim().toLowerCase();
+  if (lower === 'completed' || lower === 'succeeded' || lower === 'done') return 'completed';
+  if (lower === 'failed' || lower === 'error') return 'failed';
+  if (lower === 'cancelled' || lower === 'canceled' || lower === 'aborted') return 'cancelled';
+  return null;
+}
+
+function buildGenerationFinishedEvent(
   input: PilotMediaGenerationInput,
+  params: {
+    generationKey: string;
+    args: Record<string, unknown> | null;
+    record: Record<string, unknown> | null;
+    outcomeInfo: {
+      outcome: V2Outcome;
+      failureStage?: V2GenerationFailureStage;
+      failureCode?: V2GenerationFailureCode;
+      failureCategory?: V2FailureCategory;
+    };
+    rawErrorText: string;
+    durationMs: number;
+  },
 ): CloudBridgeGenerationFinishedEvent | null {
-  if (input.tool !== 'generate_media') return null;
-  if (!input.callId || !input.callId.trim()) return null;
-
-  const args = asRecord(input.args);
-  const outputObj = asRecord(input.output);
-  const rawErrorText =
-    typeof input.output === 'string'
-      ? input.output
-      : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
-
-  const resolvedModality = resolveModalityAndCapability(args, outputObj, rawErrorText);
+  const resolvedModality = resolveModalityAndCapability(params.args, params.record, params.rawErrorText);
   if (!resolvedModality) return null;
 
   const { modelProvider, modelId } = splitPilotModelIdentity(
-    readString(outputObj, 'model') ?? readString(args, 'model'),
+    readString(params.record, 'model') ??
+      readString(params.record, 'modelId') ??
+      readString(params.args, 'model') ??
+      readString(params.args, 'modelId'),
   );
-  const workCtx = resolvePilotMediaWorkContext(args, outputObj, input);
+  const workCtx = resolvePilotMediaWorkContext(params.args, params.record, input);
   const safeWorkId = workCtx.workId ? sanitizeV2EntityId(workCtx.workId) : undefined;
   const safeChatId = sanitizeV2EntityId(input.chatId);
   const safeTurnId = input.turnId ? sanitizeV2EntityId(input.turnId) : undefined;
-  const generationId = buildDeterministicPilotGenerationId(input.callId.trim());
-  const durationMs = Number.isFinite(input.durationMs)
-    ? Math.min(86_400_000, Math.max(0, Math.round(input.durationMs)))
+  const generationId = buildDeterministicPilotGenerationId(params.generationKey);
+  const durationMs = Number.isFinite(params.durationMs)
+    ? Math.min(86_400_000, Math.max(0, Math.round(params.durationMs)))
     : 0;
-
-  const outcomeInfo = input.ok
-    ? { outcome: 'success' as const }
-    : classifyPilotMediaFailure(outputObj, rawErrorText);
 
   return {
     generationId,
@@ -442,10 +531,10 @@ export function extractPilotMediaGenerationEvent(
     ...(resolvedModality.capabilityId ? { capabilityId: resolvedModality.capabilityId } : {}),
     billingRoute: 'platform',
     caller: 'own_agent',
-    outcome: outcomeInfo.outcome,
-    ...(outcomeInfo.failureStage ? { failureStage: outcomeInfo.failureStage } : {}),
-    ...(outcomeInfo.failureCode ? { failureCode: outcomeInfo.failureCode } : {}),
-    ...(outcomeInfo.failureCategory ? { failureCategory: outcomeInfo.failureCategory } : {}),
+    outcome: params.outcomeInfo.outcome,
+    ...(params.outcomeInfo.failureStage ? { failureStage: params.outcomeInfo.failureStage } : {}),
+    ...(params.outcomeInfo.failureCode ? { failureCode: params.outcomeInfo.failureCode } : {}),
+    ...(params.outcomeInfo.failureCategory ? { failureCategory: params.outcomeInfo.failureCategory } : {}),
     durationMs,
     ...(safeWorkId ? { workId: safeWorkId } : {}),
     workType: safeWorkId ? workCtx.workType : 'none',
@@ -455,4 +544,150 @@ export function extractPilotMediaGenerationEvent(
     ...(safeTurnId ? { turnId: safeTurnId } : {}),
     traceId: input.traceId ?? safeTurnId ?? generationId,
   };
+}
+
+function parseJsonRecordIfText(output: unknown): Record<string, unknown> | null {
+  const rec = asRecord(output);
+  if (rec) return rec;
+  if (typeof output !== 'string') return null;
+  const trimmed = output.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    return asRecord(JSON.parse(trimmed));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts zero or more strict OpenDesign Tracking v2 `generation_finished` payloads from a settled
+ * Cloud Pilot built-in media tool result:
+ * - Legacy `generate_media` (1 event per call, keyed by `pilot:<callId>`)
+ * - Kernel v2 `opendesign_capability_run`, `opendesign_job_read`, and `opendesign_job_write`
+ *   (1 event per terminal job, keyed deterministically by `pilot:job:<jobId>`, ignoring `dryRun`,
+ *   `asr-transcribe`, and non-terminal `queued`/`running` states).
+ */
+export function extractPilotMediaGenerationEvents(
+  input: PilotMediaGenerationInput,
+): CloudBridgeGenerationFinishedEvent[] {
+  if (!PILOT_BUILTIN_MEDIA_TOOLS.has(input.tool)) return [];
+  if (!input.callId || !input.callId.trim()) return [];
+
+  const args = asRecord(input.args);
+  const outputObj = parseJsonRecordIfText(input.output);
+
+  if (input.tool === 'generate_media') {
+    const rawErrorText =
+      typeof input.output === 'string'
+        ? input.output
+        : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
+    const outcomeInfo = input.ok
+      ? { outcome: 'success' as const }
+      : classifyPilotMediaFailure(outputObj, rawErrorText);
+    const event = buildGenerationFinishedEvent(input, {
+      generationKey: input.callId.trim(),
+      args,
+      record: outputObj,
+      outcomeInfo,
+      rawErrorText,
+      durationMs: input.durationMs,
+    });
+    return event ? [event] : [];
+  }
+
+  // Kernel v2 Pilot built-in tools (`opendesign_capability_run`, `opendesign_job_read`, `opendesign_job_write`).
+  if (input.tool === 'opendesign_capability_run' && (args?.dryRun === true || outputObj?.dryRun === true)) {
+    return [];
+  }
+
+  const jobRecords: Record<string, unknown>[] = [];
+  if (outputObj) {
+    if (Array.isArray(outputObj.jobs)) {
+      for (const item of outputObj.jobs) {
+        const rec = asRecord(item);
+        if (rec) jobRecords.push(rec);
+      }
+    }
+    const singleJob = asRecord(outputObj.job);
+    if (singleJob) jobRecords.push(singleJob);
+    if (jobRecords.length === 0 && outputObj.state !== undefined) {
+      jobRecords.push(outputObj);
+    }
+  }
+
+  const events: CloudBridgeGenerationFinishedEvent[] = [];
+  const seenKeys = new Set<string>();
+  for (const job of jobRecords) {
+    const terminalState = normalizeTerminalJobState(readString(job, 'state'));
+    if (!terminalState) continue;
+    const rawJobId =
+      readString(job, 'id') ??
+      readString(job, 'jobId') ??
+      readString(job, 'requestId') ??
+      (input.tool === 'opendesign_capability_run' ? readString(args, 'requestId') : undefined) ??
+      input.callId.trim();
+    const generationKey = `job:${rawJobId}`;
+    if (seenKeys.has(generationKey)) continue;
+
+    const rawErrorText = readString(job, 'error') ?? readString(job, 'message') ?? '';
+    const outcomeInfo =
+      terminalState === 'completed'
+        ? { outcome: 'success' as const }
+        : terminalState === 'cancelled'
+          ? { outcome: 'cancelled' as const }
+          : classifyPilotMediaFailure(job, rawErrorText);
+    const createdAt = typeof job.createdAt === 'number' && Number.isFinite(job.createdAt) ? job.createdAt : null;
+    const updatedAt = typeof job.updatedAt === 'number' && Number.isFinite(job.updatedAt) ? job.updatedAt : null;
+    const jobDurationMs =
+      createdAt !== null && updatedAt !== null && updatedAt >= createdAt
+        ? updatedAt - createdAt
+        : input.durationMs;
+
+    const event = buildGenerationFinishedEvent(input, {
+      generationKey,
+      args: input.tool === 'opendesign_capability_run' ? args : null,
+      record: job,
+      outcomeInfo,
+      rawErrorText,
+      durationMs: jobDurationMs,
+    });
+    if (event) {
+      seenKeys.add(generationKey);
+      events.push(event);
+    }
+  }
+
+  // Immediate failure on `opendesign_capability_run` before a job object is returned.
+  if (events.length === 0 && input.tool === 'opendesign_capability_run' && !input.ok) {
+    const rawErrorText =
+      typeof input.output === 'string'
+        ? input.output
+        : readString(outputObj, 'error') ?? readString(outputObj, 'message') ?? input.summary ?? '';
+    const rawJobId =
+      readString(outputObj, 'jobId') ??
+      readString(outputObj, 'id') ??
+      readString(args, 'requestId') ??
+      input.callId.trim();
+    const event = buildGenerationFinishedEvent(input, {
+      generationKey: `job:${rawJobId}`,
+      args,
+      record: outputObj,
+      outcomeInfo: classifyPilotMediaFailure(outputObj, rawErrorText),
+      rawErrorText,
+      durationMs: input.durationMs,
+    });
+    if (event) events.push(event);
+  }
+
+  return events;
+}
+
+/**
+ * Single-event convenience wrapper around `extractPilotMediaGenerationEvents` for `generate_media`
+ * or single-job settled results.
+ */
+export function extractPilotMediaGenerationEvent(
+  input: PilotMediaGenerationInput,
+): CloudBridgeGenerationFinishedEvent | null {
+  return extractPilotMediaGenerationEvents(input)[0] ?? null;
 }

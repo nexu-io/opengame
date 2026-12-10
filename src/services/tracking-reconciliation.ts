@@ -11,6 +11,7 @@ import {
   normalizeStudio,
   normalizeWorkType,
   normalizeWorkspaceType,
+  sanitizeV2EntityId,
 } from '../../tracking/v2/contract.ts';
 import type {
   V2AttachmentKind,
@@ -286,15 +287,16 @@ export async function reconcileLostCloudTasks(
       readString(payload, 'externalUserId');
     if (!accountId) continue;
 
+    const workId = sanitizeV2EntityId(job.projectId ?? readString(payload, 'workId') ?? undefined);
     const ok = options.cloudTracking.trackGenerationFinished(
       {
         accountId,
         workspaceId: readString(payload, 'externalWorkspaceId') ?? ws?.externalWorkspaceId ?? null,
         workspaceType: normalizeWorkspaceType(readString(payload, 'workspaceType') ?? ws?.workspaceType),
         studio: normalizeStudio(
-          readString(payload, 'studio') ?? (job.projectId ? 'motion' : caller === 'own_agent' ? 'super_agent' : 'none'),
+          readString(payload, 'studio') ?? (workId ? 'motion' : caller === 'own_agent' ? 'super_agent' : 'none'),
         ),
-        workType: normalizeWorkType(readString(payload, 'workType') ?? (job.projectId ? 'motion' : 'none')),
+        workType: normalizeWorkType(readString(payload, 'workType') ?? (workId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: job.requestId ?? job.id,
       },
@@ -310,7 +312,7 @@ export async function reconcileLostCloudTasks(
         ...(clientApp ? { client_app: clientApp } : {}),
         outcome: 'lost',
         duration_ms: Math.max(0, Math.round(now.getTime() - job.createdAt.getTime())),
-        ...(job.projectId ? { work_id: job.projectId } : {}),
+        ...(workId ? { work_id: workId } : {}),
         ...(readString(payload, 'chatId') ? { chat_id: readString(payload, 'chatId') } : {}),
         ...(readString(payload, 'turnId') ? { turn_id: readString(payload, 'turnId') } : {}),
       },

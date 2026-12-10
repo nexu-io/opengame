@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { extractPilotMediaGenerationEvent } from '../../gateway/cloud/pilot/media-tracking.ts';
+import {
+  extractPilotMediaGenerationEvent,
+  extractPilotMediaGenerationEvents,
+} from '../../gateway/cloud/pilot/media-tracking.ts';
 import {
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
 } from '../../shared/cloud-tracking-bridge.ts';
 import { createCloudTracking } from '../../src/cloud-tracking.ts';
-import { resolveMediaGenerateTrackingAttribution } from '../../src/services/media-tracking-attribution.ts';
+import { agentChatProjects } from '../../src/db/schema/agent-conversations.ts';
+import { designProjects } from '../../src/db/schema/design-projects.ts';
+import { workspaceGames } from '../../src/db/schema/games.ts';
+import { projects } from '../../src/db/schema/projects.ts';
+import {
+  resolveCloudProjectMediaAttribution,
+  resolveMediaGenerateTrackingAttribution,
+} from '../../src/services/media-tracking-attribution.ts';
 import { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { deterministicV2EventId, validateV2Event } from '../../tracking/v2/contract.ts';
 
@@ -22,6 +32,35 @@ function createPosthogCapture() {
     return new Response(JSON.stringify({ status: 1 }), { status: 200 });
   };
   return { events, fetchFn };
+}
+
+function createFakeProjectDb(fixtures: {
+  chatProjects?: Array<{ studio: string }>;
+  designs?: Array<{ data: Record<string, unknown> }>;
+  games?: Array<{ gameId: string }>;
+  motionProjects?: Array<{ id: string }>;
+}) {
+  return {
+    select() {
+      return {
+        from(table: unknown) {
+          return {
+            where() {
+              return {
+                async limit() {
+                  if (table === agentChatProjects) return fixtures.chatProjects ?? [];
+                  if (table === designProjects) return fixtures.designs ?? [];
+                  if (table === workspaceGames) return fixtures.games ?? [];
+                  if (table === projects) return fixtures.motionProjects ?? [];
+                  return [];
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
 }
 
 describe('OpenDesign Tracking v2 — Design work types & milestone dedup', () => {
@@ -87,6 +126,109 @@ describe('OpenDesign Tracking v2 — Design work types & milestone dedup', () =>
 });
 
 describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () => {
+  it('resolves in-project media attribution across Game, Design, and Motion stores for user, external_client, and Pilot callers', async () => {
+    const wsId = '11111111-1111-4111-8111-111111111111';
+    const userId = '22222222-2222-4222-8222-222222222222';
+    const gameUuid = '33333333-3333-4333-8333-333333333333';
+    const deckUuid = '44444444-4444-4444-8444-444444444444';
+    const protoUuid = '55555555-5555-4555-8555-555555555555';
+    const motionUuid = '66666666-6666-4666-8666-666666666666';
+
+    // Direct user / external_client call with a Game projectId (no chatId, no explicit studio/workType)
+    const userGameDb = createFakeProjectDb({ games: [{ gameId: gameUuid }] });
+    const resolvedUserGame = await resolveCloudProjectMediaAttribution(userGameDb, {
+      workspaceId: wsId,
+      userId,
+      projectId: gameUuid,
+    });
+    assert.deepEqual(resolvedUserGame, { studio: 'game', workType: 'game' });
+    assert.deepEqual(
+      resolveMediaGenerateTrackingAttribution({
+        caller: 'user',
+        isPilotTurn: false,
+        projectId: gameUuid,
+        resolvedProject: resolvedUserGame,
+      }),
+      { studio: 'game', workType: 'game' },
+    );
+
+    // Direct external_client call with a non-UUID Game slug
+    const slugGameDb = createFakeProjectDb({ games: [{ gameId: 'neon-runner' }] });
+    const resolvedSlugGame = await resolveCloudProjectMediaAttribution(slugGameDb, {
+      workspaceId: wsId,
+      userId,
+      projectId: 'neon-runner',
+    });
+    assert.deepEqual(resolvedSlugGame, { studio: 'game', workType: 'game' });
+    assert.deepEqual(
+      resolveMediaGenerateTrackingAttribution({
+        caller: 'external_client',
+        isPilotTurn: false,
+        projectId: 'neon-runner',
+        resolvedProject: resolvedSlugGame,
+      }),
+      { studio: 'game', workType: 'game' },
+    );
+
+    // External MCP / direct user call with a Design PPT projectId (no chatId)
+    const externalDeckDb = createFakeProjectDb({ designs: [{ data: { scenario: 'deck' } }] });
+    const resolvedExternalDeck = await resolveCloudProjectMediaAttribution(externalDeckDb, {
+      workspaceId: wsId,
+      userId,
+      projectId: deckUuid,
+    });
+    assert.deepEqual(resolvedExternalDeck, { studio: 'design', workType: 'ppt' });
+    assert.deepEqual(
+      resolveMediaGenerateTrackingAttribution({
+        caller: 'external_client',
+        isPilotTurn: false,
+        projectId: deckUuid,
+        resolvedProject: resolvedExternalDeck,
+      }),
+      { studio: 'design', workType: 'ppt' },
+    );
+
+    // Direct user call with a Design Prototype projectId
+    const userProtoDb = createFakeProjectDb({ designs: [{ data: { scenario: 'prototype' } }] });
+    const resolvedUserProto = await resolveCloudProjectMediaAttribution(userProtoDb, {
+      workspaceId: wsId,
+      userId,
+      projectId: protoUuid,
+    });
+    assert.deepEqual(resolvedUserProto, { studio: 'design', workType: 'prototype' });
+    assert.deepEqual(
+      resolveMediaGenerateTrackingAttribution({
+        caller: 'user',
+        isPilotTurn: false,
+        projectId: protoUuid,
+        resolvedProject: resolvedUserProto,
+      }),
+      { studio: 'design', workType: 'prototype' },
+    );
+
+    // Direct user call with a Motion projectId
+    const motionDb = createFakeProjectDb({ motionProjects: [{ id: motionUuid }] });
+    const resolvedMotion = await resolveCloudProjectMediaAttribution(motionDb, {
+      workspaceId: wsId,
+      userId,
+      projectId: motionUuid,
+    });
+    assert.deepEqual(resolvedMotion, { studio: 'motion', workType: 'motion' });
+
+    // Pilot turn with chat binding resolves chat-bound Design project scenario
+    const pilotChatDb = createFakeProjectDb({
+      chatProjects: [{ studio: 'design' }],
+      designs: [{ data: { scenario: 'web-clone' } }],
+    });
+    const resolvedPilotWeb = await resolveCloudProjectMediaAttribution(pilotChatDb, {
+      workspaceId: wsId,
+      userId,
+      projectId: deckUuid,
+      chatId: 'chat-pilot-web',
+    });
+    assert.deepEqual(resolvedPilotWeb, { studio: 'design', workType: 'website' });
+  });
+
   it('separates /api/media/generate across UI/API standalone, Pilot standalone, and in-project media', () => {
     // Bucket 1: Direct UI / API standalone image generation (no projectId)
     assert.deepEqual(
@@ -108,7 +250,7 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       { studio: 'none', workType: 'none' },
     );
 
-    // Bucket 1: Direct UI Motion project asset generation
+    // Bucket 3: Direct UI Motion project asset generation (fallback when resolvedProject absent)
     assert.deepEqual(
       resolveMediaGenerateTrackingAttribution({
         caller: 'user',
@@ -116,6 +258,17 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
         projectId: 'motion-proj-1',
       }),
       { studio: 'motion', workType: 'motion' },
+    );
+
+    // Bucket 3: Direct UI call with explicit studio='game' and no explicit workType
+    assert.deepEqual(
+      resolveMediaGenerateTrackingAttribution({
+        caller: 'user',
+        isPilotTurn: false,
+        projectId: 'game-proj-1',
+        explicitStudio: 'game',
+      }),
+      { studio: 'game', workType: 'game' },
     );
 
     // Bucket 2: Cloud SuperAgent (Pilot) standalone image/audio generation (NO projectId) — must NOT default to game
@@ -128,7 +281,7 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       { studio: 'super_agent', workType: 'none' },
     );
 
-    // Bucket 3: Cloud SuperAgent (Pilot) generating assets for a bound Game, PPT, Prototype, or Motion project
+    // Bucket 3: Cloud SuperAgent (Pilot) generating assets for a bound Game or PPT project
     assert.deepEqual(
       resolveMediaGenerateTrackingAttribution({
         caller: 'own_agent',
@@ -161,7 +314,7 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     );
   });
 
-  it('extracts Pilot built-in generate_media across standalone chat vs in-project game/design assets and error buckets', async () => {
+  it('extracts Pilot built-in generate_media and Kernel v2 media tools across standalone vs in-project and error buckets', async () => {
     // Bucket 2: Standalone SuperAgent image generation (no bound project)
     const standaloneImage = extractPilotMediaGenerationEvent({
       callId: 'call-img-1',
@@ -292,20 +445,155 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     assert.equal(policyFail?.failureCode, 'policy_blocked');
     assert.equal(policyFail?.failureCategory, 'policy');
 
-    // Non-generate_media tools must return null (zero double-counting with MCP /api/media/generate)
-    assert.equal(
-      extractPilotMediaGenerationEvent({
-        callId: 'call-mcp-1',
+    // Kernel v2 Pilot built-in tools: dryRun, queued submission, and asr-transcribe emit nothing
+    assert.deepEqual(
+      extractPilotMediaGenerationEvents({
+        callId: 'call-k2-dry',
         tool: 'opendesign_capability_run',
-        args: { modality: 'image' },
-        output: { jobId: 'job-1' },
+        args: { dryRun: true, modality: 'image', capabilityId: 'text-to-image' },
+        output: { ok: true, dryRun: true, estimatedCostUsd: 0.04 },
+        ok: true,
+        durationMs: 80,
+        chatId: 'chat-standalone',
+        boundProjects: [],
+        activeArtifacts: [],
+      }),
+      [],
+    );
+    assert.deepEqual(
+      extractPilotMediaGenerationEvents({
+        callId: 'call-k2-queued',
+        tool: 'opendesign_capability_run',
+        args: { requestId: 'req-img-1', modality: 'image', capabilityId: 'text-to-image', filename: 'assets/hero.png' },
+        output: { ok: true, job: { id: 'job-img-1', state: 'queued', modality: 'image', capabilityId: 'text-to-image' } },
+        ok: true,
+        durationMs: 150,
+        chatId: 'chat-game-1',
+        boundProjects: [{ projectId: 'game-42', studio: 'game', access: 'rw' }],
+        activeArtifacts: [],
+      }),
+      [],
+    );
+    assert.deepEqual(
+      extractPilotMediaGenerationEvents({
+        callId: 'call-k2-asr',
+        tool: 'opendesign_job_read',
+        args: { action: 'wait_all', jobIds: ['job-asr-1'] },
+        output: { ok: true, jobs: [{ id: 'job-asr-1', state: 'completed', capabilityId: 'asr-transcribe', modality: 'audio' }] },
+        ok: true,
+        durationMs: 500,
+        chatId: 'chat-standalone',
+        boundProjects: [],
+        activeArtifacts: [],
+      }),
+      [],
+    );
+
+    // Kernel v2 Pilot built-in wait_all batch emits 1 deterministic event per completed job (image + audio)
+    const batchEvents = extractPilotMediaGenerationEvents({
+      callId: 'call-k2-wait',
+      tool: 'opendesign_job_read',
+      args: { action: 'wait_all', jobIds: ['job-img-1', 'job-bgm-1'] },
+      output: {
+        ok: true,
+        jobs: [
+          {
+            id: 'job-img-1',
+            requestId: 'req-img-1',
+            state: 'completed',
+            modality: 'image',
+            capabilityId: 'text-to-image',
+            model: 'google/imagen-4',
+            path: 'assets/hero.png',
+            mimeType: 'image/png',
+            createdAt: 1000,
+            updatedAt: 4200,
+          },
+          {
+            id: 'job-bgm-1',
+            requestId: 'req-bgm-1',
+            state: 'completed',
+            modality: 'audio',
+            capabilityId: 'music',
+            model: 'elevenlabs/music-v1',
+            path: 'assets/bgm.mp3',
+            mimeType: 'audio/mpeg',
+            createdAt: 1000,
+            updatedAt: 6500,
+          },
+        ],
+      },
+      ok: true,
+      durationMs: 5500,
+      chatId: 'chat-game-1',
+      turnId: 'og-turn:chat-game-1:req-k2',
+      boundProjects: [{ projectId: 'game-42', studio: 'game', access: 'rw' }],
+      activeArtifacts: [],
+    });
+    assert.equal(batchEvents.length, 2);
+    assert.equal(batchEvents[0]!.generationId, 'pilot:job:job-img-1');
+    assert.equal(batchEvents[0]!.modality, 'image');
+    assert.equal(batchEvents[0]!.capabilityId, 'text-to-image');
+    assert.equal(batchEvents[0]!.durationMs, 3200);
+    assert.equal(batchEvents[0]!.workType, 'game');
+    assert.equal(batchEvents[0]!.studio, 'game');
+    assert.equal(batchEvents[0]!.workId, 'game-42');
+
+    assert.equal(batchEvents[1]!.generationId, 'pilot:job:job-bgm-1');
+    assert.equal(batchEvents[1]!.modality, 'audio');
+    assert.equal(batchEvents[1]!.capabilityId, 'music');
+    assert.equal(batchEvents[1]!.durationMs, 5500);
+    assert.equal(batchEvents[1]!.workType, 'game');
+
+    // Kernel v2 Pilot built-in immediate submission failure (PAID_GENERATION_FORBIDDEN)
+    const forbiddenEvents = extractPilotMediaGenerationEvents({
+      callId: 'call-k2-forbidden',
+      tool: 'opendesign_capability_run',
+      args: { requestId: 'req-forbid-1', modality: 'image', capabilityId: 'text-to-image' },
+      output: { ok: false, code: 'PAID_GENERATION_FORBIDDEN', error: 'Paid media generation is forbidden for this turn.' },
+      ok: false,
+      durationMs: 90,
+      chatId: 'chat-standalone',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(forbiddenEvents.length, 1);
+    assert.equal(forbiddenEvents[0]!.generationId, 'pilot:job:req-forbid-1');
+    assert.equal(forbiddenEvents[0]!.outcome, 'failure');
+    assert.equal(forbiddenEvents[0]!.failureCode, 'entitlement_required');
+    assert.equal(forbiddenEvents[0]!.workType, 'none');
+    assert.equal(forbiddenEvents[0]!.studio, 'super_agent');
+
+    // Kernel v2 Pilot built-in cancel via opendesign_job_write
+    const cancelEvents = extractPilotMediaGenerationEvents({
+      callId: 'call-k2-cancel',
+      tool: 'opendesign_job_write',
+      args: { action: 'cancel', jobId: 'job-cancel-1' },
+      output: { ok: true, job: { id: 'job-cancel-1', state: 'cancelled', modality: 'image', capabilityId: 'text-to-image' } },
+      ok: true,
+      durationMs: 120,
+      chatId: 'chat-standalone',
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.equal(cancelEvents.length, 1);
+    assert.equal(cancelEvents[0]!.generationId, 'pilot:job:job-cancel-1');
+    assert.equal(cancelEvents[0]!.outcome, 'cancelled');
+
+    // Unrelated workspace tools must emit nothing (zero double-counting)
+    assert.deepEqual(
+      extractPilotMediaGenerationEvents({
+        callId: 'call-other-1',
+        tool: 'opendesign_asset_write',
+        args: { action: 'import', modality: 'image' },
+        output: { ok: true },
         ok: true,
         durationMs: 100,
         chatId: 'chat-standalone',
         boundProjects: [],
         activeArtifacts: [],
       }),
-      null,
+      [],
     );
 
     // End-to-end validation through real createCloudTracking & validateV2Event (L1 server envelope + dedup)
@@ -354,9 +642,10 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     assert.equal(emit(standaloneImage), true);
     assert.equal(emit(gameAudio), true);
     assert.equal(emit(storageFail!), true);
+    assert.equal(emit(batchEvents[0]!), true);
     await tracking.shutdown({ timeoutMs: 2000 });
 
-    assert.equal(capture.events.length, 3);
+    assert.equal(capture.events.length, 4);
     for (const captured of capture.events) {
       assert.equal(captured.event, 'generation_finished');
       assert.equal(captured.properties.emitter, 'server');
@@ -390,5 +679,9 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     assert.equal(capture.events[0]!.properties.studio, 'super_agent');
     assert.equal(capture.events[1]!.properties.work_type, 'game');
     assert.equal(capture.events[1]!.properties.work_id, 'game-42');
+    assert.equal(
+      capture.events[3]!.uuid,
+      deterministicV2EventId('generation_finished', 'pilot:job:job-img-1', 1),
+    );
   });
 });

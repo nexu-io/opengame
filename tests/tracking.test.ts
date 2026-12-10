@@ -1931,3 +1931,327 @@ test('account_sign_in_result admits api producer with closed web failure and sil
   assert.equal(validProperties(omEvents, 'account_sign_in_result', { ...base, outcome: 'success', is_new_user: 'yes' }), false);
   assert.equal(sent.length, 0);
 });
+
+test('OpenDesign Tracking v2 — DesignProjects Gate 1 (verify + delivery) and Pilot media generation dedup', async () => {
+  const {
+    designProjectsFor,
+    hasPersistedDesignEntry,
+    isAuthoredDesignProject,
+  } = await import('../design-projects.ts');
+  const { browserExecutable } = await import('../browser.ts');
+  const { setChatProjectStore } = await import('../gateway/chat-project-bindings.ts');
+  const {
+    clearCloudTrackingActorCacheForTests,
+    installCloudTrackingBridgeHooks,
+    runWithCloudTrackingActor,
+  } = await import('../gateway/cloud-tracking-context.ts');
+  const { superAgentConversations } = await import('../gateway/super-agent.ts');
+  const { WorkspaceStore } = await import('../workspace.ts');
+  const { PILOT_RUNTIME_ID } = await import('../shared/agent-runtimes.ts');
+
+  // Gate 1 pure helpers: persisted non-empty entry + authored-content check
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [{ path: 'style.css', size: 120 }] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [{ path: 'index.html', size: 0 }] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: '', files: [{ path: 'index.html', size: 120 }] }), false);
+  assert.equal(hasPersistedDesignEntry({ entry: 'index.html', files: [{ path: 'index.html', size: 256 }] }), true);
+
+  assert.equal(
+    isAuthoredDesignProject({
+      source: 'blank',
+      versionCount: 1,
+      versionLabel: 'v1',
+      currentRevision: 'rev-initial',
+      initialVersionRevision: 'rev-initial',
+    }),
+    false,
+    'untouched blank v1 starter must fail Gate 1',
+  );
+  assert.equal(
+    isAuthoredDesignProject({
+      source: 'blank',
+      versionCount: 1,
+      versionLabel: 'v1',
+      currentRevision: 'rev-edited-on-disk',
+      initialVersionRevision: 'rev-initial',
+    }),
+    true,
+    'blank project modified on disk must pass Gate 1',
+  );
+  assert.equal(
+    isAuthoredDesignProject({ source: 'blank', versionCount: 2, versionLabel: 'v2' }),
+    true,
+  );
+  assert.equal(
+    isAuthoredDesignProject({ source: 'template', versionCount: 1, versionLabel: 'v1' }),
+    true,
+  );
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'od-tracking-design-int-'));
+  const createdEvents: Array<{ actor: any; event: any }> = [];
+  const usableEvents: Array<{ actor: any; event: any }> = [];
+  const genEvents: Array<{ actor: any; event: any }> = [];
+  clearCloudTrackingActorCacheForTests();
+  installCloudTrackingBridgeHooks({
+    onWorkCreated(actor, event) {
+      createdEvents.push({ actor, event });
+    },
+    onWorkUsableReached(actor, event) {
+      usableEvents.push({ actor, event });
+    },
+    async onTurnStarted() {
+      return { isWorkUsableBeforeTurn: false };
+    },
+    onTurnFinished() {},
+    onFeedbackSubmitted() {},
+    onGenerationFinished(actor, event) {
+      genEvents.push({ actor, event });
+    },
+  });
+
+  try {
+    const store = new WorkspaceStore(dir);
+    const designs = designProjectsFor(dir);
+    const agentActor = {
+      accountId: 'acc-design-1',
+      externalWorkspaceId: 'ws-design-1',
+      workspaceType: 'personal' as const,
+      caller: 'own_agent' as const,
+      chatId: 'chat-design-1',
+      turnId: 'og-turn:chat-design-1:req-1',
+      traceId: 'trace-design-1',
+    };
+    const userActor = {
+      accountId: 'acc-design-1',
+      externalWorkspaceId: 'ws-design-1',
+      workspaceType: 'personal' as const,
+      caller: 'user' as const,
+      traceId: 'trace-design-2',
+    };
+
+    const ppt = await runWithCloudTrackingActor(agentActor, dir, () =>
+      designs.create({ requestId: 'req-ppt-1', scenario: 'deck', title: 'Pitch Deck' }),
+    );
+    const proto = await runWithCloudTrackingActor(userActor, dir, () =>
+      designs.create({ requestId: 'req-proto-1', scenario: 'prototype', title: 'CRM Mockup' }),
+    );
+    const copy = await runWithCloudTrackingActor(userActor, dir, () =>
+      designs.duplicate(ppt.id, { requestId: 'req-ppt-dup-1' }),
+    );
+
+    assert.equal(createdEvents.length, 3);
+    assert.equal(createdEvents[0]!.event.workId, ppt.id);
+    assert.equal(createdEvents[0]!.event.workType, 'ppt');
+    assert.equal(createdEvents[0]!.event.studio, 'design');
+    assert.equal(createdEvents[0]!.event.createMode, 'brief');
+    assert.equal(createdEvents[0]!.event.caller, 'own_agent');
+    assert.equal(createdEvents[0]!.event.chatId, 'chat-design-1');
+
+    assert.equal(createdEvents[1]!.event.workId, proto.id);
+    assert.equal(createdEvents[1]!.event.workType, 'prototype');
+    assert.equal(createdEvents[1]!.event.createMode, 'blank');
+    assert.equal(createdEvents[1]!.event.caller, 'user');
+
+    assert.equal(createdEvents[2]!.event.workId, copy.id);
+    assert.equal(createdEvents[2]!.event.workType, 'ppt');
+    assert.equal(createdEvents[2]!.event.createMode, 'remix');
+    assert.equal(createdEvents[2]!.event.sourceWorkId, ppt.id);
+
+    // Gate 1 on verify(): verifying an untouched blank starter project must emit ZERO work_usable_reached events.
+    if (browserExecutable()) {
+      const blankVerify = await runWithCloudTrackingActor(userActor, dir, () =>
+        designs.verify(proto.id),
+      );
+      assert.equal(blankVerify.ok, true, 'blank starter HTML passes headless visual verify');
+      assert.equal(usableEvents.length, 0, 'verify() on untouched blank starter must not emit work_usable_reached');
+    }
+
+    // Exercise deliverPilotDesigns 3-gate checks
+    let currentBoundProjects: Array<{
+      studio: 'game' | 'motion' | 'design';
+      projectId: string;
+      shelfProjectId?: string;
+      access: 'rw' | 'ro';
+      addedAt: number;
+    }> = [
+      { studio: 'design', projectId: ppt.id, shelfProjectId: 'shelf-ppt-1', access: 'rw', addedAt: Date.now() },
+      { studio: 'design', projectId: proto.id, shelfProjectId: 'shelf-proto-1', access: 'rw', addedAt: Date.now() },
+    ];
+    setChatProjectStore(dir, {
+      list: async () => currentBoundProjects,
+      add: async () => {},
+      remove: async () => {},
+    });
+
+    const conversations = superAgentConversations(store) as unknown as {
+      create: (input?: Record<string, unknown>) => Promise<{ id: string; messages: Array<Record<string, unknown>>; artifacts: Array<Record<string, unknown>>; updatedAt: number; runtimeId?: string }>;
+      deliverPilotDesigns: (active: Record<string, unknown>, outcome: Record<string, unknown>) => Promise<void>;
+      runEventHandler: (
+        active: Record<string, unknown>,
+        runtime: Record<string, unknown>,
+      ) => { handle: (ev: Record<string, unknown>) => Promise<void> };
+    };
+
+    // Case 1: Unedited blank starter stub -> must NOT emit work_usable_reached
+    await runWithCloudTrackingActor(agentActor, dir, () =>
+      conversations.deliverPilotDesigns(
+        {
+          chat: { id: 'chat-design-1', artifacts: [], messages: [] },
+          v2Actor: agentActor,
+          v2TurnId: 'og-turn:chat-design-1:req-1',
+          v2TraceId: 'trace-design-1',
+        },
+        { state: 'idle', revisions: {} },
+      ),
+    );
+    assert.equal(usableEvents.length, 0, 'unedited blank starter stubs must not emit work_usable_reached');
+
+    // Case 2: Edited PPT whose revision failed visual verification -> Gate 2 blocks work_usable_reached
+    await writeFile(path.join(ppt.path, 'index.html'), '<!doctype html><html><body><section>Slide 1 broken</section></body></html>');
+    const brokenDetail = await designs.get(ppt.id);
+    const verifyDir = path.join(dir, 'design', 'diagnostics', ppt.id);
+    await mkdir(verifyDir, { recursive: true });
+    await writeFile(
+      path.join(verifyDir, 'last-verify.json'),
+      JSON.stringify({ revision: brokenDetail.revision, verifiedAt: Date.now(), status: 'verified', ok: false }),
+    );
+    await runWithCloudTrackingActor(agentActor, dir, () =>
+      conversations.deliverPilotDesigns(
+        {
+          chat: { id: 'chat-design-1', artifacts: [], messages: [] },
+          v2Actor: agentActor,
+          v2TurnId: 'og-turn:chat-design-1:req-2',
+          v2TraceId: 'trace-design-2',
+        },
+        { state: 'idle', revisions: { 'shelf-ppt-1': 'rev-broken' } },
+      ),
+    );
+    assert.equal(usableEvents.length, 0, 'revision with failed visual verification must not emit work_usable_reached');
+
+    // Case 3: Edited PPT with passing verification + delivered card -> all 3 gates pass
+    await writeFile(path.join(ppt.path, 'index.html'), '<!doctype html><html><body><section>Slide 1 clean</section></body></html>');
+    const fixedDetail = await designs.get(ppt.id);
+    await writeFile(
+      path.join(verifyDir, 'last-verify.json'),
+      JSON.stringify({ revision: fixedDetail.revision, verifiedAt: Date.now(), status: 'verified', ok: true }),
+    );
+    const activePassed = {
+      chat: { id: 'chat-design-1', artifacts: [] as Array<Record<string, unknown>>, messages: [] as Array<Record<string, unknown>> },
+      v2Actor: agentActor,
+      v2TurnId: 'og-turn:chat-design-1:req-3',
+      v2TraceId: 'trace-design-3',
+    };
+    await runWithCloudTrackingActor(agentActor, dir, () =>
+      conversations.deliverPilotDesigns(activePassed, { state: 'idle', revisions: { 'shelf-ppt-1': 'rev-clean' } }),
+    );
+    assert.equal(usableEvents.length, 1);
+    assert.equal(usableEvents[0]!.event.workId, ppt.id);
+    assert.equal(usableEvents[0]!.event.workType, 'ppt');
+    assert.equal(usableEvents[0]!.event.studio, 'design');
+    assert.equal(usableEvents[0]!.event.verification, 'preview_verified');
+    assert.equal(usableEvents[0]!.event.dedupKey, `design:${fixedDetail.revision}`);
+    assert.ok(activePassed.chat.artifacts.some(a => a.kind === 'design-project' && a.projectId === ppt.id));
+
+    // Exercise live Pilot media generation tracking & deduplication (generate_media + Kernel v2 opendesign_job_read)
+    currentBoundProjects = [];
+    const chat = await conversations.create({});
+    chat.runtimeId = PILOT_RUNTIME_ID;
+    const activeMedia = {
+      stage: 'turn',
+      runtimeId: PILOT_RUNTIME_ID,
+      writes: Promise.resolve(),
+      chat,
+      v2Actor: agentActor,
+      v2TurnId: `og-turn:${chat.id}:req-media-1`,
+      v2TraceId: 'trace-pilot-media-1',
+      v2EmittedGenerationCallIds: new Set<string>(),
+    };
+    const handler = conversations.runEventHandler(activeMedia, { origin: 'https://apps.open-design.ai' });
+
+    await runWithCloudTrackingActor(agentActor, dir, async () => {
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-standalone-1',
+        tool: 'generate_media',
+        args: { kind: 'image', model: 'google/imagen-4', prompt: 'snowy mountain' },
+        output: { path: 'exports/mountain.png', bytes: 15000, mimeType: 'image/png', format: 'png', kind: 'image', model: 'google/imagen-4' },
+        ok: true,
+        durationMs: 2400,
+      });
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-standalone-1',
+        tool: 'generate_media',
+        args: { kind: 'image', model: 'google/imagen-4', prompt: 'snowy mountain' },
+        output: { path: 'exports/mountain.png', bytes: 15000, mimeType: 'image/png', format: 'png', kind: 'image', model: 'google/imagen-4' },
+        ok: true,
+        durationMs: 2400,
+      });
+    });
+
+    currentBoundProjects = [
+      { studio: 'design', projectId: ppt.id, shelfProjectId: 'shelf-ppt', access: 'rw', addedAt: Date.now() },
+    ];
+    await runWithCloudTrackingActor(agentActor, dir, async () => {
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-k2-wait-1',
+        tool: 'opendesign_job_read',
+        args: { action: 'wait_all', jobIds: ['job-ppt-cover-1'] },
+        output: {
+          ok: true,
+          jobs: [
+            {
+              id: 'job-ppt-cover-1',
+              state: 'completed',
+              modality: 'image',
+              capabilityId: 'text-to-image',
+              model: 'google/imagen-4',
+              path: `/workspace/projects/${ppt.id}/assets/hero.png`,
+              mimeType: 'image/png',
+            },
+          ],
+        },
+        ok: true,
+        durationMs: 3100,
+      });
+      // Polling the same completed job ID again must not double-emit.
+      await handler.handle({
+        type: 'tool.finished',
+        callId: 'pilot-call-k2-status-2',
+        tool: 'opendesign_job_read',
+        args: { action: 'status', jobId: 'job-ppt-cover-1' },
+        output: {
+          ok: true,
+          job: {
+            id: 'job-ppt-cover-1',
+            state: 'completed',
+            modality: 'image',
+            capabilityId: 'text-to-image',
+            model: 'google/imagen-4',
+            path: `/workspace/projects/${ppt.id}/assets/hero.png`,
+            mimeType: 'image/png',
+          },
+        },
+        ok: true,
+        durationMs: 80,
+      });
+    });
+
+    assert.equal(genEvents.length, 2);
+    assert.equal(genEvents[0]!.event.generationId, 'pilot:pilot-call-standalone-1');
+    assert.equal(genEvents[0]!.event.workType, 'none');
+    assert.equal(genEvents[0]!.event.studio, 'super_agent');
+
+    assert.equal(genEvents[1]!.event.generationId, 'pilot:job:job-ppt-cover-1');
+    assert.equal(genEvents[1]!.event.workId, ppt.id);
+    assert.equal(genEvents[1]!.event.workType, 'ppt');
+    assert.equal(genEvents[1]!.event.studio, 'design');
+    await activeMedia.writes;
+  } finally {
+    setChatProjectStore(dir, null);
+    installCloudTrackingBridgeHooks(null);
+    clearCloudTrackingActorCacheForTests();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

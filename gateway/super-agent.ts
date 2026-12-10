@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { DesignError, designProjectsFor, designScenarioToV2WorkType, hasPersistedDesignEntry } from '../design-projects.ts';
+import { DesignError, designProjectsFor, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
@@ -218,7 +218,7 @@ import {
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES } from './cloud/pilot/delivery.ts';
-import { extractPilotMediaGenerationEvent, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
+import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
@@ -7665,10 +7665,11 @@ export class SuperAgentConversations {
         // (1) real non-empty authored/template entry file persisted in snapshot (never an unedited blank starter stub),
         // (2) previewable artifact resolved and not failed by headless visual verify for this revision,
         // (3) artifact card delivered into the conversation stream.
-        const hasAuthoredContent =
-          Boolean(version) ||
-          detail.source !== 'blank' ||
-          Boolean(detail.versionLabel && detail.versionLabel !== 'v1');
+        const hasAuthoredContent = isAuthoredDesignProject({
+          source: detail.source,
+          versionLabel: detail.versionLabel,
+          hasNewVersion: Boolean(version),
+        });
         const hasPersistedEntry = hasAuthoredContent && hasPersistedDesignEntry(detail);
         const hasPreviewableCard = Boolean(presented?.url || detail.previewUrl)
           && active.chat.artifacts.some(item => item.kind === 'design-project' && item.projectId === project.projectId);
@@ -8052,14 +8053,12 @@ export class SuperAgentConversations {
           },
         }, true);
         if (
-          ev.tool === 'generate_media' &&
-          (active.runtimeId === PILOT_RUNTIME_ID || active.chat.runtimeId === PILOT_RUNTIME_ID) &&
-          !(active.v2EmittedGenerationCallIds?.has(ev.callId))
+          isPilotBuiltinMediaTool(ev.tool) &&
+          (active.runtimeId === PILOT_RUNTIME_ID || active.chat.runtimeId === PILOT_RUNTIME_ID)
         ) {
           const mediaBridge = getCloudTrackingBridge(this.store.directory);
           const mediaActor = active.v2Actor ?? mediaBridge?.actor;
           if (mediaBridge?.hooks.onGenerationFinished && mediaActor) {
-            (active.v2EmittedGenerationCallIds ??= new Set()).add(ev.callId);
             const rawBound = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(() => []);
             const designs = designProjectsFor(this.store.directory);
             const boundProjects: PilotMediaBoundProject[] = await Promise.all(
@@ -8084,7 +8083,7 @@ export class SuperAgentConversations {
               active.v2TurnId ||
               (active.pilotRequestId ? canonicalV2TurnId(active.pilotRequestId) : undefined) ||
               active.turnUserMessageId;
-            const genEvent = extractPilotMediaGenerationEvent({
+            const genEvents = extractPilotMediaGenerationEvents({
               callId: ev.callId,
               tool: ev.tool,
               args: toolArgs,
@@ -8101,7 +8100,10 @@ export class SuperAgentConversations {
               touchedMotionIds: active.touchedMotionIds,
               touchedDesignIds: active.touchedDesignIds,
             });
-            if (genEvent) {
+            const emittedIds = (active.v2EmittedGenerationCallIds ??= new Set());
+            for (const genEvent of genEvents) {
+              if (emittedIds.has(genEvent.generationId)) continue;
+              emittedIds.add(genEvent.generationId);
               void Promise.resolve(mediaBridge.hooks.onGenerationFinished(mediaActor, genEvent)).catch(() => {});
             }
           }
