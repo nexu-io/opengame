@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { DesignFileStore, StoredDesignProject } from '../../../src/contracts/design-store.ts';
 import { DesignError, designFile, isDesignProjectPath, type DesignAssetReader } from '../../../design-projects.ts';
-import { listShelfFilesAt, loadShelfSdk, type ShelfClient } from './client.ts';
+import { listShelfFilesAt, loadShelfSdk, readRecordedShelfFile, type ShelfClient } from './client.ts';
 
 /** The Shelf create request ID of a design project: one Shelf project per design project, however often it is retried. */
 function designShelfRequestId(ownerKey: string, projectId: string): string {
@@ -92,7 +92,7 @@ export function shelfDesignFiles(options: { client: ShelfClient; ownerKey: strin
 type LibraryVersionFileOf = (assetId: string, versionId: string) => Promise<{
   filename: string;
   sizeBytes: number;
-  shelf: { projectId: string; path: string; revision: string };
+  shelf: { projectId: string; path: string; revision: string; etag?: string };
 } | null>;
 
 /**
@@ -115,7 +115,7 @@ export function shelfDesignAssets(options: { client: ShelfClient; versionFile: L
       sizeBytes: file.sizeBytes,
       async read() {
         try {
-          const read = await options.client.read({ projectId: file.shelf.projectId, path: file.shelf.path, revision: file.shelf.revision });
+          const read = await readRecordedShelfFile(options.client, file.shelf);
           if (read.status !== 'ok') throw new DesignError('NOT_FOUND', 'Workspace asset not found');
           return Buffer.from(read.body);
         } catch (error) {

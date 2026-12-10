@@ -94,6 +94,7 @@ function fakePilot() {
     },
     sendInput() { throw new Error('not used'); },
     cancel() { throw new Error('not used'); },
+    updateSettings() { throw new Error('not used'); },
     getInput() { throw new Error('not used'); },
     waitForInput() { throw new Error('not used'); },
     events() { throw new Error('not used'); },

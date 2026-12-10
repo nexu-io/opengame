@@ -8022,6 +8022,125 @@ test('Super Agent exposes the lean 15-tool OpenDesign Kernel v2 and preserves al
   }
 }));
 
+test('a Pilot turn ends with one delivery card: build placeholders go, unvalidated games and replaced sources get none (OPEND-6782)', () => fixture(async store => {
+  const games = gameProjectsFor(store.directory);
+  const make = async (prompt: string) => (await games.create({ prompt, multiplayer: false, genre: 'casual' }, prompt)).game.id;
+  const first = await make('Tile Match');
+  const second = await make('Tile Match copy');
+  const third = await make('Tile Match copy 2');
+  const statuses = new Map<string, string>();
+  const remixOf = new Map<string, string>();
+  // Duplicates made during the turn are created after it starts; the others were created before it.
+  const madeThisTurn = new Set<string>();
+  const passing = new Set<string>();
+  let unavailable = false;
+  const promoted: Array<[string, string | undefined]> = [];
+  const originalGet = games.get.bind(games);
+  const originalPromote = games.promoteIfValid.bind(games);
+  games.get = async (id: string, pin?: string, playDetails?: boolean) => {
+    const card = await originalGet(id, pin, playDetails);
+    const status = statuses.get(id);
+    if (!status) return card;
+    return {
+      ...card, status, shelfProjectId: `shelf-${id}`, shelfRevision: '1', remixOf: remixOf.get(id) ?? null,
+      ...(madeThisTurn.has(id) ? { createdAt: new Date(Date.now() + 60_000).toISOString() } : {}),
+    } as typeof card;
+  };
+  games.promoteIfValid = async (id: string, revision?: string) => {
+    promoted.push([id, revision]);
+    if (unavailable) throw new Error('Shelf is unavailable');
+    if (passing.has(id)) statuses.set(id, 'ready');
+    return games.get(id);
+  };
+  const service = new SuperAgentConversations(store);
+  // Runs a Pilot turn that delivered the given revisions over a chat holding the given cards of earlier tool calls.
+  const runTurn = async (delivered: Record<string, string>, cards: Array<{ gameId: string; presented?: boolean }>, revalidate: string[] = []) => {
+    const chat = await service.create({ title: 'OPEND-6782', intent: 'game' });
+    const loaded = (await service.get(chat.id))!;
+    loaded.runtimeId = 'pilot';
+    const now = Date.now();
+    const presentedArtifactIds = new Set<string>();
+    for (const { gameId, presented } of cards) {
+      const id = `game:${gameId}@1`;
+      loaded.artifacts.push({
+        id, kind: 'game-project', title: 'Tile Match', projectId: gameId, buildPhase: 'building',
+        url: `/motion-api/games/${gameId}/play/index.html?revision=1`, createdAt: now, updatedAt: now,
+        ...(presented ? { presentedAt: now } : {}),
+      } as (typeof loaded.artifacts)[number]);
+      if (presented) presentedArtifactIds.add(id);
+    }
+    if (cards.length) loaded.activeArtifactId = `game:${cards[0]!.gameId}@1`;
+    const active: any = {
+      chat: loaded, runtimeId: 'pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      turnStartedAt: now, holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
+      deliveredGameRevisions: new Map(Object.entries(delivered)),
+      writtenGameCodeIds: new Set(Object.keys(delivered).filter(id => !revalidate.includes(id))),
+      revalidateGameIds: new Set(revalidate),
+      presentedArtifactIds,
+    };
+    (service as unknown as { active: Map<string, any> }).active.set(chat.id, active);
+    await service.stop(chat.id, undefined, 'idle');
+    return (await service.get(chat.id))!;
+  };
+  const gameCards = (chat: { artifacts: Array<{ kind: string; id: string }> }) =>
+    chat.artifacts.filter(item => item.kind === 'game-project').map(item => item.id);
+  try {
+    // A building game whose delivered files fail validation gets no ready card.
+    statuses.set(first, 'building');
+    const failed = await runTurn({ [first]: '4' }, []);
+    assert.deepEqual(promoted, [[first, '4']], 'the delivered revision is validated');
+    assert.equal(failed.artifacts.some(item => item.kind === 'game-project' && item.buildPhase === 'ready'), false);
+
+    // Files that could not be read keep the game unready and tell the user they are checked again.
+    unavailable = true;
+    const unreadable = await runTurn({ [first]: '4' }, [{ gameId: first }]);
+    unavailable = false;
+    assert.equal(statuses.get(first), 'building');
+    assert.equal(unreadable.messages.filter(message => /could not be read just now/.test(message.text)).length, 1);
+
+    // A later turn that changed nothing checks the delivered revision again and delivers it once it passes.
+    passing.add(first);
+    promoted.length = 0;
+    const rechecked = await runTurn({ [first]: '4' }, [{ gameId: first }], [first]);
+    assert.deepEqual(promoted, [[first, '4']]);
+    assert.deepEqual(gameCards(rechecked), [`game:${first}@4`]);
+    statuses.set(first, 'building');
+
+    // Files that pass are delivered as a single pinned card that replaces the versioned build placeholder.
+    passing.add(first);
+    const single = await runTurn({ [first]: '4' }, [{ gameId: first }]);
+    assert.deepEqual(gameCards(single), [`game:${first}@4`]);
+    assert.equal(single.activeArtifactId, `game:${first}@4`);
+
+    // A not-ready game duplicated this turn, then duplicated again, is replaced by the last duplicate once it passes:
+    // that duplicate is the only card, even when the first game had been presented while building.
+    passing.clear();
+    passing.add(third);
+    for (const id of [first, second, third]) statuses.set(id, 'building');
+    remixOf.set(second, first).set(third, second);
+    madeThisTurn.add(second).add(third);
+    promoted.length = 0;
+    const replaced = await runTurn({ [first]: '4', [second]: '6', [third]: '7' }, [{ gameId: first, presented: true }, { gameId: second }]);
+    assert.deepEqual(gameCards(replaced), [`game:${third}@7`]);
+    assert.equal(replaced.activeArtifactId, `game:${third}@7`);
+    assert.deepEqual(promoted, [[third, '7']], 'replaced games are not validated');
+
+    // A game copied in an earlier turn does not replace its source: the source is still validated on its own.
+    madeThisTurn.clear();
+    statuses.set(first, 'building');
+    statuses.set(second, 'ready');
+    remixOf.delete(third);
+    promoted.length = 0;
+    await runTurn({ [first]: '4', [second]: '6' }, []);
+    assert.deepEqual(promoted, [[first, '4']]);
+  } finally {
+    games.get = originalGet;
+    games.promoteIfValid = originalPromote;
+    await service.close();
+  }
+}));
+
 test('SuperAgentConversations pins Shelf-backed game delivery artifacts to distinct per-revision IDs and URLs (SA-09)', () => fixture(async store => {
   const games = gameProjectsFor(store.directory);
   const created = await games.create({ prompt: 'Neon Runner', multiplayer: false, genre: 'casual' }, 'Neon Runner');

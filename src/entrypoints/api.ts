@@ -694,7 +694,7 @@ type CloudLibraryVersionFile = {
   filename: string;
   mimeType: string;
   sizeBytes: number;
-  shelf: { projectId: string; path: string; revision: string };
+  shelf: { projectId: string; path: string; revision: string; etag?: string };
 };
 /** What a cloud trailer uses of the api (OPEND-6533); mirrors `CloudTrailerServices` in `gateway/cloud/game-trailer.ts`. */
 interface CloudTrailerServices {
@@ -1022,8 +1022,8 @@ export function loadCloudBridge(config: Pick<AppConfig,
               throw error;
             });
           if (!file) return null;
-          const { projectId, path, revision } = file.location;
-          return { filename: file.filename, mimeType: file.mimeType, sizeBytes: file.sizeBytes, shelf: { projectId, path, revision } };
+          const { projectId, path, revision, etag } = file.location;
+          return { filename: file.filename, mimeType: file.mimeType, sizeBytes: file.sizeBytes, shelf: { projectId, path, revision, ...(etag ? { etag } : {}) } };
         },
       },
     });

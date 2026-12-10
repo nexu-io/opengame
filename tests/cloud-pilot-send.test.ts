@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { AttachmentRef, StreamUpdate } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, ModelSelection, StreamUpdate } from '@powerformer-internal/pilot-sdk';
 import {
   buildPilotInput,
   conversationEntryMode,
@@ -82,7 +82,8 @@ const REFUSALS = new Set<Step>([
 class FakePilot implements PilotInputClient {
   readonly held = new Map<string, Map<string, string>>(); // sessionId -> requestId -> text
   readonly sends: {
-    sessionId: string; requestId: string; text: string; persisted: unknown; attachments?: readonly AttachmentRef[];
+    sessionId: string; requestId: string; text: string; persisted: unknown; model?: ModelSelection;
+    attachments?: readonly AttachmentRef[];
     mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: PilotMediaPolicy;
   }[] = [];
   readonly sessions = new Set<string>(['s-1']);
@@ -112,7 +113,14 @@ class FakePilot implements PilotInputClient {
     sessionId: string,
     text: string,
     requestId = 'generated',
-    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: PilotMediaPolicy },
+    options?: {
+      model?: ModelSelection;
+      attachments?: readonly AttachmentRef[];
+      mcpToken?: string;
+      mcpRefreshToken?: string;
+      mcpTokenExpiresIn?: number;
+      mediaPolicy?: PilotMediaPolicy;
+    },
   ) {
     return {
       requestId,
@@ -122,6 +130,7 @@ class FakePilot implements PilotInputClient {
           requestId,
           text,
           persisted: this.persisted(),
+          ...(options?.model ? { model: options.model } : {}),
           mediaPolicy: options?.mediaPolicy,
           ...(options?.attachments ? { attachments: options.attachments } : {}),
           ...(options?.mcpToken ? { mcpToken: options.mcpToken } : {}),
@@ -1185,6 +1194,57 @@ test('pilot turn: explicit game attachment outranks visible activeArtifactId in 
     await runPilotTurn(publishForeign.turn, { requestId: 'req-pub-foreign', text: 'Publish Foreign' }, publishForeign.deps),
     { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' },
   );
+});
+
+test('pilot turn: deliver includes model only when chat.model differs from session record and updates session after acceptance', async () => {
+  const switched = setup({
+    chat: chat({
+      model: 'vela/claude-sonnet-5.5',
+      threadId: 's-1',
+      remote: {
+        session: {
+          seq: 1,
+          modelProvider: 'vela',
+          modelId: 'claude-haiku-5.5',
+          instructionsVersion: 1,
+        },
+      },
+    }),
+  });
+  assert.equal((await runPilotTurn(switched.turn, turnInput, switched.deps)).state, 'idle');
+  assert.deepEqual(switched.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
+  assert.equal(switched.record.remote?.session?.modelProvider, 'vela');
+  assert.equal(switched.record.remote?.session?.modelId, 'claude-sonnet-5.5');
+
+  // The following turn on the same model does not pass `model` again.
+  assert.equal((await runPilotTurn(switched.turn, { requestId: 'req-2', text: 'Add levels' }, switched.deps)).state, 'idle');
+  assert.equal(switched.pilot.sends[1].model, undefined);
+
+  // If Pilot rejects a switched model with unknown_model or model_not_entitled, the session record stays on the previous model.
+  for (const [code, message] of [
+    ['unknown_model', PILOT_MESSAGES.modelUnavailable],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+  ] as const) {
+    const rejected = setup({
+      chat: chat({
+        model: 'vela/claude-sonnet-5.5',
+        threadId: 's-1',
+        remote: {
+          session: {
+            seq: 1,
+            modelProvider: 'vela',
+            modelId: 'claude-haiku-5.5',
+            instructionsVersion: 1,
+          },
+        },
+      }),
+    });
+    rejected.pilot.steps = [code];
+    assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), { state: 'failed', error: message }, code);
+    assert.deepEqual(rejected.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
+    assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');
+    assert.equal(rejected.record.remote?.session?.modelId, 'claude-haiku-5.5');
+  }
 });
 
 test('pilot input: conversationEntryMode preserves fine-grained modes and design scenarios instead of flattening to super-agent (OPEND-6587)', () => {

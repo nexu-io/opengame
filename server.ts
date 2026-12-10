@@ -1514,7 +1514,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const data = await input(req, 128 * 1024);
         return json(res, 200, await superAgent.recordFeedback(data));
       }
-      const saChat = url.pathname.match(/^\/api\/super-agent\/chats\/([^/]+)(?:\/(events|turn|stop|approve|compact|export))?$/);
+      const saChat = url.pathname.match(/^\/api\/super-agent\/chats\/([^/]+)(?:\/(events|turn|stop|approve|compact|export|model))?$/);
       if (saChat) {
         const [, id, action] = saChat;
         // A cloud turn left running by a restart is picked up by the first request for its conversation.
@@ -1541,6 +1541,11 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           if (action === 'turn') {
             return json(res, 200, {
               conversation: await superAgent.start(id, data, superAgentRuntime()),
+            });
+          }
+          if (action === 'model') {
+            return json(res, 200, {
+              conversation: await superAgent.switchModel(id, data, superAgentRuntime()),
             });
           }
           if (action === 'stop') return json(res, 200, { conversation: await superAgent.stop(id, undefined, 'cancelled', { userCancelled: true }) });

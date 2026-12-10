@@ -479,6 +479,17 @@ export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput
   return res;
 }
 
+export async function switchSuperAgentChatModel(id: string, model: string, requestId?: string) {
+  invalidateChatListCache();
+  const res = await saRequest<{ conversation: SuperAgentChat }>(
+    `/chats/${encodeURIComponent(id)}/model`,
+    'POST',
+    { model, ...(requestId ? { requestId } : {}) },
+  );
+  if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
+  return res;
+}
+
 export async function enqueueSuperAgentMessage(id: string, input: SuperAgentTurnInput) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/queue`, 'POST', input);

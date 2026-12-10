@@ -312,18 +312,24 @@ export class CloudTurnError extends Error {
   }
 }
 
-export type CloudTurnChat = { runtimeId?: string; model?: string; threadId?: string };
+export type CloudTurnChat = {
+  runtimeId?: string;
+  model?: string;
+  threadId?: string;
+  remote?: { session?: { modelProvider: string; modelId: string } };
+};
 export type CloudTurnInput = { runtimeId?: unknown; model?: unknown };
 
 /**
- * Decides which cloud model a turn uses (OPEND-5964).
+ * Decides which cloud model a turn uses (OPEND-5964, OPEND-6402).
  *
  * - Only Pilot runs in the cloud. A request for this computer is moved to Pilot; a bridge machine or
  *   another service is refused with 403.
- * - Once the conversation has a Pilot session (`threadId`), its model is fixed: a different model is
- *   refused with 400 and the user starts a new conversation instead.
- * - Otherwise the requested model must be in the cloud model list; `default` becomes Pilot's default
- *   model, so the conversation records the model it actually uses.
+ * - Once the conversation has a Pilot session (`threadId`), an automatic request (`default` or omitted)
+ *   keeps the conversation's model. When the target model differs from the session's recorded model (or
+ *   another explicit model is requested), it is validated against the caller's cloud model list.
+ * - Before a session exists, the requested model must be in the cloud model list; `default` becomes
+ *   Pilot's default model, so the conversation records the model it actually uses.
  *
  * Returns the `<provider>/<id>` value to store on the conversation.
  */
@@ -340,10 +346,20 @@ export async function resolveCloudTurnModel(
   const requested = typeof input.model === 'string' ? input.model.trim() : '';
   const explicit = requested && requested !== 'default' ? requested : '';
   if (chat.threadId && chat.model) {
-    if (explicit && explicit !== chat.model) {
-      throw new CloudTurnError(400, 'MODEL_LOCKED', 'This conversation keeps its model. Start a new conversation to use another model.');
+    const sessionModel = chat.remote?.session
+      ? `${chat.remote.session.modelProvider}/${chat.remote.session.modelId}`
+      : undefined;
+    const target = explicit || chat.model;
+    if (target === (sessionModel ?? chat.model)) {
+      return target;
     }
-    return chat.model;
+    const models = await loadModels();
+    if (!models?.length) {
+      throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
+    }
+    const model = models.find(item => item.value === target);
+    if (model) return model.value;
+    throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
   }
   const models = await loadModels();
   if (!models?.length) {

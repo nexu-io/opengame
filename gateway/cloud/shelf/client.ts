@@ -97,6 +97,35 @@ export function verifyShelfRevision(expected: string | undefined, actual: string
   if (expected && expected !== actual) throw new (loadShelfSdk().ShelfError)('unavailable', 'Shelf did not return the requested revision.');
 }
 
+/** A file recorded at a revision, with the etag it had there when known. */
+export type RecordedShelfFile = { projectId: string; path: string; revision?: string; etag?: string };
+
+/**
+ * Reads a file at the revision it was recorded at (OPEND-6655). Shelf prunes old revisions of a busy project, so when
+ * that revision is gone and the file at the latest revision still has the recorded etag (the same bytes), the latest
+ * revision is read instead. Without a recorded etag, or when the file changed since, the not-found error stands.
+ * The result names the revision actually read, so further range reads of the same file can stay on it.
+ */
+export async function readRecordedShelfFile(
+  client: Pick<ShelfClient, 'read'>,
+  file: RecordedShelfFile,
+  range?: string,
+): Promise<Awaited<ReturnType<ShelfClient['read']>>> {
+  const { projectId, path, revision, etag } = file;
+  try {
+    return await client.read({ projectId, path, ...(revision ? { revision } : {}), ...(range ? { range } : {}) });
+  } catch (error) {
+    const { ShelfError } = loadShelfSdk();
+    if (!revision || !etag || !(error instanceof ShelfError) || error.code !== 'not_found') throw error;
+    const latest = await client.read({ projectId, path, ...(range ? { range } : {}) }).catch((fallback: unknown) => {
+      // A file deleted since keeps the original not-found; any other failure (Shelf unavailable) is reported as it is.
+      throw fallback instanceof ShelfError && fallback.code === 'not_found' ? error : fallback;
+    });
+    if (latest.status === 'ok' && latest.etag === etag) return latest;
+    throw error;
+  }
+}
+
 /** Every file of a project, across list pages, sorted by path. */
 export async function listShelfFiles(client: Pick<ShelfClient, 'list'>, projectId: string, signal?: AbortSignal, revision?: string, prefix?: string): Promise<ShelfFileEntry[]> {
   return (await listShelfFilesAt(client, projectId, signal, revision, prefix)).files;

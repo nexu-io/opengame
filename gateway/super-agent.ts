@@ -194,7 +194,7 @@ import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgent
 import { agentRuntimesFor, deploymentMode, isLocalDirectEnabled, resolvePublicOrigin } from './agent-runtimes.ts';
 import { clientDirectory } from './client-directory.ts';
 import { dataDirKey } from '../shared/cloud-data-dir.ts';
-import type { PilotAccess, PilotGrantLease } from './cloud/pilot/authorization.ts';
+import { withPilotGrant, type PilotAccess, type PilotGrantLease } from './cloud/pilot/authorization.ts';
 import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
 import {
   createPilotClient,
@@ -202,7 +202,21 @@ import {
 } from './cloud/pilot/client.ts';
 import { pilotGameAssetPlayUrl, type PilotMediaJobUpdate } from './cloud/pilot/events.ts';
 import { publishTurnAttachment, type PilotGame } from './cloud/pilot/input.ts';
-import { CloudTurnError, cloudModelAcceptsImages, listGrantedCloudModels, resolveCloudTurnModel, splitModelValue } from './cloud/pilot/models.ts';
+import {
+  CloudTurnError,
+  cloudModelAcceptsImages,
+  listCloudModels,
+  listGrantedCloudModels,
+  listPublicCloudModels,
+  resolveCloudTurnModel,
+  splitModelValue,
+  type CloudModel,
+} from './cloud/pilot/models.ts';
+import {
+  applyPilotModelSettings,
+  PILOT_MODEL_SWITCH_MESSAGES,
+  PILOT_SETTINGS_DEADLINE_MS,
+} from './cloud/pilot/settings.ts';
 import { conversationDigest } from './conversation-digest.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
 import {
@@ -252,6 +266,7 @@ import {
   VALID_PILOT_SKILLS_VERSION,
   type PilotProjectMount,
   type PilotSessions,
+  type PilotSessionsClient,
 } from './cloud/pilot/sessions.ts';
 import type { ChatProjectRecord } from '../src/contracts/agent-chat-projects.ts';
 import { AgentConnectionClosedError, AssetAgentRpc, codexAppServerArgs } from './asset-chat.ts';
@@ -427,6 +442,8 @@ interface ActiveSuperAgentChat {
   mutatedDesignIds?: Set<string>;
   touchedMotionIds?: Set<string>;
   writtenGameCodeIds?: Set<string>;
+  /** Games whose files were delivered in an earlier turn but could not be validated yet (OPEND-6782). */
+  revalidateGameIds?: Set<string>;
   wroteGameFilesIds?: Set<string>;
   deliveredGameRevisions?: Map<string, string>;
   carriedDraftGameId?: string;
@@ -1472,6 +1489,7 @@ function validateTurnInput(
 function queuedItemToTurnInput(
   item: SuperAgentQueuedMessage,
   followUpBehavior?: SuperAgentFollowUpMode,
+  options?: { omitModel?: boolean },
 ): SuperAgentTurnInput {
   return {
     requestId: item.requestId,
@@ -1481,7 +1499,7 @@ function queuedItemToTurnInput(
     ...(item.workingDir ? { workingDir: item.workingDir } : {}),
     ...(item.runtimeId ? { runtimeId: item.runtimeId } : {}),
     ...(item.engine ? { engine: item.engine } : {}),
-    ...(item.model ? { model: item.model } : {}),
+    ...(!options?.omitModel && item.model ? { model: item.model } : {}),
     ...(item.reasoning ? { reasoning: item.reasoning } : {}),
     ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
     ...(item.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: item.paidGenerationPolicy } : {}),
@@ -2856,6 +2874,8 @@ export class SuperAgentConversations {
   private readonly bootedAt = Date.now();
   /** Conversations being created for a request ID, so concurrent resends share one creation. */
   private readonly creatingChats = new Map<string, Promise<SuperAgentChat>>();
+  /** Serializes concurrent model switches per conversation so sequence numbers and records stay ordered. */
+  private readonly modelSwitches = new Map<string, Promise<unknown>>();
   readonly options: {
     resolve?: (bin: string) => Promise<string | null>;
     resolveAgent?: (bin: string) => Promise<string | null>;
@@ -2874,6 +2894,10 @@ export class SuperAgentConversations {
     pilotSessions?: PilotSessions;
     /** How long Stop waits for Pilot's answer; defaults to `PILOT_STOP_CONFIRM_MS`. */
     pilotStopConfirmMs?: number;
+    /** How long a mid-turn `updateSettings` call waits for Pilot; defaults to `PILOT_SETTINGS_DEADLINE_MS`. */
+    pilotSettingsDeadlineMs?: number;
+    /** Overrides cloud model catalog lookup for idle model switches (for tests). */
+    loadCloudModels?: () => Promise<CloudModel[] | null>;
     /** The first delay before a failed conversation save of a running turn is retried; tests shorten it. */
     turnSaveRetryMs?: number;
     /**
@@ -2935,14 +2959,18 @@ export class SuperAgentConversations {
   private async requestRemoteChatControl(
     id: string,
     command: Parameters<SuperAgentOwnerCluster['requestChatControl']>[1],
+    timeoutMs?: number,
   ): Promise<SuperAgentControlResult | null> {
     if (!this.cluster) return null;
     if (command.kind === 'stop') {
       return this.cluster.requestChatControl(id, command, this.remoteStopControlTimeoutMs());
     }
-    let ack = await this.cluster.requestChatControl(id, command);
+    if (command.kind === 'switch-model') {
+      return this.cluster.requestChatControl(id, command, timeoutMs);
+    }
+    let ack = await this.cluster.requestChatControl(id, command, timeoutMs);
     if (!ack && await this.turns.heldElsewhere(id)) {
-      ack = await this.cluster.requestChatControl(id, command);
+      ack = await this.cluster.requestChatControl(id, command, timeoutMs);
     }
     return ack;
   }
@@ -2994,6 +3022,32 @@ export class SuperAgentConversations {
       if (command.kind === 'approve') {
         if (!ownsActive) return { ok: false, message: 'Approval is no longer pending' };
         const chat = await this.answer(id, command.approvalId, command.accepted, command.alwaysAllow);
+        return { ok: true, chat: chat as unknown as StoredChat };
+      }
+
+      if (command.kind === 'switch-model') {
+        let targetActive = ownsActive ? active : undefined;
+        if (!targetActive && ownsPreparing) {
+          for (let i = 0; i < 40 && this.preparingHoldTokens.get(id) === holdToken; i += 1) {
+            const candidate = this.active.get(id);
+            if (candidate?.holdToken === holdToken) {
+              targetActive = candidate;
+              break;
+            }
+            await delay(25);
+          }
+        }
+        if (!targetActive || targetActive.stopped || targetActive.runtimeId !== PILOT_RUNTIME_ID) {
+          return {
+            ok: false,
+            status: 503,
+            code: 'TURN_CONTROL_UNAVAILABLE',
+            message: 'Could not reach the running conversation right now. Try again in a moment.',
+          };
+        }
+        const chat = await this.runSerializedModelSwitch(id, () =>
+          this.switchModelOnActive(targetActive!, command.model, command.requestId),
+        );
         return { ok: true, chat: chat as unknown as StoredChat };
       }
 
@@ -3880,6 +3934,245 @@ export class SuperAgentConversations {
     return this.changeChat(id, chat => this.applyUpdate(chat, patch));
   }
 
+  private runSerializedModelSwitch<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.modelSwitches.get(id) ?? Promise.resolve();
+    const run = previous.then(task);
+    const cleanup = () => {
+      if (this.modelSwitches.get(id) === tail) this.modelSwitches.delete(id);
+    };
+    const tail = run.then(cleanup, cleanup);
+    this.modelSwitches.set(id, tail);
+    return run;
+  }
+
+  private async loadIdleCloudModels(runtime?: SuperAgentRuntimeContext): Promise<CloudModel[] | null> {
+    if (this.options.loadCloudModels) return this.options.loadCloudModels();
+    if (runtime?.pilotAccess) {
+      return withPilotGrant(runtime.pilotAccess, listGrantedCloudModels);
+    }
+    const staticTicket = Boolean(process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim());
+    return staticTicket ? listCloudModels() : listPublicCloudModels();
+  }
+
+  /**
+   * Switches a cloud conversation's model (OPEND-6402).
+   *
+   * - When no Pilot turn is running, checks the cloud model catalog and updates `chat.model` only;
+   *   the next turn delivers the new model to Pilot and checks entitlement with that turn's grant.
+   * - When a Pilot turn is running (here or on another replica), uses that turn's grant to call
+   *   Pilot `updateSettings` with a persisted request ID (`og-model:<chatId>:<seq>`), and updates
+   *   `chat.model` and `chat.remote.session` only after Pilot accepts it.
+   */
+  async switchModel(
+    id: string,
+    input: { model?: unknown; requestId?: unknown },
+    runtime?: SuperAgentRuntimeContext,
+  ): Promise<SuperAgentChat> {
+    if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
+    if (deploymentMode() !== 'cloud') {
+      throw new CloudTurnError(400, 'RUNTIME_NOT_AVAILABLE', 'Only cloud models are available here. Choose a cloud model.');
+    }
+    const rawModel = typeof input?.model === 'string' ? input.model.trim() : '';
+    const parsed = rawModel && rawModel !== 'default' ? splitModelValue(rawModel) : null;
+    if (!parsed) {
+      throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
+    }
+    let clientRequestId: string | undefined;
+    if (input?.requestId !== undefined) {
+      if (!isClientRequestId(input.requestId)) throw new Error('Invalid requestId');
+      clientRequestId = input.requestId;
+    }
+    const targetModel = `${parsed.provider}/${parsed.id}`;
+
+    return this.runSerializedModelSwitch(id, () => this.performSwitchModel(id, targetModel, clientRequestId, runtime));
+  }
+
+  private async performSwitchModel(
+    id: string,
+    targetModel: string,
+    clientRequestId: string | undefined,
+    runtime: SuperAgentRuntimeContext | undefined,
+  ): Promise<SuperAgentChat> {
+    const RetrySwitch = Symbol('retry-switch');
+
+    for (let round = 0; round < 2; round += 1) {
+      if (!this.active.has(id) && (this.preparingHoldTokens.has(id) || this.starting.has(id))) {
+        for (let i = 0; i < 40 && !this.active.has(id) && (this.preparingHoldTokens.has(id) || this.starting.has(id)); i += 1) {
+          await delay(25);
+        }
+      }
+      const active = this.active.get(id);
+      if (active && !active.stopped && active.runtimeId === PILOT_RUNTIME_ID) {
+        return this.switchModelOnActive(active, targetModel, clientRequestId);
+      }
+      if (this.preparingHoldTokens.has(id) || this.starting.has(id)) {
+        throw new CloudTurnError(
+          503,
+          'TURN_CONTROL_UNAVAILABLE',
+          'Could not reach the running conversation right now. Try again in a moment.',
+        );
+      }
+
+      if (await this.turns.heldElsewhere(id)) {
+        if (!this.cluster) {
+          throw new CloudTurnError(
+            503,
+            'TURN_CONTROL_UNAVAILABLE',
+            'Could not reach the running conversation right now. Try again in a moment.',
+          );
+        }
+        const ack = await this.requestRemoteChatControl(
+          id,
+          { kind: 'switch-model', model: targetModel, ...(clientRequestId ? { requestId: clientRequestId } : {}) },
+          (this.options.pilotSettingsDeadlineMs ?? PILOT_SETTINGS_DEADLINE_MS) + 2_000,
+        );
+        if (ack && !ack.ok) throw this.controlResultError(ack);
+        if (ack?.ok && ack.chat) {
+          return this.prepareStoredChat(structuredClone(ack.chat as unknown as SuperAgentChat), true);
+        }
+        if (await this.turns.heldElsewhere(id)) {
+          throw new CloudTurnError(
+            503,
+            'TURN_CONTROL_UNAVAILABLE',
+            'Could not reach the running conversation right now. Try again in a moment.',
+          );
+        }
+      }
+
+      const current = await this.get(id);
+      if (pilotTurnResumable(current)) {
+        if (runtime) {
+          this.pilotResumeRetryAt.delete(id);
+          await this.resumePilot(id, runtime);
+        }
+        const resumed = this.active.get(id);
+        if (resumed && !resumed.stopped && resumed.runtimeId === PILOT_RUNTIME_ID) {
+          return this.switchModelOnActive(resumed, targetModel, clientRequestId);
+        }
+        throw new CloudTurnError(
+          503,
+          'TURN_CONTROL_UNAVAILABLE',
+          'Could not reach the running conversation right now. Try again in a moment.',
+        );
+      }
+
+      const models = await this.loadIdleCloudModels(runtime);
+      if (!models?.length) {
+        throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
+      }
+      if (!models.some(item => item.value === targetModel)) {
+        throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
+      }
+
+      try {
+        return await this.changeChat(id, (chat, live) => {
+          if (
+            (live && !live.stopped && live.runtimeId === PILOT_RUNTIME_ID) ||
+            this.preparingHoldTokens.has(id) ||
+            this.starting.has(id) ||
+            pilotTurnResumable(chat)
+          ) {
+            throw RetrySwitch;
+          }
+          const hadPending = Boolean(chat.remote?.modelSwitch?.pending);
+          if (chat.model === targetModel && !hadPending) return false;
+          chat.model = targetModel;
+          if (chat.remote?.modelSwitch?.pending) {
+            delete chat.remote.modelSwitch.pending;
+          }
+        });
+      } catch (error) {
+        if (error === RetrySwitch) {
+          if (round === 0) continue;
+          break;
+        }
+        throw error;
+      }
+    }
+
+    throw new CloudTurnError(
+      503,
+      'TURN_CONTROL_UNAVAILABLE',
+      'Could not reach the running conversation right now. Try again in a moment.',
+    );
+  }
+
+  private async switchModelOnActive(
+    active: ActiveSuperAgentChat,
+    targetModel: string,
+    clientRequestId?: string,
+  ): Promise<SuperAgentChat> {
+    const id = active.chat.id;
+    const parsed = splitModelValue(targetModel);
+    if (!parsed) {
+      throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
+    }
+    const sessionId = active.chat.remote?.activeInput?.sessionId ?? active.chat.threadId;
+    if (!sessionId) {
+      throw new CloudTurnError(503, 'PILOT_UNAVAILABLE', PILOT_MESSAGES.temporarilyUnavailable);
+    }
+    const recorded = active.chat.remote?.session;
+    if (
+      active.chat.model === targetModel
+      && (!recorded || (recorded.modelProvider === parsed.provider && recorded.modelId === parsed.id))
+      && !active.chat.remote?.modelSwitch?.pending
+    ) {
+      return structuredClone(active.chat);
+    }
+    let client: PilotSessionsClient;
+    try {
+      client = this.pilotSessionsFor(active).createPilotClient(active);
+    } catch {
+      throw new CloudTurnError(503, 'PILOT_UNAVAILABLE', PILOT_MODEL_SWITCH_MESSAGES.unavailable);
+    }
+    let committedChat: SuperAgentChat | undefined;
+    await applyPilotModelSettings({
+      chat: active.chat,
+      sessionId,
+      model: parsed,
+      client,
+      clientRequestId,
+      deadlineMs: this.options.pilotSettingsDeadlineMs,
+      log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
+      persist: async phase => {
+        const liveHere = !active.stopped && !active.deleted && this.active.get(id) === active;
+        if (liveHere) {
+          const saved = await this.persist(active, true);
+          if (saved === 'saved') return;
+          if (saved === 'failed') {
+            if (phase === 'before') throw conversationSaveFailed();
+            if (!active.stopped && !active.deleted) return;
+          }
+        }
+        if (phase === 'before') {
+          throw new CloudTurnError(
+            503,
+            'TURN_CONTROL_UNAVAILABLE',
+            'Could not reach the running conversation right now. Try again in a moment.',
+          );
+        }
+        if (phase === 'commit') {
+          committedChat = await this.changeChat(id, stored => {
+            stored.model = targetModel;
+            if (stored.remote?.session) {
+              stored.remote.session.modelProvider = parsed.provider;
+              stored.remote.session.modelId = parsed.id;
+            }
+            if (stored.remote?.modelSwitch) {
+              delete stored.remote.modelSwitch.pending;
+            }
+          });
+          return;
+        }
+        await this.changeChat(id, stored => {
+          if (!stored.remote?.modelSwitch?.pending) return false;
+          delete stored.remote.modelSwitch.pending;
+        });
+      },
+    });
+    return committedChat ?? structuredClone(active.chat);
+  }
+
   private async applyUpdate(chat: SuperAgentChat, patch: Parameters<SuperAgentConversations['update']>[1]): Promise<void> {
     const normalizedPatchIntent = patch.intent !== undefined ? normalizeSuperAgentIntent(patch.intent) : undefined;
     if (patch.title !== undefined) {
@@ -4362,6 +4655,26 @@ export class SuperAgentConversations {
       note: 'The user explicitly @-mentioned these prior Super Agent conversations as read-only reference context for the current task.',
       conversations: digests,
     }, null, 2)}\n</openmotion-referenced-conversations>`;
+  }
+
+  /**
+   * Removes the cards of a game (`game:<id>` and `game:<id>@<revision>`) that `drop` selects, and points the open
+   * artifact at `replacementId` when it showed one of them (OPEND-6782).
+   */
+  private dropGameCards(active: ActiveSuperAgentChat, gameId: string, drop: (item: SuperAgentArtifact) => boolean, replacementId: string | undefined) {
+    const dropped = new Set(active.chat.artifacts
+      .filter(item => (item.id === `game:${gameId}` || item.id.startsWith(`game:${gameId}@`)) && drop(item))
+      .map(item => item.id));
+    if (!dropped.size) return;
+    active.chat.artifacts = active.chat.artifacts.filter(item => !dropped.has(item.id));
+    for (const id of dropped) {
+      active.presentedArtifactIds?.delete(id);
+      active.turnArtifactIds?.delete(id);
+    }
+    if (active.chat.activeArtifactId && dropped.has(active.chat.activeArtifactId)) {
+      if (replacementId) active.chat.activeArtifactId = replacementId;
+      else delete active.chat.activeArtifactId;
+    }
   }
 
   private upsertTurnArtifact(
@@ -5589,6 +5902,7 @@ export class SuperAgentConversations {
           throw new Error('Queue limit reached (max 50 messages)');
         }
         const now = Date.now();
+        const isCloudMode = deploymentMode() === 'cloud';
         const trimmedModel = typeof input.model === 'string' ? input.model.trim() : undefined;
         const trimmedReasoning = typeof input.reasoning === 'string' ? input.reasoning.trim() : undefined;
         const trimmedDir = clientDirectory(input.workingDir);
@@ -5601,7 +5915,7 @@ export class SuperAgentConversations {
           ...(trimmedDir ? { workingDir: trimmedDir } : {}),
           ...(input.runtimeId?.trim() ? { runtimeId: input.runtimeId.trim() } : {}),
           ...(input.engine ? { engine: input.engine } : {}),
-          ...(trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
+          ...(!isCloudMode && trimmedModel && trimmedModel !== 'default' ? { model: trimmedModel } : {}),
           ...(trimmedReasoning && trimmedReasoning !== 'default' ? { reasoning: trimmedReasoning } : {}),
           ...(input.permissionMode === 'on-request' || input.permissionMode === 'auto' ? { permissionMode: input.permissionMode } : {}),
           ...(input.paidGenerationPolicy !== undefined ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
@@ -5700,7 +6014,9 @@ export class SuperAgentConversations {
         if (patch.engine) item.engine = patch.engine;
         else delete item.engine;
       }
-      if (patch.model !== undefined) {
+      if (deploymentMode() === 'cloud') {
+        delete item.model;
+      } else if (patch.model !== undefined) {
         const trimmedModel = patch.model.trim();
         if (trimmedModel && trimmedModel !== 'default') item.model = trimmedModel;
         else delete item.model;
@@ -5765,7 +6081,12 @@ export class SuperAgentConversations {
     const chat = live ? live.chat : await this.get(id);
     const item = chat.queuedMessages?.find(entry => entry.id === queueId);
     if (!item) throw new Error('Queued message is no longer pending');
-    return await this.start(id, queuedItemToTurnInput(item, 'steer'), runtime, { consumeQueuedId: queueId });
+    return await this.start(
+      id,
+      queuedItemToTurnInput(item, 'steer', { omitModel: deploymentMode() === 'cloud' }),
+      runtime,
+      { consumeQueuedId: queueId },
+    );
   }
 
   private async drainNextQueued(id: string, runtime: SuperAgentRuntimeContext): Promise<void> {
@@ -5785,7 +6106,12 @@ export class SuperAgentConversations {
       if (runtime.pilotAccess && !pilotAccess) {
         throw new CloudTurnError(401, 'AMR_SESSION_REQUIRED', 'Send the queued message again from an active session.');
       }
-      await this.start(id, queuedItemToTurnInput(next), { ...runtime, pilotAccess }, { consumeQueuedId: next.id });
+      await this.start(
+        id,
+        queuedItemToTurnInput(next, undefined, { omitModel: deploymentMode() === 'cloud' }),
+        { ...runtime, pilotAccess },
+        { consumeQueuedId: next.id },
+      );
     } catch (error) {
       if (!this.active.has(id)) {
         await this.changeChat(id, (current, live) => {
@@ -7749,8 +8075,8 @@ export class SuperAgentConversations {
 
   /**
    * After a completed Pilot turn, compares the game's Shelf files with the last delivery (OPEND-6092). A
-   * playable change marks the game as written this turn, so ending the turn sets it ready and shows the
-   * delivery card through the same path local Agents use.
+   * playable change marks the game as written this turn, so ending the turn validates the delivered revision and,
+   * when it passes, sets the game ready and shows the delivery card through the same path local Agents use.
    */
   private async deliverPilotGame(active: ActiveSuperAgentChat, gameId: string, selection?: SuperAgentResourceAttachment, revision?: string) {
     const bridge = getCloudTrackingBridge(this.store.directory);
@@ -7792,6 +8118,15 @@ export class SuperAgentConversations {
     });
     if (result === 'delivered') {
       (active.writtenGameCodeIds ??= new Set()).add(gameId);
+      return;
+    }
+    if (result === 'unchanged') {
+      // Files delivered earlier whose validation could not run yet are checked again at the end of this turn.
+      const game = await gameProjectsFor(this.store.directory).get(gameId).catch(() => null);
+      if (game?.source === 'mine' && (game.status === 'draft' || game.status === 'building') && game.deliveredShelfRevision) {
+        (active.deliveredGameRevisions ??= new Map()).set(gameId, game.deliveredShelfRevision);
+        (active.revalidateGameIds ??= new Set()).add(gameId);
+      }
       return;
     }
     if (result === 'unreadable' || result === 'no-entry') {
@@ -11387,9 +11722,28 @@ export class SuperAgentConversations {
       // Only consider games actually mutated during this turn; read-only lookups must not populate turnArtifactIds or set game_ready_after_turn.
       const candidateGameIds = new Set<string>([
         ...(active.writtenGameCodeIds ?? []),
+        ...(active.revalidateGameIds ?? []),
         ...(active.mutatedGameIds ?? []),
       ]);
-      for (const gameId of candidateGameIds) {
+      // A game duplicated this turn from a game that was not ready replaces it (OPEND-6782). The deepest duplicates
+      // are settled first, and a game that is still not ready while a duplicate made from it (directly or through
+      // further duplicates) is gets no card and loses this turn's unfinished cards.
+      const turnGames = new Map<string, Awaited<ReturnType<typeof games.get>> | null>();
+      for (const gameId of candidateGameIds) turnGames.set(gameId, await games.get(gameId).catch(() => null));
+      const copiedFrom = (gameId: string) => {
+        const card = turnGames.get(gameId);
+        const source = card?.remixOf;
+        const createdThisTurn = Date.parse(card?.createdAt ?? '') >= active.turnStartedAt;
+        return source && source !== gameId && turnGames.has(source) && createdThisTurn ? source : undefined;
+      };
+      const sourcesOf = (gameId: string) => {
+        const sources: string[] = [];
+        for (let source = copiedFrom(gameId); source && !sources.includes(source); source = copiedFrom(source)) sources.push(source);
+        return sources;
+      };
+      const readyGameIds = new Set<string>();
+      let deliveryUnreadable = false;
+      for (const gameId of [...candidateGameIds].sort((a, b) => sourcesOf(b).length - sourcesOf(a).length)) {
         const deliveredRevision = active.deliveredGameRevisions?.get(gameId);
         const latestForGame = [...active.chat.artifacts]
           .reverse()
@@ -11404,17 +11758,32 @@ export class SuperAgentConversations {
         const wroteToDeliveredGame = wroteAnyFiles && latestForGame
           && (latestForGame.buildPhase !== 'building' || latestForGame.presentedAt !== undefined);
         if ((isTimeout || malformedDeepSeekTurn) && !wroteRunnable && !presentedForGameThisTurn && !wroteToDeliveredGame) continue;
-        let game = await games.get(gameId).catch(() => null);
+        let game = turnGames.get(gameId);
         if (!game) continue;
-        // Gate auto-promotion from `draft`/`building` -> `ready` across ALL engines (Codex, Claude, DeepSeek, timeouts):
-        // require passing server-side validation and reject unmodified starter kits, while preserving games that are
-        // already `ready`/`published` (including Fast Path built-in template remixes or explicit set_status("ready")).
-        if (game.source === 'mine' && (game.status === 'building' || game.status === 'draft') && (wroteRunnable || presentedForGameThisTurn || wroteToDeliveredGame)) {
-          const validation = await games.validate(gameId).catch(() => null);
-          const isUnmodifiedStarter = Boolean(validation?.warnings?.some(warning => warning.includes('still equals the starter kit')))
-            || await games.isUntouchedDraft(gameId).catch(() => false);
-          if (!validation?.passed || isUnmodifiedStarter) continue;
-          game = await games.status(gameId, 'ready').catch(() => game);
+        const notReady = game.source === 'mine' && (game.status === 'building' || game.status === 'draft');
+        const replacement = notReady ? [...readyGameIds].find(id => sourcesOf(id).includes(gameId)) : undefined;
+        if (replacement) {
+          const replacementCard = [...active.chat.artifacts].reverse()
+            .find(item => item.kind === 'game-project' && item.projectId === replacement);
+          this.dropGameCards(active, gameId, item => (item.buildPhase === 'building' || item.buildPhase === 'playable_preview')
+            && (item.presentedAt === undefined || Boolean(active.turnArtifactIds?.has(item.id) || active.presentedArtifactIds?.has(item.id))),
+          replacementCard?.id);
+          continue;
+        }
+        // Gate auto-promotion from `draft`/`building` -> `ready` across ALL engines (Codex, Claude, DeepSeek, Pilot,
+        // timeouts): require passing server-side validation of the delivered files and reject unmodified starter kits,
+        // while preserving games that are already `ready`/`published` (including Fast Path built-in template remixes
+        // or explicit set_status("ready")).
+        const revalidate = Boolean(active.revalidateGameIds?.has(gameId));
+        if (notReady && (wroteRunnable || revalidate || presentedForGameThisTurn || wroteToDeliveredGame)) {
+          const current = game;
+          game = await games.promoteIfValid(gameId, deliveredRevision).catch(error => {
+            // The files could not be read: the game stays unready, and the next completed turn checks it again.
+            console.warn('[super-agent] Could not validate the delivered game', { gameId, error: (error as Error)?.message });
+            deliveryUnreadable = true;
+            return current;
+          });
+          if (game.status !== 'ready' && game.status !== 'published') continue;
         }
         const pinnedRevision = deliveredRevision ?? (
           game.source === 'mine' && game.shelfProjectId
@@ -11425,6 +11794,7 @@ export class SuperAgentConversations {
         const existing = active.chat.artifacts.find(item => item.id === artifactId);
         const alreadyPresentedThisTurn = Boolean(active.presentedArtifactIds?.has(artifactId));
         const isReady = game.status === 'ready' || game.status === 'published';
+        if (isReady) readyGameIds.add(gameId);
         const updatedThisTurn = Boolean(active.turnArtifactIds?.has(artifactId));
         if (isReady && (wroteRunnable || wroteAnyFiles || presentedForGameThisTurn || updatedThisTurn)) {
           gameReadyAfterTurn = true;
@@ -11441,6 +11811,7 @@ export class SuperAgentConversations {
           ...(pinnedRevision ? { shelfRevision: pinnedRevision } : {}),
         }).catch(() => null);
         if (artifact) {
+          this.dropGameCards(active, gameId, item => item.id !== artifact.id && item.buildPhase === 'building' && item.presentedAt === undefined, artifact.id);
           if (pinnedRevision) {
             // Drop any mutable unversioned `game:<id>` card created earlier in this turn (e.g. a
             // building stage placeholder) so this turn resolves to a single pinned revision card.
@@ -11471,6 +11842,14 @@ export class SuperAgentConversations {
           }
           gameReadyAfterTurn = true;
         }
+      }
+      // Only Pilot turns check delivered files again next turn, and the notice is shown once per turn.
+      const unreadableShown = active.chat.messages.some(message => message.text === PILOT_DELIVERY_NOTICES.unreadable
+        && (message.createdAt ?? 0) >= active.turnStartedAt);
+      if (deliveryUnreadable && active.runtimeId === 'pilot' && !unreadableShown) {
+        active.chat.messages.push({
+          id: randomUUID(), role: 'assistant', text: PILOT_DELIVERY_NOTICES.unreadable, createdAt: Date.now(), status: 'completed',
+        });
       }
     }
     if (!gameReadyAfterTurn && active.turnArtifactIds?.size && active.mutatedGameIds?.size) {

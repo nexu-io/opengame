@@ -21,6 +21,7 @@ export interface SuperAgentStreamPacket {
 export type SuperAgentControlCommand =
   | { kind: 'stop'; skipAutoDequeue?: boolean; userCancelled?: boolean }
   | { kind: 'approve'; approvalId: string; accepted: boolean; alwaysAllow: boolean }
+  | { kind: 'switch-model'; model: string; requestId?: string }
   | { kind: 'remove' }
   | { kind: 'sync-snapshot' };
 

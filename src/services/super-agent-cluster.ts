@@ -83,7 +83,13 @@ function isControlRequest(value: unknown): value is ControlWireRequest {
     && typeof req.senderId === 'string'
     && typeof req.chatId === 'string'
     && cmd
-    && (cmd.kind === 'stop' || cmd.kind === 'approve' || cmd.kind === 'remove' || cmd.kind === 'sync-snapshot'),
+    && (
+      cmd.kind === 'stop'
+      || cmd.kind === 'approve'
+      || (cmd.kind === 'switch-model' && typeof cmd.model === 'string' && cmd.model.trim().length > 0)
+      || cmd.kind === 'remove'
+      || cmd.kind === 'sync-snapshot'
+    ),
   );
 }
 

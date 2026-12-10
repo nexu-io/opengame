@@ -20,7 +20,7 @@
 import { createHash } from 'node:crypto';
 import type { AttachmentFile, AttachmentLocation, AttachmentStore } from '../../super-agent-attachments.ts';
 import { CloudTurnError } from '../pilot/models.ts';
-import { loadShelfSdk, SHELF_ATTACHMENTS_DIR, type ShelfClient } from './client.ts';
+import { loadShelfSdk, readRecordedShelfFile, SHELF_ATTACHMENTS_DIR, type ShelfClient } from './client.ts';
 import type { LibraryIndexer } from './library-index.ts';
 
 export const ATTACHMENT_MESSAGES = {
@@ -47,7 +47,7 @@ export function attachmentPath(file: AttachmentFile): string {
 type ShelfLocation = { projectId: string; path: string };
 
 /** A file copied into a game's project: where it is (pinned to `revision` when given) and its path under the attachments folder. */
-export type GameAttachmentCopy = { from: ShelfLocation & { revision?: string }; contentType: string; path?: string };
+export type GameAttachmentCopy = { from: ShelfLocation & { revision?: string; etag?: string }; contentType: string; path?: string };
 
 /** Where an attachment stored at `path` of its attachments project is copied in a game's project. */
 export function gameAttachmentPath(path: string): string {
@@ -163,7 +163,7 @@ export function shelfAttachmentStore(input: {
         for (const file of files) {
           const path = gameAttachmentPath(file.path ?? file.from.path);
           if (await client.stat({ projectId: gameProjectId, path })) continue;
-          const result = await client.read(file.from);
+          const result = await readRecordedShelfFile(client, file.from);
           if (result.status !== 'ok') throw new Error('UPLOAD_NOT_FOUND');
           puts.push({ path, body: new Uint8Array(result.body), contentType: file.contentType });
         }

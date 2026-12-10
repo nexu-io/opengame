@@ -85,7 +85,7 @@ export type PilotAttachmentSources = {
    * deployment has no cloud library.
    */
   libraryVersion?(assetId: string, versionId: string): Promise<{
-    filename: string; mimeType: string; sizeBytes: number; shelf: ShelfLocation & { revision: string };
+    filename: string; mimeType: string; sizeBytes: number; shelf: ShelfLocation & { revision: string; etag?: string };
   } | null>;
   /**
    * A catalog entry by its kind and ID, from the catalog the Agent's tools read; null when there is none, and
@@ -262,7 +262,7 @@ function annotationEntry(
  * A stored file of the turn: an upload, an annotation screenshot or a library asset. A library file is pinned to
  * its revision and copied to `target`, so files of different games with the same path never collide.
  */
-type Stored = { shelf: (ShelfLocation & { revision?: string }) | null; mimeType: string; sizeBytes?: number; target?: string };
+type Stored = { shelf: (ShelfLocation & { revision?: string; etag?: string }) | null; mimeType: string; sizeBytes?: number; target?: string };
 
 /** Where a library version's file goes under the game's attachments folder. */
 export function libraryAttachmentPath(assetId: string, versionId: string, filename: string): string {

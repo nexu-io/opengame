@@ -18,7 +18,7 @@ export type PilotDeliveryGames = {
     cover?: string;
     gameplayScreenshots?: readonly string[];
   } | undefined>;
-  /** Records the new digest and, when playable, sets the game ready. */
+  /** Records the new digest and, when playable, the delivered revision. Readiness is left to validation. */
   recordShelfDelivery(
     gameId: string,
     filesDigest: string,

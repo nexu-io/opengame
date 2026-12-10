@@ -70,11 +70,18 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
   let creates = 0;
   const versions = new Map<string, Map<string, Buffer>>();
   let failDelivery = true;
+  let failFileRead = false;
   t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
     if (new URL(url).pathname === `/v1/projects/${binding}/revision`) return Response.json({ revision: head });
     if (new URL(url).pathname === `/v1/projects/${binding}/files`) {
       if (failDelivery) return Response.json({ error: { code: 'unavailable', message: 'Busy' } }, { status: 503 });
       return Response.json(await shelf.list({ projectId: binding }));
+    }
+    if (new URL(url).pathname === `/v1/projects/${binding}/file`) {
+      if (failFileRead) return Response.json({ error: { code: 'unavailable', message: 'Busy' } }, { status: 503 });
+      const query = new URL(url).searchParams;
+      const read = await shelf.read({ projectId: binding, path: query.get('path')!, revision: query.get('revision') ?? undefined });
+      return new Response(read.body, { headers: { ETag: read.etag, 'X-Shelf-Revision': read.revision } });
     }
     assert.equal(String(url), `${shelfOrigin}/v1/projects`);
     assert.equal(init.method, 'POST');
@@ -202,6 +209,11 @@ test('external games use the My Games creation receipt and an atomic, owner-scop
   assert.equal((await studio.get(projectId)).status, 'draft');
   failDelivery = false;
   assert.equal((await studio.get(projectId)).deliveredShelfRevision, undefined);
+  // Files that cannot be read for validation leave the game unready; retrying the same request checks them again.
+  failFileRead = true;
+  await assert.rejects(call(auth, 'opendesign_file_write', write), { code: 'SERVICE_UNAVAILABLE', applied: true });
+  assert.equal((await studio.get(projectId)).status, 'draft');
+  failFileRead = false;
   const saved = await call(auth, 'opendesign_file_write', write);
   assert.equal(saved.versionId, 'r2');
   assert.equal(saved.status, 'ready');

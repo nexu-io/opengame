@@ -899,6 +899,23 @@ export type SuperAgentPilotInput = {
   settledReplies?: number;
 };
 
+/**
+ * Model-switch sequence and in-flight request metadata for Pilot `updateSettings` during a running turn (OPEND-6402).
+ * `pending` is written before calling Pilot and cleared on a terminal answer so retries reuse the same `requestId`.
+ */
+export type SuperAgentPilotModelSwitch = {
+  /** Monotonic model-switch counter within the conversation, starting at 1. */
+  seq: number;
+  /** Set before calling Pilot and cleared once Pilot gives a definitive answer. */
+  pending?: {
+    requestId: string;
+    sessionId: string;
+    modelProvider: string;
+    modelId: string;
+    clientRequestId?: string;
+  };
+};
+
 /** State of the conversation on the cloud Agent service (Pilot). */
 export type SuperAgentRemoteState = {
   /** The observed playable output of a completed package repair, scoped to its original selection. */
@@ -906,6 +923,8 @@ export type SuperAgentRemoteState = {
   session?: SuperAgentPilotSession;
   /** The turn input Pilot may still be running; cleared once the turn has a known outcome. */
   activeInput?: SuperAgentPilotInput;
+  /** Model switch deduplication state for active-turn Pilot `updateSettings` calls (OPEND-6402). */
+  modelSwitch?: SuperAgentPilotModelSwitch;
   /** The last session event shown in the conversation; the next turn reads events after it. */
   cursor?: { sessionId: string; value: string };
   /** Optional candidate Prism Skills package version pinned for non-production evaluation runs. */
