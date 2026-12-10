@@ -248,11 +248,17 @@ export function ensureLocaleLoaded(locale: Locale): Promise<void> {
   return ensureLocaleNamespaces(locale, I18N_NAMESPACES);
 }
 
-/** Preload all non-English locale dictionaries in one virtual chunk (used in unit/DOM test setup). */
+/** Preload all non-English locale dictionaries (used in unit/DOM test setup). */
 export async function preloadAllLocales(): Promise<void> {
-  const { default: allDictionaries } = await import('virtual:openmotion-i18n/all-locales');
+  await Promise.all(NON_ENGLISH_LOCALES.map(locale => ensureLocaleLoaded(locale)));
+}
+
+/** Hydrate pre-serialized locale dictionaries directly during Vitest per-file setup. */
+export function hydrateAllLocalesForTest(
+  dictionaries: Readonly<Partial<Record<NonEnglishLocale, Readonly<Record<string, Message>>>>>,
+): void {
   for (const locale of NON_ENGLISH_LOCALES) {
-    const dictionary = allDictionaries[locale];
+    const dictionary = dictionaries[locale];
     if (!dictionary) continue;
     loadedDictionaries[locale] = { ...dictionary };
     loadedNamespaces[locale] = new Set(I18N_NAMESPACES);
