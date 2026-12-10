@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
+import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../AccountSettings';
 import { formatBalance, planLabel, quotaShare } from '../BalanceEntry';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
+import { useCloudWebMode } from '../entitlementModalBus';
 import { routeUpgradeClick } from '../upgradeRouting';
+import { isGoOrPlusPlanTier, isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../yearEndFlagships';
 import { evaluateEntitlementRefresh, readAccountPlan, readActiveTemplateAttribution, templateTrackingIds } from '../entitlementAttribution';
+import { peekCachedGateway } from '../gatewayCache';
 import { gatewayRequest } from '../gatewayClient';
 import { reportEntitlementModalClick, reportEntitlementModalView, reportEntitlementRefresh } from '../pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
@@ -17,9 +21,12 @@ import { normalizeHookId } from '../../../../tracking/v2/contract.ts';
 import { notifyProvidersChanged } from '../useProviderDirectory';
 import {
   closeMonetizationGate,
+  defaultGateHookId,
+  notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
   useMonetizationGate,
+  type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
 import './monetizationGate.css';
@@ -34,28 +41,105 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
 }
 
 function hasEntitlementImproved(
+  gateKind: MonetizationGateKind,
   prevPlan: string | undefined,
   prevBalance: number | null,
+  prevQuota: number | null,
   updated: AccountSummary | null | undefined,
 ): boolean {
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
   const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
-  if (planChanged) return true;
-  const nextBalance = parseBalanceNumber(updated.balance);
-  if (prevBalance !== null && nextBalance !== null && nextBalance > prevBalance) return true;
-  return false;
+  const nextPlan = readAccountPlan(updated);
+  switch (gateKind) {
+    case 'plan':
+      return planChanged && planMediaEntitlement(nextPlan) !== 'not-included';
+    case 'resolution':
+      return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
+    case 'concurrency':
+      return planChanged;
+    case 'balance': {
+      if (planChanged) return true;
+      const nextBalance = parseBalanceNumber(updated.balance);
+      if (prevBalance !== null && nextBalance !== null && nextBalance > prevBalance) return true;
+      const nextQuota = quotaShare(updated.quota);
+      return prevQuota !== null && nextQuota !== null && nextQuota > prevQuota;
+    }
+  }
 }
 
-function gateHookId(kind: MonetizationGateRequest['kind']) {
-  if (kind === 'balance') return 'balance_gate_topup' as const;
-  if (kind === 'resolution') return 'studio_res_gate' as const;
-  return 'concurrency_gate_upgrade' as const;
+type GatePresentation = {
+  tone: 'accent' | 'warning' | 'danger';
+  icon: 'sparkling-line' | 'lock-line' | 'flashlight-line' | 'image-line' | 'stack-line';
+  badge: string;
+  title: string;
+  description: string;
+  perksTitle: string;
+  ctaLabel: string;
+};
+
+function describeGatePresentation(
+  gate: MonetizationGateRequest,
+  t: ReturnType<typeof useI18n>['t'],
+): GatePresentation {
+  switch (gate.kind) {
+    case 'plan':
+      return {
+        tone: 'accent',
+        icon: 'sparkling-line',
+        badge: t('Plus and above'),
+        title: t('Upgrade to Plus'),
+        description: t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.'),
+        perksTitle: t('Included with OpenDesign Plus & above'),
+        ctaLabel: t('Upgrade plan'),
+      };
+    case 'balance': {
+      const isPastDue = gate.reason === 'billing_past_due';
+      return {
+        tone: isPastDue ? 'danger' : 'warning',
+        icon: isPastDue ? 'lock-line' : 'flashlight-line',
+        badge: t('OpenGame Credits'),
+        title: isPastDue ? t('Billing needs attention') : t('Credits required to continue'),
+        description: isPastDue
+          ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
+          : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.'),
+        perksTitle: t('Included with OpenDesign Plus & above'),
+        ctaLabel: t('Top up or upgrade'),
+      };
+    }
+    case 'resolution': {
+      const resLabel = gate.resolutionLabel?.toUpperCase() || '2K / 4K';
+      return {
+        tone: 'accent',
+        icon: 'image-line',
+        badge: t('High Resolution'),
+        title: t('Upgrade to unlock {resolution} output', { resolution: resLabel }),
+        description: t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel }),
+        perksTitle: t('Included with OpenDesign Pro & above'),
+        ctaLabel: t('Upgrade plan'),
+      };
+    }
+    case 'concurrency':
+      return {
+        tone: 'warning',
+        icon: 'stack-line',
+        badge: t('Parallel Builds'),
+        title: t('Concurrency limit reached'),
+        description: gate.activeCount != null && gate.limitCount != null
+          ? t('You have {active} of {limit} concurrent tasks running. Wait for a task to finish or upgrade for higher concurrency.', {
+              active: gate.activeCount,
+              limit: gate.limitCount,
+            })
+          : t('Your current plan reached its concurrent task limit. Wait a moment or upgrade for more parallel builds.'),
+        perksTitle: t('Included with OpenDesign Plus & above'),
+        ctaLabel: t('Upgrade plan'),
+      };
+  }
 }
 
 function gateEntrySource(gate: Pick<MonetizationGateRequest, 'kind' | 'reason' | 'hookId'>) {
   if (gate.hookId === 'failure_card_tier_upgrade') return 'opengame_agent_tier_upgrade' as const;
   if (gate.reason === 'billing_past_due' || gate.hookId === 'failure_card_billing_attention') return 'opengame_agent_billing_attention' as const;
-  if (gate.reason === 'plan_not_included') return 'opengame_studio_free_gate' as const;
+  if (gate.kind === 'plan' || gate.reason === 'plan_not_included') return 'opengame_studio_free_gate' as const;
   if (gate.kind === 'balance') return 'opengame_balance_gate' as const;
   if (gate.kind === 'resolution') return 'opengame_resolution_gate' as const;
   return 'opengame_concurrency_gate' as const;
@@ -67,22 +151,25 @@ function gateEntrySource(gate: Pick<MonetizationGateRequest, 'kind' | 'reason' |
  */
 export function MonetizationGateModal() {
   const { locale, t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const gate = useMonetizationGate();
   const { account, refresh } = useAccountSummary({ eager: false });
   const campaign = useBlackFridayActive();
   const entryId = useMemo(() => gate?.entryId ?? newCampaignEntryId(), [gate]);
   const [polling, setPolling] = useState(false);
+  const [pollTimedOut, setPollTimedOut] = useState(false);
   const [checking, setChecking] = useState(false);
   const [recovered, setRecovered] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [retryingResume, setRetryingResume] = useState(false);
 
-  const baselineRef = useRef<{ plan: string | undefined; balance: number | null }>({ plan: undefined, balance: null });
+  const baselineRef = useRef<{ plan: string | undefined; balance: number | null; quota: number | null }>({ plan: undefined, balance: null, quota: null });
   const pollAttemptsRef = useRef(0);
   const checkInFlightRef = useRef(false);
   const lastReturnCheckAtRef = useRef(0);
   const recoveredNotifiedRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
   const activeGateRef = useRef<MonetizationGateRequest | null>(null);
   const reportedGateRef = useRef<MonetizationGateRequest | null>(null);
   activeGateRef.current = gate;
@@ -106,6 +193,7 @@ export function MonetizationGateModal() {
     if (!gate) {
       reportedGateRef.current = null;
       setPolling(false);
+      setPollTimedOut(false);
       setChecking(false);
       setRecovered(false);
       setResumeError(null);
@@ -116,13 +204,14 @@ export function MonetizationGateModal() {
     if (reportedGateRef.current === gate) return;
     reportedGateRef.current = gate;
     setPolling(false);
+    setPollTimedOut(false);
     setRecovered(false);
     setResumeError(null);
     setRetryingResume(false);
     recoveredNotifiedRef.current = false;
     pollAttemptsRef.current = 0;
 
-    const hookId = gate.hookId ?? (gate.reason === 'plan_not_included' ? 'studio_free_gate' : gateHookId(gate.kind));
+    const hookId = gate.hookId ?? (gate.reason === 'plan_not_included' ? 'studio_free_gate' : defaultGateHookId(gate.kind));
     reportEntitlementModalView(gate.pageName ?? 'creative_studio', hookId, {
       ...(gate.studioId ? { studio_id: gate.studioId } : {}),
       ...(gate.modality ? { modality: gate.modality } : {}),
@@ -146,6 +235,7 @@ export function MonetizationGateModal() {
       baselineRef.current = {
         plan: readAccountPlan(summary),
         balance: parseBalanceNumber(summary?.balance),
+        quota: quotaShare(summary?.quota),
       };
     });
   }, [gate, campaign, entryId, refresh]);
@@ -188,13 +278,21 @@ export function MonetizationGateModal() {
     const current = activeGateRef.current;
     if (!current || checkInFlightRef.current) return;
     checkInFlightRef.current = true;
-    const hookId = current.hookId ?? gateHookId(current.kind);
+    const hookId = current.hookId ?? defaultGateHookId(current.kind);
     const pageName = current.pageName ?? 'creative_studio';
     if (!fromPoll) setChecking(true);
     try {
-      const updated = await gatewayRequest<AccountSummary>('settings/account?refresh=true');
+      const updated = cloudWeb
+        ? await refresh(true)
+        : await gatewayRequest<AccountSummary>('settings/account?refresh=true');
       const { billingOk, planChanged } = evaluateEntitlementRefresh(baselineRef.current.plan, updated);
-      const improved = hasEntitlementImproved(baselineRef.current.plan, baselineRef.current.balance, updated);
+      const improved = hasEntitlementImproved(
+        current.kind,
+        baselineRef.current.plan,
+        baselineRef.current.balance,
+        baselineRef.current.quota,
+        updated,
+      );
       const refreshExtra = {
         ...(current.studioId ? { studio_id: current.studioId } : {}),
         ...(current.modality ? { modality: current.modality } : {}),
@@ -203,11 +301,11 @@ export function MonetizationGateModal() {
         reportEntitlementRefresh(pageName, hookId, entryId, billingOk ? 'success' : 'failure', planChanged || improved, refreshExtra);
       }
       if (billingOk) {
-        notifyProvidersChanged();
-        window.dispatchEvent(new Event('motion:account-changed'));
+        notifyEntitlementStateChanged();
       }
       if (improved) {
         setPolling(false);
+        setPollTimedOut(false);
         setRecovered(true);
         if (!recoveredNotifiedRef.current) {
           recoveredNotifiedRef.current = true;
@@ -225,7 +323,7 @@ export function MonetizationGateModal() {
       checkInFlightRef.current = false;
       if (!fromPoll) setChecking(false);
     }
-  }, [entryId, runOnRecovered]);
+  }, [cloudWeb, entryId, refresh, runOnRecovered]);
 
   // 5s background polling after user opens checkout.
   useEffect(() => {
@@ -234,6 +332,7 @@ export function MonetizationGateModal() {
       pollAttemptsRef.current += 1;
       if (pollAttemptsRef.current > MAX_POLL_ATTEMPTS) {
         setPolling(false);
+        setPollTimedOut(true);
         return;
       }
       void checkEntitlementNow(true);
@@ -257,10 +356,11 @@ export function MonetizationGateModal() {
 
   if (!gate) return null;
 
+  const isPlanNotIncluded = gate.kind === 'plan' || (gate.kind === 'balance' && gate.reason === 'plan_not_included');
   const isBalance = gate.kind === 'balance';
   const isResolution = gate.kind === 'resolution';
-  const isPlanNotIncluded = gate.reason === 'plan_not_included';
-  const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : gateHookId(gate.kind));
+  const isPastDue = gate.kind === 'balance' && gate.reason === 'billing_past_due';
+  const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : defaultGateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
   const pricingHref = campaignPricingUrl(locale, source, entryId, {
@@ -269,39 +369,20 @@ export function MonetizationGateModal() {
     modality: gate.modality ?? 'all',
     ...(isPlanNotIncluded ? { recommendedPlan: 'plus' as const } : {}),
   });
-  const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
-  const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
+  const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
+  const isUltra = isUltraPlanTier(accountPlanRaw);
+  const isMax = isMaxPlanTier(accountPlanRaw);
+  const isPro = isProPlanTier(accountPlanRaw);
+  const isGoOrPlus = isGoOrPlusPlanTier(accountPlanRaw);
   const currentPlan = account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
-  const isPastDue = gate.reason === 'billing_past_due';
-  const tone = isPastDue ? 'danger' : (isResolution || isPlanNotIncluded) ? 'accent' : 'warning';
-  const resLabel = gate.resolutionLabel?.toUpperCase() || '2K / 4K';
-
-  const title = isBalance
-    ? isPastDue
-      ? t('Billing needs attention')
-      : isPlanNotIncluded
-        ? t('Upgrade to Plus')
-        : t('Credits required to continue')
-    : isResolution
-      ? t('Upgrade to unlock {resolution} output', { resolution: resLabel })
-      : t('Concurrency limit reached');
-
-  const description = isBalance
-    ? isPastDue
-      ? t('Your OpenDesign billing needs attention before generating new 3D assets, SFX, or game builds.')
-      : isPlanNotIncluded
-        ? t('Your current plan does not include image, video, or audio generation. Upgrade to Plus or above to unlock.')
-        : t('Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating 3D models, game art, SFX, and builds.')
-    : isResolution
-      ? t('{resolution} high-resolution image and video generation requires OpenDesign Pro or above. Your current resolution stays selected until you upgrade.', { resolution: resLabel })
-      : gate.activeCount != null && gate.limitCount != null
-        ? t('Queued ({active} / {limit} concurrent tasks active). Your task continues automatically once a slot opens, or upgrade for higher concurrency.', {
-            active: gate.activeCount,
-            limit: gate.limitCount,
-          })
-        : t('Tasks are queued automatically and will continue once a slot opens. Upgrade for higher concurrency.');
+  const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue;
+  const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t);
+  const title = presentation.title;
+  const description = isUltraTopUpOnly
+    ? t('Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.')
+    : presentation.description;
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
     reportEntitlementModalClick(pageName, 'close_modal', hookId, {
@@ -345,6 +426,7 @@ export function MonetizationGateModal() {
       studioId: gate?.studioId,
       modality: gate?.modality,
       ...(isPlanNotIncluded ? { recommendedPlan: 'plus' as const } : {}),
+      ...(cloudWeb ? { persistAuthContext: true } : {}),
     });
     routeUpgradeClick(event, source, entryId, {
       context: {
@@ -364,6 +446,7 @@ export function MonetizationGateModal() {
         ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
       }),
     });
+    setPollTimedOut(false);
     setPolling(true);
   }
 
@@ -373,65 +456,214 @@ export function MonetizationGateModal() {
       ...(gate?.modality ? { modality: gate.modality } : {}),
       entry_id: entryId,
     });
+    setPollTimedOut(false);
     void checkEntitlementNow(false);
   }
+
+  const showPerks = !isPastDue && !isUltraTopUpOnly;
+  const showCampaignPromo = campaign && !isPastDue && !isUltra;
+
+  const gatePerks = !showPerks
+    ? []
+    : isResolution
+      ? campaign
+        ? [
+            t('Nano Banana 3 up to 4K / 8K & Magi-2 1080p unlimited'),
+            t('10 flagships unlimited up to 365 days across studios'),
+            t('Annual Pro, Max & Ultra up to 60% off'),
+          ]
+        : [
+            t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
+            t('Higher weekly quota and parallel builds with zero API key setup'),
+          ]
+      : isMax
+        ? [
+            t('8K output & up to 100 parallel builds on priority queue'),
+            t('Up to $8,000/mo quota pool & 365-day unlimited game assets'),
+            campaign
+              ? t('Go Ultra 60% off · from $200/mo')
+              : t('Highest priority cloud builds with zero API key setup'),
+          ]
+        : isPro
+          ? [
+              t('8K output, higher monthly quota pool & more parallel builds'),
+              t('10 flagships unlimited up to 365 days across studios'),
+              campaign
+                ? t('Annual Max & Ultra up to 60% off')
+                : t('Priority cloud queue with zero API key setup'),
+            ]
+          : isGoOrPlus
+            ? [
+                isBalance
+                  ? t('10 flagships 0-credit unlimited up to 365 days')
+                  : t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
+                t('Unlock 4K / 8K game art, 3D models & 1080p trailers'),
+                campaign
+                  ? t('Annual Pro, Max & Ultra up to 60% off')
+                  : t('Higher weekly quota and parallel builds with zero API key setup'),
+              ]
+            : campaign
+              ? isBalance
+                ? [
+                    t('10 flagships 0-credit unlimited up to 365 days'),
+                    t('3D models, game art, trailers & SFX in one plan'),
+                    t('Go from $7/mo · Pro, Max & Ultra up to 60% off'),
+                  ]
+                : [
+                    t('Higher parallel builds & priority queue (up to 100 on Ultra)'),
+                    t('10 flagships unlimited up to 365 days across studios'),
+                    t('Annual Pro, Max & Ultra up to 60% off'),
+                  ]
+              : [
+                  t('3D models, game sprites, SFX, and music bundled in one plan'),
+                  t('Higher weekly quota and parallel builds with zero API key setup'),
+                  t('Unlisted game links and faster cloud publishing'),
+                ];
+
+  const perksTitle = isResolution
+    ? campaign
+      ? t('Year-End · Unlock with Pro, Max or Ultra')
+      : t('Included with OpenDesign Pro & above')
+    : isMax
+      ? campaign
+        ? t('Year-End · Upgrade to Ultra')
+        : t('Included with OpenDesign Ultra')
+      : isPro
+        ? campaign
+          ? t('Year-End · Upgrade to Max or Ultra')
+          : t('Included with OpenDesign Max & above')
+        : isGoOrPlus
+          ? campaign
+            ? t('Year-End · Upgrade to Pro, Max or Ultra')
+            : t('Included with OpenDesign Pro & above')
+          : campaign
+            ? t('Year-End · Included with Go & above')
+            : t('Included with OpenDesign Plus & above');
+
+  const headerIconName = isPastDue
+    ? 'lock-line'
+    : isPlanNotIncluded
+      ? 'flashlight-line'
+      : isBalance
+        ? 'bank-card-line'
+        : isResolution
+          ? 'image-line'
+          : 'stack-line';
+
+  const headerTag = isPastDue
+    ? { label: t('Payment due'), tone: 'danger' as const }
+    : isBalance && !isPlanNotIncluded
+      ? { label: t('Credits required'), tone: 'warn' as const }
+      : isResolution
+        ? { label: t('Pro or above'), tone: 'neutral' as const }
+        : isPlanNotIncluded
+          ? { label: t('Plus or above'), tone: 'neutral' as const }
+          : { label: t('Parallel Builds'), tone: 'neutral' as const };
+
+  const kvRows: Array<{ label: string; value: string; tone?: 'warn' | 'danger' }> = [
+    { label: t('Current plan'), value: currentPlan },
+  ];
+  if (isPastDue) {
+    kvRows.push({ label: t('Billing status'), value: t('Payment method required'), tone: 'danger' });
+  } else if (isPlanNotIncluded) {
+    kvRows.push({ label: t('Required plan'), value: t('Plus or above') });
+  } else if (isResolution) {
+    kvRows.push({ label: t('Required plan'), value: t('Pro or above') });
+  } else if (!isBalance && gate.activeCount != null && gate.limitCount != null) {
+    kvRows.push({ label: t('Active tasks'), value: `${gate.activeCount} / ${gate.limitCount}`, tone: 'warn' });
+  } else if (isBalance) {
+    if (balanceText !== null) {
+      kvRows.push({
+        label: t('Current balance'),
+        value: balanceText,
+        tone: 'warn',
+      });
+    }
+    if (quotaPercent !== null && (gate.reason === 'quota_exceeded' || quotaPercent <= 0.25)) {
+      kvRows.push({
+        label: t('Weekly quota'),
+        value: `${Math.round(quotaPercent * 100)}%`,
+        tone: 'warn',
+      });
+    }
+  }
+
+  const primaryLabel = isPastDue
+    ? t('Update payment')
+    : isUltraTopUpOnly
+      ? t('Top up credits')
+      : isBalance && !isPlanNotIncluded
+        ? t('Top up or upgrade')
+        : isMax
+          ? t('Upgrade to Ultra')
+          : t('Upgrade plan');
 
   return (
     <Dialog.Root open onOpenChange={(open, details) => { if (!open) handleDismiss(details.reason === 'escape-key' ? 'escape_key' : 'backdrop'); }}>
       <Dialog.Portal>
         <Dialog.Backdrop className="om-mg-backdrop" />
-        <Dialog.Popup className="om-mg-popup" data-testid={isBalance ? 'balance-gate-dialog' : isResolution ? 'resolution-gate-dialog' : 'concurrency-gate-dialog'}>
+        <Dialog.Popup
+          ref={popupRef}
+          tabIndex={-1}
+          initialFocus={popupRef}
+          className="om-mg-popup"
+          data-paid="true"
+          data-campaign={campaign ? 'year-end' : undefined}
+          data-testid={`${gate.kind}-gate-dialog`}
+        >
           <header className="om-mg-head">
-            <Dialog.Title className="om-mg-title">{title}</Dialog.Title>
-            <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={() => handleDismiss('close_button')}>
-              <RemixIcon name="close-line" size={16} />
-            </Button>
+            <div className="om-mg-head-title">
+              <span className="om-mg-head-icon" data-tone={isPastDue ? 'danger' : undefined} aria-hidden="true">
+                <RemixIcon name={headerIconName} size={15} />
+              </span>
+              <Dialog.Title className="om-mg-title">{title}</Dialog.Title>
+            </div>
+            <div className="om-mg-head-end">
+              <span className="om-mg-tag" data-tone={headerTag.tone}>{headerTag.label}</span>
+              <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={() => handleDismiss('close_button')}>
+                <RemixIcon name="close-line" size={16} />
+              </Button>
+            </div>
           </header>
 
           <div className="om-mg-body">
-            <div className="om-mg-card" data-tone={tone}>
-              <div className="om-mg-meta">
-                <span className="om-mg-pill" data-tone={tone}>
-                  <RemixIcon name={isBalance ? (isPastDue ? 'lock-line' : isPlanNotIncluded ? 'sparkling-line' : 'flashlight-line') : isResolution ? 'image-line' : 'stack-line'} size={13} />
-                  <span>{isBalance ? (isPlanNotIncluded ? t('Recommended for media · Plus & above') : t('OpenGame Credits')) : isResolution ? t('High Resolution') : t('Parallel Builds')}</span>
-                </span>
-                <span className="om-mg-pill">{currentPlan}</span>
-                {campaign && (
-                  <span className="om-mg-pill" data-tone="accent">
-                    <RemixIcon name="sparkling-fill" size={12} />
-                    <span>{t('Black Friday 50% OFF')}</span>
-                  </span>
-                )}
+            <p className="om-mg-copy">{description}</p>
+
+            {kvRows.length > 0 && (
+              <div className="om-mg-kv-list">
+                {kvRows.map(row => (
+                  <div key={row.label} className="om-mg-kv">
+                    <span>{row.label}</span>
+                    <strong data-tone={row.tone}>{row.value}</strong>
+                  </div>
+                ))}
               </div>
+            )}
 
-              <p className="om-mg-copy">{description}</p>
+            {showPerks && gatePerks.length > 0 && (
+              <div className="om-mg-perks" data-campaign={campaign ? 'year-end' : undefined}>
+                <p className="om-mg-perks-title">{perksTitle}</p>
+                <ul className="om-mg-perks-list">
+                  {gatePerks.map(perk => (
+                    <li key={perk}><RemixIcon name="check-line" size={13} /><span>{perk}</span></li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-              {(balanceText !== null || quotaPercent !== null) && (
-                <div className="om-mg-metrics">
-                  {balanceText !== null && (
-                    <div className="om-mg-metric">
-                      <span>{t('Available balance')}</span>
-                      <strong>{balanceText}</strong>
-                    </div>
-                  )}
-                  {quotaPercent !== null && (
-                    <div className="om-mg-metric">
-                      <span>{t('Plan quota')}</span>
-                      <strong>{Math.round(quotaPercent * 100)}%</strong>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="om-mg-perks">
-              <p className="om-mg-perks-title">{t(isResolution ? 'Included with OpenDesign Pro & above' : 'Included with OpenDesign Plus & above')}</p>
-              <ul className="om-mg-perks-list">
-                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('3D models, game sprites, SFX, and music bundled in one plan')}</span></li>
-                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('Higher weekly quota and parallel builds with zero API key setup')}</span></li>
-                <li><RemixIcon name="checkbox-circle-fill" size={14} /><span>{t('Unlisted game links and faster cloud publishing')}</span></li>
-              </ul>
-            </div>
+            {showCampaignPromo && (
+              <div className="om-mg-promo" data-testid="monetization-gate-promo">
+                <span className="om-mg-promo-copy">
+                  <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
+                  <span>
+                    {isMax
+                      ? t('Year-End 60% off · Ultra from $200/mo')
+                      : t('Year-End 60% off · Unlimited game assets up to 365 days')}
+                  </span>
+                </span>
+                <span className="om-mg-promo-badge" lang="en">-60%</span>
+              </div>
+            )}
 
             {recovered && !resumeError && (
               <div className="om-mg-status" data-tone="success" role="status" data-testid="monetization-gate-recovered">
@@ -467,11 +699,21 @@ export function MonetizationGateModal() {
                 </Button>
               </div>
             )}
+
+            {pollTimedOut && !polling && !recovered && (
+              <div className="om-mg-status" role="status" data-testid="monetization-gate-poll-timeout">
+                <RemixIcon name="refresh-line" size={15} />
+                <span>{t('Auto-check paused. Click to recheck after checkout.')}</span>
+                <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
+                  {t('Check now')}
+                </Button>
+              </div>
+            )}
           </div>
 
           <footer className="om-mg-foot">
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={() => handleDismiss('close_button')}>
-              {t('Not now')}
+              {isUltraTopUpOnly ? t('Close') : t('Not now')}
             </Button>
             {isPastDue && gate.onRecovered && !recovered && (
               <Button
@@ -485,21 +727,17 @@ export function MonetizationGateModal() {
                 {t("I've updated payment — continue")}
               </Button>
             )}
-            {!(gate.kind === 'concurrency' && isTopConcurrencyPlan) && (
-              <a
-                className="om-mg-primary"
-                href={pricingHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handleOpenPricing}
-                onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
-                data-testid="monetization-gate-cta"
-              >
-                <RemixIcon name="sparkling-line" size={15} />
-                <span>{isBalance && !isPlanNotIncluded ? t('Top up or upgrade') : isPlanNotIncluded ? t('Upgrade to Plus') : t('Upgrade plan')}</span>
-                <RemixIcon name="external-link-line" size={14} />
-              </a>
-            )}
+            <a
+              className="om-mg-primary"
+              href={pricingHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleOpenPricing}
+              onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
+              data-testid="monetization-gate-cta"
+            >
+              <span>{primaryLabel}</span>
+            </a>
           </footer>
         </Dialog.Popup>
       </Dialog.Portal>

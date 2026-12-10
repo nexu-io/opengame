@@ -12,6 +12,7 @@ import soundStudioUi from '../i18n/sound-studio-ui.json';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetization/monetizationGateBus';
 import { subscribeEntitlementModal } from './entitlementModalBus';
 import type { AssetDraft } from './AssetComposer';
 import type { useAssetBrowser } from './AssetBrowser';
@@ -1253,20 +1254,23 @@ describe('SoundStudioWorkspace', () => {
       studio.catalog.catalog = { mode: 'opendesign', models, status: { providers: [provider], routes: {}, capabilities: [], agents: [] } };
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
       const gate = host.querySelector('[data-testid="sound-studio-free-gate"]')!;
-      expect(gate?.textContent ?? '').toContain('Signed in; multimodal generation requires OpenDesign Plus or above');
+      expect(gate?.textContent ?? '').toContain('Unlock AI');
+      expect(gate?.textContent ?? '').toContain('Plus');
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
       expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
+      const upgradeLink = gate.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
+      expect(upgradeLink).not.toBeNull();
+      expect(upgradeLink!.textContent).toMatch(/Upgrade/);
+      expect(gate.textContent).not.toContain('Manage subscription');
       await act(async () => {
         submit.click();
         host.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
-        gate.querySelector('button')!.click();
       });
     }
     expect(assetRequestMock).not.toHaveBeenCalled();
-    expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledTimes(2);
   });
 
   it.each(['plus', 'local', 'guest'] as const)('keeps the Sound Studio model and its %s behavior', async plan => {
@@ -1760,10 +1764,16 @@ describe('SoundStudioWorkspace', () => {
     const failedRow = host.querySelector('.om-sound-failed-row')!;
     expect(failedRow).not.toBeNull();
     expect(failedRow.textContent).toContain('Your OpenDesign balance is too low');
-    const topUpBtn = [...failedRow.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up balance'))!;
+    const topUpBtn = [...failedRow.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Top up or upgrade'))!;
     expect(topUpBtn).toBeTruthy();
+    closeMonetizationGate();
     await act(async () => { topUpBtn.click(); });
-    expect(chromeMocks.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+    expect(getMonetizationGateSnapshot()).toMatchObject({
+      kind: 'balance',
+      reason: 'insufficient_balance',
+      modality: 'audio',
+    });
+    closeMonetizationGate();
   });
 
   it('hides Custom voice ID in Cloud P1 mode for speech models, sanitizes recreated custom voices, and restores when re-enabled', async () => {

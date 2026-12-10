@@ -205,7 +205,7 @@ describe('AccountHandoffCard', () => {
     blackFriday = true;
     account = { state: 'signed-in', plan: 'free', consoleUrl: '' };
     await render({ ...card, kind: 'upgrade_free' });
-    await openPlansLink('Upgrade · 50% OFF');
+    await openPlansLink('Upgrade · 60% OFF');
     expect(reportEntitlementGateClick).toHaveBeenLastCalledWith('creative_studio', 'open_pricing', 'studio_free_gate', { studio_id: 'game', entry_id: expect.any(String), destination: 'amr_plans', campaign_id: 'black_friday_2026' });
     expect(status()).toBe('awaiting_upgrade');
     // "Continue in browser" reopens the plans dialog through the local service with the same entry, not Pricing.

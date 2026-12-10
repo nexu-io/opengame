@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '../../../shared/local-agents';
@@ -9,6 +9,12 @@ import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
+import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { isDesktopApp } from '../utils/platformHost';
+import { routeUpgradeClick } from '../motion/upgradeRouting';
+import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { ModelAvatar, ProviderAvatar } from '../motion/settingsPrimitives';
 import type { AgentSelection } from './ConversationStream';
 
@@ -188,7 +194,12 @@ export function AgentModelPicker({
   mediaToolsExpected?: boolean;
   side?: 'top' | 'bottom';
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const campaign = useBlackFridayActive();
+  const { account } = useAccountSummary({ eager: open });
+  const cloudWeb = useCloudWebMode();
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const [campaignEntryId, setCampaignEntryId] = useState(newCampaignEntryId);
   const [activeTab, setActiveTab] = useState<string>(() => browsingEngine);
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<FavoriteModelEntry[]>(() => readFavoriteModels());
@@ -882,6 +893,42 @@ export function AgentModelPicker({
             </div>
           )}
         </div>
+
+        {campaign && !isUltra && (() => {
+          const yearEndSource = productCampaignSource('header_pricing');
+          const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+          const yearEndHref = yearEndHandoff
+            ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
+            : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all' });
+          const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
+            const clickedId = campaignEntryId;
+            event.currentTarget.href = yearEndHandoff
+              ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
+              : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
+            if (!cloudWeb) {
+              routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId: 'game', modality: 'all' } });
+            }
+            onOpenChange(false);
+            window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
+          };
+          return (
+            <a
+              className="om-sa-model-yearend-bar"
+              href={yearEndHref}
+              {...pricingLinkTargetProps()}
+              onClick={openYearEndBar}
+              onAuxClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                if (event.button !== 1) return;
+                openYearEndBar(event);
+              }}
+            >
+              <RemixIcon name="flashlight-fill" size={11} />
+              <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
+              <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
+            </a>
+          );
+        })()}
 
         {!cloud && <div className="om-sa-model-menu-foot">
           <Button

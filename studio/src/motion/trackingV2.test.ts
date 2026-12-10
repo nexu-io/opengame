@@ -630,7 +630,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
           }),
         );
       });
-      const upgradeLink = container.querySelector<HTMLAnchorElement>('a.om-button')!;
+      const upgradeLink = container.querySelector<HTMLAnchorElement>('[data-testid="studio-free-gate"] a[href]')!;
       expect(upgradeLink).toBeTruthy();
       act(() => {
         upgradeLink.addEventListener('click', (e) => e.preventDefault(), { once: true });
@@ -664,7 +664,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
           }),
         );
       });
-      const upgradeLink2 = container.querySelector<HTMLAnchorElement>('a.om-button')!;
+      const upgradeLink2 = container.querySelector<HTMLAnchorElement>('[data-testid="studio-free-gate"] a[href]')!;
       act(() => {
         upgradeLink2.addEventListener('click', (e) => e.preventDefault(), { once: true });
         upgradeLink2.click();

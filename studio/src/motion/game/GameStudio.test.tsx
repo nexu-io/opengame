@@ -126,7 +126,7 @@ describe('GameStudio error classifiers', () => {
       modality: 'video',
     });
     expect(detectGameMonetizationGate(Object.assign(new Error('Requires OpenDesign Plus'), { status: 403, code: 'PLAN_REQUIRED' }))).toMatchObject({
-      kind: 'balance',
+      kind: 'plan',
       reason: 'plan_not_included',
       hookId: 'studio_free_gate',
       pageName: 'creative_studio',
@@ -293,14 +293,9 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
     expect(url.searchParams.has('utm_source')).toBe(false);
 
-    // Manage subscription forwards to workspace subscription settings.
-    const manageBtn = [...freeGate!.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
-      btn.textContent?.includes('Manage subscription'),
-    )!;
-    await act(async () => {
-      manageBtn.click();
-    });
-    expect(chrome.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+    // Proactive inline bar omits redundant "Signed in;" and "Manage subscription" chrome.
+    expect(freeGate!.textContent).not.toContain('Signed in;');
+    expect(freeGate!.textContent).not.toContain('Manage subscription');
 
     // Submitting a game that hits real HTTP 402 through motionApi opens MonetizationGateModal with studioId='game'.
     const sendBtn = container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!;
@@ -633,21 +628,21 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     await flushUi();
 
     expect(getMonetizationGateSnapshot()).toMatchObject({
-      kind: 'balance',
+      kind: 'plan',
       reason: 'plan_not_included',
       hookId: 'studio_free_gate',
       pageName: 'creative_studio',
       studioId: 'game',
       modality: 'all',
     });
-    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]')!;
+    const dialog = document.querySelector('[data-testid="plan-gate-dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.textContent).toContain('Upgrade to Plus');
-    expect(dialog.textContent).toContain('Your current plan does not include image, video, or audio generation. Upgrade to Plus or above to unlock.');
+    expect(dialog.textContent).toContain('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video.');
     expect(dialog.textContent).not.toContain('depleted');
     expect(dialog.textContent).not.toContain('Credits required to continue');
     const cta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
-    expect(cta.textContent).toContain('Upgrade to Plus');
+    expect(cta.textContent).toContain('Upgrade plan');
     expect(new URL(cta.href).searchParams.get('od_entry_source')).toBe('studio_free_gate');
     expect(new URL(cta.href).searchParams.get('plan')).toBe('plus');
 

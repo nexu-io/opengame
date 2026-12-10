@@ -72,7 +72,7 @@ it('reports one hub view and its hero, filter, video and detail actions by id on
 
 it('reports showcase card impressions, promo pill attribution, category filter, open_detail, copy_prompt status, and start_use with template source handoff', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
 
   type ObserverCallback = (entries: IntersectionObserverEntry[]) => void;
   let observerCb: ObserverCallback | undefined;
@@ -256,7 +256,7 @@ it('reports showcase card impressions, promo pill attribution, category filter, 
 
 it('pauses showcase card impression observers while the lightbox is open and deduplicates across remounts', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
 
   type ObserverCallback = (entries: IntersectionObserverEntry[]) => void;
   let observerCb: ObserverCallback | undefined;
@@ -321,7 +321,7 @@ it('pauses showcase card impression observers while the lightbox is open and ded
 
 it('re-subscribes showcase card impressions after a masonry column re-pack and waits until account state is known', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
 
   type ObserverCallback = (entries: IntersectionObserverEntry[]) => void;
   let observerCb: ObserverCallback | undefined;

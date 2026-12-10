@@ -21,8 +21,10 @@ import { repositorySupportLinks } from './githubRepository';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
 import { StartEntry } from './StartEntry';
-import { AccountAvatar, BalanceMenuItem, planLabel, quotaShare } from './BalanceEntry';
+import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
+import { useBlackFridayActive } from './campaignAttribution';
+import { isUltraPlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
 
@@ -114,8 +116,11 @@ export function ApplicationAccountMenu({
   const balance = signedIn && !account.billingUnavailable && account.balance != null ? account.balance : null;
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
-  // A known plan below the top tier gets an Upgrade row in the account menu; unknown billing offers nothing.
-  const canUpgrade = planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
+  const campaignActive = useBlackFridayActive();
+  const billingAvailable = signedIn && !account.billingUnavailable;
+  const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
+  // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
+  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
 
   const v2Page = mapCreativePageToV2Page(trackingPage);
   const menuBody = (
@@ -131,7 +136,8 @@ export function ApplicationAccountMenu({
         openSettings('subscription');
       }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
-      <MenuSeparator />
+      {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} share={share} trackingPage={trackingPage} />}
+      {!showYearEndMenuItem && <MenuSeparator />}
       <MenuItem onClick={() => {
         trackV2ElementClicked({ page: v2Page, area: 'user_menu', element: 'manage_subscription', hook_id: 'workspace_upgrade', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });

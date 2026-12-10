@@ -131,6 +131,7 @@ interface CloudSummaryApiResponse {
     hasBalance?: boolean;
     signupGrant?: unknown;
     balanceUsd?: number | null;
+    billingInterval?: 'month' | 'year';
     unavailable?: boolean;
   };
   modelGateway?: {
@@ -142,6 +143,8 @@ interface CloudSummaryApiResponse {
   state?: AccountSummary['state'];
   plan?: string;
   balance?: string | number | null;
+  billingInterval?: AccountSummary['billingInterval'];
+  quota?: AccountSummary['quota'];
   billingUnavailable?: boolean;
   billingError?: { status: number; code?: string };
   error?: string;
@@ -164,6 +167,8 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
       user: raw.user ? { name: raw.user.name ?? raw.user.displayName ?? undefined, email: raw.user.email ?? undefined } : undefined,
       plan: raw.plan,
       balance: normalizeBalance(raw.balance),
+      billingInterval: raw.billingInterval ?? raw.billing?.billingInterval,
+      quota: raw.quota,
       billingUnavailable: raw.billingUnavailable,
       billingError: raw.billingError,
       error: raw.error,
@@ -192,6 +197,8 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
       : undefined,
     plan,
     balance: normalizeBalance(raw.billing?.balanceUsd),
+    billingInterval: raw.billing?.billingInterval ?? raw.billingInterval,
+    quota: raw.quota,
     billingUnavailable: raw.billing?.unavailable,
     billingError: raw.billingError,
     authMode: raw.authMode ?? 'oidc',
@@ -294,10 +301,10 @@ export function SignInGuide({ action }: { action: ReactNode }) {
 type UpgradeGuideProps = { plan: 'free' | 'go'; subscription: ReturnType<typeof useSubscriptionOpener> };
 
 const subscriptionImageModels = [
-  { id: 'gpt-image-2', name: 'GPT Image 2.0' },
-  { id: 'nano-banana-2', name: 'Nano Banana 2' },
-  { id: 'seedream-5.0', name: 'Seedream 5.0' },
+  { id: 'nano-banana-3', name: 'Nano Banana 3' },
+  { id: 'magi-2', name: 'Magi-2' },
   { id: 'seedream-5.5', name: 'Seedream 5.5' },
+  { id: 'seedream-5.0', name: 'Seedream 5.0' },
 ] as const;
 
 function SubscriptionGuide({ kind, visit, children }: { kind: 'sign-in' | 'upgrade'; visit: OfferVisit; children: ReactNode }) {
@@ -306,13 +313,13 @@ function SubscriptionGuide({ kind, visit, children }: { kind: 'sign-in' | 'upgra
   const signedOut = kind === 'sign-in';
   const offerKind = signedOut ? 'sign_in' : 'upgrade';
   const card = useOfferImpression(visit, offerKind);
-  const title = signedOut ? t('Sign in for {offer} on select models') : t('{offer} on select models');
+  const title = signedOut ? t('Sign in for {offer} on 10 flagships') : t('{offer} on 10 flagships');
   const [before, after] = title.split('{offer}');
   return <section ref={card} data-generation-offer={offerKind} className={offerStyles.subscriptionCard} data-guide={kind} aria-labelledby={headingId}>
     <div className={offerStyles.subscriptionHeading}>
-      <h2 id={headingId}>{before}<span className={offerStyles.unlimitedText}>{t('7 days of unlimited use')}</span>{after}</h2>
+      <h2 id={headingId}>{before}<span className={offerStyles.unlimitedText}>{t('up to 365 days unlimited')}</span>{after}</h2>
       <span className={offerStyles.dealTag}>
-        {t('Annual Pro & Max')}
+        {t('Year-End · Up to 60% Off')}
       </span>
     </div>
     <div className={offerStyles.benefits}>
@@ -325,8 +332,8 @@ function SubscriptionGuide({ kind, visit, children }: { kind: 'sign-in' | 'upgra
         ))}
       </p>
       {kind === 'upgrade' && <ul className={offerStyles.dealTags} aria-label={t('Subscription offers')}>
-        <li className={offerStyles.dealTag}>{t('Go Max annual from')} <strong>{t('$100/mo')}</strong></li>
-        <li className={offerStyles.dealTag}>Claude / GPT <strong>{t('up to 20% off')}</strong></li>
+        <li className={offerStyles.dealTag}>{t('Go from')} <strong>{t('$7/mo')}</strong></li>
+        <li className={offerStyles.dealTag}>{t('Pro / Max / Ultra')} <strong>{t('up to 60% off')}</strong></li>
       </ul>}
     </div>
     <div className={`om-settings-actions ${offerStyles.upgradeAction}`}>

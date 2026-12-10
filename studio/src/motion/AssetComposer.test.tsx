@@ -352,15 +352,16 @@ it('blocks generation and shows the subscription prompt for Free/Go OpenDesign a
     status: { providers: [{ id: 'account', label: 'OpenDesign', available: true, mediaEntitlement: 'not-included', plan: 'free', hasBalance: false }], routes: { image: account.id } },
   });
   await act(async () => root.render(<AssetComposer {...props} draft={{ ...props.draft, model: account.id, parameters: {} }} />));
-  expect(container.textContent).toContain('Signed in; multimodal generation requires OpenDesign Plus or above');
+  expect(container.textContent).toContain('Unlock AI');
+  expect(container.textContent).toContain('Plus');
   expect(container.textContent).not.toContain('Configure a provider or sign in to use media models.');
   const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit.disabled).toBe(true);
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
-  const manage = [...container.querySelectorAll('button')].find(node => node.textContent === 'Manage subscription')!;
-  await act(async () => manage.click());
-  expect(chrome.openSubscriptionSettings).toHaveBeenCalledTimes(1);
+  const upgrade = container.querySelector<HTMLAnchorElement>('[role="status"] a[href*="pricing"]');
+  expect(upgrade).not.toBeNull();
+  expect(upgrade!.textContent).toMatch(/Upgrade/);
 });
 
 it('disables image generation and keeps setup actions in the provider picker', async () => {
@@ -699,7 +700,7 @@ it('chooses a provider, then any live gateway model for it in flagship order, ke
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
   // Every live model returned by the chosen provider appears in flagship-first order without a static allowlist.
   expect(names()).toEqual(['GPT Image 2.6 Flare', 'Seedream 5.5', 'Nano Banana 2']);
-  expect(document.querySelector('.om-picker-popover .om-picker-footer')).toBeNull();
+  expect(document.querySelector('.om-picker-popover .om-picker-footer:not(.om-picker-yearend-footer)')).toBeNull();
   await act(async () => options()[0].click());
   expect(chooseModel).toHaveBeenCalledExactlyOnceWith(flare.id);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Provider"]')!.click());
@@ -846,13 +847,15 @@ it.each(['included', 'not-included'] as const)('handles an empty cloud catalog w
   const notice = container.querySelector('.om-creation-model [role="status"]')!;
   expect(notice.textContent).toContain(mediaEntitlement === 'included'
     ? 'No media models available yet.'
-    : 'Signed in; multimodal generation requires OpenDesign Plus or above');
+    : 'Unlock AI');
   expect(container.textContent).not.toMatch(/Add an OpenDesign Cloud API key|Sign in with OpenDesign|Configure \{provider\}|This task’s model is unavailable/);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
   expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
   if (mediaEntitlement === 'not-included') {
-    await act(async () => notice.querySelector('button')!.click());
-    expect(chrome.openSubscriptionSettings).toHaveBeenCalledOnce();
+    const upgradeLink = notice.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
+    expect(upgradeLink).not.toBeNull();
+    expect(upgradeLink!.textContent).toMatch(/Upgrade/);
+    expect(notice.textContent).not.toContain('Manage subscription');
   }
 });
 
@@ -877,7 +880,7 @@ it.each([
   }} />));
 
   const notice = container.querySelector('.om-creation-model [role="status"]')!;
-  expect(notice?.textContent ?? '').toContain('Signed in; multimodal generation requires OpenDesign Plus or above');
+  expect(notice?.textContent ?? '').toContain('Unlock AI');
   expect(notice.querySelector('a')?.textContent).toMatch(/Upgrade/);
   expect(container.textContent).not.toMatch(/needs setup before generating|Configure \{provider\}|This task’s model is unavailable|Sync models/);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeNull();
@@ -886,8 +889,8 @@ it.each([
   expect(submit.disabled).toBe(true);
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
-  await act(async () => notice.querySelector('button')!.click());
-  expect(chrome.openSubscriptionSettings).toHaveBeenCalledOnce();
+  expect(notice.querySelector('a[href*="pricing"]')).not.toBeNull();
+  expect(notice.textContent).not.toContain('Manage subscription');
 });
 
 it.each(['plus', 'local', 'guest'] as const)('keeps the image editing model and its %s behavior', async plan => {
@@ -1024,8 +1027,8 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   const submit = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit().disabled).toBe(true);
   const card = container.querySelector('[data-generation-offer="sign_in"]')!;
-  expect(card.querySelector('h3')?.textContent).toBe('7 days of unlimited flagship image generation');
-  expect(card.querySelector('p')?.textContent).toBe('Annual Pro & Max');
+  expect(card.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
+  expect(card.querySelector('p')?.textContent).toBe('Nano3, Seedream 5.5, Seedream 5.0 & more');
   expect(container.querySelector('.om-dock-above-tray')?.contains(card)).toBe(true);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeTruthy();
   expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in now']);
@@ -1085,13 +1088,15 @@ it.each([
     }
     expect(container.querySelector('.om-creation-prompt-footer, .om-creation-save-note, .om-creation-billing')).toBeNull();
     expect(picker('Provider').querySelector('.om-picker-trigger-label')?.textContent).toBe('OpenDesign');
-    expect(picker('Generation model').textContent).toContain(state === 'guest' ? 'Plus and above' : 'Requires upgrade to Plus');
+    expect(picker('Generation model').textContent).toMatch(
+      state === 'guest' ? /Plus and above/ : modality === 'image' ? /(Plus|Pro \/ Max)/ : /Requires upgrade to Plus/,
+    );
     expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in now' : 'Upgrade');
     const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
     expect(offer.querySelector('h3')?.textContent)
-      .toBe(modality === 'image' ? '7 days of unlimited flagship image generation' : 'Black Friday: up to 50% off your first year');
-    const imageDetails = state === 'guest' ? 'Annual Pro & Max' : 'Annual Pro & Max · Up to 50% off';
-    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : 'Enjoy this offer with Plus or higher');
+      .toBe(modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
+    const imageDetails = state === 'guest' ? 'Nano3, Seedream 5.5, Seedream 5.0 & more' : 'Year-End · Up to 60% off · Go from $7/mo';
+    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : '10 flagships up to 365 days unlimited · Go from $7/mo');
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
     await click(picker('Provider'));
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
@@ -1178,16 +1183,16 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
     await choose('OpenDesign');
   }
   expect(picker('Provider').textContent).toBe('OpenDesign');
-  const badge = 'Requires upgrade to Plus';
-  expect(picker('Generation model').querySelector('.om-account-offer-callout')?.textContent).toBe(badge);
-  expect(picker('Generation model').querySelector('[data-remix-icon="sparkling-fill"]')).not.toBeNull();
+  expect(picker('Generation model').querySelector('[data-testid="picker-lock-plus"]')?.textContent).toBe('Plus');
   await click(picker('Generation model'));
   expect(optionNames()).toContain('GPT Image 2.6 Flare');
-  expect([...document.querySelectorAll('[role="option"]')].every(el => el.querySelector('.om-account-offer-callout')?.textContent === badge)).toBe(true);
+  expect([...document.querySelectorAll('[role="option"]')].every(el =>
+    el.querySelector('.om-picker-free-badge, .om-picker-lock-badge') !== null,
+  )).toBe(true);
   await choose('GPT Image 2.6 Flare');
   const offer = container.querySelector('section[data-generation-offer="upgrade"]')!;
-  expect(offer.querySelector('h3')?.textContent).toBe('7 days of unlimited flagship image generation');
-  expect(offer.querySelector('p')?.textContent).toBe('Annual Pro & Max · Up to 50% off');
+  expect(offer.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
+  expect(offer.querySelector('p')?.textContent).toBe('Year-End · Up to 60% off · Go from $7/mo');
   expect(submit().disabled).toBe(true);
   gatewayRequest.mockResolvedValue({ opened: true });
   const upgrade = offer.querySelector<HTMLButtonElement>('button')!;
@@ -1205,7 +1210,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
   await click(picker('Provider'));
   expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud']);
   await choose('OpenDesign Cloud');
-  expect(picker('Generation model').textContent).not.toContain(badge);
+  expect(picker('Generation model').querySelector('.om-picker-lock-badge')).toBeNull();
   expect(submit().disabled).toBe(!cloudReady);
   if (!cloudReady) {
     await click(container.querySelector<HTMLButtonElement>('.om-provider-setup button')!);
@@ -2158,7 +2163,7 @@ it('unlocks live AMR-entitled account models like Magi-2 on Go in Cinema Studio 
       destination: mediaEditorDestination('text-to-image'),
     }}
   />));
-  expect(container.querySelector('button[aria-label="Generation model"]')!.textContent).toContain('Requires upgrade to Plus');
+  expect(container.querySelector('button[aria-label="Generation model"]')!.textContent).toContain('Free');
   expect(container.querySelector('.om-creation-submit-button')!.hasAttribute('disabled')).toBe(true);
 });
 

@@ -88,6 +88,7 @@ export interface GatewayBillingSummary {
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
   readonly hasBalance?: boolean;
   readonly balanceUsd?: string | null;
+  readonly billingInterval?: 'month' | 'year';
   readonly signupGrant?: SignupGrant | null;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;

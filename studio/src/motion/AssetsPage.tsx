@@ -571,6 +571,53 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
     } catch (error) { onError((error as Error).message); }
   };
+  const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
+    knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
+    setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
+    setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });
+    if (studio) {
+      setStudioTab('library');
+      studio.onSelectStudioTab?.('library', null, true);
+    }
+    else if (kind === 'trash' || (kind !== 'all' && kind !== job.modality)) setKind(job.modality);
+    if (browser.source === 'upload') browser.setSource('all');
+    if (browser.query) browser.setQuery('');
+    if (browser.page > 0) browser.setPage(0);
+    if (gallery.current) gallery.current.scrollTo({ top: 0, behavior: 'smooth' });
+    refresh();
+    if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
+  };
+  const retryFailedJob = async (job: GenerationJob) => {
+    const { job: next } = await assetRequest<{ job: GenerationJob }>({
+      action: 'generate',
+      requestId: crypto.randomUUID(),
+      modality: job.modality,
+      prompt: job.prompt,
+      model: job.model.id,
+      mode: job.model.mode,
+      parameters: job.parameters,
+      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
+      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
+      ...(job.library && !job.library.createNew ? { assetId: job.library.assetId, parentVersionId: job.library.parentVersionId } : {}),
+      references: job.library?.references ?? [],
+    });
+    registerGeneratedJob(next);
+  };
+  const retryFailedSoundJob = async (job: GenerationJob) => {
+    const { job: next } = await assetRequest<{ job: GenerationJob }>({
+      action: 'generate',
+      requestId: crypto.randomUUID(),
+      modality: 'audio',
+      prompt: job.prompt,
+      model: job.model.id,
+      mode: job.model.mode,
+      parameters: job.parameters,
+      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
+      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
+      references: job.library?.references ?? [],
+    });
+    return next;
+  };
   const openReference = async (reference: { assetId: string; versionId: string }) => {
     const request = ++selectionRequest.current;
     try {
@@ -678,10 +725,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         job={job}
         variant="tile"
         active={active}
+        pageName={studio ? 'creative_studio' : 'assets'}
+        studioId={studio?.destination.studio.id ?? 'assets'}
         onCancel={cancelJob}
         onView={viewJob}
         onRetrySave={retrySave}
         onResume={resumeJob}
+        onRetryJob={retryFailedJob}
         onReusePrompt={reusePrompt}
         onDismiss={dismissJob}
       />
@@ -1011,21 +1061,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       startDraft(mode === 'agent' ? draft : { modality: draft.modality, prompt: '', references: [] }, mode);
     }} onChatChanged={chatChanged}
     onChatStarted={id => setTaskIds(current => ({ ...current, agent: id }))}
-    onCancel={cancelJob} onRetrySave={retrySave} onResume={resumeJob} onView={viewJob} uploadingReferences={uploadingReferences} onUploadReference={studioForm ? () => { if (hostedGuest) openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' }); else referenceUpload.current?.click(); } : undefined} onUploadFiles={studioForm ? (files, source, framesTarget) => { void uploadReferenceFiles(files, source === 'paste' ? 'other' : 'library_drop', undefined, framesTarget); } : undefined} onReference={openReferencePicker} onCreated={job => {
+    onCancel={cancelJob} onRetrySave={retrySave} onResume={resumeJob} onRetryJob={retryFailedJob} onView={viewJob} uploadingReferences={uploadingReferences} onUploadReference={studioForm ? () => { if (hostedGuest) openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' }); else referenceUpload.current?.click(); } : undefined} onUploadFiles={studioForm ? (files, source, framesTarget) => { void uploadReferenceFiles(files, source === 'paste' ? 'other' : 'library_drop', undefined, framesTarget); } : undefined} onReference={openReferencePicker} onCreated={job => {
       if (!studio) clearPersistedStudioDraft('assets/create');
-      knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
-      setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
-      setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });
-      if (studio) {
-        setStudioTab('library');
-        studio.onSelectStudioTab?.('library', null, true);
-      }
-      else if (kind === 'trash' || (kind !== 'all' && kind !== job.modality)) setKind(job.modality);
-      if (browser.source === 'upload') browser.setSource('all');
-      if (browser.query) browser.setQuery('');
-      if (browser.page > 0) browser.setPage(0);
-      if (gallery.current) gallery.current.scrollTo({ top: 0, behavior: 'smooth' });
-      refresh(); toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
+      registerGeneratedJob(job);
     }} onError={onError} onInfo={onInfo} onClose={() => {
       if (!studio) { clearGuestStudioAutoSubmit('assets/create'); clearPersistedStudioDraft('assets/create'); }
       selectionRequest.current++; setSelectingTask(false); setCreating(false); setPromptAppliedToken(0);
@@ -1214,6 +1252,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         onCancelJob={cancelJob}
         onRetrySave={retrySave}
         onResumeJob={resumeJob}
+        onRetryJob={retryFailedSoundJob}
         onViewJob={viewJob}
         onCreated={job => {
           knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
@@ -1283,6 +1322,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           onViewJob={viewJob}
           onRetrySave={retrySave}
           onResumeJob={resumeJob}
+          onRetryJob={retryFailedJob}
           onDismissJob={dismissJob}
           onDownload={() => { tracking.reportAssetsClick('assets_library', 'download_asset', { modality: studio.destination.scene.modality }); toast.showToast(t('Download started'), 'info'); }}
         />

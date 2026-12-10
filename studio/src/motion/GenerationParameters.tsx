@@ -12,6 +12,7 @@ import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { useBlackFridayActive } from './campaignAttribution';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
@@ -295,6 +296,7 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
 }) {
   const { t } = useI18n();
   const customVoiceIdEnabled = useCloudFeatureEnabled('customVoiceId');
+  const campaign = useBlackFridayActive();
   const settingsLabelId = useId();
   const settingsSummaryId = useId();
   const [openPopover, setOpenPopover] = useState<string | null>(null);
@@ -427,6 +429,31 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     </div>
   );
 
+  const renderLockedResolutionHint = (field: GenerationOption, options: ReadonlyArray<{ value: string | number | boolean; label: string }>) => {
+    if (!campaign || field.key !== 'resolution' || !onLockedResolutionClick) return null;
+    const lockedResolutions = options.filter(option => typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value)));
+    const highestLocked = lockedResolutions[lockedResolutions.length - 1];
+    if (!highestLocked || typeof highestLocked.value !== 'string') return null;
+    const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
+    return (
+      <Button
+        variant="plain"
+        type="button"
+        className="om-resolution-yearend-hint"
+        onClick={() => {
+          setOpenPopover(null);
+          onLockedResolutionClick(String(highestLocked.value), formatResolutionLabel(highestLocked.label));
+        }}
+      >
+        <RemixIcon name="flashlight-fill" size={11} />
+        <span className="om-resolution-yearend-hint-text">
+          {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
+        </span>
+        <span className="om-resolution-yearend-hint-cta">{t('Upgrade')}</span>
+      </Button>
+    );
+  };
+
   const renderVerticalChoices = (
     field: GenerationOption,
     options?: { closeOnPick?: boolean; showRatioGlyph?: boolean; includeAuto?: boolean; autoLabel?: string },
@@ -437,63 +464,72 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const hasExplicitAuto = list.some(c => c.value === 'auto' || c.value === 'opaque');
     const showAutoRow = Boolean(options?.includeAuto && !hasExplicitAuto);
     return (
-      <div className="om-vertical-menu" role="group" aria-label={t(field.label)}>
-        {showAutoRow && (
-          <Button
-            variant="plain"
-            className="om-vertical-option"
-            aria-pressed={current === undefined}
-            onClick={() => set(field, undefined, closeOnPick)}
-          >
-            <span className="om-vertical-option-label">{t(options?.autoLabel ?? 'Auto')}</span>
-            {current === undefined && <RemixIcon name="check-line" size={14} />}
-          </Button>
-        )}
-        {list.map(option => {
-          const locked = field.key === 'resolution' && typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value));
-          const active = !locked && current === option.value;
-          const displayLabel = t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label);
-          return (
+      <>
+        <div className="om-vertical-menu" role="group" aria-label={t(field.label)}>
+          {showAutoRow && (
             <Button
               variant="plain"
-              key={String(option.value)}
               className="om-vertical-option"
-              disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
-              aria-pressed={active}
-              data-locked={locked || undefined}
-              onClick={() => set(field, option.value, closeOnPick)}
+              aria-pressed={current === undefined}
+              onClick={() => set(field, undefined, closeOnPick)}
             >
-              {options?.showRatioGlyph && <RatioGlyph label={option.label} size={14} />}
-              <span className="om-vertical-option-label">{displayLabel}</span>
-              {locked ? <RemixIcon name="lock-line" size={13} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
+              <span className="om-vertical-option-label">{t(options?.autoLabel ?? 'Auto')}</span>
+              {current === undefined && <RemixIcon name="check-line" size={14} />}
             </Button>
-          );
-        })}
-      </div>
+          )}
+          {list.map(option => {
+            const locked = field.key === 'resolution' && typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value));
+            const active = !locked && current === option.value;
+            const displayLabel = t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label);
+            return (
+              <Button
+                variant="plain"
+                key={String(option.value)}
+                className="om-vertical-option"
+                disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
+                aria-pressed={active}
+                data-locked={locked || undefined}
+                onClick={() => set(field, option.value, closeOnPick)}
+              >
+                {options?.showRatioGlyph && <RatioGlyph label={option.label} size={14} />}
+                <span className="om-vertical-option-label">{displayLabel}</span>
+                {locked ? <RemixIcon name="lock-line" size={13} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
+              </Button>
+            );
+          })}
+        </div>
+        {renderLockedResolutionHint(field, list)}
+      </>
     );
   };
 
-  const renderChoicePills = (field: GenerationOption, closeOnPick = false) => (
-    <div className="om-option-pills" role="group" aria-label={t(field.label)}>
-      {choicesFor(field).map(option => {
-        const locked = field.key === 'resolution' && typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value));
-        return (
-          <Button
-            variant="plain"
-            key={String(option.value)}
-            className="om-option-pill"
-            disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
-            aria-pressed={!locked && value(field) === option.value}
-            data-locked={locked || undefined}
-            onClick={() => set(field, option.value, closeOnPick)}
-          >
-            {t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
-            {locked && <RemixIcon name="lock-line" size={12} />}
-          </Button>
-        );
-      })}
-    </div>
-  );
+  const renderChoicePills = (field: GenerationOption, closeOnPick = false) => {
+    const options = choicesFor(field);
+    return (
+      <>
+        <div className="om-option-pills" role="group" aria-label={t(field.label)}>
+          {options.map(option => {
+            const locked = field.key === 'resolution' && typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value));
+            return (
+              <Button
+                variant="plain"
+                key={String(option.value)}
+                className="om-option-pill"
+                disabled={constraints[field.key] !== undefined && constraints[field.key] !== option.value}
+                aria-pressed={!locked && value(field) === option.value}
+                data-locked={locked || undefined}
+                onClick={() => set(field, option.value, closeOnPick)}
+              >
+                {t(field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
+                {locked && <RemixIcon name="lock-line" size={12} />}
+              </Button>
+            );
+          })}
+        </div>
+        {renderLockedResolutionHint(field, options)}
+      </>
+    );
+  };
 
   const selectValue = (field: GenerationOption) => {
     const current = value(field);
@@ -504,17 +540,22 @@ export function GenerationParameters({ model, draft, defaultValues, hasInputImag
     const current = selectValue(field);
     const hasDefault = (model.defaults?.[field.key] ?? effectiveDefault(field)) !== undefined;
     const autoOption = !hasDefault || current === '__auto' ? [{ value: '__auto', label: t('Model default') }] : [];
-    return <Select appearance={appearance} label={t(field.label)} value={current} popupClassName={popupClassName} onCommit={next => set(field, choices.find(choice => String(choice.value) === next)?.value)}
-      options={[...autoOption, ...choices.map(choice => {
-        const baseLabel = t(field.key === 'resolution' ? formatResolutionLabel(choice.label) : choice.label);
-        const locked = field.key === 'resolution' && typeof choice.value === 'string' && Boolean(isLockedResolution?.(choice.value));
-        return {
-          value: String(choice.value),
-          label: locked ? `${baseLabel} · Pro` : baseLabel,
-          allowReselect: locked || undefined,
-          disabled: constraints[field.key] !== undefined && constraints[field.key] !== choice.value,
-        };
-      })]} />;
+    return (
+      <>
+        <Select appearance={appearance} label={t(field.label)} value={current} popupClassName={popupClassName} onCommit={next => set(field, choices.find(choice => String(choice.value) === next)?.value)}
+          options={[...autoOption, ...choices.map(choice => {
+            const baseLabel = t(field.key === 'resolution' ? formatResolutionLabel(choice.label) : choice.label);
+            const locked = field.key === 'resolution' && typeof choice.value === 'string' && Boolean(isLockedResolution?.(choice.value));
+            return {
+              value: String(choice.value),
+              label: locked ? `${baseLabel} · Pro` : baseLabel,
+              allowReselect: locked || undefined,
+              disabled: constraints[field.key] !== undefined && constraints[field.key] !== choice.value,
+            };
+          })]} />
+        {renderLockedResolutionHint(field, choices)}
+      </>
+    );
   };
   const quickPicker = (field: GenerationOption, title: string, popupClass: string, content: ReactNode) => {
     const name = t(title);

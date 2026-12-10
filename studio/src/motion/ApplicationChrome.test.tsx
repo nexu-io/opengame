@@ -6,6 +6,7 @@ import { I18nProvider, LOCALE_STORAGE_KEY } from '../i18n/I18n';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 import { SettingsCenter } from './SettingsCenter';
 import { resetMotionTrackingForTests } from './tracking';
 import { getBrowserTrackingDeviceId } from './trackingDeviceId';
@@ -664,17 +665,63 @@ it.each([
   ['go_max', 'Go_max plan', false],
   ['go max', 'Go max plan', false],
   ['go_plus', 'Go_plus plan', true],
-])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan', async (plan, label, upgrade) => {
-  accountHook.account = { state: 'signed-in', plan, user: { name: 'hui' } };
-  const openSettings = vi.fn();
-  mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
-  await settle();
-  expect(document.querySelector('.om-account-trigger')?.textContent).toBe('h');
-  await click(document.querySelector('[aria-label="Account menu"]'));
-  expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
-  const item = document.querySelector('.om-account-upgrade');
-  expect(item !== null).toBe(upgrade);
-  if (item) { await click(item); expect(openSettings).toHaveBeenCalledWith('subscription'); }
+])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan outside campaign', async (plan, label, upgrade) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
+  try {
+    accountHook.account = { state: 'signed-in', plan, user: { name: 'hui' } };
+    const openSettings = vi.fn();
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
+    await settle();
+    expect(document.querySelector('.om-account-trigger')?.textContent).toBe('h');
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain(label);
+    const item = document.querySelector('.om-account-upgrade');
+    expect(item !== null).toBe(upgrade);
+    if (item) { await click(item); expect(openSettings).toHaveBeenCalledWith('subscription'); }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('renders the Year-End campaign row in the account menu during campaign, upgrades low-quota copy, and suppresses for Ultra', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  try {
+    accountHook.account = { state: 'signed-in', plan: 'free', balance: '15.00', quota: { remainingPercent: 75 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const menu = document.querySelector('[role="menu"]')!;
+    const normalRow = menu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
+    expect(normalRow).not.toBeNull();
+    expect(normalRow!.textContent).toContain('Year-End · Up to 60% Off');
+    expect(normalRow!.getAttribute('data-low-quota')).toBeNull();
+    expect(menu.querySelector('.om-account-upgrade')).toBeNull();
+
+    cleanupMounted();
+    accountHook.account = { state: 'signed-in', plan: 'plus', balance: '3.00', quota: { remainingPercent: 15 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const lowMenu = document.querySelector('[role="menu"]')!;
+    const lowRow = lowMenu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
+    expect(lowRow).not.toBeNull();
+    expect(lowRow!.getAttribute('data-low-quota')).toBe('true');
+    expect(lowRow!.textContent).toContain('Quota running low · Up to 60% off');
+    expect(lowMenu.querySelector('[data-low="true"]')).not.toBeNull();
+
+    cleanupMounted();
+    accountHook.account = { state: 'signed-in', plan: 'ultra', balance: '500.00', quota: { remainingPercent: 100 }, user: { name: 'hui' } };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const ultraMenu = document.querySelector('[role="menu"]')!;
+    expect(ultraMenu.querySelector('a[href*="pricing"]')).toBeNull();
+    expect(ultraMenu.querySelector('.om-account-upgrade')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('offers no upgrade while billing is unavailable', async () => {
@@ -683,4 +730,5 @@ it('offers no upgrade while billing is unavailable', async () => {
   await settle();
   await click(document.querySelector('[aria-label="Account menu"]'));
   expect(document.querySelector('.om-account-upgrade')).toBeNull();
+  expect(document.querySelector('[role="menu"] a[href*="pricing"]')).toBeNull();
 });

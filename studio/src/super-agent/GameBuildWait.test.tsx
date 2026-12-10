@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, translate, type Locale } from '../i18n/I18n';
+import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from '../motion/campaignAttribution';
 import { BUILD_TAKING_LONG_MS, formatBuildElapsed, GameBuildWaitBanner, GameBuildWaitStage } from './GameBuildWait';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -15,7 +16,12 @@ function mount(node: React.ReactNode, locale: Locale = 'en') {
   return { container, unmount: () => act(() => root.unmount()) };
 }
 
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-out' })));
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
 
@@ -29,19 +35,69 @@ describe('formatBuildElapsed', () => {
 });
 
 describe('GameBuildWaitStage', () => {
-  it('offers community games while building and reports the elapsed time', () => {
-    const onPlay = vi.fn();
-    const { container, unmount } = mount(
-      <GameBuildWaitStage startedAt={Date.now() - 65_000} onPlayWhileWaiting={onPlay} />,
-    );
-    expect(container.textContent).toContain('Building your game');
-    expect(container.querySelector('.om-sa-build-wait > p')?.textContent).toBe('We’ll let you know when your game is ready.');
-    expect(container.querySelector('.om-sa-build-wait-elapsed')?.textContent).toMatch(/Waited 01:0\d/);
-    const play = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play');
-    expect(play).not.toBeNull();
-    act(() => play!.click());
-    expect(onPlay).toHaveBeenCalledTimes(1);
-    unmount();
+  it('offers community games while building, renders the progress bar, and promotes the Year-End speed-up CTA during campaign', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+    try {
+      const onPlay = vi.fn();
+      const { container, unmount } = mount(
+        <GameBuildWaitStage startedAt={Date.now() - 65_000} onPlayWhileWaiting={onPlay} />,
+      );
+      expect(container.textContent).toContain('Building your game');
+      expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBeTruthy();
+      expect(container.querySelector('.om-sa-build-wait-elapsed')?.textContent).toMatch(/Waited 01:0\d/);
+      const yearEnd = container.querySelector<HTMLAnchorElement>('.om-sa-build-wait-yearend');
+      expect(yearEnd).not.toBeNull();
+      expect(yearEnd!.textContent).toContain('Upgrade to speed up builds');
+      expect(yearEnd!.textContent).toContain('Annual up to 60% off');
+      const play = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play');
+      expect(play).not.toBeNull();
+      expect(play!.getAttribute('data-secondary')).toBe('true');
+      expect(play!.getAttribute('data-primary')).toBeNull();
+      act(() => play!.click());
+      expect(onPlay).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides the Year-End speedup strip for Ultra accounts and keeps Play games while you wait primary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+    const fetchMock = vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra', user: { email: 'ultra@example.com' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { container, unmount } = mount(
+        <GameBuildWaitStage startedAt={Date.now() - 30_000} onPlayWhileWaiting={() => {}} />,
+      );
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(container.querySelector('.om-sa-build-wait-yearend')).toBeNull();
+      const play = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play');
+      expect(play?.getAttribute('data-primary')).toBe('true');
+      expect(play?.getAttribute('data-secondary')).toBeNull();
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('restores Play games while you wait as primary CTA outside the campaign window', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
+    try {
+      const { container, unmount } = mount(
+        <GameBuildWaitStage startedAt={Date.now() - 30_000} onPlayWhileWaiting={() => {}} />,
+      );
+      expect(container.querySelector('.om-sa-build-wait-yearend')).toBeNull();
+      const play = container.querySelector<HTMLButtonElement>('.om-sa-build-wait-play');
+      expect(play?.getAttribute('data-primary')).toBe('true');
+      expect(play?.getAttribute('data-secondary')).toBeNull();
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('drops the estimate once the build runs longer than usual', () => {

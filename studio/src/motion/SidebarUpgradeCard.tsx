@@ -1,0 +1,376 @@
+import { Button } from 'open-design-ui/button';
+import { Fragment, useState, type MouseEvent } from 'react';
+import { useI18n } from '../i18n/I18n';
+import { RemixIcon } from '../icons/RemixIcons';
+import { isDesktopApp } from '../utils/platformHost';
+import { useAccountSummary } from './AccountSettings';
+import {
+  BLACK_FRIDAY_CAMPAIGN,
+  campaignPricingHref,
+  campaignPricingUrl,
+  newCampaignEntryId,
+  pricingLinkTargetProps,
+  productCampaignSource,
+  useBlackFridayActive,
+} from './campaignAttribution';
+import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from './entitlementAttribution';
+import { useCloudWebMode } from './entitlementModalBus';
+import type { CreativePage } from './exploreTracking';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { trackMotion } from './tracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
+import {
+  isGoOrPlusPlanTier,
+  isMaxPlanTier,
+  isProPlanTier,
+  isUltraPlanTier,
+  normalizePlanTier,
+  resolveBillingInterval,
+} from './yearEndFlagships';
+import styles from './SidebarUpgradeCard.module.css';
+
+const COLLAPSED_STORAGE_KEY = 'openmotion.sidebar-upgrade.collapsed';
+
+function readCollapsed(): boolean {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_STORAGE_KEY);
+    return raw === '1' || raw === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveCollapsed(collapsed: boolean) {
+  try {
+    localStorage.setItem(COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+  } catch {
+    /* Ignore unavailable storage. */
+  }
+}
+
+function renderEmphasis(text: string) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((segment, index) => {
+    if (segment.startsWith('**') && segment.endsWith('**')) {
+      return <strong key={index}>{segment.slice(2, -2)}</strong>;
+    }
+    return <Fragment key={index}>{segment}</Fragment>;
+  });
+}
+
+export function SidebarUpgradeCard({
+  trackingPage,
+  onCheckout,
+}: {
+  trackingPage: CreativePage;
+  onCheckout?: (entryId: string) => void;
+}) {
+  const { locale, t } = useI18n();
+  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing', undefined, { enabled: !onCheckout });
+  const campaign = useBlackFridayActive();
+  const { account } = useAccountSummary();
+  const cloudWeb = useCloudWebMode();
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  const source = productCampaignSource('header_pricing');
+
+  const signedIn = account?.state === 'signed-in';
+  const billingAvailable = signedIn && !account?.billingUnavailable;
+  const rawPlan = billingAvailable ? account.plan?.trim().toLowerCase() : undefined;
+  const normalizedPlan = normalizePlanTier(rawPlan);
+  const billingInterval = billingAvailable ? resolveBillingInterval(account) : undefined;
+  const isAnnual = billingInterval === 'year';
+  const isUltraPlan = isUltraPlanTier(rawPlan);
+  const isMaxPlan = isMaxPlanTier(rawPlan);
+  const isProPlan = isProPlanTier(rawPlan);
+  const isGoOrPlusPlan = isGoOrPlusPlanTier(rawPlan);
+  const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
+
+  // Hide only for annual Ultra (or Ultra when billing cadence is unreported); monthly Ultra still sees the annual-switch offer.
+  if (isUltraPlan && billingInterval !== 'month') return null;
+  const isYearEndActive = campaign;
+
+  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  const href = handoff
+    ? campaignPricingHref(locale, source, entryId, true, binding)
+    : campaignPricingUrl(locale, source, entryId, {
+        studioId: 'header',
+        modality: 'all',
+      });
+
+  // Annual-first strategy:
+  // 1) Non-annual users (Guest/Free or monthly paid plans) -> unified upgrade/switch to Annual.
+  // 2) Existing annual lower-tier subscribers -> upgrade to the next higher Annual tier.
+  type StrategyKey = 'non-annual-free' | 'non-annual-paid' | 'annual-low' | 'annual-pro' | 'annual-max';
+  const strategy: StrategyKey = isAnnual
+    ? (isMaxPlan ? 'annual-max' : isProPlan ? 'annual-pro' : isGoOrPlusPlan ? 'annual-low' : 'non-annual-free')
+    : (isPaidPlan ? 'non-annual-paid' : 'non-annual-free');
+
+  const heading = (() => {
+    switch (strategy) {
+      case 'annual-max':
+        return isYearEndActive ? t('Upgrade to Annual Ultra · 60% Off') : t('Upgrade to Annual Ultra');
+      case 'annual-pro':
+        return isYearEndActive ? t('Upgrade to Annual Max · 50% Off') : t('Upgrade to Annual Max');
+      case 'annual-low':
+        return isYearEndActive ? t('Upgrade to Annual Pro · 40% Off') : t('Upgrade to Annual Pro');
+      case 'non-annual-paid':
+        return isYearEndActive ? t('Switch to Annual · Up to 60% Off') : t('Switch to Annual');
+      case 'non-annual-free':
+      default:
+        return isYearEndActive ? t('Go Annual · Up to 60% Off') : t('Upgrade to Annual');
+    }
+  })();
+
+  const perks = (() => {
+    switch (strategy) {
+      case 'annual-max':
+        return isYearEndActive
+          ? [
+              t('**Annual 60% off** · from $200/mo'),
+              t('**Nano Banana 3 4K & HappyWan** unlimited'),
+              t('**High-speed queue** & max concurrency'),
+            ]
+          : [
+              t('**Nano Banana 3 4K & HappyWan** unlimited'),
+              t('**High-speed queue** & max concurrency'),
+              t('**Up to $8,000/mo** flagship quota pool'),
+            ];
+      case 'annual-pro':
+        return isYearEndActive
+          ? [
+              t('**Nano Banana 3 2K & HappyWan** unlimited'),
+              t('**High-speed queue** & larger monthly pool'),
+              t('**Annual 50% off** · prorated upgrade'),
+            ]
+          : [
+              t('**Nano Banana 3 2K & HappyWan** unlimited'),
+              t('**High-speed queue** & larger monthly pool'),
+              t('**Higher concurrency** for batch game builds'),
+            ];
+      case 'annual-low':
+        return isYearEndActive
+          ? [
+              t('**10 flagships unlimited** up to 365 days'),
+              t('**Unlock high-speed queue** & HD output'),
+              t('**Annual 40% off** · prorated upgrade'),
+            ]
+          : [
+              t('**10 flagships unlimited** up to 365 days'),
+              t('**Unlock high-speed queue** & HD output'),
+              t('**Images, video, SFX & 3D** accelerated'),
+            ];
+      case 'non-annual-paid':
+        return isYearEndActive
+          ? [
+              t('**Save up to 60%** with annual billing'),
+              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
+              t('**High-speed queue** on Pro & above'),
+            ]
+          : [
+              t('**Save more** with annual billing'),
+              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
+              t('**High-speed queue** on Pro & above'),
+            ];
+      case 'non-annual-free':
+      default:
+        return isYearEndActive
+          ? [
+              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
+              t('**10 flagships unlimited** for art, video & 3D'),
+              t('**Annual up to 60% off** · Go from $7/mo'),
+            ]
+          : [
+              t('**Images, video, SFX & 3D** in one annual plan'),
+              t('**High-speed queue** on Pro & above'),
+              t('**Save more** with annual billing'),
+            ];
+    }
+  })();
+
+  const ctaLabel = (() => {
+    switch (strategy) {
+      case 'annual-max':
+        return t('Upgrade to Annual Ultra');
+      case 'annual-pro':
+        return t('Upgrade to Annual Max');
+      case 'annual-low':
+        return t('Upgrade to Annual Pro');
+      case 'non-annual-paid':
+        return isYearEndActive ? t('Upgrade to Annual · 60% Off') : t('Switch to Annual');
+      case 'non-annual-free':
+      default:
+        return isYearEndActive ? t('Claim Annual 60% Off') : t('View annual plans');
+    }
+  })();
+
+  const badgeText = (() => {
+    if (!isYearEndActive) return null;
+    if (strategy === 'annual-max') return t('60% off');
+    if (strategy === 'annual-pro') return t('50% off');
+    if (strategy === 'annual-low') return t('40% off');
+    return t('Up to 60% off');
+  })();
+
+  const ariaLabel = `${heading} · ${ctaLabel}`;
+
+  function open(event: MouseEvent<HTMLAnchorElement>) {
+    const clickedEntryId = entryId;
+    (onCheckout ?? markCheckoutReturn)(clickedEntryId);
+    const interactionMethod = event.detail === 0 ? ('keyboard' as const) : ('pointer' as const);
+    trackV2ElementClicked({
+      page: mapCreativePageToV2Page(trackingPage),
+      area: 'sidebar',
+      element: 'pricing_entry',
+      nav_target: 'pricing',
+      hook_id: 'pricing_cta',
+      entry_id: clickedEntryId,
+      ...templateTrackingIds(),
+    });
+    event.currentTarget.href = handoff
+      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, persistAuthContext: true })
+      : campaignPricingUrl(locale, source, clickedEntryId, {
+          studioId: 'header',
+          modality: 'all',
+          ...(cloudWeb ? { persistAuthContext: true } : {}),
+        });
+    const report = (destination: UpgradeDestination) =>
+      void trackMotion('ui_click', {
+        page_name: trackingPage,
+        area: 'header',
+        element: 'open_pricing',
+        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        hook_id: 'header_pricing',
+        entry_id: clickedEntryId,
+        destination,
+        interaction_method: interactionMethod,
+      });
+    if (cloudWeb) report('landing_pricing');
+    else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
+    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+  }
+
+  function toggleCollapsed() {
+    setCollapsed(prev => {
+      const next = !prev;
+      saveCollapsed(next);
+      return next;
+    });
+  }
+
+  const metaBadge = badgeText ? (
+    <span className={styles.discountBadge}>{badgeText}</span>
+  ) : !signedIn || normalizedPlan === 'free' ? (
+    <span className={styles.price}>{t('From $7/mo')}</span>
+  ) : null;
+
+  const ctaClassName = isYearEndActive
+    ? `${styles.cta} ${styles.ctaYearEnd}`
+    : styles.cta;
+
+  if (collapsed) {
+    return (
+      <section
+        className={`${styles.card} ${styles.cardCollapsed}`}
+        data-campaign={isYearEndActive ? 'year-end' : 'standard'}
+        data-plan={normalizedPlan ?? (signedIn ? 'signed-in' : 'guest')}
+        data-strategy={strategy}
+        data-collapsed="true"
+        aria-label={t('Upgrade plan')}
+      >
+        <a
+          className={styles.compactLink}
+          data-layout="sidebar"
+          href={href}
+          {...pricingLinkTargetProps()}
+          aria-label={ariaLabel}
+          onClick={open}
+          onAuxClick={event => {
+            if (event.button === 1) open(event);
+          }}
+        >
+          <span className={styles.icon} aria-hidden="true">
+            <RemixIcon name="flashlight-fill" size={12} />
+          </span>
+          <span className={styles.title}>{heading}</span>
+          {metaBadge}
+        </a>
+        <Button
+          variant="plain"
+          type="button"
+          className={styles.toggleBtn}
+          data-sidebar-upgrade-control="true"
+          aria-label={t('Expand')}
+          aria-expanded={false}
+          title={t('Expand')}
+          onClick={toggleCollapsed}
+        >
+          <RemixIcon name="arrow-down-s-line" size={13} className={styles.toggleChevronUp} />
+        </Button>
+      </section>
+    );
+  }
+
+  return (
+    <section
+      className={styles.card}
+      data-campaign={isYearEndActive ? 'year-end' : 'standard'}
+      data-plan={normalizedPlan ?? (signedIn ? 'signed-in' : 'guest')}
+      data-strategy={strategy}
+      data-collapsed="false"
+      aria-label={t('Upgrade plan')}
+    >
+      <div className={styles.header}>
+        <div className={styles.titleGroup}>
+          <span className={styles.icon} aria-hidden="true">
+            <RemixIcon name="flashlight-fill" size={12} />
+          </span>
+          <h3 className={styles.title}>{heading}</h3>
+        </div>
+        <div className={styles.headerActions}>
+          {metaBadge}
+          <Button
+            variant="plain"
+            type="button"
+            className={styles.toggleBtn}
+            data-sidebar-upgrade-control="true"
+            aria-label={t('Collapse')}
+            aria-expanded={true}
+            title={t('Collapse')}
+            onClick={toggleCollapsed}
+          >
+            <RemixIcon name="arrow-down-s-line" size={13} />
+          </Button>
+        </div>
+      </div>
+
+      <ul className={styles.perks}>
+        {perks.map((perk, index) => (
+          <li key={index} className={styles.perk}>
+            <span className={styles.dot} aria-hidden="true" />
+            <span className={styles.perkText} title={perk.replaceAll('**', '')}>
+              {renderEmphasis(perk)}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      <a
+        className={ctaClassName}
+        data-layout="sidebar"
+        data-sidebar-upgrade-control="true"
+        href={href}
+        {...pricingLinkTargetProps()}
+        aria-label={ariaLabel}
+        onClick={open}
+        onAuxClick={event => {
+          if (event.button === 1) open(event);
+        }}
+      >
+        <span>{ctaLabel}</span>
+        <RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
+      </a>
+    </section>
+  );
+}

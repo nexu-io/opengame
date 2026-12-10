@@ -34,6 +34,7 @@ import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon, Sparkle } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { BLACK_FRIDAY_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
+import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
@@ -3209,9 +3210,10 @@ function formatPlanDisplayName(plan?: string): string {
   const clean = plan?.trim();
   if (!clean) return 'Plus';
   const lower = clean.toLowerCase();
-  if (lower === 'plus') return 'Plus';
-  if (lower === 'pro') return 'Pro';
-  if (lower === 'max') return 'Max';
+  if (lower === 'plus' || lower === 'go_plus' || lower === 'go-plus') return 'Plus';
+  if (lower === 'pro' || lower === 'go_pro' || lower === 'go-pro') return 'Pro';
+  if (lower === 'max' || lower === 'go_max' || lower === 'go-max') return 'Max';
+  if (lower === 'ultra' || lower === 'go_ultra' || lower === 'go-ultra') return 'Ultra';
   if (lower === 'go') return 'Go';
   if (lower === 'free') return 'Free';
   return clean.charAt(0).toUpperCase() + clean.slice(1);
@@ -3452,6 +3454,11 @@ function TurnTimeoutCard({
   );
 }
 
+// Keys of monetization gate cards that already recovered and triggered auto-resume (survives remounts).
+const recoveredGateKeys = new Set<string>();
+/** Test-only: clear recovered gate action card state. */
+export function resetGateActionRecovered() { recoveredGateKeys.clear(); }
+
 export function GateActionCard({
   card,
   handoffKey,
@@ -3473,9 +3480,15 @@ export function GateActionCard({
   const campaign = useBlackFridayActive();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const reportedRef = useRef(false);
+  const gateKey = handoffKey ?? card.id;
+  const [recovered, setRecovered] = useState(() => recoveredGateKeys.has(gateKey));
 
   useEffect(() => {
-    if (!hookId || reportedRef.current) return;
+    setRecovered(recoveredGateKeys.has(gateKey));
+  }, [gateKey]);
+
+  useEffect(() => {
+    if (!hookId || reportedRef.current || recovered) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
       studio_id: 'game',
@@ -3492,13 +3505,13 @@ export function GateActionCard({
       },
       { studio: 'game' },
     );
-  }, [hookId, entryId, campaign]);
+  }, [hookId, entryId, campaign, recovered]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: isTopUp || isConcurrency });
+  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency) && !recovered });
   const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
   const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
@@ -3507,6 +3520,36 @@ export function GateActionCard({
   const quotaPercent = isTopUp && account?.state === 'signed-in'
     ? quotaShare(account.quota)
     : null;
+
+  const handleRecovered = onResume
+    ? async () => {
+        await onResume(card, { key: gateKey });
+        recoveredGateKeys.add(gateKey);
+        setRecovered(true);
+      }
+    : undefined;
+
+  if (recovered) {
+    const recoveredTitle = t(
+      isTopUp
+        ? 'Balance topped up — continuing your request'
+        : isBillingAttention
+          ? 'Billing updated — continuing your request'
+          : 'Plan upgraded — continuing your request',
+    );
+    return (
+      <div className="om-sa-action-card" data-kind={card.kind} data-recovered="true" role="status" aria-label={recoveredTitle}>
+        <div className="om-sa-action-card-head">
+          <div className="om-sa-action-card-title">
+            <span className="om-sa-action-card-icon" aria-hidden="true">
+              <RemixIcon name="checkbox-circle-line" size={15} />
+            </span>
+            <strong>{recoveredTitle}</strong>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   function handleTrigger() {
     if (hookId) {
@@ -3536,7 +3579,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_topup',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3551,7 +3594,7 @@ export function GateActionCard({
         hookId: hookId ?? 'failure_card_concurrency',
         ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
         ...(card.limitCount != null ? { limitCount: card.limitCount } : {}),
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3564,7 +3607,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_tier_upgrade',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3577,7 +3620,7 @@ export function GateActionCard({
         studioId: 'game',
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_billing_attention',
-        ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+        ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
       });
       setEntryId(newCampaignEntryId());
       return;
@@ -3631,11 +3674,13 @@ export function GateActionCard({
       studioId: 'game',
       entryId,
       hookId: hookId ?? 'failure_card_billing_attention',
-      ...(onResume ? { onRecovered: () => onResume(card, { key: handoffKey ?? card.id }) } : {}),
+      ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
     });
   }
 
-  const ctaLabel = (isConcurrency || isTierUpgrade) && campaign ? t('Upgrade · 50% OFF') : t(meta.cta);
+  const accountIsUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
+  const showCampaignPromo = campaign && !accountIsUltra && !isUltraPlanTier(card.currentPlan);
+  const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
 
   if (isTopUp) {
     return (
@@ -3670,6 +3715,15 @@ export function GateActionCard({
               <strong>{t('Saved — continues automatically after top-up')}</strong>
             </div>
           </div>
+          {showCampaignPromo && (
+            <div className="om-sa-action-card-promo">
+              <span className="om-sa-action-card-promo-copy">
+                <RemixIcon name="flashlight-fill" size={12} />
+                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+              </span>
+              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
+            </div>
+          )}
         </div>
 
         <div className="om-sa-action-card-foot">
@@ -3680,7 +3734,7 @@ export function GateActionCard({
               className="om-sa-action-card-ghost om-sa-action-card-btn"
               onClick={handleTrigger}
             >
-              {campaign ? t('Upgrade · 50% OFF') : t('More plans')}
+              {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
             </Button>
             <Button
               variant="plain"
@@ -3725,6 +3779,15 @@ export function GateActionCard({
               <strong>{t(isTopConcurrencyPlan ? 'Priority queue active — starts automatically once a slot opens' : 'Queued — continues automatically once a slot opens')}</strong>
             </div>
           </div>
+          {showCampaignPromo && (
+            <div className="om-sa-action-card-promo">
+              <span className="om-sa-action-card-promo-copy">
+                <RemixIcon name="flashlight-fill" size={12} />
+                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+              </span>
+              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
+            </div>
+          )}
         </div>
 
         <div className="om-sa-action-card-foot">
@@ -3757,23 +3820,35 @@ export function GateActionCard({
 
   if (isTierUpgrade) {
     const planDisplay = formatPlanDisplayName(card.currentPlan);
-    const requiredTier = card.currentPlan?.toLowerCase() === 'pro' ? 'Max' : t('Pro or above');
+    const isAlreadyUltra = isUltraPlanTier(card.currentPlan);
+    const isUltraUpgrade = isMaxPlanTier(card.currentPlan);
+    const requiredTier = isAlreadyUltra
+      ? 'Ultra'
+      : isUltraUpgrade
+        ? 'Ultra'
+        : isProPlanTier(card.currentPlan)
+          ? 'Max'
+          : t('Pro or above');
+    const tierTitle = isUltraUpgrade ? t('Upgrade to OpenDesign Ultra') : t(meta.title);
+    const tierDescription = isUltraUpgrade
+      ? t('Unlock 8K output, up to 100 parallel builds, highest priority queue, and up to $8,000/mo quota pool. I’ll continue automatically after upgrade.')
+      : t(meta.description);
+    const tierTag = isAlreadyUltra ? planDisplay : isUltraUpgrade ? 'Max → Ultra' : (showCampaignPromo ? t('60% OFF') : meta.tag);
+    const tierCta = isAlreadyUltra ? t('More plans') : isUltraUpgrade ? t('Upgrade to Ultra') : ctaLabel;
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" data-target-tier={isUltraUpgrade ? 'ultra' : undefined} role="group" aria-label={tierTitle}>
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13.2 2.8 5.6 12.2a.9.9 0 0 0 .7 1.45H11v7.55l7.4-9.4a.9.9 0 0 0-.7-1.45H13.2V2.8Z" />
-              </svg>
+              <RemixIcon name="flashlight-line" size={15} />
             </span>
-            <strong>{t(meta.title)}</strong>
+            <strong>{tierTitle}</strong>
           </div>
-          <span className="om-sa-action-card-tag">{campaign ? t('50% OFF') : meta.tag}</span>
+          <span className="om-sa-action-card-tag">{tierTag}</span>
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
-          <p id={descriptionId}>{t(meta.description)}</p>
+          <p id={descriptionId}>{tierDescription}</p>
           <div className="om-sa-action-card-kv-list">
             <div className="om-sa-action-card-kv">
               <span>{t('Current plan')}</span>
@@ -3783,11 +3858,26 @@ export function GateActionCard({
               <span>{t('Required plan')}</span>
               <strong>{requiredTier}</strong>
             </div>
+            {isUltraUpgrade && (
+              <div className="om-sa-action-card-kv">
+                <span>{t('Ultra perks')}</span>
+                <strong>{t('8K · up to 100 concurrency · up to $8,000/mo')}</strong>
+              </div>
+            )}
             <div className="om-sa-action-card-kv">
               <span>{t('Current progress')}</span>
               <strong>{t('Saved — continues automatically after upgrade')}</strong>
             </div>
           </div>
+          {showCampaignPromo && (
+            <div className="om-sa-action-card-promo">
+              <span className="om-sa-action-card-promo-copy">
+                <RemixIcon name="flashlight-fill" size={12} />
+                <span>{isUltraUpgrade ? t('Year-End 60% off · Ultra from $200/mo') : t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+              </span>
+              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
+            </div>
+          )}
         </div>
 
         <div className="om-sa-action-card-foot">
@@ -3822,7 +3912,7 @@ export function GateActionCard({
               aria-describedby={descriptionId}
               onClick={handleTrigger}
             >
-              <span>{ctaLabel}</span>
+              <span>{tierCta}</span>
             </Button>
           </div>
         </div>

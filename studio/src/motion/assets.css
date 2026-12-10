@@ -3091,7 +3091,7 @@ video.om-step-output-art {
 }
 .om-assets-page[data-image-dock="true"] .om-assets-main {
   position: relative;
-  padding: var(--motion-space-12) var(--motion-space-20) 268px;
+  padding: var(--motion-space-12) var(--motion-space-20) 320px;
   background-image: radial-gradient(
     ellipse 58% 240px at 50% 0%,
     color-mix(in srgb, var(--motion-overlay-ink) 3%, transparent) 0%,
@@ -3372,6 +3372,18 @@ video.om-step-output-art {
 }
 .om-dock-model-notice {
   width: 100%;
+}
+.om-dock-above-tray [data-generation-offer] {
+  min-block-size: 0;
+  padding: var(--motion-space-8) var(--motion-space-12);
+  gap: var(--motion-space-2) var(--motion-space-12);
+}
+.om-dock-above-tray [data-generation-offer] h3 {
+  font-size: var(--motion-text-sm);
+}
+.om-dock-above-tray [data-generation-offer] > :is(button, a) {
+  min-block-size: 28px;
+  padding: var(--motion-space-4) var(--motion-space-12);
 }
 
 /* Inline compact capability bar inside Image dock (e.g. Relight lighting controls) */

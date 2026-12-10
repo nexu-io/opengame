@@ -1,7 +1,8 @@
 import { useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
-import { useId, useState, type MouseEvent } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
+import { RemixIcon } from '../icons/RemixIcons';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
@@ -10,6 +11,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { useAccountSummary } from './AccountSettings';
+import { isMaxPlanTier, isUltraPlanTier } from './yearEndFlagships';
 import styles from './PricingEntry.module.css';
 
 export function PricingEntry({
@@ -22,21 +24,27 @@ export function PricingEntry({
   onCheckout?: (entryId: string) => void;
 }) {
   const { locale, t } = useI18n();
-  const gradientId = useId();
   // Each click is its own Pricing entry: its id is on the link and on the click event, then replaced.
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing', undefined, { enabled: !onCheckout });
-
-  // Outside the campaign window the entry stays as plain Pricing: no badge, campaign label or campaign fields.
+  // Outside the campaign window (or on Ultra), the entry falls back to a neutral Pricing/Upgrade button without campaign badge.
   const campaign = useBlackFridayActive();
-  // Signed in (any plan) the entry reads Upgrade; signed out, or while the account loads, it reads Pricing.
   const { account } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-  const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  const signedIn = account?.state === 'signed-in';
+  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
   const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, binding);
-  const label = t(account?.state === 'signed-in' ? 'Upgrade' : 'Pricing');
-  const aria = campaign ? t('Pricing · Black Friday up to 50% off').replace(/^Pricing/, label) : label;
+  const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
+  const isUltra = isUltraPlanTier(activePlan);
+  const isMax = isMaxPlanTier(activePlan);
+  const showCampaignOffer = campaign && !isUltra;
+  const label = t(showCampaignOffer && signedIn ? 'Upgrade' : 'Pricing');
+  const aria = showCampaignOffer
+    ? (isMax
+      ? `${t('Upgrade to Ultra')} · ${t('Up to 60% Off')}`
+      : t('{label} · Year-End up to 60% off', { label }))
+    : label;
 
   function open(event: MouseEvent<HTMLAnchorElement>) {
     const clickedEntryId = entryId;
@@ -56,8 +64,16 @@ export function PricingEntry({
       ...binding,
       persistAuthContext: true,
     });
-    const report = (destination: UpgradeDestination) => void trackMotion('ui_click', { page_name: trackingPage, area: 'header', element: 'open_pricing', ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}), hook_id: 'header_pricing', entry_id: clickedEntryId,
-        destination, interaction_method: interactionMethod });
+    const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {
+      page_name: trackingPage,
+      area: 'header',
+      element: 'open_pricing',
+      ...(showCampaignOffer ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      hook_id: 'header_pricing',
+      entry_id: clickedEntryId,
+      destination,
+      interaction_method: interactionMethod,
+    });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -67,36 +83,22 @@ export function PricingEntry({
     <a
       className={layout === 'sidebar' ? `${styles.trigger} ${styles.sidebar}` : styles.trigger}
       data-layout={layout}
+      data-campaign={showCampaignOffer ? 'year-end' : 'standard'}
       href={href}
       {...pricingLinkTargetProps()}
       aria-label={aria}
       onClick={open}
       onAuxClick={event => { if (event.button === 1) open(event); }}
     >
-      <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
-        <defs>
-          <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" style={{ stopColor: 'var(--motion-black-friday-flame)' }} />
-            <stop offset="100%" style={{ stopColor: 'var(--motion-black-friday-amber)' }} />
-          </linearGradient>
-        </defs>
-        <path
-          fill={`url(#${gradientId})`}
-          fillRule="evenodd"
-          clipRule="evenodd"
-          d="M3.5 5.25C3.5 4.2835 4.2835 3.5 5.25 3.5H10.5251C11.1219 3.5 11.6942 3.73705 12.1161 4.15901L19.841 11.8839C20.7197 12.7626 20.7197 14.1872 19.841 15.0659L15.0659 19.841C14.1872 20.7197 12.7626 20.7197 11.8839 19.841L4.15901 12.1161C3.73705 11.6942 3.5 11.1219 3.5 10.5251V5.25ZM8 9.25C8.69036 9.25 9.25 8.69036 9.25 8C9.25 7.30964 8.69036 6.75 8 6.75C7.30964 6.75 6.75 7.30964 6.75 8C6.75 8.69036 7.30964 9.25 8 9.25Z"
-        />
-      </svg>
+      <span className={styles.icon} aria-hidden="true">
+        <RemixIcon name={showCampaignOffer ? 'flashlight-fill' : 'flashlight-line'} size={12} />
+      </span>
       <span className={styles.label}>{label}</span>
-      {campaign ? (
-        <span className={styles.badge} aria-hidden="true">
-          <span className={styles.badgeText}>50% OFF</span>
+      {showCampaignOffer ? (
+        <span className={styles.badge} aria-hidden="true" lang="en">
+          <span className={styles.badgeText}>-60%</span>
         </span>
-      ) : (
-        <span className={styles.cornerBadge} aria-hidden="true">
-          <span className={styles.cornerBadgeText}>{t('Free credits')}</span>
-        </span>
-      )}
+      ) : null}
     </a>
   );
 }

@@ -146,3 +146,24 @@ it('renders the model picker popover with the opaque floating-surface override c
     /:root\[data-motion-ui\]\s+\.hf-od-floating-surface\.om-sa-model-popover[\s\S]*?background:\s*var\(--motion-raised\)[\s\S]*?backdrop-filter:\s*none/,
   );
 });
+
+it('shows the Year-End upgrade bar during the campaign and hides it for Ultra subscribers', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  try {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
+    await mount({});
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.querySelector('.om-sa-model-yearend-bar')).not.toBeNull();
+
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra' })));
+    await mount({});
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.querySelector('.om-sa-model-yearend-bar')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

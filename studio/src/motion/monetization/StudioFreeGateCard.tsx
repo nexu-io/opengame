@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { Button } from 'open-design-ui/button';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import {
@@ -11,16 +10,17 @@ import {
 } from '../campaignAttribution';
 import { markExternalCheckoutPending, type EntitlementAttributionContext } from '../entitlementModalBus';
 import { routeUpgradeClick, type UpgradeDestination } from '../upgradeRouting';
-import { setPendingAttribution, useCheckoutReturnRefresh } from '../entitlementAttribution';
+import { useCheckoutReturnRefresh } from '../entitlementAttribution';
 import * as tracking from '../pageTracking';
 import { send } from '../reporting';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
+import styles from './StudioFreeGateCard.module.css';
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
 
 export interface StudioFreeGateCardProps {
-  pageName: 'creative_studio' | 'assets';
+  pageName: 'creative_studio' | 'assets' | 'studio';
   studioId?: string;
   modality?: tracking.AttributionModality;
   gameId?: string;
@@ -30,13 +30,13 @@ export interface StudioFreeGateCardProps {
   /** Suppresses `element_viewed` when wrapped by an outer host that already tracks exposure. */
   suppressViewTracking?: boolean;
   entryId?: string;
-  onManageSubscription: () => void;
+  /** Kept optional for caller compatibility; pre-work inline bar surfaces a single direct upgrade action. */
+  onManageSubscription?: () => void;
 }
 
 /**
- * Shared inline upgrade gate rendered when a signed-in account's current plan does not include multimodal generation.
- * Owns the deduped `studio_free_gate` impression, direct Pricing upgrade link + checkout-return refresh,
- * and pending-attribution handoff for "Manage subscription".
+ * Proactive pre-generation inline upgrade bar rendered inside editors when a Free account enters a studio.
+ * Follows Layer B campaign violet-gradient styling during promotions and falls back to borderless dark + brand-green CTA outside campaigns.
  */
 export function StudioFreeGateCard({
   pageName,
@@ -44,11 +44,9 @@ export function StudioFreeGateCard({
   modality,
   gameId,
   testId = 'studio-free-gate',
-  iconSize = 20,
   cloudCheckout,
   suppressViewTracking = false,
   entryId: externalEntryId,
-  onManageSubscription,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
@@ -87,7 +85,6 @@ export function StudioFreeGateCard({
     }
   }, [pageName, effectiveStudioId, modality, validGameId, entryId, campaign, suppressViewTracking]);
 
-  // Shared by click and middle click, so both arm the checkout-return refresh and report the click.
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     trackV2ElementClicked(
@@ -134,13 +131,30 @@ export function StudioFreeGateCard({
   };
 
   return (
-    <div className="om-creation-setup" role="status" data-testid={testId}>
-      <RemixIcon name="bank-card-line" size={iconSize} />
-      <p className="om-muted">{t('Signed in; multimodal generation requires OpenDesign Plus or above')}</p>
-      <div className="om-control-row">
+    <div
+      className={styles.bar}
+      data-campaign={campaign ? 'year-end' : 'standard'}
+      role="status"
+      data-testid={testId}
+    >
+      <div className={styles.lead}>
+        <span className={styles.icon} aria-hidden="true">
+          <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={13} />
+        </span>
+        <p className={styles.copy}>
+          {campaign
+            ? t('Unlock AI creation with Plus · 10 flagships unlimited up to 365 days')
+            : t('Unlock AI image, audio & 3D generation with Plus')}
+        </p>
+        {campaign && (
+          <span className={styles.discount} aria-hidden="true" lang="en">
+            -60%
+          </span>
+        )}
+      </div>
+      <div className={styles.actions}>
         <a
-          className="om-button"
-          data-primary
+          className={styles.cta}
           href={campaignPricingUrl(locale, 'opengame_studio_free_gate', entryId, {
             studioId: effectiveStudioId,
             modality: modality ?? 'all',
@@ -151,46 +165,8 @@ export function StudioFreeGateCard({
           onAuxClick={event => { if (event.button === 1) upgrade(event); }}
           onClick={upgrade}
         >
-          <RemixIcon name="sparkling-line" size={15} />
-          {campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus')}
-          <RemixIcon name="external-link-line" size={14} />
+          {campaign ? t('Upgrade now') : t('Upgrade to Plus')}
         </a>
-        <Button
-          type="button"
-          variant="ghost"
-          className="om-button h-auto"
-          onClick={() => {
-            const manageEntryId = tracking.newTrackingId();
-            setPendingAttribution('subscription', 'studio_free_gate', manageEntryId, {
-              studioId: effectiveStudioId,
-              ...(modality ? { modality } : {}),
-              ...(validGameId ? { gameId: validGameId } : {}),
-            });
-            send('ui_click', {
-              page_name: pageName,
-              area: 'asset_create',
-              element: 'manage_subscription',
-              hook_id: 'studio_free_gate',
-              entry_id: manageEntryId,
-              studio_id: effectiveStudioId,
-              ...(modality ? { modality } : {}),
-              ...(validGameId ? { game_id: validGameId } : {}),
-            });
-            trackV2ElementClicked(
-              {
-                page: mapCreativePageToV2Page(pageName),
-                area: 'entitlement_gate',
-                element: 'manage_subscription',
-                hook_id: 'free_limit_gate',
-                entry_id: manageEntryId,
-              },
-              { studio: effectiveStudioId },
-            );
-            onManageSubscription();
-          }}
-        >
-          {t('Manage subscription')}
-        </Button>
       </div>
     </div>
   );

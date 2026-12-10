@@ -14,6 +14,7 @@ import { send, slugField } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
 import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { GitHubLink } from './GitHubLink';
+import { PricingEntry } from './PricingEntry';
 import { useLocation } from 'react-router';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -215,6 +216,7 @@ export function HomeTopNav({
           onNotify={onNotify}
         />
         <CommunityLink />
+        <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />

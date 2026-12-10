@@ -6,6 +6,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Tooltip } from '../components/ui/Tooltip';
 import { WorkingIndicator } from './AssetCreationVisuals';
+import { FailureCardGateButton } from './monetization/FailureCardGateButton';
+import type { Fields } from './reporting';
 import { formatElapsed, formatJobParameterSpecs, formatJobTime, modelDisplayLabel } from './generationLabels';
 import { formatGenerationJobError, jobBillingAction } from './jobErrors';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
@@ -35,10 +37,13 @@ export function AssetGenerationPlaceholder({
   active = true,
   showTaskInfo = false,
   models,
+  pageName = 'creative_studio',
+  studioId,
   onCancel,
   onView,
   onRetrySave,
   onResume,
+  onRetryJob,
   onReusePrompt,
   onDismiss,
   onOpenBilling,
@@ -48,10 +53,13 @@ export function AssetGenerationPlaceholder({
   active?: boolean;
   showTaskInfo?: boolean;
   models?: readonly Model[];
+  pageName?: NonNullable<Fields<'surface_view'>['page_name']>;
+  studioId?: string;
   onCancel: (job: GenerationJob) => void;
   onView: (job: GenerationJob) => void;
   onRetrySave?: (job: GenerationJob) => Promise<void>;
   onResume?: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => void | Promise<unknown>;
   onReusePrompt?: (prompt: string) => void;
   onDismiss?: (jobId: string) => void;
   onOpenBilling?: () => void;
@@ -205,12 +213,13 @@ export function AssetGenerationPlaceholder({
           )}
           {!working && !done && (
             <div className="om-placeholder-actions">
-              {billingAction && openBilling && (
-                <Button variant="plain" className="om-gen-action-pill" onClick={openBilling}>
-                  <RemixIcon name={billingAction === 'topup' ? 'bank-card-line' : 'sparkling-line'} size={12} />
-                  {t(billingAction === 'topup' ? 'Top up balance' : 'Manage subscription')}
-                </Button>
-              )}
+              <FailureCardGateButton
+                job={job}
+                pageName={pageName}
+                studioId={studioId}
+                className="om-gen-action-pill"
+                onRetryJob={onRetryJob}
+              />
               {resumable && onResume && (
                 <Button variant="plain" className="om-gen-action-pill" disabled={retrying} onClick={() => void resume()}>
                   {t(accountImage ? (retrying ? 'Continuing download…' : 'Continue download') : (retrying ? 'Checking original task…' : 'Check original task'))}

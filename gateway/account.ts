@@ -496,7 +496,7 @@ export class OpenDesignAccount {
   private connectorProblem?: ConnectorProblem;
   private attempt?: AccountAttempt;
   // Retain the last verified plan internally through transient billing failures to detect upgrades on recovery.
-  private billing?: { plan: string; balance: string | null; keyId?: string; concurrencyLimit?: number };
+  private billing?: { plan: string; balance: string | null; billingInterval?: 'month' | 'year'; keyId?: string; concurrencyLimit?: number };
   private quota?: { value: NonNullable<AccountSummary['quota']>; keyId?: string };
   private billingRequestId = 0;
   private billingModelRefresh?: Promise<unknown>;
@@ -922,7 +922,7 @@ export class OpenDesignAccount {
     const browser = this.attempt?.stages.find(entry => entry.startsWith('browser_open_result:'))?.split(':')[1];
     const syncing = this.syncing || this.attempt?.stages.includes('device_authorization_result:success');
     return { state: this.connecting ? 'authorizing' : rejected ? 'reauth-required' : signedIn ? 'signed-in' : 'signed-out',
-      ...(signedIn ? { user: { name: profile?.user?.name, email: profile?.user?.email }, ...(rejected || this.billingUnavailable || this.billing?.keyId !== profile!.controlKeyId ? {} : { plan: this.billing!.plan, balance: this.billing!.balance }), billingUnavailable: this.billingUnavailable, ...(this.billingError ? { billingError: { ...this.billingError } } : {}) } : {}),
+      ...(signedIn ? { user: { name: profile?.user?.name, email: profile?.user?.email }, ...(rejected || this.billingUnavailable || this.billing?.keyId !== profile!.controlKeyId ? {} : { plan: this.billing!.plan, balance: this.billing!.balance, ...(this.billing!.billingInterval ? { billingInterval: this.billing!.billingInterval } : {}) }), billingUnavailable: this.billingUnavailable, ...(this.billingError ? { billingError: { ...this.billingError } } : {}) } : {}),
       ...(signedIn && !rejected && this.quota?.keyId === profile!.controlKeyId ? { quota: { ...this.quota!.value } } : {}),
       ...(this.connecting ? { signInEntryId: this.clock?.entryId, ...(syncing ? { syncing: true } : { authorizationUrl: this.authorizationUrl, userCode: this.userCode }), ...(browser ? { browserOpened: browser === 'success' } : {}) } : {}),
       ...(this.attempt ? { attempt: { ...this.attempt, stages: [...this.attempt.stages] } } : {}),
@@ -999,6 +999,14 @@ export class OpenDesignAccount {
       const balance = typeof data.totalAvailableCreditsUsd === 'string' ? data.totalAvailableCreditsUsd
         : typeof data.balanceUsd === 'string' ? data.balanceUsd : null;
       const plan = tier || 'free';
+      const rawInterval = [data.billingInterval, data.billingCycle, data.subscriptionInterval, data.interval, data.period]
+        .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+        ?.trim().toLowerCase();
+      const billingInterval: 'month' | 'year' | undefined = rawInterval && /(year|annual)/.test(rawInterval)
+        ? 'year'
+        : rawInterval && /month/.test(rawInterval)
+          ? 'month'
+          : undefined;
       const rawConcurrency = data.concurrencyLimit ?? data.concurrency_limit;
       const concurrencyLimit = typeof rawConcurrency === 'number' && Number.isFinite(rawConcurrency) && rawConcurrency >= 1
         ? Math.floor(rawConcurrency)
@@ -1011,7 +1019,7 @@ export class OpenDesignAccount {
       const nextNorm = plan.trim().toLowerCase();
       let session = await this.sessionRecord();
       if (!isCurrent()) return;
-      this.billing = { plan, balance, keyId: profile.controlKeyId, ...(concurrencyLimit !== undefined ? { concurrencyLimit } : {}) };
+      this.billing = { plan, balance, ...(billingInterval ? { billingInterval } : {}), keyId: profile.controlKeyId, ...(concurrencyLimit !== undefined ? { concurrencyLimit } : {}) };
       this.billingUnavailable = false; this.billingError = undefined; this.rejectedKeyId = undefined;
       if (session.id) {
         const sid = session.id;

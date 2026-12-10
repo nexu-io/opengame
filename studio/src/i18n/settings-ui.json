@@ -559,7 +559,8 @@
     "Or copy this link to open it in another browser:": "或者复制下方链接，在其他浏览器中手动打开：",
     "Connection to OpenDesign timed out. Check your network or proxy, then try again.": "连接 OpenDesign 超时，请检查网络或代理设置后重试。",
     "Sign-in failed repeatedly right away. Wait a moment, check your network or security settings, then try again.": "登录连续立即失败，请稍等片刻并检查网络或系统安全设置后重试。",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "这个 Agent 在这里不能生成 AI 图片、视频和音频。需要素材时请切换到 Codex、Claude Code 或 OpenCode。"
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "这个 Agent 在这里不能生成 AI 图片、视频和音频。需要素材时请切换到 Codex、Claude Code 或 OpenCode。",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "登录后升级到 Plus，即可在 OpenGame 中直接生成 3D 资产、游戏原画、音效、配音与视频，无需配置 API 密钥。"
   },
   "ja": {
     "Go back": "戻る",
@@ -891,7 +892,8 @@
     "Copy sign-in link": "サインインリンクをコピー",
     "Sign-in link copied": "サインインリンクをコピーしました",
     "Or copy this link to open it in another browser:": "またはこのリンクをコピーして別のブラウザで開いてください：",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "このエージェントはここで AI の画像・動画・音声を生成できません。素材が必要な場合は Codex、Claude Code、OpenCode に切り替えてください。"
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "このエージェントはここで AI の画像・動画・音声を生成できません。素材が必要な場合は Codex、Claude Code、OpenCode に切り替えてください。",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "サインイン後に Plus へアップグレードすると、OpenGame で 3D アセット、ゲーム原画、効果音、ナレーション、動画を直接生成できます。API キーの設定は不要です。"
   },
   "ko": {
     "Go back": "뒤로",
@@ -1118,7 +1120,8 @@
     "Copy sign-in link": "로그인 링크 복사",
     "Sign-in link copied": "로그인 링크가 복사되었습니다",
     "Or copy this link to open it in another browser:": "또는 이 링크를 복사해 다른 브라우저에서 열어 보세요:",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "이 에이전트는 여기서 AI 이미지, 동영상, 오디오를 생성할 수 없습니다. 미디어가 필요하면 Codex, Claude Code 또는 OpenCode로 전환하세요."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "이 에이전트는 여기서 AI 이미지, 동영상, 오디오를 생성할 수 없습니다. 미디어가 필요하면 Codex, Claude Code 또는 OpenCode로 전환하세요.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "로그인 후 Plus로 업그레이드하면 OpenGame에서 3D 에셋, 게임 원화, 효과음, 내레이션, 영상을 바로 생성할 수 있습니다. API 키 설정이 필요 없습니다."
   },
   "de": {
     "Go back": "Zurück",
@@ -1345,7 +1348,8 @@
     "Copy sign-in link": "Anmeldelink kopieren",
     "Sign-in link copied": "Anmeldelink kopiert",
     "Or copy this link to open it in another browser:": "Oder kopiere diesen Link, um ihn in einem anderen Browser zu öffnen:",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Dieser Agent kann hier keine KI-Bilder, -Videos oder -Audios erzeugen. Wechsle für Medien zu Codex, Claude Code oder OpenCode."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Dieser Agent kann hier keine KI-Bilder, -Videos oder -Audios erzeugen. Wechsle für Medien zu Codex, Claude Code oder OpenCode.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Melde dich an und upgrade auf Plus, um 3D-Assets, Game-Art, SFX, Voiceover und Videos direkt in OpenGame zu generieren. Keine API-Schlüssel nötig."
   },
   "fr": {
     "Go back": "Retour",
@@ -1572,7 +1576,8 @@
     "Copy sign-in link": "Copier le lien de connexion",
     "Sign-in link copied": "Lien de connexion copié",
     "Or copy this link to open it in another browser:": "Ou copiez ce lien pour l’ouvrir dans un autre navigateur :",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Cet agent ne peut pas générer d’images, de vidéos ni d’audio IA ici. Passez à Codex, Claude Code ou OpenCode pour créer des médias."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Cet agent ne peut pas générer d’images, de vidéos ni d’audio IA ici. Passez à Codex, Claude Code ou OpenCode pour créer des médias.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Connectez-vous puis passez à Plus pour générer des assets 3D, visuels de jeu, effets sonores, voix off et vidéos directement dans OpenGame. Aucune clé API à configurer."
   },
   "ru": {
     "Go back": "Назад",
@@ -1799,7 +1804,8 @@
     "Copy sign-in link": "Копировать ссылку для входа",
     "Sign-in link copied": "Ссылка для входа скопирована",
     "Or copy this link to open it in another browser:": "Или скопируйте эту ссылку, чтобы открыть её в другом браузере:",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Этот агент не может создавать здесь ИИ-изображения, видео и аудио. Для медиа переключитесь на Codex, Claude Code или OpenCode."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Этот агент не может создавать здесь ИИ-изображения, видео и аудио. Для медиа переключитесь на Codex, Claude Code или OpenCode.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Войдите и перейдите на Plus, чтобы генерировать 3D-ассеты, игровой арт, звуки, озвучку и видео прямо в OpenGame. Настройка API-ключей не требуется."
   },
   "es": {
     "Go back": "Volver",
@@ -2026,7 +2032,8 @@
     "Copy sign-in link": "Copiar enlace de inicio de sesión",
     "Sign-in link copied": "Enlace de inicio de sesión copiado",
     "Or copy this link to open it in another browser:": "O copia este enlace para abrirlo en otro navegador:",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Este agente no puede generar imágenes, vídeo ni audio con IA aquí. Cambia a Codex, Claude Code u OpenCode para crear contenido multimedia."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Este agente no puede generar imágenes, vídeo ni audio con IA aquí. Cambia a Codex, Claude Code u OpenCode para crear contenido multimedia.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Inicia sesión y actualiza a Plus para generar recursos 3D, arte de juegos, efectos de sonido, locuciones y video directamente en OpenGame. Sin configurar claves API."
   },
   "pt-BR": {
     "Go back": "Voltar",
@@ -2253,7 +2260,8 @@
     "Copy sign-in link": "Copiar link de login",
     "Sign-in link copied": "Link de login copiado",
     "Or copy this link to open it in another browser:": "Ou copie este link para abri-lo em outro navegador:",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Este agente não pode gerar imagens, vídeos ou áudio com IA aqui. Mude para Codex, Claude Code ou OpenCode para criar mídia."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Este agente não pode gerar imagens, vídeos ou áudio com IA aqui. Mude para Codex, Claude Code ou OpenCode para criar mídia.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Entre e faça upgrade para o Plus para gerar assets 3D, arte de jogos, efeitos sonoros, narrações e vídeos diretamente no OpenGame. Sem precisar configurar chaves de API."
   },
   "it": {
     "Go back": "Indietro",
@@ -2480,7 +2488,8 @@
     "Copy sign-in link": "Copia link di accesso",
     "Sign-in link copied": "Link di accesso copiato",
     "Or copy this link to open it in another browser:": "Oppure copia questo link per aprirlo in un altro browser:",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Questo agente non può generare qui immagini, video o audio con l’IA. Passa a Codex, Claude Code o OpenCode per creare contenuti multimediali."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Questo agente non può generare qui immagini, video o audio con l’IA. Passa a Codex, Claude Code o OpenCode per creare contenuti multimediali.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "Accedi e passa a Plus per generare asset 3D, arte di gioco, SFX, voiceover e video direttamente in OpenGame. Nessuna chiave API da configurare."
   },
   "tr": {
     "Go back": "Geri",
@@ -2707,6 +2716,7 @@
     "Copy sign-in link": "Giriş bağlantısını kopyala",
     "Sign-in link copied": "Giriş bağlantısı kopyalandı",
     "Or copy this link to open it in another browser:": "Veya bu bağlantıyı kopyalayıp başka bir tarayıcıda açın:",
-    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Bu ajan burada yapay zekâ görseli, videosu veya sesi üretemez. Medya için Codex, Claude Code veya OpenCode'a geçin."
+    "This Agent can’t generate AI images, video or audio here. Switch to Codex, Claude Code or OpenCode to create media.": "Bu ajan burada yapay zekâ görseli, videosu veya sesi üretemez. Medya için Codex, Claude Code veya OpenCode'a geçin.",
+    "Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.": "OpenGame içinde 3D varlıklar, oyun sanatı, ses efektleri, seslendirme ve video üretmek için giriş yapıp Plus’a geçin. API anahtarı kurulumu gerekmez."
   }
 }

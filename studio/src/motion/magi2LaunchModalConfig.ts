@@ -268,13 +268,10 @@ export function setMagi2ModalOpenSignal(open: boolean): void {
 }
 
 /**
- * Only skip the Explore Black Friday Hero intro when the MAGI-2 modal is already open
- * or explicitly preview-forced; otherwise let the Hero play and collapse via MAGI2_MODAL_OPEN_EVENT
- * if/when the modal actually opens so already-dismissed sessions and externally suppressed hosts
- * keep the Hero intro intact.
+ * Legacy Black Friday MAGI-2 modal is retired, so Explore Hero never skips its intro for it.
  */
 export function shouldSkipExploreHeroIntro(): boolean {
-  return isMagi2ModalOpen() || isMagi2PreviewForced();
+  return false;
 }
 
 /**

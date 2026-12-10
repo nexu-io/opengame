@@ -738,7 +738,7 @@ function OpenDesignChoice({
             onAuxClick={event => { if (event.button === 1) handleUpgradeClick(event); }}
           >
             <RemixIcon name="sparkling-line" size={13} />
-            <span>{campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Go+')}</span>
+            <span>{campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Go+')}</span>
             <RemixIcon name="external-link-line" size={12} />
           </a>
         </div>

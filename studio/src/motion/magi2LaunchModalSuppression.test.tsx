@@ -50,7 +50,7 @@ function renderAt(pathname: string, search = '') {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date('2026-11-27T12:00:00+08:00'));
+  vi.setSystemTime(new Date('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   clearCookies();
   window.sessionStorage.clear();
@@ -102,42 +102,17 @@ describe('isMagi2ModalRouteSuppressed', () => {
   });
 });
 
-describe('Magi2LaunchModal on a first visit that lands on Settings', () => {
-  it('does not open on /settings/providers and does not spend the first-visit exposure', () => {
+describe('Magi2LaunchModal retired state', () => {
+  it('stays closed on /settings/providers and on home without writing cookies or reporting views', () => {
     renderAt('/settings/providers');
-
     expect(modal()).toBeNull();
     expect(seenCookie()).toBe(false);
     expect(window.sessionStorage.getItem(MAGI2_MODAL_DISMISSED_STORAGE_NAME)).toBeNull();
     expect(vi.mocked(trackMotion)).not.toHaveBeenCalledWith('surface_view', expect.anything());
-  });
-
-  it('opens once after the user leaves Settings for home', () => {
-    renderAt('/settings/providers');
-    expect(modal()).toBeNull();
 
     renderAt('/');
-    expect(modal()).toBeTruthy();
-    expect(seenCookie()).toBe(true);
-    expect(vi.mocked(trackMotion).mock.calls.filter(([event]) => event === 'surface_view')).toHaveLength(1);
-  });
-
-  it('stays closed after it was dismissed, on home and after a reload', () => {
-    renderAt('/settings/providers');
-    renderAt('/');
-    const close = document.querySelector<HTMLButtonElement>('[data-testid="magi2-launch-modal-close"]')!;
-    act(() => close.click());
-    act(() => vi.advanceTimersByTime(320));
     expect(modal()).toBeNull();
-
-    renderAt('/settings/providers');
-    renderAt('/');
-    expect(modal()).toBeNull();
-
-    // A fresh mount (page reload) reads the fatigue marker and stays closed.
-    act(() => root.unmount());
-    root = createRoot(host);
-    renderAt('/');
-    expect(modal()).toBeNull();
+    expect(seenCookie()).toBe(false);
+    expect(vi.mocked(trackMotion)).not.toHaveBeenCalledWith('surface_view', expect.anything());
   });
 });

@@ -48,11 +48,16 @@ it('reads the share of the plan quota left, and nothing when there is no quota',
   expect(quotaShare(undefined)).toBeNull();
 });
 
-it('draws the credits left as the avatar ring', () => {
+it('draws the credits left as the avatar ring and flags low quota at or below 25%', () => {
   act(() => root.render(<BalanceRing share={0.62} />));
   const paths = container.querySelectorAll('path');
   expect(paths).toHaveLength(2);
   expect(paths[1].getAttribute('stroke-dasharray')).toBe('62 100');
+  expect(paths[1].hasAttribute('data-low')).toBe(false);
+  act(() => root.render(<BalanceRing share={0.25} />));
+  const lowPaths = container.querySelectorAll('path');
+  expect(lowPaths).toHaveLength(2);
+  expect(lowPaths[1].getAttribute('data-low')).toBe('true');
   act(() => root.render(<BalanceRing share={0} />));
   expect(container.querySelectorAll('path')).toHaveLength(1);
 });

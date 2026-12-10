@@ -112,6 +112,8 @@ export const modelHubs: ModelHub[] = [
     primaryDestination: cinemaTextToVideo,
     primaryCta: 'Start Creating',
 
+    promoBadge: 'Up to 60% Off',
+
     casesHeading: '1-Click Cinema Templates',
 
     cases: buildHappywanShowcaseCases(cinemaTextToVideo),
@@ -121,7 +123,7 @@ export const modelHubs: ModelHub[] = [
     ...modelHubCardById['seedance-2-5'],
     modelName: 'Seedance 2.5',
     latestModel: MODEL_HUB_LATEST_MODELS['seedance-2-5'],
-    eyebrow: 'Black Friday 50% Off',
+    eyebrow: 'Template Collection',
 
     summary: 'Multi-shot cinema video generation · Unlock with Plus or above.',
 
@@ -131,7 +133,7 @@ export const modelHubs: ModelHub[] = [
     primaryDestination: cinemaTextToVideo,
     primaryCta: 'Start Creating',
 
-    promoBadge: 'Black Friday 50% Off',
+    promoBadge: 'Up to 60% Off',
 
     casesHeading: '1-Click Cinema Templates',
 
@@ -140,11 +142,11 @@ export const modelHubs: ModelHub[] = [
   },
   {
     ...modelHubCardById['gpt-image-2-6'],
-    modelName: 'GPT Image 2.0',
+    modelName: 'GPT Image 2.6',
     latestModel: MODEL_HUB_LATEST_MODELS['gpt-image-2-6'],
-    eyebrow: 'Black Friday Unlimited',
+    eyebrow: 'Template Collection',
 
-    summary: 'Annual Pro & Max 7-day unlimited · Includes Nano Banana 2, Seedream 5.0 & 5.5 (API supported on first 3).',
+    summary: '35 curated image recipes · 1-click remix',
 
     provider: 'opendesign',
     modelPattern: MODEL_HUB_MATCHERS['gpt-image-2-6'].modelPattern,
@@ -152,8 +154,8 @@ export const modelHubs: ModelHub[] = [
     primaryDestination: designTextToImage,
     primaryCta: 'Create Image',
 
-    promoModels: ['GPT Image 2.0', 'Nano Banana 2', 'Seedream 5.0', 'Seedream 5.5'],
-    promoBadge: '7 Days Unlimited',
+    promoModels: ['GPT Image 2.6', 'Nano Banana 3', 'Seedream 5.5'],
+    promoBadge: 'Up to 60% Off',
 
     casesHeading: 'Featured Image Recipes',
 

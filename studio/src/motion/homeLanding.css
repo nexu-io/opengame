@@ -33,6 +33,43 @@
 .om-home-topnav-divider { width: 1px; height: 16px; margin: 0 8px; background: var(--motion-border); flex: none; }
 .om-home-topnav-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 
+/* Keep verbose locales (e.g. German "Erweiterungen", Spanish/French/Italian) fully visible without clipping at 1440px & 1280px. */
+@media (max-width: 1520px) {
+  .om-home-topnav,
+  .om-home-topnav-placeholder {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .om-home-topnav-link {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .om-home-topnav-divider {
+    margin: 0 4px;
+  }
+  .om-home-topnav-actions {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 1320px) {
+  .om-home-topnav,
+  .om-home-topnav-placeholder {
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .om-home-topnav-link {
+    padding: 0 6px;
+    font-size: 12.5px;
+  }
+  .om-home-topnav-divider {
+    margin: 0 3px;
+  }
+  .om-home-topnav-actions {
+    gap: 4px;
+  }
+}
+
 .om-home-landing { display: flex; flex-direction: column; gap: 16px; padding: 20px 24px 32px; }
 .om-home-row { display: grid; gap: 16px; }
 .om-home-row-hero { grid-template-columns: minmax(0, 2.2fr) minmax(320px, 1fr); min-height: clamp(380px, 34vw, 540px); }

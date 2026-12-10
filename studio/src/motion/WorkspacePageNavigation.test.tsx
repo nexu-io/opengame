@@ -116,10 +116,11 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  // These tests cover the regular Explore layout; the Black Friday hero takes it over from 2026-11-25 20:00 (UTC+8)
-  // until 2026-12-13, so pin a clock inside the campaign but before the hero. Hero tests set their own time.
+  // These tests cover the regular Explore layout; the legacy Explore hero runs until 2026-12-12 and the
+  // Year-End arcade hero runs until 2027-01-01 00:00 (UTC+8), while the Year-End campaign runs through
+  // 2027-01-01 23:59:59, so pin a clock inside the campaign after both Explore hero takeovers.
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2027-01-01T12:00:00+08:00'));
   localStorage.clear();
   localStorage.setItem('openmotion.app-sidebar.studios-expanded', '1');
   history.replaceState(null, '', firstUrl);
@@ -2294,8 +2295,8 @@ it('shows a separate Skills shelf on filtered Explore and a full-bleed footer on
 });
 
 it.each([
-  ['2026-11-25T12:00:00+08:00', false],
-  ['2026-11-25T20:00:00+08:00', true],
+  ['2027-01-01T12:00:00+08:00', false],
+  ['2026-12-10T18:00:00+08:00', true],
 ] as const)('keeps the banner off Explore home (the hero owns the offer), shows it on other pages and honors dismissal at %s', async (now, heroVisible) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse(now));
@@ -2308,14 +2309,21 @@ it.each([
   try {
     history.replaceState(null, '', '/?page=explore');
     await mount();
-    const banner = () => container.querySelector<HTMLElement>('aside[aria-label="Black Friday campaign banner"]');
+    const banner = () => container.querySelector<HTMLElement>('aside[aria-label="Year-End campaign banner"]');
     const hero = () => Boolean(container.querySelector('.om-explore-host:not([hidden]) [data-bf-hero]'));
-    // Explore home carries its own Black Friday hero and card, so the top banner stays off there.
+    // Explore home carries its own hero, so the top banner stays off there.
     expect(banner()).toBeNull();
     expect(hero()).toBe(heroVisible);
 
+    // Workspaces with an expanded desktop sidebar already render SidebarUpgradeCard, so the top banner stays off.
     await click('Motion Studio');
+    expect(banner()).toBeNull();
+
+    // Return to Explore, then open a full-width creation page without an expanded desktop sidebar to see the top banner above HomeTopNav.
+    await click('Explore');
+    await click('Image');
     expect(banner()).not.toBeNull();
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
     // Under unified top nav, the campaign banner sits full-width right beneath the top bar above the shell body.
     const host = banner()!.parentElement!;
     expect(host.classList.contains('om-app-shell')).toBe(true);
@@ -2331,13 +2339,13 @@ it.each([
     expect(host.style.getPropertyValue(CAMPAIGN_BANNER_HEIGHT_VAR)).toBe('');
     expect(hero()).toBe(heroVisible);
 
-    await click('Motion Studio');
+    await click('Image');
     await act(async () => banner()!.querySelector<HTMLButtonElement>('button[aria-label="Close campaign banner"]')!.click());
     expect(banner()).toBeNull();
     expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ area: 'campaign_banner', element: 'close_banner' }));
 
     await click('Explore');
-    await click('Motion Studio');
+    await click('Image');
     expect(banner()).toBeNull();
   } finally {
     vi.useRealTimers();
@@ -2404,7 +2412,7 @@ it.each([
     expect(sidebarPricing()?.closest('.om-app-sidebar-slot')).not.toBeNull();
   }
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
-  expect(sidebarPricing()?.textContent).toContain('50% OFF');
+  expect(sidebarPricing()?.textContent).toContain('60% Off');
 
   const link = sidebarPricing()!;
   link.addEventListener('click', event => event.preventDefault());

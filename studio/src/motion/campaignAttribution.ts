@@ -19,13 +19,37 @@ import type { ExploreFilters } from './workspacePageRouting';
 export const BLACK_FRIDAY_CAMPAIGN = 'black_friday_2026';
 
 /**
- * When the campaign shows: the banner, the Pricing badge and the campaign fields on links and events. It runs from
- * 2026-11-21 18:00 to 2026-12-13 00:00 Beijing time (through 2026-12-12 23:59:59 +08:00); the end is also the countdown's end.
+ * When the Year-End campaign shows: the banner, the Pricing badge, touchpoints 02–12, and the campaign fields on links
+ * and events. Scheduled to launch 2026-12-10 17:00 Beijing time and end right after 2027-01-01
+ * 23:59:59 Beijing time (2027-01-02 00:00:00+08:00); the end is also the countdown's end.
+ * Before launch, teammates/QA can preview all touchpoints via `?preview=yearend` or
+ * `localStorage.setItem('opengame.preview.yearend', '1')`.
  */
-export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-11-21T18:00:00+08:00');
-export const BLACK_FRIDAY_ENDS_AT = Date.parse('2026-12-13T00:00:00+08:00');
-export function blackFridayActive(now = Date.now()) {
-  return now >= BLACK_FRIDAY_STARTS_AT && now < BLACK_FRIDAY_ENDS_AT;
+export const BLACK_FRIDAY_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
+export const BLACK_FRIDAY_ENDS_AT = Date.parse('2027-01-02T00:00:00+08:00');
+export const YEAR_END_CAMPAIGN_PREVIEW_PARAM = 'yearend';
+export const YEAR_END_CAMPAIGN_PREVIEW_KEY = 'opengame.preview.yearend';
+
+export function isYearEndCampaignPreview(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('preview');
+    if (param === YEAR_END_CAMPAIGN_PREVIEW_PARAM) return true;
+    if (param === '0' || param === 'off' || param === 'false') return false;
+  } catch {
+    // Ignore malformed location search.
+  }
+  try {
+    return localStorage.getItem(YEAR_END_CAMPAIGN_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function blackFridayActive(now?: number) {
+  if (now === undefined && isYearEndCampaignPreview()) return true;
+  const timestamp = now ?? Date.now();
+  return timestamp >= BLACK_FRIDAY_STARTS_AT && timestamp < BLACK_FRIDAY_ENDS_AT;
 }
 
 /**
@@ -33,15 +57,46 @@ export function blackFridayActive(now = Date.now()) {
  * 2026-12-12 23:59:59 Beijing time (2026-12-13 00:00:00+08:00), restoring the previous Explore layout afterwards.
  */
 export const BLACK_FRIDAY_HERO_STARTS_AT = Date.parse('2026-11-25T20:00:00+08:00');
-export const BLACK_FRIDAY_HERO_ENDS_AT = BLACK_FRIDAY_ENDS_AT;
+export const BLACK_FRIDAY_HERO_ENDS_AT = Date.parse('2026-12-12T00:00:00+08:00');
 export function blackFridayHeroActive(now = Date.now()) {
   return now >= BLACK_FRIDAY_HERO_STARTS_AT && now < BLACK_FRIDAY_HERO_ENDS_AT;
 }
 
-export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-11-21 18:00 +08:00
+/**
+ * Explore Year-End purple arcade hero takeover window: launches 2026-12-10 17:00 Beijing time and ends right at
+ * 2027-01-01 00:00 Beijing time. Before launch, teammates can preview it via `?preview=yearend-hero` or
+ * `localStorage.setItem('opengame.preview.yearend-hero', '1')`.
+ */
+export const YEAR_END_HERO_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
+export const YEAR_END_HERO_ENDS_AT = Date.parse('2027-01-01T00:00:00+08:00');
+export const YEAR_END_HERO_PREVIEW_PARAM = 'yearend-hero';
+export const YEAR_END_HERO_PREVIEW_KEY = 'opengame.preview.yearend-hero';
 
-export function readBlackFridayCountdown(now = Date.now()) {
-  const remainingMs = Math.max(0, BLACK_FRIDAY_ENDS_AT - now);
+export function isYearEndHeroPreview(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const param = new URLSearchParams(window.location.search).get('preview');
+    if (param === YEAR_END_HERO_PREVIEW_PARAM) return true;
+    if (param === '0' || param === 'off' || param === 'false') return false;
+  } catch {
+    // Ignore malformed location search.
+  }
+  try {
+    return localStorage.getItem(YEAR_END_HERO_PREVIEW_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function yearEndHeroActive(now = Date.now()): boolean {
+  if (isYearEndHeroPreview()) return true;
+  return now >= YEAR_END_HERO_STARTS_AT && now < YEAR_END_HERO_ENDS_AT;
+}
+
+export const COUNTDOWN_CYCLE_SECONDS = 12 * 60 * 60; // 12h rolling cycle anchored at 2026-12-10 17:00 +08:00
+
+function readRollingCountdown(endsAt: number, now = Date.now()) {
+  const remainingMs = Math.max(0, endsAt - now);
   if (remainingMs <= 0) {
     return { hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S' };
   }
@@ -64,6 +119,17 @@ export function readBlackFridayCountdown(now = Date.now()) {
   };
 }
 
+export function readBlackFridayCountdown(now = Date.now()) {
+  return readRollingCountdown(BLACK_FRIDAY_ENDS_AT, now);
+}
+
+export function readBlackFridayHeroCountdown(now = Date.now()) {
+  return readRollingCountdown(BLACK_FRIDAY_HERO_ENDS_AT, now);
+}
+
+export function readYearEndCountdown(now = Date.now()) {
+  return readRollingCountdown(YEAR_END_HERO_ENDS_AT, now);
+}
 // A dismissed banner stays hidden for the rest of that local calendar day and returns the next day.
 const DISMISSED_ON_KEY = 'openmotion.black-friday-banner.dismissed-on';
 export function localDay(now: Date = new Date()) {
@@ -232,7 +298,7 @@ export function campaignPricingUrl(
 }
 
 export function campaignPricingHref(
-  locale: string,
+  locale: string | undefined,
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
@@ -247,7 +313,7 @@ export function campaignPricingHref(
   if (!useUpgradeHandoff) return direct;
   const parsedDirect = new URL(direct);
   const params = new URLSearchParams();
-  params.set('targetPath', locale.startsWith('zh') ? '/zh/pricing' : '/pricing');
+  params.set('targetPath', (locale ?? '').startsWith('zh') ? '/zh/pricing' : '/pricing');
   if (signedInBinding?.requireAuth) {
     params.set('requireAuth', '1');
     if (signedInBinding.expectedAppUserId) {

@@ -43,6 +43,7 @@ import { newTrackingId } from './pageTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { useLocalAgents } from './useLocalAgents';
 import { useProviderDirectory } from './useProviderDirectory';
+import { isUltraPlanTier } from './yearEndFlagships';
 
 export interface FableModelHubViewProps {
   hub: ModelHub;
@@ -110,6 +111,7 @@ export function FableModelHubView({
   const { data: agentDir } = useLocalAgents();
   const { data: providerDir } = useProviderDirectory();
   const bfActive = useBlackFridayActive();
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [upgradeEntryId, setUpgradeEntryId] = useState(newCampaignEntryId);
   const [startingHostedSignIn, setStartingHostedSignIn] = useState(false);
   const hostedSignInAttempt = useRef<{ retryTimer?: number } | null>(null);
@@ -445,7 +447,7 @@ export function FableModelHubView({
                 <RemixIcon name="sparkling-line" size={14} />
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
-              {bfActive && (
+              {bfActive && !isUltra && (
                 <a
                   className="om-hub-promo-pill"
                   href={pricingHref}
@@ -453,7 +455,7 @@ export function FableModelHubView({
                   onAuxClick={event => { if (event.button === 1) claimBfOffer(event); }}
                   onClick={claimBfOffer}
                 >
-                  {t('Black Friday 50% Off')}
+                  {t('Up to 60% Off')}
                 </a>
               )}
             </div>

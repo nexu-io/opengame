@@ -30,6 +30,7 @@ import { reportHubCardImpression, reportHubClick, reportHubPageView, reportHubPr
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { isUltraPlanTier } from './yearEndFlagships';
 import { newTrackingId } from './pageTracking';
 import { send, slugField } from './reporting';
 import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -95,6 +96,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       });
     return () => { controller.abort(); };
   }, [signedIn, activeWorkspaceId, externalAgentSetup]);
+  const isUltra = signedIn && !account.account?.billingUnavailable && isUltraPlanTier(account.account?.plan);
   const viewed = useRef<string | null>(null);
   const accountKnown = account.account !== null || account.error;
   const isShowcaseHub = Boolean(
@@ -105,7 +107,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   const markPlansCheckoutReturn = useCheckoutReturnRefresh('model_hub', 'model_hub_upgrade');
   const bfPillReportedRef = useRef<string | null>(null);
   const bfPillImpressionEntryRef = useRef<{ hubId: string; entryId: string } | null>(null);
-  const showBfPill = Boolean(hub && bfActive && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
+  const showBfPill = Boolean(hub && bfActive && !isUltra && ((isShowcaseHub && promoBadgeText) || hub.kind === 'game'));
   useEffect(() => {
     if (!hub || !showBfPill) { bfPillImpressionEntryRef.current = null; return; }
     if (bfPillImpressionEntryRef.current?.hubId !== hub.id) {
@@ -337,7 +339,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
         <span>{primaryCtaText}</span>
       </Button>
     ) : undefined;
-    const headerPromo = bfActive && promoBadgeText ? (
+    const headerPromo = bfActive && !isUltra && promoBadgeText ? (
       <a
         className="om-hub-promo-pill"
         href={pricingHref}

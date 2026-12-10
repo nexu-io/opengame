@@ -907,12 +907,29 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           hasKnownBalance: balanceStr !== null,
           subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
         });
+        const rawInterval = [
+          body.billingInterval,
+          body.billingCycle,
+          body.subscriptionInterval,
+          body.interval,
+          body.period,
+        ]
+          .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          ?.trim()
+          .toLowerCase();
+        const billingInterval: 'month' | 'year' | undefined =
+          rawInterval && /(year|annual)/.test(rawInterval)
+            ? 'year'
+            : rawInterval && /month/.test(rawInterval)
+              ? 'month'
+              : undefined;
         const signupGrant = parseSignupGrant(body.signupGrant);
         const summary: GatewayBillingSummary = {
           plan: tier.plan,
           mediaEntitlement: tier.mediaEntitlement,
           hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
           balanceUsd: balanceStr,
+          ...(billingInterval ? { billingInterval } : {}),
           ...(signupGrant !== undefined ? { signupGrant } : {}),
         };
         return summary;

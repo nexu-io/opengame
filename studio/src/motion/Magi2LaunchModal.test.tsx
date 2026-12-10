@@ -7,12 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider, languages, translate, type Locale } from '../i18n/I18n';
 import {
-  MAGI2_MODAL_DISMISSED_STORAGE_NAME,
   MAGI2_MODAL_SEEN_COOKIE,
   MAGI2_MODAL_VIDEO_URL,
   buildMagi2ConsolePlanUrl,
   endOfLocalDay,
-  localDayKey,
   isMagi2ModalOpen,
   readMagi2CountdownParts,
   readOpenGameModalVariant,
@@ -72,7 +70,7 @@ function renderWithI18n(node: React.ReactNode, locale: Locale = 'zh-CN') {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date('2026-11-27T12:00:00+08:00'));
+  vi.setSystemTime(new Date('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   clearCookies();
   window.sessionStorage.clear();
@@ -124,15 +122,15 @@ describe('OpenGame Magi2LaunchModal logic & assets', () => {
   });
 
   it('computes 12-hour rolling countdown with centiseconds', () => {
-    expect(readMagi2CountdownParts(Date.parse('2026-11-21T18:00:00.250+08:00'), false)).toEqual([11, 59, 59, 75]);
-    expect(readMagi2CountdownParts(Date.parse('2026-12-13T00:00:00+08:00'), false)).toEqual([0, 0, 0, 0]);
+    expect(readMagi2CountdownParts(Date.parse('2026-12-10T17:00:00.250+08:00'), false)).toEqual([11, 59, 59, 75]);
+    expect(readMagi2CountdownParts(Date.parse('2027-01-02T00:00:00+08:00'), false)).toEqual([0, 0, 0, 0]);
   });
 
   it('routes CTA directly to Cloud Console /cloud/dashboard?billing=plan while preserving UTMs and stripping control keys', () => {
     const url = new URL(
       buildMagi2ConsolePlanUrl('11111111-2222-3333-4444-555555555555', {
         locationHref: 'https://game.open-design.ai/explore?utm_source=twitter&gclid=abc&token=secret&unknown=not-attribution&redirect=https://evil.test&billing=hijack&partner=p1&od_campaign_id=qa_camp_02&tracking_context=22222222-2222-2222-2222-222222222222',
-        at: new Date('2026-11-27T04:00:00.000Z'),
+        at: new Date('2026-12-15T04:00:00.000Z'),
       }),
     );
     expect(url.origin).toBe('https://open-design.ai');
@@ -161,280 +159,57 @@ describe('OpenGame Magi2LaunchModal logic & assets', () => {
   });
 });
 
-describe('OpenGame Magi2LaunchModal runtime behavior', () => {
-  it('opens for guests, writes shared od_bf_magi2_modal_seen cookie, uses remote video URL, and renders console plan CTA', () => {
-    mockAccountState.account = { state: 'signed-out' };
-    // The MAGI-2 arm remains on OpenMotion; OpenGame runs the A/B arms covered below.
-    (globalThis as { __OM_SOURCE_PRODUCT__?: unknown }).__OM_SOURCE_PRODUCT__ = 'openmotion';
-    try {
-      renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    } finally {
-      delete (globalThis as { __OM_SOURCE_PRODUCT__?: unknown }).__OM_SOURCE_PRODUCT__;
-    }
-    const modal = document.querySelector('[data-testid="magi2-launch-modal"]');
-    expect(modal).toBeTruthy();
-    expect(document.querySelector('[data-testid="magi2-launch-modal-headline"]')?.textContent).toBe('全网首发 MAGI-2');
-    const video = document.querySelector<HTMLVideoElement>('[data-testid="magi2-launch-modal-video"]');
-    expect(video?.getAttribute('src')).toBe(MAGI2_MODAL_VIDEO_URL);
-    const cta = document.querySelector<HTMLAnchorElement>('[data-testid="magi2-launch-modal-cta"]');
-    expect(cta?.href).toContain('https://open-design.ai/cloud/dashboard?billing=plan');
-    expect(document.cookie).toContain(`${MAGI2_MODAL_SEEN_COOKIE}=1`);
-    expect(window.sessionStorage.getItem(MAGI2_MODAL_DISMISSED_STORAGE_NAME)).toBe(localDayKey());
-  });
-
-  it('opens for ALL user plans and account states without gating on tier or billing availability', () => {
-    const scenarios: Array<{ label: string; account: TestAccount | null; error?: boolean }> = [
-      { label: 'signed-out', account: { state: 'signed-out' } },
-      { label: 'free', account: { state: 'signed-in', plan: 'free' } },
-      { label: 'go', account: { state: 'signed-in', plan: 'go' } },
-      { label: 'go_plus', account: { state: 'signed-in', plan: 'go_plus' } },
-      { label: 'pro', account: { state: 'signed-in', plan: 'pro' } },
-      { label: 'max', account: { state: 'signed-in', plan: 'max' } },
-      { label: 'ultra', account: { state: 'signed-in', plan: 'ultra' } },
-      { label: 'team', account: { state: 'signed-in', plan: 'team' } },
-      { label: 'enterprise', account: { state: 'signed-in', plan: 'enterprise' } },
-      { label: 'mediaEntitlement: included', account: { state: 'signed-in', plan: 'free', mediaEntitlement: 'included' } },
-      { label: 'billingUnavailable: true', account: { state: 'signed-in', plan: 'pro', billingUnavailable: true } },
-      { label: 'account: null (loading/unknown)', account: null },
-      { label: 'account lookup error', account: null, error: true },
+describe('OpenGame Magi2LaunchModal retirement behavior', () => {
+  it('stays closed for guests, all plan tiers, and ?bf_modal_preview=1 without writing cookies or impressions', () => {
+    const scenarios: Array<{ label: string; account: TestAccount | null; search?: string }> = [
+      { label: 'signed-out guest', account: { state: 'signed-out' } },
+      { label: 'free plan', account: { state: 'signed-in', plan: 'free' } },
+      { label: 'plus plan', account: { state: 'signed-in', plan: 'plus' } },
+      { label: 'ultra plan', account: { state: 'signed-in', plan: 'ultra' } },
+      { label: 'forced preview query', account: { state: 'signed-out' }, search: '/?bf_modal_preview=1' },
     ];
 
     for (const scenario of scenarios) {
       clearCookies();
       window.sessionStorage.clear();
+      window.history.replaceState({}, '', scenario.search ?? '/');
+      vi.mocked(trackMotion).mockClear();
+      mockAccountState.account = scenario.account;
       act(() => root.unmount());
       root = createRoot(host);
 
-      mockAccountState.account = scenario.account;
-      mockAccountState.error = Boolean(scenario.error);
       renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
+      act(() => vi.advanceTimersByTime(300));
 
-      expect(
-        document.querySelector('[data-testid="magi2-launch-modal"]'),
-        `expected modal to open for ${scenario.label}`,
-      ).toBeTruthy();
-      expect(document.cookie).toContain(`${MAGI2_MODAL_SEEN_COOKIE}=1`);
+      expect(document.querySelector('[data-testid="magi2-launch-modal"]'), scenario.label).toBeNull();
+      expect(document.cookie, scenario.label).not.toContain(`${MAGI2_MODAL_SEEN_COOKIE}=1`);
+      expect(isMagi2ModalOpen(), scenario.label).toBe(false);
+      expect(shouldSkipExploreHeroIntro(), scenario.label).toBe(false);
+      expect(vi.mocked(trackMotion), scenario.label).not.toHaveBeenCalled();
     }
   });
 
-  it('stays closed outside the campaign window unless ?bf_modal_preview=1 forces preview', () => {
-    vi.setSystemTime(new Date('2026-12-14T12:00:00+08:00'));
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-
-    // Force preview bypasses both campaign window and session dedup.
-    document.cookie = `${MAGI2_MODAL_SEEN_COOKIE}=1; path=/`;
-    window.sessionStorage.setItem(MAGI2_MODAL_DISMISSED_STORAGE_NAME, '1');
-    window.history.replaceState({}, '', '/?bf_modal_preview=1');
-    act(() => root.unmount());
-    root = createRoot(host);
-
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    act(() => vi.advanceTimersByTime(150));
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-  });
-
-  it('suppresses duplicate popup when od_bf_magi2_modal_seen cookie exists, but ignores legacy od_bf_home_modal_seen', () => {
-    document.cookie = 'od_bf_home_modal_seen=1; path=/';
-    mockAccountState.account = { state: 'signed-in', plan: 'free' };
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-
-    act(() => root.unmount());
-    root = createRoot(host);
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-  });
-
-  it('runs the 280ms exit transition on user close and unmounts immediately on external suppression', () => {
-    mockAccountState.account = { state: 'signed-out' };
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    act(() => vi.advanceTimersToNextFrame());
-
-    const modal = document.querySelector('[data-testid="magi2-launch-modal"]');
-    expect(modal).toBeTruthy();
-    expect(modal?.getAttribute('data-visible')).toBe('true');
-
-    const closeBtn = document.querySelector<HTMLButtonElement>('[data-testid="magi2-launch-modal-close"]')!;
-    act(() => closeBtn.click());
-
-    // Still mounted during the 280ms exit transition with data-visible="false".
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')?.getAttribute('data-visible')).toBe('false');
-    act(() => vi.advanceTimersByTime(150));
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-
-    // Unmounts once the 280ms transition finishes.
-    act(() => vi.advanceTimersByTime(160));
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-
-    // Reset fatigue and verify external suppression unmounts immediately and pauses video.
-    clearCookies();
-    window.sessionStorage.clear();
-    act(() => root.unmount());
-    root = createRoot(host);
-
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" suppressed={false} />);
-    const video = document.querySelector<HTMLVideoElement>('[data-testid="magi2-launch-modal-video"]')!;
-    const pauseSpy = vi.spyOn(video, 'pause').mockImplementation(() => {});
-
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" suppressed={true} />);
-    expect(pauseSpy).toHaveBeenCalled();
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-  });
-
-  it('closes via Base UI Dialog on Escape key and tracks keyboard dismissal', () => {
-    mockAccountState.account = { state: 'signed-out' };
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    act(() => vi.advanceTimersToNextFrame());
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')?.getAttribute('data-visible')).toBe('false');
-    expect(vi.mocked(trackMotion)).toHaveBeenCalledWith(
-      'ui_click',
-      expect.objectContaining({
-        element: 'close_banner',
-        interaction_method: 'keyboard',
-      }),
-    );
-
-    act(() => vi.advanceTimersByTime(320));
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-  });
-
-  it('updates countdown DOM segments only when their formatted value changes', () => {
-    vi.setSystemTime(new Date('2026-11-27T12:00:05+08:00'));
-    mockAccountState.account = { state: 'signed-out' };
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    act(() => vi.advanceTimersToNextFrame());
-
-    const clock = document.querySelector('[data-testid="magi2-launch-modal-clock"]')!;
-    const segs = clock.querySelectorAll('span');
-    const hrsSpan = Array.from(segs).find(el => el.textContent === '05')!;
-    const msSpan = document.querySelector('[data-testid="magi2-launch-modal-ms"]')!;
-    expect(hrsSpan).toBeTruthy();
-
-    let hrsWrites = 0;
-    let msWrites = 0;
-    const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!;
-    Object.defineProperty(hrsSpan, 'textContent', {
-      configurable: true,
-      get() { return descriptor.get!.call(this); },
-      set(val: string) { hrsWrites += 1; descriptor.set!.call(this, val); },
-    });
-    Object.defineProperty(msSpan, 'textContent', {
-      configurable: true,
-      get() { return descriptor.get!.call(this); },
-      set(val: string) { msWrites += 1; descriptor.set!.call(this, val); },
-    });
-
-    // Advance 200ms (5 ticks at 40ms): centiseconds change every tick, hours stay unchanged.
-    act(() => vi.advanceTimersByTime(200));
-    expect(hrsWrites).toBe(0);
-    expect(msWrites).toBeGreaterThanOrEqual(4);
-  });
-
-  it('keeps ExploreBlackFridayHero intro intact when modal is suppressed/seen and collapses/resumes it when modal opens/closes', () => {
-    // Before any modal opens, Hero intro is not preemptively skipped.
-    expect(shouldSkipExploreHeroIntro()).toBe(false);
-
-    // Externally suppressed host: modal stays closed and Hero renders expanded (intro intact).
-    renderWithI18n(
-      <>
-        <ExploreBlackFridayHero />
-        <Magi2LaunchModal trackingPage="explore" suppressed={true} />
-      </>,
-    );
-    const suppressedHero = host.querySelector('section[data-bf-hero]')!;
-    expect(suppressedHero.getAttribute('data-collapsed')).toBe('false');
-    expect(isMagi2ModalOpen()).toBe(false);
-
-    // Already seen in session: modal stays closed and Hero remains expanded.
-    act(() => root.unmount());
-    root = createRoot(host);
-    document.cookie = `${MAGI2_MODAL_SEEN_COOKIE}=1; path=/`;
+  it('keeps ExploreBlackFridayHero expanded because the legacy modal never opens', () => {
     renderWithI18n(
       <>
         <ExploreBlackFridayHero />
         <Magi2LaunchModal trackingPage="explore" />
       </>,
     );
-    const seenHero = host.querySelector('section[data-bf-hero]')!;
-    expect(seenHero.getAttribute('data-collapsed')).toBe('false');
+    const hero = host.querySelector('section[data-bf-hero]')!;
+    expect(hero.getAttribute('data-collapsed')).toBe('false');
     expect(isMagi2ModalOpen()).toBe(false);
-
-    // Fresh session (even for a paid plan): modal opens and MAGI2_MODAL_OPEN_EVENT collapses the Hero.
-    clearCookies();
-    window.sessionStorage.clear();
-    act(() => root.unmount());
-    root = createRoot(host);
-    mockAccountState.account = { state: 'signed-in', plan: 'ultra' };
-    renderWithI18n(
-      <>
-        <ExploreBlackFridayHero />
-        <Magi2LaunchModal trackingPage="explore" />
-      </>,
-    );
-    const activeHero = host.querySelector('section[data-bf-hero]')!;
-    expect(isMagi2ModalOpen()).toBe(true);
-    expect(shouldSkipExploreHeroIntro()).toBe(true);
-    expect(activeHero.getAttribute('data-collapsed')).toBe('true');
-
-    const closeBtn = document.querySelector<HTMLButtonElement>('[data-testid="magi2-launch-modal-close"]')!;
-    act(() => closeBtn.click());
-    act(() => vi.advanceTimersByTime(320));
-    expect(isMagi2ModalOpen()).toBe(false);
-    expect(shouldSkipExploreHeroIntro()).toBe(false);
   });
 });
 
-describe('MAGI-2 modal daily cap', () => {
-  function newBrowserSession() {
-    // A browser restart drops sessionStorage and session cookies but keeps cookies that have an expiry.
-    window.sessionStorage.clear();
-    act(() => root.unmount());
-    root = createRoot(host);
-  }
-
+describe('MAGI-2 modal daily cap helpers', () => {
   it('computes the next local midnight', () => {
     const end = endOfLocalDay(new Date(2026, 10, 30, 13, 45, 10));
     expect([end.getFullYear(), end.getMonth(), end.getDate(), end.getHours(), end.getMinutes()]).toEqual([2026, 11, 1, 0, 0]);
   });
-
-  it('shows once, stays closed after a browser restart the same day, and shows again the next day', () => {
-    vi.setSystemTime(new Date(2026, 10, 28, 10, 0, 0));
-    renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-    expect(document.cookie).toContain(`${MAGI2_MODAL_SEEN_COOKIE}=1`);
-
-    vi.setSystemTime(new Date(2026, 10, 28, 22, 0, 0));
-    newBrowserSession();
-    renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-
-    vi.setSystemTime(new Date(2026, 10, 29, 9, 0, 0));
-    newBrowserSession();
-    renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-  });
-
-  it('shows again after midnight in a tab that stayed open', () => {
-    vi.setSystemTime(new Date(2026, 10, 28, 23, 50, 0));
-    renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-
-    // Same tab after midnight: sessionStorage is kept, the cookie has expired.
-    vi.setSystemTime(new Date(2026, 10, 29, 0, 10, 0));
-    act(() => root.unmount());
-    root = createRoot(host);
-    renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeTruthy();
-  });
 });
 
-describe('OpenGame Black Friday modal A/B test', () => {
+describe('OpenGame Black Friday modal A/B helpers', () => {
   const productGlobal = globalThis as { __OM_SOURCE_PRODUCT__?: unknown };
 
   beforeEach(() => {
@@ -473,74 +248,6 @@ describe('OpenGame Black Friday modal A/B test', () => {
           );
         }
       }
-    }
-  });
-
-  it('tracks view, close and claim under the assigned arm hook and passes it to checkout attribution', () => {
-    window.history.replaceState({}, '', '/?bf_modal_variant=image_unlimited');
-    renderWithI18n(<Magi2LaunchModal trackingPage="creative_studio" />);
-    const modal = document.querySelector('[data-testid="magi2-launch-modal"]');
-    expect(modal?.getAttribute('data-modal-arm')).toBe('image_unlimited');
-    expect(document.querySelector('[data-testid="magi2-launch-modal-headline"]')?.textContent).toBe('做游戏素材，7 天无限生图');
-    expect(trackMotion).toHaveBeenCalledWith('surface_view', expect.objectContaining({ element: 'modal', hook_id: 'bf_modal_image' }));
-    const cta = document.querySelector<HTMLAnchorElement>('[data-testid="magi2-launch-modal-cta"]');
-    // Checkout keeps the AMR-registered entry source; the arm joins payments through the claim's entry_id.
-    expect(new URL(cta!.href).searchParams.get('od_entry_source')).toBe('bf_banner');
-    const pinned = new URL(
-      buildMagi2ConsolePlanUrl('11111111-2222-3333-4444-555555555555', {
-        locationHref: 'https://game.open-design.ai/?bf_modal_variant=image_unlimited&utm_source=x',
-      }),
-    );
-    expect(pinned.searchParams.has('bf_modal_variant')).toBe(false);
-    expect(pinned.searchParams.get('utm_source')).toBe('x');
-    act(() => {
-      document.querySelector<HTMLButtonElement>('[data-testid="magi2-launch-modal-close"]')?.click();
-    });
-    expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ element: 'close_banner', hook_id: 'bf_modal_image' }));
-  });
-
-  it('renders the image arm for OpenGame devices previously assigned to the discount arm', () => {
-    window.localStorage.setItem('od_og_bf_modal_variant', 'annual_discount');
-    renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')?.getAttribute('data-modal-arm')).toBe('image_unlimited');
-    expect(document.querySelector('[data-testid="magi2-launch-modal-headline"]')?.textContent).toBe('做游戏素材，7 天无限生图');
-    expect(trackMotion).toHaveBeenCalledWith('surface_view', expect.objectContaining({ element: 'modal', hook_id: 'bf_modal_image' }));
-  });
-
-  it('pauses background video playback and countdown mutations while EntitlementPromoModal is open', () => {
-    vi.useFakeTimers();
-    try {
-      const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
-      const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-      renderWithI18n(<Magi2LaunchModal trackingPage="explore" />);
-      act(() => {
-        vi.advanceTimersByTime(32);
-      });
-      const modal = document.querySelector('[data-testid="magi2-launch-modal"]');
-      expect(modal?.getAttribute('data-playing')).toBe('true');
-
-      const msEl = document.querySelector('[data-testid="magi2-launch-modal-ms"]')!;
-      act(() => {
-        setEntitlementModalOpenSignal(true);
-      });
-      expect(modal?.getAttribute('data-playing')).toBe('false');
-      expect(pauseSpy).toHaveBeenCalled();
-
-      const frozenMs = msEl.textContent;
-      act(() => {
-        vi.advanceTimersByTime(240);
-      });
-      expect(msEl.textContent).toBe(frozenMs);
-
-      playSpy.mockClear();
-      act(() => {
-        setEntitlementModalOpenSignal(false);
-      });
-      expect(modal?.getAttribute('data-playing')).toBe('true');
-      expect(playSpy).toHaveBeenCalled();
-    } finally {
-      setEntitlementModalOpenSignal(false);
-      vi.useRealTimers();
     }
   });
 });

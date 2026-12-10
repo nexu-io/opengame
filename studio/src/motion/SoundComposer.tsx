@@ -41,7 +41,7 @@ import type { StudioCreation } from './CreativeWorkspace';
 import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, openMonetizationGate } from './monetization/monetizationGateBus';
+import { handleMonetizationGateError } from './monetization/monetizationGateBus';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
@@ -264,7 +264,8 @@ export function SoundComposer({
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const submit = async () => {
+  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
@@ -306,17 +307,29 @@ export function SoundComposer({
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);
     } catch (error) {
       tracking.reportAssetGenerationSubmit('audio', 'failure', draft.references.length, false, studioContext);
-      const gate = detectMonetizationGateFromError(error as { status?: number; code?: string; message?: string });
-      if (gate) openMonetizationGate({ ...gate, pageName: 'creative_studio', studioId, modality: 'audio' });
-      if (mounted.current) onError((error as Error).message);
+      if (autoRetry) throw error;
+      const gate = handleMonetizationGateError(
+        error,
+        {
+          pageName: 'creative_studio',
+          studioId,
+          modality: 'audio',
+          provider: selected.provider,
+          onRecovered: () => {
+            if (!mounted.current) return;
+            return submitRef.current(true);
+          },
+        },
+        { openModal: mounted.current },
+      );
+      if (!gate && mounted.current) onError((error as Error).message);
     } finally {
       if (mounted.current) setBusy(false);
     }
   };
+  submitRef.current = submit;
 
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
   useEffect(() => {
     if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit) return;
     if (!hasPendingGuestStudioAutoSubmit(soundDraftKey)) return;

@@ -25,7 +25,7 @@ import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestinati
 import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
-import { Component, Suspense, useState, useRef, useCallback, useEffect, useMemo, useTransition, type ReactNode } from 'react';
+import { Suspense, useState, useRef, useCallback, useEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
@@ -63,7 +63,6 @@ import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, preloadSidebarFl
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
-import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
 import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
@@ -98,23 +97,6 @@ export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
 // The home top bar pulls in the studio scene catalog, so it loads on demand instead of with the entry shell.
 const LazyHomeTopNav = lazyWithChunkReload(() => import('./HomeTopNav').then(m => ({ default: m.HomeTopNav })));
-
-const LazyMagi2LaunchModal = lazyWithChunkReload(() =>
-  import('./Magi2LaunchModal').then(m => ({ default: m.Magi2LaunchModal })),
-);
-
-class OptionalModalErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    return this.state.hasError ? null : this.props.children;
-  }
-}
 
 export function preloadWorkspaceSurface(surface: WorkspaceSurfaceKey): void {
   preloadStudioRoute(surface === 'scenarios' ? 'workflows' : surface);
@@ -366,7 +348,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
   // Explore home carries its own Black Friday hero and card, so the top banner stays off there (other pages keep it).
   const onExploreHome = page.explore && !templatesPage && !settings && !page.community && !page.medium;
-  const bfBannerVisible = !hostChrome && bfBannerShown && !onExploreHome;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
@@ -474,25 +455,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       mobileQuery.removeEventListener('change', update);
     };
   }, []);
-  useEffect(() => {
-    const appEl = applicationRef.current;
-    if (!appEl) return;
-    const syncWorkspaceTop = () => {
-      const workspaceEl = appEl.querySelector<HTMLElement>('.om-app-stage-body > .motion-workspace');
-      if (!workspaceEl) return;
-      const top = Math.max(0, Math.round(workspaceEl.getBoundingClientRect().top));
-      document.documentElement.style.setProperty('--om-workspace-top', `${top}px`);
-    };
-    syncWorkspaceTop();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(syncWorkspaceTop);
-    observer.observe(appEl);
-    const stage = appEl.querySelector('.om-app-stage');
-    const workspaceElement = appEl.querySelector('.om-app-stage-body > .motion-workspace');
-    if (stage) observer.observe(stage);
-    if (workspaceElement) observer.observe(workspaceElement);
-    return () => observer.disconnect();
-  }, [bfBannerVisible, hostChrome]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings('general'); }
@@ -1210,6 +1172,28 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
   const showTopHeader = (showTopHeaderBase && !unifiedTopNav) || showCollapsedWorkspaceBar;
+  // Never stack the top campaign banner alongside an open desktop workspace rail that already renders SidebarUpgradeCard.
+  const desktopSidebarShowsUpgradeCard = unifiedTopNav && dockWorkspaceRail && appSidebarOpen;
+  const bfBannerVisible = !hostChrome && bfBannerShown && !onExploreHome && !desktopSidebarShowsUpgradeCard;
+  useEffect(() => {
+    const appEl = applicationRef.current;
+    if (!appEl) return;
+    const syncWorkspaceTop = () => {
+      const workspaceEl = appEl.querySelector<HTMLElement>('.om-app-stage-body > .motion-workspace');
+      if (!workspaceEl) return;
+      const top = Math.max(0, Math.round(workspaceEl.getBoundingClientRect().top));
+      document.documentElement.style.setProperty('--om-workspace-top', `${top}px`);
+    };
+    syncWorkspaceTop();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncWorkspaceTop);
+    observer.observe(appEl);
+    const stage = appEl.querySelector('.om-app-stage');
+    const workspaceElement = appEl.querySelector('.om-app-stage-body > .motion-workspace');
+    if (stage) observer.observe(stage);
+    if (workspaceElement) observer.observe(workspaceElement);
+    return () => observer.disconnect();
+  }, [bfBannerVisible, hostChrome]);
 
   const appNavProps: AppNavigationProps = {
     currentPage: navCurrentPage,
@@ -1267,13 +1251,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onOpenModelHub: openStandaloneModelHub,
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
-
-  const magi2Suppressed = hostChrome || presentation.embedded || isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false));
-  const magi2SeenParam = typeof location !== 'undefined' && /[?&]od_bf_seen=/.test(location.search);
-  const [magi2Activated, setMagi2Activated] = useState(!magi2Suppressed || magi2SeenParam);
-  useEffect(() => {
-    if ((!magi2Suppressed || magi2SeenParam) && !magi2Activated) setMagi2Activated(true);
-  }, [magi2Suppressed, magi2SeenParam, magi2Activated]);
 
   return <AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
     <WorkspaceChromeContext.Provider value={value}>
@@ -1449,14 +1426,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    {cloudWeb ? <EntitlementModalHost /> : <MonetizationGateModal />}
-    {magi2Activated && (
-      <OptionalModalErrorBoundary>
-        <Suspense fallback={null}>
-          <LazyMagi2LaunchModal trackingPage={navTrackingPage} suppressed={magi2Suppressed} />
-        </Suspense>
-      </OptionalModalErrorBoundary>
-    )}
+    {cloudWeb && <EntitlementModalHost />}
+    <MonetizationGateModal />
   </WorkspaceChromeContext.Provider>
   </AgentTasksProvider>;
 }

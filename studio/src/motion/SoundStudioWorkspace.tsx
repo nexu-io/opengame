@@ -22,6 +22,8 @@ import type { AssetDraft } from './AssetComposer';
 import type { StudioCreation } from './CreativeWorkspace';
 import { emptyParameters, type ParameterDraft } from './GenerationParameters';
 import { ResizablePane } from './ResizablePane';
+import { assetRequest } from './assetClient';
+import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import { SoundComposer, resolveSoundModels } from './SoundComposer';
 import { SoundPlayerDock, useSoundPlayer, type SoundPlayableTrack } from './SoundPlayerDock';
 import {
@@ -214,14 +216,18 @@ function SoundGeneratingRow({
 
 function SoundFailedRow({
   job,
+  studioId,
   onRetrySave,
   onResume,
+  onRetryJob,
   onRecreate,
   onDismiss,
 }: {
   job: GenerationJob;
+  studioId?: string;
   onRetrySave?: (job: GenerationJob) => Promise<void>;
   onResume?: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => void | Promise<unknown>;
   onRecreate: (job: GenerationJob) => void;
   onDismiss: () => void;
 }) {
@@ -261,17 +267,15 @@ function SoundFailedRow({
             <RemixIcon name={cancelled ? 'close-line' : 'error-warning-line'} size={14} />
             <span>{t(cancelled ? 'Cancelled' : 'Failed')}</span>
           </span>
-          {billingAction && openBilling && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="om-button h-auto om-sound-row-pill-btn"
-              onClick={openBilling}
-            >
-              <RemixIcon name={billingAction === 'topup' ? 'bank-card-line' : 'sparkling-line'} size={13} />
-              <span>{t(billingAction === 'topup' ? 'Top up balance' : 'Manage subscription')}</span>
-            </Button>
-          )}
+          <FailureCardGateButton
+            job={job}
+            pageName="creative_studio"
+            studioId={studioId ?? 'sound'}
+            fallbackModality="audio"
+            variant="ghost"
+            className="om-button h-auto om-sound-row-pill-btn"
+            onRetryJob={onRetryJob}
+          />
           {job.savePending && onRetrySave && (
             <Tooltip label={t('Retry saving without generating again.')} wrap>
               <Button
@@ -441,6 +445,7 @@ export function SoundStudioWorkspace({
   onCancelJob,
   onRetrySave,
   onResumeJob,
+  onRetryJob,
   onViewJob: _onViewJob,
   onCreated,
   onError,
@@ -466,6 +471,7 @@ export function SoundStudioWorkspace({
   onCancelJob: (job: GenerationJob) => void;
   onRetrySave: (job: GenerationJob) => Promise<void>;
   onResumeJob: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => Promise<GenerationJob | void>;
   onViewJob: (job: GenerationJob) => void;
   onCreated: (job: GenerationJob) => void;
   onError: (message: string) => void;
@@ -935,6 +941,27 @@ export function SoundStudioWorkspace({
     onCreated(job);
   };
 
+  const retryFailedSoundJob = async (job: GenerationJob) => {
+    if (onRetryJob) {
+      const next = await onRetryJob(job);
+      if (next) handleCreated(next);
+      return;
+    }
+    const result = await assetRequest<{ job: GenerationJob }>({
+      action: 'generate',
+      requestId: crypto.randomUUID(),
+      modality: 'audio',
+      prompt: job.prompt,
+      model: job.model.id,
+      mode: job.model.mode,
+      parameters: job.parameters,
+      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
+      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
+      references: job.library?.references ?? [],
+    });
+    handleCreated(result.job);
+  };
+
   const clearAllFilters = () => {
     browser.setQuery('');
     browser.setSource('all');
@@ -1348,8 +1375,10 @@ export function SoundStudioWorkspace({
                                   <SoundFailedRow
                                     key={entry.id}
                                     job={job}
+                                    studioId={studio.destination.studio.id}
                                     onRetrySave={onRetrySave}
                                     onResume={onResumeJob}
+                                    onRetryJob={retryFailedSoundJob}
                                     onRecreate={recreateJob}
                                     onDismiss={() => setDismissedJobIds(current => new Set([...current, job.id]))}
                                   />

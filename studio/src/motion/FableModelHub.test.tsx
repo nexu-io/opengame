@@ -645,7 +645,7 @@ it('reports schema-valid surface_view impressions for Fable 5.2 entry banners an
   // 2. Fable 5.2 hub Black Friday pill emits surface_view and shares entry_id with its click event.
   sent.length = 0;
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   try {
     await act(async () => {
       root.render(
