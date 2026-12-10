@@ -1644,21 +1644,36 @@ body:has(.om-hub-lightbox-backdrop) .om-assets-main { overflow: hidden; }
 .om-hub-lightbox-copy:hover {
   color: var(--motion-text);
 }
-.om-hub-lightbox-prompt {
-  width: 100%;
-  resize: none;
-  padding: var(--motion-space-14) var(--motion-space-16);
-  border: 0;
+.om-hub-lightbox-prompt-field {
   border-radius: var(--motion-radius-step-14);
   background: var(--motion-panel);
+  padding: var(--motion-space-14) var(--motion-space-6) var(--motion-space-14) var(--motion-space-16);
+  cursor: text;
+  transition: background var(--motion-duration-fast) ease;
+}
+.om-hub-lightbox-prompt-field:focus-within {
+  background: var(--motion-hover);
+}
+.om-hub-lightbox-prompt-field:has(.om-hub-lightbox-prompt:focus-visible) {
+  outline: 1px solid var(--motion-focus);
+  outline-offset: 1px;
+}
+.om-hub-lightbox-prompt {
+  display: block;
+  width: 100%;
+  resize: none;
+  padding: 0 var(--motion-space-10) 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--motion-text);
   font-size: var(--motion-text-md);
   line-height: 1.62;
   outline: none;
-  transition: background 180ms ease;
+  overscroll-behavior: contain;
 }
-.om-hub-lightbox-prompt:focus {
-  background: var(--motion-hover);
+.om-hub-lightbox-prompt:focus-visible {
+  outline: none;
 }
 .om-hub-lightbox-actions {
   margin-top: auto;
@@ -1722,8 +1737,11 @@ body:has(.om-hub-lightbox-backdrop) .om-assets-main { overflow: hidden; }
   .om-hub-lightbox-title {
     font-size: var(--motion-text-title);
   }
+  .om-hub-lightbox-prompt-field {
+    padding: var(--motion-space-12) var(--motion-space-6) var(--motion-space-12) var(--motion-space-14);
+  }
   .om-hub-lightbox-prompt {
-    padding: var(--motion-space-12) var(--motion-space-14);
+    padding: 0 var(--motion-space-8) 0 0;
   }
   .om-hub-lightbox-top-nav {
     display: inline-flex;

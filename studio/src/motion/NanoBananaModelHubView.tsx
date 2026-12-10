@@ -807,13 +807,23 @@ export function NanoBananaModelHubView({
                       <span>{t('Copy')}</span>
                     </Button>
                   </div>
-                  <textarea
-                    className="om-hub-lightbox-prompt"
-                    aria-label={t('Prompt')}
-                    value={lightboxPrompt}
-                    onChange={event => setLightboxPrompt(event.target.value)}
-                    rows={6}
-                  />
+                  <div
+                    className="om-hub-lightbox-prompt-field"
+                    onMouseDown={event => {
+                      if (event.target === event.currentTarget) {
+                        event.preventDefault();
+                        event.currentTarget.querySelector('textarea')?.focus();
+                      }
+                    }}
+                  >
+                    <textarea
+                      className="om-hub-lightbox-prompt"
+                      aria-label={t('Prompt')}
+                      value={lightboxPrompt}
+                      onChange={event => setLightboxPrompt(event.target.value)}
+                      rows={6}
+                    />
+                  </div>
                 </div>
 
                 <div className="om-hub-lightbox-actions">

@@ -661,13 +661,23 @@ export function ModelShowcaseGallery({
                         <span>{t('Copy')}</span>
                       </Button>
                     </div>
-                    <textarea
-                      className="om-hub-lightbox-prompt"
-                      value={lightboxPrompt}
-                      onChange={event => setLightboxPrompt(event.target.value)}
-                      rows={5}
-                      aria-label={t('Showcase prompt')}
-                    />
+                    <div
+                      className="om-hub-lightbox-prompt-field"
+                      onMouseDown={event => {
+                        if (event.target === event.currentTarget) {
+                          event.preventDefault();
+                          event.currentTarget.querySelector('textarea')?.focus();
+                        }
+                      }}
+                    >
+                      <textarea
+                        className="om-hub-lightbox-prompt"
+                        value={lightboxPrompt}
+                        onChange={event => setLightboxPrompt(event.target.value)}
+                        rows={5}
+                        aria-label={t('Showcase prompt')}
+                      />
+                    </div>
                   </div>
 
                   <div className="om-hub-lightbox-actions">

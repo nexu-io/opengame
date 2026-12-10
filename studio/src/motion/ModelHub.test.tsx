@@ -340,8 +340,15 @@ it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-s
     await act(async () => cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
-    const promptBox = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    const promptField = dialog.querySelector<HTMLElement>('.om-hub-lightbox-prompt-field')!;
+    expect(promptField).not.toBeNull();
+    const promptBox = promptField.querySelector<HTMLTextAreaElement>('textarea.om-hub-lightbox-prompt')!;
+    expect(promptBox).not.toBeNull();
     expect(promptBox.value.length).toBeGreaterThan(0);
+    await act(async () => {
+      promptField.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(promptBox);
     if (hubId === 'happywan') {
       const expectedDuration = Math.round(hub.cases![0].durationSec ?? 5);
       expect(dialog.querySelector('.om-hub-lightbox-chips')?.textContent).toContain(`${expectedDuration} 秒`);
