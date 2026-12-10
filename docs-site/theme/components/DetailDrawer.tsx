@@ -85,6 +85,11 @@ export function DetailDrawerHost() {
               <div className="od-drawer__body">
                 <div className="od-row-wrap">
                   <StatusPill statusId={platform.status} />
+                  {platform.tierBadge && (
+                    <span className="od-pill od-pill--neutral">
+                      {platform.tierBadge === '精选' ? '精选 / 配额渠道' : platform.tierBadge}
+                    </span>
+                  )}
                   {platform.autoInject && (
                     <span className="od-pill od-pill--accent">导出自动接入</span>
                   )}
@@ -94,6 +99,12 @@ export function DetailDrawerHost() {
                 <div>
                   <div className="od-drawer__sec">关键信息</div>
                   <div className="od-stack-6">
+                    {platform.viaLabel && (
+                      <div className="od-spec">
+                        <div className="od-spec__k">导出入口</div>
+                        <div className="od-spec__v od-spec__v--normal">{platform.viaLabel}</div>
+                      </div>
+                    )}
                     <div className="od-spec">
                       <div className="od-spec__k">包体格式与上限</div>
                       <div className="od-spec__v od-spec__v--normal">

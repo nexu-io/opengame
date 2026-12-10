@@ -1,6 +1,6 @@
 import React from 'react';
 import { openPlatformDrawer } from './DetailDrawer';
-import { CellStatePill, SpriteIcon, copyToClipboard, ledger } from './shared';
+import { CellStatePill, MATRIX_PLATFORMS, SpriteIcon, copyToClipboard, ledger } from './shared';
 
 export function ApiPromptCards({ moduleId }: { moduleId: string }) {
   const mod = ledger.modules.find((m) => m.id === moduleId);
@@ -38,7 +38,7 @@ export function ApiPlatformTable({ moduleId }: { moduleId: string }) {
           </tr>
         </thead>
         <tbody>
-          {ledger.platforms.map((p) => {
+          {MATRIX_PLATFORMS.map((p) => {
             const cap = p.capabilities[moduleId];
             if (!cap) return null;
             return (
@@ -50,6 +50,11 @@ export function ApiPlatformTable({ moduleId }: { moduleId: string }) {
                     onClick={() => openPlatformDrawer(p.id)}
                   >
                     {p.shortName}
+                    {p.tierBadge && (
+                      <span className="od-plat-tag" style={{ marginLeft: 6 }}>
+                        {p.tierBadge}
+                      </span>
+                    )}
                   </button>
                 </td>
                 <td>

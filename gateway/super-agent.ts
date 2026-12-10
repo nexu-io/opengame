@@ -10545,6 +10545,15 @@ export class SuperAgentConversations {
             }
           }
         }
+        if (result === undefined && normalizedTool === 'opendesign_asset_write' && typeof args.action === 'string' && args.action.trim() === 'acquire_catalog') {
+          // A free catalog import from chat always lands in the current conversation (the kernel route needs a
+          // conversation id the agent does not know), like the legacy openmotion_asset_manage acquire_model.
+          const catalogArgs = (normalizeToolInput(toolDef.inputSchema, args) ?? args) as Record<string, unknown>;
+          validateInput(toolDef.inputSchema, catalogArgs);
+          const params = catalogArgs.params && typeof catalogArgs.params === 'object' && !Array.isArray(catalogArgs.params) ? catalogArgs.params as Record<string, unknown> : {};
+          if (params.conversationId !== undefined && params.conversationId !== active.chat.id) throw new Error('Catalog imports must target the current conversation');
+          result = await this.acquireModel(active.chat.id, catalogArgs.catalogId ?? params.catalogId ?? params.id);
+        }
         if (result === undefined) {
           if (isKernelTool) {
             result = await runtime.phase1().callKernel(
@@ -10958,6 +10967,7 @@ export class SuperAgentConversations {
         name === 'openmotion_present_artifact'
         || name === 'opendesign_present'
         || (name === 'openmotion_asset_manage' && ['present_asset', 'browse_models', 'acquire_model'].includes(String(args.action)))
+        || (name === 'opendesign_asset_write' && String(args.action).trim() === 'acquire_catalog')
       )
       && value.artifact?.id
     ) {

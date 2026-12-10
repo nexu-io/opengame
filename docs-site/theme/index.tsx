@@ -2,6 +2,7 @@ import React from 'react';
 import { useDark, useLocation, useNavigate } from '@rspress/core/runtime';
 import { Layout as BaseLayout, Link } from '@rspress/core/theme-original';
 import { DetailDrawerHost } from './components/DetailDrawer';
+import { HomeHeroBanner } from './components/HomeHeroBanner';
 import { SplitCopyButton } from './components/SplitCopyButton';
 import { SpriteIcon, ToastHost, copyToClipboard, routeToSlug, showToast } from './components/shared';
 import './index.css';
@@ -109,6 +110,21 @@ function OutlineMarkdownLink() {
   );
 }
 
+function DocContentHeader() {
+  const { pathname } = useLocation();
+  const normalizedPath = (pathname || '/').replace(/\/+$/, '') || '/';
+  const isHome =
+    normalizedPath === '/' || normalizedPath === '/index' || normalizedPath === '/index.html';
+  return (
+    <>
+      {isHome && <HomeHeroBanner />}
+      <div className="od-doc-copy-float">
+        <SplitCopyButton />
+      </div>
+    </>
+  );
+}
+
 export function Layout() {
   useSyncOpenDesignTheme();
   useLegacyHashRedirect();
@@ -118,11 +134,7 @@ export function Layout() {
       <BaseLayout
         navTitle={<BrandNavTitle />}
         afterSidebar={<SidebarAgentCard />}
-        beforeDocContent={
-          <div className="od-doc-copy-float">
-            <SplitCopyButton />
-          </div>
-        }
+        beforeDocContent={<DocContentHeader />}
         afterOutline={<OutlineMarkdownLink />}
       />
       <DetailDrawerHost />

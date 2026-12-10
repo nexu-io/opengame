@@ -472,6 +472,11 @@ jobs:
         run: |
           node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts
           node --test tests/cloud-remix-roundtrip.test.ts tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts
+      - name: Local workspace read ownership
+        if: matrix.suite == 'runtime'
+        run: |
+          node --test tests/local-read-ownership.test.ts
+          node --test --test-name-pattern='comment reads isolate workspaces' tests/review-comments.test.ts
       - name: Application diagnostics
         if: matrix.suite == 'runtime'
         run: node --test --test-skip-pattern="^CLI works without a running app" tests/diagnostics.test.ts

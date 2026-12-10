@@ -9,6 +9,12 @@ export function PlatformHeaderMeta({ platformId }: { platformId: string }) {
     <div className="od-plat-meta-bar">
       <PlatformAvatar platform={p} />
       <StatusPill statusId={p.status} />
+      {p.tierBadge && (
+        <span className="od-pill od-pill--neutral">
+          {p.tierBadge === '精选' ? '精选 / 配额渠道' : p.tierBadge}
+        </span>
+      )}
+      {p.hideInMatrix && <span className="od-pill od-pill--neutral">底层导出通道</span>}
       <span className="od-drawer__sub">
         {p.regionLabel} · {p.envLabel}
       </span>
@@ -24,6 +30,12 @@ export function PlatformSpecs({ platformId }: { platformId: string }) {
   if (!p) return null;
   return (
     <div className="od-spec-grid">
+      {p.viaLabel && (
+        <div className="od-spec od-spec--full">
+          <div className="od-spec__k">导出入口</div>
+          <div className="od-spec__v">{p.viaLabel}</div>
+        </div>
+      )}
       <div className="od-spec">
         <div className="od-spec__k">运行形态</div>
         <div className="od-spec__v">{p.envLabel}</div>

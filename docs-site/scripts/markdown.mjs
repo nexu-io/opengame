@@ -38,18 +38,21 @@ export function buildMarkdownPages(data) {
     return `${def.symbol} ${def.label}`;
   };
 
-  // 1. Overview / Platform Capability Matrix
+  // 1. Overview / Platform Capability Matrix (destination channels only; hidden aggregators stay deep-linked)
+  const matrixPlatforms = platforms.filter((p) => !p.hideInMatrix);
+  const formatPlatformName = (p) =>
+    p.tierBadge && !p.name.includes(p.tierBadge) ? `${p.name}（${p.tierBadge}）` : p.name;
   const matrixHeader = `| 平台 | 状态 | 区域 | 形态 | ${modules.map((m) => escMdProseCell(m.shortZh)).join(' | ')} |`;
   const matrixSep = `| :--- | :--- | :--- | :--- | ${modules.map(() => ':---').join(' | ')} |`;
-  const matrixRows = platforms.map((p) => {
+  const matrixRows = matrixPlatforms.map((p) => {
     const cells = modules.map((m) => escMdProseCell(cellText(p.capabilities[m.id]))).join(' | ');
-    return `| ${escMdProseCell(p.name)} | ${escMdProseCell(statusText(p.status))} | ${escMdProseCell(p.regionLabel)} | ${escMdProseCell(p.envLabel)} | ${cells} |`;
+    return `| ${escMdProseCell(formatPlatformName(p))} | ${escMdProseCell(statusText(p.status))} | ${escMdProseCell(p.regionLabel)} | ${escMdProseCell(p.envLabel)} | ${cells} |`;
   });
 
   const overviewMd = [
     `# ${meta.title} — 平台能力矩阵`,
     '',
-    `> 全局对象：\`window.${meta.globalName}\`｜通用桥接 sdkVersion：${meta.version}（Playgama 导出未设置 sdkVersion）｜更新：${meta.updatedAt}`,
+    `> 全局对象：\`window.${meta.globalName}\`｜统一 sdkVersion：${meta.version}（Playgama、SUD OpenPaaS 与在线分享兜底统一暴露）｜更新：${meta.updatedAt}`,
     '',
     '汇总各游戏平台当前的 SDK 支持情况（已支持、部分支持、适配中、计划支持与不支持）。',
     '',
@@ -115,7 +118,7 @@ export function buildMarkdownPages(data) {
   const apiOverviewMd = [
     `# ${meta.title} — API 参考`,
     '',
-    `全局对象：\`window.${meta.globalName}\`（兼容别名：${meta.legacyAliases.map((a) => `\`${a}\``).join(', ')}）。SUD/通用桥接暴露 \`sdkVersion: "${meta.version}"\`；Playgama 导出桥接未设置 \`sdkVersion\`（暴露 \`provider: "playgama"\`）。`,
+    `全局对象：\`window.${meta.globalName}\`（兼容别名：${meta.legacyAliases.map((a) => `\`${a}\``).join(', ')}）。Playgama、SUD OpenPaaS 与在线分享兜底桥接均统一暴露 \`sdkVersion: "${meta.version}"\` 及顶层 \`env\` / \`capabilities\` / \`has()\` / \`onEvent()\`。`,
     '',
     '| 模块 | 标识 | 接口数 | 说明 | 文档 |',
     '| :--- | :--- | :--- | :--- | :--- |',
@@ -170,9 +173,9 @@ export function buildMarkdownPages(data) {
       '',
       '| 平台 | 状态 | 说明 |',
       '| :--- | :--- | :--- |',
-      ...platforms.map((p) => {
+      ...matrixPlatforms.map((p) => {
         const c = p.capabilities[m.id];
-        return `| ${escMdProseCell(p.name)} | ${escMdProseCell(cellText(c))} | ${escMdProseCell(c.note)} |`;
+        return `| ${escMdProseCell(formatPlatformName(p))} | ${escMdProseCell(cellText(c))} | ${escMdProseCell(c.note)} |`;
       }),
       '',
     ].join('\n');
@@ -203,6 +206,9 @@ export function buildMarkdownPages(data) {
       '',
       '## 基本信息',
       '',
+      ...(p.hideInMatrix ? ['- **角色**：底层聚合导出通道（能力矩阵中已按目标上架渠道展开）'] : []),
+      ...(p.viaLabel ? [`- **导出入口**：${escMdText(p.viaLabel)}`] : []),
+      ...(p.tierBadge ? [`- **分发分级**：${escMdText(p.tierBadge === '精选' ? '精选 / 配额渠道（提交不保证必上）' : p.tierBadge)}`] : []),
       `- **免逐个注册**：${escMdText(p.kycProxyLabel)}`,
       `- **接入方式**：${p.autoInject ? '导出自动接入' : '手动配置 / 计划自动接入'}`,
       `- **需要广告位 ID**：${p.needsAdUnitId ? '是' : '否'}`,
@@ -234,8 +240,8 @@ export function buildMarkdownPages(data) {
     pages.push({
       slug: `platform-${p.id}`,
       route: `/platforms/${p.id}`,
-      title: p.shortName,
-      section: '平台详情',
+      title: p.hideInMatrix ? `${p.shortName}（底层导出通道）` : p.shortName,
+      section: p.hideInMatrix ? '底层导出通道' : '平台详情',
       description: p.tagline,
       markdown: pMd,
     });
@@ -247,12 +253,16 @@ export function buildMarkdownPages(data) {
     '',
     `提交新需求：${wishlist.githubIssuesUrl}/new`,
     '',
-    '| 类别 | 需求 | 区域 | 状态 | 说明 |',
-    '| :--- | :--- | :--- | :--- | :--- |',
-    ...wishlist.items.map(
-      (w) =>
-        `| ${w.category === 'platform' ? '新平台' : 'SDK 能力'} | ${escMdProseCell(w.title)} | ${escMdProseCell(w.region)} | ${escMdProseCell(statusText(w.status))} | ${escMdProseCell(w.summary)} |`,
-    ),
+    ...(wishlist.items.length > 0
+      ? [
+          '| 类别 | 需求 | 区域 | 状态 | 说明 |',
+          '| :--- | :--- | :--- | :--- | :--- |',
+          ...wishlist.items.map(
+            (w) =>
+              `| ${w.category === 'platform' ? '新平台' : 'SDK 能力'} | ${escMdProseCell(w.title)} | ${escMdProseCell(w.region)} | ${escMdProseCell(statusText(w.status))} | ${escMdProseCell(w.summary)} |`,
+          ),
+        ]
+      : ['当前暂无已收录的候选许愿，欢迎直接提交你想支持的游戏平台或 SDK 能力。']),
     '',
   ].join('\n');
 

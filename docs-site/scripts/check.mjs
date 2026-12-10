@@ -158,6 +158,12 @@ async function main() {
     assert(p.id && SLUG_RE.test(p.id) && !platformIds.has(p.id), `invalid, duplicate, or missing platform slug: ${p.id}`);
     assert(p.id !== 'studio-preview', 'studio-preview must not appear in external platforms matrix');
     platformIds.add(p.id);
+    if (p.hideInMatrix !== undefined) {
+      assert(typeof p.hideInMatrix === 'boolean', `platform ${p.id} hideInMatrix must be boolean`);
+    }
+    if (p.iconSprite !== undefined) {
+      assert(typeof p.iconSprite === 'string' && p.iconSprite.startsWith('ri-'), `platform ${p.id} iconSprite must be a ri-* icon id`);
+    }
     assert(statusKeys.has(p.status), `unknown platform status "${p.status}" on ${p.id}`);
     assert(['dom', 'non-dom'].includes(p.env), `invalid env "${p.env}" on ${p.id}`);
     assert(['china', 'global', 'both'].includes(p.region), `invalid region "${p.region}" on ${p.id} (use global/china/both)`);
@@ -189,6 +195,13 @@ async function main() {
     }
   }
 
+  for (const p of data.platforms) {
+    if (p.via !== undefined) {
+      assert(platformIds.has(p.via), `platform ${p.id} references unknown via provider "${p.via}"`);
+    }
+  }
+
+  assert(Array.isArray(data.wishlist?.items), 'wishlist.items must be an array');
   for (const w of data.wishlist.items) {
     assert(SLUG_RE.test(w.id), `invalid wishlist slug "${w.id}"`);
     assert(statusKeys.has(w.status), `unknown wishlist status "${w.status}" on ${w.id}`);
@@ -251,6 +264,17 @@ async function main() {
     await access(join(repoRoot, 'packages', 'design-system', rel));
   }
 
+  // Verify hero illustration provenance notice and every /hero/ path referenced in theme TSX
+  const heroDir = join(siteRoot, 'assets', 'hero');
+  await access(join(heroDir, 'NOTICE.md'));
+  const heroRefs = new Set(
+    [...themeSrc.matchAll(/\/hero\/([a-zA-Z0-9._-]+)/g)].map((m) => m[1]),
+  );
+  assert(heroRefs.size > 0, 'expected at least one /hero/ illustration referenced in theme TSX');
+  for (const rel of heroRefs) {
+    await access(join(heroDir, rel));
+  }
+
   // Verify every sprite icon referenced in theme TSX and capabilities.json exists in icons.svg
   const sprite = await readFile(join(repoRoot, 'packages', 'design-system', 'icons.svg'), 'utf8');
   const validIcons = new Set([...sprite.matchAll(/<symbol[^>]*id="([^"]+)"/g)].map((m) => m[1]));
@@ -258,8 +282,10 @@ async function main() {
   const missingIcons = [...usedIcons].filter((id) => !validIcons.has(id));
   assert(missingIcons.length === 0, `unknown Remix sprite icons: ${missingIcons.join(', ')}`);
 
+  const visibleCount = data.platforms.filter((p) => !p.hideInMatrix).length;
+  const hiddenCount = data.platforms.length - visibleCount;
   console.log(
-    `OK: ${data.platforms.length} platforms × ${data.modules.length} modules, ${pages.length} MD pages, ${usedIcons.size} verified sprite icons, 0 literal hex colors, 0 native <select>.`,
+    `OK: ${visibleCount} matrix channels (+${hiddenCount} underlying export runtimes) × ${data.modules.length} modules, ${pages.length} MD pages, ${usedIcons.size} verified sprite icons, 0 literal hex colors, 0 native <select>.`,
   );
 
   if (process.argv.includes('--drift')) {
@@ -323,6 +349,18 @@ async function checkCodeDrift(data, ledgerPlatformIds) {
     data.meta.version === verMatch[1],
     `drift (${label}): meta.version "${data.meta.version}" !== bridge.sdkVersion "${verMatch[1]}"`,
   );
+  const bridgeTs = await readRepoSource('packages/opengame-sdk/src/core/bridge.ts', gitRef);
+  const coreVerMatch = bridgeTs.match(/OPENGAME_SDK_VERSION\s*=\s*'([^']+)'/);
+  assert(coreVerMatch, `could not parse OPENGAME_SDK_VERSION from ${label}`);
+  assert(
+    coreVerMatch[1] === verMatch[1],
+    `drift (${label}): OPENGAME_SDK_VERSION "${coreVerMatch[1]}" !== bridge.sdkVersion "${verMatch[1]}"`,
+  );
+  const sdkPkg = JSON.parse(await readRepoSource('packages/opengame-sdk/package.json', gitRef));
+  assert(
+    sdkPkg.version === verMatch[1],
+    `drift (${label}): @opengame/sdk package.json version "${sdkPkg.version}" !== bridge.sdkVersion "${verMatch[1]}"`,
+  );
 
   const gamePkgTs = await readRepoSource('studio/src/super-agent/gamePublish/gamePackage.ts', gitRef);
   const limitMatch = gamePkgTs.match(/PLATFORM_LIMIT_MB[^=]*=\s*\{([^}]+)\}/);
@@ -351,18 +389,45 @@ async function checkCodeDrift(data, ledgerPlatformIds) {
     `drift (${label}): playgama.sizeLimit "${pgPlat?.sizeLimit}" should reflect ${pgLimitMatch[1]} MiB`,
   );
 
-  // Verify lifecycle Promise contract and sdkVersion distinction remain aligned with playgama-bridge.ts
+  // Verify lifecycle Promise contract, sdkVersion propagation, and standard bridge module parity
   const lifecycleMod = data.modules.find((m) => m.id === 'lifecycle');
   for (const methodName of ['firstFrameReady', 'ready', 'gameplayStart', 'gameplayStop']) {
     const fn = lifecycleMod?.methods.find((item) => item.sig === `lifecycle.${methodName}()`);
     assert(fn?.returns?.includes('Promise<void>'), `drift (${label}): lifecycle.${methodName}() must document Promise<void> for Playgama`);
   }
-  assert(
-    !/existing\.sdkVersion\s*=/.test(playgamaTs)
-      ? pgPlat?.capabilities?.lifecycle?.note.includes('sdkVersion')
-      : true,
-    `drift (${label}): playgama-bridge.ts omits sdkVersion; keep this documented in playgama lifecycle note`,
-  );
+
+  const pgUsesStdModules = /buildStandardSdkModulesSnippet\s*\(\s*['"]playgama['"]/.test(playgamaTs);
+  if (pgUsesStdModules) {
+    assert(
+      !pgPlat?.capabilities?.lifecycle?.note.includes('未设置 sdkVersion'),
+      `drift (${label}): playgama-bridge.ts sets sdkVersion via buildStandardSdkModulesSnippet; update lifecycle note`,
+    );
+    for (const modId of ['device', 'share', 'engagement']) {
+      assert(
+        pgPlat?.capabilities?.[modId]?.state !== 'planned',
+        `drift (${label}): playgama-bridge.ts mounts ${modId} via buildStandardSdkModulesSnippet; update capabilities.${modId}`,
+      );
+    }
+  }
+
+  const openpaasTs = await readRepoSource('shared/game-sdk/openpaas-bridge.ts', gitRef);
+  const sudPlat = data.platforms.find((p) => p.id === 'sud-openpaas');
+  if (/existing\.platform\s*=/.test(openpaasTs)) {
+    assert(
+      sudPlat?.capabilities?.platform?.state === 'supported',
+      `drift (${label}): openpaas-bridge.ts mounts platform module; update sud-openpaas capabilities.platform`,
+    );
+  }
+
+  if (studioIds.includes('crazygames') && /target === 'crazygames'/.test(gamePkgTs)) {
+    const cgPlat = data.platforms.find((p) => p.id === 'crazygames');
+    assert(
+      cgPlat && cgPlat.status !== 'planned' && cgPlat.status !== 'wishlist',
+      `drift (${label}): Studio already exports crazygames packages; update crazygames status from "${cgPlat?.status}"`,
+    );
+  }
+
+  assert(!/未设置 sdkVersion/.test(buildLlmsFullTxt(data, buildMarkdownPages(data))), `drift (${label}): stale "未设置 sdkVersion" text found in generated Markdown`);
 
   console.log(
     `DRIFT OK (${label}): ${studioIds.length}/${studioIds.length} Studio publish platforms mapped, sdkVersion=${verMatch[1]}, package limits & bridge contracts aligned.`,

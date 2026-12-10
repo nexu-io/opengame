@@ -66,7 +66,7 @@ Because `docs-site/` is user- and creator-facing (and feeds `llms.txt` to extern
 ## 5. Recommended Ownership & CI Integration (Once Deployment Is Chosen)
 
 1. **CODEOWNERS**: assign SDK / Game Publish owners to `docs-site/data/capabilities.json`.
-2. **PR Gate (wired in `.github/workflows/ci.yml`)**: `Source policy checks` runs `npm --prefix docs-site ci`, `check:drift`, and `build` automatically whenever `docs-site/**`, `packages/opengame-sdk/**`, `shared/game-sdk/**`, or `studio/src/super-agent/gamePublish/**` changes.
-3. **Static Hosting**: `npm run build` produces `docs-site/dist/` with clean URLs and `404.html`. Maintainers choose the deployment target and authorize publication separately.
+2. **PR Gate (wired in `.github/workflows/ci.yml`)**: `Source checks` runs `npm --prefix docs-site ci`, `check:drift`, and `build` automatically whenever `docs-site/**`, `packages/opengame-sdk/**`, `shared/game-sdk/**`, or `studio/src/super-agent/gamePublish/**` changes.
+3. **Static Hosting**: deploy `docs-site/dist/` on merge to `main` (Cloudflare Pages, GitHub Pages, or internal R2/CDN — clean URLs and `404.html` are already emitted).
 4. **Live Wishlist**: replace `0`-seeded static votes with either public GitHub Issues matched by `[Platform]` / `[SDK]` title prefixes (visitor new-issue URLs must omit `labels=` so users without repository triage permissions do not hit 404) or a small internal voting endpoint.
 5. **Skill & Agent reuse**: once hosted (or via repo read), Super Agent skills and `game-sdk.md` can link directly to `capabilities.json` / `/llms.txt` instead of duplicating platform support tables.

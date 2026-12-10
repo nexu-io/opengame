@@ -122,6 +122,12 @@ async function main() {
   await rm(logosOut, { recursive: true, force: true });
   await cp(logosSrc, logosOut, { recursive: true });
 
+  // 1c. Sync root hero banner artwork into docs/public/hero
+  const heroSrc = join(siteRoot, 'assets', 'hero');
+  const heroOut = join(publicRoot, 'hero');
+  await rm(heroOut, { recursive: true, force: true });
+  await cp(heroSrc, heroOut, { recursive: true });
+
   // 2. Emit single-source JSON & agent-friendly Markdown files into docs/public/
   await writeFile(join(publicRoot, 'capabilities.json'), `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   const llmsTxt = buildLlmsTxt(data, pages);
@@ -131,6 +137,8 @@ async function main() {
 
   const pagesOut = join(publicRoot, 'pages');
   await rm(pagesOut, { recursive: true, force: true });
+  await rm(join(publicRoot, 'api'), { recursive: true, force: true });
+  await rm(join(publicRoot, 'platforms'), { recursive: true, force: true });
   await mkdir(pagesOut, { recursive: true });
 
   const manifest = [];
@@ -151,6 +159,20 @@ async function main() {
   }
   await writeFile(join(pagesOut, 'index.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
+  // Emit static hosting headers for Cloudflare Pages / Workers Static Assets so UTF-8 Markdown
+  // & text twins never mojibake. Keep a single non-overlapping splat per extension (`*` matches
+  // across `/` on Cloudflare) to avoid duplicate comma-joined Content-Type header values.
+  const staticHeaders = [
+    '/*.md',
+    '  Content-Type: text/markdown; charset=utf-8',
+    '/*.txt',
+    '  Content-Type: text/plain; charset=utf-8',
+    '/*.json',
+    '  Content-Type: application/json; charset=utf-8',
+    '',
+  ].join('\n');
+  await writeFile(join(publicRoot, '_headers'), staticHeaders, 'utf8');
+
   // 3. Generate MDX documentation pages (keep custom author files outside managed dirs)
   await rm(join(docsRoot, 'api'), { recursive: true, force: true });
   await rm(join(docsRoot, 'platforms'), { recursive: true, force: true });
@@ -158,17 +180,20 @@ async function main() {
   await mkdir(join(docsRoot, 'platforms'), { recursive: true });
 
   // Home: Platform Capability Matrix
+  const visibleChannelCount = data.platforms.filter((p) => !p.hideInMatrix).length;
+  const homeDescription = `OpenDesign 统一游戏 SDK 文档：一套接口接入广告、存档、分享与生命周期，查询 ${visibleChannelCount} 个全球与中国游戏渠道的能力支持矩阵、导出提审规范、API 参考及 Agent 接入指南。`;
   const indexMdx = [
     '---',
-    'title: 平台能力矩阵',
-    `description: ${escYaml('汇总各游戏平台当前的 SDK 支持情况——哪些已支持、哪些不支持、哪些计划接入。')}`,
+    'title: OpenDesign Game SDK',
+    'titleSuffix: 多平台游戏分发与能力文档',
+    `description: ${escYaml(homeDescription)}`,
     '---',
     '',
     "import { CapabilityMatrix, ModuleCards, NextStepCards } from '../theme/components/CapabilityMatrix';",
     '',
     '# 平台能力矩阵',
     '',
-    '汇总各游戏平台当前的 SDK 支持情况——哪些已支持、哪些不支持、哪些计划接入。点击平台名称查看发布要求，点击任意格子查看说明。',
+    `汇总 ${visibleChannelCount} 个全球与中国游戏渠道的 SDK 支持状态与导出能力。点击平台名称查看导出与提审规范，点击任意格子查看说明。`,
     '',
     '## 能力矩阵',
     '',
@@ -199,7 +224,7 @@ async function main() {
     '',
     '# 用对话给游戏接入 SDK',
     '',
-    '在 OpenGame 制作游戏时，不需要手写配置文件，也不用翻各家平台文档——直接告诉 Super Agent 你想要的功能，它会按统一接口接入 `window.OpenDesignGameSDK`；导出 Playgama 或已迁移入口的 SUD OpenPaaS 包时自动注入对应桥接。',
+    '在 OpenGame 制作游戏时，不需要手写配置文件，也不用翻各家平台文档——直接告诉 Super Agent 你想要的功能，它会按统一接口接入 `window.OpenDesignGameSDK`；导出 Playgama 或已迁移入口的 SUD OpenPaaS 包时自动注入对应桥接，在线分享链接会自动注入静默 Web 兜底 SDK。',
     '',
     '## 直接对 Super Agent 说',
     '',
@@ -237,7 +262,7 @@ async function main() {
     '',
     '# API 参考',
     '',
-    `所有能力通过全局对象 \`window.${data.meta.globalName}\` 访问，建议使用可选链 \`?.\` 调用以保证纯 H5 导出或独立运行时的兼容性。SUD/通用桥接暴露 \`sdkVersion: "${data.meta.version}"\`；Playgama 导出桥接未设置 \`sdkVersion\`（暴露 \`provider: "playgama"\`）。`,
+    `所有能力通过全局对象 \`window.${data.meta.globalName}\` 访问，建议使用可选链 \`?.\` 调用以保证纯 H5 导出或独立运行时的兼容性。Playgama、SUD OpenPaaS 与在线分享兜底桥接均统一暴露 \`sdkVersion: "${data.meta.version}"\`。`,
     '',
     '## 全部能力模块',
     '',

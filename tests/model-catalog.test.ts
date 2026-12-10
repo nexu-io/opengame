@@ -7,9 +7,11 @@ import { handler } from '../server.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
 import { catalogDimension, resetModelCatalogCacheForTests, searchModels } from '../gateway/model-catalog.ts';
 import { GAME_ASSETS_RESOURCE_ID, loadPrismGameAssets, resetPrismGameAssetsCacheForTests } from '../shared/prism-game-assets.ts';
-import { superAgentConversations } from '../gateway/super-agent.ts';
+import { SuperAgentConversations, superAgentConversations } from '../gateway/super-agent.ts';
+import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { pluginRoot } from '../hyperframes.ts';
+import { Phase1Service } from '../phase1.ts';
 import { fixture } from './fixtures.ts';
 import { assetManageTool } from '../shared/capability-tools.ts';
 import { validateInput } from '../shared/phase1-tools.ts';
@@ -403,6 +405,65 @@ test('built-in opengame-kits props browse offline, serve PNG previews, and acqui
   }
 }, false));
 
+test('Super Agent chat acquire_catalog binds built-in kits to the current conversation offline and rejects other conversations', t => fixture(async store => {
+  let remoteCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => { remoteCalls++; throw new Error('Offline remote catalog'); });
+  const results = new Map<number, any>();
+  const calls = [
+    { action: 'acquire_catalog', catalogId: 'opengame-kits:environment/treasure_chest', dimension: null, requestId: 'kit-1' },
+    { action: 'acquire_catalog', catalogId: 'opengame-kits:environment/treasure_chest', dimension: '3d', requestId: 'kit-2',
+      params: { conversationId: '00000000-0000-4000-8000-0000000000ff' } },
+  ];
+  class KitRpc {
+    onNotification: (msg: any) => void;
+    constructor(_bin: string, _cwd: string, onNotification: (msg: any) => void) { this.onNotification = onNotification; }
+    private call(index: number) {
+      queueMicrotask(() => this.onNotification({
+        id: 500 + index, method: 'item/tool/call',
+        params: { callId: `kit-call-${index}`, tool: 'opendesign_asset_write', arguments: calls[index] },
+      }));
+    }
+    async request(method: string) {
+      if (method === 'thread/start') return { thread: { id: 'thread-kit-1' } };
+      if (method === 'turn/start') { this.call(0); return { turn: { id: 'turn-kit-1' } }; }
+      return {};
+    }
+    send(payload: any) {
+      if (typeof payload.id !== 'number' || payload.id < 500) return;
+      results.set(payload.id - 500, payload.result);
+      if (payload.id - 500 + 1 < calls.length) this.call(payload.id - 500 + 1);
+      else queueMicrotask(() => this.onNotification({ method: 'turn/completed', params: { turn: { id: 'turn-kit-1', status: 'completed' } } }));
+    }
+    close() {}
+  }
+  const service = new SuperAgentConversations(store, { resolve: async () => '/usr/local/bin/codex', rpc: KitRpc as unknown as typeof AssetAgentRpc });
+  t.after(() => service.close());
+  const chat = await service.create({ engine: 'codex', permissionMode: 'auto' });
+  await service.start(chat.id, { requestId: 'req-kit-1', text: 'Add a treasure chest' }, {
+    origin: 'http://127.0.0.1:4173',
+    // Real kernel service: before the fix the call fell through here and failed with CONVERSATION_NOT_FOUND.
+    phase1: () => new Phase1Service(store, pluginRoot, { origin: () => 'http://127.0.0.1:4173', nativeUrl: () => undefined,
+      openProject: async () => {}, mutation: async task => task(), cancel: async () => {} }),
+  });
+  const done = await service.waitForChat(chat.id, AbortSignal.timeout(20_000));
+
+  const ok = results.get(0);
+  assert.equal(ok?.success, true, JSON.stringify(ok));
+  const value = JSON.parse(ok.contentItems[0].text);
+  assert.equal(value.error, undefined);
+  assert.match(value.artifact.filePath, /treasure_chest\.glb$/);
+  assert.ok(value.assetId && value.versionId);
+  const artifact = done.artifacts.find(a => a.id === value.artifact.id);
+  assert.ok(artifact, 'acquired kit is surfaced as a chat artifact');
+  assert.match(artifact!.filePath!, /treasure_chest\.glb$/);
+  const glb = await readFile(path.join(store.directory, 'super-agent', 'work', chat.id, artifact!.filePath!));
+  assert.equal(glb.toString('ascii', 0, 4), 'glTF');
+
+  const rejected = results.get(1);
+  assert.equal(rejected?.success, false, JSON.stringify(rejected));
+  assert.match(JSON.stringify(rejected), /current conversation/);
+  assert.equal(remoteCalls, 0);
+}, false));
 
 const samplePublication = {
   resourceId: GAME_ASSETS_RESOURCE_ID,

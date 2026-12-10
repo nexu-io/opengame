@@ -3,6 +3,7 @@ import { Link } from '@rspress/core/theme-original';
 import { openCellDrawer, openPlatformDrawer } from './DetailDrawer';
 import {
   EXPORT_ONLY_STATUSES,
+  MATRIX_PLATFORMS,
   PLANNED_STATUSES,
   PlatformAvatar,
   PlatformItem,
@@ -26,8 +27,11 @@ function PlatformRow({ p }: { p: PlatformItem }) {
           onClick={() => openPlatformDrawer(p.id)}
         >
           <PlatformAvatar platform={p} />
-          <span>
-            <span className="od-plat-btn__name">{p.shortName}</span>
+          <span className="od-min-0">
+            <span className="od-plat-btn__name-row">
+              <span className="od-plat-btn__name">{p.shortName}</span>
+              {p.tierBadge && <span className="od-plat-tag">{p.tierBadge}</span>}
+            </span>
             <span className="od-plat-btn__meta">
               {p.regionLabel} · {p.env === 'dom' ? '网页' : '小游戏'}
             </span>
@@ -63,8 +67,12 @@ export function CapabilityMatrix() {
   const [region, setRegion] = React.useState<RegionFilter>('all');
   const [env, setEnv] = React.useState<EnvFilter>('all');
 
-  const { platforms, modules, cellStates } = ledger;
+  const { modules, cellStates } = ledger;
+  const platforms = MATRIX_PLATFORMS;
   const sdkTotal = platforms.filter((p) => SDK_READY_STATUSES.has(p.status)).length;
+  const curatedTotal = platforms.filter(
+    (p) => SDK_READY_STATUSES.has(p.status) && p.tierBadge === '精选',
+  ).length;
   const exportTotal = platforms.filter((p) => EXPORT_ONLY_STATUSES.has(p.status)).length;
   const plannedTotal = platforms.filter((p) => PLANNED_STATUSES.has(p.status)).length;
 
@@ -105,7 +113,9 @@ export function CapabilityMatrix() {
         <div className="od-kpi">
           <div className="od-kpi__label">SDK 已接入</div>
           <div className="od-kpi__val">{sdkTotal}</div>
-          <div className="od-kpi__sub">导出自动包含运行时</div>
+          <div className="od-kpi__sub">
+            导出自动包含运行时{curatedTotal > 0 ? `（含 ${curatedTotal} 个精选）` : ''}
+          </div>
         </div>
         <div className="od-kpi">
           <div className="od-kpi__label">仅支持导出</div>
@@ -268,7 +278,7 @@ export function CapabilityMatrix() {
         ))}
       </div>
       <p className="od-caption" style={{ marginTop: 10, marginBottom: 0 }}>
-        注：买量试玩广告（Playable Ads）单独支持 MRAID、AppLovin、Google Ads、Unity、Meta、TikTok、Mintegral、Moloco、Liftoff 9 个网络导出，不使用常规游戏 SDK。
+        注：矩阵按实际目标上架渠道展示（已接入渠道标「精选」表示配额或严选制，提交不保证必上；点击任意渠道查看对应导出入口与门槛）。买量试玩广告（Playable Ads）单独支持 MRAID、AppLovin、Google Ads、Unity、Meta、TikTok、Mintegral、Moloco、Liftoff 9 个网络导出，不使用常规游戏 SDK。
       </p>
     </div>
   );

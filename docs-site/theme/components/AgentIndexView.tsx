@@ -16,7 +16,7 @@ export function AgentIndexView() {
     ...ledger.platforms.map((p) => ({
       slug: `platform-${p.id}`,
       route: `/platforms/${p.id}`,
-      title: p.shortName,
+      title: p.hideInMatrix ? `${p.shortName}（底层导出通道）` : p.shortName,
     })),
     { slug: 'wishlist', route: '/wishlist', title: '许愿池' },
     { slug: 'changelog', route: '/changelog', title: '更新日志' },
