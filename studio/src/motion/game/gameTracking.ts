@@ -3,6 +3,7 @@
 // instructions and links never leave the browser; only catalogue ids, UUIDs and fixed categories do.
 import type { GameCard } from '../../../../shared/game-contract';
 import { rememberActiveTemplateAttribution } from '../entitlementAttribution';
+import type { GameToolboxServiceId } from '../../../../shared/game-toolbox';
 import { newTrackingId, optionId, searchKeyword, send, slugField, type Fields } from '../reporting';
 
 type Click = Fields<'ui_click'>;
@@ -276,4 +277,14 @@ export function reportCommunityRelatedGame(item: CommunityItem, game: GameCard, 
     ...studio, area: 'game_community', element: 'open_game', position, ...gameFields(game),
     ...slugField('news_item_id', item.id), news_type: item.type,
   });
+}
+
+/** The Game Toolbox tab became visible, with how many service cards it lists. */
+export function reportGameToolboxShown(services: number) {
+  send('surface_view', { ...studio, area: 'game_toolbox', element: 'library', result_count: services });
+}
+
+/** A toolbox card's "Try it": the service id and its 1-based position, never the prompt. */
+export function reportGameToolboxClick(service: GameToolboxServiceId, position: number) {
+  send('ui_click', { ...studio, area: 'game_toolbox', element: 'try_prompt', game_service: service, position });
 }

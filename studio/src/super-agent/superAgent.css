@@ -16291,3 +16291,162 @@
     display: none;
   }
 }
+
+/* Game Toolbox: game services the Agent can run, one borderless tonal card each. */
+.om-sa-toolbox {
+  display: grid;
+  gap: var(--motion-space-12);
+}
+
+.om-sa-toolbox-intro {
+  margin: 0;
+  color: var(--motion-muted);
+  font-size: var(--motion-text-sm);
+}
+
+.om-sa-toolbox-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--motion-space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.om-sa-toolbox-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-10);
+  min-width: 0;
+  padding: var(--motion-space-16);
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-inset);
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-sa-toolbox-card:hover {
+  background: color-mix(in srgb, var(--motion-text) 6%, var(--motion-inset));
+}
+
+.om-sa-toolbox-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  min-width: 0;
+}
+
+.om-sa-toolbox-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--motion-radius-lg);
+  background: color-mix(in srgb, var(--motion-accent) 14%, transparent);
+  color: var(--motion-accent);
+}
+
+.om-sa-toolbox-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 320 / 140;
+  border-radius: var(--motion-radius-lg);
+  object-fit: cover;
+}
+
+.om-sa-toolbox-card[data-availability='coming-soon'] .om-sa-toolbox-thumb {
+  opacity: 0.6;
+  filter: grayscale(0.6);
+}
+
+.om-sa-toolbox-card[data-availability='coming-soon'] .om-sa-toolbox-icon {
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-muted);
+}
+
+.om-sa-toolbox-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--motion-text);
+  font-size: var(--motion-text-md);
+  font-weight: var(--motion-weight-semibold);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.om-sa-toolbox-badge {
+  flex: none;
+  padding: 2px var(--motion-space-8);
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+}
+
+.om-sa-toolbox-badge[data-tone='official'] {
+  background: color-mix(in srgb, var(--motion-accent) 14%, transparent);
+  color: var(--motion-accent);
+}
+
+.om-sa-toolbox-summary {
+  margin: 0;
+  color: var(--motion-text);
+  font-size: var(--motion-text-sm);
+  line-height: var(--motion-leading-body);
+}
+
+.om-sa-toolbox-facts {
+  display: grid;
+  gap: var(--motion-space-6);
+  margin: 0;
+  font-size: var(--motion-text-xs);
+  line-height: var(--motion-leading-body);
+}
+
+.om-sa-toolbox-facts > div {
+  display: grid;
+  gap: 2px;
+}
+
+.om-sa-toolbox-facts dt {
+  color: var(--motion-muted);
+  font-weight: var(--motion-weight-medium);
+}
+
+.om-sa-toolbox-facts dd {
+  margin: 0;
+  color: var(--motion-text);
+}
+
+.om-sa-toolbox-try {
+  align-self: flex-start;
+  margin-top: auto;
+  white-space: nowrap;
+}
+
+/* Blocked state stays a borderless tonal fill: no bordered button inside the tonal card. */
+:root[data-motion-ui][data-motion-studio] .om-sa-toolbox-card .om-sa-toolbox-try-blocked,
+:root[data-motion-ui][data-motion-studio] .om-sa-toolbox-card .om-sa-toolbox-try-blocked:disabled {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  height: 24px;
+  padding: 0 var(--motion-space-8);
+  border: 0;
+  border-radius: var(--motion-radius-sm);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  color: var(--motion-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-sa-toolbox-card {
+    transition: none;
+  }
+}

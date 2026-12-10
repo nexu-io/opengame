@@ -45,7 +45,9 @@ import { assetHttp } from './gateway/asset-http.ts';
 import { capabilityDiscover, capabilityRun, loadCapabilityCatalog, syncCapabilityRemoteConfig } from './gateway/capability-center.ts';
 import { extractRequestReferenceMeta, isMediaTelemetryModality, recordPreGatewayRejection, spatialKindForCapability } from './gateway/media-telemetry.ts';
 import { findCapability } from './shared/capability-registry.ts';
-import { getWorkflow } from './shared/workflow.ts';
+import { getWorkflow, workflowRegistry } from './shared/workflow.ts';
+import { gameTools } from './shared/game-tools.ts';
+import { resolveGameToolbox } from './shared/game-toolbox.ts';
 import { attachmentDisposition } from './shared/http-header.ts';
 import { isMain } from './shared/entry.ts';
 import { createServer } from 'node:http';
@@ -1489,6 +1491,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     if (motionRequest && url.pathname.startsWith('/api/scenarios/') && await scenarioHttp(req, res, url, store.workspaceStore ?? store)) return;
     if (motionRequest && url.pathname.startsWith('/api/assets/') && await assetHttp(req, res, url, store)) return;
     if (motionRequest && await brandKitHttp(req, res, url, store.directory, input)) return;
+    // Game Toolbox: game services the Agent can run, marked available from the live tool and workflow registries.
+    if (/^\/(?:api|motion-api)\/game-toolbox$/.test(url.pathname) && req.method === 'GET') return json(res, 200, resolveGameToolbox({ tools: gameTools.map(tool => tool.name), gameSections: workflowRegistry.game.sections }));
     if (url.pathname === '/api/games' || url.pathname.startsWith('/api/games/')) {
       // Vite preserves the original loopback Host, including its own port.
       const localPreviewUrl = host && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i.test(host)

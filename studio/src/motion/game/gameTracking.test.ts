@@ -150,5 +150,12 @@ it('reports the earnings news exposure and source clicks without names, amounts 
     expect.objectContaining({ area: 'game_news', element: 'open_news_source', news_item_id: 'flappy-bird-dong-nguyen-2014', news_source_type: 'reported', news_sample: false, position: 0 }),
     expect.objectContaining({ news_item_id: 'sample-flappy-pixel-bird', news_source_type: 'sample', news_sample: true, position: 1 }),
   ]);
+});
+
+it('reports the Game Toolbox view and card clicks with service ids only', () => {
+  tracking.reportGameToolboxShown(5);
+  tracking.reportGameToolboxClick('ip-review', 2);
+  expect(of('surface_view')).toEqual([{ page_name: 'creative_studio', studio_id: 'game', area: 'game_toolbox', element: 'library', result_count: 5 }]);
+  expect(of('ui_click')).toEqual([{ page_name: 'creative_studio', studio_id: 'game', area: 'game_toolbox', element: 'try_prompt', game_service: 'ip-review', position: 2 }]);
   expectAdmitted();
 });

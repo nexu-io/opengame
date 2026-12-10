@@ -730,6 +730,8 @@ export function ConversationStream({
   const appliedDraftSeedRef = useRef<number | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
+  // Id of the game a Game Toolbox service was just aimed at; its send skips the one-click remix copy fast path.
+  const toolboxTargetIdRef = useRef<string | null>(null);
   // Set when a draft seed lands in this commit, so a chat switch committed alongside it (a new-chat handoff
   // leaving an open conversation) does not clear the prefill. Reset after every commit's effects.
   const seededThisCommitRef = useRef(false);
@@ -1140,6 +1142,8 @@ export function ConversationStream({
       setInlineMentions([]);
       prevInlineKeysRef.current = new Set();
       composerRef.current?.clear();
+      // Switching to another chat drops the composer draft, so the toolbox mark goes with it.
+      toolboxTargetIdRef.current = null;
     }
     if (requestedMode && !chat?.messages.length) {
       enterMode(requestedMode, requestedDesignModule);
@@ -1565,8 +1569,12 @@ export function ConversationStream({
       });
       const canScaffoldGame = !editingQueuedId && activeMode?.id === 'game' && !chat?.messages.length;
       const copyParamsDiffer = Boolean(attachedCopy && gameOptionsDifferFrom(activeModeOptions, attachedCopy));
+      // A Game Toolbox service runs on the game as it is: neither re-copy the template nor send the copy's
+      // "deliver as-is without testing" handoff, which would contradict a playtest or IP review request.
+      // The mark stays until another prompt is picked or the chat changes, so a failed send retried keeps it.
+      const toolboxRun = Boolean(attachedCopy && toolboxTargetIdRef.current === attachedCopy.id);
       const copyPlan = planRemixCopySend({
-        hasCopy: Boolean(attachedCopy),
+        hasCopy: Boolean(attachedCopy) && !toolboxRun,
         canScaffold: canScaffoldGame,
         templatePicked: Boolean(activeModeOptions.gameTemplate),
         paramsDiffer: copyParamsDiffer,
@@ -2550,10 +2558,32 @@ export function ConversationStream({
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
                 quickStartPromptRef.current = prompt.trim() || null;
+                const target = meta?.targetGame;
+                toolboxTargetIdRef.current = target?.kind === 'game-project' ? target.id : null;
+                if (target) {
+                  // Drop a deferred handoff's hidden instructions: they were written for another game.
+                  pendingHiddenInstructionsRef.current = undefined;
+                  pendingContextTagsRef.current = undefined;
+                  // Same as a draft seed: forget the inline mentions so replacing the text does not drop attachments.
+                  setInlineMentions([]);
+                  prevInlineKeysRef.current = new Set();
+                }
                 setText(prompt);
                 composerRef.current?.setPlainText(prompt);
                 focusModeComposer();
-                applyPickedPromptMeta(meta);
+                applyPickedPromptMeta(target
+                  // Clear the picks that would make the send scaffold or remix a new copy instead of using this game.
+                  ? { ...meta, optionsPatch: { ...meta?.optionsPatch, gameTemplate: null, gameGenre: null, gameStyle: null, gameSetting: null, gameOrientation: null } }
+                  : meta);
+                if (target) {
+                  // The target becomes the only game attachment: the Agent acts on the first game it is given.
+                  const others = attachmentsRef.current.filter(att => att.kind !== 'game-project');
+                  if (others.length < 30) {
+                    const next = [...others, target];
+                    attachmentsRef.current = next;
+                    onAttachmentsChange(next);
+                  }
+                }
                 if (meta?.autoSend && !busy) {
                   setAutoSendPromptTick(value => value + 1);
                 }
