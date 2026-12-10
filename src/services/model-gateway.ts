@@ -154,6 +154,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
   model_access_denied:
     'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+  model_unavailable:
+    'The selected OpenDesign model is not currently available for this workspace. Choose another model or refresh the catalog.',
   insufficient_balance:
     'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
   signup_grant_exhausted: 'No active signup gift remains.',
