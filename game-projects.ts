@@ -4180,9 +4180,14 @@ export class GameProjects {
         preloadedTextFiles = undefined;
       }
     }
-    const remixState = shelfSnapshot && shelfProjectId
+    let remixState = shelfSnapshot && shelfProjectId
       ? await this.readShelfRemixStateAtRevision(shelfProjectId, shelfSnapshot.revision, options.game)
       : options.game.remixState;
+    if (!remixState && !shelfSnapshot) {
+      const diskRemixState = await readFile(path.join(options.dir, SHELF_REMIX_STATE_PATH), 'utf8')
+        .then(raw => normalizePersistedRemixState(JSON.parse(raw)) ?? undefined, () => undefined);
+      if (diskRemixState) remixState = diskRemixState;
+    }
     return collectGameAssetManifestFromDir({
       dir: options.dir,
       allFiles: files,
