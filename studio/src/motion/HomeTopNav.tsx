@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18n';
 import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { AssetsEntry } from './AssetsEntry';
 import { CommunityLink } from './CommunityLink';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { send, slugField } from './reporting';
@@ -200,6 +201,7 @@ export function HomeTopNav({
           onOpenScenarioHub={onOpenScenarioHub}
           onNotify={onNotify}
         />
+        <AssetsEntry trackingPage={trackingPage} />
         <CommunityLink />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />

@@ -3970,3 +3970,7 @@ video.om-step-output-art {
 [data-theme="paper"] .om-studio-community .om-hub-editorial-title-block p {
   color: var(--motion-dim);
 }
+/* Play data of a shared game on its asset tile; muted until the game has plays. */
+.om-asset-game-plays { display: inline-flex; align-items: center; gap: var(--motion-space-4); min-width: 0; color: var(--motion-dim); font-size: var(--motion-text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.om-asset-game-plays[data-state="played"] { color: var(--motion-strong); font-weight: var(--motion-weight-medium); }
+.om-asset-game-plays[data-state="played"] svg { color: var(--motion-success); }

@@ -15,6 +15,7 @@ import {
 import { isClientCacheEnabled } from '../../utils/clientCacheMode';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { workspacePageHref } from '../workspacePageRouting';
+import { gameSharePlayCounts } from '../../components/webPublishStats';
 import { coverUrl, gameApi, genreCovers, genreLabels } from './gameCatalog';
 import { reportGameAssetClick } from './gameTracking';
 
@@ -121,9 +122,29 @@ function GameAssetTile({ game }: { game: GameCard }) {
         {cover ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={imgRef} src={cover} alt="" loading="lazy" decoding="async" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)} /></> : <RemixIcon name="gamepad-line" size={32} />}
         <span className="om-asset-game-status" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={13} />}{t(statusLabels[game.status])}</span>
       </span>
-      <span className="om-asset-tile-caption"><strong title={title}>{title}</strong><span className="om-muted">{t(genreLabels[game.genre])}{game.multiplayer ? ` · ${t('Multiplayer')}` : ''}</span></span>
+      <span className="om-asset-tile-caption"><strong title={title}>{title}</strong><span className="om-muted">{t(genreLabels[game.genre])}{game.multiplayer ? ` · ${t('Multiplayer')}` : ''}</span><GameTilePlays game={game} /></span>
     </Button>
   </div>;
+}
+
+/**
+ * The players and plays of the game's live share link, the headline figures of its data page. A finished game without
+ * a live link says it needs sharing first; drafts and builds in progress show nothing.
+ */
+function GameTilePlays({ game }: { game: GameCard }) {
+  const { t, locale } = useI18n();
+  if (game.source !== 'mine') return null;
+  if (game.shareStats?.status === 'published') {
+    const { plays, uniquePlayers } = gameSharePlayCounts(game.shareStats);
+    return <span className="om-asset-game-plays" data-state={plays > 0 ? 'played' : 'live'}>
+      <RemixIcon name={plays > 0 ? 'bar-chart-box-line' : 'global-line'} size={13} />
+      {plays > 0
+        ? t('Players {players} · Plays {plays}', { players: uniquePlayers.toLocaleString(locale), plays: plays.toLocaleString(locale) })
+        : t('Shared · no plays yet')}
+    </span>;
+  }
+  if (game.status !== 'ready' && game.status !== 'published') return null;
+  return <span className="om-asset-game-plays" data-state="unshared"><RemixIcon name="share-forward-line" size={13} />{t('Share to see play data')}</span>;
 }
 
 /** The Games category: every game the user made, or a way into Game Studio when there are none. */

@@ -1322,6 +1322,25 @@ it('shows games made in Game Studio above the library and in their own category'
   expect(new URL(location.href).searchParams.get('game')).toBe('done');
 });
 
+it('shows the players and plays of shared games on their asset tiles, and asks to share finished ones first', async () => {
+  vi.mocked(gameApi.catalog).mockResolvedValue({ games: [
+    game('played', { title: 'Comet Guard', shareStats: { status: 'published', plays: 1234, uniquePlayers: 186 } }),
+    game('live', { title: 'Drift', shareStats: { status: 'published', plays: 0, uniquePlayers: 0 } }),
+    game('stopped', { title: 'Goose', shareStats: { status: 'stopped', plays: 50, uniquePlayers: 9 } }),
+    game('draft', { status: 'draft', title: 'Draft' }),
+  ] });
+  window.history.replaceState(null, '', '/?page=assets');
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+  await render();
+  await click('View all');
+  const plays = (title: string) => [...container.querySelectorAll('.om-asset-tile')].find(tile => tile.querySelector('strong')?.textContent === title)?.querySelector('.om-asset-game-plays')?.textContent ?? null;
+  expect(plays('Comet Guard')).toBe(`Players ${(186).toLocaleString()} · Plays ${(1234).toLocaleString()}`);
+  expect(plays('Drift')).toBe('Shared · no plays yet');
+  // A stopped link no longer counts: the game needs sharing again before it shows data.
+  expect(plays('Goose')).toBe('Share to see play data');
+  expect(plays('Draft')).toBeNull();
+});
+
 it('keeps GameAssetsRow tile count aligned with the forced two-column rules on narrow gallery and workspace widths', async () => {
   const fourGames = [
     game('g1', { title: 'Game One', updatedAt: '2026-11-24T00:00:00.000Z' }),

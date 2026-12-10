@@ -474,7 +474,10 @@
     "Generated (asset picker)": "生成",
     "Try preset": "试拍",
     "Collapse composer": "收起生成框",
-    "Expand composer": "展开生成框"
+    "Expand composer": "展开生成框",
+    "Players {players} · Plays {plays}": "玩家 {players} · 游玩 {plays} 次",
+    "Shared · no plays yet": "已分享 · 还没人玩",
+    "Share to see play data": "分享后才能看到数据"
   },
   "ja": {
     "Follows first frame": "最初のフレームに合わせる",
@@ -620,7 +623,10 @@
     "Generated (asset picker)": "生成",
     "Try preset": "試す",
     "Collapse composer": "作成バーを折りたたむ",
-    "Expand composer": "作成バーを展開"
+    "Expand composer": "作成バーを展開",
+    "Players {players} · Plays {plays}": "プレイヤー {players} · プレイ {plays} 回",
+    "Shared · no plays yet": "共有中 · まだプレイなし",
+    "Share to see play data": "共有するとデータが見られます"
   },
   "ko": {
     "Follows first frame": "첫 프레임에 맞춤",
@@ -766,7 +772,10 @@
     "Generated (asset picker)": "생성",
     "Try preset": "체험",
     "Collapse composer": "생성 창 접기",
-    "Expand composer": "생성 창 펼치기"
+    "Expand composer": "생성 창 펼치기",
+    "Players {players} · Plays {plays}": "플레이어 {players} · 플레이 {plays}회",
+    "Shared · no plays yet": "공유됨 · 아직 플레이 없음",
+    "Share to see play data": "공유해야 데이터를 볼 수 있어요"
   },
   "de": {
     "Follows first frame": "Wie das erste Bild",
@@ -912,7 +921,10 @@
     "Generated (asset picker)": "Erstellt",
     "Try preset": "Testen",
     "Collapse composer": "Eingabefeld einklappen",
-    "Expand composer": "Eingabefeld ausklappen"
+    "Expand composer": "Eingabefeld ausklappen",
+    "Players {players} · Plays {plays}": "Spieler {players} · Spiele {plays}",
+    "Shared · no plays yet": "Geteilt · noch nicht gespielt",
+    "Share to see play data": "Teilen, um Spieldaten zu sehen"
   },
   "fr": {
     "Follows first frame": "Selon la première image",
@@ -1058,7 +1070,10 @@
     "Generated (asset picker)": "Généré",
     "Try preset": "Essayer",
     "Collapse composer": "Réduire la barre de création",
-    "Expand composer": "Développer la barre de création"
+    "Expand composer": "Développer la barre de création",
+    "Players {players} · Plays {plays}": "Joueurs {players} · Parties {plays}",
+    "Shared · no plays yet": "Partagé · pas encore joué",
+    "Share to see play data": "Partagez pour voir les données"
   },
   "ru": {
     "Follows first frame": "По первому кадру",
@@ -1204,7 +1219,10 @@
     "Generated (asset picker)": "Создано",
     "Try preset": "Пробовать",
     "Collapse composer": "Свернуть панель создания",
-    "Expand composer": "Развернуть панель создания"
+    "Expand composer": "Развернуть панель создания",
+    "Players {players} · Plays {plays}": "Игроки {players} · Запуски {plays}",
+    "Shared · no plays yet": "Опубликовано · ещё не играли",
+    "Share to see play data": "Опубликуйте, чтобы видеть данные"
   },
   "es": {
     "Follows first frame": "Según el primer fotograma",
@@ -1350,7 +1368,10 @@
     "Generated (asset picker)": "Generado",
     "Try preset": "Probar",
     "Collapse composer": "Contraer barra de creación",
-    "Expand composer": "Expandir barra de creación"
+    "Expand composer": "Expandir barra de creación",
+    "Players {players} · Plays {plays}": "Jugadores {players} · Partidas {plays}",
+    "Shared · no plays yet": "Compartido · sin partidas aún",
+    "Share to see play data": "Comparte para ver los datos"
   },
   "pt-BR": {
     "Follows first frame": "Conforme o primeiro quadro",
@@ -1508,7 +1529,10 @@
     "Generated (asset picker)": "Gerado",
     "Try preset": "Testar",
     "Collapse composer": "Recolher barra de criação",
-    "Expand composer": "Expandir barra de criação"
+    "Expand composer": "Expandir barra de criação",
+    "Players {players} · Plays {plays}": "Jogadores {players} · Partidas {plays}",
+    "Shared · no plays yet": "Compartilhado · sem partidas",
+    "Share to see play data": "Compartilhe para ver os dados"
   },
   "it": {
     "Follows first frame": "Come il primo fotogramma",
@@ -1654,7 +1678,10 @@
     "Generated (asset picker)": "Generato",
     "Try preset": "Prova",
     "Collapse composer": "Comprimi barra di creazione",
-    "Expand composer": "Espandi barra di creazione"
+    "Expand composer": "Espandi barra di creazione",
+    "Players {players} · Plays {plays}": "Giocatori {players} · Partite {plays}",
+    "Shared · no plays yet": "Condiviso · nessuna partita",
+    "Share to see play data": "Condividi per vedere i dati"
   },
   "tr": {
     "Follows first frame": "İlk kareye göre",
@@ -1800,6 +1827,9 @@
     "Generated (asset picker)": "Oluşturulan",
     "Try preset": "Dene",
     "Collapse composer": "Oluşturma çubuğunu daralt",
-    "Expand composer": "Oluşturma çubuğunu genişlet"
+    "Expand composer": "Oluşturma çubuğunu genişlet",
+    "Players {players} · Plays {plays}": "Oyuncu {players} · Oynanma {plays}",
+    "Shared · no plays yet": "Paylaşıldı · henüz oynanmadı",
+    "Share to see play data": "Verileri görmek için paylaş"
   }
 }

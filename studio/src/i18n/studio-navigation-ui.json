@@ -481,7 +481,11 @@
     "Documentation": "文档",
     "Become a Partner": "成为合伙人",
     "Native 8K game characters with real layer split & clean Alpha": "游戏角色原生 8K 直出，真实拆层、Alpha透明底",
-    "A countdown video for our seasonal sale": "做一支大促倒计时视频"
+    "A countdown video for our seasonal sale": "做一支大促倒计时视频",
+    "My assets": "我的资产",
+    "Game plays in the last 7 days: {count}": "近 7 天游戏游玩 {count} 次",
+    "Most played: {title}": "玩得最多：{title}",
+    "Your games, images, videos and other creations": "你的游戏、图片、视频等所有作品"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -965,7 +969,11 @@
     "Documentation": "ドキュメント",
     "Become a Partner": "パートナーになる",
     "Native 8K game characters with real layer split & clean Alpha": "ゲームキャラをネイティブ8K直出し、リアルなレイヤー分割と透過Alpha背景",
-    "A countdown video for our seasonal sale": "季節セールのカウントダウン動画"
+    "A countdown video for our seasonal sale": "季節セールのカウントダウン動画",
+    "My assets": "マイアセット",
+    "Game plays in the last 7 days: {count}": "過去 7 日間のゲームプレイ：{count} 回",
+    "Most played: {title}": "最多プレイ：{title}",
+    "Your games, images, videos and other creations": "ゲーム・画像・動画などすべての作品"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1449,7 +1457,11 @@
     "Documentation": "문서",
     "Become a Partner": "파트너 되기",
     "Native 8K game characters with real layer split & clean Alpha": "게임 캐릭터 네이티브 8K 출력, 실제 레이어 분리·깔끔한 Alpha 투명 배경",
-    "A countdown video for our seasonal sale": "시즌 세일 카운트다운 영상"
+    "A countdown video for our seasonal sale": "시즌 세일 카운트다운 영상",
+    "My assets": "내 에셋",
+    "Game plays in the last 7 days: {count}": "최근 7일 게임 플레이 {count}회",
+    "Most played: {title}": "가장 많이 플레이: {title}",
+    "Your games, images, videos and other creations": "게임, 이미지, 동영상 등 모든 작품"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -1933,7 +1945,11 @@
     "Documentation": "Dokumentation",
     "Become a Partner": "Partner werden",
     "Native 8K game characters with real layer split & clean Alpha": "Native 8K-Spielcharaktere mit echter Ebenentrennung & sauberem Alpha-Hintergrund",
-    "A countdown video for our seasonal sale": "Ein Countdown-Video für unseren Saisonsale"
+    "A countdown video for our seasonal sale": "Ein Countdown-Video für unseren Saisonsale",
+    "My assets": "Meine Assets",
+    "Game plays in the last 7 days: {count}": "Spiele in den letzten 7 Tagen: {count}",
+    "Most played: {title}": "Am meisten gespielt: {title}",
+    "Your games, images, videos and other creations": "Deine Spiele, Bilder, Videos und mehr"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2417,7 +2433,11 @@
     "Documentation": "Documentation",
     "Become a Partner": "Devenir partenaire",
     "Native 8K game characters with real layer split & clean Alpha": "Personnages de jeu en 8K natif, calques réels séparés et fond Alpha propre",
-    "A countdown video for our seasonal sale": "Une vidéo compte à rebours pour nos soldes"
+    "A countdown video for our seasonal sale": "Une vidéo compte à rebours pour nos soldes",
+    "My assets": "Mes ressources",
+    "Game plays in the last 7 days: {count}": "Parties sur 7 jours : {count}",
+    "Most played: {title}": "Le plus joué : {title}",
+    "Your games, images, videos and other creations": "Vos jeux, images, vidéos et autres créations"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -2901,7 +2921,11 @@
     "Documentation": "Документация",
     "Become a Partner": "Стать партнёром",
     "Native 8K game characters with real layer split & clean Alpha": "Игровые персонажи в нативном 8K, разделение на слои и чистый Alpha-фон",
-    "A countdown video for our seasonal sale": "Видео с обратным отсчётом для сезонной распродажи"
+    "A countdown video for our seasonal sale": "Видео с обратным отсчётом для сезонной распродажи",
+    "My assets": "Мои материалы",
+    "Game plays in the last 7 days: {count}": "Запуски игр за 7 дней: {count}",
+    "Most played: {title}": "Чаще всего: {title}",
+    "Your games, images, videos and other creations": "Ваши игры, изображения, видео и другое"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3385,7 +3409,11 @@
     "Documentation": "Documentación",
     "Become a Partner": "Hazte socio",
     "Native 8K game characters with real layer split & clean Alpha": "Personajes de juego en 8K nativo, capas reales y fondo Alpha limpio",
-    "A countdown video for our seasonal sale": "Un vídeo de cuenta atrás para nuestra venta de temporada"
+    "A countdown video for our seasonal sale": "Un vídeo de cuenta atrás para nuestra venta de temporada",
+    "My assets": "Mis recursos",
+    "Game plays in the last 7 days: {count}": "Partidas en los últimos 7 días: {count}",
+    "Most played: {title}": "Más jugado: {title}",
+    "Your games, images, videos and other creations": "Tus juegos, imágenes, vídeos y más"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -3869,7 +3897,11 @@
     "Documentation": "Documentação",
     "Become a Partner": "Torne-se parceiro",
     "Native 8K game characters with real layer split & clean Alpha": "Personagens de jogo em 8K nativo, camadas reais e fundo Alpha limpo",
-    "A countdown video for our seasonal sale": "Um vídeo de contagem regressiva para nossa liquidação"
+    "A countdown video for our seasonal sale": "Um vídeo de contagem regressiva para nossa liquidação",
+    "My assets": "Meus recursos",
+    "Game plays in the last 7 days: {count}": "Partidas nos últimos 7 dias: {count}",
+    "Most played: {title}": "Mais jogado: {title}",
+    "Your games, images, videos and other creations": "Seus jogos, imagens, vídeos e mais"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4353,7 +4385,11 @@
     "Documentation": "Documentazione",
     "Become a Partner": "Diventa partner",
     "Native 8K game characters with real layer split & clean Alpha": "Personaggi di gioco in 8K nativo, livelli reali separati e sfondo Alpha pulito",
-    "A countdown video for our seasonal sale": "Un video conto alla rovescia per i nostri saldi"
+    "A countdown video for our seasonal sale": "Un video conto alla rovescia per i nostri saldi",
+    "My assets": "Le mie risorse",
+    "Game plays in the last 7 days: {count}": "Partite negli ultimi 7 giorni: {count}",
+    "Most played: {title}": "Più giocato: {title}",
+    "Your games, images, videos and other creations": "I tuoi giochi, immagini, video e altro"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -4837,6 +4873,10 @@
     "Documentation": "Belgeler",
     "Become a Partner": "İş ortağı olun",
     "Native 8K game characters with real layer split & clean Alpha": "Doğal 8K oyun karakterleri, gerçek katman ayrımı ve temiz Alpha şeffaf arka plan",
-    "A countdown video for our seasonal sale": "Sezon indirimimiz için geri sayım videosu"
+    "A countdown video for our seasonal sale": "Sezon indirimimiz için geri sayım videosu",
+    "My assets": "Varlıklarım",
+    "Game plays in the last 7 days: {count}": "Son 7 günde oyun oynanma: {count}",
+    "Most played: {title}": "En çok oynanan: {title}",
+    "Your games, images, videos and other creations": "Oyunların, görsellerin, videoların ve diğerleri"
   }
 }

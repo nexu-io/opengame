@@ -1,0 +1,55 @@
+/* Top-bar "My assets" entry, sized like the Pricing entry next to it. */
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--motion-space-6);
+  box-sizing: border-box;
+  height: var(--motion-control-sm);
+  min-height: var(--motion-control-sm);
+  padding: 0 var(--motion-space-8) 0 var(--motion-space-10);
+  border-radius: var(--motion-radius-md);
+  border: 1px solid var(--motion-border-subtle);
+  background: color-mix(in srgb, var(--motion-panel) 92%, var(--motion-bg));
+  color: var(--motion-strong);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.trigger:hover {
+  border-color: var(--motion-border);
+  background: var(--motion-chrome-hover);
+}
+
+.trigger[aria-current="page"] {
+  border-color: var(--motion-border);
+  background: var(--motion-chrome-hover);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-success) 14%, transparent);
+  color: var(--motion-success);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The top bar runs out of room first on narrow windows: keep the icon and the number. */
+@media (max-width: 1320px) {
+  .label {
+    display: none;
+  }
+}
