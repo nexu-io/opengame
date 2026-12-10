@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { deserialize } from "node:v8";
 import {
-  hydrateAllLocalesForTest,
   preloadAllLocales,
+  registerTestLocaleSnapshotLoader,
   type Message,
   type NonEnglishLocale,
 } from "./i18n/messages";
@@ -22,14 +23,14 @@ if (typeof globalThis.confirm !== "function") {
   (globalThis as Record<string, unknown>).confirm = () => false;
 }
 
-// Hydrate all lazy per-locale dictionaries from the V8 snapshot created once in
-// `vitest-i18n-global-setup.ts`, avoiding 110 Vite virtual-module imports per test file.
-const preloadedBundlePath = process.env.OM_VITEST_I18N_BUNDLE;
-if (preloadedBundlePath) {
-  const dictionaries = deserialize(readFileSync(preloadedBundlePath)) as Partial<
-    Record<NonEnglishLocale, Record<string, Message>>
-  >;
-  hydrateAllLocalesForTest(dictionaries);
+// Register a lazy per-locale V8 snapshot loader created once in
+// `vitest-i18n-global-setup.ts`, so English-only test files do 0 deserialization
+// work and non-English tests hydrate only the locale(s) they actually access.
+const preloadedDir = process.env.OM_VITEST_I18N_DIR;
+if (preloadedDir) {
+  registerTestLocaleSnapshotLoader((locale: NonEnglishLocale) =>
+    deserialize(readFileSync(path.join(preloadedDir, `${locale}.v8`))) as Record<string, Message>,
+  );
 } else {
   await preloadAllLocales();
 }

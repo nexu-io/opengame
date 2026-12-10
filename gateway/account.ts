@@ -1963,6 +1963,7 @@ export class OpenDesignAccount {
       }, signal, {
         enabled: access.baseUrl === productionApi,
         onRetry: () => progress('reconnecting'),
+        ...this.retryBackoffOption(),
       });
     } catch (error) {
       if (signal.aborted) throw error;
@@ -2081,6 +2082,9 @@ export class OpenDesignAccount {
     if (kind === 'video') return [await this.videoTaskResult(job, taskId, signal, progress, onResult)];
     return [await this.audioTaskResult(job, taskId, directory, signal, progress, onResult)];
   }
+  private retryBackoffOption(): { baseDelayMs: number } | undefined {
+    return this.options.pollMs !== undefined ? { baseDelayMs: Math.min(this.options.pollMs, 2000) } : undefined;
+  }
   private async videoTaskResult(
     job: GenerationJob,
     taskId: string,
@@ -2095,7 +2099,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/videos/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 30_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2148,7 +2152,7 @@ export class OpenDesignAccount {
           throw new ProviderError('Video content failed', response.status, upstreamCode, 'api');
         }
         return readCappedBytes(response, MAX_MEDIA_BYTES);
-      }, signal, 3);
+      }, signal, 3, undefined, undefined, this.retryBackoffOption());
       if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
       if (!bytes.length) throw new Error(jobMessages.resultUnreadable);
       return bytes;
@@ -2186,7 +2190,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/audio/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 3 * 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
@@ -2248,7 +2252,7 @@ export class OpenDesignAccount {
       const res = await transport(initialAsset.url, { signal });
       if (!res.ok) throw new ProviderError('Audio download failed', res.status, undefined, 'download');
       return res;
-    }, signal, 3);
+    }, signal, 3, undefined, undefined, this.retryBackoffOption());
     const bytes = await readCappedBytes(response, MAX_MEDIA_BYTES);
     if (bytes.length < 24) throw new Error(jobMessages.resultUnreadable);
     return bytes;
@@ -2268,7 +2272,7 @@ export class OpenDesignAccount {
       try {
         const task = await retryRead(() => apiJson(this.options.fetcher ?? fetch,
           `${access.baseUrl}/api/v1/media/images/tasks/${encodeURIComponent(taskId)}`,
-          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'));
+          { headers: { Authorization: `Bearer ${access.key}` }, signal }, { timeoutMs: 15_000, maxBytes: 1024 * 1024 }), signal, 5, () => progress('reconnecting'), () => progress('generating'), this.retryBackoffOption());
         if (job.providerOrigin !== await this.identity()) throw new Error(jobMessages.accountChangedAfterSubmit);
         if (task.task_id !== taskId || task.model && task.model !== job.model.modelId) throw new Error(jobMessages.resultUnreadable);
         return task;
