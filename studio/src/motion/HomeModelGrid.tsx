@@ -7,7 +7,7 @@ import { useI18n, type Translate } from '../i18n/I18n';
 import { ModelAvatar } from './settingsPrimitives';
 import { mediaEditorDestination, modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
-import { providerReady } from './imageMenuModels';
+import { modelFamilyLabel, providerReady } from './imageMenuModels';
 import { modelFields, send } from './reporting';
 import {
   YEAR_END_CAMPAIGN,
@@ -143,7 +143,8 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = false, onExpireC
       {showYearEndCard && <CampaignCard active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
       <div className="om-home-model-grid-tiles">
         {GRID_MODELS.map((entry, index) => {
-          const label = cloudModel(catalog?.models, entry.modelId)?.label || officialLabel(entry);
+          const live = cloudModel(catalog?.models, entry.modelId);
+          const label = live ? modelFamilyLabel(live) : officialLabel(entry);
           return (
             <Button key={entry.modelId} variant="plain" type="button" className="om-home-model-tile" data-model={entry.modelId}
               onClick={() => open(entry, index + 1)}>
