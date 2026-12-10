@@ -184,23 +184,33 @@ A dedicated upgrade source needs AMR to register it first. The page address
 retains `billing=plan` and contains no account, installation or credential data.
 AMR must accept the OpenMotion origin and entry source in its attribution
 validation before these parameters can reach its subscription/payment events.
-OpenGame builds preserve these AMR-registered values, prefix payment-link `od_entry_id` with `opengame-`, and use
-`utm_source=opengame` wherever UTM fields are set; removing the prefix matches the plugin event's raw UUID `entry_id`.
+OpenGame builds preserve these AMR-registered values and prefix payment-link `od_entry_id` with `opengame-`;
+removing the prefix matches the plugin event's raw UUID `entry_id`.
+
+Hosted Studio upgrade and subscription links additionally preserve explicit landing
+`od_campaign_id`, the five standard `utm_*` fields, and a valid `tracking_context`
+from tab-scoped session storage. The incoming campaign wins over the active
+campaign default. The upgrade handoff forwards those fields on its allowlisted
+target path; both Studio API prefixes use the same stored `X-Tracking-Context`
+for same-origin API fetches, excluding asset routes that can redirect to signed
+storage or an external play origin. New UTM touches replace the preceding UTM
+set. This navigation attribution is separate from the
+visit-scoped v2 analytics cookies and contains no arbitrary landing query fields.
 
 The Black Friday banner above the application header and the header **Pricing** entry link to the
 website Pricing page (`open-design.ai/[zh/]pricing/`) with `od_origin=openmotion`,
 `od_entry_source=openmotion_manage_subscription` (the OpenMotion source AMR already accepts; an unregistered
 source would drop the whole attribution), a fresh `od_entry_id` / UTC `od_entry_at` per
-click, and `utm_source=opengame`, `utm_medium=banner|header`, `utm_campaign=black_friday_2026`. The
+click, and the incoming marketing fields (with `od_campaign_id=black_friday_2026` as the active-campaign fallback). The
 Pricing page keeps an inbound `od_entry_id` / `od_entry_source` as the first touch through checkout.
 OpenMotion reports `surface_view` (`area=campaign_banner`, `element=banner`) once per page load while the
 banner is shown, and `ui_click` for `claim_offer` and `close_banner` (`area=campaign_banner`) and
 `open_pricing` (`area=header`), each with `campaign_id=black_friday_2026`. The two link clicks also send
 `entry_id`, equal to that click's `od_entry_id` after removing any `opengame-` prefix, so a click joins the Pricing
-visit and payment. OpenGame builds use `utm_source=opengame`. `utm_medium` and the click's `element` tell the banner
+visit and payment. The click's `element` and `od_entry_source` tell the banner
 and the header entry apart; dedicated entry sources need AMR to register them first.
 The campaign shows from 2026-11-21 18:00 until 2026-12-13 00:00 Beijing time (through 2026-12-12 23:59:59 +08:00). Outside that window the banner is hidden,
-the Pricing entry has no badge, links omit `utm_campaign` and clicks omit `campaign_id`. A dismissed banner stays
+the Pricing entry has no badge, links omit the campaign fallback (but keep explicit landing attribution), and clicks omit `campaign_id`. A dismissed banner stays
 hidden for the rest of the visitor's local day and returns the next day.
 
 One random `installation_id` UUID is persisted atomically in `tracking/identity.json`

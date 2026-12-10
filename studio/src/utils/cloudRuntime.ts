@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { isolatedPreviewOrigin } from "../player/lib/previewLease";
+import { dispatchPrivateAccountChanged, getPrivateCacheEpoch, isPrivateAccountSignOutDispatch, subscribePrivateCacheInvalidation, subscribeRemoteAccountChange } from "../motion/swrCache";
 import { studioApiFetch } from "./studioApiFetch";
 
 export type CloudAuthHint = "guest" | "authenticated" | "unknown";
@@ -10,7 +11,6 @@ const listeners = new Set<(cloud: boolean) => void>();
 
 let runtimeCloudAuthHint: CloudAuthHint | null = null;
 const authHintListeners = new Set<(hint: CloudAuthHint) => void>();
-let cloudSignOutDispatchDepth = 0;
 const initialAccountHydrationEvents = new WeakSet<Event>();
 
 /** Tag a `motion:account-changed` event emitted when a cold signed-in tab first hydrates its identity. */
@@ -116,6 +116,11 @@ export function useCloudAccountEpoch(): number {
   return epoch;
 }
 
+/** Cache generation for retained private views that must reset sources at the account boundary. */
+export function usePrivateCacheEpoch(): number {
+  return useSyncExternalStore(subscribePrivateCacheInvalidation, getPrivateCacheEpoch, () => 0);
+}
+
 /** True when the cloud shell explicitly declares that Google One Tap is not configured. */
 /** The server advertises this only after the first-party auth security gates pass. */
 export function isEmbeddedAuthEnabled(): boolean {
@@ -132,19 +137,13 @@ export function isCloudOneTapDisabled(): boolean {
 
 /** True while a confirmed cloud sign-out is synchronously dispatching `motion:account-changed`. */
 export function isCloudSignOutDispatch(): boolean {
-  return cloudSignOutDispatchDepth > 0;
+  return isPrivateAccountSignOutDispatch();
 }
 
 /** Dispatch `motion:account-changed` for a confirmed cloud sign-out without re-entering authenticated fetches. */
 export function dispatchCloudSignOutAccountChanged(): void {
   setCloudAuthHint("guest");
-  if (typeof window === "undefined") return;
-  cloudSignOutDispatchDepth += 1;
-  try {
-    window.dispatchEvent(new Event("motion:account-changed"));
-  } finally {
-    cloudSignOutDispatchDepth = Math.max(0, cloudSignOutDispatchDepth - 1);
-  }
+  if (typeof window !== "undefined") dispatchPrivateAccountChanged(true);
 }
 
 /** Synchronous result of shell detection or the legacy config probe. */
@@ -241,3 +240,8 @@ export function useCloudDisklessMode(): boolean {
   }, []);
   return isCloud;
 }
+
+// Hosted authentication is shared by tabs, but runtime hints and view state are not.
+subscribeRemoteAccountChange(change => {
+  setCloudAuthHint(change === "signed-out" || change === "scope-cleared" ? "guest" : "unknown");
+});

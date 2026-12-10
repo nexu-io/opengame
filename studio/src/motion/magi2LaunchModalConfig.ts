@@ -9,7 +9,9 @@ import {
   blackFridayActive,
   localDay,
 } from './campaignAttribution';
-import { appendV2CheckoutParams, isTrackingV2Active } from './trackingV2';
+import { appendV2CheckoutParams } from './trackingV2';
+import { appendLandingAttribution } from '../../../tracking/browser-attribution';
+import { parseLandingAttribution } from '../../../tracking/landing-attribution';
 
 export const MAGI2_MODAL_CAMPAIGN_ID = BLACK_FRIDAY_CAMPAIGN;
 export const MAGI2_MODAL_SEEN_COOKIE = 'od_bf_magi2_modal_seen';
@@ -20,15 +22,6 @@ export const MAGI2_MODAL_VIDEO_URL = 'https://open-design.ai/black-friday-modal/
 export const DEFAULT_CONSOLE_PLAN_URL = 'https://open-design.ai/cloud/dashboard?billing=plan';
 
 const COUNTDOWN_CYCLE_MS = COUNTDOWN_CYCLE_SECONDS * 1000;
-
-const CLOUD_QUERY_CONTROL_PARAMS = new Set([
-  'billing', 'checkout', 'plan', 'interval', 'workspaceId', 'cloud_console_base',
-  'od_origin', 'od_entry_id', 'od_entry_source', 'od_entry_at', 'od_conversion_source',
-  'od_device_id', 'od_placement_id', 'od_campaign_id',
-  'auth_token', 'token', 'access_token', 'id_token', 'code', 'state', 'od_auth', 'od_flow', 'od_flow_at',
-  'redirect', 'return_to', 'email',
-  MAGI2_MODAL_SEEN_PARAM, 'bf_modal_preview', 'bf_modal_variant',
-]);
 
 export type ModalScriptKind = 'zh' | 'cjk' | 'latin';
 
@@ -315,14 +308,11 @@ export function buildMagi2ConsolePlanUrl(
   if (rawHref) {
     try {
       const current = new URL(rawHref);
-      const v2Active = isTrackingV2Active();
-      const owned = new Set([
-        ...target.searchParams.keys(),
-        ...CLOUD_QUERY_CONTROL_PARAMS,
-        ...(!v2Active ? ['device_id', 'od_device_id'] : []),
-      ]);
-      for (const [key, value] of current.searchParams) {
-        if (!owned.has(key)) target.searchParams.append(key, value);
+      appendLandingAttribution(target.searchParams, options?.locationHref ? parseLandingAttribution(current.searchParams) : undefined);
+      // Preserve the two additional marketing keys already supported by this modal.
+      for (const key of ['gclid', 'partner']) {
+        const value = current.searchParams.get(key)?.trim();
+        if (value && value.length <= 128 && !/[\x00-\x1f\x7f]/.test(value)) target.searchParams.set(key, value);
       }
       target.searchParams.set('od_bf_source_origin', current.origin);
       target.searchParams.set('od_bf_source_path', current.pathname);

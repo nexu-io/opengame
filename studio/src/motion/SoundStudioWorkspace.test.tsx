@@ -154,6 +154,7 @@ function makeBrowser(assets: LibraryAsset[]): ReturnType<typeof useAssetBrowser>
     setAudioKind: undefined as unknown as ReturnType<typeof useAssetBrowser>['setAudioKind'],
     query: '',
     setQuery: vi.fn(),
+    submitQuery: vi.fn(),
     source: 'all',
     setSource: vi.fn(),
     sort: 'newest',

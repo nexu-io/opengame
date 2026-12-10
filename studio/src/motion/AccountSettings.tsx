@@ -14,7 +14,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { markOdSilentSignInResolved, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
+import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import { trackV2ElementViewed } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
@@ -660,6 +660,26 @@ export function markHostedAccountSignedOut(): void {
   publishHostedAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
 }
 
+subscribeRemoteAccountChange(change => {
+  if (change === 'signed-out') {
+    suppressOneTapAfterConfirmedLogout();
+    markAuthenticatedSession(false);
+    markHostedAccountSignedOut();
+    resetMotionTrackingIdentity();
+  } else if (change === 'scope-cleared') {
+    // A 401 or an identity transition can clear the scope before a verified account
+    // summary arrives. Hide the previous account immediately without opting out of sign-in.
+    markHostedAccountSignedOut();
+  } else {
+    // Reject summary reads that started in the previous tab-local account generation,
+    // including reads pending when the storage event arrives before the React hooks.
+    hostedAccountChange++;
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+    publishHostedAccount(null);
+  }
+});
+
 /**
  * Sign out of the hosted cloud session via `/auth/logout` and clear all client-side
  * session, One Tap / silent sign-in, SWR cache, and tracking identity state.
@@ -670,7 +690,6 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   suppressOneTapAfterConfirmedLogout();
   markAuthenticatedSession(false);
   markHostedAccountSignedOut();
-  clearPrivateSwrCache();
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();

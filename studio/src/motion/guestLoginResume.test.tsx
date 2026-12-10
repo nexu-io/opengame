@@ -309,6 +309,9 @@ async function signInFrom(click: () => HTMLButtonElement | undefined) {
 async function returnFromLogin(returnTo: string) {
   act(() => root.unmount());
   host.remove();
+  // A fresh document has no in-memory guest hint or account summary. Keep only
+  // the persisted intent to model the full-page login round trip.
+  resetAccountSummaryCacheForTest();
   history.replaceState(null, '', returnTo);
   const api = stubSignedInApi();
   await mountApp();

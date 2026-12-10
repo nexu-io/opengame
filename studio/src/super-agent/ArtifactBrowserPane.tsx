@@ -86,7 +86,8 @@ import {
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch } from '../motion/swrCache';
+import { useCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { GameFeedStage } from '../motion/game/GameFeedStage';
 import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitStage } from './GameBuildWait';
@@ -1025,6 +1026,7 @@ function generatePreviewBridgeToken(): string {
 function useIframePreviewBridge({
   artifactId,
   reloadKey = 0,
+  accountEpoch = 0,
   enabled,
   pickEnabled,
   rawPreviewPath,
@@ -1035,6 +1037,7 @@ function useIframePreviewBridge({
 }: {
   artifactId?: string;
   reloadKey?: number;
+  accountEpoch?: number;
   enabled: boolean;
   pickEnabled: boolean;
   rawPreviewPath: string;
@@ -1047,7 +1050,7 @@ function useIframePreviewBridge({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   // Rotate the bridge token whenever the active artifact or reload generation changes so late
   // postMessages from an unloading iframe cannot leak into another artifact's state or console.
-  const bridgeToken = useMemo(() => generatePreviewBridgeToken(), [artifactId, reloadKey]);
+  const bridgeToken = useMemo(() => generatePreviewBridgeToken(), [artifactId, reloadKey, accountEpoch]);
   const bridgeTokenRef = useRef(bridgeToken);
   bridgeTokenRef.current = bridgeToken;
   const [pickedElement, setPickedElement] = useState<BrowserPickedElement | null>(null);
@@ -1647,7 +1650,13 @@ function GameProjectArtifactView({
     }
     return artifact.url || '';
   }, [bundledBlobUrl, cloudPreview, projectId, previewPublication, artifact.url, effectiveRevision, previewRevision, artifact.presentedAt, reloadKey]);
-  const [isolatedPreview, setIsolatedPreview] = useState<{ original: string; url: string; error?: string }>();
+  const accountEpoch = usePrivateCacheEpoch();
+  const privatePreviewEpoch = isTrial ? 0 : accountEpoch;
+  const cloudGuest = useIsKnownCloudGuest();
+  const privatePreviewBlocked = cloudPreview && !isTrial && cloudGuest;
+  const [previewGrantRetry, setPreviewGrantRetry] = useState(0);
+  const [storedIsolatedPreview, setIsolatedPreview] = useState<{ original: string; url: string; epoch: number; error?: string }>();
+  const isolatedPreview = storedIsolatedPreview?.epoch === privatePreviewEpoch ? storedIsolatedPreview : undefined;
   const resolveIsolatedPreview = Boolean(
     projectId
     && !bundledBlobUrl
@@ -1661,7 +1670,7 @@ function GameProjectArtifactView({
   useEffect(() => {
     const forceRefresh = reloadKey !== lastResolvedReloadKeyRef.current;
     lastResolvedReloadKeyRef.current = reloadKey;
-    if (!resolveIsolatedPreview) return;
+    if (!resolveIsolatedPreview || privatePreviewBlocked) return;
     let live = true;
     const useCloudParams = cloudPreview || Boolean(previewRevision);
     void resolveGameFrameUrl(
@@ -1678,9 +1687,16 @@ function GameProjectArtifactView({
           }
         : undefined,
     ).then(url => {
-      if (live) setIsolatedPreview({ original: defaultPreviewUrl, url });
+      if (live) setIsolatedPreview({ original: defaultPreviewUrl, url, epoch: privatePreviewEpoch });
     }).catch((error: Error) => {
-      if (live) setIsolatedPreview({ original: defaultPreviewUrl, url: '', error: error.message });
+      if (!live) return;
+      if (isTrial && error.name === 'AbortError' && accountEpoch !== getPrivateCacheEpoch()) {
+        // Preserve an already-loaded public trial, but retry a pending grant that
+        // was retired by account hydration or sign-in.
+        setPreviewGrantRetry(value => value + 1);
+        return;
+      }
+      setIsolatedPreview({ original: defaultPreviewUrl, url: '', epoch: privatePreviewEpoch, error: error.message });
     });
     return () => { live = false; };
   }, [
@@ -1693,8 +1709,11 @@ function GameProjectArtifactView({
     cloudPreview,
     isTrial,
     reloadKey,
+    privatePreviewEpoch,
+    privatePreviewBlocked,
+    previewGrantRetry,
   ]);
-  const awaitingTrialPreview = resolveIsolatedPreview && isolatedPreview?.original !== defaultPreviewUrl;
+  const awaitingTrialPreview = privatePreviewBlocked || resolveIsolatedPreview && isolatedPreview?.original !== defaultPreviewUrl;
   const previewUrl = isolatedPreview?.original === defaultPreviewUrl ? isolatedPreview.url : defaultPreviewUrl;
 
   const effectiveMode: 'preview' | 'code' = !isTrial && projectId && mode === 'code' ? 'code' : 'preview';
@@ -1706,9 +1725,10 @@ function GameProjectArtifactView({
   const bridge = useIframePreviewBridge({
     artifactId: artifact.id,
     reloadKey,
-    enabled: canUsePreviewBridge && !isDraftOrFailed && !isBuilding && mode === 'preview' && Boolean(previewUrl),
+    accountEpoch: privatePreviewEpoch,
+    enabled: !awaitingTrialPreview && canUsePreviewBridge && !isDraftOrFailed && !isBuilding && mode === 'preview' && Boolean(previewUrl),
     pickEnabled: canUsePreviewBridge && annotateActive && mode === 'preview' && annotTool === 'select',
-    rawPreviewPath: previewUrl,
+    rawPreviewPath: awaitingTrialPreview ? '' : previewUrl,
     chatId,
     pageTitle: artifact.title,
     onConsoleEntry: handleBridgeConsoleEntry,

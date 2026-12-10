@@ -502,10 +502,11 @@ export function MediaGenerationHistory({
   }, [assets, visibleJobs, models, modality]);
 
   useEffect(() => {
+    if (!data) return;
     if (modelFilter !== 'all' && !availableFilterModels.includes(modelFilter)) {
       setModelFilter('all');
     }
-  }, [modelFilter, availableFilterModels]);
+  }, [data, modelFilter, availableFilterModels]);
 
   const activeFilterCount = (modelFilter !== 'all' ? 1 : 0) + (dateFilter !== 'all' ? 1 : 0) + (ratioFilter !== 'all' ? 1 : 0);
   const resetLocalFilters = () => {

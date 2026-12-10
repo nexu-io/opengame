@@ -45,7 +45,7 @@ import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contrac
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
-import { presentedAssetIds } from './assetPresentation';
+import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
@@ -327,9 +327,11 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
         claimedArtifactIds.add(artifact.id);
       }
     }
-    const artifacts = [...artifactIds]
-      .map(id => artifactsById.get(id))
-      .filter((a): a is SuperAgentArtifact => Boolean(a));
+    const artifacts = dedupeTurnProjectArtifacts(
+      [...artifactIds]
+        .map(id => artifactsById.get(id))
+        .filter((a): a is SuperAgentArtifact => Boolean(a)),
+    );
     const actionCardsByKey = new Map<string, SuperAgentActionCard>();
     const tuningCardsByGame = new Map<string, SuperAgentTuningCard>();
     for (const item of workItems) {

@@ -2,7 +2,7 @@ import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
-import { readSwrCache, writeSwrCache } from '../swrCache';
+import { getPrivateCacheEpoch, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from '../swrCache';
 import { apiUrl } from '../../../../shared/api-paths';
 import { compareGameCatalogOrder, gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
 import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
@@ -283,11 +283,7 @@ export function invalidateGamePreviewOriginCache(
 }
 
 // Clear cached signed preview URLs whenever the signed-in account or workspace changes.
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('motion:account-changed', () => {
-    clearGamePreviewOriginCache();
-  });
-}
+subscribePrivateCacheInvalidation(clearGamePreviewOriginCache);
 
 function applyPreviewOrigin(originHref: string | null, path: string): string {
   if (originHref && isUsableGamePreviewUrl(originHref)) {
@@ -472,11 +468,16 @@ export async function resolveGameFrameUrl(
     revision?: string;
   },
 ) {
+  const epoch = getPrivateCacheEpoch();
+  const assertCurrent = () => {
+    if (epoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
+  };
   if (options?.revision && isCloudPreviewRequest()) {
     const original = new URL(path, window.location.href);
     const result = await motionApi<{ url: string; revision: string }>(
       `/games/${encodeURIComponent(id)}/preview-url?revision=${encodeURIComponent(options.revision)}&kind=project`,
     );
+    assertCurrent();
     const signed = new URL(result.url, window.location.origin);
     const configuredOrigin = isolatedPreviewOrigin();
     if (result.revision !== options.revision || (signed.origin !== window.location.origin && signed.origin !== configuredOrigin)) {
@@ -495,6 +496,7 @@ export async function resolveGameFrameUrl(
       templatePublicationId,
       forceRefresh: options?.forceRefresh,
     });
+    assertCurrent();
     // Preserve explicit 200 `{ url: null }` fallback for Cloud Bridge data-disk workspace games,
     // while surfacing HTTP/network failures or invalid preview URLs instead of silently loading
     // an unauthenticated main-origin bare path (OPEND-6589).
@@ -503,6 +505,7 @@ export async function resolveGameFrameUrl(
     }
     return applyPreviewOrigin(originResult.url, path);
   } catch (error) {
+    if ((error as { name?: string } | null)?.name === 'AbortError') throw error;
     // Cloud project previews require a signed preview URL; never fall back to an unauthenticated
     // main-origin path that can render raw JSON errors inside the iframe (OPEND-6589).
     if (isCloudPreviewRequest() && options?.kind === 'project') throw error;

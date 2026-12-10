@@ -49,6 +49,7 @@ import {
 import { loadProjectOrThrow } from './project-files-service.ts';
 import {
   libraryFileGone,
+  libraryFilePath,
   movableVersionColumns,
   moveVersionToShelf,
   versionLocation,
@@ -327,6 +328,41 @@ function isMissingStorageObjectError(error: unknown): boolean {
 
 function sha256Json(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+const MEDIA_FILENAME_QUERY_RE = /\S.*\.(png|jpe?g|webp|gif|avif|svg|mp4|mov|webm|mkv|m4v|ogv|mp3|wav|m4a|aac|ogg|oga|opus|flac|glb|gltf)$/i;
+const SYNTHETIC_STORAGE_FILENAME_RE = /^media\.[a-z0-9]+$/i;
+
+function normalizeAssetSearchText(value: string): string {
+  return value.trim().normalize('NFC').toLowerCase();
+}
+
+function searchableVersionFilename(
+  row: Pick<LibraryVersionRow, 'assetId' | 'id' | 'source' | 'filename' | 'shelfPath'>,
+): string | undefined {
+  if (!row.filename) return undefined;
+  if (row.source === 'game') return row.filename;
+  if (!SYNTHETIC_STORAGE_FILENAME_RE.test(row.filename)) return row.filename;
+  // Library uploads/generations store synthetic `media.<ext>` in S3 (no shelfPath) or at
+  // `<assetId>/<versionId>/media.<ext>`, whereas Shelf-indexed chat attachments keep the real user basename.
+  if (row.shelfPath && row.shelfPath !== libraryFilePath(row.assetId, row.id, row.filename)) {
+    return row.filename;
+  }
+  return undefined;
+}
+
+function matchesExactAssetFilename(
+  asset: LibraryAsset,
+  versionRows: readonly LibraryVersionRow[],
+  normalizedNeedle: string,
+): boolean {
+  if (normalizeAssetSearchText(asset.name) === normalizedNeedle) return true;
+  for (const row of versionRows) {
+    if (row.displayName && normalizeAssetSearchText(row.displayName) === normalizedNeedle) return true;
+    const filename = searchableVersionFilename(row);
+    if (filename && normalizeAssetSearchText(filename) === normalizedNeedle) return true;
+  }
+  return false;
 }
 
 function validateAssetName(value: unknown): string {
@@ -1786,21 +1822,31 @@ export class AssetLibraryService {
       versionsByAsset.set(row.assetId, bucket);
     }
 
-    const needle = input.query?.trim().toLowerCase() || '';
+    const query = input.query?.trim() ?? '';
+    const needle = query ? normalizeAssetSearchText(query) : '';
+    const exactFilenameQuery = Boolean(query && MEDIA_FILENAME_QUERY_RE.test(query));
     const filtered = assetRows
-      .map((row) => toLibraryAssetDto(row, versionsByAsset.get(row.id) ?? []))
-      .filter((asset) => {
+      .map((row) => {
+        const rows = versionsByAsset.get(row.id) ?? [];
+        return { asset: toLibraryAssetDto(row, rows), rows };
+      })
+      .filter(({ asset, rows }) => {
         if (input.source || input.audioKind) {
           const current = asset.versions.find((v) => v.id === asset.currentVersionId) ?? asset.versions.at(-1);
           if (input.source && current?.source !== input.source) return false;
           if (input.audioKind && current?.audioKind !== input.audioKind) return false;
         }
         if (needle) {
-          const haystack = `${asset.name} ${asset.versions.map((v) => `${v.prompt ?? ''} ${v.model ?? ''} ${v.game?.title ?? ''}`).join(' ')}`.toLowerCase();
-          if (!haystack.includes(needle)) return false;
+          if (exactFilenameQuery) {
+            if (!matchesExactAssetFilename(asset, rows, needle)) return false;
+          } else {
+            const haystack = `${asset.name} ${rows.map((row) => `${searchableVersionFilename(row) ?? ''} ${row.displayName ?? ''} ${row.prompt ?? ''} ${row.model ?? ''} ${row.sourceGameId ? (row.sourceGameTitle ?? row.sourceGameId) : ''}`).join(' ')}`.normalize('NFC').toLowerCase();
+            if (!haystack.includes(needle)) return false;
+          }
         }
         return true;
-      });
+      })
+      .map(({ asset }) => asset);
 
     const page = filtered.slice(offset, offset + limit);
     return {

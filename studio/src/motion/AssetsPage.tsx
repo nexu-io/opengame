@@ -22,6 +22,7 @@ import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { captureVideoLastFrame } from './videoLastFrame';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { peekCachedAssetHistory, saveCachedAssetHistory } from './assetCache';
 import { AssetUploadError } from './assetUploadError';
 import { assetUploadMessage, type AssetUploadSummary } from '../i18n/assetUploadMessages';
@@ -146,8 +147,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());
   const mediaGenerations = Boolean(studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video'));
   const browser = useAssetBrowser({ kind, revision, active, lockedSource: mediaGenerations ? 'generated' : undefined });
-  const browserDataRef = useRef(browser.data);
-  browserDataRef.current = browser.data;
+  const browserDataRef = useRef(browser.settledData);
+  browserDataRef.current = browser.settledData;
   const kindRef = useRef(kind);
   kindRef.current = kind;
   // Games made in Game Studio appear in the library view only, never inside a Studio form.
@@ -269,11 +270,25 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   }, [active, routeId, routeVersion, onAssetRoute, onError, clearPreview, selectVersion, missingVersion]);
   const knownConversations = useRef<AssetChatSummary[]>(initialHistory?.conversations ?? []);
   knownConversations.current = conversations;
+  useEffect(() => subscribePrivateCacheInvalidation(() => {
+    knownJobs.current = [];
+    knownConversations.current = [];
+    jobsHydrated.current = false;
+    firstJobsPollFailed.current = false;
+    setJobs([]);
+    setConversations([]);
+    setHistoryError(undefined);
+    setHistoryLoading(true);
+    setHistoryRetry(value => value + 1);
+    clearPreview();
+  }), [clearPreview]);
   useVisibilityPolling(
     async signal => {
+      const epoch = getPrivateCacheEpoch();
+      const isCurrent = () => !signal.aborted && epoch === getPrivateCacheEpoch();
       try {
         const [jobResult, chatResult] = await Promise.allSettled([assetRequest<{ jobs: GenerationJob[] }>({ action: 'jobs' }), cloudWeb ? Promise.resolve({ conversations: [] as AssetChatSummary[] }) : gatewayRequest<{ conversations: AssetChatSummary[] }>('assets/conversations')]);
-        if (signal.aborted) return;
+        if (!isCurrent()) return;
         let latestConversations = knownConversations.current;
         if (!cloudWeb && chatResult.status === 'fulfilled' && Array.isArray(chatResult.value?.conversations)) {
           latestConversations = chatResult.value.conversations;
@@ -315,9 +330,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           conversations: latestConversations,
         });
       } catch {
-        if (!signal.aborted) setHistoryError('Could not load task history');
+        if (isCurrent()) setHistoryError('Could not load task history');
       } finally {
-        if (!signal.aborted) setHistoryLoading(false);
+        if (isCurrent()) setHistoryLoading(false);
       }
     },
     { enabled: active && !hostedGuest, intervalMs: 2500, immediate: true, resetKey: historyRetry },
@@ -519,7 +534,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const dismissJob = useCallback((jobId: string) => setDismissedJobIds(prev => new Set(prev).add(jobId)), []);
   const hasVisiblePendingJob = placeholderJobs.some(job => !hasSavedGeneration(job));
   const showLibraryPlaceholders = hasVisiblePendingJob && (!studio || !guide);
-  const leadingPlaceholderTiles = showLibraryPlaceholders && browser.page === 0
+  const showGalleryPlaceholders = showLibraryPlaceholders && browser.page === 0 && !browser.query.trim();
+  const leadingPlaceholderTiles = showGalleryPlaceholders
     ? placeholderJobs.map(job => (
       <AssetGenerationPlaceholder
         key={`job:${job.id}`}
@@ -847,7 +863,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     modelName={studioModels?.selected && imageModelLabel(studioModels.selected)} /> : <p className="om-muted">{t('No assets yet')}</p>);
   const history = { tasks: hostedGuest ? [] : tasks, selectedKey, loading: !hostedGuest && historyLoading, error: hostedGuest ? undefined : historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;
-  const selectedJobInGallery = showLibraryPlaceholders && browser.page === 0
+  const selectedJobInGallery = showGalleryPlaceholders
     && placeholderJobs.some(job => job.id === taskIds.direct);
   const composer = <AssetComposer studio={studioForm} composerLayout={isImageDockStudio ? 'dock' : 'sidebar'} dockHeader={isImageDockStudio ? studio?.dockSceneSwitcher : undefined} dockCollapsed={canCollapseDock && dockCollapsed} canCollapseDock={canCollapseDock} onDockCollapsedChange={setDockCollapsedState} key={taskEpoch} active={active} draft={draft} setDraft={setDraft} promptAppliedToken={promptAppliedToken} agentReferences={agentReferences} setAgentReferences={setAgentReferences} jobs={jobs} showCurrentJob={!mediaGenerations && !selectedJobInGallery} mode={mode} onMode={next => { if (next !== mode) tracking.reportAssetsClick('asset_create', 'mode_switch', { task_mode: next }); setMode(next); }} taskIds={taskIds} history={history} selectingTask={selectingTask}
     onNew={() => {

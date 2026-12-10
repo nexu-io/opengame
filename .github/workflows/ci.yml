@@ -413,12 +413,16 @@ jobs:
         run: |
           npm run build:studio
           npm run build:tracking
+      - name: Cross-tab account cache browser regression
+        if: matrix.suite == 'runtime'
+        run: node --test tests/account-cache-cross-tab-browser.mjs
       - name: Validate tracking
         if: matrix.suite == 'runtime'
         run: |
           node --test tests/design-system.test.ts
           node --test tests/studio-boot-loading-browser.ts
           node --test tests/studio-login-redirect-browser.mjs
+          node --test tests/studio-upgrade-attribution-browser.mjs
           node --test tests/studio-embedded-login-browser.mjs
           node --experimental-strip-types --test tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts
           node --experimental-strip-types --test tests/cloud/cloud-tracking.test.ts

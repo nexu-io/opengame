@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isIntegrationInfo, type IntegrationInfo } from '../../../shared/integration';
 import { isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 
 const INTEGRATION_CACHE_TTL_MS = 30_000;
@@ -14,6 +15,12 @@ export function clearIntegrationInfoCache(): void {
   cachedIntegration = null;
 }
 
+subscribePrivateCacheInvalidation(clearIntegrationInfoCache);
+
+function freshIntegration() {
+  return isClientCacheEnabled() && cachedIntegration && cachedIntegration.expiresAt > Date.now() ? cachedIntegration.value : null;
+}
+
 export function prefetchIntegrationInfo(): void {
   if (!isClientCacheEnabled()) return;
   if (cachedIntegration && cachedIntegration.expiresAt > Date.now()) return;
@@ -21,7 +28,12 @@ export function prefetchIntegrationInfo(): void {
 }
 
 async function fetchIntegration(signal: AbortSignal): Promise<IntegrationInfo> {
+  const accountEpoch = getPrivateCacheEpoch();
+  const assertCurrent = () => {
+    if (accountEpoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
+  };
   const cloud = await resolvePendingCloudDisklessMode();
+  assertCurrent();
   const endpoints = cloud
     ? isKnownCloudGuest() ? ['/connect/integration'] : ['/motion-api/account/integration', '/motion-api/integration', '/connect/integration']
     : ['/motion-api/integration', '/connect/integration'];
@@ -31,8 +43,10 @@ async function fetchIntegration(signal: AbortSignal): Promise<IntegrationInfo> {
       const response = await fetch(endpoint, { signal: requestSignal });
       if (!response.ok) continue;
       const value = await response.json() as IntegrationInfo;
+      assertCurrent();
       if (isIntegrationInfo(value)) return value;
     } catch {
+      assertCurrent();
       requestSignal.throwIfAborted();
     }
   }
@@ -82,19 +96,15 @@ function subscribeIntegration(forceRefresh: boolean): { promise: Promise<Integra
 }
 
 export function useIntegrationInfo() {
-  const [info, setInfo] = useState<IntegrationInfo | null>(() =>
-    isClientCacheEnabled() && cachedIntegration
-      ? cachedIntegration.value
-      : null,
-  );
+  const [info, setInfo] = useState<IntegrationInfo | null>(freshIntegration);
   const [failed, setFailed] = useState(false), [attempt, retry] = useState(0);
   useEffect(() => {
     let cancelled = false;
     const forceRefresh = attempt > 0;
-    const staleCached = !forceRefresh && isClientCacheEnabled() ? cachedIntegration?.value ?? null : null;
+    const staleCached = !forceRefresh ? freshIntegration() : null;
     if (staleCached) {
       setInfo(staleCached);
-    } else if (forceRefresh || !isClientCacheEnabled()) {
+    } else {
       setInfo(null);
     }
     setFailed(false);
@@ -109,11 +119,10 @@ export function useIntegrationInfo() {
   }, [attempt]);
   useEffect(() => {
     const onAccountChanged = () => {
-      clearIntegrationInfoCache();
+      setInfo(null);
       retry(value => value + 1);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribePrivateCacheInvalidation(onAccountChanged);
   }, []);
   return { info, failed, retry: () => retry(value => value + 1) };
 }

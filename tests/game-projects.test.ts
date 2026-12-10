@@ -1573,7 +1573,19 @@ test('both bundled starter logic modules simulate and inert determinism examples
     const run=await service.simulate(game.id,{players:1,scripts:'idle',maxTicks:3});assert.equal(run.result.tick,3);
   }
   new GameRuntime(starterLogic+'\n// Math.random Date.now require import\nconst examples=["Math.random()",`Date.now()`,/require/];','examples');
-  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require/);
+  for(const code of ['Math.random()','Math["random"]()','Date.now()','Date["now"]()','require("fs")','import("fs")','`value ${Math.random()}`'])assert.throws(()=>new GameRuntime(starterLogic+`;${code};`,'reject'),/cannot import\/require.*ctx\.random\(\)/);
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport default { meta };','reject-default'),
+    /cannot use export default.*meta, setup, validateAction, applyAction, isGameOver, viewFor/,
+  );
+  assert.throws(
+    ()=>new GameRuntime('export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };','reject-missing'),
+    /Missing logic exports: setup, validateAction, applyAction, isGameOver, viewFor \(required named exports: meta, setup, validateAction, applyAction, isGameOver, viewFor\)/,
+  );
+  assert.throws(
+    ()=>new GameRuntime(starterLogic+'\nexport * from "./other.js";','reject-reexport'),
+    /Re-exports are unavailable in logic\.js/,
+  );
 }));
 
 test('empty continuation floods, unfinished messages and oversized receive buffers disconnect',t=>fixture(async(_,workspace)=>{

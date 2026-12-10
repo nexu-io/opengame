@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -661,6 +662,10 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
 });
 
 it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDialogWith in cloud web mode', async () => {
+  const originalUrl = window.location.href;
+  window.history.replaceState(null, '', '/explore?od_campaign_id=qa_camp_02&utm_source=qa_test&tracking_context=22222222-2222-2222-2222-222222222222');
+  captureLandingAttribution();
+  window.history.replaceState(null, '', '/settings/subscription');
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   const openedTab = { opener: window as Window | null };
@@ -697,6 +702,9 @@ it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDial
     expect(openedUrl.searchParams.get('requireAuth')).toBe('1');
     expect(openedUrl.searchParams.get('expectedAppUserId')).toBe('usr_app_42');
     expect(openedUrl.searchParams.get('od_entry_source')).toBe('settings_subscription');
+    expect(openedUrl.searchParams.get('od_campaign_id')).toBe('qa_camp_02');
+    expect(openedUrl.searchParams.get('utm_source')).toBe('qa_test');
+    expect(openedUrl.searchParams.get('tracking_context')).toBe('22222222-2222-2222-2222-222222222222');
     expect(openedTab.opener).toBeNull();
     expect(document.body.textContent).not.toContain('无法打开浏览器，请重试。');
 
@@ -722,6 +730,8 @@ it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDial
       openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' }),
     ).rejects.toThrow('Popup blocked');
   } finally {
+    sessionStorage.clear();
+    window.history.replaceState(null, '', originalUrl);
     openSpy.mockRestore();
     resetAccountSummaryCacheForTest();
     setCachedCloudDisklessMode(null);

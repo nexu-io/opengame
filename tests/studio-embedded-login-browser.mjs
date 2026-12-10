@@ -109,6 +109,9 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const promo = page.getByRole('button', { name: 'Close Black Friday popup' });
         if (await promo.isVisible()) await promo.click();
         await input.fill(prompt);
+        // The lazily mounted campaign modal consumes this one-shot fixture flag.
+        // Capture the authentication return URL only after that history update.
+        await page.waitForFunction(() => !new URLSearchParams(location.search).has('od_bf_seen'));
         const current = new URL(page.url());
         returnTo = current.pathname + current.search + current.hash;
         const originalDocument = await page.evaluate(() => window.__documentMarker);

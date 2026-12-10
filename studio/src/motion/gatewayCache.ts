@@ -1,7 +1,7 @@
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
-import { getPrivateSwrIdentity } from './swrCache';
+import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode, getCloudAuthHint } from '../utils/cloudRuntime';
 
 export const GATEWAY_CACHE_TTL_MS = 30_000;
@@ -164,3 +164,5 @@ export function clearGatewayCacheState(): void {
   cachedGateway = null;
   clearSessionEntry();
 }
+
+subscribePrivateCacheInvalidation(clearGatewayCacheState);

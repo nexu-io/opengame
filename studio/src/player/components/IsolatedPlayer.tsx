@@ -69,6 +69,7 @@ export const IsolatedPlayer = forwardRef<HTMLIFrameElement, PlayerProps & { orig
     const setParked = useRef<((parked: boolean) => void) | null>(null);
     const busyRetries = useRef(0);
     const [error, setError] = useState<string>();
+    const [bindAttempt, setBindAttempt] = useState(0);
     const [awaitingFirstFrame, setAwaitingFirstFrame] = useState(props.showInitialLoading === true);
     const attach = useCallback((node: HTMLIFrameElement | null) => {
       frame.current = node;
@@ -348,7 +349,16 @@ export const IsolatedPlayer = forwardRef<HTMLIFrameElement, PlayerProps & { orig
           restoreRetry();
         }
         deadline = setTimeout(() => fail("The composition preview did not become ready."), 15_000);
-      }, fail, initialLease.current);
+      }, fail, initialLease.current, () => {
+        // A retained iframe must not keep rendering a document granted to the previous account.
+        bridge = undefined;
+        lease.current = null;
+        iframe.src = "about:blank";
+        ready = false;
+        setAwaitingFirstFrame(false);
+        setError("The active account changed.");
+        fail("The active account changed.");
+      });
       return () => {
         setParked.current = null;
         clearTimeout(editorGrace);
@@ -372,7 +382,7 @@ export const IsolatedPlayer = forwardRef<HTMLIFrameElement, PlayerProps & { orig
           // ignore teardown errors on detached iframes
         }
       };
-    }, [props.origin, passive, tracksAssets]);
+    }, [props.origin, passive, tracksAssets, bindAttempt]);
 
     const previouslyParked = useRef(props.parked);
     useEffect(() => {
@@ -405,7 +415,8 @@ export const IsolatedPlayer = forwardRef<HTMLIFrameElement, PlayerProps & { orig
               assetReadinessGenRef.current = usePlayerStore.getState().beginAssetReadinessLoad();
             }
             setAwaitingFirstFrame(props.showInitialLoading === true);
-            void lease.current?.retry();
+            if (lease.current) void lease.current.retry();
+            else setBindAttempt(value => value + 1);
           }}>{t("Retry preview")}</Button>
         </div>}
       </div>

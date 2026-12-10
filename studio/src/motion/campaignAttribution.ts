@@ -1,3 +1,4 @@
+import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
@@ -10,7 +11,7 @@ import type { ExploreFilters } from './workspacePageRouting';
  * Campaign and monetization links from Studio to the OpenDesign Pricing page.
  *
  * Each link carries the unified 4D `od_*` attribution protocol (`od_origin`, `od_entry_source`, `od_entry_id`,
- * `od_entry_at`, `od_placement_id`, plus `od_campaign_id` during active campaigns) with zero `utm_*` params.
+ * `od_entry_at`, `od_placement_id`, plus the incoming campaign and marketing attribution, with the active campaign as a fallback).
  * Click events keep the raw UUID `entry_id`; OpenGame links add an `opengame-` prefix to `od_entry_id`, which
  * is removed when joining clicks to Pricing visits and payments. No account, installation or device data is
  * placed in the address.
@@ -218,6 +219,7 @@ export function campaignPricingUrl(
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
   });
+  appendLandingAttribution(searchParams);
   appendV2CheckoutParams(searchParams, {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,

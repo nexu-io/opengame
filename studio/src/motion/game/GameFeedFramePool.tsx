@@ -1,4 +1,5 @@
-import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { getPrivateCacheEpoch } from '../swrCache';
+import { getCachedCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../../utils/cloudRuntime';
 import {
   useCallback,
   useEffect,
@@ -280,29 +281,39 @@ function GameFeedWarmSlot({
   const isLocalServiceGame = !game.external;
   // Published Prism files are already materialized. Archive status and reset address the latest game by ID.
   const usesArchiveLoader = isLocalServiceGame && !publication;
-  const [resolvedUrl, setResolvedUrl] = useState<string>(() => {
-    if (!isLocalServiceGame) return rawUrl;
-    return getCachedGameFrameUrl(game.id, rawUrl, undefined, kind, publication, cacheVersion) ?? '';
-  });
+  const accountEpoch = usePrivateCacheEpoch();
+  const privatePreviewEpoch = game.source === 'mine' ? accountEpoch : 0;
+  const cloudGuest = useIsKnownCloudGuest();
+  const privatePreviewBlocked = game.source === 'mine' && cloudGuest;
+  const [resolvedFrame, setResolvedFrame] = useState(() => ({
+    epoch: privatePreviewEpoch,
+    url: !isLocalServiceGame ? rawUrl : getCachedGameFrameUrl(game.id, rawUrl, undefined, kind, publication, cacheVersion) ?? '',
+  }));
+  const resolvedUrl = !privatePreviewBlocked && resolvedFrame.epoch === privatePreviewEpoch ? resolvedFrame.url : '';
 
   useEffect(() => {
+    if (privatePreviewBlocked) return;
     if (!isLocalServiceGame) {
-      setResolvedUrl(rawUrl);
+      setResolvedFrame({ url: rawUrl, epoch: privatePreviewEpoch });
       return;
     }
     const cached = getCachedGameFrameUrl(game.id, rawUrl, undefined, kind, publication, cacheVersion);
     if (cached) {
-      setResolvedUrl(cached);
+      setResolvedFrame({ url: cached, epoch: privatePreviewEpoch });
       return;
     }
     let live = true;
     void resolveGameFrameUrl(game.id, rawUrl, { kind, templatePublicationId: publication, cacheVersion }).then(url => {
-      if (live) setResolvedUrl(url);
+      if (live) setResolvedFrame({ url, epoch: privatePreviewEpoch });
+    }).catch(error => {
+      // A public trial whose initial request was retired can be resolved again
+      // under the new account without retaining a previously signed URL.
+      if (live && error?.name === 'AbortError' && game.source !== 'mine' && accountEpoch !== getPrivateCacheEpoch()) setRetrySeq(value => value + 1);
     });
     return () => {
       live = false;
     };
-  }, [game.id, isLocalServiceGame, rawUrl, kind, publication, cacheVersion]);
+  }, [game.id, game.source, isLocalServiceGame, rawUrl, kind, publication, cacheVersion, privatePreviewEpoch, privatePreviewBlocked]);
 
   const sandbox = game.external
     ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups'

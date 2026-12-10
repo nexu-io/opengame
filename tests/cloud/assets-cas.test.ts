@@ -733,6 +733,156 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal((await app.request('http://localhost/?audioKind=unknown')).status, 400);
   });
 
+  it('matches uploaded, chat-attachment, and game filenames strictly with Unicode NFC normalization without matching synthetic media.<ext> names', async () => {
+    const date = new Date();
+    const assetRows = [
+      { id: 'img-1', name: 'Hero Banner', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-1-v1' },
+      { id: 'img-2', name: 'Beach Sunset 02', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-2-v1' },
+      { id: 'img-3', name: 'Localized Poster', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-3-v1' },
+      { id: 'img-4', name: 'hero-sprite', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-4-v1' },
+      { id: 'img-5', name: 'media', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-5-v1' },
+      { id: 'aud-1', name: 'theme', modality: 'audio', createdAt: date, updatedAt: date, currentVersionId: 'aud-1-v1' },
+      { id: 'aud-2', name: 'intro-theme', modality: 'audio', createdAt: date, updatedAt: date, currentVersionId: 'aud-2-v1' },
+    ];
+    const versions = [
+      {
+        assetId: 'img-1',
+        id: 'img-1-v1',
+        source: 'upload',
+        filename: 'media.png',
+        shelfPath: 'img-1/img-1-v1/media.png',
+        displayName: 'Summer Beach Sunset 01.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-2',
+        id: 'img-2-v1',
+        source: 'upload',
+        filename: 'OPEND-6588-beach-02.png',
+        shelfPath: null,
+        displayName: null,
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-3',
+        id: 'img-3-v1',
+        source: 'upload',
+        filename: 'media.png',
+        shelfPath: null,
+        displayName: 'Cafe\u0301 Banner 01.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-4',
+        id: 'img-4-v1',
+        source: 'game',
+        filename: 'hero-sprite.png',
+        shelfPath: 'assets/hero-sprite.png',
+        displayName: 'hero-sprite',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-5',
+        id: 'img-5-v1',
+        source: 'upload',
+        filename: 'media.png',
+        shelfPath: 'attachments/turn-1/media.png',
+        displayName: 'media',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'aud-1',
+        id: 'aud-1-v1',
+        source: 'upload',
+        filename: 'media.ogg',
+        shelfPath: 'aud-1/aud-1-v1/media.ogg',
+        displayName: 'theme.oga',
+        mimeType: 'audio/ogg',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'aud-2',
+        id: 'aud-2-v1',
+        source: 'upload',
+        filename: 'media.ogg',
+        shelfPath: 'aud-2/aud-2-v1/media.ogg',
+        displayName: 'intro-theme.oga',
+        mimeType: 'audio/ogg',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+    ];
+    const queryCount = 10;
+    const selectQueue = Array.from({ length: queryCount }, () => [assetRows, versions]).flat();
+    const { db } = createScriptedDb({ selectQueue });
+    const assetService = new AssetLibraryService({ db, storage: new MemoryStorage(), queues: { enqueueMediaIngest: async () => ({}) as never } });
+    const app = createAssetRoutes({ assetService, getAuth: () => authFor() });
+    const list = async (query: string) => {
+      const response = await app.request(`http://localhost/?query=${encodeURIComponent(query)}`);
+      assert.equal(response.status, 200);
+      return await response.json() as Awaited<ReturnType<AssetLibraryService['listAssets']>>;
+    };
+
+    const byLegacyFilename = await list('OPEND-6588-beach-02.png');
+    assert.equal(byLegacyFilename.total, 1);
+    assert.deepEqual(byLegacyFilename.assets.map(asset => asset.id), ['img-2']);
+
+    const renamedByDisplayName = await list('Summer Beach Sunset 01.png');
+    assert.equal(renamedByDisplayName.total, 1);
+    assert.deepEqual(renamedByDisplayName.assets.map(asset => asset.id), ['img-1']);
+
+    const suffixMiss = await list('Beach Sunset 01.png');
+    assert.equal(suffixMiss.total, 0);
+    assert.deepEqual(suffixMiss.assets, []);
+
+    // Real chat attachment named media.png matches exclusively, while library uploads with synthetic media.png storage names do not.
+    const realMediaAttachmentHit = await list('media.png');
+    assert.equal(realMediaAttachmentHit.total, 1);
+    assert.deepEqual(realMediaAttachmentHit.assets.map(asset => asset.id), ['img-5']);
+
+    const syntheticKeywordOnlyRealMedia = await list('media');
+    assert.equal(syntheticKeywordOnlyRealMedia.total, 1);
+    assert.deepEqual(syntheticKeywordOnlyRealMedia.assets.map(asset => asset.id), ['img-5']);
+
+    const nfcAgainstNfdHit = await list('CAF\u00c9 BANNER 01.PNG');
+    assert.equal(nfcAgainstNfdHit.total, 1);
+    assert.deepEqual(nfcAgainstNfdHit.assets.map(asset => asset.id), ['img-3']);
+
+    const nfcKeywordHit = await list('Caf\u00e9');
+    assert.equal(nfcKeywordHit.total, 1);
+    assert.deepEqual(nfcKeywordHit.assets.map(asset => asset.id), ['img-3']);
+
+    const gameFilenameHit = await list('hero-sprite.png');
+    assert.equal(gameFilenameHit.total, 1);
+    assert.deepEqual(gameFilenameHit.assets.map(asset => asset.id), ['img-4']);
+
+    const ogaExactHit = await list('theme.oga');
+    assert.equal(ogaExactHit.total, 1);
+    assert.deepEqual(ogaExactHit.assets.map(asset => asset.id), ['aud-1']);
+
+    const noMatch = await list('OPEND-6588-missing-99.png');
+    assert.equal(noMatch.total, 0);
+    assert.deepEqual(noMatch.assets, []);
+  });
+
   it('answers HEAD from PG metadata and streams files through the api after the access check (no presigned URLs)', async () => {
     const storage = new MemoryStorage();
     const library = new FakeLibraryFileStore();

@@ -566,7 +566,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(unauth.status, 401);
 
     const guestEnPricing = await app.request(
-      '/auth/upgrade-handoff?targetPath=%2Fpricing&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-1&game_id=runner&template_id=original',
+      '/auth/upgrade-handoff?targetPath=%2Fpricing&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-1&game_id=runner&template_id=original&od_campaign_id=qa_camp_02&utm_source=qa_test&tracking_context=22222222-2222-2222-2222-222222222222&token=not-attribution',
     );
     assert.equal(guestEnPricing.status, 302);
     const guestEnDest = new URL(guestEnPricing.headers.get('location')!);
@@ -575,6 +575,10 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestEnDest.searchParams.get('template_id'), 'original');
     assert.equal(guestEnDest.pathname, '/pricing');
     assert.equal(guestEnDest.searchParams.get('od_entry_id'), 'guest-1');
+    assert.equal(guestEnDest.searchParams.get('od_campaign_id'), 'qa_camp_02');
+    assert.equal(guestEnDest.searchParams.get('utm_source'), 'qa_test');
+    assert.equal(guestEnDest.searchParams.get('tracking_context'), '22222222-2222-2222-2222-222222222222');
+    assert.equal(guestEnDest.searchParams.has('token'), false);
 
     const guestZhPricing = await app.request(
       '/auth/upgrade-handoff?targetPath=%2Fzh%2Fpricing&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-zh-1',
@@ -601,7 +605,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
 
     // 3. Authenticated browser session -> 302 to AMR handoffUrl with attribution preserved in targetPath
     const okRes = await app.request(
-      '/auth/upgrade-handoff?billing=plan&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=1234',
+      '/auth/upgrade-handoff?billing=plan&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=1234&od_campaign_id=qa_camp_02&utm_source=qa_test&tracking_context=22222222-2222-2222-2222-222222222222&token=not-attribution',
       { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` } },
     );
     assert.equal(okRes.status, 302);
@@ -613,6 +617,12 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       String(ticketBody?.targetPath),
       /^\/dashboard\?.*od_entry_source=openmotion_manage_subscription/,
     );
+
+    const ticketTarget = new URL(String(ticketBody?.targetPath), 'https://example.invalid');
+    assert.equal(ticketTarget.searchParams.get('od_campaign_id'), 'qa_camp_02');
+    assert.equal(ticketTarget.searchParams.get('utm_source'), 'qa_test');
+    assert.equal(ticketTarget.searchParams.get('tracking_context'), '22222222-2222-2222-2222-222222222222');
+    assert.equal(ticketTarget.searchParams.has('token'), false);
 
     // 3b. Authenticated header Pricing (/pricing and /zh/pricing) mints account-bound handoff tickets with aligned targets
     const okZhPricing = await app.request(
