@@ -10,7 +10,7 @@ import { createGamePlayRoutes } from '../../src/routes/games/play.ts';
 import { GameBundleFiles } from '../../src/services/game-bundle-files.ts';
 import { freezeProjectSnapshot } from '../../src/services/project-snapshot.ts';
 import { createStudioFileMutationsRoutes } from '../../src/studio/routes/file-mutations.ts';
-import type { AuthContext } from '../../src/types/auth.ts';
+import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { DbTransaction } from '../../src/db/client.ts';
 import type { DisklessStudioDeps } from '../../src/studio/context.ts';
 import type { GamePlayService } from '../../src/services/game-play-service.ts';
@@ -20,6 +20,7 @@ const TEST_AUTH: AuthContext = {
   workspaceId: '22222222-2222-4222-8222-222222222222',
   role: 'owner',
   scopes: ['projects:read', 'projects:write', 'assets:read'],
+  authMode: 'oidc',
   authMethod: 'session_cookie',
 };
 
