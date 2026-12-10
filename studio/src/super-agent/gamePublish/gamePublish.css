@@ -1658,6 +1658,15 @@
   line-height: 1.35;
 }
 
+.om-gp-compliance-reasons {
+  flex-basis: 100%;
+  font-family: var(--motion-font-mono);
+  font-size: var(--motion-text-xs);
+  color: var(--motion-muted);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
 .om-gp-compliance-badge {
   flex: none;
   display: inline-flex;

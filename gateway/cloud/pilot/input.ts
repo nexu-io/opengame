@@ -235,6 +235,8 @@ const packageChecks = ['Entry', 'Zip entry layout', 'Package size', 'File count'
   'Inline scripts', 'Cold start size', 'Text budget', 'Uncompressed size', 'Unsupported files', 'Playgama Bridge SDK',
   'Runtime 3 entry', 'OpenPaaS Ads bridge', 'CrazyGames SDK v3'];
 
+const COMPLIANCE_REASON_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
 /** Build instructions from the hosted channel contract and verified mount. Browser-authored prompts never enter it. */
 export async function pilotPublishInstructions(
   selection: SuperAgentResourceAttachment | undefined, game: PilotSessionGame | undefined,
@@ -245,6 +247,26 @@ export async function pilotPublishInstructions(
   if (game?.gameId !== id || (revision !== undefined &&
     (typeof revision !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(revision)))) throw invalidPublishSelection();
   if (target === 'taptap' && action === undefined && origin) return taptapPublishInstructions(id, origin, revision, orientation);
+  if (target === 'compliance' && action === 'fix') {
+    if (!game.shelfProjectId) throw invalidPublishSelection();
+    if (revision && await readRevision?.(game.shelfProjectId).catch(() => undefined) !== revision) {
+      throw new CloudTurnError(409, 'publish_revision_changed', 'The selected revision is no longer current or could not be verified. Open the current game revision before requesting edits.');
+    }
+    const reasons = Array.isArray(selection.publishChecks)
+      ? [...new Set(selection.publishChecks.filter((reason): reason is string => typeof reason === 'string' && COMPLIANCE_REASON_RE.test(reason)))].slice(0, 32)
+      : [];
+    const chinaStore = Boolean(selection.publishChinaStore);
+    return [
+      `Perform a surgical in-place store compliance update on the selected game ${id}${revision ? ` at revision ${revision}` : ''}.`,
+      ...(reasons.length ? [`Detected audit reasons: ${reasons.join(', ')}.`] : []),
+      ...(origin ? [`Selected preview: ${origin}${gamePublishPath(id, 'play/', revision)}.`] : []),
+      'Fix ONLY the reported compliance and store readiness issues in the mounted game directory while preserving core gameplay and existing original art assets.',
+      ...(reasons.includes('raw-emoji-sprite-slop')
+        ? ['For raw-emoji-sprite-slop, replace raw Unicode emoji sprites/UI glyphs in scripts with drawn Canvas/SVG/procedural graphics or local image assets.']
+        : []),
+      `After editing files, verify the updated build with opendesign_verify(studio="game", projectId="${id}", verifier="validate") and re-run opendesign_verify(studio="game", projectId="${id}", verifier="compliance", params={chinaStore:${chinaStore}}) with the same chinaStore parameter. Confirm the reported rules are cleared; if any audit reasons remain, report the remaining reasons accurately.`,
+    ].join('\n');
+  }
   if (!game.shelfProjectId || !isHostedPackageTarget(target) || !(action === 'fix' || (target === 'crazygames' && (action === 'guide' || action === 'sdk')))) {
     throw invalidPublishSelection();
   }

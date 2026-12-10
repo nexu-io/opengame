@@ -1195,6 +1195,30 @@ export const gamePublishActions = {
       });
       return;
     }
+    // Cloud Pilot does not forward local hiddenInstructions; pass the detected reasons in the prompt and structured attachment.
+    if (getCachedCloudDisklessMode()) {
+      const revision = remixEditRevision(session.gameId, session.revision);
+      queueSuperAgentHandoff({
+        prompt: say('Add China store compliance elements to “{title}”', { title: session.gameTitle }) + reasonText,
+        mode: 'game',
+        newChat: !session.chatId,
+        autoSend: true,
+        attachments: [{
+          kind: 'game-project',
+          id: session.gameId,
+          title: session.gameTitle,
+          ...(revision ? { versionId: revision } : {}),
+          publishTarget: 'compliance',
+          publishAction: 'fix',
+          ...(options.reasons?.length ? { publishChecks: options.reasons } : {}),
+          ...(chinaStore ? { publishChinaStore: true } : {}),
+        }],
+        ...(session.chatId
+          ? { existingChatId: session.chatId, openExistingChat: true }
+          : { ...(session.artifact ? { initialArtifact: hostedPublishArtifact(session, revision) } : {}), title: session.gameTitle }),
+      });
+      return;
+    }
     queueSuperAgentHandoff({
       prompt: isTemplateRisk
         ? say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle })

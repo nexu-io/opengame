@@ -533,6 +533,9 @@ function GameComplianceBanner({
 
   const isTemplateRisk = audit.status === 'template-risk';
   const messageKey = complianceSummaryMessageKey(audit);
+  const remainingReasons = Array.isArray(audit.reasons)
+    ? audit.reasons.filter((reason): reason is string => typeof reason === 'string' && reason.trim().length > 0)
+    : [];
   return (
     <div
       className="om-gp-compliance om-gp-compliance-alarm"
@@ -548,6 +551,11 @@ function GameComplianceBanner({
             <span>{isTemplateRisk ? t('Copyright Risk Alert') : t('Store Compliance Warning')}</span>
           </span>
           <strong className="om-gp-compliance-msg">{t(messageKey)}</strong>
+          {remainingReasons.length > 0 && (
+            <span className="om-gp-compliance-reasons" data-testid="game-publish-compliance-reasons">
+              {remainingReasons.join(' · ')}
+            </span>
+          )}
         </div>
         <Button
           variant="plain"

@@ -702,6 +702,36 @@ describe('gamePublishStore', () => {
     }
   });
 
+  it('in the cloud, auto-fix compliance passes detected audit reasons in the prompt and structured compliance attachment', async () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      gamePublishActions.open({ ...input, revision: '14' });
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+        chinaStore: true,
+        reasons: ['raw-emoji-sprite-slop'],
+      });
+      const payload = handoff.mock.calls.at(-1)?.[0];
+      expect(payload).toMatchObject({
+        mode: 'game',
+        autoSend: true,
+        prompt: expect.stringContaining('Detected audit reasons: raw-emoji-sprite-slop.'),
+        attachments: [{
+          kind: 'game-project',
+          id: input.gameId,
+          title: input.gameTitle,
+          versionId: '14',
+          publishTarget: 'compliance',
+          publishAction: 'fix',
+          publishChecks: ['raw-emoji-sprite-slop'],
+          publishChinaStore: true,
+        }],
+      });
+      expect(payload.hiddenInstructions).toBeUndefined();
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it('carries the selected build to hosted SDK and guide turns and rebuilds the exact repaired revision', async () => {
     setCachedCloudDisklessMode(true);
     try {

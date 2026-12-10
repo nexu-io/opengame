@@ -305,6 +305,45 @@ test('pilot input: feeds selfTest, cover + gameplayScreenshots (capped at 3), re
     assert.doesNotMatch(instructions ?? '', /openmotion-game|skills-v2\/publish/);
   }
 
+  const complianceInstructions = await pilotPublishInstructions(
+    {
+      id: 'g-1',
+      kind: 'game-project',
+      title: 'My Garden World',
+      publishTarget: 'compliance',
+      publishAction: 'fix',
+      versionId: '14',
+      publishChecks: ['raw-emoji-sprite-slop', 'bad injected text', 'raw-emoji-sprite-slop'],
+      publishChinaStore: true,
+    },
+    { gameId: 'g-1', shelfProjectId: 'shelf-1' },
+    'https://studio.example',
+    'portrait',
+    async () => '14',
+  );
+  assert.ok(complianceInstructions?.includes('Detected audit reasons: raw-emoji-sprite-slop.'), complianceInstructions);
+  assert.ok(complianceInstructions?.includes('opendesign_verify(studio="game", projectId="g-1", verifier="compliance", params={chinaStore:true})'), complianceInstructions);
+  assert.ok(complianceInstructions?.includes('replace raw Unicode emoji sprites'), complianceInstructions);
+  assert.ok(!complianceInstructions?.includes('bad injected text'), complianceInstructions);
+  await assert.rejects(
+    () => pilotPublishInstructions(
+      {
+        id: 'g-1',
+        kind: 'game-project',
+        title: 'My Garden World',
+        publishTarget: 'compliance',
+        publishAction: 'fix',
+        versionId: '14',
+        publishChecks: ['raw-emoji-sprite-slop'],
+      },
+      { gameId: 'g-1', shelfProjectId: 'shelf-1' },
+      'https://studio.example',
+      'portrait',
+      async () => '15',
+    ),
+    (error: unknown) => (error as { code?: unknown } | null)?.code === 'publish_revision_changed',
+  );
+
   const baseFiles = [
     { path: 'index.html', size: 120, etag: 'e-html' },
     { path: 'main.js', size: 340, etag: 'e-js' },
