@@ -179,7 +179,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
   const popoverSide = isVideoHero ? 'right' : isDock ? 'top' : 'bottom';
   const SearchInput = boxed ? FieldInput : 'input';
   const popupClass = cn('om-picker-popover', !boxed && 'om-selection-panel', monochrome && 'om-mono-popup', popupClassName);
-  const menuPanel = boxed ? <MenuPanel data-form-surface="subtle" /> : undefined;
+  const menuPanel = boxed ? <MenuPanel data-form-surface="subtle" className={isDock ? 'hf-od-floating-surface' : undefined} /> : undefined;
   const [open, setOpen] = useState<'model' | 'provider' | null>(null);
   const [query, setQuery] = useState('');
   const [capFilter, setCapFilter] = useState<ModelCapFilter>('all');
@@ -300,7 +300,7 @@ export function CreationModelPicker({ models, providers, selected, providerHeadi
       disabled,
       'aria-label': label,
       'aria-description': description,
-      'data-form-control': boxed ? 'boxed' : undefined,
+      'data-form-control': boxed && !isDock ? 'boxed' : undefined,
     };
     if (isVideoHero || isDock) {
       return <Button variant="plain" {...props}>
