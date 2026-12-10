@@ -249,14 +249,18 @@ export const mediaUploadFetch: Fetcher = async (input, init) => {
 export function isTransientNetworkError(error: unknown): boolean {
   const status = (error as { status?: number })?.status;
   if (status !== undefined) return false;
-  const cause = (error as { cause?: { code?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } } })?.cause;
+  const cause = (error as { cause?: { code?: unknown; name?: unknown; message?: unknown; cause?: { code?: unknown; name?: unknown; message?: unknown } } })?.cause;
   const code = String((error as { code?: unknown })?.code ?? cause?.code ?? cause?.cause?.code ?? '');
   if (code === 'WORKSPACE_LOCK_TIMEOUT' || code === 'PROCESS_LOCK_TIMEOUT') return false;
   if (TRANSIENT_NETWORK_CODE.test(code) || TRANSIENT_TLS_CODE.test(code)) return true;
   if (code && PERMANENT_TRANSPORT_CODE.test(code)) return false;
   const messages = [(error as Error)?.message, cause?.message, cause?.cause?.message];
   const combined = messages.map(m => String(m ?? '')).join(' ');
+  const isTimeoutAbort =
+    (code === 'ABORT_ERR' || (error as Error)?.name === 'AbortError')
+    && (cause?.name === 'TimeoutError' || cause?.cause?.name === 'TimeoutError');
   return (error as Error)?.name === 'TimeoutError'
+    || isTimeoutAbort
     || messages.some(isTerminatedStreamMessage)
     || /socket hang up|timed out|fetch failed|premature close|other side closed/i.test(combined);
 }
