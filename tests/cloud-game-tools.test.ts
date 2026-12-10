@@ -1214,6 +1214,16 @@ describe('cloud game tools', () => {
       const elsewhere = await creator.createDesign(claims({ chatId: 'another-chat' }), create);
       assert.notEqual(elsewhere.projectId, created.projectId);
 
+      // Poster, document, and slides/ppt aliases normalize cleanly through createDesign.
+      const poster = await creator.createDesign(claims({ chatId }), { requestId: 'req-poster', title: 'Launch Poster', scenario: 'poster' });
+      assert.equal(poster.scenario, 'poster');
+      const doc = await creator.createDesign(claims({ chatId }), { requestId: 'req-doc', title: 'Spec Doc', scenario: 'document' });
+      assert.equal(doc.scenario, 'document');
+      const fromSlides = await creator.createDesign(claims({ chatId }), { requestId: 'req-slides', title: 'Slides Deck', scenario: 'slides' });
+      assert.equal(fromSlides.scenario, 'deck');
+      const fromPpt = await creator.createDesign(claims({ chatId }), { requestId: 'req-ppt', title: 'Pitch PPT', scenario: 'ppt' });
+      assert.equal(fromPpt.scenario, 'deck');
+
       await assert.rejects(creator.createDesign(claims({ chatId }), { requestId: 'req-missing', templateId: 'no-such-template' }), status(404));
     } finally {
       designs.shelfProject = shelfOf;

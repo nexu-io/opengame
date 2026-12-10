@@ -91,7 +91,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio 将在第二阶段上线。",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "云端 HTML Design Studio 工程、版本快照与批注功能计划在第二阶段提供。",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "云端 HTML Design Studio 工程、版本快照与批注计划在第二阶段提供。视频编辑、模板库、媒体生成与 Streamable HTTP MCP 现已可用。",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "云端 HTML Design Studio 模板与工程创建计划在第二阶段提供。"
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "云端 HTML Design Studio 模板与工程创建计划在第二阶段提供。",
+    "Poster": "海报平面",
+    "Promotional posters, key visuals and social visual cards.": "宣传海报、主视觉画面与社交视觉卡片。",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "设计一张竖版 3:4 发布会海报，包含醒目的杂志风排版、高对比主视觉画面和清晰的活动信息。",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "制作一张社交封面卡片，包含一句凝练的主标题、简洁的亮点信息以及均衡的安全边距。"
   },
   "ja": {
     "Prototype": "プロトタイプ",
@@ -172,7 +176,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio はフェーズ 2 で提供予定です。",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "クラウド HTML Design Studio のプロジェクト、バージョンスナップショット、注釈はフェーズ 2 で提供予定です。",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "クラウド HTML Design Studio のプロジェクト、スナップショット、注釈はフェーズ 2 で提供予定です。動画編集、テンプレート、メディア生成、Streamable HTTP MCP は現在利用可能です。",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "クラウド HTML Design Studio のテンプレートとプロジェクト作成はフェーズ 2 で提供予定です。"
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "クラウド HTML Design Studio のテンプレートとプロジェクト作成はフェーズ 2 で提供予定です。",
+    "Poster": "ポスター",
+    "Promotional posters, key visuals and social visual cards.": "プロモーションポスター、キービジュアル、SNSビジュアルカード。",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "大胆なエディトリアルタイポグラフィ、高コントラストなメインビジュアル、明確なイベント詳細を備えた縦長 3:4 のローンチポスターをデザインする。",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "キレのある見出し、簡潔なハイライト、バランスの取れたセーフマージンを備えたSNSカバーカードを作成する。"
   },
   "ko": {
     "Prototype": "프로토타입",
@@ -253,7 +261,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio는 Phase 2에서 제공될 예정입니다.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "클라우드 HTML Design Studio 프로젝트, 버전 스냅샷 및 주석 기능은 Phase 2에 제공될 예정입니다.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "클라우드 HTML Design Studio 프로젝트, 버전 스냅샷 및 주석은 Phase 2에 제공될 예정입니다. 비디오 편집, 템플릿, 미디어 생성 및 Streamable HTTP MCP는 지금 사용할 수 있습니다.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "클라우드 HTML Design Studio 템플릿 및 프로젝트 생성은 Phase 2에 제공될 예정입니다."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "클라우드 HTML Design Studio 템플릿 및 프로젝트 생성은 Phase 2에 제공될 예정입니다.",
+    "Poster": "포스터",
+    "Promotional posters, key visuals and social visual cards.": "홍보 포스터, 키 비주얼 및 소셜 비주얼 카드.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "대담한 에디토리얼 타이포그래피, 고대비 메인 비주얼, 명확한 행사 정보가 담긴 세로 3:4 런칭 포스터를 디자인하세요.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "선명한 헤드라인, 간결한 핵심 포인트, 균형 잡힌 안전 여백을 갖춘 소셜 커버 카드를 제작하세요."
   },
   "de": {
     "Prototype": "Prototyp",
@@ -334,7 +346,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio folgt in Phase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "Cloud-HTML-Projekte, Versions-Snapshots und Annotationen in Design Studio sind für Phase 2 geplant.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "Cloud-HTML-Projekte, Snapshots und Annotationen in Design Studio sind für Phase 2 geplant. Videobearbeitung, Vorlagen, Mediengenerierung und Streamable HTTP MCP sind bereits verfügbar.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Cloud-HTML-Vorlagen und Projekterstellung in Design Studio sind für Phase 2 geplant."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Cloud-HTML-Vorlagen und Projekterstellung in Design Studio sind für Phase 2 geplant.",
+    "Poster": "Poster",
+    "Promotional posters, key visuals and social visual cards.": "Werbeposter, Key Visuals und Social-Media-Karten.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "Entwirf ein vertikales 3:4-Launch-Poster mit markanter Editorial-Typografie, kontrastreichem Hauptmotiv und klaren Event-Details.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "Erstelle eine Social-Cover-Karte mit prägnanter Überschrift, kompakten Highlights und ausgewogenen Sicherheitsrändern."
   },
   "fr": {
     "Prototype": "Prototype",
@@ -415,7 +431,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio arrive en phase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "Les projets HTML cloud, instantanés de version et annotations de Design Studio sont prévus pour la phase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "Les projets HTML cloud, instantanés et annotations de Design Studio sont prévus pour la phase 2. Le montage vidéo, les modèles, la génération média et Streamable HTTP MCP sont déjà disponibles.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Les modèles HTML cloud et la création de projets dans Design Studio sont prévus pour la phase 2."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Les modèles HTML cloud et la création de projets dans Design Studio sont prévus pour la phase 2.",
+    "Poster": "Affiche",
+    "Promotional posters, key visuals and social visual cards.": "Affiches promotionnelles, visuels clés et cartes sociales.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "Concevez une affiche de lancement verticale 3:4 avec une typographie éditoriale audacieuse, un visuel focal très contrasté et des détails d’événement clairs.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "Créez une carte de couverture sociale avec un titre percutant, des points clés concis et des marges de sécurité équilibrées."
   },
   "ru": {
     "Prototype": "Прототип",
@@ -496,7 +516,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio появится во 2-й фазе.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "Облачные HTML-проекты, снимки версий и аннотации Design Studio запланированы на 2-ю фазу.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "Облачные HTML-проекты, снимки версий и аннотации Design Studio запланированы на 2-ю фазу. Видеомонтаж, шаблоны, генерация медиа и Streamable HTTP MCP уже доступны.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Облачные HTML-шаблоны и создание проектов в Design Studio запланированы на 2-ю фазу."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Облачные HTML-шаблоны и создание проектов в Design Studio запланированы на 2-ю фазу.",
+    "Poster": "Постер",
+    "Promotional posters, key visuals and social visual cards.": "Рекламные постеры, ключевые визуалы и карточки для соцсетей.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "Создайте вертикальный постер запуска 3:4 с выразительной журнальной типографикой, контрастным ключевым визуалом и понятными деталями события.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "Создайте карточку-обложку для соцсетей с чётким заголовком, краткими акцентами и сбалансированными безопасными полями."
   },
   "es": {
     "Prototype": "Prototipo",
@@ -577,7 +601,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio llegará en la fase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "Los proyectos HTML en la nube, instantáneas de versión y anotaciones de Design Studio están previstos para la fase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "Los proyectos HTML en la nube, instantáneas y anotaciones de Design Studio están previstos para la fase 2. La edición de vídeo, plantillas, generación multimedia y Streamable HTTP MCP ya están disponibles.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Las plantillas HTML en la nube y la creación de proyectos en Design Studio están previstas para la fase 2."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Las plantillas HTML en la nube y la creación de proyectos en Design Studio están previstas para la fase 2.",
+    "Poster": "Póster",
+    "Promotional posters, key visuals and social visual cards.": "Pósteres promocionales, visuales clave y tarjetas sociales.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "Diseña un póster vertical 3:4 de lanzamiento con tipografía editorial audaz, arte focal de alto contraste y detalles claros del evento.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "Crea una tarjeta de portada social con un titular nítido, puntos destacados concisos y márgenes de seguridad equilibrados."
   },
   "pt-BR": {
     "Prototype": "Protótipo",
@@ -658,7 +686,11 @@
     "Design Studio is coming in Phase 2.": "O Design Studio chegará na Fase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "Projetos HTML na nuvem, snapshots de versão e anotações do Design Studio estão previstos para a Fase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "Projetos HTML na nuvem, snapshots e anotações do Design Studio estão previstos para a Fase 2. Edição de vídeo, modelos, geração de mídia e Streamable HTTP MCP já estão disponíveis.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Modelos HTML na nuvem e criação de projetos no Design Studio estão previstos para a Fase 2."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Modelos HTML na nuvem e criação de projetos no Design Studio estão previstos para a Fase 2.",
+    "Poster": "Pôster",
+    "Promotional posters, key visuals and social visual cards.": "Pôsteres promocionais, visuais-chave e cartões sociais.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "Crie um pôster vertical 3:4 de lançamento com tipografia editorial marcante, arte focal de alto contraste e detalhes claros do evento.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "Crie um cartão de capa social com um título nítido, destaques concisos e margens de segurança equilibradas."
   },
   "it": {
     "Prototype": "Prototipo",
@@ -739,7 +771,11 @@
     "Design Studio is coming in Phase 2.": "Design Studio arriverà nella Fase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "I progetti HTML cloud, gli snapshot di versione e le annotazioni di Design Studio sono previsti nella Fase 2.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "I progetti HTML cloud, gli snapshot e le annotazioni di Design Studio sono previsti nella Fase 2. Editing video, modelli, generazione media e Streamable HTTP MCP sono già disponibili.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "I modelli HTML cloud e la creazione di progetti in Design Studio sono previsti nella Fase 2."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "I modelli HTML cloud e la creazione di progetti in Design Studio sono previsti nella Fase 2.",
+    "Poster": "Poster",
+    "Promotional posters, key visuals and social visual cards.": "Poster promozionali, key visual e card per i social.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "Progetta un poster verticale 3:4 di lancio con tipografia editoriale audace, visual focale ad alto contrasto e dettagli chiari dell'evento.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "Crea una card di copertina social con un titolo incisivo, punti chiave concisi e margini di sicurezza equilibrati."
   },
   "tr": {
     "Prototype": "Prototip",
@@ -820,6 +856,10 @@
     "Design Studio is coming in Phase 2.": "Design Studio Faz 2’de gelecek.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2.": "Bulut HTML Design Studio projeleri, sürüm anlık görüntüleri ve notlar Faz 2 için planlanmıştır.",
     "Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.": "Bulut HTML Design Studio projeleri, sürüm anlık görüntüleri ve notlar Faz 2 için planlanmıştır. Video düzenleme, şablonlar, medya üretimi ve Streamable HTTP MCP şu anda kullanılabilir.",
-    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Bulut HTML Design Studio şablonları ve proje oluşturma Faz 2 için planlanmıştır."
+    "Cloud HTML Design Studio templates and project creation are scheduled for Phase 2.": "Bulut HTML Design Studio şablonları ve proje oluşturma Faz 2 için planlanmıştır.",
+    "Poster": "Poster",
+    "Promotional posters, key visuals and social visual cards.": "Tanıtım posterleri, ana görseller ve sosyal medya görsel kartları.",
+    "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.": "Cesur editoryal tipografi, yüksek kontrastlı odak görseli ve net etkinlik ayrıntıları içeren dikey 3:4 lansman posteri tasarla.",
+    "Create a social cover card with one crisp headline, concise highlights and balanced safe margins.": "Net bir başlık, özlü öne çıkanlar ve dengeli güvenli kenar boşlukları içeren bir sosyal kapak kartı oluştur."
   }
 }

@@ -142,6 +142,12 @@ export function isModelRunnableOnProvider(
       && (model.id === `opendesign:${NB3_LITE_MODEL}` || model.id === `opendesign:${NB3_FLAGSHIP_MODEL}`)) {
     // Preview descriptions are never evidence of scoped authorization.
     if (model.source && model.source !== 'live') return false;
+    // An authenticated live Lite catalog entry can be submitted when AMR cannot
+    // report the gift. This is availability, not a grant entitlement: AMR still
+    // decides admission and funding. Public status has no signupGrantState.
+    if (model.id === `opendesign:${NB3_LITE_MODEL}` && provider.signupGrantState === 'unknown') {
+      return model.source === 'live';
+    }
     if (provider.mediaEntitlement === 'not-included' || provider.plan === 'free' || provider.plan === 'go') {
       if (model.id !== `opendesign:${NB3_LITE_MODEL}` || !provider.entitledModelIds?.includes(model.id)) return false;
       return provider.plan === 'go' || (provider.plan === 'free'

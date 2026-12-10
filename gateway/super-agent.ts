@@ -82,6 +82,13 @@ import {
 export { superAgentHostContext };
 
 const knownSuperAgentIntents = new Set(['chat', 'coding', 'design', 'research', 'visualization', 'image', 'video', 'audio', 'game', 'website', 'slides', 'brand']);
+type TrackingSuperAgentIntent =
+  | 'chat' | 'coding' | 'design' | 'research' | 'visualization' | 'image' | 'video' | 'audio' | 'game' | 'website' | 'slides' | 'brand' | 'other';
+function trackingSafeSuperAgentIntent(rawIntent: SuperAgentIntent | undefined): TrackingSuperAgentIntent {
+  if (!rawIntent) return 'other';
+  if (rawIntent === 'document' || rawIntent === 'poster') return 'design';
+  return knownSuperAgentIntents.has(rawIntent) ? (rawIntent as TrackingSuperAgentIntent) : 'other';
+}
 const knownSuperAgentApprovalKinds = new Set(['generation', 'command', 'file', 'tool']);
 const knownFeedbackArtifactKinds = new Set([
   'game-project', 'design-project', 'motion-project', 'motion-export',
@@ -119,6 +126,7 @@ import {
   classifySuperAgentTool,
   countUnifiedDiffStats,
   describeSuperAgentApproval,
+  designScenarioToSuperAgentIntent,
   detectIntentFromPrompt,
   formatSuperAgentToolLabel,
   gameValidationPassed,
@@ -128,12 +136,14 @@ import {
   isPaidGenerationPolicy,
   isSuperAgentId,
   modeToSuperAgentIntent,
+  normalizeSuperAgentIntent,
   normalizeSuperAgentMessagePhase,
   normalizeOpenMotionToolName,
   normalizeSuperAgentTitle,
   resolveArtifactChatIntent,
   resolveCanonicalGameToolAction,
   resolvePaidGenerationPolicy,
+  resolveProjectMutationIntentFromTool,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -479,7 +489,7 @@ export function resolveSuperAgentWorkContext(input: {
     workType = 'ppt';
   } else if (rawIntent === 'prototype') {
     workType = 'prototype';
-  } else if (hasDesignProject || rawIntent === 'design') {
+  } else if (hasDesignProject || rawIntent === 'design' || rawIntent === 'document' || rawIntent === 'poster') {
     workType = 'design';
   } else {
     workType = 'none';
@@ -3689,11 +3699,12 @@ export class SuperAgentConversations {
       ? requestedDir.slice(0, 1024)
       : undefined;
     const externalHandoff = sanitizeExternalHandoff(input.externalHandoff);
+    const normalizedIntent = normalizeSuperAgentIntent(input.intent);
     const chat: SuperAgentChat = {
       id,
       title: explicitTitle ?? 'New conversation',
       ...(explicitTitle ? { titleCustomized: true } : {}),
-      ...(input.intent ? { intent: input.intent } : {}),
+      ...(normalizedIntent ? { intent: normalizedIntent } : {}),
       ...(workingDir ? { workingDir } : {}),
       ...(runtimeId ? { runtimeId } : {}),
       engine,
@@ -3870,13 +3881,14 @@ export class SuperAgentConversations {
   }
 
   private async applyUpdate(chat: SuperAgentChat, patch: Parameters<SuperAgentConversations['update']>[1]): Promise<void> {
+    const normalizedPatchIntent = patch.intent !== undefined ? normalizeSuperAgentIntent(patch.intent) : undefined;
     if (patch.title !== undefined) {
       const title = normalizeSuperAgentTitle(patch.title);
-      if ((patch.intent ?? chat.intent) === 'game') await this.renameChatGame(chat, title);
+      if ((normalizedPatchIntent ?? chat.intent) === 'game') await this.renameChatGame(chat, title);
       chat.title = title;
       chat.titleCustomized = true;
     }
-    if (patch.intent !== undefined) chat.intent = patch.intent;
+    if (normalizedPatchIntent !== undefined) chat.intent = normalizedPatchIntent;
     if (patch.pinned !== undefined) chat.pinned = Boolean(patch.pinned);
     if (patch.permissionMode === 'on-request' || patch.permissionMode === 'auto') {
       chat.permissionMode = patch.permissionMode;
@@ -5304,7 +5316,11 @@ export class SuperAgentConversations {
       }
       const modeIntent = modeToSuperAgentIntent(input.mode);
       if (modeIntent) {
-        chat.intent = modeIntent;
+        const hasSpecificDesignIntent =
+          chat.intent === 'slides' || chat.intent === 'document' || chat.intent === 'poster' || chat.intent === 'website';
+        if (!(modeIntent === 'design' && hasSpecificDesignIntent)) {
+          chat.intent = modeIntent;
+        }
       } else if (!chat.intent || chat.intent === 'chat') {
         chat.intent = detectIntentFromPrompt(input.text, input.attachments);
       }
@@ -6387,33 +6403,37 @@ export class SuperAgentConversations {
     }
   }
 
-  private noteToolIntent(active: ActiveSuperAgentChat, ev: Pick<SuperAgentToolEvent, 'tool' | 'category' | 'domain'>) {
-    const clean = normalizeOpenMotionToolName(ev.tool);
-    if (clean.startsWith('openmotion_game_') || ev.domain === 'game') {
-      active.chat.intent = 'game';
-      return;
-    }
-    if (clean.startsWith('openmotion_design_') || ev.domain === 'design') {
-      if (!active.chat.intent || active.chat.intent === 'chat' || active.chat.intent === 'coding') {
-        active.chat.intent = 'website';
+
+  private noteToolIntent(
+    active: ActiveSuperAgentChat,
+    ev: Pick<SuperAgentToolEvent, 'tool' | 'category' | 'domain' | 'operation' | 'readOnly' | 'status'>,
+    args?: Record<string, unknown>,
+  ) {
+    // Process-state guard: never mutate session intent while running, on failed calls, or on read-only tools.
+    if (ev.status !== 'completed') return;
+    const mutatedIntent = resolveProjectMutationIntentFromTool(ev, args);
+    if (mutatedIntent) {
+      if (mutatedIntent === 'game' || mutatedIntent === 'video') {
+        active.chat.intent = mutatedIntent;
+        return;
+      }
+      if (active.chat.intent === 'research' || active.chat.intent === 'visualization') return;
+      const explicitScenarioIntent = designScenarioToSuperAgentIntent(args?.scenario);
+      if (explicitScenarioIntent) {
+        active.chat.intent = explicitScenarioIntent;
+      } else if (!active.chat.intent || active.chat.intent === 'chat' || active.chat.intent === 'coding') {
+        active.chat.intent = mutatedIntent;
       }
       return;
     }
-    if (
-      clean === 'openmotion_create_project'
-      || clean === 'openmotion_edit_project'
-      || clean === 'openmotion_export_request'
-      || ev.domain === 'motion'
-    ) {
-      active.chat.intent = 'video';
-      return;
-    }
+    const clean = normalizeOpenMotionToolName(ev.tool);
     if (
       !clean.startsWith('openmotion_')
       && !clean.startsWith('opendesign_')
+      && !clean.startsWith('motion_')
       && !active.chat.artifacts.length
       && (!active.chat.intent || active.chat.intent === 'chat')
-      && (ev.category === 'command' || ev.category === 'file_read' || ev.category === 'file_write' || ev.category === 'file_edit' || ev.category === 'file_delete' || ev.category === 'search')
+      && (ev.category === 'command' || ev.category === 'file_write' || ev.category === 'file_edit' || ev.category === 'file_delete')
     ) {
       active.chat.intent = 'coding';
     }
@@ -6506,7 +6526,6 @@ export class SuperAgentConversations {
         }, true);
       },
       onToolStarted: ev => {
-        this.noteToolIntent(active, ev);
         this.pushMessage(active, {
           id: `tool:${ev.callId}`,
           role: 'tool',
@@ -6570,6 +6589,9 @@ export class SuperAgentConversations {
           ...(actionCard ? { actionCard } : {}),
           ...(tuningCard ? { tuningCard } : {}),
         };
+        if (ok) {
+          this.noteToolIntent(active, merged, toolArgs);
+        }
         this.pushMessage(active, {
           id: msgId,
           role: 'tool',
@@ -7966,7 +7988,6 @@ export class SuperAgentConversations {
         const files = ev.files ?? classified.files;
         const command = ev.command ?? classified.command;
         const category = ev.category ?? classified.category;
-        this.noteToolIntent(active, { tool: ev.tool, category, domain: classified.domain });
         if (isCloudPilot) {
           const normalized = normalizeOpenMotionToolName(ev.tool);
           const isPilotMediaRun = (normalized === 'opendesign_capability_run' && toolArgs.dryRun !== true)
@@ -8059,37 +8080,41 @@ export class SuperAgentConversations {
             blockedEscalations: [...active.codexBlockedEscalations].slice(-20),
           };
         }
+        const toolEvent: SuperAgentToolEvent = {
+          callId: ev.callId,
+          tool: ev.tool,
+          label,
+          status: ev.ok ? 'completed' : ev.policyBlocked ? 'blocked' : 'failed',
+          category,
+          ...buildStructuredToolFields(classified, validated, toolArgs),
+          ...(command ? { command } : {}),
+          ...(ev.exitCode !== undefined ? { exitCode: ev.exitCode } : {}),
+          ...(fileOp ? { fileOp } : {}),
+          ...(files ? { files } : {}),
+          summary,
+          // Arguments can arrive only with the result: Pilot starts a tool from a draft, before the model's
+          // reply with the arguments settles. Otherwise keep the preview shown while the tool ran.
+          inputPreview: Object.keys(toolArgs).length > 0
+            ? previewJson(toolArgs, 1800)
+            : prevEvent?.inputPreview ?? previewJson(toolArgs, 1800),
+          outputPreview: previewJson(ev.output, 2400),
+          validationPassed: validated,
+          ...(artifact ? { artifactId: artifact.id } : prevEvent?.artifactId ? { artifactId: prevEvent.artifactId } : {}),
+          ...(actionCard ? { actionCard } : {}),
+          ...(tuningCard ? { tuningCard } : {}),
+          startedAt,
+          finishedAt,
+          durationMs: ev.durationMs ?? Math.max(0, finishedAt - startedAt),
+        };
+        if (ev.ok) {
+          this.noteToolIntent(active, toolEvent, toolArgs);
+        }
         this.pushMessage(active, {
           id: msgId,
           role: 'tool',
           text: `${ev.tool}: ${summary || label}`,
           createdAt: existingMsg?.createdAt ?? startedAt,
-          toolEvent: {
-            callId: ev.callId,
-            tool: ev.tool,
-            label,
-            status: ev.ok ? 'completed' : ev.policyBlocked ? 'blocked' : 'failed',
-            category,
-            ...buildStructuredToolFields(classified, validated, toolArgs),
-            ...(command ? { command } : {}),
-            ...(ev.exitCode !== undefined ? { exitCode: ev.exitCode } : {}),
-            ...(fileOp ? { fileOp } : {}),
-            ...(files ? { files } : {}),
-            summary,
-            // Arguments can arrive only with the result: Pilot starts a tool from a draft, before the model's
-            // reply with the arguments settles. Otherwise keep the preview shown while the tool ran.
-            inputPreview: Object.keys(toolArgs).length > 0
-              ? previewJson(toolArgs, 1800)
-              : prevEvent?.inputPreview ?? previewJson(toolArgs, 1800),
-            outputPreview: previewJson(ev.output, 2400),
-            validationPassed: validated,
-            ...(artifact ? { artifactId: artifact.id } : prevEvent?.artifactId ? { artifactId: prevEvent.artifactId } : {}),
-            ...(actionCard ? { actionCard } : {}),
-            ...(tuningCard ? { tuningCard } : {}),
-            startedAt,
-            finishedAt,
-            durationMs: ev.durationMs ?? Math.max(0, finishedAt - startedAt),
-          },
+          toolEvent,
         }, true);
       } else if (ev.type === 'artifact.upsert' && ev.artifact?.kind && ALLOWED_ARTIFACT_KINDS.has(ev.artifact.kind)) {
         const now = Date.now();
@@ -8151,7 +8176,6 @@ export class SuperAgentConversations {
       const msgId = `tool:${callId}`;
       const startedAt = Date.now();
       const classifiedStart = classifySuperAgentTool(toolName, toolArgs);
-      this.noteToolIntent(active, { tool: toolName, category: classifiedStart.category, domain: classifiedStart.domain });
       this.updateActivity(active, { phase: 'tool', label: classifiedStart.label, activeToolName: toolName }, true);
       this.pushMessage(active, {
         id: msgId,
@@ -8243,6 +8267,9 @@ export class SuperAgentConversations {
         finishedAt,
         durationMs: Math.max(0, finishedAt - startedAt),
       };
+      if (success) {
+        this.noteToolIntent(active, toolEvent, toolArgs);
+      }
       this.pushMessage(active, {
         id: msgId,
         role: 'tool',
@@ -8687,7 +8714,6 @@ export class SuperAgentConversations {
               finalizeReasoning();
               const toolName = normalizeOpenMotionToolName(String(block.name));
               const classified = classifySuperAgentTool(toolName, {});
-              this.noteToolIntent(active, { tool: toolName, category: classified.category, domain: classified.domain });
               this.updateActivity(active, { phase: 'tool', label: classified.label, activeToolName: toolName }, true);
             }
           } else if (
@@ -8773,7 +8799,6 @@ export class SuperAgentConversations {
                   inputPreview: previewJson(toolArgs, 1800),
                   startedAt,
                 };
-                this.noteToolIntent(active, toolEvent);
                 this.updateActivity(active, { phase: 'tool', label: toolEvent.label, activeToolName: toolName }, true);
                 this.pushMessage(active, {
                   id: `tool:${block.id}`,
@@ -8850,6 +8875,9 @@ export class SuperAgentConversations {
                 finishedAt,
                 durationMs: Math.max(0, finishedAt - startedAt),
               };
+              if (ok) {
+                this.noteToolIntent(active, toolEvent, toolArgs);
+              }
               this.pushMessage(active, {
                 id: `tool:${block.tool_use_id}`,
                 role: 'tool',
@@ -9060,7 +9088,6 @@ export class SuperAgentConversations {
               .filter(Boolean)
           : undefined;
         active.codexToolMeta?.set(itemId, { startedAt, event: ev, ...(rawFiles?.length ? { rawFiles } : {}) });
-        this.noteToolIntent(active, ev);
         this.updateActivity(active, { phase: 'tool', label: ev.label, activeToolName: ev.tool }, true);
         this.pushMessage(active, {
           id: `tool:${itemId}`,
@@ -9165,6 +9192,9 @@ export class SuperAgentConversations {
           finishedAt,
           durationMs: typeof item.durationMs === 'number' ? item.durationMs : Math.max(0, finishedAt - startedAt),
         };
+        if (ok) {
+          this.noteToolIntent(active, ev);
+        }
         this.pushMessage(active, {
           id: `tool:${itemId}`,
           role: 'tool',
@@ -9213,6 +9243,9 @@ export class SuperAgentConversations {
           finishedAt,
           durationMs: Math.max(0, finishedAt - startedAt),
         };
+        if (ok) {
+          this.noteToolIntent(active, ev);
+        }
         this.pushMessage(active, {
           id: `tool:${itemId}`,
           role: 'tool',
@@ -9256,6 +9289,9 @@ export class SuperAgentConversations {
           finishedAt,
           durationMs: typeof item.durationMs === 'number' ? item.durationMs : Math.max(0, finishedAt - startedAt),
         };
+        if (ok) {
+          this.noteToolIntent(active, ev, toolArgs);
+        }
         const msgId = `tool:${itemId}`;
         this.pushMessage(active, {
           id: msgId,
@@ -10971,7 +11007,6 @@ export class SuperAgentConversations {
         if (gameAction === 'present') {
           active.touchedGameIds ??= new Set();
           active.touchedGameIds.add(gameId);
-          active.chat.intent = 'game';
           const games = gameProjectsFor(this.store.directory);
           let gameValidationFailed = false;
           let promotedToReady = false;
@@ -10993,6 +11028,7 @@ export class SuperAgentConversations {
           }
           if (isPendingPilotDelivery) {
             (active.mutatedGameIds ??= new Set()).add(gameId);
+            active.chat.intent = 'game';
             const resolvedCurrent = current ?? gameCard;
             const currentReady = promotedToReady || resolvedCurrent.status === 'ready' || resolvedCurrent.status === 'published';
             if (!gameValidationFailed && currentReady) {
@@ -11064,7 +11100,9 @@ export class SuperAgentConversations {
           active.mutatedGameIds ??= new Set();
           active.mutatedGameIds.add(gameId);
         }
-        active.chat.intent = 'game';
+        if (isMutatingGameTool) {
+          active.chat.intent = 'game';
+        }
 
         let wroteRunnableCode = false;
         if (gameAction === 'write_files') {
@@ -11531,7 +11569,7 @@ export class SuperAgentConversations {
         ? 'cancelled'
         : 'completed';
     const rawIntent = active.chat.intent;
-    const safeIntent = rawIntent && knownSuperAgentIntents.has(rawIntent) ? rawIntent : 'other';
+    const safeIntent = trackingSafeSuperAgentIntent(rawIntent);
     const turnUsage = active.turnUsage ?? active.chat.lastTurnUsage;
     const inputTokens = sanitizeSuperAgentTokenCount(turnUsage?.inputTokens);
     const cachedInputTokens = sanitizeSuperAgentTokenCount(turnUsage?.cachedInputTokens);
@@ -11713,7 +11751,7 @@ export class SuperAgentConversations {
         engine: safeEngine,
         ...(safeModelId ? { model_id: safeModelId } : {}),
         permission_mode: active.chat.permissionMode === 'auto' ? 'auto' : 'on-request',
-        intent: safeIntent as 'chat' | 'coding' | 'design' | 'research' | 'visualization' | 'image' | 'video' | 'audio' | 'game' | 'website' | 'slides' | 'brand' | 'other',
+        intent: safeIntent,
         outcome: turnOutcome,
         duration_ms: Math.min(86_400_000, active.chat.lastTurnDurationMs ?? 0),
         tool_call_count: turnToolCallCount,
@@ -12058,8 +12096,7 @@ export class SuperAgentConversations {
       const rawEngine = (chat?.engine || 'unknown').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
       const safeEngine = slug.test(rawEngine) ? rawEngine : 'other';
       const safeModelId = typeof chat?.model === 'string' && modelId.test(chat.model) ? chat.model : undefined;
-      const safeIntent = (chat?.intent && knownSuperAgentIntents.has(chat.intent) ? chat.intent : 'other') as
-        'chat' | 'coding' | 'design' | 'research' | 'visualization' | 'image' | 'video' | 'audio' | 'game' | 'website' | 'slides' | 'brand' | 'other';
+      const safeIntent = trackingSafeSuperAgentIntent(chat?.intent);
       const rawArtifactKind = typeof raw?.artifactKind === 'string' && raw.artifactKind.trim()
         ? raw.artifactKind.trim()
         : [...(chat?.artifacts ?? [])].reverse().find(a => a.kind !== 'web')?.kind ?? chat?.artifacts.at(-1)?.kind;

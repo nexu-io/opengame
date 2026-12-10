@@ -7,7 +7,7 @@ import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider } from '../i18n/I18n';
 import { persistGameCopy, resetGameSkinsForTest } from '../motion/game/gameSkins';
 import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
-import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { ArtifactDeliverableCard, artifactDeliverableMeta } from './ArtifactDeliverableCard';
 import { SupportingAssetsSection } from './SupportingAssetsSection';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublish/gamePublishStore';
 
@@ -1041,5 +1041,56 @@ describe('ArtifactDeliverableCard', () => {
     });
     cardV1.container.remove();
     cardV2.container.remove();
+  });
+
+  it('distinguishes deck, document, and poster design-project badges and export options', async () => {
+    const deckArtifact: SuperAgentArtifact = {
+      id: 'design:d-deck',
+      kind: 'design-project',
+      title: 'Q3 Deck',
+      scenario: 'deck',
+      projectId: 'd-deck',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const docArtifact: SuperAgentArtifact = {
+      id: 'design:d-doc',
+      kind: 'design-project',
+      title: 'Q3 Report',
+      scenario: 'document',
+      projectId: 'd-doc',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const posterArtifact: SuperAgentArtifact = {
+      id: 'design:d-poster',
+      kind: 'design-project',
+      title: 'Launch Poster',
+      scenario: 'poster',
+      projectId: 'd-poster',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    expect(artifactDeliverableMeta(deckArtifact)).toMatchObject({ icon: 'slideshow-line', typeLabel: 'Slide deck' });
+    expect(artifactDeliverableMeta(docArtifact)).toMatchObject({ icon: 'file-text-line', typeLabel: 'Document' });
+    expect(artifactDeliverableMeta(posterArtifact)).toMatchObject({ icon: 'file-image-line', typeLabel: 'Poster' });
+
+    const openExportMenuLabels = async (artifact: SuperAgentArtifact) => {
+      const { container, root } = renderCard(artifact);
+      await flush();
+      const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+        .find(btn => btn.textContent?.includes('Export'))!;
+      await act(async () => exportBtn.click());
+      await flush();
+      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? '');
+      act(() => root.unmount());
+      container.remove();
+      return labels;
+    };
+
+    expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export PDF', 'Export PPTX', 'Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(docArtifact)).toEqual(['Export PDF', 'Export HTML', 'Export ZIP']);
+    expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export PNG', 'Export PDF', 'Export HTML', 'Export ZIP']);
   });
 });

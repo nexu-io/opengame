@@ -27,7 +27,8 @@ export function selectModelForHub(
   );
   const freeHosted = hubId === 'nano-banana-3' && (
     !providers.length || providers.some(provider => provider.id === 'opendesign'
-      && provider.credentialSource === 'environment' && (provider.plan === 'free' || provider.plan === 'go' || (provider.mediaEntitlement === 'unknown' && !provider.signupGrantState)))
+      && provider.credentialSource === 'environment' && (provider.plan === 'free' || provider.plan === 'go'
+        || (provider.mediaEntitlement === 'unknown' && (!provider.signupGrantState || provider.signupGrantState === 'unknown'))))
   );
   const matches = models.filter(model =>
     (!scene || supportsScene(model, scene))

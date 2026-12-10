@@ -2,7 +2,7 @@ import { CLOUD_API_PREFIX } from './api-paths.ts';
 import type { AudioKind } from './audio-kind.ts';
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
-import { findDesignScenario, type DesignScenarioId } from './design-project.ts';
+import { designScenarios, findDesignScenario, isDesignScenario, type DesignScenarioId } from './design-project.ts';
 import type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary } from './external-mcp-origin.ts';
 import { isGameCatalogListId } from './game-tools.ts';
 import type { SuperAgentTuningCard } from './game-tuning.ts';
@@ -14,21 +14,15 @@ export type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTa
 
 export const SUPER_AGENT_API = `${CLOUD_API_PREFIX}/super-agent`;
 
-export const SUPER_AGENT_DESIGN_MODULES = [
-  'image',
-  'prototype',
-  'mobile-app',
-  'deck',
-  'document',
-  'web-clone',
-  'live-artifact',
-  'webgl',
-] as const;
-
 export type SuperAgentDesignModuleId = DesignScenarioId | 'image';
 
+export const SUPER_AGENT_DESIGN_MODULES: readonly SuperAgentDesignModuleId[] = [
+  'image',
+  ...designScenarios.map(scenario => scenario.id),
+];
+
 export function isSuperAgentDesignModule(value: unknown): value is SuperAgentDesignModuleId {
-  return typeof value === 'string' && (SUPER_AGENT_DESIGN_MODULES as readonly string[]).includes(value);
+  return value === 'image' || isDesignScenario(value);
 }
 
 /**
@@ -668,7 +662,85 @@ export type SuperAgentIntent =
   | 'game'
   | 'website'
   | 'slides'
+  | 'document'
+  | 'poster'
   | 'brand';
+
+export const SUPER_AGENT_INTENTS: readonly SuperAgentIntent[] = [
+  'chat',
+  'coding',
+  'design',
+  'research',
+  'visualization',
+  'image',
+  'video',
+  'audio',
+  'game',
+  'website',
+  'slides',
+  'document',
+  'poster',
+  'brand',
+];
+
+const SUPER_AGENT_INTENT_SET = new Set<string>(SUPER_AGENT_INTENTS);
+
+export function normalizeSuperAgentIntent(value: unknown): SuperAgentIntent | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (SUPER_AGENT_INTENT_SET.has(normalized)) return normalized as SuperAgentIntent;
+  switch (normalized) {
+    case 'deck':
+    case 'slide':
+    case 'slide-deck':
+    case 'slidedeck':
+    case 'ppt':
+    case 'pptx':
+    case 'presentation':
+      return 'slides';
+    case 'doc':
+    case 'docs':
+      return 'document';
+    case 'motion':
+    case 'media':
+      return 'video';
+    case 'prototype':
+    case 'web':
+    case 'web-clone':
+    case 'mobile-app':
+    case 'live-artifact':
+    case 'webgl':
+      return 'website';
+    default:
+      return undefined;
+  }
+}
+
+export function designScenarioToSuperAgentIntent(scenario: unknown): SuperAgentIntent | undefined {
+  if (typeof scenario !== 'string') return undefined;
+  const normalized = scenario.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (
+    normalized === 'deck'
+    || normalized === 'slides'
+    || normalized === 'slide'
+    || normalized === 'slide-deck'
+    || normalized === 'slidedeck'
+    || normalized === 'ppt'
+    || normalized === 'pptx'
+    || normalized === 'presentation'
+  ) {
+    return 'slides';
+  }
+  if (normalized === 'document' || normalized === 'doc' || normalized === 'docs') {
+    return 'document';
+  }
+  if (normalized === 'poster') {
+    return 'poster';
+  }
+  return 'website';
+}
 
 export type SuperAgentModeId =
   | 'coding'
@@ -932,14 +1004,20 @@ export type SuperAgentChatSummary = {
 export function superAgentChatPresentation(chat: SuperAgentChat): Pick<SuperAgentChatSummary, 'intent' | 'designScenario' | 'isGeneratedVideo'> {
   const prompt = chat.messages.find(message => message.role === 'user');
   const mode = prompt?.contextTags?.find(tag => tag.kind === 'mode');
-  if (mode?.icon === 'book-open-line') return { intent: 'research' };
-  if (mode?.icon === 'bar-chart-box-line') return { intent: 'visualization' };
-
-  const primaryArtifact = [...chat.artifacts].reverse().find(item => PRIMARY_PROJECT_ARTIFACT_KINDS.has(item.kind));
+  const primaryArtifact = latestPrimaryProjectArtifact(chat.artifacts);
   const primaryArtifactIntent = primaryArtifact ? artifactToSuperAgentIntent(primaryArtifact) : undefined;
-  let intent = chat.intent;
+  if (mode?.icon === 'book-open-line' && (!primaryArtifact || primaryArtifact.kind === 'design-project')) {
+    return { intent: 'research' };
+  }
+  if (mode?.icon === 'bar-chart-box-line' && (!primaryArtifact || primaryArtifact.kind === 'design-project')) {
+    return { intent: 'visualization' };
+  }
+
+  let intent = normalizeSuperAgentIntent(chat.intent) ?? chat.intent;
   if (primaryArtifactIntent) {
-    intent = primaryArtifactIntent;
+    if (!(primaryArtifact?.kind === 'design-project' && (intent === 'research' || intent === 'visualization'))) {
+      intent = primaryArtifactIntent;
+    }
   } else if (!intent || intent === 'audio' || intent === 'image') {
     if (chat.projectKind === 'game') {
       intent = 'game';
@@ -958,7 +1036,17 @@ export function superAgentChatPresentation(chat: SuperAgentChat): Pick<SuperAgen
   if (intent === 'video') {
     return { intent, ...(isSuperAgentGeneratedVideo(chat) ? { isGeneratedVideo: true } : {}) };
   }
-  if (intent && intent !== 'chat' && intent !== 'design' && intent !== 'website' && intent !== 'slides') return { intent };
+  if (
+    intent
+    && intent !== 'chat'
+    && intent !== 'design'
+    && intent !== 'website'
+    && intent !== 'slides'
+    && intent !== 'document'
+    && intent !== 'poster'
+  ) {
+    return { intent };
+  }
 
   const projects = chat.artifacts.filter(item => item.kind === 'design-project' && findDesignScenario(item.scenario));
   const project = projects.find(item => item.id === chat.activeArtifactId) ?? projects.at(-1);
@@ -1129,7 +1217,15 @@ export function resolveStructuredToolEventMeta(
         return { domain: 'media', operation: action || 'read', readOnly: true, progressKey: `asset_read:${action || 'read'}`, healKey: `asset_read:${action || 'read'}` };
       case 'opendesign_verify': {
         const op = verifier || 'verify';
-        return { domain: studio || (['validate', 'playtest', 'simulate'].includes(op) ? 'game' : op === 'lint' ? 'motion' : 'design'), operation: op, readOnly: true, progressKey: `verify:${op}`, healKey: `verify:${op}` };
+        const inferredDomain = studio
+          || (['validate', 'playtest', 'simulate', 'compliance'].includes(op)
+            ? 'game'
+            : ['lint', 'info'].includes(op)
+              ? 'motion'
+              : verifier === 'check' || verifier === 'verify'
+                ? 'design'
+                : 'workspace');
+        return { domain: inferredDomain, operation: op, readOnly: true, progressKey: `verify:${op}`, healKey: `verify:${op}` };
       }
       case 'opendesign_project_write':
         return { domain: studio || 'workspace', operation: action || 'write', readOnly: false, progressKey: `project_write:${action || 'write'}`, healKey: `project_write:${studio || 'any'}:${action || 'write'}` };
@@ -1142,6 +1238,8 @@ export function resolveStructuredToolEventMeta(
         const effectiveArgs = normalizedActionArgs && typeof normalizedActionArgs === 'object' && !Array.isArray(normalizedActionArgs)
           ? normalizedActionArgs as Record<string, unknown>
           : args;
+        const effectiveStudio = typeof effectiveArgs.studio === 'string' ? effectiveArgs.studio : studio;
+        const effectiveAction = typeof effectiveArgs.action === 'string' ? effectiveArgs.action : action;
         const params = effectiveArgs.params && typeof effectiveArgs.params === 'object' && !Array.isArray(effectiveArgs.params)
           ? effectiveArgs.params as Record<string, unknown>
           : {};
@@ -1149,14 +1247,39 @@ export function resolveStructuredToolEventMeta(
           ? params.subAction
           : typeof params.action === 'string'
             ? params.action
-            : '';
-        const inferredSub = !explicitSub && studio === 'game' && action === 'tune'
+            : typeof params.command === 'string'
+              ? params.command
+              : '';
+        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio) && effectiveAction === 'tune'
           ? (inferGameTuneSubAction(params) ?? '')
           : '';
         const sub = explicitSub || inferredSub;
-        const readOnly = action === 'open_in' || (action === 'trailer' && sub === 'status') || (action === 'tune' && sub === 'get') || (action === 'comments' && sub === 'list');
-        const op = sub ? `${action}:${sub}` : action || 'action';
-        return { domain: studio || (['capture_cover', 'trailer', 'tune'].includes(action) ? 'game' : action === 'comments' ? 'design' : 'motion'), operation: op, readOnly, progressKey: `studio_action:${action || 'action'}`, healKey: `studio_action:${op}` };
+        const readOnly =
+          effectiveAction === 'open_in'
+          || effectiveAction === 'search_game_props'
+          || (effectiveAction === 'trailer' && sub === 'status')
+          || (effectiveAction === 'tune' && sub === 'get')
+          || (effectiveAction === 'customize' && sub === 'get')
+          || (effectiveAction === 'comments' && sub === 'list')
+          || (effectiveAction === 'captions' && ['get', 'list', 'caption_tracks', 'caption_export'].includes(sub));
+        const op = sub ? `${effectiveAction}:${sub}` : effectiveAction || 'action';
+        const format = typeof params.format === 'string' ? params.format.toLowerCase() : '';
+        // Never default studio-less studio actions to 'motion'; infer only unambiguous actions.
+        const inferredDomain = effectiveStudio
+          || (['capture_cover', 'trailer', 'tune', 'customize', 'search_game_props', 'import_game_prop'].includes(effectiveAction)
+            ? 'game'
+            : effectiveAction === 'comments' || effectiveAction === 'open_in'
+              ? 'design'
+              : ['canvas', 'captions', 'work_round', 'archive'].includes(effectiveAction)
+                ? 'motion'
+                : effectiveAction === 'export'
+                  ? (['request', 'cancel', 'record_review'].includes(sub)
+                    ? 'motion'
+                    : ['pdf', 'pptx', 'png', 'html', 'open-design'].includes(format)
+                      ? 'design'
+                      : 'workspace')
+                  : 'workspace');
+        return { domain: inferredDomain, operation: op, readOnly, progressKey: `studio_action:${effectiveAction || 'action'}`, healKey: `studio_action:${op}` };
       }
       case 'opendesign_capability_run':
         return { domain: 'media', operation: typeof args.capabilityId === 'string' ? args.capabilityId : 'run', readOnly: args.dryRun === true, progressKey: 'capability_run', healKey: `capability_run:${typeof args.capabilityId === 'string' ? args.capabilityId : 'model'}` };
@@ -1201,7 +1324,9 @@ export function resolveStructuredToolEventMeta(
   if (canonical === 'openmotion_game_playtest') return { domain: 'game', operation: 'playtest', readOnly: true, progressKey: 'verify:playtest', healKey: 'verify:playtest' };
   if (canonical.startsWith('openmotion_game_')) {
     const op = canonical.slice(16);
-    const readOnly = op === 'get' || op === 'read_file' || op === 'community' || (op === 'wechat' && action === 'status') || (op === 'trailer' && action === 'status') || (op === 'tune' && action === 'get');
+    const readOnly = op === 'get' || op === 'read_file' || op === 'community' || op === 'compliance_audit' || op === 'search_game_props'
+      || (op === 'wechat' && action === 'status') || (op === 'trailer' && action === 'status')
+      || (op === 'tune' && action === 'get') || (op === 'customize' && action === 'get');
     return { domain: 'game', operation: op, readOnly, progressKey: `game:${op}`, healKey: `game:${op}` };
   }
   if (canonical === 'openmotion_design_verify') return { domain: 'design', operation: 'verify', readOnly: true, progressKey: 'verify:verify', healKey: 'verify:verify' };
@@ -2145,7 +2270,7 @@ export function classifySuperAgentTool(
   };
 }
 
-export function modeToSuperAgentIntent(mode?: SuperAgentModeId): SuperAgentIntent | undefined {
+export function modeToSuperAgentIntent(mode?: SuperAgentModeId | SuperAgentIntent): SuperAgentIntent | undefined {
   switch (mode) {
     case 'coding':
       return 'coding';
@@ -2167,10 +2292,13 @@ export function modeToSuperAgentIntent(mode?: SuperAgentModeId): SuperAgentInten
     case 'website':
       return 'website';
     case 'deck':
-    case 'document':
       return 'slides';
+    case 'document':
+      return 'document';
+    case 'poster':
+      return 'poster';
     default:
-      return undefined;
+      return normalizeSuperAgentIntent(mode);
   }
 }
 
@@ -2191,7 +2319,7 @@ export function artifactToSuperAgentIntent(
     case 'brand-kit':
       return 'brand';
     case 'design-project':
-      return artifact.scenario === 'deck' || artifact.scenario === 'document' ? 'slides' : 'website';
+      return designScenarioToSuperAgentIntent(artifact.scenario) ?? 'website';
     default:
       return undefined;
   }
@@ -2212,7 +2340,9 @@ export function detectIntentFromPrompt(
 ): SuperAgentIntent {
   const source = (text || '').trim();
   if (/^\[Mode:\s*Design Studio\s*·\s*Image Artwork/i.test(source)) return 'image';
-  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*(?:Slide deck|Document)\b/i.test(source)) return 'slides';
+  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*Slide deck\b/i.test(source)) return 'slides';
+  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*Document\b/i.test(source)) return 'document';
+  if (/^\[Mode:\s*Design Studio\s*·\s*HTML Design\s*\|\s*Module:\s*Poster\b/i.test(source)) return 'poster';
   if (/^\[Mode:\s*Design Studio\b/i.test(source)) return 'design';
   if (/^\[Mode:\s*Research a topic\b/i.test(source)) return 'research';
   if (/^\[Mode:\s*Visualization\b/i.test(source)) return 'visualization';
@@ -2224,6 +2354,8 @@ export function detectIntentFromPrompt(
   if (/^\[Mode:\s*HTML Game/i.test(source)) return 'game';
   if (/^\[Mode:\s*Website & App/i.test(source)) return 'website';
   if (/^\[Mode:\s*Slides & Docs/i.test(source)) return 'slides';
+  if (/^\[Mode:\s*Document\b/i.test(source)) return 'document';
+  if (/^\[Mode:\s*Poster\b/i.test(source)) return 'poster';
 
   // Explicit OpenMotion / OpenDesign tool names or attached game projects always map to their creative domain first
   if (
@@ -2280,7 +2412,7 @@ export function detectIntentFromPrompt(
     if (first.modality === 'audio') return 'audio';
     if (first.kind === 'brand-kit') return 'brand';
     if (first.kind === 'design-project' || first.kind === 'design-template') {
-      return first.scenario === 'deck' || first.scenario === 'document' ? 'slides' : 'website';
+      return designScenarioToSuperAgentIntent(first.scenario) ?? 'website';
     }
   }
 
@@ -2299,11 +2431,147 @@ const PRIMARY_PROJECT_INTENTS = new Set<SuperAgentIntent>([
   'design',
   'website',
   'slides',
+  'document',
+  'poster',
   'coding',
   'research',
   'visualization',
   'brand',
 ]);
+
+function latestPrimaryProjectArtifact(
+  artifacts: readonly SuperAgentArtifact[],
+): SuperAgentArtifact | undefined {
+  let best: SuperAgentArtifact | undefined;
+  let bestTime = -1;
+  for (const artifact of artifacts) {
+    if (!PRIMARY_PROJECT_ARTIFACT_KINDS.has(artifact.kind)) continue;
+    const ts = Math.max(artifact.presentedAt ?? 0, artifact.updatedAt ?? 0, artifact.createdAt ?? 0);
+    if (!best || ts >= bestTime) {
+      best = artifact;
+      bestTime = ts;
+    }
+  }
+  return best;
+}
+
+const NON_MUTATING_PROJECT_WRITE_ACTIONS = new Set([
+  'archive',
+  'trash',
+  'delete',
+  'remove',
+  'list',
+  'get',
+  'versions',
+]);
+
+const NON_MUTATING_STUDIO_ACTIONS = new Set([
+  'action',
+  'open_in',
+  'search_game_props',
+  'archive',
+]);
+
+/**
+ * Resolve a session intent from a completed, write-class project-mutating tool event.
+ * Running, failed, read-only, and non-project-mutating tool calls always return `undefined`.
+ */
+export function resolveProjectMutationIntentFromTool(
+  ev: Pick<SuperAgentToolEvent, 'tool' | 'category' | 'domain' | 'operation' | 'readOnly' | 'status'>,
+  args?: Record<string, unknown>,
+): SuperAgentIntent | undefined {
+  if (ev.status === 'running' || ev.status === 'failed') return undefined;
+  if (ev.readOnly === true) return undefined;
+
+  const clean = normalizeOpenMotionToolName((ev.tool || '').trim());
+  if (!clean) return undefined;
+
+  const isOpenDesignTool = clean.startsWith('opendesign_') || clean.startsWith('openmotion_') || clean.startsWith('motion_');
+  if (!isOpenDesignTool) return undefined;
+
+  const semantics = resolveStructuredToolEventMeta(clean, args ?? {});
+  if (args && semantics.readOnly) return undefined;
+  const domain = args ? semantics.domain : (ev.domain ?? semantics.domain);
+  const operation = (args ? semantics.operation : (ev.operation ?? semantics.operation)) || '';
+  const baseOp = operation.split(':')[0] || '';
+
+  if (clean.startsWith('opendesign_')) {
+    if (
+      clean === 'opendesign_discover'
+      || clean === 'opendesign_catalog'
+      || clean === 'opendesign_project_read'
+      || clean === 'opendesign_file_read'
+      || clean === 'opendesign_asset_read'
+      || clean === 'opendesign_verify'
+      || clean === 'opendesign_job_read'
+      || clean === 'opendesign_job_write'
+      || clean === 'opendesign_present'
+      || clean === 'opendesign_asset_write'
+      || clean === 'opendesign_capability_run'
+    ) {
+      return undefined;
+    }
+    if (clean === 'opendesign_project_write') {
+      if (NON_MUTATING_PROJECT_WRITE_ACTIONS.has(baseOp)) return undefined;
+    } else if (clean === 'opendesign_file_write') {
+      // Write-class project file mutation for an explicit studio.
+    } else if (clean === 'opendesign_studio_action') {
+      if (NON_MUTATING_STUDIO_ACTIONS.has(baseOp)) return undefined;
+      if (
+        (baseOp === 'trailer' && operation === 'trailer:status')
+        || (baseOp === 'tune' && operation === 'tune:get')
+        || (baseOp === 'customize' && operation === 'customize:get')
+        || (baseOp === 'comments' && operation === 'comments:list')
+        || (baseOp === 'captions' && ['captions:get', 'captions:list', 'captions:caption_tracks', 'captions:caption_export'].includes(operation))
+      ) {
+        return undefined;
+      }
+    } else if (clean === 'opendesign_publish') {
+      if (baseOp === 'status' || baseOp === 'deploy_status' || baseOp === 'list') return undefined;
+    } else {
+      return undefined;
+    }
+
+    if (domain === 'game') return 'game';
+    if (domain === 'motion') return 'video';
+    if (domain === 'design') return designScenarioToSuperAgentIntent(args?.scenario) ?? 'website';
+    return undefined;
+  }
+
+  // Legacy openmotion_* / motion_* tools
+  const canonical = clean.replace(/^motion_/, 'openmotion_');
+  const subOp = typeof args?.action === 'string'
+    ? args.action
+    : (operation.includes(':') ? operation.split(':')[1] : operation);
+  if (canonical.startsWith('openmotion_game_')) {
+    const op = canonical.slice(16);
+    const readOnlyGame = op === 'get' || op === 'read_file' || op === 'validate' || op === 'simulate' || op === 'playtest'
+      || op === 'community' || op === 'compliance_audit' || op === 'search_game_props'
+      || (op === 'wechat' && subOp === 'status')
+      || (op === 'trailer' && subOp === 'status')
+      || (op === 'tune' && subOp === 'get')
+      || (op === 'customize' && subOp === 'get');
+    return readOnlyGame ? undefined : 'game';
+  }
+  if (canonical.startsWith('openmotion_design_')) {
+    const op = canonical.slice(18);
+    const readOnlyDesign = op === 'catalog' || op === 'verify'
+      || (op === 'edit' && (subOp === 'read_file' || subOp === 'list_versions'))
+      || (op === 'project' && (subOp === 'list' || subOp === 'get' || subOp === 'deploy_status' || subOp === 'open' || subOp === 'trash'))
+      || (op === 'comments' && subOp === 'list');
+    return readOnlyDesign ? undefined : (designScenarioToSuperAgentIntent(args?.scenario) ?? 'website');
+  }
+  if (
+    canonical === 'openmotion_create_project'
+    || canonical === 'openmotion_edit_project'
+    || canonical === 'openmotion_export_request'
+    || canonical === 'openmotion_restore_version'
+    || canonical === 'openmotion_import_assets'
+  ) {
+    return 'video';
+  }
+  return undefined;
+}
 
 export function resolveArtifactChatIntent(
   currentIntent: SuperAgentIntent | undefined,
@@ -2326,15 +2594,22 @@ export function resolveArtifactChatIntent(
 export function inferSuperAgentIntent(
   chat: Pick<SuperAgentChat, 'intent' | 'artifacts' | 'messages' | 'title'>,
 ): SuperAgentIntent {
+  const normalizedChatIntent = normalizeSuperAgentIntent(chat.intent) ?? chat.intent;
   const artifacts = chat.artifacts ?? [];
-  const primaryProjectArtifact = [...artifacts].reverse().find(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind));
+  const primaryProjectArtifact = latestPrimaryProjectArtifact(artifacts);
   if (primaryProjectArtifact) {
+    if (
+      primaryProjectArtifact.kind === 'design-project'
+      && (normalizedChatIntent === 'research' || normalizedChatIntent === 'visualization')
+    ) {
+      return normalizedChatIntent;
+    }
     const fromPrimary = artifactToSuperAgentIntent(primaryProjectArtifact);
     if (fromPrimary) return fromPrimary;
   }
 
-  if (chat.intent && (PRIMARY_PROJECT_INTENTS.has(chat.intent) || chat.intent === 'video')) {
-    return chat.intent;
+  if (normalizedChatIntent && (PRIMARY_PROJECT_INTENTS.has(normalizedChatIntent) || normalizedChatIntent === 'video')) {
+    return normalizedChatIntent;
   }
 
   if (artifacts.length > 0) {
@@ -2343,35 +2618,37 @@ export function inferSuperAgentIntent(
     if (fromArtifact) return fromArtifact;
   }
 
-  if (chat.intent && chat.intent !== 'chat') {
-    return chat.intent;
+  if (normalizedChatIntent && normalizedChatIntent !== 'chat') {
+    return normalizedChatIntent;
   }
 
   let sawCodingTool = false;
-  for (const msg of chat.messages ?? []) {
+  const messages = chat.messages ?? [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
     if (msg.role !== 'tool' || !msg.toolEvent) continue;
-    const rawTool = normalizeOpenMotionToolName(msg.toolEvent.tool);
-    if (rawTool.startsWith('openmotion_game_') || msg.toolEvent.domain === 'game') return 'game';
-    if (rawTool.startsWith('openmotion_design_') || msg.toolEvent.domain === 'design') return 'website';
+    const ev = msg.toolEvent;
+    if (ev.status === 'running' || ev.status === 'failed') continue;
+    const mutatedIntent = resolveProjectMutationIntentFromTool(ev);
+    if (mutatedIntent) return mutatedIntent;
+    const rawTool = normalizeOpenMotionToolName(ev.tool);
     if (
-      rawTool === 'openmotion_create_project'
-      || rawTool === 'openmotion_edit_project'
-      || rawTool === 'openmotion_export_request'
-      || msg.toolEvent.domain === 'motion'
+      !rawTool.startsWith('openmotion_')
+      && !rawTool.startsWith('opendesign_')
+      && !rawTool.startsWith('motion_')
+      && ev.category
+      && CODING_TOOL_CATEGORIES.has(ev.category)
     ) {
-      return 'video';
-    }
-    if (!rawTool.startsWith('openmotion_') && !rawTool.startsWith('opendesign_') && msg.toolEvent.category && CODING_TOOL_CATEGORIES.has(msg.toolEvent.category)) {
       sawCodingTool = true;
     }
   }
   if (sawCodingTool) return 'coding';
 
-  const firstUser = (chat.messages ?? []).find(m => m.role === 'user');
+  const firstUser = messages.find(m => m.role === 'user');
   if (firstUser) {
     return detectIntentFromPrompt(firstUser.text, firstUser.attachments);
   }
-  return chat.intent ?? 'chat';
+  return normalizedChatIntent ?? 'chat';
 }
 
 const GENERIC_TITLES = new Set([
@@ -2500,7 +2777,11 @@ export function superAgentIntentMeta(
 } {
   const scenario = findDesignScenario(designScenario);
   if (scenario) {
-    const tone = scenario.id === 'deck' || scenario.id === 'document' ? 'audio' : 'agent';
+    const tone = scenario.id === 'deck' || scenario.id === 'document'
+      ? 'audio'
+      : (scenario.id as string) === 'poster'
+        ? 'image'
+        : 'agent';
     return { icon: scenario.icon, tone, label: scenario.label };
   }
   switch (intent) {
@@ -2526,6 +2807,10 @@ export function superAgentIntentMeta(
       return { icon: 'layout-line', tone: 'agent', label: 'Website & App' };
     case 'slides':
       return { icon: 'slideshow-line', tone: 'audio', label: 'Slides & Docs' };
+    case 'document':
+      return { icon: 'file-text-line', tone: 'audio', label: 'Document' };
+    case 'poster':
+      return { icon: 'file-image-line', tone: 'image', label: 'Poster' };
     case 'brand':
       return { icon: 'brush-line', tone: 'image', label: 'Brand Kit' };
     case 'chat':

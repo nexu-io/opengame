@@ -776,7 +776,8 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(modeToSuperAgentIntent('visualization'), 'visualization');
   assert.equal(modeToSuperAgentIntent('motion'), 'video');
   assert.equal(modeToSuperAgentIntent('deck'), 'slides');
-  assert.equal(modeToSuperAgentIntent('document'), 'slides');
+  assert.equal(modeToSuperAgentIntent('document'), 'document');
+  assert.equal(modeToSuperAgentIntent('poster'), 'poster');
 
   assert.equal(detectIntentFromPrompt('Fix the bug in dashboard.tsx'), 'coding');
   assert.equal(detectIntentFromPrompt('帮我写个单元测试检查 parser.ts'), 'coding');
@@ -785,7 +786,8 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(detectIntentFromPrompt('[Mode: Visualization | Visual type: KPI Dashboard] Build telemetry view'), 'visualization');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Prototype] Create a fintech landing page'), 'design');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Slide deck] Create a 6-slide deck'), 'slides');
-  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Document] Write an annual report'), 'slides');
+  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Document] Write an annual report'), 'document');
+  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Poster] Design an event poster'), 'poster');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · Image Artwork] Generate a neon hero banner'), 'image');
   assert.equal(detectIntentFromPrompt('Build a retro arcade shooter game'), 'game');
   assert.equal(detectIntentFromPrompt('帮我写一个贪吃蛇小游戏'), 'game');

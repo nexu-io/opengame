@@ -19,7 +19,7 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     const l2 = buildCloudHostEnvironment();
     const full = buildPilotInstructions();
 
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 20);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 21);
     assert.equal(l1, buildSharedBusinessInstructions());
     assert.ok(l1.length <= BUSINESS_INSTRUCTIONS_MAX_CHARS, `Expected L1 <= ${BUSINESS_INSTRUCTIONS_MAX_CHARS} chars, got ${l1.length}`);
     assert.ok(l1.startsWith('<business_instructions>\n'));
@@ -142,5 +142,21 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.doesNotMatch(full, /Do not make 3D models or video/i);
     assert.doesNotMatch(full, /Do not make a trailer or other video/i);
     assert.doesNotMatch(full, /opendesign_file_write/);
+  });
+
+  it('treats any non-super-agent <entry_mode> as a default prior while honoring explicit cross-mode prompts (OPEND-6587)', () => {
+    const l1 = buildBusinessInstructions();
+    const l2 = buildCloudHostEnvironment();
+
+    // Brief/ambiguous prompt inherits any selected non-super-agent entry mode as default prior
+    assert.match(l1, /inherit any non-`super-agent` `<entry_mode>` as the default prior/i);
+    assert.match(l1, /Treat `<entry_mode>` and UI selections.*default prior for brief\/ambiguous prompts/i);
+    // Explicit cross-mode request in user prompt takes precedence over <entry_mode> (never a hard lock)
+    assert.match(l1, /explicit category in the prompt wins immediately—even over `<entry_mode>`/i);
+    assert.match(l1, /never a hard lock over an explicit request for another category/i);
+    // Documents and design scenarios are first-class across L1 and Cloud L2
+    assert.match(l1, /documents, interactive prototypes/);
+    assert.match(l2, /slide decks, documents, prototypes, and HTML posters/);
+    assert.match(l2, /`deck`, `document`, `poster`, `prototype`/);
   });
 });

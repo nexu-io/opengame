@@ -763,6 +763,8 @@ export function getModeComposerPlaceholder(
         return t('Describe the slide deck topic, key narrative, and slide count…');
       case 'document':
         return t('Describe the document, resume, or visual report you want to create…');
+      case 'poster':
+        return t('Describe the promotional poster, key visual, or social card layout you want to design…');
       case 'web-clone':
         return t('Paste a website URL or describe the page layout you want to rebuild in editable HTML…');
       case 'live-artifact':

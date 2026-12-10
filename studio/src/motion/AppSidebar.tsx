@@ -587,7 +587,13 @@ export function resolveActiveStudioContext({
   if (motionActive) return 'motion';
   if (designActive) return 'design';
   if (activeChatIntent === 'game') return 'game';
-  if (activeChatIntent === 'design' || activeChatIntent === 'website' || activeChatIntent === 'slides') return 'design';
+  if (
+    activeChatIntent === 'design'
+    || activeChatIntent === 'website'
+    || activeChatIntent === 'slides'
+    || activeChatIntent === 'document'
+    || activeChatIntent === 'poster'
+  ) return 'design';
   if (activeChatIntent === 'video') return 'motion';
   return null;
 }

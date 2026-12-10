@@ -585,7 +585,7 @@ it('switches studios and restores a scene through history while retaining the ed
   const designPage = container.querySelector('.om-design-template-page')!;
   expect(designPage.querySelector('.om-studio-landing-hero + section h2')?.textContent).toBe('Design templates');
   const categories = [...designPage.querySelectorAll('nav button')].map(node => node.textContent);
-  expect(categories).toEqual(['Prototype', 'Mobile App', 'Slide deck', 'Document', 'Website clone', 'Live artifact', 'WebGL']);
+  expect(categories).toEqual(['Prototype', 'Mobile App', 'Slide deck', 'Document', 'Poster', 'Website clone', 'Live artifact', 'WebGL']);
   await click('Design prototype fixture');
   expect(document.querySelector('[role="dialog"][aria-label="Design prototype fixture"]')?.classList.contains('om-design-tpl-detail-popup')).toBe(true);
   await click('Close');

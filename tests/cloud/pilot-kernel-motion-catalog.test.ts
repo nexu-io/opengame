@@ -125,7 +125,22 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     assert.equal(singleScenario.scenario.id, 'deck');
     assert.ok(singleScenario.scenario.guide.length > 50);
 
+    const posterScenario = await callCatalog({ studio: 'design', kind: 'scenarios', action: 'get', id: 'poster' });
+    assert.equal(posterScenario.scenario.id, 'poster');
+    assert.ok(posterScenario.scenario.guide.length > 200);
+
+    const documentScenario = await callCatalog({ studio: 'design', kind: 'scenarios', action: 'get', id: 'document' });
+    assert.equal(documentScenario.scenario.id, 'document');
+    assert.ok(documentScenario.scenario.guide.length > 200);
+
+    const slidesAliasScenario = await callCatalog({ studio: 'design', kind: 'scenarios', action: 'get', id: 'slides' });
+    assert.equal(slidesAliasScenario.scenario.id, 'deck');
+
     // 2. Design starter templates discovery + get (without leaking server filesystem dir)
+    const posterTemplates = await callCatalog({ studio: 'design', kind: 'templates', action: 'list', scenario: 'poster', limit: 10 });
+    assert.ok(posterTemplates.items.length >= 1, 'expected poster starter templates in design catalog');
+    const slidesAliasTemplates = await callCatalog({ studio: 'design', kind: 'templates', action: 'list', scenario: 'slides', limit: 3 });
+    assert.ok(slidesAliasTemplates.items.length > 0 && slidesAliasTemplates.items.every((t: any) => t.scenario === 'deck'));
     const templates = await callCatalog({ studio: 'design', kind: 'templates', action: 'list', scenario: 'prototype', limit: 3 });
     assert.ok(templates.items.length > 0 && templates.items.length <= 3);
     assert.ok(templates.total >= templates.items.length);
@@ -205,7 +220,7 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
 
     const scenarios = await callLegacy({ action: 'list_scenarios' });
     assert.equal(scenarios.isError, undefined);
-    assert.equal((scenarios.structuredContent as any).scenarios.length, 7);
+    assert.equal((scenarios.structuredContent as any).scenarios.length, 8);
 
     const templates = await callLegacy({ action: 'list_templates', scenario: 'deck', limit: 5 });
     assert.equal(templates.isError, undefined);

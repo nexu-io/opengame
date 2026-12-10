@@ -1,3 +1,4 @@
+import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/design-project.ts';
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import { gameTools } from '../../shared/game-tools.ts';
 import {
@@ -163,7 +164,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
+    'Create or update a Game, Design or Motion project. Game: create, duplicate, update_meta, set_status (create and duplicate require requestId and mount the game). Design: create (requestId, title, scenario, templateId, designSystemId) makes an HTML design project such as slides (deck), a document, a poster or a prototype and mounts it; edit its files in the mounted directory. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version.',
     [
       'requestId',
       'expectedRevision',
@@ -329,7 +330,7 @@ export function pilotGameCreation(name: string, raw: Args): PilotGameCreation | 
 export type PilotDesignCreation = {
   requestId: string;
   title?: string;
-  scenario?: string;
+  scenario?: DesignScenarioId;
   templateId?: string;
   designSystemId?: string;
 };
@@ -347,13 +348,15 @@ export function pilotDesignCreation(name: string, raw: Args): PilotDesignCreatio
   }
   const extra = Object.keys(raw).find(key => !DESIGN_CREATE_FIELDS.has(key) && raw[key] !== undefined);
   if (extra) throw new ToolInputError(`${extra} is not used to create a design project.`, extra, 'invalid_combination');
-  validateInput(pilotTurnToolsByName.get(name)!.inputSchema, raw);
-  const { requestId, title, scenario, templateId, designSystemId } = raw;
+  const normalizedScenario = normalizeDesignScenario(raw.scenario);
+  const input = normalizedScenario !== undefined ? { ...raw, scenario: normalizedScenario } : raw;
+  validateInput(pilotTurnToolsByName.get(name)!.inputSchema, input);
+  const { requestId, title, scenario, templateId, designSystemId } = input;
   if (typeof requestId !== 'string') throw new ToolInputError('requestId is required to create a design project.', 'requestId', 'missing');
   return {
     requestId,
     ...(typeof title === 'string' ? { title } : {}),
-    ...(typeof scenario === 'string' ? { scenario } : {}),
+    ...(typeof scenario === 'string' ? { scenario: scenario as DesignScenarioId } : {}),
     ...(typeof templateId === 'string' ? { templateId } : {}),
     ...(typeof designSystemId === 'string' ? { designSystemId } : {}),
   };

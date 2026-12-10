@@ -1426,3 +1426,89 @@ test('exportProject reports an accurate blocked-resource count above the stored 
     await cleanup();
   }
 });
+
+test('poster and document scenarios scaffold, normalize aliases, filter lists, and round-trip via Open Design ZIP (OPEND-6587)', async () => {
+  const { dir, service, cleanup } = await tempService();
+  try {
+    const poster = await service.create({ requestId: 'poster-create-1', scenario: 'poster', title: 'Summer Launch' });
+    assert.equal(poster.scenario, 'poster');
+    assert.equal(poster.entry, 'index.html');
+    const posterHtml = (await service.readFile(poster.id, 'index.html')).content;
+    assert.match(posterHtml, /data-scenario="poster"/);
+    assert.match(posterHtml, /Summer Launch/);
+
+    const doc = await service.create({ requestId: 'doc-create-1', scenario: 'document', title: 'Q3 Strategy' });
+    assert.equal(doc.scenario, 'document');
+    assert.equal(doc.entry, 'index.html');
+    const docHtml = (await service.readFile(doc.id, 'index.html')).content;
+    assert.match(docHtml, /<article>/);
+    assert.match(docHtml, /@media print/);
+
+    const fromSlides = await service.create({ requestId: 'slides-alias-1', scenario: 'slides', title: 'Weekly Sync' });
+    assert.equal(fromSlides.scenario, 'deck');
+    const fromPpt = await service.create({ requestId: 'ppt-alias-1', scenario: 'ppt', title: 'Investor Pitch' });
+    assert.equal(fromPpt.scenario, 'deck');
+    const fromDocAlias = await service.create({ requestId: 'doc-alias-1', scenario: 'doc', title: 'Spec Draft' });
+    assert.equal(fromDocAlias.scenario, 'document');
+
+    assert.equal((await service.list({ scenario: 'poster' })).length, 1);
+    assert.equal((await service.list({ scenario: 'document' })).length, 2);
+    assert.equal((await service.list({ scenario: 'slides' })).length, 2);
+
+    const exportedPoster = await service.exportProject(poster.id, { format: 'open-design' });
+    const posterZip = path.join(dir, 'poster-roundtrip.zip');
+    await writeFile(posterZip, exportedPoster.data);
+    const importedPoster = await service.importPath(posterZip);
+    assert.equal(importedPoster.length, 1);
+    assert.equal(importedPoster[0].scenario, 'poster');
+
+    const exportedDoc = await service.exportProject(doc.id, { format: 'open-design' });
+    const docZip = path.join(dir, 'doc-roundtrip.zip');
+    await writeFile(docZip, exportedDoc.data);
+    const importedDoc = await service.importPath(docZip);
+    assert.equal(importedDoc.length, 1);
+    assert.equal(importedDoc[0].scenario, 'document');
+  } finally {
+    await cleanup();
+  }
+});
+
+test('create rejects unknown design scenarios across service and HTTP API (OPEND-6587)', async () => {
+  const { dir, service, cleanup } = await tempService();
+  const apiServer = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const readBody = async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    };
+    const handled = await designHttp(req, res, url, dir, 'http://127.0.0.1', readBody);
+    if (!handled) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>(resolve => apiServer.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = apiServer.address() as { port: number };
+  try {
+    await assert.rejects(
+      () => service.create({ requestId: 'invalid-scenario-1', scenario: 'spaceship' }),
+      (err: unknown) => err instanceof DesignError && err.code === 'INVALID_ARGUMENT' && err.status === 400,
+    );
+    await assert.rejects(
+      () => service.create({ requestId: 'invalid-scenario-blank', scenario: '   ' }),
+      (err: unknown) => err instanceof DesignError && err.code === 'INVALID_ARGUMENT' && err.status === 400,
+    );
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/design/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario: 'spaceship', title: 'Bad Scenario' }),
+    });
+    assert.equal(res.status, 400);
+    const payload = await res.json() as { error?: { code?: string; message?: string } };
+    assert.equal(payload.error?.code, 'INVALID_ARGUMENT');
+    assert.match(payload.error?.message ?? '', /spaceship/);
+    assert.equal((await service.list()).length, 0);
+  } finally {
+    await new Promise<void>(resolve => apiServer.close(() => resolve()));
+    await cleanup();
+  }
+});

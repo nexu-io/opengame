@@ -1425,5 +1425,13 @@
   "Running workspace command…": "Ejecutando comando del espacio…",
   "{count} commands": "{count} comandos",
   "Ran studio action ({action})": "Acción del estudio ejecutada ({action})",
-  "Ran automation ({kind})": "Automatización ejecutada ({kind})"
+  "Ran automation ({kind})": "Automatización ejecutada ({kind})",
+  "Export PNG": "Exportar PNG",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "Describe el póster promocional, visual clave o diseño de tarjeta social que quieres diseñar…",
+  "Product launch vertical poster": "Póster vertical de lanzamiento de producto",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "Diseña un póster vertical 3:4 de lanzamiento con tipografía editorial audaz, arte focal de alto contraste y detalles claros del evento.",
+  "Social editorial cover card": "Tarjeta editorial de portada social",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "Crea una tarjeta de portada social compartible con un titular nítido, puntos destacados estructurados y márgenes de seguridad limpios.",
+  "Exhibition & event key visual": "Visual clave de exposición y evento",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Diseña un póster de exposición listo para imprimir con composición en cuadrícula geométrica, fecha y lugar, y fuerte contraste cromático."
 }

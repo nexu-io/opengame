@@ -223,6 +223,9 @@ export function resolveCreationModeEntry(
   if (mode === 'document') {
     return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('document') };
   }
+  if ((mode as string) === 'poster') {
+    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('poster') };
+  }
   if (mode === 'image') {
     return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
   }

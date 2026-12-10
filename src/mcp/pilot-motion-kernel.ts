@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isShortFormTemplate, matchesTemplateCategory, type GalleryTemplate } from '../../shared/catalog.ts';
 import { designCatalog } from '../../shared/design-catalog.ts';
+import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
 import { galleryGenreId, taxonomySearchTerms } from '../../shared/game-gallery.ts';
@@ -121,7 +122,8 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
   const catalog = designCatalog();
   const action = String(args.action ?? 'list_scenarios');
   const id = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
-  const scenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const rawScenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const scenario = rawScenario ? (normalizeDesignScenario(rawScenario) ?? rawScenario) : undefined;
   const category = typeof args.category === 'string' && args.category.trim() ? args.category.trim() : undefined;
   const q = typeof args.q === 'string' ? args.q : typeof args.query === 'string' ? args.query : undefined;
   const limit = typeof args.limit === 'number' ? args.limit : undefined;
@@ -341,7 +343,8 @@ export async function dispatchCloudCatalog(
   const studio = typeof args.studio === 'string' ? (args.studio as 'game' | 'design' | 'motion') : undefined;
   const id = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
   const query = typeof args.query === 'string' ? args.query : undefined;
-  const scenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const rawScenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const scenario = rawScenario ? (normalizeDesignScenario(rawScenario) ?? rawScenario) : undefined;
   const category = typeof args.category === 'string' && args.category.trim() ? args.category.trim() : undefined;
   const referencePath = typeof args.referencePath === 'string' && args.referencePath.trim() ? args.referencePath.trim() : undefined;
   const limit = typeof args.limit === 'number' ? args.limit : undefined;
@@ -356,7 +359,8 @@ export async function dispatchCloudCatalog(
     const scenarios = design.scenarios();
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for scenarios get.', 'id', 'missing');
-      const found = scenarios.find(item => item.id === id);
+      const scenarioId = normalizeDesignScenario(id) ?? id;
+      const found = scenarios.find(item => item.id === scenarioId);
       if (!found) throw new CloudError('NOT_FOUND', `Design scenario '${id}' not found`, { status: 404, applied: false });
       return { studio: 'design', scenario: found };
     }

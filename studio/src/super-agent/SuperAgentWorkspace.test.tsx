@@ -7360,7 +7360,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     await act(async () => designCard.click());
     await flushMore();
 
-    // All 8 Design Studio modules appear in the hero switcher with Image design first & active by default
+    // All 9 Design Studio modules appear in the hero switcher with Image design first & active by default
     expect(container.textContent).toContain('Design anything, from visuals to live HTML');
     const moduleLabels = [...container.querySelectorAll('.om-sa-design-module-card')].map(el => el.textContent?.trim());
     expect(moduleLabels).toEqual([
@@ -7371,6 +7371,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
       'Live artifact',
       'Prototype',
       'Document',
+      'Poster',
       'WebGL',
     ]);
 

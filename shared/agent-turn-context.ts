@@ -84,6 +84,7 @@ export const TURN_CONTEXT_MAX_OPTIONS = 16;
 const OPTION_MAX_BYTES = 80;
 
 export type TurnContext = {
+  /** Selected studio or fine-grained composer mode (default prior, never a hard lock over explicit user prompts). */
   entryMode: EntryMode;
   /** Optional clarification restriction; omitted on normal card-capable Turn 1. */
   clarification?: TurnContextClarification;
