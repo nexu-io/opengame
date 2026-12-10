@@ -37,11 +37,11 @@ export function blackFridayHeroActive(now = Date.now()) {
 }
 
 /**
- * Explore Year-End purple arcade hero takeover window: launches 2026-12-10 00:00 Beijing time and ends right at
+ * Explore Year-End purple arcade hero takeover window: launches 2026-12-10 17:00 Beijing time and ends right at
  * 2027-01-01 00:00 Beijing time. Before launch, teammates can preview it via `?preview=yearend-hero` or
  * `localStorage.setItem('opengame.preview.yearend-hero', '1')`.
  */
-export const YEAR_END_HERO_STARTS_AT = Date.parse('2026-12-10T00:00:00+08:00');
+export const YEAR_END_HERO_STARTS_AT = Date.parse('2026-12-10T17:00:00+08:00');
 export const YEAR_END_HERO_ENDS_AT = Date.parse('2027-01-01T00:00:00+08:00');
 export const YEAR_END_HERO_PREVIEW_PARAM = 'yearend-hero';
 export const YEAR_END_HERO_PREVIEW_KEY = 'opengame.preview.yearend-hero';

@@ -119,7 +119,8 @@ it('keeps home without any campaign hero before 2026-11-25 20:00 +08:00', async 
   expect([...(heroRow()?.children ?? [])].map(node => node.className)).toEqual([expect.stringContaining('om-home-agent')]);
 });
 
-it('preserves the live Black Friday home hero beside the Agent card before 2026-12-10 00:00 +08:00', async () => {
+it('preserves the live Black Friday home hero beside the Agent card before 2026-12-10 17:00 +08:00', async () => {
+  expect(YEAR_END_HERO_STARTS_AT).toBe(Date.parse('2026-12-10T17:00:00+08:00'));
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(YEAR_END_HERO_STARTS_AT - 60_000);
   const { onModelHub } = renderExplore();
@@ -150,7 +151,7 @@ it('lets teammates preview the Year-End arcade hero before launch via ?preview=y
   expect(heroRow()).toBeNull();
 });
 
-it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 00:00 and retires it at 2027-01-01 00:00 +08:00', async () => {
+it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 17:00 and retires it at 2027-01-01 00:00 +08:00', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(YEAR_END_HERO_ENDS_AT - 1000);
   renderExplore();
