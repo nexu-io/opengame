@@ -2128,10 +2128,10 @@ export class DesignProjects {
   }
 
   /** The current files, checked against the revision the caller based a change on. */
-  private async expectRevision(stored: StoredProject, expectedRevision: string): Promise<DesignSnapshot> {
+  private async expectRevision(stored: StoredProject, expectedRevision: string, recoveryHint = ''): Promise<DesignSnapshot> {
     const current = await this.files.snapshot(stored);
     if (expectedRevision !== current.revision) {
-      throw new DesignError('VERSION_CONFLICT', `Expected revision ${expectedRevision}, current revision is ${current.revision}`);
+      throw new DesignError('VERSION_CONFLICT', `Expected revision ${expectedRevision}, current revision is ${current.revision}` + recoveryHint);
     }
     return current;
   }
@@ -2143,7 +2143,9 @@ export class DesignProjects {
     const pid = validateId(id);
     return this.lock(() => this.idempotent(`write:${pid}`, input.requestId, { expectedRevision: input.expectedRevision, files: input.files, deletes: input.deletes, summary: input.summary, entry: input.entry }, async () => {
       const stored = await this.stored(pid, { trashed: false });
-      const current = await this.expectRevision(stored, input.expectedRevision);
+      const current = await this.expectRevision(stored, input.expectedRevision,
+        '. No changes were applied. Re-read the affected files and reapply your changes to the latest content. ' +
+        'If a target was removed, leave it removed. Submit with the revision from that read and a new requestId.');
       const writes = input.files ?? [];
       const deletes = input.deletes ?? [];
       if (!writes.length && !deletes.length) throw new DesignError('INVALID_ARGUMENT', 'Provide at least one file write or delete');
