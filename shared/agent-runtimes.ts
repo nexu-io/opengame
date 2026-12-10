@@ -152,6 +152,8 @@ export type AgentRunEvent =
       output?: unknown;
       summary?: string;
       blockedEscalation?: boolean;
+      /** The tool was denied by a policy, rather than failing during execution. */
+      policyBlocked?: boolean;
       category?: SuperAgentToolCategory;
       title?: string;
       command?: string;

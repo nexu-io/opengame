@@ -206,9 +206,9 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
       markPerVisitorRead(c);
       const ctx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
       const [models, defaults, billing] = await Promise.all([
-        deps.gateway.listMediaModels(ctx),
+        deps.gateway.listMediaModels(ctx, { refresh: c.req.query('refresh') === 'true' }),
         loadWorkspaceDefaults(auth.workspaceId),
-        deps.gateway.getBillingSummary ? deps.gateway.getBillingSummary(ctx) : Promise.resolve(null),
+        deps.gateway.getBillingSummary ? deps.gateway.getBillingSummary(ctx, { refresh: c.req.query('refresh') === 'true' }) : Promise.resolve(null),
       ]);
       // Strip raw balanceUsd from status overview; Studio Billing uses /motion-api/account/summary.
       const redactedBilling = billing
@@ -217,6 +217,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
             mediaEntitlement: billing.mediaEntitlement,
             ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
+            ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),
           }
         : null;
       return c.json({

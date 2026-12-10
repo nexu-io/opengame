@@ -18,6 +18,8 @@ import {
   findScenarioRouting,
   findScenarioStepId,
 } from './routingMeta';
+import { isLocalizedModelHubSlug, localizedModelHubPath, localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
+import { readLocale } from '../i18n/localePreference';
 import { resolveModelHubRoute } from './modelHubRoutes';
 
 const scenarioRunUuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -205,6 +207,10 @@ export function workspacePageHref(
 ): string {
   const url = new URL(href), current = readWorkspacePage(url.search, url.hash, url.pathname, capabilities), page = { ...current, ...patch };
   const originalPathname = url.pathname;
+  if (Object.keys(patch).length === 0) {
+    const redirect = localizedModelHubRedirect(originalPathname, url.search, url.hash, readLocale());
+    if (redirect) return redirect;
+  }
   const pathProject = editorProjectIdFromPath(originalPathname);
   const rawRetainedProject = pathProject ?? url.searchParams.get('project') ?? parseProjectIdFromHash(url.hash);
   const retainedProject = rawRetainedProject && isValidProjectId(rawRetainedProject) ? rawRetainedProject : null;
@@ -338,7 +344,9 @@ export function workspacePageHref(
   } else if (page.modelOverview) {
     url.pathname = `/models/${encodeURIComponent(page.modelOverview)}`;
   } else if (page.modelHub) {
-    url.pathname = `/model-hub/${encodeURIComponent(page.modelHub)}`;
+    url.pathname = isLocalizedModelHubSlug(page.modelHub)
+      ? localizedModelHubPath(parseLocalizedModelHubPath(originalPathname)?.locale ?? readLocale(), page.modelHub)
+      : `/model-hub/${encodeURIComponent(page.modelHub)}`;
   } else if (page.specialty) {
     url.pathname = `/studios/${encodeURIComponent(page.specialty.id)}`;
     if (page.specialty.techniques.some(id => id === page.skill)) url.searchParams.set('skill', page.skill!);

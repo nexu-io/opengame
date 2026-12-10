@@ -32,6 +32,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from './AssetComposer';
 import { assetRequest } from './assetClient';
+import { findPreferredTemplateModel } from './creationModels';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { supportsScene } from './creativeStudios';
 import type { StudioCreation } from './CreativeWorkspace';
 import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPickers';
@@ -55,7 +57,7 @@ import type { VoicePreviewController } from './voicePreviews';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
-export function resolveSoundModels(studio: StudioCreation, tabId: SoundLiveTabId) {
+export function resolveSoundModels(studio: StudioCreation, tabId: SoundLiveTabId, templateModelId?: string) {
   const gateway = studio.catalog.catalog;
   const scene = studio.destination.scene;
   const modelId = studio.destination.model;
@@ -72,7 +74,9 @@ export function resolveSoundModels(studio: StudioCreation, tabId: SoundLiveTabId
   const available = compatible.filter(model => isModelRunnableOnProvider(model, providers));
   const preferred = modelId
     ? compatible.find(model => model.id === modelId)
-    : available.find(model => model.id === gateway?.status.routes.audio) ?? available[0] ?? compatible[0];
+    : findPreferredTemplateModel(available, templateModelId, scene, providers)
+      ?? available.find(model => model.id === gateway?.status.routes.audio) ?? available[0]
+      ?? findPreferredTemplateModel(compatible, templateModelId, scene, providers) ?? compatible[0];
   const selected = available.find(model => model.id === preferred?.id);
   const selectedProvider = selected ? gateway?.status.providers.find(provider => provider.id === selected.provider) : undefined;
   const preferredProvider = preferred ? gateway?.status.providers.find(provider => provider.id === preferred.provider) : undefined;
@@ -147,7 +151,7 @@ export function SoundComposer({
   const modelId = studio.destination.model;
   const promptId = useId();
   const { failed, retry } = studio.catalog;
-  const { gateway, compatible, available, preferred, selected, selectedProvider, preferredProvider } = resolveSoundModels(studio, tabId);
+  const { gateway, compatible, available, preferred, selected, selectedProvider, preferredProvider } = resolveSoundModels(studio, tabId, draft.preferredModel);
   const runtimeCapabilities = gateway?.capabilities ?? defaultCapabilities;
   const capabilityLookupId = effectiveTab === 'sfx' ? 'sound-effects' : effectiveTab;
   const rawCapability = findCapability(capabilityLookupId, runtimeCapabilities);
@@ -168,7 +172,8 @@ export function SoundComposer({
 
   const cloudWeb = useCloudWebMode();
   const { account } = useAccountSummary({ eager: cloudWeb });
-  const cloudGuestSubmit = cloudWeb && (studio.guestPreview || account?.state === 'signed-out');
+  const knownCloudGuest = useIsKnownCloudGuest();
+  const cloudGuestSubmit = cloudWeb && (knownCloudGuest || studio.guestPreview || account?.state === 'signed-out');
   const unifiedCloudOnly = isUnifiedCloudGateway(gateway?.status.providers);
   const cloudProvider = unifiedCloudOnly ? gateway?.status.providers[0] : undefined;
   const cloudMediaLocked = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
@@ -225,6 +230,27 @@ export function SoundComposer({
   const promptReady = Boolean(draft.prompt.trim()) || !promptRequired;
   const referencesReady = draft.references.length >= minReferences && (maxReferences === 0 || draft.references.length <= maxReferences);
   const canSubmit = !busy && (cloudGuestSubmit || cloudFreeUpgradeSubmit || Boolean(selected && promptReady && referencesReady));
+  function requestGeneration() {
+    if (cloudGuestSubmit) {
+      savePersistedStudioDraft(soundDraftKey, draft);
+      if (draft.prompt.trim()) armGuestStudioAutoSubmit(soundDraftKey);
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: 'studio_generate',
+        preferPopup: true,
+        returnTo: currentReturnToPath(),
+        attribution: { studioId, modality: 'audio' },
+        onAuthCancel: () => clearGuestStudioAutoSubmit(soundDraftKey),
+      });
+      return;
+    }
+    if (cloudFreeUpgradeSubmit) {
+      openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+      return;
+    }
+    void submit();
+  }
+
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
@@ -465,27 +491,7 @@ export function SoundComposer({
             onKeyDown={event => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSubmit) {
                 event.preventDefault();
-                if (cloudGuestSubmit) {
-                  savePersistedStudioDraft(soundDraftKey, draft);
-                  if (draft.prompt.trim()) armGuestStudioAutoSubmit(soundDraftKey);
-                  if (hasEntitlementModalListeners()) {
-                    openEntitlementModal({
-                      mode: 'guest',
-                      hookId: 'studio_generate',
-                      returnTo: currentReturnToPath(),
-                      attribution: { studioId: 'sound', modality: 'audio' },
-                      onAuthCancel: () => clearGuestStudioAutoSubmit(soundDraftKey),
-                    });
-                  } else {
-                    (openAccountSettings ?? openModelSettings)();
-                  }
-                  return;
-                }
-                if (cloudFreeUpgradeSubmit) {
-                  openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
-                  return;
-                }
-                void submit();
+                requestGeneration();
               }
             }}
           />
@@ -744,29 +750,7 @@ export function SoundComposer({
           className="om-button om-creation-submit-button"
           data-primary
           disabled={!canSubmit}
-          onClick={() => {
-            if (cloudGuestSubmit) {
-              savePersistedStudioDraft(soundDraftKey, draft);
-              if (draft.prompt.trim()) armGuestStudioAutoSubmit(soundDraftKey);
-              if (hasEntitlementModalListeners()) {
-                openEntitlementModal({
-                  mode: 'guest',
-                  hookId: 'studio_generate',
-                  returnTo: currentReturnToPath(),
-                  attribution: { studioId: 'sound', modality: 'audio' },
-                  onAuthCancel: () => clearGuestStudioAutoSubmit(soundDraftKey),
-                });
-              } else {
-                (openAccountSettings ?? openModelSettings)();
-              }
-              return;
-            }
-            if (cloudFreeUpgradeSubmit) {
-              openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
-              return;
-            }
-            void submit();
-          }}
+          onClick={requestGeneration}
         >
           <RemixIcon
             name={busy ? 'loader-4-line' : 'sparkling-fill'}

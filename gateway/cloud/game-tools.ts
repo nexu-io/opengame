@@ -15,6 +15,8 @@
  *   saves `assets/cover.png`, which Pilot's commit puts in the revision. The tool checks the file is there and not blank, and points
  *   the game's cover at it.
  * - `set_status` and `update_meta` change the game record through the local MCP code path.
+ * - `trailer` starts a trailer of the committed revision, or reads its progress (OPEND-6533): the revision is recorded
+ *   on worker-render and rendered with the cloud export, and the MP4 is kept in Shelf beside the game.
  *
  * Reading files, simulating logic and playtesting are not offered here (OPEND-6301): the Agent reads the mounted
  * project directory and plays the game in its own sandbox.
@@ -50,6 +52,7 @@ export const CLOUD_GAME_TOOL_NAMES = [
   'openmotion_game_set_status',
   'openmotion_game_update_meta',
   'openmotion_game_publish',
+  'openmotion_game_trailer',
 ] as const;
 
 export type CloudGameToolCall = {
@@ -78,6 +81,10 @@ export type CloudGameCreated = {
   title: string;
   status: string;
   mount: { path: string; writable: boolean };
+  /** Present and true when this turn already created a game and this call returned it instead of creating another. */
+  alreadyExists?: true;
+  /** Guidance telling the Agent to continue working on the existing game of this turn. */
+  note?: string;
 };
 
 /** A design project the Agent creates for its conversation (OPEND-6489). */
@@ -115,6 +122,8 @@ export type CloudGameToolsOptions = {
   mountProject?: ProjectMounter;
   /** How long Shelf may wait for the named revision to become visible. */
   revisionWaitMs?: number;
+  /** How long a concurrent `create` waits for an in-flight `create` in the same turn before returning 503. */
+  turnCreateWaitMs?: number;
   /** Where revision snapshots are created; the system temporary directory by default. */
   tmpDir?: string;
 };
@@ -149,6 +158,12 @@ export type CloudGameTools = {
 
 /** Pilot commits before each call, so the revision is normally visible at once; this bounds replication lag. */
 export const DEFAULT_REVISION_WAIT_MS = 10_000;
+/** Bounded wait for a concurrent same-turn game creation on another replica (within the 30s Shelf/lock timeout). */
+export const DEFAULT_TURN_CREATE_WAIT_MS = 10_000;
+/** Dedicated turn-create key namespace, disjoint from `og-agent:<chatId>:<requestId>` used by duplicate and other callers. */
+function turnCreateKey(chatId: string, turnId: string): string {
+  return `og-agent-turn-create:${createHash('sha256').update(`${chatId}\n${turnId}`).digest('hex')}`;
+}
 /** The same bounds game exports use. */
 const MAX_SNAPSHOT_FILES = 5000;
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
@@ -174,6 +189,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
   const mountProject: ProjectMounter = options.mountProject ?? (async (owner, claims, project) =>
     superAgentConversations(await storeFor(owner)).mountPilotProject(claims.chatId, claims.turnId, project));
   const waitMs = options.revisionWaitMs ?? DEFAULT_REVISION_WAIT_MS;
+  const turnCreateWaitMs = options.turnCreateWaitMs ?? DEFAULT_TURN_CREATE_WAIT_MS;
   // Shelf-bound games only: the data directory argument is used for games kept on disk, never here.
   const bundles = shelf ? new GameBundleFiles(tmpdir(), shelf) : undefined;
 
@@ -373,23 +389,43 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
       const table = projects.forOwner(owner);
       const games = gameProjectsFor((await storeFor(owner)).directory);
-      // Scoped to the conversation, so a request ID repeated in another conversation never returns this game.
-      const requestId = `og-agent:${claims.chatId}:${call.requestId}`;
       let created;
+      let alreadyExists = false;
       if (call.action === 'duplicate') {
+        // Scoped to the conversation, so a request ID repeated in another conversation never returns this game.
+        const requestId = `og-agent:${claims.chatId}:${call.requestId}`;
         const sourceId = String(call.sourceGameId ?? '');
         const source = (await table.list(claims.chatId)).find(project => project.studio === 'game' && project.projectId === sourceId);
         if (!source) throw fail(`Game ${sourceId} is not mounted in this conversation.`, 403, 'project_not_mounted');
         created = await games.remix(sourceId, { requestId });
       } else {
+        if (!claims.chatId || !claims.turnId) throw fail('Invalid turn claims', 400, 'INVALID_TURN');
         const { title, prompt, ...brief } = call.fields ?? {};
-        created = await games.create({ ...brief, prompt: prompt ?? title ?? '', multiplayer: false, requestId } as never, title);
+        const turnCreated = await games.createForTurn(
+          { ...brief, prompt: prompt ?? title ?? '', multiplayer: false } as never,
+          title,
+          { turnKey: turnCreateKey(claims.chatId, claims.turnId), callerRequestId: call.requestId, waitMs: turnCreateWaitMs },
+        );
+        created = turnCreated;
+        alreadyExists = turnCreated.alreadyExists;
       }
       const { game } = created;
       const shelfProjectId = await games.getShelfBinding(game.id);
       if (!shelfProjectId) throw fail('The new game has no Shelf project yet; retry the call.', 503, 'game_not_on_shelf');
       const mount = await addAndMount(owner, claims, { studio: 'game', projectId: game.id, shelfProjectId, access: 'rw' }, `Game ${game.id}`);
-      return { studio: 'game', projectId: game.id, title: game.title, status: game.status, mount };
+      return {
+        studio: 'game',
+        projectId: game.id,
+        title: game.title,
+        status: game.status,
+        mount,
+        ...(alreadyExists
+          ? {
+              alreadyExists: true as const,
+              note: `A game (${game.id}) was already created in this turn; no new game was created. Continue working on ${game.id} at ${mount.path}.`,
+            }
+          : {}),
+      };
     },
 
     async createDesign(claims, call) {
@@ -604,6 +640,11 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         return { ...await games.get(gameId), hasLogicModule: files.some(file => file.path === 'logic.js'), files, revision };
       }
       if (tool === 'capture_cover') return { ...await captureCover(games, location, revision), revision };
+      if (tool === 'trailer') {
+        if (call.args.action === 'start') return { ...await games.startTrailer(gameId, { mode: call.args.mode === 'playable_fail_close' ? 'playable_fail_close' : 'default' }), revision };
+        if (call.args.action === 'status') return { ...await games.trailer(gameId), revision };
+        throw fail('Trailer action must be start or status', 400, 'invalid_action');
+      }
 
       const snapshot = await materialize(games, location, revision);
       try {

@@ -62,6 +62,28 @@ function chatWithCards(cards: SuperAgentActionCard[]): SuperAgentChat {
   };
 }
 
+it('shows paid media policy denials outside the collapsed work log, without a failed step', async () => {
+  const chat = chatWithCards([]);
+  chat.intent = 'game';
+  const summary = 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
+  chat.messages.splice(1, 0, {
+    id: 'tool:blocked-media', role: 'tool', text: 'generate_media', createdAt: chat.createdAt + 1,
+    toolEvent: { callId: 'blocked-media', tool: 'generate_media', label: 'Generate media', status: 'blocked',
+      summary, startedAt: chat.createdAt + 1, finishedAt: chat.createdAt + 2 },
+  });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ExecutionTimeline chat={chat} busy={false} sending={false}
+        onOpenArtifactId={vi.fn()} onPreviewAttachment={vi.fn()} onCopyText={vi.fn()} onApprove={vi.fn()} />
+    </I18nProvider>,
+  ));
+  expect([...container.querySelectorAll('[role="status"]')].some(el => el.textContent === summary)).toBe(true);
+  expect(container.querySelector('.om-sa-tool-status[data-status="failed"]')).toBeNull();
+});
+
 describe('ExecutionTimeline inline action cards', () => {
   it('renders deduplicated onboarding/top-up action cards and fires callback on click', async () => {
     const onTriggerActionCard = vi.fn();

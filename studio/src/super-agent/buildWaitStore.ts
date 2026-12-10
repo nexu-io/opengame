@@ -1,13 +1,14 @@
 // The one game build a player left to play community games. Kept in localStorage so the
 // "your game is ready" notice survives route changes, reloads and closed tabs.
 import { useSyncExternalStore } from 'react';
+import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import type { GameBuildWaitPhase } from './GameBuildWait';
 
 export interface BuildWaitRecord {
   chatId: string;
-  artifactId: string;
+  artifactId: string | null;
   title: string;
   startedAt: number | null;
   phase: GameBuildWaitPhase;
@@ -40,7 +41,7 @@ function parse(raw: string | null): BuildWaitRecord | null {
   try {
     const value = JSON.parse(raw) as Partial<BuildWaitRecord>;
     if (typeof value.chatId !== 'string' || !value.chatId) return null;
-    if (typeof value.artifactId !== 'string' || !value.artifactId) return null;
+    if (value.artifactId !== null && (typeof value.artifactId !== 'string' || !value.artifactId)) return null;
     if (value.phase !== 'building' && value.phase !== 'ready' && value.phase !== 'stopped') return null;
     const updatedAt = typeof value.updatedAt === 'number' ? value.updatedAt : 0;
     if (Date.now() - updatedAt > MAX_AGE_MS) return null;
@@ -124,6 +125,12 @@ function subscribe(listener: () => void): () => void {
 
 export function useBuildWait(): BuildWaitRecord | null {
   return useSyncExternalStore(subscribe, readBuildWait, () => null);
+}
+
+export function findBuildWaitArtifact(artifacts: readonly SuperAgentArtifact[], artifactId: string | null) {
+  return artifactId
+    ? artifacts.find(item => item.id === artifactId)
+    : artifacts.findLast(item => item.kind === 'game-project');
 }
 
 /**

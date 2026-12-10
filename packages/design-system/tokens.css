@@ -99,6 +99,8 @@
   --motion-radius-full: 999px;
   --motion-control-sm: 28px;
   --motion-control: 32px;
+  --motion-auth-control: 48px;
+  --motion-auth-control-compact: 44px;
   --motion-icon: 16px;
   --motion-icon-button: 32px;
   --motion-topbar: 56px;

@@ -678,7 +678,7 @@ describe('gamePublishStore', () => {
     }
   });
 
-  it('in the cloud, upgrading to an original only asks the Agent, which duplicates the attached game itself', async () => {
+  it('in the cloud, upgrading to an original attaches structured compliance metadata without client hiddenInstructions', async () => {
     setCachedCloudDisklessMode(true);
     try {
       const posts: string[] = [];
@@ -686,17 +686,97 @@ describe('gamePublishStore', () => {
         if ((init?.method ?? 'GET').toUpperCase() === 'POST') posts.push(String(path));
         return new Response('{}', { status: 404 });
       }));
-      gamePublishActions.open(input);
+      gamePublishActions.open({ ...input, revision: '14' });
       await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'template-risk', { reasons: ['cocos-runtime-dir'] });
       expect(posts.filter(path => /\/remix$/.test(path))).toEqual([]);
       const payload = handoff.mock.calls.at(-1)?.[0];
       expect(payload).toMatchObject({
         mode: 'game', autoSend: true,
-        attachments: [{ kind: 'game-project', id: input.gameId, title: input.gameTitle }],
-        prompt: expect.stringContaining('cocos-runtime-dir'),
+        attachments: [{
+          kind: 'game-project',
+          id: input.gameId,
+          title: input.gameTitle,
+          versionId: '14',
+          publishTarget: 'compliance',
+          publishAction: 'remake',
+          publishChecks: ['cocos-runtime-dir'],
+        }],
+        prompt: expect.stringContaining('Built-in template / engine residue'),
       });
       expect(payload.hiddenInstructions).toBeUndefined();
       expect(payload.newChat).toBe(!input.chatId);
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('in the cloud, yellow compliance auto-fix attaches structured compliance reasons and matches prompt copy to actual failures', async () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      gamePublishActions.open(input);
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+        chinaStore: false,
+        reasons: ['raw-emoji-sprite-slop', 'unknown-client-injected'],
+        revision: '14',
+      });
+      const techPayload = handoff.mock.calls.at(-1)?.[0];
+      expect(techPayload).toMatchObject({
+        mode: 'game',
+        autoSend: true,
+        attachments: [{
+          kind: 'game-project',
+          id: input.gameId,
+          title: input.gameTitle,
+          versionId: '14',
+          publishTarget: 'compliance',
+          publishAction: 'fix',
+          publishChecks: ['raw-emoji-sprite-slop'],
+        }],
+        prompt: expect.stringContaining('Raw emoji icons in scripts'),
+      });
+      expect(techPayload.prompt).not.toContain('China store');
+      expect(techPayload.attachments[0].publishChinaStore).toBeUndefined();
+      expect(techPayload.hiddenInstructions).toBeUndefined();
+
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+        chinaStore: true,
+        reasons: ['missing-health-game-notice', 'raw-emoji-sprite-slop'],
+        revision: '14',
+      });
+      const mixedPayload = handoff.mock.calls.at(-1)?.[0];
+      expect(mixedPayload).toMatchObject({
+        attachments: [{
+          kind: 'game-project',
+          id: input.gameId,
+          versionId: '14',
+          publishTarget: 'compliance',
+          publishAction: 'fix',
+          publishChecks: ['missing-health-game-notice', 'raw-emoji-sprite-slop'],
+          publishChinaStore: true,
+        }],
+      });
+      expect(mixedPayload.prompt).toContain('Missing Health Game Notice');
+      expect(mixedPayload.prompt).toContain('Raw emoji icons in scripts');
+      expect(mixedPayload.hiddenInstructions).toBeUndefined();
+    } finally {
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('in local mode, yellow compliance auto-fix passes concrete per-reason guidance and pre/post compliance verification', async () => {
+    setCachedCloudDisklessMode(false);
+    try {
+      gamePublishActions.open(input);
+      await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
+        chinaStore: false,
+        reasons: ['raw-emoji-sprite-slop'],
+      });
+      const payload = handoff.mock.calls.at(-1)?.[0];
+      expect(payload.prompt).toContain('Raw emoji icons in scripts');
+      expect(payload.prompt).not.toContain('China store');
+      expect(payload.hiddenInstructions).toContain('raw-emoji-sprite-slop');
+      expect(payload.hiddenInstructions).toContain('First call opendesign_verify(studio="game"');
+      expect(payload.hiddenInstructions).toContain('verifier="compliance", params={triage:true, chinaStore:false}');
     } finally {
       setCachedCloudDisklessMode(null);
     }

@@ -399,7 +399,8 @@ export function DesignProjectEditor({
   const [pendingDraft, setPendingDraft] = useState<PendingDraft | null>(null);
   const [commentText, setCommentText] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
-  const [attachingChat, setAttachingChat] = useState(false);
+  const [chatSubmission, setChatSubmission] = useState<'attach' | 'send' | 'comments' | null>(null);
+  const attachingChat = chatSubmission !== null;
 
   // Code view state
   const [fileContent, setFileContent] = useState<string>('');
@@ -981,7 +982,7 @@ export function DesignProjectEditor({
     ? `${baseRawPreviewUrl}&omBridge=${encodeURIComponent(bridgeToken)}`
     : baseRawPreviewUrl;
 
-  const captureDesignSnapshot = useCallback(async (): Promise<string | null> => {
+  const captureDesignSnapshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
     const win = iframeRef.current?.contentWindow;
     if (win) {
       const requestId = `dcap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1004,12 +1005,12 @@ export function DesignProjectEditor({
       });
       if (canvasUrl) return canvasUrl;
     }
-    if (chatId && baseRawPreviewUrl) {
+    if (chatId && baseRawPreviewUrl && !signal?.aborted) {
       const cleanPath = baseRawPreviewUrl.split('?')[0];
       const w = frameWidth ?? Math.max(240, Math.round(overlayRef.current?.clientWidth || 1280));
       const h = frameHeight ?? Math.max(200, Math.round(overlayRef.current?.clientHeight || 800));
       try {
-        const shot = await captureSuperAgentPreviewSnapshot(chatId, cleanPath, w, h);
+        const shot = await captureSuperAgentPreviewSnapshot(chatId, cleanPath, w, h, signal);
         return shot.dataUrl || null;
       } catch {
         return null;
@@ -1031,7 +1032,7 @@ export function DesignProjectEditor({
 
   const attachDraftToSuperAgent = async (sendImmediately: boolean) => {
     if (!project || previewVersion || !pendingDraft || !onAttachToChat || attachingChat) return;
-    setAttachingChat(true);
+    setChatSubmission(sendImmediately ? 'send' : 'attach');
     try {
       const el = overlayRef.current;
       const rect = el?.getBoundingClientRect();
@@ -1054,13 +1055,13 @@ export function DesignProjectEditor({
       setCommentText('');
       updateAnnotationTool('none');
     } finally {
-      setAttachingChat(false);
+      setChatSubmission(null);
     }
   };
 
   const attachCommentToSuperAgent = async (comment: DesignComment, sendImmediately: boolean) => {
     if (!project || !onAttachToChat || attachingChat) return;
-    setAttachingChat(true);
+    setChatSubmission('comments');
     try {
       const attachment = await designCommentToAttachment({
         project,
@@ -1071,13 +1072,13 @@ export function DesignProjectEditor({
       });
       onAttachToChat(attachment, sendImmediately);
     } finally {
-      setAttachingChat(false);
+      setChatSubmission(null);
     }
   };
 
   const attachOpenCommentsToSuperAgent = async (sendImmediately: boolean) => {
     if (!project || !onAttachToChat || !openComments.length || attachingChat) return;
-    setAttachingChat(true);
+    setChatSubmission('comments');
     try {
       for (const [idx, c] of openComments.slice(0, 8).entries()) {
         const attachment = await designCommentToAttachment({
@@ -1091,7 +1092,7 @@ export function DesignProjectEditor({
         onAttachToChat(attachment, sendImmediately && isLast);
       }
     } finally {
-      setAttachingChat(false);
+      setChatSubmission(null);
     }
   };
 
@@ -2296,6 +2297,7 @@ export function DesignProjectEditor({
                                   size="sm"
                                   variant="plain"
                                   className="om-design-tonal-btn"
+                                  loading={chatSubmission === 'attach'}
                                   disabled={attachingChat || submittingComment}
                                   icon={<RemixIcon name="add-line" size={13} />}
                                   onClick={() => void attachDraftToSuperAgent(false)}
@@ -2307,8 +2309,8 @@ export function DesignProjectEditor({
                                   size="sm"
                                   variant="plain"
                                   className="om-design-tonal-primary-btn"
-                                  loading={attachingChat}
-                                  disabled={submittingComment}
+                                  loading={chatSubmission === 'send'}
+                                  disabled={attachingChat || submittingComment}
                                   icon={<RemixIcon name="sparkling-line" size={13} />}
                                   onClick={() => void attachDraftToSuperAgent(true)}
                                 >

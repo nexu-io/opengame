@@ -1,5 +1,6 @@
 {
   "zh-CN": {
+    "Describe what to change, or send as is.": "说说你想怎么改，也可以直接发送。",
     "Original version": "原版",
     "{count} themes": "{count} 套主题",
     "Could not load this theme.": "这套主题没加载出来",
@@ -264,6 +265,7 @@
     "Oven cooldown": "烤炉冷却"
   },
   "ja": {
+    "Describe what to change, or send as is.": "変更したい内容を入力するか、そのまま送信してください。",
     "Original version": "オリジナル版",
     "{count} themes": "テーマ {count} 種類",
     "Could not load this theme.": "このテーマを読み込めませんでした。",
@@ -528,6 +530,7 @@
     "Oven cooldown": "オーブンの待ち時間"
   },
   "ko": {
+    "Describe what to change, or send as is.": "바꾸고 싶은 내용을 입력하거나 그대로 전송하세요.",
     "Original version": "원본 버전",
     "{count} themes": "테마 {count}개",
     "Could not load this theme.": "이 테마를 불러오지 못했습니다.",
@@ -792,6 +795,7 @@
     "Oven cooldown": "오븐 대기 시간"
   },
   "de": {
+    "Describe what to change, or send as is.": "Beschreibe, was geändert werden soll, oder sende direkt ab.",
     "Original version": "Originalversion",
     "{count} themes": "{count} Themen",
     "Could not load this theme.": "Dieses Thema konnte nicht geladen werden.",
@@ -1056,6 +1060,7 @@
     "Oven cooldown": "Ofenwartezeit"
   },
   "fr": {
+    "Describe what to change, or send as is.": "Décrivez ce que vous voulez changer, ou envoyez tel quel.",
     "Original version": "Version d’origine",
     "{count} themes": "{count} thèmes",
     "Could not load this theme.": "Impossible de charger ce thème.",
@@ -1320,6 +1325,7 @@
     "Oven cooldown": "Attente du four"
   },
   "ru": {
+    "Describe what to change, or send as is.": "Опишите, что изменить, или отправьте как есть.",
     "Original version": "Оригинальная версия",
     "{count} themes": "Тем: {count}",
     "Could not load this theme.": "Не удалось загрузить эту тему.",
@@ -1584,6 +1590,7 @@
     "Oven cooldown": "Пауза между выпечками"
   },
   "es": {
+    "Describe what to change, or send as is.": "Describe qué quieres cambiar o envíalo tal cual.",
     "Original version": "Versión original",
     "{count} themes": "{count} temas",
     "Could not load this theme.": "No se pudo cargar este tema.",
@@ -1848,6 +1855,7 @@
     "Oven cooldown": "Espera del horno"
   },
   "pt-BR": {
+    "Describe what to change, or send as is.": "Descreva o que deseja mudar ou envie como está.",
     "Original version": "Versão original",
     "{count} themes": "{count} temas",
     "Could not load this theme.": "Não foi possível carregar este tema.",
@@ -2112,6 +2120,7 @@
     "Oven cooldown": "Espera do forno"
   },
   "it": {
+    "Describe what to change, or send as is.": "Descrivi cosa vuoi cambiare oppure invia così com'è.",
     "Original version": "Versione originale",
     "{count} themes": "{count} temi",
     "Could not load this theme.": "Impossibile caricare questo tema.",
@@ -2376,6 +2385,7 @@
     "Oven cooldown": "Attesa del forno"
   },
   "tr": {
+    "Describe what to change, or send as is.": "Ne değiştirmek istediğini yaz veya olduğu gibi gönder.",
     "Original version": "Orijinal sürüm",
     "{count} themes": "{count} tema",
     "Could not load this theme.": "Bu tema yüklenemedi.",

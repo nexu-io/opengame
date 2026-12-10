@@ -63,7 +63,7 @@ export interface AmrOneTapExchangeRequest {
   readonly challengeId: string;
   readonly idToken: string;
   readonly expectedOrigin: string;
-  readonly surface: 'cloud_web' | 'motion_web';
+  readonly surface: 'motion_web';
   readonly browserBindingHash: string;
   readonly attribution?: AmrOneTapAttribution;
   readonly referralCode?: string;

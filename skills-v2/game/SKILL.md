@@ -19,6 +19,7 @@ Build, iterate, and verify playable HTML5 browser games using the active host's 
    - **Scoped remix / local iteration:** Keep working controls, artwork, and tuning intact; inspect only touched files and make minimal in-place edits—never rebuild a working game from scratch.
    - **Clean-room original remake / commercial IP cleanup:** Break fast-path immediately and follow the hard pre-read rule below.
 4. **No-spend / pure-code requests:** When the user forbids paid generation or requests pure code/procedural visuals/audio, execute **zero** paid media calls; rely on procedural Canvas/SVG/Three.js, Web Audio synthesis, and free catalog assets.
+5. **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a clarifying turn, ask at most 2–3 missing dimensions from: core gameplay loop, view/dimension (2D/3D/portrait), and visual tone (never re-ask details already stated or in composer options).
 
 ## 2. Core 0-to-1 & iteration workflow (80% path)
 

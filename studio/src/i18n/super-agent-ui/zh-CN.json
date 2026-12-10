@@ -95,6 +95,8 @@
   "Attach workspace resources": "从工作区附加资源",
   "Attached \"{title}\" to prompt": "已将“{title}”附加到提示词",
   "Auto-approve tool runs": "自动批准工具调用",
+  "Paid media generation is disabled for this message. No paid media request was sent.": "本条消息已禁止付费媒体生成，未发送任何付费媒体请求。",
+  "Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.": "暂时无法确认付费媒体生成，未发送任何付费媒体请求。如果你接受费用，请启用自动多模态生成并选择「自动批准工具调用」（始终允许），或稍后再试。",
   "Auto-selects workspace resources": "自动匹配工作区资源",
   "Brand Kit could not be found": "未找到该品牌套件",
   "Brand Kit identity is missing": "缺少品牌套件标识",

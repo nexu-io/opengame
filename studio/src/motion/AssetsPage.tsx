@@ -52,6 +52,40 @@ import '../../../packages/design-system/studio/media-detail.css';
 import './assets.css';
 export type LibraryAssetTab = AssetKind | 'games';
 
+function hasUnseenJobOutput(
+  nextJobs: readonly GenerationJob[],
+  kind: AssetKind,
+  browserData: { assets: LibraryAsset[]; nextOffset: number | null } | undefined,
+  options: { onlyNewerThanLoaded?: boolean } = {},
+): boolean {
+  if (!browserData || kind === 'trash') return false;
+  const knownVersions = new Set<string>();
+  let oldestLoadedAt = Number.POSITIVE_INFINITY;
+  let newestLoadedAt = 0;
+  for (const asset of browserData.assets) {
+    for (const version of asset.versions) {
+      knownVersions.add(`${asset.id}/${version.id}`);
+    }
+    const ts = asset.updatedAt || asset.createdAt;
+    if (ts < oldestLoadedAt) oldestLoadedAt = ts;
+    if (ts > newestLoadedAt) newestLoadedAt = ts;
+  }
+  if (options.onlyNewerThanLoaded && newestLoadedAt === 0) return false;
+  for (const job of nextJobs) {
+    if (kind !== 'all' && job.modality !== kind) continue;
+    for (const output of job.libraryAssets ?? []) {
+      if (knownVersions.has(`${output.assetId}/${output.versionId}`)) continue;
+      if (options.onlyNewerThanLoaded) {
+        if (job.updatedAt > newestLoadedAt) return true;
+        continue;
+      }
+      if (browserData.nextOffset !== null && job.updatedAt < oldestLoadedAt) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
   const { t } = useI18n(), toast = useToast();
   const cloudWeb = useCloudWebMode();
@@ -96,6 +130,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());
   const mediaGenerations = Boolean(studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video'));
   const browser = useAssetBrowser({ kind, revision, active, lockedSource: mediaGenerations ? 'generated' : undefined });
+  const browserDataRef = useRef(browser.data);
+  browserDataRef.current = browser.data;
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
   // Games made in Game Studio appear in the library view only, never inside a Studio form.
   const [gamesView, setGamesView] = useState(false);
   const lastRequestedTabEpoch = useRef(0);
@@ -164,7 +202,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if ((current.find(item => item.id === chat.id)?.updatedAt ?? -1) > chat.updatedAt) return current;
     return [chat, ...current.filter(item => item.id !== chat.id)];
   }), []);
-  const referenceUpload = useRef<HTMLInputElement>(null), soundReferenceUpload = useRef<HTMLInputElement>(null), upload = useRef<HTMLInputElement>(null), replace = useRef<HTMLInputElement>(null), knownJobs = useRef<GenerationJob[]>(initialHistory?.jobs ?? []);
+  const referenceUpload = useRef<HTMLInputElement>(null), soundReferenceUpload = useRef<HTMLInputElement>(null), upload = useRef<HTMLInputElement>(null), replace = useRef<HTMLInputElement>(null), knownJobs = useRef<GenerationJob[]>(initialHistory?.jobs ?? []), jobsHydrated = useRef(Boolean(initialHistory)), firstJobsPollFailed = useRef(false);
   const mountedRef = useRef(true);
   const uploadingRef = useRef(false);
   const [extendingVideoId, setExtendingVideoId] = useState<string | null>(null);
@@ -231,12 +269,30 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         }
         const localHistoryFailed = !cloudWeb && (chatResult.status === 'rejected' || !Array.isArray(chatResult.value?.conversations));
         setHistoryError((jobResult.status === 'rejected' && jobResult.reason?.status !== 401) || localHistoryFailed ? 'Could not load task history' : undefined);
-        if (jobResult.status === 'rejected' || !Array.isArray(jobResult.value?.jobs)) return;
+        if (jobResult.status === 'rejected' || !Array.isArray(jobResult.value?.jobs)) {
+          if (!jobsHydrated.current) firstJobsPollFailed.current = true;
+          return;
+        }
+        const wasHydrated = jobsHydrated.current;
+        const hadPriorFailure = firstJobsPollFailed.current;
+        jobsHydrated.current = true;
+        firstJobsPollFailed.current = false;
         const next = mergeAssetJobs(knownJobs.current, jobResult.value.jobs);
         if (JSON.stringify(next) !== JSON.stringify(knownJobs.current)) {
           const outputsChanged = JSON.stringify(next.flatMap(job => job.libraryAssets ?? [])) !== JSON.stringify(knownJobs.current.flatMap(job => job.libraryAssets ?? []));
           knownJobs.current = next; setJobs(next);
-          if (outputsChanged) refresh();
+          // Skip refreshing on the first clean cold jobs hydration because useAssetBrowser already fetches the list on mount;
+          // still refresh when the list came from client cache, an earlier jobs poll failed, or a completion is strictly newer than the loaded list.
+          const currentData = browserDataRef.current;
+          const shouldRefreshOnHydration = Boolean(
+            currentData && (
+              ((currentData.fromCache || hadPriorFailure) && hasUnseenJobOutput(next, kindRef.current, currentData))
+              || hasUnseenJobOutput(next, kindRef.current, currentData, { onlyNewerThanLoaded: true })
+            ),
+          );
+          if (outputsChanged && (wasHydrated || shouldRefreshOnHydration)) {
+            refresh();
+          }
         }
         if (!cloudWeb) saveCachedAssetHistory({
           jobs: next,

@@ -163,6 +163,9 @@ export type SuperAgentFollowUpMode = 'steer' | 'queue';
 
 export type PaidGenerationPolicy = 'auto' | 'ask' | 'forbid';
 
+/** Versioned, per-input paid media policy understood by Pilot. */
+export type PilotMediaPolicy = { version: 1; mode: PaidGenerationPolicy };
+
 export const DEFAULT_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 5 * 60_000;
 export const MIN_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 100;
 export const MAX_SUPER_AGENT_APPROVAL_TIMEOUT_MS = 30 * 60_000;
@@ -293,10 +296,12 @@ export type SuperAgentResourceAttachment = {
   id: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
-  publishTarget?: 'taptap' | HostedPackageTarget;
-  publishAction?: 'guide' | 'sdk' | 'fix';
-  /** Source labels of failed Studio checks. Pilot recognizes only known check labels. */
+  publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
+  publishAction?: 'guide' | 'sdk' | 'fix' | 'remake';
+  /** Source labels of failed Studio checks (or allowlisted compliance rule IDs for publishTarget='compliance'). */
   publishChecks?: string[];
+  /** Whether China store compliance checks are included when publishTarget='compliance'. */
+  publishChinaStore?: boolean;
   title: string;
   subtitle?: string;
   playableAd?: boolean;
@@ -587,7 +592,7 @@ export type SuperAgentToolEvent = {
   callId: string;
   tool: string;
   label: string;
-  status: 'running' | 'completed' | 'failed';
+  status: 'running' | 'completed' | 'failed' | 'blocked';
   category?: SuperAgentToolCategory;
   /** Structured UI semantics emitted by backend so timeline rendering does not parse tool names. */
   domain?: string;
@@ -716,6 +721,9 @@ export type SuperAgentQueuedMessage = {
   model?: string;
   reasoning?: string;
   permissionMode?: SuperAgentPermissionMode;
+  paidGenerationPolicy?: PaidGenerationPolicy;
+  approvalTimeoutMs?: number;
+  failFastOnApproval?: boolean;
   attachments?: SuperAgentResourceAttachment[];
   segments?: SuperAgentPromptSegment[];
   contextTags?: SuperAgentContextTag[];
@@ -803,8 +811,14 @@ export type SuperAgentPilotSession = {
 export type SuperAgentPilotInput = {
   /** The Pilot input request ID, `og-turn:<chat ID>:<turn request ID>`. */
   requestId: string;
+  /** The initial Pilot request ID when a restricted policy required a new input for the same user turn. */
+  originalRequestId?: string;
   sessionId: string;
   startedAt: number;
+  /** The immutable policy sent with this input. Absent on records created before policy forwarding. */
+  mediaPolicy?: PilotMediaPolicy;
+  /** A newly created session still needs the preceding conversation summary on its first input. */
+  needsSessionSummary?: boolean;
   /** When the gateway confirmed Pilot holds the input, after sending or reconciling the send. */
   acceptedAt?: number;
   /** The turn's owner asked to stop it. Pilot is asked to cancel the input until its final state is known. */

@@ -30,6 +30,7 @@ import { bootstrapStudioPairingFromHash } from './utils/localConnectBridge';
 import { warmCloudDisklessMode } from './utils/cloudRuntime';
 import { lazyWithChunkReload } from './utils/chunkReload';
 import { setActiveLocale } from './i18n/messages';
+import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
 import { ensureLocaleNamespaces, isLocaleLoaded, readLocale } from './i18n/I18n';
 
 warmCloudDisklessMode();
@@ -150,7 +151,7 @@ function mountStudio() {
   createRoot(document.getElementById("root")!, createReactRootErrorHandlers()).render(
     <StrictMode>
       <ShowThemeToggle.Provider value>
-        <MotionAppShell>
+        <MotionAppShell initialRouteLocale={initialModelHubLocale}>
           <StudioRouterProvider>
             <MotionApp />
           </StudioRouterProvider>
@@ -170,7 +171,8 @@ function mountStudio() {
   });
 }
 
-const initialLocale = readLocale();
+const initialModelHubLocale = parseLocalizedModelHubPath(location.pathname)?.locale;
+const initialLocale = initialModelHubLocale ?? readLocale();
 setActiveLocale(initialLocale);
 const initialNamespaces = resolveInitialI18nNamespaces(location.pathname, location.search, location.hash);
 // Start downloading the active route chunk in parallel with initial locale namespaces

@@ -727,6 +727,9 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       ['studio_action', { action: 'capture_cover', params: { delayMs: 20 } }, 'capture_cover', { delayMs: 20 }, true],
       ['studio_action', { action: 'tune', params: { subAction: 'get' } }, 'tune', { action: 'get' }, false],
       ['studio_action', { action: 'tune', params: { subAction: 'commit', patch: { speed: 2 } } }, 'tune', { action: 'commit', patch: { speed: 2 } }, true],
+      // OPEND-6533: reading a trailer's progress needs read access only; starting one writes.
+      ['studio_action', { action: 'trailer', params: { subAction: 'status' } }, 'trailer', { action: 'status' }, false],
+      ['studio_action', { action: 'trailer', params: { subAction: 'start', mode: 'playable_fail_close' } }, 'trailer', { action: 'start', mode: 'playable_fail_close' }, true],
       ['publish', { target: 'local_market', action: 'publish' }, 'publish', {}, true],
     ];
     for (const [tool, args, op, expected, write] of cases) {
@@ -888,6 +891,8 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       ['verify', { verifier: 'compliance', params: { action: 'export' } }],
       ['studio_action', { action: 'export' }],
       ['studio_action', { action: 'tune', params: { subAction: 'get', action: 'commit' } }],
+      ['studio_action', { action: 'trailer' }],
+      ['studio_action', { action: 'trailer', params: { subAction: 'render' } }],
       ['publish', { target: 'cloud_web', action: 'publish' }],
     ];
     for (const [name, args] of invalid) {

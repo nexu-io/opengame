@@ -84,3 +84,42 @@ test('PostgreSQL trailer store: one trailer per game and person, started once ac
       await handle.close();
     }
   });
+
+test('PostgreSQL trailer store: worker-render moves a recording run on to composing or fails it, once (OPEND-6533)',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    const { finishGameTrailerRecording } = await import('../../src/services/game-trailer-store.ts');
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    try {
+      await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [owner.userId, owner.userId]);
+      await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [owner.workspaceId, owner.workspaceId, owner.userId]);
+      const store = createPgGameTrailerStores(handle.db).forOwner(owner);
+      const gameId = randomUUID();
+      const run = { runId: randomUUID(), status: 'recording' as const, progress: 0, clips: [], updatedAt: new Date().toISOString() };
+      await store.begin(gameId, run);
+      // A write based on what was read applies only while nothing changed the run since (OPEND-6533).
+      const renewed = { ...run, updatedAt: new Date(Date.parse(run.updatedAt) + 1).toISOString() };
+      assert.equal(await store.replace(gameId, run, renewed), true);
+      assert.equal(await store.replace(gameId, run, { ...run, progress: 0.2 }), false, 'a write based on an earlier read is refused');
+      assert.equal(await finishGameTrailerRecording(handle.db, { workspaceId: owner.workspaceId, runId: run.runId }, {}), true);
+      assert.equal(await store.replace(gameId, renewed, { ...renewed, updatedAt: new Date().toISOString() }), false, 'nor undoes the worker\'s write');
+      assert.equal((await store.read(gameId))?.status, 'composing');
+      assert.equal(await finishGameTrailerRecording(handle.db, { workspaceId: owner.workspaceId, runId: run.runId }, { error: 'late' }), false,
+        'a run that is no longer recording is left as is');
+      const next = { ...run, runId: randomUUID() };
+      await handle.pool.query(`UPDATE jobs SET state='failed' WHERE request_id=$1`, [run.runId]);
+      await store.begin(gameId, next);
+      assert.equal(await finishGameTrailerRecording(handle.db, { workspaceId: randomUUID(), runId: next.runId }, {}), false, 'another workspace cannot move it');
+      await finishGameTrailerRecording(handle.db, { workspaceId: owner.workspaceId, runId: next.runId }, { error: 'Recording failed: no sandbox' });
+      const failed = await store.read(gameId);
+      assert.equal(failed?.status, 'failed');
+      assert.equal(failed?.error, 'Recording failed: no sandbox');
+    } finally {
+      await handle.pool.query('DELETE FROM jobs WHERE workspace_id=$1', [owner.workspaceId]).catch(() => {});
+      await handle.close();
+    }
+  });

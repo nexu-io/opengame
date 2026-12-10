@@ -1,86 +1,86 @@
-# 动态表现：把质量目标落实为可见的编排
+# Motion Craft: Turning Quality Goals into Visible Choreography
 
-在强 Motion、参考级动态表现、丝滑或 PPT 感改进任务中读取。先用下列判断选动作，再用动作脚本记录执行所需细节。参考、示例和参数都不是固定风格。
+Read this for high-craft motion, reference-grade movement, fluidity upgrades, or removing a slide-deck feel. Use these judgments to select movements first, then capture execution details in the action script. None of the references, examples, or parameters impose a fixed style.
 
-## 先定义这次要达到的体验
+## Define the Target Experience First
 
-把“高级、动感、丝滑”转成适合本片的观察：关键主体如何发展；视线如何跟随；动作在哪个时刻建立力量、停顿或释放；声音帮助哪种期待。对照参考时匹配任务和观看条件：动作秀可以突出表演，产品片还需信息可信、可读。片长、画幅和帧率差异要记录，不能用运动量或综合分数换算“达到90%”。
+Translate words like "premium", "dynamic", and "silky" into observable criteria for this film: how the hero subject develops, how the viewer's gaze follows, at which moment motion builds force, pauses, or releases, and what anticipation sound supports. Match task and viewing conditions when comparing against references: a motion showcase can foreground pure performance, while a product film also needs credible, legible information. Note differences in runtime, aspect ratio, and frame rate—never convert motion volume or a composite score into "reached 90%".
 
-有参考时，用实际片段记录“看到的状态变化 → 产生的观看收益 → 可迁移的机制 → 本片适用条件”。对影响本次目标的片段，具体看到主体占屏尺度与景别如何变化，动作何处蓄势/落定，快段与停留如何相邻，字体、材质和声音为何形成这种气质；不只提取配色或转场名。复刻任务保留用户指定的结构与节奏，原创借鉴则重新设计对象和构图。只有链接、封面或文字描述时，不能声称已观察到动态。无参考时依据本片目标作这些决定，不要求先全网搜索。
+When a reference exists, log actual clips as "observed state change -> viewing payoff -> transferable mechanism -> applicability conditions here". For clips impacting the goal, look closely at how subject screen scale and shot framing shift, where moves anticipate and settle, how fast passages sit beside holds, and how typography, materials, and sound produce that character—do not merely extract colors or transition names. Recreation tasks retain user-specified structure and pacing; original inspiration redesigns subjects and compositions. When you only have a link, cover image, or text description, never claim to have observed the motion. Without a reference, make these decisions from the film's brief—do not run broad web searches first.
 
-## 从内容中选出值得记住的视觉事件
+## Choose Memorable Visual Events From the Content
 
-先找本片特有、观众可辨认的材料，例如产品的轮廓与结构、字形、品牌符号、作品或真实数据。为关键表达写出具体可见的事件，而不止写主题：“独立字母被送出，逐渐成为有厚度的标题”比“展示 AI 创作能力”更能指导运动与画面。材料如何变化、空间如何响应、最后落在哪里，按内容选择；不要求每段变形或每片都有奇观。
+Start with recognizable materials native to this piece—product silhouettes and structures, letterforms, brand marks, works in progress, or real data. Write concrete visible events for key ideas instead of abstract themes: "individual letters launch out and become a dimensional headline" guides motion and framing far better than "showcase AI creative capability". Let content dictate how materials transform, how space responds, and where everything lands; not every segment needs morphing or spectacle.
 
-当用户追求鲜明、酷炫的表现时，允许大胆的尺度跨越、材质对照、空间展开、意外揭示或有力剪辑成为主要观看收益，不必把一切收窄为准确演示一个功能。先挑符合品牌且值得看的设想，再核对素材、实现与可读性，避免只选最容易编程的圆点、框和数值。未经证实的产品行为仍不能包装成真实操作。
+When the user wants bold, striking visuals, let dramatic scale jumps, material contrast, spatial unfolding, unexpected reveals, or punchy editing serve as primary viewing payoffs rather than narrowing everything to literal feature tutorials. Choose an on-brand idea worth watching first, then check assets, feasibility, and readability—avoid defaulting to whichever dots, boxes, and counters are easiest to code. Unverified product behaviors still must never be framed as live operations.
 
-让品牌材料承担具体表演：轮廓可从局部揭示为整体，笔画可以解除遮挡，字母之间可以让出空间；这些只是排印片的可能机制，产品局部、数据关系或剪辑也可承担同样职责。关键是主体发生值得追踪的变化，并发展成可辨结果。把“温暖／安定”等品牌气质落实为色彩、材料、动作性格与落点，不据此默认降低运动强度；快动作与清楚停留也能支持这些气质。
+Let brand materials carry concrete performance: an outline can reveal from detail to whole, strokes can clear occlusion, or letters can part to yield space; those are possible mechanisms for typographic films, and product details, data relationships, or editorial cuts can play the same role. What matters is that the subject undergoes a trackable transformation into a recognizable result. Translate brand qualities like "warm" or "grounded" into color, material, motion character, and settling points rather than automatically reducing motion intensity—fast moves paired with clean holds can support those qualities too.
 
-反复出现的材料可以在片中改变职责：先承载内容，再形成空间，最后成为识别符号。也可以保持材料不变，用取景和剪辑建立发展。这样的联系应让本片更好记，而非强迫所有对象最终变 Logo。不能用统一擦拭盖住缺乏内容关系的独立页面。
+Recurring materials can shift roles across the film: first carrying content, then shaping space, and finally becoming an identity mark. Or keep the material constant and build progression through framing and cutting. These callbacks should make the piece more memorable, not force every object to turn into a logo at the end. Never use uniform wipes to cover disconnected slides lacking content relationships.
 
-## 让主体成为动作材料
+## Make the Subject the Material of Motion
 
-先找能够在时间中发展的材料：字形、图形、关系、产品局部、数据、材质、角色或已有镜头。关键段落的主动作应发生在承载意义的内容上，或用摄影/剪辑改变观众对它的感受。外围容器进场只是其中一种组织手段。
+Look first for materials that can evolve over time: glyphs, graphics, relationships, product parts, data, textures, characters, or existing footage. Primary action in key segments should happen inside meaningful content, or use camera and editing to shift how viewers feel about it. Animating outer containers on screen is only one organizational tool.
 
-产品片可让输入逐步组成作品，让局部修改造成可辨结果，让同一内容进入另一使用状态；文字片可用字距、重音和空间关系演出语义；品牌片可由光、轮廓、节奏构成体验。挑本片成立的机制，不把它们串成固定流程。
+A product film can let inputs compose into a work, show a local edit produce a visible outcome, or carry the same content into another usage state; a text film can perform semantics through tracking, stress, and spatial relationships; a brand film can construct experience through light, silhouette, and rhythm. Pick mechanisms that hold up for this piece instead of stringing them into a fixed pipeline.
 
-截图、卡片不是天然低质。需要真实界面时，可以保持整体识别，再把与表达有关的局部放大、提取或忠实重建为可控制对象，让它变化后与上下文重新建立联系。核对来源与身份；概念图解明确标注，不能把不同作品伪装成一次实际操作。只剩两张静态截图且缺少行为证据时，选择准确图解或收窄主张，不靠长时间漂移补满时长。
+Screenshots and cards are not inherently low quality. When real UI is needed, preserve overall recognition while zooming in, extracting, or faithfully reconstructing the relevant local area as a controllable object, then re-establishing its link to context after it changes. Verify provenance and identity; label conceptual diagrams clearly, and never disguise different works as a single live operation. When only two static screenshots exist with no behavioral evidence, choose an accurate diagram or narrow the claim instead of padding duration with slow drift.
 
-## 联合设计视觉材料、主体与画面
+## Design Visual Material, Subject, and Frame Together
 
-固定页眉、功能标题、下方作品框、解释面板反复组合，即使框内内容会变，也可能保留演示页的观看方式。从此段的观看价值出发，联合选择有吸引力的材料、主体行为、景别与构图；主体也可以是字形、色彩或剪辑形成的感知变化。避免先完成一页排版，再仅让小标记在空位里移动。固定构图可以成立，条件是内部的关系或表演足以承担这段观看，不强制换镜头、满屏运动或去掉容器。
+Repeating a fixed header, feature title, lower work frame, and explainer panel can preserve a slide-deck viewing mode even when content inside the frame changes. Starting from the segment's viewing value, jointly design compelling materials, subject behavior, shot scale, and composition; the subject can also be perceptual shifts built from letterforms, color, or editing. Avoid finalizing a static page layout first and merely moving a tiny marker around open margins. Locked compositions can work when internal relationships or performances carry the beat; do not mandate camera changes, full-screen motion, or removing containers.
 
-分别回答：**画面证明了什么；运动带来了什么体验。** 一个数值、颜色或字号改变可以清楚证明“可修改”，但未必足以承担整段的动态表现。需要更强 Motion 时，可让行为本身更值得观看，改变行为与空间/剪辑的关系，或压缩它让位于更重要的表演。选择来自本次内容，不把“功能演示正确”直接写成“动态表现通过”。
+Answer separately: **what the visuals prove, and what experience the motion delivers.** Changing a value, color, or font size clearly proves "editability", yet may not suffice to carry a whole segment's motion craft. When stronger motion is needed, make the action itself more compelling to watch, change its relationship with space or editing, or compress it to make room for a stronger performance. Let this piece's content guide the choice—never mark "accurate feature demo" as "motion craft passed".
 
-示例内容也应匹配产品最关键的媒介价值：处理时间的工具，用可感知的时间行为展示价值；处理空间关系的工具，让关系变化成为观察对象。不要只选最容易编程的参数来代替观众真正关心的能力。不是所有产品都要展示时间轴、变形或前后对照。
+Sample content should also match the product's core medium value: tools that shape time should prove value through perceptible temporal behavior; tools that shape spatial relationships should make relational change the object of observation. Do not pick whichever parameter is easiest to program as a stand-in for capabilities viewers actually care about. Not every product needs to show a timeline, morphing, or before/after comparison.
 
-粗稿看完整的强弱关系：当主体动作、解释文字与背景都已完成时，接下来的时间还在做什么？若只剩装饰轮转、缓慢推近或下一标题等待，不靠更多装饰补强。反过来，必要阅读和有意味的稳定结果，应由全片的动态对比支撑。
+Inspect full-film contrast in the rough cut: once subject motion, explainer copy, and background are finished, what is the remaining time doing? If only decorative rotation, slow zooms, or waiting for the next title remain, do not layer on more decoration to compensate. Conversely, necessary reading holds and meaningful settled results should be supported by dynamic contrast across the film.
 
-## 给关键动作写“时间形态”
+## Give Key Moves a "Time Shape"
 
-为最重要的动作选出它的性格和感知重点，再决定必要相位：蓄势、快速位移、接触/转折、跟随、稳定阅读或持续变化。并非每个动作都要全部相位，精准机械动作也可以直接、无回弹。
+Pick the character and perceived focal moment of each critical move before choosing its required phases: anticipation, fast travel, contact/turn, follow-through, stable reading, or continuous flow. Not every move needs every phase—precise mechanical actions can stop directly with zero overshoot.
 
-先以正常速度判断动作感受；速度、相位或接点异常难以定位时，再观察等时间抽帧的位移/形变间距，检查起步、途中、落点。同一缓动名在不同距离、尺寸上不一定产生同样感受。把主动作、次级跟随和文案建立作为一个时间短句编排，而不是每个元素各跑一次入场。需要停稳时安排可读状态；需要持续流动时让下一变化接住尚未结束的动作。
+Judge motion feel at normal playback speed first; when velocity, phase, or junction defects are hard to pinpoint, inspect displacement/deformation spacing across equal-interval sampled frames to check launch, travel, and settle. The same easing name does not produce identical feel across different distances and sizes. Choreograph primary action, secondary follow-through, and copy establishment as one temporal phrase rather than running isolated entrances for every element. Build readable states when settling is needed; when continuous flow is desired, let the next change catch a move that has not yet come to rest.
 
-当镜头与主体同时变化，先确认主体的表演在画面中可辨。若整体缩小／转动盖过局部展开，可先退到可读景别，让关键变化在这一尺度完成，再重新取景；也可缩短运镜或调整遮挡顺序。接力动作要让前一对象确实让出后一对象，而非只有代码中的延迟。是否需要暂稳镜头由实际片段决定，不要求每段都“近景—中景—远景”。
+When camera and subject change simultaneously, verify first that the subject's performance stays legible in frame. If global shrinking or rotation drowns out a local unfold, pull back to a readable scale first so the key change finishes clearly before reframing—or shorten camera movement and adjust occlusion order. Relay moves must have the outgoing object visibly give way to the incoming one rather than relying purely on a coded delay. Decide whether to briefly steady the camera from actual clips—do not force a "close-up -> medium -> wide" formula onto every segment.
 
-“丝滑”要求意图中的连续关系可跟随、速度变化有组织，也允许有力急停和硬切。运动模糊、拖影、遮挡或透视可帮助快速运动的感知，但只在表达需要且引擎能稳定实现时使用。文字稳定时恢复清晰；装饰层的运动不抢主要变化。
+"Fluidity" requires intended continuity to stay followable and velocity changes to feel organized, while also allowing crisp hard stops and hard cuts. Motion blur, trails, occlusion, or perspective can clarify fast movement, but use them only when expression requires it and the engine renders them stably. Restore full crispness when text settles; decorative layers must not steal focus from the main change.
 
-## 相邻段落共享注意力，不必共享物体
+## Adjacent Segments Share Attention, Not Necessarily Objects
 
-在已有上下文记录里补清关键交接：旧重点最后在哪里、下一重点首先是什么、二者延续/对照/切断的理由。对象可以延续，构图可以呼应，文字可以接力，声音可以先行，或直接硬切到已经清楚的下一画面。
+Clarify key handoffs in the existing context record: where outgoing focus ended, what incoming focus lands first, and why the two continue, contrast, or cut cleanly. Objects can persist, compositions can echo, copy can relay, sound can lead, or a hard cut can drop straight into a clear next frame.
 
-连续是感知目标，不是 morph 或共享DOM要求。相同对象可以通过匹配硬切保持身份；明确转折可以断开。需要视觉连续时，在实际画面检查边界、内容、速度/相位与遮挡，而不是只看坐标值。主角稳定、周围信息改变，或主角带动整体换场，都可成立。按本片选择，不强塞承接物。
+Continuity is a perceptual goal, not a morph or shared-DOM requirement. The same object can maintain identity across a matched hard cut, and decisive turns can disconnect cleanly. When visual continuity is intended, inspect actual frames for bounds, content, velocity/phase, and occlusion rather than checking coordinates alone. Holding the hero still while surrounding information shifts, or letting the hero drive a full scene transition, can both succeed. Choose per film instead of forcing bridging props.
 
-## 组织整片的差异与统一
+## Balance Film-Wide Variety and Unity
 
-全片统一字体关系、图形语法、材质与运动性格；段落根据内容改变信息密度、主体尺度、空间层次、动作强度和停顿。色彩可承担主要视觉事件：选择大色场与强调色的职责、明暗/面积关系，以及何时反转或回到稳定状态；配合字形重量、尺度和剪辑形成冲击。高饱和、颜色数量或换底次数本身不证明效果，不把某套荧光配色当所有品牌的默认值。若只是重复同版入场、换色和等待，仍需回查表达单位。
+Unify typographic relationships, graphic grammar, materials, and motion character across the film; vary information density, subject scale, spatial layering, motion intensity, and pauses by segment content. Color can carry major visual events: assign clear roles to large color fields and accents, control light/dark and area ratios, and decide when to invert or return to stability—combining color with type weight, scale, and editing for impact. High saturation, color count, or background swap frequency do not prove quality by themselves, and a neon palette is not every brand's default. If segments only repeat identical entrance layouts, color swaps, and waits, revisit the expressive unit.
 
-快段提供推进或冲击，稳段承接理解，持续运动也可有层次；具体关系由委托决定，不规定快慢顺序、高潮位置、镜头时长或运动比例。让时间真正提供发展，观众也有机会抓住结果。
+Fast passages deliver momentum or punch, steady passages hold comprehension, and continuous motion can still carry hierarchy; let the brief dictate the balance rather than fixing fast/slow order, climax position, shot duration, or motion ratio. Make time genuinely deliver progression while giving viewers room to absorb outcomes.
 
-视觉完成度同样影响 Motion：大字与细节的层级、前后景、遮挡、光影、留白和局部强调应共同引导观看。空间深度可来自二维层次、镜头关系或3D；不强制粒子、辉光、透视或某种配色。低复杂度也可以精致。
+Visual craft equally shapes motion: hierarchy between display type and detail, foreground/background depth, occlusion, light and shadow, negative space, and localized emphasis should guide viewing together. Spatial depth can come from 2D layering, camera relationships, or 3D—do not force particles, glow, perspective, or a single palette. Low complexity can still be refined.
 
-## 声音与动作共同构成短句
+## Shape Phrases With Sound and Motion Together
 
-按声音叙事参考先决定材料和职责。选择实际可用、符合表达目标的音色与编曲能力：音乐的节奏/和声/织体承担推进与段落关系，动作反馈承担少数具体事件，必要时用持续质感或静默；职责可以合并，也可省略。
+Decide materials and roles first using the sound narrative reference. Pick timbres and arrangement capabilities that are genuinely available and match the expressive target: musical rhythm, harmony, and texture drive momentum and section transitions, action feedback handles a few concrete events, and sustained texture or silence serves where appropriate; roles can merge or be omitted.
 
-关键动作使用真实音频事件映射到视觉感知重点，如接触、停稳、语义替换、空间展开，而不只对齐动画起点。声音可预告动作，尾音可跨越切点；在真正需要强调的地方留出动态余量。重复提示音与恒定循环是否足够，要看本片的表达目标。
+Map real audio events in key actions to visual perceptual focal points—such as contact, settle, semantic swap, or spatial unfold—not merely to animation start times. Sound can foreshadow motion and tails can cross cuts; leave dynamic headroom where emphasis truly belongs. Judge whether repeated prompt ticks or constant loops suffice based on the piece's expressive goal.
 
-目标依赖乐器或质感时，先检查采样、素材或合成工具能否支持，制作一个带实际声音的关键短句再扩成全片。音轨存在、响度正常、波形瞬态对齐都不等于音乐好听；没有听觉感知时明确未审听，不以自评承诺参考级声画质量。
+When the goal relies on specific instruments or textures, verify first whether samples, assets, or synthesis tools can deliver them, and craft one key phrase with real sound before expanding to the full film. Track presence, normal loudness, and aligned waveform transients do not prove the music sounds good; when auditory perception is unavailable, mark audio unverified rather than self-certifying reference-grade audiovisual quality.
 
-## 参考机制与适用边界
+## Reference Mechanisms and Scope Boundaries
 
-这些是实际片段中可辨的机制，不是原作者代码或制作过程的还原；不复制品牌、文案或商业数据。
+These are mechanisms observable in actual clips—not reconstructions of original authors' code or production pipelines; do not copy brands, copy, or commercial data.
 
-- Rob / SuperX：卡片内写入内容，日历平面翻转后长成柱形；可迁移的是内容状态发展、稳定空间中的重点变化。只有数据关系准确时才用图表，不把3D翻转当通用转场。[来源](https://x.com/robj3d3/status/2103875898349088830)
-- hims：以图形本身展示速度间距、预备与跟随；可迁移的是关键动作有可观察的时间形态。动作秀与产品演示的证据职责不同，不照搬整片密度。[来源](https://x.com/himanshutwtxs/status/2103495232637882858)
-- achxvi / TixFox：流程中不同状态与持续空间关系支撑产品故事；可迁移的是观众能追踪“现在发生了什么、为什么进入下一步”，不要求每个任务都用相同流程或横向运动。[来源](https://x.com/achxvi/status/2108212570096038173)
-- 用户提供的 Moolah 参考：产品元素脱离界面成为主体，后续通过语义/构图匹配回到上下文；可迁移的是对象身份与理解连续。匹配硬切也能成立，无需逐镜连续形变。
+- Rob / SuperX: content writes into a card, and a flat calendar flips to grow into columns; what transfers is content-state development and focal shifts inside a stable space. Use charts only when data relationships are accurate, and do not treat 3D flips as a generic transition. [Source](https://x.com/robj3d3/status/2103875898349088830)
+- hims: graphic shapes themselves demonstrate velocity spacing, anticipation, and follow-through; what transfers is giving key moves an observable time shape. Motion showcases and product demos carry different evidentiary duties—do not copy full-film density blindly. [Source](https://x.com/himanshutwtxs/status/2103495232637882858)
+- achxvi / TixFox: distinct states and persistent spatial relationships carry a product story across a workflow; what transfers is helping viewers track "what is happening now and why we enter the next step" without forcing every task into the same workflow or horizontal motion. [Source](https://x.com/achxvi/status/2108212570096038173)
+- User-provided Moolah reference: a product element detaches from the interface to become the hero, then returns to context via semantic or compositional match; what transfers is object identity and continuity of understanding. Matched hard cuts can achieve this without shot-by-shot continuous morphing.
 
-## 检查是否真正做到了
+## Check Whether It Actually Landed
 
-对关键片段指出实际证据：主体发生了什么发展；主要动作的起止和感知重点；注意力如何跨界；结果能否读清；有声时声音承担什么。先与目标和参考比较主要体验，再查细节。装饰增加、代码复杂、场景更多都不是完成条件。
+Cite actual evidence in key clips: how the subject developed, where primary actions started, ended, and hit their perceptual focus, how attention crossed boundaries, whether results read cleanly, and what role sound played when present. Compare the core experience against the goal and reference first, then inspect details. Extra decoration, complex code, or more scenes are not completion criteria.
 
-分别判断内容是否成立，以及动态表现是否达到本次目标。前者看表达、身份与可读性；后者看关键动作的节奏、尺度/空间变化或接力是否产生预期体验，并指出实际播放中的位置。流程更完整、文案更准确，不能替代动态表现；仅有抽帧时，保留对实时流畅感的判断限制。不新增统一打分或动作配额。
+Evaluate content validity and motion craft separately. Content checks expression, identity, and legibility; motion craft checks whether key actions' pacing, scale/space changes, or relays deliver the intended experience, pointing to actual playback positions. A more complete workflow or tighter copy cannot substitute for motion craft; when relying only on sampled frames, keep real-time fluidity explicitly unverified. Do not add unified scores or motion quotas.
 
-如果主动作仍只是整块素材滑入后等待，回到材料/表达与时间形态修订，先验证这个短句及其接点，再扩建其他段落。保留有效的静止、系列结构与有意断裂；不能为通过检查而随机增加动作。
+If primary motion still amounts to whole blocks sliding in and waiting, return to materials/expression and time shape to revise—verify that single phrase and its handoffs before expanding other segments. Preserve effective stillness, series structure, and intentional breaks; never add random motion just to pass a check.

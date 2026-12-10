@@ -24,6 +24,11 @@ import { FirstExportUpsellBar } from '../../motion/monetization/FirstExportUpsel
 import { webPublishClient } from '../../components/webPublishClient';
 import type { WebPublishStatusResponse } from '../../../../shared/web-publish';
 import type { GameComplianceAuditSummary } from '../../../../shared/game-contract';
+import {
+  complianceReasonLabelKeys,
+  complianceSummaryMessageKey,
+  isChinaStoreComplianceReason,
+} from '../../../../shared/game-audit-summary';
 import './gamePublish.css';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
@@ -306,84 +311,12 @@ export function GamePublishPanel({
   );
 }
 
-const TEMPLATE_RESIDUE_REASONS = new Set([
-  'built-in-template-uncached',
-  'cocos-runtime-dir',
-  'cocos-uuid-asset-bundles',
-  'cocos-src-scaffolding',
-  'cocos-application-bootstrap',
-  'cocos-settings-signature',
-  'sharded-binary-chunks',
-  'compiled-third-party-wasm',
-  'unity-webgl-build',
-  'other-compiled-engine',
-  'minified-non-vendor-bundle',
-  'html-engine-container',
-  'sha256-exact-duplicate',
-  'ast-structural-clone',
-  'image-perceptual-clone',
-]);
-
-const FONT_RISK_REASONS = new Set([
-  'external-web-font',
-  'unlicensed-font-binary',
-  'sharded-unlicensed-font',
-  'missing-font-license-notice',
-]);
-
-const EXTERNAL_CDN_REASONS = new Set([
-  'unauthorized-external-cdn-or-sdk',
-  'external-runtime-url',
-  'third-party-sdk-bundle',
-]);
-
-const IP_RISK_REASONS = new Set([
-  'protected-ip-in-path',
-  'protected-ip-in-content',
-]);
-
-const CHINA_STORE_REASONS = new Set([
-  'missing-health-game-notice',
-  'missing-cadpa-age-rating',
-  'insufficient-simplified-chinese-ui',
-  'forbidden-real-currency-symbol',
-  'forbidden-inducement-copy',
-  'wechat-package-exceeds-4mb',
-  'wechat-invalid-game-json',
-  'wechat-missing-capsule-safe-area',
-  'wechat-missing-hide-show-lifecycle',
-  'wechat-missing-audio-interruption',
-  'wechat-missing-splash-compliance',
-]);
-
-function complianceSummaryMessageKey(audit: GameComplianceAuditSummary): string {
-  const reasons = Array.isArray(audit.reasons) ? audit.reasons : [];
-  if (audit.status === 'template-risk') {
-    if (reasons.some(r => TEMPLATE_RESIDUE_REASONS.has(r))) {
-      return 'Template assets detected — high store rejection risk';
-    }
-    if (reasons.some(r => FONT_RISK_REASONS.has(r))) {
-      return 'Unlicensed or external web fonts detected';
-    }
-    if (reasons.some(r => EXTERNAL_CDN_REASONS.has(r))) {
-      return 'External CDN or third-party SDK detected';
-    }
-    if (reasons.some(r => IP_RISK_REASONS.has(r))) {
-      return 'Protected IP or brand term detected';
-    }
-    return 'Template assets detected — high store rejection risk';
-  }
-  if (reasons.some(r => CHINA_STORE_REASONS.has(r))) {
-    return 'Missing China store notice & age rating';
-  }
-  return 'Store technical readiness issues found';
-}
-
 /**
  * Publish-time copyright & compliance check strip:
- * 1) Runs general copyright/template/font checks on the platform list, and adds China store compliance
+ * 1) Runs general copyright/template/font/technical checks on the platform list, and adds China store compliance
  *    only when targeting China store channels (`chinaStore=true`);
- * 2) Maps alert copy directly from backend `audit.reasons`, surfaces errors cleanly, and supports refresh/retry;
+ * 2) Surfaces exact failing issue chips from backend `audit.reasons`, clearly distinguishes overview vs China-store scope,
+ *    and supports refresh/retry;
  * 3) Stays 100% non-blocking so all platform tiles and publish steps remain usable in parallel.
  */
 function GameComplianceBanner({
@@ -476,7 +409,7 @@ function GameComplianceBanner({
       >
         <RemixIcon name="loader-4-line" size={15} className="om-gp-compliance-spin" />
         <div className="om-gp-compliance-copy">
-          <strong>{t('Checking copyright and store compliance…')}</strong>
+          <strong>{t(chinaStore ? 'Checking copyright and China store compliance…' : 'Checking base copyright & technical readiness…')}</strong>
         </div>
       </div>
     );
@@ -516,7 +449,16 @@ function GameComplianceBanner({
         data-testid="game-publish-compliance-banner"
       >
         <RemixIcon name="shield-check-line" size={15} className="om-gp-compliance-icon" />
-        <span className="om-gp-compliance-clean-text">{t('Passed copyright & store compliance check')}</span>
+        <div className="om-gp-compliance-clean-copy">
+          <span className="om-gp-compliance-clean-text">
+            {t(chinaStore ? 'Passed copyright & China store compliance check' : 'Base copyright & technical check passed')}
+          </span>
+          {!chinaStore && (
+            <span className="om-gp-compliance-clean-sub">
+              {t('China channels also check splash notice & age rating')}
+            </span>
+          )}
+        </div>
         <Button
           variant="plain"
           type="button"
@@ -532,7 +474,20 @@ function GameComplianceBanner({
   }
 
   const isTemplateRisk = audit.status === 'template-risk';
+  const reasons = Array.isArray(audit.reasons) ? audit.reasons : [];
+  const hasChinaReason = reasons.some(isChinaStoreComplianceReason);
+  const reasonLabelKeys = complianceReasonLabelKeys(reasons, 4);
   const messageKey = complianceSummaryMessageKey(audit);
+  const badgeKey = isTemplateRisk
+    ? 'Copyright Risk Alert'
+    : chinaStore && hasChinaReason
+      ? 'China Store Compliance'
+      : 'Store Compliance Warning';
+  const actionLabelKey = isTemplateRisk
+    ? 'Upgrade to original version'
+    : hasChinaReason
+      ? 'Auto-fix compliance items'
+      : 'Auto-fix technical issues';
   return (
     <div
       className="om-gp-compliance om-gp-compliance-alarm"
@@ -545,7 +500,7 @@ function GameComplianceBanner({
           <span className="om-gp-compliance-badge">
             <span className="om-gp-compliance-beacon" aria-hidden="true" />
             <RemixIcon name="alert-fill" size={12} />
-            <span>{isTemplateRisk ? t('Copyright Risk Alert') : t('Store Compliance Warning')}</span>
+            <span>{t(badgeKey)}</span>
           </span>
           <strong className="om-gp-compliance-msg">{t(messageKey)}</strong>
         </div>
@@ -560,6 +515,13 @@ function GameComplianceBanner({
           <RemixIcon name="refresh-line" size={13} />
         </Button>
       </div>
+      {reasonLabelKeys.length > 0 && (
+        <ul className="om-gp-compliance-reasons" data-testid="game-publish-compliance-reasons">
+          {reasonLabelKeys.map(key => (
+            <li key={key} className="om-gp-compliance-reason-chip">{t(key)}</li>
+          ))}
+        </ul>
+      )}
       <Button
         variant="plain"
         type="button"
@@ -570,7 +532,11 @@ function GameComplianceBanner({
           setSent(true);
           try {
             await gamePublishActions.requestComplianceUpgrade(artifactId,
-              isTemplateRisk ? 'template-risk' : 'needs-compliance', { chinaStore, reasons: audit.reasons });
+              isTemplateRisk ? 'template-risk' : 'needs-compliance', {
+                chinaStore,
+                reasons,
+                ...(audit.revision ?? revision ? { revision: audit.revision ?? revision } : {}),
+              });
             if (sentResetRef.current !== null) window.clearTimeout(sentResetRef.current);
             sentResetRef.current = window.setTimeout(() => { sentResetRef.current = null; setSent(false); }, 4000);
           } catch (error) {
@@ -587,7 +553,7 @@ function GameComplianceBanner({
         ) : (
           <>
             <RemixIcon name={isTemplateRisk ? 'alert-fill' : 'sparkling-line'} size={14} />
-            <span>{isTemplateRisk ? t('Upgrade to original version') : t('Auto-fix compliance items')}</span>
+            <span>{t(actionLabelKey)}</span>
           </>
         )}
       </Button>

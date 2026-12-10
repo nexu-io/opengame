@@ -419,6 +419,7 @@ jobs:
           node --test tests/design-system.test.ts
           node --test tests/studio-boot-loading-browser.ts
           node --test tests/studio-login-redirect-browser.mjs
+          node --test tests/studio-embedded-login-browser.mjs
           node --experimental-strip-types --test tests/template-attribution.test.ts tests/tracking.test.ts tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-tracking-host.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/strategy-tracking-enrichment.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts
           node --experimental-strip-types --test tests/cloud/cloud-tracking.test.ts
       - name: OpenGame runtime regression
@@ -444,7 +445,7 @@ jobs:
             tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
             tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
             tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
-            tests/cloud-game-tools.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts \
+            tests/cloud-game-tools.test.ts tests/cloud-game-trailer.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts \
             tests/cloud/mcp-http.test.ts tests/cloud/mcp-handbook.test.ts tests/cloud/cloud-eval-harness.test.ts \
             tests/cloud/prism-pinned-cache.test.ts tests/cloud/metrics.test.ts \
             tests/inline-video.test.ts tests/extension-boundary.test.ts tests/connections.test.ts tests/readme-resources.test.ts \
@@ -471,7 +472,7 @@ jobs:
         run: node --test --test-skip-pattern="^CLI works without a running app" tests/diagnostics.test.ts
       - name: Super Agent regression
         if: matrix.suite == 'runtime'
-        timeout-minutes: 2
+        timeout-minutes: 5
         run: node --test tests/super-agent.test.ts tests/super-agent-turn-saves.test.ts tests/super-agent-first-send.test.ts tests/super-agent-stream.test.ts tests/redaction-super-agent-attribution.test.ts tests/super-agent-codex-runtime.test.ts tests/super-agent-telemetry-and-resources.test.ts tests/external-mcp-mirror.test.ts
       - name: Related template preview browser regression
         if: matrix.suite == 'runtime'

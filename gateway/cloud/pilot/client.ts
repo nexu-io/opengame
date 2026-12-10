@@ -7,113 +7,60 @@
  * - `PILOT_TICKET_FILE` or `PILOT_TICKET`: the ticket sent to Pilot. This is a development stand-in; the
  *   fallback for deployments that do not configure AMR Pilot authorization.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import type { PilotClient, ClientOptions, SendInputOptions } from '@powerformer-internal/pilot-sdk';
-import type { PaidGenerationPolicy } from '../../../shared/super-agent.ts';
-
-const require = createRequire(import.meta.url);
-
-export type MediaPaidGenerationPolicy = 'allow' | 'forbid';
-
-export type TurnMediaPolicy = {
-  readonly paidGeneration: MediaPaidGenerationPolicy;
-};
+import type { PilotMediaPolicy } from '../../../shared/super-agent.ts';
 
 export type PilotSendInputOptions = SendInputOptions & {
-  mediaPolicy?: TurnMediaPolicy;
-};
-
-/** Strictly validates a turn mediaPolicy payload so extra keys are never sent over the wire. */
-export function normalizeTurnMediaPolicy(policy: unknown): TurnMediaPolicy | undefined {
-  if (!policy || typeof policy !== 'object') return undefined;
-  const paid = (policy as { paidGeneration?: unknown }).paidGeneration;
-  if (paid === 'allow' || paid === 'forbid') {
-    return { paidGeneration: paid };
-  }
-  return undefined;
-}
-
-/**
- * Maps Super Agent's workspace/turn PaidGenerationPolicy onto Pilot's per-turn mediaPolicy wire contract.
- * Fails closed (`forbid`) whenever paid generation is explicitly forbidden or requires ungranted approval.
- */
-export function resolvePilotTurnMediaPolicy(
-  policy: PaidGenerationPolicy | undefined,
-  options?: { generationAutoApproved?: boolean; failFastOnApproval?: boolean },
-): TurnMediaPolicy {
-  if (policy === 'forbid') return { paidGeneration: 'forbid' };
-  if (policy === 'ask') {
-    if (options?.generationAutoApproved && !options?.failFastOnApproval) {
-      return { paidGeneration: 'allow' };
-    }
-    return { paidGeneration: 'forbid' };
-  }
-  return { paidGeneration: 'allow' };
-}
-
-type CommandCapableClient = {
-  command?: (
-    path: string,
-    fields: Record<string, unknown>,
-    receiptKey: 'sessionId' | 'commandId',
-    requestId?: string,
-  ) => ReturnType<PilotClient['sendInput']>;
+  mediaPolicy?: PilotMediaPolicy;
+  /** Gateway-only guard, run by the SDK ticket supplier before each HTTP attempt, never serialized. */
+  beforeSendAttempt?: () => Promise<boolean>;
 };
 
 /**
- * Ensures `options.mediaPolicy` reaches `POST /v1/sessions/:id/inputs` even when the pinned
- * `@powerformer-internal/pilot-sdk` release predates native `mediaPolicy` serialization.
- * Delegates directly to native `sendInput` once the installed SDK handles `mediaPolicy`.
+ * Compatibility for the locked SDK 0.6.0, whose sendInput whitelist drops mediaPolicy.
+ * Reuse its command builder (including authentication, receipts, retries and failover)
+ * rather than duplicating its HTTP transport. Remove this shim when adopting a SDK
+ * release that serializes mediaPolicy itself. Never fall back to an unprotected send.
  */
-export function withMediaPolicyCompat<T extends Pick<PilotClient, 'sendInput'>>(client: T): T {
-  const nativeSendInput = client.sendInput.bind(client) as (
-    id: string,
-    text: string,
-    requestId?: string,
-    options?: PilotSendInputOptions,
-  ) => ReturnType<PilotClient['sendInput']>;
-  const supportsNativeMediaPolicy = Function.prototype.toString.call(client.sendInput).includes('mediaPolicy');
-
-  (client as T & {
-    sendInput: (
-      id: string,
-      text: string,
-      requestId?: string,
-      options?: PilotSendInputOptions,
-    ) => ReturnType<PilotClient['sendInput']>;
-  }).sendInput = (id, text, requestId, options) => {
-    const mediaPolicy = normalizeTurnMediaPolicy(options?.mediaPolicy);
-    if (!mediaPolicy) {
-      return nativeSendInput(id, text, requestId, options);
-    }
-    const sanitizedOptions: PilotSendInputOptions = { ...options, mediaPolicy };
-    if (supportsNativeMediaPolicy) {
-      return nativeSendInput(id, text, requestId, sanitizedOptions);
-    }
-    const commandFn = (client as unknown as CommandCapableClient).command;
-    if (typeof commandFn === 'function') {
-      return commandFn.call(
-        client,
-        `/v1/sessions/${encodeURIComponent(id)}/inputs`,
-        {
-          text,
-          model: sanitizedOptions.model,
-          ...(sanitizedOptions.attachments !== undefined ? { attachments: sanitizedOptions.attachments } : {}),
-          ...(sanitizedOptions.mcpToken !== undefined ? { mcpToken: sanitizedOptions.mcpToken } : {}),
-          ...(sanitizedOptions.mcpRefreshToken !== undefined ? { mcpRefreshToken: sanitizedOptions.mcpRefreshToken } : {}),
-          ...(sanitizedOptions.mcpTokenExpiresIn !== undefined ? { mcpTokenExpiresIn: sanitizedOptions.mcpTokenExpiresIn } : {}),
-          mediaPolicy,
-        },
-        'commandId',
-        requestId,
-      );
-    }
-    return nativeSendInput(id, text, requestId, sanitizedOptions);
+function withMediaPolicy(client: PilotClient, beforeSend: AsyncLocalStorage<() => Promise<void>>): PilotClient {
+  const original = client.sendInput.bind(client);
+  const wire = client as unknown as {
+    command(path: string, fields: object, receiptKey: 'commandId', requestId?: string): ReturnType<PilotClient['sendInput']>;
+  };
+  client.sendInput = (id: string, text: string, requestId?: string, options?: PilotSendInputOptions) => {
+    if (!options?.mediaPolicy) return original(id, text, requestId, options);
+    const { beforeSendAttempt, ...fields } = options;
+    const command = wire.command(`/v1/sessions/${encodeURIComponent(id)}/inputs`, {
+      ...fields,
+      text,
+    }, 'commandId', requestId);
+    if (!beforeSendAttempt) return command;
+    return {
+      ...command,
+      execute(signal?: AbortSignal) {
+        const controller = new AbortController();
+        // The SDK calls its ticket supplier immediately before each HTTP attempt, including
+        // transport retries and authentication refreshes. Fence this command, not concurrent requests.
+        return beforeSend.run(async () => {
+          try {
+            if (!await beforeSendAttempt()) controller.abort();
+          } catch (error) {
+            controller.abort();
+            throw error;
+          }
+          controller.signal.throwIfAborted();
+        }, () => command.execute(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal));
+      },
+    };
   };
   return client;
 }
+
+const require = createRequire(import.meta.url);
 
 export function pilotAddresses(env: NodeJS.ProcessEnv = process.env): string[] {
   return (env.PILOT_URLS ?? '')
@@ -139,7 +86,16 @@ export function createPilotClient(
 ): PilotClient | null {
   if (!addresses.length) return null;
   const { PilotClient } = require(fileURLToPath(import.meta.resolve('@powerformer-internal/pilot-sdk'))) as typeof import('@powerformer-internal/pilot-sdk');
-  return withMediaPolicyCompat(new PilotClient({ getTicket: ticketSource(env), ...options, addresses }));
+  const beforeSend = new AsyncLocalStorage<() => Promise<void>>();
+  const getTicket = options.getTicket ?? ticketSource(env);
+  return withMediaPolicy(new PilotClient({
+    ...options, addresses,
+    getTicket: async context => {
+      const ticket = await getTicket(context);
+      await beforeSend.getStore()?.();
+      return ticket;
+    },
+  }), beforeSend);
 }
 
 let shared: PilotClient | null | undefined;

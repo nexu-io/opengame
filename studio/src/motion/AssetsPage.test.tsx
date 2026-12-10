@@ -1866,3 +1866,81 @@ it('keeps curated studio backgrounds for Model Hub remix drafts and collapses th
   expect(container.querySelector('[data-remix-guide="true"]')).toBeNull();
   expect(container.querySelector('.om-canvas-deck[data-curated="true"]')).not.toBeNull();
 });
+
+it('uses WebP thumbnails, fetch priority tiers, and /file fallback in the Image Generation Gallery while keeping lightbox and downloads full-resolution', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  records.clear();
+  for (let i = 1; i <= 8; i++) {
+    const isSvg = i === 7;
+    const isGif = i === 8;
+    const ext = isSvg ? 'svg' : isGif ? 'gif' : 'png';
+    const mimeType = isSvg ? 'image/svg+xml' : isGif ? 'image/gif' : 'image/png';
+    records.set(`img-${i}`, {
+      id: `img-${i}`,
+      name: `Image ${i}`,
+      modality: 'image',
+      createdAt: 10_000 - i * 100,
+      updatedAt: 10_000 - i * 100,
+      currentVersionId: `img-v${i}`,
+      versions: [{
+        id: `img-v${i}`,
+        createdAt: 10_000 - i * 100,
+        source: 'generated',
+        filename: `img-${i}.${ext}`,
+        mimeType,
+        bytes: 4_000_000,
+        sha256: `sha-${i}`,
+        width: 1536,
+        height: 1536,
+        prompt: `Prompt ${i}`,
+        references: [],
+      }],
+    });
+  }
+
+  const studio = {
+    destination: mediaEditorDestination('text-to-image'),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember: vi.fn(),
+    chooseModel: vi.fn(),
+  };
+
+  await act(async () => root.render(<AssetsPage active studio={studio} />)); await flush();
+  const imgs = [...container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')];
+  expect(imgs).toHaveLength(8);
+
+  // Raster cards default to w640_webp thumbnails; SVG and GIF stay on /file.
+  expect(imgs[0].getAttribute('src')).toBe('/motion-api/assets/img-1/versions/img-v1/thumbnail?spec=w640_webp');
+  expect(imgs[5].getAttribute('src')).toBe('/motion-api/assets/img-6/versions/img-v6/thumbnail?spec=w640_webp');
+  expect(imgs[6].getAttribute('src')).toBe('/motion-api/assets/img-7/versions/img-v7/file');
+  expect(imgs[7].getAttribute('src')).toBe('/motion-api/assets/img-8/versions/img-v8/file');
+
+  // Above-the-fold first row is eager + high priority; below-the-fold cards are lazy + low priority.
+  for (let i = 0; i < 4; i++) {
+    expect(imgs[i].getAttribute('loading')).toBe('eager');
+    expect(imgs[i].getAttribute('fetchpriority')).toBe('high');
+  }
+  expect(imgs[4].getAttribute('loading')).toBe('eager');
+  expect(imgs[6].getAttribute('loading')).toBe('lazy');
+  expect(imgs[6].getAttribute('fetchpriority')).toBe('low');
+
+  // Download links and Lightbox preview stay on the full-resolution /file endpoint.
+  const firstDownload = container.querySelector<HTMLAnchorElement>('.om-gen-card a[download]')!;
+  expect(firstDownload.getAttribute('href')).toBe('/motion-api/assets/img-1/versions/img-v1/file?download=1');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-gen-card .om-gen-open')!.click()); await flush();
+  expect(container.querySelector('.om-gen-lightbox img')?.getAttribute('src')).toBe('/motion-api/assets/img-1/versions/img-v1/file');
+  await click('Close');
+
+  // Switching to Large preview upgrades thumbnails to w960_webp.
+  await click('Large preview');
+  expect(container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')[0].getAttribute('src')).toBe(
+    '/motion-api/assets/img-1/versions/img-v1/thumbnail?spec=w960_webp',
+  );
+
+  // A thumbnail load error falls back to the original /file URL for that version.
+  const firstImg = container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')[0];
+  await act(async () => firstImg.dispatchEvent(new Event('error')));
+  expect(container.querySelectorAll<HTMLImageElement>('.om-gen-card .om-gen-open img')[0].getAttribute('src')).toBe(
+    '/motion-api/assets/img-1/versions/img-v1/file',
+  );
+});

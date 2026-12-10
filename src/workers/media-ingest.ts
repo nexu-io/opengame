@@ -79,6 +79,13 @@ import {
   validatePublicImportUrl,
 } from '../services/asset-library-service.ts';
 import {
+  renderImageThumbnailBuffer,
+  thumbnailContentTypeForSpec,
+  thumbnailFormatForSpec,
+  type ThumbnailFormat,
+} from '../services/image-thumbnail.ts';
+import { DEFAULT_GALLERY_THUMBNAIL_SPEC } from '../../shared/asset-library.ts';
+import {
   deterministicUuid,
   locationColumns,
   movableVersionColumns,
@@ -430,7 +437,7 @@ export interface MediaIngestDeps {
   readonly generateThumbnailBuffer?: (
     filePath: string,
     media: ProbedMediaInfo,
-    options: { width: number; height?: number; timestampSec?: number },
+    options: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat },
   ) => Promise<Buffer | null>;
   readonly runFfmpegCommand?: (
     binary: 'ffmpeg' | 'ffprobe',
@@ -661,13 +668,13 @@ export async function normalizeSdrPngFileIfApplicable(
 }
 
 /**
- * Generate a JPEG thumbnail buffer using `sharp` (directly for images, or via 1-frame `ffmpeg`
+ * Generate a JPEG or WebP thumbnail buffer using `sharp` (directly for images, or via 1-frame `ffmpeg`
  * extract + `sharp` resize for videos).
  */
 export async function defaultGenerateThumbnailBuffer(
   filePath: string,
   media: ProbedMediaInfo,
-  options: { width: number; height?: number; timestampSec?: number },
+  options: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat },
   runCmd: NonNullable<MediaIngestDeps['runFfmpegCommand']> = defaultRunFfmpegCommand,
 ): Promise<Buffer | null> {
   if (media.modality === 'audio') return null;
@@ -688,16 +695,11 @@ export async function defaultGenerateThumbnailBuffer(
       sourceImagePath = tempFramePath;
     }
 
-    return await sharp(sourceImagePath)
-      .rotate()
-      .resize({
-        width: options.width,
-        ...(options.height ? { height: options.height } : {}),
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 82, mozjpeg: true })
-      .toBuffer();
+    return await renderImageThumbnailBuffer(sourceImagePath, {
+      width: options.width,
+      height: options.height,
+      format: options.format,
+    });
   } finally {
     if (tempFramePath) {
       await rm(tempFramePath, { force: true }).catch(() => {});
@@ -2123,7 +2125,7 @@ export async function handleImageThumbnailJob(
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   const thumbFn =
     deps.generateThumbnailBuffer ??
-    ((file: string, media: ProbedMediaInfo, opts: { width: number; height?: number; timestampSec?: number }) =>
+    ((file: string, media: ProbedMediaInfo, opts: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat }) =>
       defaultGenerateThumbnailBuffer(file, media, opts, runCmd));
 
   try {
@@ -2137,17 +2139,20 @@ export async function handleImageThumbnailJob(
     }
 
     const media = await probe(localFile);
+    const format = thumbnailFormatForSpec(payload.spec);
+    const contentType = thumbnailContentTypeForSpec(payload.spec);
     const buffer = await thumbFn(localFile, media, {
       width: payload.width,
       height: payload.height,
       timestampSec: payload.timestampSec,
+      format,
     });
     if (!buffer || buffer.byteLength === 0) {
       throw new CloudError('INVALID_ARGUMENT', 'Could not generate thumbnail for this media asset', { status: 400 });
     }
 
     const destKey = thumbnailKey(payload.workspaceId, payload.sha256, payload.spec);
-    await deps.storage.putObject(destKey, buffer, 'image/jpeg', buffer.byteLength);
+    await deps.storage.putObject(destKey, buffer, contentType, buffer.byteLength);
     if (payload.blobScope === 'workspace' && payload.spec === 'w320') {
       await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, {
         thumbnailReady: true,
@@ -3527,7 +3532,7 @@ export async function handleShelfIndexJob(
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   const thumbFn =
     deps.generateThumbnailBuffer ??
-    ((file: string, media: ProbedMediaInfo, opts: { width: number }) =>
+    ((file: string, media: ProbedMediaInfo, opts: { width: number; format?: ThumbnailFormat }) =>
       defaultGenerateThumbnailBuffer(file, media, opts, runCmd));
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
@@ -3559,6 +3564,15 @@ export async function handleShelfIndexJob(
       if (!(await deps.storage.headObject(thumbKey))) {
         const thumb = await thumbFn(localFile, probed, { width: 320 }).catch(() => null);
         if (thumb && thumb.byteLength > 0) await deps.storage.putObject(thumbKey, thumb, 'image/jpeg', thumb.byteLength);
+      }
+      if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
+        const galleryThumbKey = thumbnailKey(payload.workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC);
+        if (!(await deps.storage.headObject(galleryThumbKey))) {
+          const galleryThumb = await thumbFn(localFile, probed, { width: 640, format: 'webp' }).catch(() => null);
+          if (galleryThumb && galleryThumb.byteLength > 0) {
+            await deps.storage.putObject(galleryThumbKey, galleryThumb, 'image/webp', galleryThumb.byteLength);
+          }
+        }
       }
     }
 

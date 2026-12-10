@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invalidateGatewayCache, loadGateway, peekCachedGateway, prefetchGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
+import { setPrivateSwrIdentity } from './swrCache';
 import { getGatewayCacheGeneration, peekCachedMediaGateway, saveCachedGateway } from './gatewayCache';
 import { resolveCapabilityCatalog } from '../../../shared/capability-registry';
 import { readWorkspacePage } from './workspacePageRouting';
@@ -46,6 +47,7 @@ beforeEach(() => {
   gatewayRequests.length = 0;
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('guest');
+  setPrivateSwrIdentity(null);
   setClientCacheOverrideForTest(true);
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), location.origin).pathname;
@@ -74,6 +76,7 @@ afterEach(() => {
   invalidateGatewayCache();
   setCachedCloudDisklessMode(null);
   setCloudAuthHint(null);
+  setPrivateSwrIdentity(null);
   setClientCacheOverrideForTest(null);
   vi.restoreAllMocks();
 });
@@ -136,6 +139,7 @@ it('reloads an open media catalog when the account changes in place', async () =
 it('persists sessionStorage Frame-0 prefill scoped by auth state and clears it on account change', async () => {
   signedIn = true;
   setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
   const loaded = await loadGateway();
   expect(loaded.models[0]?.id).toBe('model-plus');
   const raw = window.sessionStorage.getItem('om_gateway_cache_v1');
@@ -181,8 +185,26 @@ it('resolves the new account billing before publishing its available account mod
   expect(published).not.toContain('available:unknown');
 });
 
+it('never restores a private catalog before the workspace identity is known or across workspaces', async () => {
+  signedIn = true;
+  setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+  await loadGateway();
+  expect(peekCachedGateway()).toBeTruthy();
+  setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+  expect(peekCachedGateway()).toBeUndefined();
+  await loadGateway();
+  expect(peekCachedGateway()).toBeTruthy();
+  setCloudAuthHint('unknown');
+  expect(peekCachedGateway()).toBeUndefined();
+  await loadGateway();
+  expect(peekCachedGateway()).toBeUndefined();
+  expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();
+});
+
 it('rechecks cloud membership on the next read and never prefills a stale upgrade gate (OPEND-6714)', async () => {
   setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'membership-user', workspaceId: 'membership-workspace' });
   let plan = 'free';
   let fail = false;
   const requests: string[] = [];
@@ -250,11 +272,12 @@ it('rechecks cloud membership on the next read and never prefills a stale upgrad
 
 it('discards an incompatible stored cloud gateway snapshot before checking its entitlement', () => {
   setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'invalid-user', workspaceId: 'invalid-workspace' });
   window.sessionStorage.setItem('om_gateway_cache_v1', JSON.stringify({
     value: { status: {} },
     prefillUntil: Date.now() + 60_000,
     cloud: true,
-    authScope: 'signed-in',
+    authScope: 'workspace:invalid-user:invalid-workspace',
   }));
   expect(peekCachedGateway()).toBeUndefined();
   expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();

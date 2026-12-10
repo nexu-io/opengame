@@ -60,6 +60,40 @@ export const assetMediaUrl = (assetId: string, versionId: string) => `/motion-ap
 export const assetDownloadUrl = (assetId: string, versionId: string, title: string) =>
   `${assetMediaUrl(assetId, versionId)}?${new URLSearchParams({ download: '', title })}`;
 
+export const ASSET_THUMBNAIL_SPEC_WIDTHS = {
+  w320: 320,
+  w640: 640,
+  w960: 960,
+  w640_webp: 640,
+  w960_webp: 960,
+} as const;
+export type AssetThumbnailSpec = keyof typeof ASSET_THUMBNAIL_SPEC_WIDTHS;
+
+export const DEFAULT_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w640_webp';
+export const LARGE_GALLERY_THUMBNAIL_SPEC: AssetThumbnailSpec = 'w960_webp';
+
+export const assetThumbnailUrl = (
+  assetId: string,
+  versionId: string,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/thumbnail?spec=${encodeURIComponent(spec)}`;
+
+/**
+ * Returns a resized thumbnail URL for raster images in gallery/card views, while keeping
+ * animated GIFs and vector SVGs on the original `/file` endpoint.
+ */
+export function assetImagePreviewUrl(
+  assetId: string,
+  version: Pick<AssetVersion, 'id' | 'mimeType'>,
+  spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
+): string {
+  const mime = version.mimeType.toLowerCase();
+  if (mime === 'image/svg+xml' || mime === 'image/gif') {
+    return assetMediaUrl(assetId, version.id);
+  }
+  return assetThumbnailUrl(assetId, version.id, spec);
+}
+
 export type ParsedLibraryAssetRef = {
   assetId: string;
   versionId: string;

@@ -10,6 +10,7 @@ import {
 import {
   OPEN_DESIGN_MEDIA_MODELS_PATH,
 } from '../../gateway/opendesign.ts';
+import { parseSignupGrant } from '../../shared/signup-grant.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import {
   generationOptions,
@@ -21,6 +22,7 @@ import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
   GatewayError,
   OUTCOME_UNKNOWN_CODES,
+  normalizeGatewayErrorCode,
   normalizeGatewayErrorMessage,
   type GatewayBillingSummary,
   type GatewayCallContext,
@@ -48,11 +50,11 @@ export interface ModelCatalogCache {
 export function modelCatalogCacheKey(
   ctx: Pick<
     GatewayCallContext,
-    'externalWorkspaceId' | 'appUserId' | 'amrWorkspaceMemberId' | 'externalUserId'
+    'workspaceId' | 'externalWorkspaceId' | 'appUserId' | 'amrWorkspaceMemberId' | 'externalUserId'
   >,
 ): string {
   const actorScope = ctx.appUserId || ctx.amrWorkspaceMemberId || ctx.externalUserId || 'anon';
-  return `om:gateway:models:${ctx.externalWorkspaceId || 'global'}:${actorScope}`;
+  return `om:gateway:models:${ctx.externalWorkspaceId || (actorScope === 'anon' ? 'global' : ctx.workspaceId)}:${actorScope}`;
 }
 
 export interface OpenDesignGatewayOptions {
@@ -121,7 +123,7 @@ function parseErrorBody(rawText: string): { code?: string; retryable?: boolean }
       (typeof parsed.code === 'string' && parsed.code) ||
       (typeof parsed.error === 'string' && parsed.error) ||
       undefined;
-    const code = rawCode && /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode) ? rawCode : undefined;
+    const code = rawCode && /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode) ? normalizeGatewayErrorCode(rawCode) : undefined;
     const retryable = typeof errObj?.retryable === 'boolean' ? errObj.retryable : undefined;
     return { code, retryable };
   } catch {
@@ -304,6 +306,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           ? 'unauthorized'
           : response.status === 403
             ? 'forbidden_api_key'
+            : response.status === 402
+              ? 'insufficient_balance'
             : response.status === 429
               ? 'rate_limited'
               : response.status >= 500
@@ -754,7 +758,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           : undefined;
       const code =
         typeof errObj?.code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(errObj.code)
-          ? errObj.code
+          ? normalizeGatewayErrorCode(errObj.code)
           : status === 'failed'
             ? 'provider_error'
             : 'cancelled';
@@ -763,7 +767,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         status: status === 'failed' ? 'failed' : 'cancelled',
         error: {
           code,
-          message: normalizeGatewayErrorMessage(code),
+          message: normalizeGatewayErrorMessage(code, typeof errObj?.status === 'number' ? errObj.status : undefined),
           retryable: typeof errObj?.retryable === 'boolean' ? errObj.retryable : false,
           outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
         },
@@ -892,11 +896,13 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           hasKnownBalance: balanceStr !== null,
           subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
         });
+        const signupGrant = parseSignupGrant(body.signupGrant);
         const summary: GatewayBillingSummary = {
           plan: tier.plan,
           mediaEntitlement: tier.mediaEntitlement,
           hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
           balanceUsd: balanceStr,
+          ...(signupGrant !== undefined ? { signupGrant } : {}),
         };
         return summary;
       } catch (error) {

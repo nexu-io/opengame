@@ -1127,3 +1127,33 @@ test('truncated GIF uploads are rejected even when FFmpeg and FFprobe are availa
   assert.equal((await probeFallbackImageBuffer(paddedCommentGif, paddedCommentGif.length))?.mimeType, 'image/gif');
   assert.equal(await probeFallbackImageBuffer(validGif1x1.subarray(0, validGif1x1.length - 1), validGif1x1.length - 1), undefined);
 }, false));
+
+test('local asset HTTP serves /thumbnail with private revalidated ETag and 304 Not Modified', () => fixture(async store => {
+  const validGif1x1 = Buffer.from('47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b', 'hex');
+  const fetch = transport(store);
+  const uploaded = await fetch('/motion-api/assets/upload?requestId=thumb-etag-1', {
+    method: 'POST',
+    headers: { 'X-File-Name': 'preview.gif' },
+    body: new Blob([validGif1x1]),
+  });
+  assert.equal(uploaded.status, 200);
+  const { asset } = await uploaded.json() as { asset: { id: string; currentVersionId: string } };
+  const thumbUrl = `/motion-api/assets/${asset.id}/versions/${asset.currentVersionId}/thumbnail?spec=w640_webp`;
+  const fileUrl = `/motion-api/assets/${asset.id}/versions/${asset.currentVersionId}/file`;
+
+  const first = await fetch(thumbUrl);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('cache-control'), 'private, no-cache');
+  const etag = first.headers.get('etag');
+  assert.ok(etag && etag.startsWith('"sha256:'));
+  assert.deepEqual(Buffer.from(await first.arrayBuffer()), validGif1x1);
+
+  const revalidated = await fetch(thumbUrl, { headers: { 'If-None-Match': etag } });
+  assert.equal(revalidated.status, 304);
+  assert.equal(revalidated.headers.get('etag'), etag);
+  assert.equal(revalidated.headers.get('cache-control'), 'private, no-cache');
+
+  const download = await fetch(`${fileUrl}?download=1`, { headers: { 'If-None-Match': etag } });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'private, no-store');
+}, false));

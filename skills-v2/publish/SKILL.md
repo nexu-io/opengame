@@ -31,8 +31,8 @@ Read the exact matching channel guide **before modifying any files**:
 
 | Target platform | Mandatory channel guide to read first |
 | --- | --- |
-| WeChat Minigame (`微信小游戏`) offline export, adapter & review checklist | [WeChat Minigame Port](references/wechat-minigame.md) |
-| Xiaohongshu Mini Tool (`小红书小游戏/小工具`) offline ES2017 build & Builder Hub | [Xiaohongshu Mini Tool](references/xiaohongshu-minitool.md) |
+| WeChat Minigame offline export, adapter & review checklist | [WeChat Minigame Port](references/wechat-minigame.md) |
+| Xiaohongshu Mini Tool offline ES2017 build & Builder Hub | [Xiaohongshu Mini Tool](references/xiaohongshu-minitool.md) |
 | TapTap H5 game packaging, store visuals & portal QA | [TapTap H5 Publish](references/taptap-h5.md) |
 | CrazyGames Basic Launch or SDK v3 web portal submission | [CrazyGames Publish](references/crazygames.md) |
 | Playgama Bridge v2 ZIP packaging & QA Tool handoff | [Playgama Publish](references/playgama.md) |

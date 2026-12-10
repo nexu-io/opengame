@@ -6,18 +6,21 @@ import { I18nProvider } from '../i18n/I18n';
 import { ProjectAgentAction } from './ProjectAgentAction';
 
 const state = vi.hoisted(() => ({
-  projectId: 'project-a', statusProjectId: 'project-a', rendering: false, workspaceBusy: false, restoring: false, writeBlockedReason: '',
-  save: vi.fn<() => Promise<void>>(), connect: vi.fn(),
+  projectId: 'project-a', statusProjectId: 'project-a', sessionId: 'session-a', rendering: false, workspaceBusy: false, restoring: false, writeBlockedReason: '',
+  externalAgentSetup: true,
+  save: vi.fn<() => Promise<void>>(), connect: vi.fn(), openInSuperAgent: vi.fn(),
   info: { name: 'OpenMotion', previewUrl: 'http://127.0.0.1:4567', dataDirectory: '/fixture/workspace',
     transport: { env: { SECRET: 'must-not-copy' } } },
 }));
+vi.mock('../utils/cloudFeatures', () => ({ useExternalAgentSetupAvailable: () => state.externalAgentSetup }));
 vi.mock('../contexts/StudioContext', () => ({ useStudioShellContext: () => ({
   projectId: state.projectId, waitForPendingDomEditSaves: state.save, writeBlockedReason: state.writeBlockedReason,
 }) }));
 vi.mock('./MotionHistoryState', () => ({ useMotionHistoryOperation: () => ({ busy: state.restoring }) }));
 vi.mock('./WorkspaceChromeContext', () => ({ useWorkspaceChrome: () => ({
-  workspace: { busy: state.workspaceBusy, status: { projectId: state.statusProjectId }, projects: [{ id: state.projectId, title: `Title ${state.projectId}` }] },
+  workspace: { busy: state.workspaceBusy, status: { projectId: state.statusProjectId, sessionId: state.sessionId }, projects: [{ id: state.projectId, title: `Title ${state.projectId}` }] },
   switchingDisabled: state.rendering || state.workspaceBusy || state.restoring || Boolean(state.writeBlockedReason), openConnections: state.connect,
+  openInSuperAgent: state.openInSuperAgent,
 }) }));
 vi.mock('./useIntegrationInfo', () => ({ useIntegrationInfo: () => ({ info: state.info, failed: false, retry: vi.fn() }) }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,8 +28,9 @@ let root: Root;
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => (node.getAttribute('aria-label') || node.textContent?.trim()) === name)!;
 const render = () => act(async () => root.render(<I18nProvider initialLocale="en"><ProjectAgentAction /></I18nProvider>));
 beforeEach(async () => {
-  state.projectId = state.statusProjectId = 'project-a'; state.rendering = state.restoring = state.workspaceBusy = false; state.writeBlockedReason = '';
-  state.save.mockReset().mockResolvedValue(); state.connect.mockReset();
+  state.projectId = state.statusProjectId = 'project-a'; state.sessionId = 'session-a'; state.rendering = state.restoring = state.workspaceBusy = false; state.writeBlockedReason = '';
+  state.externalAgentSetup = true;
+  state.save.mockReset().mockResolvedValue(); state.connect.mockReset(); state.openInSuperAgent.mockReset();
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await render();
 });
@@ -158,4 +162,63 @@ it('copies cloud Streamable HTTP MCP endpoint and /install.md guide instead of /
   } finally {
     state.info = previousInfo;
   }
+});
+
+it('opens the current Motion project in Super Agent on cloud when external MCP setup is unavailable', async () => {
+  state.externalAgentSetup = false;
+  await render();
+  const askButton = button('Ask Agent');
+  expect(askButton).toBeTruthy();
+  await act(async () => {
+    askButton.click();
+    await Promise.resolve();
+  });
+  expect(state.save).toHaveBeenCalledOnce();
+  expect(state.openInSuperAgent).toHaveBeenCalledWith({
+    prompt: '',
+    mode: 'motion',
+    title: 'Title project-a',
+    initialArtifact: {
+      id: 'motion:project-a',
+      kind: 'motion-project',
+      title: 'Title project-a',
+      projectId: 'project-a',
+      sessionId: 'session-a',
+    },
+    attachments: [
+      {
+        id: 'project-a',
+        kind: 'motion-project',
+        title: 'Title project-a',
+      },
+    ],
+  });
+});
+
+it('aborts Ask Agent handoff when the active project changes while pending saves flush', async () => {
+  state.externalAgentSetup = false;
+  let resolveSave!: () => void;
+  state.save = vi.fn(() => new Promise<void>(resolve => {
+    resolveSave = resolve;
+  }));
+  state.openInSuperAgent = vi.fn();
+
+  await render();
+  const askButton = button('Ask Agent');
+  expect(askButton).toBeTruthy();
+
+  await act(async () => {
+    askButton.click();
+  });
+
+  state.projectId = 'project-b';
+  state.statusProjectId = 'project-b';
+  await render();
+
+  await act(async () => {
+    resolveSave();
+    await Promise.resolve();
+  });
+
+  expect(state.openInSuperAgent).not.toHaveBeenCalled();
 });

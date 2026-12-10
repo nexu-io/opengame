@@ -564,6 +564,7 @@ export async function buildPublishBundle(input: {
               input.analytics.enabled !== false,
               input.analytics.endpoint ?? '',
               input.analytics.spmA ?? 0,
+              input.analytics.scopeId ?? '',
               input.analytics.environment ?? 'prod',
               input.analytics.captureRuntimeErrors === true,
             ]

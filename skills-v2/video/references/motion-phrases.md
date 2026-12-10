@@ -1,84 +1,84 @@
-# 动作短句：用对照校准表现力
+# Motion Phrases: Calibrating Expressiveness Through Contrast
 
-下列是三种不同内容的教学片段，不是可串成一片的分镜库。时间仅帮助看清相位关系，没有通用时长、幅度、弹性、镜头数或音效数量标准。创作时重新选择材料、节奏与观看收益；若例子不适用，保留判断、换掉实现。
+Below are three instructional motion studies covering different content types—not a storyboard library to stitch into a single film. Timing notes only clarify phase relationships; there are no universal standards for duration, amplitude, elasticity, shot count, or sound-effect count. For each new project, re-select materials, pacing, and visual payoff; if an example does not fit, keep the judgment principle and replace the execution.
 
-## 例一：文字可以自己表演，也可以靠剪辑表达
+## Example 1: Type Can Perform on Its Own, or Speak Through Editing
 
-委托：用“收放自如”传达自由调整的感觉。它是品牌表达，不要求演示产品操作。
+Brief: Convey effortless flexibility with the four-word phrase "Contract, expand, at ease." This is a brand expression and does not require demonstrating product interactions.
 
-**仅成立的排版：**四个字从下方一起滑入，背景圆圈漂移，文字保持。信息清楚，但动作与“收放”的关系弱；如果用户要求强 Motion，仅靠这一段很难承担目标。
+**Merely functional typography:** All four words slide in together from below while background circles drift and the text holds. The message is legible, yet the motion has almost no link to contracting and expanding; if the user asked for strong motion, this segment alone cannot carry the goal.
 
-**更容易漏判的反例：**字距确实先缩小、再扩大，语义已经成立；但两次都是等量、等时、同一缓动的整块变化，其余时间重复等待。不能因为“演出了收放”就判表现充分，还要看重音、视线与时间差别是否符合这次的自由感。反过来，如果委托要求冷静、严格的机械节律，这种等时也可能是正确选择。
+**A counterexample that is easier to miss:** Tracking genuinely tightens and then opens up, so the literal meaning holds—but both moves are uniform, block-wide changes of equal distance, equal duration, and identical easing, with dead waiting in between. Do not pass expressiveness simply because the motion "acted out" contraction and expansion; check whether accents, eye travel, and timing contrast actually deliver the intended sense of freedom. Conversely, if the brief calls for a calm, strict mechanical cadence, that equal timing could be the right choice.
 
-**一种有效编排：**
+**One effective choreography:**
 
-- 开始就让观众认出这四个字，不再花很长时间建立另一个标题。
-- 在“收”的重音，字距与空间余量迅速压缩，主字仍可辨。相关字随后赶上，形成有主次的到达；挤压来自语义，不靠所有对象同时缩放。
-- 在“放”的重音，间距展开，视线沿展开方向得到更多空间。快速穿越与稳定阅读的时间不同；根据语气决定干脆停住、继续漂移或短暂回收，三者都可能成立。
-- 最后“自如”接住已建立的空间，形成清楚落点。背景可以完全不动。
+- Let the viewer recognize the four words right at the start instead of spending a long setup introducing a separate title.
+- On the "contract" accent, tracking and surrounding negative space compress rapidly while the lead word remains legible. The remaining words catch up afterward for a hierarchical arrival; the compression comes from meaning, not from uniformly scaling every object at once.
+- On the "expand" accent, spacing opens outward and the eye gains room along the direction of expansion. Rapid traversal and stable reading take different amounts of time; depending on tone, stopping crisply, continuing to drift, or briefly settling back can all work.
+- Finally, "at ease" lands into the space already established, giving a clear point of rest. The background can stay completely still.
 
-**另一种同样有效的方向：**画面保持字形不变，通过紧构图→宽构图的匹配硬切与短停顿表达收放。它可能更利落；没有连续字距动画，也能达到目标。
+**Another equally valid direction:** Keep the letterforms static and express contraction and expansion through a tight-to-wide matched hard cut with a brief pause. It can feel sharper—continuous tracking animation is not required to achieve the goal.
 
-**审片看什么：**主重音发生时，空间真的改变了吗？不是只听文案解释。变化是否保留字形识别？观众能分清紧与松的时间体验吗？两个方向都要按实际播放判断，不能按补间数量选赢家。
+**What to check in review:** Did the space genuinely transform on the primary accents rather than relying on copy to explain it? Do letterforms stay recognizable through the change? Can the viewer feel the timing difference between tight and open? Judge both directions on real playback, not by tween count.
 
-**声音选择：**可以用同一材料的密集→疏朗、声像范围或静默建立收放，也可完全无声；不要机械地每个字配一个 click。
+**Sound choices:** Build contraction and expansion through density shifts (dense to sparse) in the same material, stereo width, or silence—or stay completely silent. Do not mechanically attach a click to every word.
 
-## 例二：产品主体可以有动作链，镜头不必先退回整张卡片
+## Example 2: A Product Subject Can Carry a Motion Chain Without Pulling Back to a Full Card
 
-委托：介绍一盏折叠灯的结构与开合感。假设铰链和展开能力已有可靠素材；没有证据时只做标明的结构示意。
+Brief: Showcase the structure and folding feel of a collapsible lamp. Assume verified assets exist for the hinge and unfolding range; without verified evidence, show only a clearly labeled schematic.
 
-**常见弱解：**整张灯照片放进圆角卡片→卡片飞入→标题“灵活开合”→保持→卡片飞出。移动的是展示容器，产品的区别没有被经历。
+**Common weak approach:** Place a full lamp photo inside a rounded card -> card flies in -> title "Flexible Folding" -> hold -> card flies out. Only the presentation container moved; the viewer never experienced what makes the product distinct.
 
-**内容已对、表现仍弱的情况：**灯臂在真实支点打开，说明准确；但始终远景、关键结构过小，缓慢展开占满大部分时间，观众感受不到连接和到位。问题可能是景别和重点分配，不能只换更夸张的弹性缓动。若目标恰是测量开合速度，则保留真实时间才正确。
+**Accurate content, still weak execution:** The lamp arm opens around its real pivot, so the explanation is factual—yet the camera stays in a wide shot where the key mechanism is tiny, and a slow unfold consumes most of the runtime so the viewer never feels the linkage or lock-in. The issue is likely framing and focus allocation; do not fix it by slapping on an exaggerated elastic ease. If the actual goal is measuring real opening speed, preserving real-time pacing is right.
 
-**一种有效编排：**
+**One effective choreography:**
 
-- 由铰链局部建立观看重点；画面先让连接关系可辨，而不是把所有配件同时摆全。
-- 灯臂从明确的支点展开，速度与结构/材质相符；相关线缆、影子或光区按其原因响应，不是任意错峰。
-- 关键转折时扩大景别，完整结构进入理解范围。镜头可以连续后退，也可切至与运动方向匹配的全景。
-- 灯臂到位后，照明区域或用途接续成为重点；产品不必始终旋转。结果稳定，是动作短句的一部分。
+- Open tightly on the hinge to establish visual focus; make the mechanical connection readable first instead of laying out every accessory at once.
+- Unfold the arm from its true pivot at a speed consistent with its structure and material; let the cable, shadow, or light pool respond causally rather than using arbitrary stagger offsets.
+- Widen the framing at a key turning point so the full structure enters comprehension. The camera can pull back continuously or cut cleanly to a wide shot matched to the motion direction.
+- Once the arm settles into position, let the illuminated area or practical use take over as the focal point; the product does not need to keep rotating. A stable result is part of the motion phrase.
 
-**另一种有效方向：**固定构图、几个有意的开合状态切换，保持支点位置和轮廓识别，配合简洁标注。若素材只有这些真实状态，匹配剪辑可能比伪造中间形变更准确、更有力。
+**Another valid direction:** Hold a fixed frame and cut deliberately across several folding states, preserving pivot alignment and silhouette recognition alongside minimal callouts. When real assets only capture discrete states, match-cutting is often more accurate and forceful than faking intermediate deformation.
 
-**审片看什么：**观众实际看到的是开合关系，还是仅看到“会开合”四个字？支点、影子、尺度和速度是否一致？前一动作尚未完成时，下一重点是否有理由接入？慢的精密动作也可很好，不按速度判断品质。
+**What to check in review:** Does the viewer actually see the folding relationship, or merely read a label saying "folds smoothly"? Are the pivot, shadow, scale, and speed consistent? If the next focal point enters before the prior motion finishes, is there a clear reason? Slow, precise movement can be compelling—never judge quality by speed.
 
-**声音选择：**根据材料和语气决定是否有摩擦、轻触、空气感或纯音乐。同步对象是接触、到位或光区改变等感知事件，不必是所有动画起点。
+**Sound choices:** Decide from the material and tone whether to use subtle friction, a light tap, room air, or pure music. Sync to perceptual events—contact, lock-in, or the light pool shifting—not every animation start frame.
 
-## 例三：稳定版式也能持续发展
+## Example 3: A Stable Layout Can Still Evolve Continuously
 
-委托：说明一组配送任务如何从待分配变成已安排；必须使用真实逻辑与可核对状态。
+Brief: Explain how a batch of delivery tasks moves from unassigned to scheduled; must use real product logic and verifiable states.
 
-**常见弱解：**“智能分配”标题＋最终列表截图，截图慢慢放大；换下一张“全部完成”卡片。镜头在动，安排过程不存在。
+**Common weak approach:** Title "Smart Dispatch" + a screenshot of the final list slowly zooming in, followed by an "All Done" card. The camera moves, but the scheduling process itself is missing.
 
-**内容已对、表现仍弱的情况：**每条任务准确归位，但都完整重复“进入、等候、归位、等候”。对象身份与结果没有问题，影片却一直重新开始。要处理的是首次建立理解与后续推进的区别，而非把所有任务统一加速。教学片需要逐项读清时，则可以保留重复节奏。
+**Accurate content, still weak execution:** Each task settles into the right slot, yet every item repeats the full cycle of "enter, pause, assign, pause." Object identity and outcomes are accurate, but the film keeps resetting from zero. The real fix is distinguishing initial comprehension from subsequent progression—not uniformly speeding up every task. When a tutorial requires reading each item clearly, keeping a repetitive cadence can be valid.
 
-**一种有效编排：**
+**One effective choreography:**
 
-- 先让少量待安排对象与可用位置建立关系，保持画面其余区域安定。
-- 选择发生时，当前任务获得明确关注；归属位置作出响应，随后状态与剩余数量随之更新。不是所有行一起入场，观众能追踪一次改变。
-- 后续同类变化可以更紧凑，依靠已建立的语法带来推进；无需把每次操作以同样时长重复。
-- 最后的安排结果留住。需要切下一主题时，可保留一个结果位置、继续同一用户任务或明确断句；不强求任务卡变成品牌 Logo。
+- First establish the relationship between a few unassigned tasks and available slots while keeping the rest of the frame calm.
+- When a selection occurs, give the active task clear focus; the target slot responds, and status and remaining count update right after. Avoid flying every row in at once so the viewer can trace one complete state change.
+- Subsequent similar assignments can tighten in pace, leaning on the already-established visual grammar to build momentum rather than repeating every step at identical length.
+- Hold on the finished schedule. When moving to the next topic, carry one result slot forward, continue the same user workflow, or make a clean break—do not force a task card to morph into a brand logo.
 
-**另一种有效方向：**固定镜头下通过连线、标记、视线聚焦表现关系，任务对象不必真的飞过去。准确纪录素材也可直接剪辑，通过相同字段与顺序保持理解。
+**Another valid direction:** Under a locked frame, communicate relationships via connectors, markers, or visual focus—task items do not physically have to fly across the screen. Accurate screen recordings can also be edited directly, maintaining clarity through consistent fields and ordering.
 
-**审片看什么：**任务、位置、状态能否对应？后续速度提升是否仍能跟上？开始、主要变化、结果是否有不同的信息职责？如果只改变了颜色，没有真实关系变化，不能用“动画已完成”代替叙事。
+**What to check in review:** Do tasks, slots, and states correspond clearly? Can the viewer still follow once the pace picks up? Do the setup, primary change, and outcome serve distinct informational roles? If only color changed with no real shift in relationships, "the animation ran" cannot stand in for narrative.
 
-**声音选择：**音乐可以支持整体推进，只在关键完成处反馈；无需给每条任务制造响声或把所有镜头锁在固定 BPM。
+**Sound choices:** Let music carry overall forward momentum and reserve feedback cues for key completion moments; do not add a sound effect to every task or lock every shot to a rigid BPM.
 
-## 补充例：让主视觉改变整个舞台
+## Supplemental Example: Let the Hero Visual Reshape the Whole Stage
 
-委托：发布一个动态图形创作工具，已有可用的多件动态作品，观众需要感到创作范围广、作品值得观看。下面是概念编排，不冒充真实产品操作。
+Brief: Launch a motion-graphics creation tool with multiple ready-made animated pieces; viewers should feel the creative range and find the works genuinely watchable. The following is a conceptual choreography and does not impersonate real product UI.
 
-**内容成立但仍平的解法：**标题“多种创作”进入；六张缩略图依次出现并放大；清空后展示 Logo。作品数量说清了，整段仍由展示版式主导。
+**Valid content, still flat execution:** Title "Endless Creations" enters; six thumbnails pop in sequentially and scale up; the screen clears to a logo. The variety is stated, yet a static showcase grid still dominates the piece.
 
-**一种更有表现力的设想：**开场直接处在一件作品内部；镜头拉远才发现它是动态作品墙的一部分。墙面倾转时，近处与远处作品呈现不同视差，一件作品逐渐占据视线；在它清晰可辨的位置切入其内部表演，再由作品中的形状或运动关系接到下一件。作品自身的时间行为与外层取景共同推进观看，不是移动一排空框。用真实可用作品，避免同时播放太多内容争抢注意。
+**A more expressive concept:** Open directly inside one animated piece; pull the camera back to reveal it sits within a living wall of motion works. As the wall tilts, near and far pieces separate in parallax while one work gradually claims focus; once it is clearly readable, cut into its internal performance, then bridge to the next work through a shared shape or motion cue. Each work's own temporal behavior and the outer framing propel the viewing experience together—this is not sliding a row of empty frames. Use real available pieces and avoid playing too many simultaneously where they fight for attention.
 
-**素材条件不同的方向：**没有空间场景能力时，让一件作品的局部先填满画面，再用保持位置/轮廓的匹配硬切揭示完整作品；用景别和停顿形成发现，也能达到从细节到广度的体验。不能把这一简化称为已复刻了原定 3D 空间。
+**When asset or rendering capabilities differ:** Without a spatial 3D stage, fill the frame with a close detail of one work and use a position- or silhouette-matched hard cut to reveal the full composition; framing shifts and pauses can still create a detail-to-breadth discovery. Do not claim this simplified approach reproduces the original 3D spatial scene.
 
-**审片看什么：**观众能否记住作品里的表现，而非只记得墙会转？尺度变化有没有形成发现？进入作品后是否仍有新的观看收益？文字是否避开主要运动、作品身份是否保持？比较实际效果，不按透视、转场或作品数量选赢家。这个例子仅适合材料与委托支持的情况，不是新片默认结构。
+**What to check in review:** Do viewers remember what happened inside the works rather than just that a wall rotated? Did the scale shift create discovery? Is there fresh visual payoff after entering a piece? Does copy stay clear of hero motion, and does each piece keep its identity? Judge actual impact, not perspective depth, transition count, or piece count. Use this structure only when assets and the brief support it—never as a default opener.
 
-## 应用到新任务
+## Applying to New Tasks
 
-先找本片真正值得表演的变化，再决定表现材料。用动作脚本中已有的时间组织、关键状态与观察点记录，不新增一套必填表。详细程度应足以指导实施与判断失败；“0.5 秒缓动出现、停两秒、退出”即使很精确，也可能只是把弱方案写得更细。
+Identify the change in this film that genuinely deserves to be performed before choosing visual materials. Record it using the timing structure, key states, and observation points already in the action script—do not invent an extra mandatory worksheet. Write with enough specificity to guide implementation and diagnose failure; "0.5s ease-in, hold 2s, exit" may look precise while only detailing a weak idea.
 
-同一信息可以用物体表演、摄影、文字编排、状态演进或剪辑实现。选择原因要来自内容、素材、品牌与工具能力，不来自例子的顺序。样片未达到目标时，按实际缺陷修正：动作与时间问题回到编排；视觉冲击或主体质感不足，则优先改材料、色彩面积、明暗层级和构图。修正应产生可见收益，不以装饰数量或全片加速替代。
+The same message can be delivered through object performance, cinematography, typography, state progression, or editing. Choose based on content, assets, brand, and tool capabilities—never the order of examples above. When a rough cut falls short, fix the actual defect: send motion and timing issues back to choreography; when visual punch or subject craft is lacking, prioritize material quality, color area balance, value hierarchy, and composition. Revisions should yield visible improvement, never cosmetic clutter or a blanket speed-up.

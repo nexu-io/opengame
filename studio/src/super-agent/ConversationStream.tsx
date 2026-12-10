@@ -161,7 +161,8 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
-import { trackV2ElementClicked } from '../motion/trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
@@ -170,6 +171,7 @@ type GuestSendDraft = {
   example: boolean;
   gameTemplate: GameCard | null;
   modeId?: SuperAgentCreationModeId | null;
+  modeOptions?: ModeComposerOptions;
   returnTo?: string;
   savedAt?: number;
 };
@@ -513,6 +515,10 @@ export function ConversationStream({
     contextTags?: SuperAgentContextTag[];
     mode?: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId;
+    motionOptions?: {
+      aspect?: ModeComposerOptions['motionAspect'];
+      duration?: ModeComposerOptions['motionDuration'];
+    };
   } | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
@@ -763,6 +769,11 @@ export function ConversationStream({
   const dismissRemixGlow = useCallback(() => {
     setRemixBorderGlow(prev => (prev ? false : prev));
   }, []);
+  useEffect(() => {
+    if (!remixBorderGlow) return;
+    const timer = window.setTimeout(dismissRemixGlow, 2400);
+    return () => window.clearTimeout(timer);
+  }, [dismissRemixGlow, remixBorderGlow, templateRevision]);
   const handleComposerFocusCapture = useCallback(() => {
     if (Date.now() < ignoreRemixFocusUntilRef.current) return;
     dismissRemixGlow();
@@ -864,7 +875,11 @@ export function ConversationStream({
     pendingContextTagsRef.current = draftSeed.contextTags?.length ? draftSeed.contextTags : undefined;
     setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
     if (draftSeed.mode && !chat?.messages.length) {
-      enterMode(draftSeed.mode, draftSeed.designModule, draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null });
+      enterMode(draftSeed.mode, draftSeed.designModule, {
+        ...(draftSeed.gameBriefRequestId ? DEFAULT_MODE_COMPOSER_OPTIONS : { gameTemplate: null }),
+        ...(draftSeed.motionOptions?.aspect ? { motionAspect: draftSeed.motionOptions.aspect } : {}),
+        ...(draftSeed.motionOptions?.duration ? { motionDuration: draftSeed.motionOptions.duration } : {}),
+      });
     } else if (!draftSeed.mode) {
       setActiveModeId(null);
     }
@@ -1063,14 +1078,29 @@ export function ConversationStream({
     }, 7000);
     return () => window.clearInterval(timer);
   }, [active, showPromptStarters, randomInspirations.length]);
-  const applyStarterPrompt = useCallback((starter: StudioPromptStarter) => {
+  useEffect(() => {
+    if (!active || !showPromptStarters || promptStarters.length === 0) return;
+    trackV2ElementViewed(
+      { page: 'chat', area: 'onboarding', element: 'prompt' },
+      { viewKey: `onboarding_prompt_starters:${starterStudio}`, studio: normalizeStudio(starterStudio) },
+    );
+  }, [active, showPromptStarters, promptStarters.length, starterStudio]);
+  const applyStarterPrompt = useCallback((starter: StudioPromptStarter, position?: number) => {
     if (sending || scaffoldingGame || submittingRef.current) return;
+    trackV2ElementClicked({
+      page: 'chat',
+      area: 'onboarding',
+      element: 'prompt',
+      option_value: sanitizeSnakeEnum(starter.id) ?? 'other',
+      ...(position !== undefined ? { position } : {}),
+    }, { studio: normalizeStudio(starterStudio) });
     setStarterHandDismissed(true);
     setSelectedStarterId(starter.id);
+    gameExampleDraftRef.current = starterStudio === 'game' ? starter.prompt : null;
     setText(starter.prompt);
     composerRef.current?.setPlainText(starter.prompt);
     composerRef.current?.focus();
-  }, [sending, scaffoldingGame]);
+  }, [sending, scaffoldingGame, starterStudio]);
   const handlePickRandomStarter = useCallback(() => {
     if (sending || scaffoldingGame || submittingRef.current) return;
     const picked = pickNextRandomInspiration(randomInspirations, text, lastRandomPromptRef.current);
@@ -1078,10 +1108,11 @@ export function ConversationStream({
     setStarterHandDismissed(true);
     setSelectedStarterId(null);
     lastRandomPromptRef.current = picked;
+    gameExampleDraftRef.current = starterStudio === 'game' ? picked : null;
     setText(picked);
     composerRef.current?.setPlainText(picked);
     composerRef.current?.focus();
-  }, [randomInspirations, text, sending, scaffoldingGame]);
+  }, [randomInspirations, text, sending, scaffoldingGame, starterStudio]);
   const queuedMessages = chat?.queuedMessages ?? [];
 
   useEffect(() => {
@@ -1132,6 +1163,9 @@ export function ConversationStream({
     const hookId = 'studio_generate';
     const entryId = newTrackingId();
     const studioId = activeMode?.id === 'game' ? 'game' : undefined;
+    const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
+      || activeMode?.id === 'motion' || activeMode?.id === 'media'
+      || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
     sendMotionReport('ui_click', {
       page_name: 'creative_studio',
       area: studioId ? 'game_composer' : 'asset_create',
@@ -1158,6 +1192,7 @@ export function ConversationStream({
       example: Boolean(text.trim()) && text === gameExampleDraftRef.current,
       gameTemplate: activeMode?.id === 'game' ? modeOptions.gameTemplate : null,
       modeId: activeMode?.id ?? null,
+      ...(mediaDraft ? { modeOptions } : {}),
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
     };
@@ -1168,7 +1203,7 @@ export function ConversationStream({
         if (hasSavedDraft) sessionStorage.setItem(GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
-    if (hasEntitlementModalListeners()) {
+    if (mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
         && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
@@ -1176,6 +1211,7 @@ export function ConversationStream({
         mode: 'guest',
         hookId,
         entryId,
+        ...(mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onBeforeAuthRedirect: () => {
@@ -1307,7 +1343,7 @@ export function ConversationStream({
       if (!seededThisCommitRef.current) pendingGameBrief.current = null;
       setModeOptions(prev => (prev.gameTemplate ? { ...prev, gameTemplate: null } : prev));
       enterMode(requestedMode, requestedDesignModule);
-    } else if (requestedMode && !chat?.messages.length) {
+    } else if (requestedMode && !chat?.messages.length && !(seededThisCommitRef.current && draftSeed?.mode)) {
       enterMode(requestedMode, requestedDesignModule);
     } else if (!requestedMode && previousRequestedMode.current && !chat?.id && !draftSeed?.mode) {
       setActiveModeId(null);
@@ -1329,7 +1365,7 @@ export function ConversationStream({
       prevInlineKeysRef.current = new Set();
       composerRef.current?.clear();
     }
-    if (requestedMode && !chat?.messages.length) {
+    if (requestedMode && !chat?.messages.length && !(seededThisCommitRef.current && draftSeed?.mode)) {
       enterMode(requestedMode, requestedDesignModule);
     } else if (
       (Boolean(prevId) || Boolean(chat?.messages.length))
@@ -1370,7 +1406,10 @@ export function ConversationStream({
     }
     if (!seededThisCommitRef.current) setGameExampleDraft(getGameRemixPrompt(picked));
     triggerRemixAttention();
-    requestAnimationFrame(focusModeComposer);
+    requestAnimationFrame(() => {
+      focusModeComposer();
+      if (!dockRef.current) composerShellRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
   }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, getGameRemixPrompt, setGameExampleDraft, triggerRemixAttention, updateModeOptions]);
   useEffect(() => { seededThisCommitRef.current = false; });
 
@@ -1390,6 +1429,7 @@ export function ConversationStream({
     } catch { return; }
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed) return;
+    if (saved.modeOptions) updateModeOptions(saved.modeOptions);
     const picked = saved.gameTemplate && !saved.gameTemplate.multiplayer ? saved.gameTemplate : null;
     if (picked) {
       setActiveModeId('game');
@@ -1406,6 +1446,13 @@ export function ConversationStream({
       setText(saved.text);
       composerRef.current?.setPlainText(saved.text);
     }
+    const restoredWorkId = picked ? sanitizeV2EntityId(picked.id) : undefined;
+    trackV2ElementViewed({
+      page: 'chat',
+      area: 'onboarding',
+      element: 'handoff',
+      ...(restoredWorkId ? { work_id: restoredWorkId } : {}),
+    }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : 'super_agent' });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- restore only when the originating composer is active
   }, [active]);
 
@@ -2472,6 +2519,19 @@ export function ConversationStream({
   };
 
   const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !pendingSubmission && chat.externalHandoff && !loading && !loadFailed);
+  const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
+    item => item.kind === 'motion-project' && Boolean(item.projectId),
+  ) ?? null;
+  const isMotionProjectReady = Boolean(
+    chat
+    && !chat.messages.length
+    && !pendingSubmission
+    && activeMotionArtifact
+    && !loading
+    && !loadFailed
+    && !isExternalMirrorView
+    && !isExternalHandoffReady,
+  );
   const hasModeLanding = Boolean(
     activeMode
     && !chat?.messages.length
@@ -2479,7 +2539,8 @@ export function ConversationStream({
     && !loading
     && !loadFailed
     && !isExternalMirrorView
-    && !isExternalHandoffReady,
+    && !isExternalHandoffReady
+    && !isMotionProjectReady,
   );
   const hasGameLanding = activeMode?.id === 'game' && hasModeLanding;
   const hasStudioLandingWithoutHeader = (activeMode?.id === 'design' || activeMode?.id === 'motion') && hasModeLanding;
@@ -2488,13 +2549,12 @@ export function ConversationStream({
   const changeLandingOptions = (patch: Partial<ModeComposerOptions>) => {
     const hasRemix = Boolean(modeOptionsRef.current.gameTemplate);
     updateModeOptions(patch);
-    if (!hasGameLanding) return;
     if (patch.gameTemplate !== undefined) {
       firstSendRef.current = null;
       selectedRemix.current = patch.gameTemplate ? gameRemixIntent(patch.gameTemplate) : null;
       setGameExampleDraft(patch.gameTemplate ? getGameRemixPrompt(patch.gameTemplate) : '');
       if (!patch.gameTemplate) dismissRemixGlow();
-    } else if (!hasRemix && patch.gameGenre !== undefined) {
+    } else if (hasGameLanding && !hasRemix && patch.gameGenre !== undefined) {
       setGameExampleDraft(patch.gameGenre ? t(genrePlaceholders[patch.gameGenre]) : '');
     }
   };
@@ -2874,6 +2934,23 @@ export function ConversationStream({
                     focusEditor();
                   }}
                 />
+              ) : isMotionProjectReady && activeMotionArtifact ? (
+                <div className="om-empty om-sa-viewer-empty">
+                  <RemixIcon name="movie-line" size={24} />
+                  <strong>{activeMotionArtifact.title}</strong>
+                  <p>{t('Describe what you want Super Agent to change…')}</p>
+                  {!viewerOpen && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => onOpenArtifactId(activeMotionArtifact.id)}
+                    >
+                      <RemixIcon name="movie-line" size={14} />
+                      <span>{t('Open Motion Editor')}</span>
+                    </Button>
+                  )}
+                </div>
               ) : activeMode ? (
             <ModeResourceShowcase
               active={active}
@@ -3495,12 +3572,16 @@ export function ConversationStream({
             }}
           />
 
+          {remixBorderGlow && !hasPendingApproval && (
+            <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>
+          )}
           <ComposerPromptEditor
             ref={composerRef}
             ariaLabel={t('Message Super Agent')}
             placeholder={(() => {
               if (hasPendingApproval) return t('Confirm or decline the pending action above to continue…');
               if (editingQueuedId) return t('Edit queued message…');
+              if (modeOptions.gameTemplate || remixBorderGlow) return t('Describe what to change, or send as is.');
               if (isRunning) {
                 return followUpBehavior === 'queue'
                   ? t('Queue a follow-up message…')
@@ -3805,7 +3886,7 @@ export function ConversationStream({
                 variant="plain"
                 className="om-sa-prompt-starter-card"
                 data-active={selectedStarterId === starter.id && text.trim() === starter.prompt.trim() ? 'true' : undefined}
-                onClick={() => applyStarterPrompt(starter)}
+                onClick={() => applyStarterPrompt(starter, index + 1)}
               >
                 <img
                   className="om-sa-prompt-starter-thumb"
