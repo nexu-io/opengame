@@ -11,6 +11,7 @@ import { useI18n } from '../i18n/I18n';
 import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
@@ -253,9 +254,12 @@ export function HomeTopNav({
   };
   return (
     <header className="om-home-topnav" aria-label={t('Home navigation')}>
-      <Button variant="plain" type="button" className="om-nav-item om-home-topnav-brand" aria-label={brand.editorName} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
-        <BrandLogo variant="editor" compact />
-      </Button>
+      <div className="om-home-topnav-brand-group">
+        <Button variant="plain" type="button" className="om-nav-item om-home-topnav-brand" aria-label={brand.editorName} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
+          <BrandLogo variant="editor" compact />
+        </Button>
+        <BetaBadge />
+      </div>
       <nav ref={navRef} className="om-home-topnav-links" data-has-indicator={hasIndicator || undefined} aria-label={t('Home navigation')}>
         <span ref={indicatorRef} className="om-home-topnav-indicator" aria-hidden="true" />
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onExplore ? 'page' : undefined} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>

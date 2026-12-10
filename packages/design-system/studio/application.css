@@ -108,6 +108,21 @@
   color: var(--motion-editor-menu-muted);
 }
 [data-motion-studio] .om-badge[data-active="true"] { color: var(--motion-accent); background: var(--motion-accent-soft); }
+/* Extra-small status pill (e.g. the product Beta marker): muted outline that never competes with primary actions. */
+[data-motion-studio] .om-badge[data-size="xs"] {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  height: var(--motion-space-18);
+  padding: 0 var(--motion-space-6);
+  background: transparent;
+  border-color: var(--motion-border);
+  color: var(--motion-dim);
+  font-size: var(--motion-text-step-10);
+  font-weight: var(--motion-weight-medium);
+  line-height: 1;
+  cursor: default;
+  user-select: none;
+}
 [data-motion-studio] .om-nav-item:has(> [data-nav-badge]) { gap: var(--motion-space-6); }
 [data-motion-studio] .om-badge[data-nav-badge] {
   flex: none;

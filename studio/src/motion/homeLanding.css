@@ -45,6 +45,9 @@
   -webkit-app-region: no-drag;
 }
 .om-home-topnav-brand { flex: none; }
+/* Logo plus its sibling Beta pill; never wraps or shrinks. The pill hugs the wordmark (offsetting the logo button's inline padding) and keeps clear of the first nav link. */
+.om-home-topnav-brand-group { display: flex; align-items: center; flex: none; margin-inline-end: var(--motion-space-10); white-space: nowrap; }
+.om-home-topnav-brand-group .om-beta-badge { margin-inline-start: calc(-1 * var(--motion-space-4)); }
 .om-home-topnav-links { position: relative; display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .om-home-topnav-indicator {
   position: absolute;

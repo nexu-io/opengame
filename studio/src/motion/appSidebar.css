@@ -98,6 +98,16 @@
   width: auto;
 }
 
+/* Logo button plus its sibling Beta pill; kept on one line and never shrunk. */
+.om-app-brand-group {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex-shrink: 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+
 .om-app-sidebar-head-actions {
   display: flex;
   align-items: center;
