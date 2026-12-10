@@ -1158,9 +1158,9 @@ it('opens the design workflow directly while preserving the OpenAds game context
     await waitForMount(() => container.querySelector('[data-studio-view="design-full-chain"]'), 'design workflow');
 
     expect(page()).toMatchObject({ scenario: 'design-full-chain', scenarioEntry: 'design', scenarioRun: null });
-    // Design Studio is highlighted in the persistent top bar; OpenAds stays hidden from navigation.
+    // Design Studio is highlighted in the workspace sidebar; OpenAds stays inactive during a Design workflow.
     expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
-    expect(button('OpenAds')).toBeUndefined();
+    expect(button('OpenAds').getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('.om-scenario-host')?.classList.contains('om-route-surface')).toBe(false);
     expect(container.querySelector('.om-ads-cat-bar')).toBeNull();
     const sampleBoard = container.querySelector('.om-ads-platform-stage');
@@ -1580,14 +1580,21 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
 
-  // Clicking a studio from the top bar enters Studio Mode: top bar hides, Super Agent sidebar docks with 3 studio switchers.
+  // Clicking a studio from the top bar enters Studio Mode: top bar hides, Super Agent sidebar docks with 4 studio switchers.
   await click('Game Studio');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-app-sidebar-drawer-title')?.textContent?.trim()).toBe('Super Agent');
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Library', 'Game Studio', 'Motion Studio', 'Design Studio']);
+  expect(railDestinations).toEqual(['Library', 'Game Studio', 'OpenAds', 'Motion Studio', 'Design Studio']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('New task');
+
+  // Switching to OpenAds from the workspace sidebar opens /studios/ads while keeping Studio Mode docked.
+  await click('OpenAds');
+  expect(location.pathname).toBe('/studios/ads');
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
+  expect(button('OpenAds').getAttribute('aria-current')).toBe('page');
+  expect(button('Game Studio').getAttribute('aria-current')).toBeNull();
 
   // Returning to Explore restores the top bar; opening Image keeps the top bar full-width without the studio workspace rail.
   await click('Explore');
@@ -1636,7 +1643,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['库', '游戏工作室', 'Motion 工作室', '设计工作室']);
+  expect(railDestinations).toEqual(['库', '游戏工作室', '宣发工作室', 'Motion 工作室', '设计工作室']);
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('新任务');
 });
 
