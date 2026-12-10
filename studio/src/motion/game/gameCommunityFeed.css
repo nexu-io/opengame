@@ -118,13 +118,9 @@
 .om-game-community-like-count { color: var(--motion-muted); font-variant-numeric: tabular-nums; font-weight: var(--motion-weight-medium); }
 .om-game-community-like[aria-pressed="true"] .om-game-community-like-count { color: inherit; }
 .om-game-community-like[aria-pressed="true"] { background: var(--motion-accent-soft); color: var(--motion-accent); }
-.om-game-community-like { position: relative; }
-/* A like or reaction just added by this reader: a short pop, and for Like a +1 that rises and fades. */
-.om-game-community-pop { display: inline-flex; animation: om-game-community-pop 420ms var(--motion-ease-out) both; }
-.om-game-community-plus { position: absolute; inset-block-start: -2px; inset-inline-start: 50%; color: var(--motion-accent); font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-semibold); pointer-events: none; animation: om-game-community-plus 700ms var(--motion-ease-out) forwards; }
-@keyframes om-game-community-pop { 0% { transform: scale(1); } 35% { transform: scale(1.35); } 70% { transform: scale(0.92); } 100% { transform: scale(1); } }
-@keyframes om-game-community-plus { 0% { opacity: 0; transform: translate(-50%, 0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -18px); } }
+/* An emoji reaction just added by this reader pops with the same spring as Like (likeMotion.css). */
+.om-game-community-pop { display: inline-flex; animation: om-game-community-pop var(--motion-duration-pop) var(--motion-ease-spring) both; }
+@keyframes om-game-community-pop { 0% { scale: 1; } 40% { scale: var(--motion-scale-pop); } 100% { scale: 1; } }
 .om-game-community-avatar[data-site-icon] { background: var(--motion-brand-surface); }
 .om-game-community-avatar[data-site-icon] img { display: block; width: 62%; height: 62%; object-fit: contain; }
 .om-game-community-more { min-height: var(--motion-space-32); }
@@ -304,7 +300,6 @@ a.om-game-community-topic strong { display: -webkit-box; overflow: hidden; -webk
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .om-game-community-pop, .om-game-community-plus { animation: none; }
-  .om-game-community-plus { display: none; }
+  .om-game-community-pop { animation: none; }
   .om-game-community-chip, .om-game-community-action, .om-game-community-topic, .om-game-community-follow, .om-game-community-follow-row { transition: none; }
 }

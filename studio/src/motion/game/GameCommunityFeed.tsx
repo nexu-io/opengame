@@ -48,6 +48,7 @@ import { GameCommunityDetail } from './GameCommunityDetail';
 import { GameCommunityReactions } from './GameCommunityReactions';
 import { communityServerLikes, loadCommunityServer, saveLike, useCommunityServer } from './gameCommunityServer';
 import { useCommunityText } from './gameCommunityText';
+import { LIKE_PRESS_CLASS, LikeIcon, RollingCount } from './LikeMotion';
 import './gameCommunityFeed.css';
 import { ChipRail } from './ChipRail';
 
@@ -606,12 +607,9 @@ function SourceAvatar({ item, sourceName }: { item: CommunityFeedItem; sourceNam
 }
 
 /**
- * The Like count on every post: the original post's likes plus the likes recorded on this Studio server, zero when there are none.
- * Until the server answers, only this reader's own like is added.
- */
-/**
- * The Like control on cards and in the post detail. Turning a like on plays a short pop and a rising +1; it plays only
- * after this reader's own click, so likes brought back from the server or refused for sign-in stay still.
+ * The Like control on cards and in the post detail, using the shared Like motion: a press that springs back, the thumb
+ * filling in, and the count rolling to its new value. The pop plays only after this reader's own click, so likes brought
+ * back from the server or refused for sign-in stay still.
  */
 export function CommunityLikeButton({ item, liked, locale, t, onToggle }: {
   item: CommunityFeedItem; liked: boolean; locale: string; t: Translate; onToggle: () => void;
@@ -628,29 +626,35 @@ export function CommunityLikeButton({ item, liked, locale, t, onToggle }: {
     <Button
       variant="plain"
       type="button"
-      className="om-game-community-action om-game-community-like"
+      className={`om-game-community-action om-game-community-like ${LIKE_PRESS_CLASS}`}
       aria-pressed={liked}
       aria-label={liked ? t('Liked') : t('Like')}
       data-burst={burst > 0 ? burst : undefined}
       onClick={() => { clickedRef.current = true; onToggle(); }}
     >
-      <span key={burst} className={burst > 0 ? 'om-game-community-pop' : undefined} aria-hidden="true">
-        <RemixIcon name="thumb-up-line" weight={liked ? 'fill' : undefined} size={14} />
-      </span>
+      <LikeIcon liked={liked} size={14} pop={burst} />
       <LikeCount item={item} liked={liked} locale={locale} t={t} />
-      {burst > 0 && <span key={`plus-${burst}`} className="om-game-community-plus" aria-hidden="true">+1</span>}
     </Button>
   );
 }
 
+/**
+ * The Like count on every post: the original post's likes plus the likes recorded on this Studio server, zero when there are none.
+ * Until the server answers, only this reader's own like is added.
+ */
 export function LikeCount({ item, liked, locale, t }: { item: CommunityFeedItem; liked: boolean; locale: string; t: Translate }) {
   useCommunityServer();
   const base = communityLikeBase(item);
   const total = base + (communityServerLikes(item.id) ?? (liked ? 1 : 0));
   return (
-    <span className="om-game-community-like-count" title={base > 0 && !communityDemoLikesEnabled() ? t('Includes {count} likes from the original post', { count: base }) : undefined}>
-      {formatCommunityCount(total, locale)}
-    </span>
+    <RollingCount
+      className="om-game-community-like-count"
+      value={total}
+      text={formatCommunityCount(total, locale)}
+      liked={liked}
+      identity={item.id}
+      title={base > 0 && !communityDemoLikesEnabled() ? t('Includes {count} likes from the original post', { count: base }) : undefined}
+    />
   );
 }
 

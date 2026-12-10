@@ -162,11 +162,13 @@ it('likes a post on OpenGame, keeps the mark and reports it without the title', 
   click(like);
   expect(like.getAttribute('aria-pressed')).toBe('true');
   expect(JSON.parse(localStorage.getItem('openmotion.game.community.liked')!)).toEqual(['policy']);
-  // The reader's own like plays a pop and a rising +1; taking it back plays nothing new.
+  // The reader's own like fills the thumb, pops it once and rolls the count up; other posts stay still.
   expect(like.getAttribute('data-burst')).toBe('1');
-  expect(like.querySelector('.om-game-community-pop')).toBeTruthy();
-  expect(like.querySelector('.om-game-community-plus')?.textContent).toBe('+1');
-  expect(document.querySelector('[data-community-item="newest"] .om-game-community-like .om-game-community-pop')).toBeNull();
+  expect(like.classList.contains('om-like-press')).toBe(true);
+  expect(like.querySelector('.om-like-icon')?.hasAttribute('data-liked')).toBe(true);
+  expect(like.querySelector('.om-like-icon')?.getAttribute('data-pop')).toBe('a');
+  expect(like.querySelector('.om-game-community-like-count')?.getAttribute('data-roll')).toBe('up');
+  expect(document.querySelector('[data-community-item="newest"] .om-game-community-like .om-like-icon[data-pop]')).toBeNull();
   const packet = packets().find(entry => entry.properties.element === 'like_post')!;
   expect(packet.properties).toMatchObject({ news_item_id: 'policy', selected: true, position: 2 });
   expect(validProperties(studioEvents, packet.event, packet.properties)).toBe(true);

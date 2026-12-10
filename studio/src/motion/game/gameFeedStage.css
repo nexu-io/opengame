@@ -767,19 +767,13 @@
   font-weight: var(--motion-weight-semibold);
 }
 
-.om-gf-rail-label[data-bouncing="true"],
-.om-gf-dock-inline-label[data-bouncing="true"],
-.om-gf-info-pill-count[data-bouncing="true"] {
-  animation: omGfCountBounce 320ms cubic-bezier(0.22, 1.4, 0.36, 1);
-}
-
 /* Inline dock label hidden on wide desktop rail */
 .om-gf-dock-inline-label {
   display: none;
   font-variant-numeric: tabular-nums;
 }
 
-/* Like spring, hover tilt, gentle 8s nudge, halo ring, +1 badge, and arc-flying micro-thumbs */
+/* Like hover tilt and gentle 8s nudge; the press, icon pop and count roll come from likeMotion.css */
 .om-gf-like-icon {
   transition: transform var(--motion-duration-fast) var(--motion-ease-out);
   will-change: transform;
@@ -802,104 +796,9 @@
   animation: omGfLikeNudgeWiggle 2.4s ease-in-out infinite;
 }
 
-.om-gf-like-bursting .om-gf-like-icon {
-  animation: omGfLikePopSpring 440ms cubic-bezier(0.22, 1.4, 0.36, 1);
-}
-
-.om-gf-like-burst-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: visible;
-  z-index: 10;
-}
-
-.om-gf-like-ring {
-  position: absolute;
-  inset: -3px;
-  border-radius: var(--motion-radius-full);
-  border: 2px solid var(--motion-danger);
-  background: transparent;
-  pointer-events: none;
-  animation: omGfLikeRingBurst 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.om-gf-like-plus {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  font-size: var(--motion-text-xs);
-  font-weight: var(--motion-weight-bold);
-  color: var(--motion-danger);
-  white-space: nowrap;
-  pointer-events: none;
-  animation: omGfLikePlusRise 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.om-gf-like-thumb-particle {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  margin-left: -7px;
-  margin-top: -7px;
-  pointer-events: none;
-  opacity: 0;
-  animation: omGfLikeThumbArc 680ms cubic-bezier(0.22, 1, 0.36, 1) var(--om-gf-delay, 0ms) forwards;
-}
-
-.om-gf-like-thumb-particle[data-tone="danger"] {
-  color: var(--motion-danger);
-}
-
-.om-gf-like-thumb-particle[data-tone="warning"] {
-  color: var(--motion-warning);
-}
-
-.om-gf-like-thumb-particle[data-tone="accent"] {
-  color: var(--motion-accent);
-}
-
-@keyframes omGfLikePopSpring {
-  0% { transform: scale(0.8); }
-  38% { transform: scale(1.3) rotate(-14deg); }
-  68% { transform: scale(0.92) rotate(5deg); }
-  100% { transform: scale(1) rotate(0deg); }
-}
-
-@keyframes omGfLikeRingBurst {
-  0% { transform: scale(0.75); opacity: 0.92; }
-  100% { transform: scale(1.85); opacity: 0; }
-}
-
-@keyframes omGfLikePlusRise {
-  0% { transform: translate(-50%, -35%) scale(0.75); opacity: 0; }
-  22% { transform: translate(-50%, -110%) scale(1.08); opacity: 1; }
-  100% { transform: translate(-50%, -220%) scale(0.92); opacity: 0; }
-}
-
-@keyframes omGfLikeThumbArc {
-  0% {
-    opacity: 0;
-    transform: translate(0, 0) scale(0.45) rotate(0deg);
-  }
-  20% {
-    opacity: 1;
-    transform: translate(calc(var(--om-gf-dx, -18px) * 0.38), calc(var(--om-gf-dy, -48px) * 0.38)) scale(1.12) rotate(calc(var(--om-gf-rot, 0deg) * 0.4));
-  }
-  75% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(var(--om-gf-dx, -18px), var(--om-gf-dy, -48px)) scale(0.72) rotate(var(--om-gf-rot, 0deg));
-  }
-}
-
-@keyframes omGfCountBounce {
-  0% { transform: translateY(0) scale(1); }
-  45% { transform: translateY(-2px) scale(1.14); }
-  100% { transform: translateY(0) scale(1); }
+/* The rail already dips on press; the Like button uses the shared spring press (likeMotion.css) instead. */
+.om-gf-action-btn.om-gf-action-btn.om-like-press:active {
+  transform: none;
 }
 
 @keyframes omGfLikeNudgeWiggle {
@@ -1921,14 +1820,7 @@
   .om-gf-poster-progress-bar,
   .om-gf-poster-spinner,
   .om-gf-nudge-slide.om-gf-nudge-slide,
-  .om-gf-action-btn[data-nudging="true"] .om-gf-like-icon,
-  .om-gf-like-bursting .om-gf-like-icon,
-  .om-gf-like-ring,
-  .om-gf-like-plus,
-  .om-gf-like-thumb-particle,
-  .om-gf-rail-label[data-bouncing="true"],
-  .om-gf-dock-inline-label[data-bouncing="true"],
-  .om-gf-info-pill-count[data-bouncing="true"] {
+  .om-gf-action-btn[data-nudging="true"] .om-gf-like-icon {
     animation: none;
   }
 }

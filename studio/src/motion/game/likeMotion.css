@@ -1,0 +1,62 @@
+/*
+ * Shared Like motion (LikeMotion.tsx). The press uses the independent `scale` property so it composes with any transform a
+ * surface already applies. The repeated class raises specificity above the surfaces' own button transitions, which this
+ * list replaces for Like buttons.
+ */
+.om-like-press.om-like-press.om-like-press {
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    scale var(--motion-duration-pop) var(--motion-ease-spring);
+}
+.om-like-press.om-like-press.om-like-press:active:not(:disabled) {
+  scale: var(--motion-scale-press);
+  transition-duration: var(--motion-duration-fast), var(--motion-duration-fast), var(--motion-duration-fast), var(--motion-duration-control);
+  transition-timing-function: var(--motion-ease-out);
+}
+
+/* Outline and filled thumbs share one cell and crossfade, so the fill grows in rather than swapping glyphs. */
+.om-like-icon { display: inline-grid; place-items: center; flex-shrink: 0; }
+.om-like-icon > * { grid-area: 1 / 1; }
+.om-like-icon-line, .om-like-icon-fill {
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-out), scale var(--motion-duration-pop) var(--motion-ease-spring);
+}
+.om-like-icon-fill { opacity: 0; scale: var(--motion-scale-press); }
+.om-like-icon[data-liked] .om-like-icon-fill { opacity: 1; scale: 1; }
+.om-like-icon[data-liked] .om-like-icon-line { opacity: 0; }
+.om-like-icon[data-pop="a"] { animation: om-like-pop-a var(--motion-duration-pop) var(--motion-ease-spring); }
+.om-like-icon[data-pop="b"] { animation: om-like-pop-b var(--motion-duration-pop) var(--motion-ease-spring); }
+@keyframes om-like-pop-a { 0% { scale: 1; } 40% { scale: var(--motion-scale-pop); } 100% { scale: 1; } }
+@keyframes om-like-pop-b { 0% { scale: 1; } 40% { scale: var(--motion-scale-pop); } 100% { scale: 1; } }
+
+/* The count rolls inside its own line box; the outgoing number is absolutely placed so it never widens the control. */
+/* Clip only vertically so a wider outgoing number (100 to 99) is not cut off at the side. */
+.om-like-count { position: relative; display: inline-block; overflow: hidden; overflow-x: visible; overflow-y: clip; vertical-align: top; font-variant-numeric: tabular-nums; }
+.om-like-count-value { display: inline-block; }
+.om-like-count[data-roll="up"] { --om-like-roll: 1; }
+.om-like-count[data-roll="down"] { --om-like-roll: -1; }
+.om-like-count[data-roll] > .om-like-count-value { animation: om-like-count-in var(--motion-duration-pop) var(--motion-ease-out) both; }
+.om-like-count[data-roll]::before {
+  content: attr(data-prev);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  animation: om-like-count-out var(--motion-duration-pop) var(--motion-ease-out) both;
+}
+@keyframes om-like-count-in {
+  from { opacity: 0; translate: 0 calc(var(--om-like-roll) * 100%); }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes om-like-count-out {
+  from { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: 0 calc(var(--om-like-roll) * -100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-like-press.om-like-press.om-like-press, .om-like-icon-line, .om-like-icon-fill { transition: none; }
+  .om-like-press.om-like-press.om-like-press:active:not(:disabled) { scale: none; }
+  .om-like-icon-fill { scale: 1; }
+  .om-like-icon[data-pop], .om-like-count[data-roll] > .om-like-count-value { animation: none; }
+  .om-like-count[data-roll]::before { content: none; }
+}
