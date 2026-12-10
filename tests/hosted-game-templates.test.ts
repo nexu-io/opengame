@@ -247,7 +247,11 @@ test('source checkout without git-lfs hydrates via HTTP LFS batch into cache, ke
   const checkout = path.join(root, 'checkout');
   const templates = path.join(checkout, 'templates/games');
   const cache = path.join(root, 'cache');
-  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'commit.gpgSign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const git = (cwd: string, ...args: string[]) => execFileSync(
+    'git',
+    ['-c', 'commit.gpgSign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.clean=cat', '-c', 'filter.lfs.required=false', ...args],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
 
   const objects = new Map<string, Buffer>();
   const pointerFor = (text: string) => {
@@ -397,6 +401,52 @@ test('GameProjects play and remix work from a source snapshot without .git or gi
   const draft = await studio.remix('selected');
   assert.equal((await studio.staticFile(draft.game.id, 'asset.bin')).data.toString(), 'snapshot asset payload');
   assert.equal(requests.length, 2);
+});
+
+test('HostedGameTemplates retries transient Git LFS HTTPS batch errors before succeeding', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'opengame-lfs-batch-retry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const templates = path.join(root, 'snapshot/templates/games');
+  const cache = path.join(root, 'cache');
+  await mkdir(path.join(templates, 'selected'), { recursive: true });
+  await writeFile(path.join(templates, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+
+  const assetBytes = Buffer.from('retried lfs asset payload');
+  const assetSha = createHash('sha256').update(assetBytes).digest('hex');
+  await writeFile(path.join(templates, 'selected/game.json'), JSON.stringify({ id: 'selected', title: 'Selected', description: 'Demo', genre: 'casual', multiplayer: false, status: 'published', cover: 'cover.webp' }));
+  await writeFile(path.join(templates, 'selected/cover.webp'), 'poster');
+  await writeFile(path.join(templates, 'selected/index.html'), '<p>Playable</p>');
+  await writeFile(path.join(templates, 'selected/asset.bin'), `version https://git-lfs.github.com/spec/v1\noid sha256:${assetSha}\nsize ${assetBytes.length}\n`);
+
+  let batchAttempts = 0;
+  const fetcher: typeof fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url === defaultLfsBatchUrl) {
+      batchAttempts += 1;
+      if (batchAttempts === 1) {
+        const err = new TypeError('fetch failed');
+        (err as { cause?: unknown }).cause = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+        throw err;
+      }
+      if (batchAttempts === 2) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      return new Response(JSON.stringify({
+        transfer: 'basic',
+        objects: [{ oid: assetSha, size: assetBytes.length, actions: { download: { href: `https://objects.example.test/${assetSha}` } } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/vnd.git-lfs+json' } });
+    }
+    assert.equal(url, `https://objects.example.test/${assetSha}`);
+    return new Response(new Uint8Array(assetBytes), { status: 200 });
+  };
+
+  const hosted = new HostedGameTemplates(path.join(templates, '../game-downloads.json'), cache, {
+    fetcher,
+    retryBackoffsMs: [0, 0],
+  });
+  const hydrated = await hosted.directory('selected', path.join(templates, 'selected'));
+  assert.equal(batchAttempts, 3);
+  assert.equal(await readFile(path.join(hydrated, 'asset.bin'), 'utf8'), 'retried lfs asset payload');
 });
 
 test('mixed in-repo and card-only R2-hosted game templates validate and merge cleanly', async t => {

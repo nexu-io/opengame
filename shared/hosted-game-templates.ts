@@ -205,11 +205,53 @@ async function downloadLfsObject(
   });
 }
 
+const retryableLfsBatchStatuses = new Set([429, 500, 502, 503, 504]);
+
+async function postLfsBatch(
+  batchUrl: string,
+  chunk: { oid: string; size: number }[],
+  fetcher: typeof fetch,
+  retryBackoffsMs: readonly number[],
+): Promise<{ objects?: LfsBatchItem[] }> {
+  const maxAttempts = retryBackoffsMs.length + 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const response = await fetcher(batchUrl, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/vnd.git-lfs+json',
+          'Content-Type': 'application/vnd.git-lfs+json',
+        },
+        body: JSON.stringify({ operation: 'download', transfers: ['basic'], objects: chunk }),
+        redirect: 'follow',
+        credentials: 'omit',
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (retryableLfsBatchStatuses.has(response.status) && attempt < maxAttempts) {
+        const backoffMs = retryBackoffsMs[attempt - 1] ?? 300;
+        if (backoffMs > 0) await delay(backoffMs);
+        continue;
+      }
+      assert.equal(response.status, 200, `Git LFS batch request returned HTTP ${response.status}`);
+      return await response.json() as { objects?: LfsBatchItem[] };
+    } catch (error) {
+      if (attempt < maxAttempts && isTransientDownloadError(error)) {
+        const backoffMs = retryBackoffsMs[attempt - 1] ?? 300;
+        if (backoffMs > 0) await delay(backoffMs);
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error('Git LFS batch request failed');
+}
+
 async function fetchMissingLfsObjects(
   batchUrl: string,
   objectsDir: string,
   pointers: TemplatePointer[],
   fetcher: typeof fetch,
+  retryBackoffsMs: readonly number[],
 ) {
   await mkdir(objectsDir, { recursive: true });
   const unique = new Map<string, number>();
@@ -232,19 +274,7 @@ async function fetchMissingLfsObjects(
 
   for (let offset = 0; offset < missing.length; offset += lfsBatchChunkSize) {
     const chunk = missing.slice(offset, offset + lfsBatchChunkSize);
-    const response = await fetcher(batchUrl, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/vnd.git-lfs+json',
-        'Content-Type': 'application/vnd.git-lfs+json',
-      },
-      body: JSON.stringify({ operation: 'download', transfers: ['basic'], objects: chunk }),
-      redirect: 'follow',
-      credentials: 'omit',
-      signal: AbortSignal.timeout(30_000),
-    });
-    assert.equal(response.status, 200, `Git LFS batch request returned HTTP ${response.status}`);
-    const payload = await response.json() as { objects?: LfsBatchItem[] };
+    const payload = await postLfsBatch(batchUrl, chunk, fetcher, retryBackoffsMs);
     assert(Array.isArray(payload?.objects), 'Invalid Git LFS batch response');
     const byOid = new Map(payload.objects.map(item => [item.oid, item]));
     for (const wanted of chunk) {
@@ -291,6 +321,7 @@ async function materializeLfsSourceCache(
   regulars: TemplateRegular[],
   batchUrl: string,
   fetcher: typeof fetch,
+  retryBackoffsMs: readonly number[],
 ) {
   await mkdir(cache, { recursive: true });
   assert((await lstat(cache)).isDirectory(), 'Invalid game template cache');
@@ -298,7 +329,7 @@ async function materializeLfsSourceCache(
   if (existing) { assert(existing.isDirectory(), 'Invalid cached game template'); return dest; }
 
   const objectsDir = path.join(cache, 'lfs-objects');
-  await fetchMissingLfsObjects(batchUrl, objectsDir, pointers, fetcher);
+  await fetchMissingLfsObjects(batchUrl, objectsDir, pointers, fetcher, retryBackoffsMs);
 
   const sourceCacheRoot = path.dirname(dest);
   await mkdir(sourceCacheRoot, { recursive: true });
@@ -331,6 +362,7 @@ async function hydrateSourceTemplate(
   cache: string,
   runGit: GitRunner,
   fetcher: typeof fetch,
+  retryBackoffsMs: readonly number[],
 ): Promise<string> {
   const { pointers, regulars } = await scanTemplateTree(directory);
   if (!pointers.length) return directory;
@@ -358,7 +390,7 @@ async function hydrateSourceTemplate(
   const batchUrl = await resolveLfsBatchUrl(root, runGit);
   if (batchUrl) {
     try {
-      return await materializeLfsSourceCache(id, directory, cache, cachedDir, pointers, regulars, batchUrl, fetcher);
+      return await materializeLfsSourceCache(id, directory, cache, cachedDir, pointers, regulars, batchUrl, fetcher, retryBackoffsMs);
     } catch (httpError) {
       throw new Error(
         `Could not fetch ${id} via Git LFS or HTTPS fallback. Check network access, install Git LFS, or run git lfs pull "${include}" --exclude="" in the OpenGame checkout.`,
@@ -554,7 +586,7 @@ export class HostedGameTemplates {
         const key = `${this.cache}\0${installed}`;
         let ready = sourceDownloads.get(key);
         if (!ready) {
-          ready = hydrateSourceTemplate(id, installed, this.cache, this.runGit, this.fetcher ?? globalThis.fetch).finally(() => sourceDownloads.delete(key));
+          ready = hydrateSourceTemplate(id, installed, this.cache, this.runGit, this.fetcher ?? globalThis.fetch, this.retryBackoffsMs).finally(() => sourceDownloads.delete(key));
           sourceDownloads.set(key, ready);
         }
         const resolved = await ready;
