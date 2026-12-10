@@ -291,7 +291,9 @@ export async function reconcileLostCloudTasks(
         accountId,
         workspaceId: readString(payload, 'externalWorkspaceId') ?? ws?.externalWorkspaceId ?? null,
         workspaceType: normalizeWorkspaceType(readString(payload, 'workspaceType') ?? ws?.workspaceType),
-        studio: normalizeStudio(readString(payload, 'studio') ?? 'motion'),
+        studio: normalizeStudio(
+          readString(payload, 'studio') ?? (job.projectId ? 'motion' : caller === 'own_agent' ? 'super_agent' : 'none'),
+        ),
         workType: normalizeWorkType(readString(payload, 'workType') ?? (job.projectId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: job.requestId ?? job.id,

@@ -37,6 +37,7 @@ import { legacyToolName, publicToolName, publicToolResult } from '../../shared/p
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { PilotShelfRevisions, PilotTurnClaims } from '../auth/pilot-turn-token.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridge.ts';
 import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import type { MediaJobSubmissionContext } from '../routes/models.ts';
@@ -150,11 +151,20 @@ export interface McpDomainPorts {
     callGameTool(
       claims: PilotTurnClaims,
       call: { gameId: string; name: string; args: Record<string, unknown>; write: boolean; revisions: PilotShelfRevisions },
+      trackingActor?: CloudTrackingBridgeActor,
     ): Promise<unknown>;
     /** Creates or copies a game, records it for the conversation and mounts it into the Pilot session. */
-    createGame(claims: PilotTurnClaims, call: PilotGameCreation): Promise<unknown>;
+    createGame(
+      claims: PilotTurnClaims,
+      call: PilotGameCreation,
+      trackingActor?: CloudTrackingBridgeActor,
+    ): Promise<unknown>;
     /** Creates a design project, records it for the conversation and mounts it into the Pilot session. */
-    createDesign?(claims: PilotTurnClaims, call: PilotDesignCreation): Promise<unknown>;
+    createDesign?(
+      claims: PilotTurnClaims,
+      call: PilotDesignCreation,
+      trackingActor?: CloudTrackingBridgeActor,
+    ): Promise<unknown>;
   };
 }
 
@@ -598,6 +608,17 @@ export class McpToolDispatcher {
         }
 
         const claims = { workspaceId: ctx.auth.workspaceId, userId: ctx.auth.userId, ...pilotTurn };
+        const pilotTurnId = canonicalV2TurnId(claims.turnId);
+        const pilotTrackingActor: CloudTrackingBridgeActor = {
+          accountId: ctx.auth.appUserId ?? ctx.auth.userId,
+          externalWorkspaceId: ctx.auth.externalWorkspaceId ?? null,
+          workspaceType: ctx.auth.workspaceType ?? 'personal',
+          email: ctx.auth.email ?? null,
+          traceId: ctx.traceId ?? pilotTurnId ?? claims.chatId,
+          caller: 'own_agent',
+          chatId: claims.chatId,
+          ...(pilotTurnId ? { turnId: pilotTurnId } : {}),
+        };
         // The Agent creates design projects itself too; the new project joins the conversation's projects (OPEND-6489).
         const designCreation = pilotDesignCreation(name, argsObj);
         if (designCreation) {
@@ -612,7 +633,7 @@ export class McpToolDispatcher {
           accepted = true;
           let value: unknown;
           try {
-            value = await createDesign(claims, designCreation);
+            value = await createDesign(claims, designCreation, pilotTrackingActor);
           } catch (error) {
             throw pilotGameToolError(error);
           }
@@ -645,14 +666,14 @@ export class McpToolDispatcher {
         let value: unknown;
         try {
           value = creation
-            ? await pilotGames.createGame(claims, creation)
+            ? await pilotGames.createGame(claims, creation, pilotTrackingActor)
             : await pilotGames.callGameTool(claims, {
                 gameId: operation!.gameId,
                 name: operation!.bridge.name,
                 args: operation!.args,
                 write,
                 revisions: ctx.shelfRevisions ?? {},
-              });
+              }, pilotTrackingActor);
         } catch (error) {
           throw pilotGameToolError(error);
         }

@@ -175,11 +175,23 @@ export type CloudBridge = {
    * Runs one game tool against the Shelf revision Pilot committed. Throws an Error with numeric `status` (and
    * optional string `code`) on failure.
    */
-  callGameTool(claims: PilotTurnClaims, call: CloudGameToolCall): Promise<unknown>;
+  callGameTool(
+    claims: PilotTurnClaims,
+    call: CloudGameToolCall,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<unknown>;
   /** Creates or copies a game for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
-  createGame(claims: PilotTurnClaims, call: CloudGameCreateCall): Promise<CloudGameCreated>;
+  createGame(
+    claims: PilotTurnClaims,
+    call: CloudGameCreateCall,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<CloudGameCreated>;
   /** Creates a design project for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
-  createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<CloudDesignCreated>;
+  createDesign(
+    claims: PilotTurnClaims,
+    call: CloudDesignCreateCall,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<CloudDesignCreated>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and
    * ends open conversation event streams so the HTTP server can drain. Call it before the server closes, `close()` after.
@@ -510,17 +522,23 @@ export async function createCloudBridge(
       if (closing) return;
       await gameTools.stopPilotTurn(claims, reason);
     },
-    async callGameTool(claims, call) {
+    async callGameTool(claims, call, trackingActor) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      return gameTools.callGameTool(claims, call);
+      const owner: CloudDataOwner = { workspaceId: claims.workspaceId, userId: claims.userId };
+      const dir = isCloudDataOwner(owner) ? cloudDataDir(dataDir, owner) : dataDir;
+      return runWithCloudTrackingActor(trackingActor, dir, () => gameTools.callGameTool(claims, call));
     },
-    async createGame(claims, call) {
+    async createGame(claims, call, trackingActor) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      return gameTools.createGame(claims, call);
+      const owner: CloudDataOwner = { workspaceId: claims.workspaceId, userId: claims.userId };
+      const dir = isCloudDataOwner(owner) ? cloudDataDir(dataDir, owner) : dataDir;
+      return runWithCloudTrackingActor(trackingActor, dir, () => gameTools.createGame(claims, call));
     },
-    async createDesign(claims, call) {
+    async createDesign(claims, call, trackingActor) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      return gameTools.createDesign(claims, call);
+      const owner: CloudDataOwner = { workspaceId: claims.workspaceId, userId: claims.userId };
+      const dir = isCloudDataOwner(owner) ? cloudDataDir(dataDir, owner) : dataDir;
+      return runWithCloudTrackingActor(trackingActor, dir, () => gameTools.createDesign(claims, call));
     },
     async stopPilotSession(sessionKey) {
       await stopLocalPilotSession(sessionKey);

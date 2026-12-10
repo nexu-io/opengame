@@ -511,7 +511,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         accountId: actorUserId,
         workspaceId: resolvedExternalWorkspaceId,
         workspaceType: resolvedWorkspaceType,
-        studio: normalizeStudio(spec?.studio ?? 'motion'),
+        studio: normalizeStudio(
+          spec?.studio ?? (workId ? 'motion' : caller === 'own_agent' ? 'super_agent' : 'none'),
+        ),
         workType: normalizeWorkType(spec?.workType ?? (workId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: spec?.traceId ?? claimedJob?.requestId ?? jobId,

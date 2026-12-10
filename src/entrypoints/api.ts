@@ -158,6 +158,13 @@ import {
   runOfflineTurnLabelingBatch,
 } from '../services/turn-labeler.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
+import {
+  resolveMediaGenerateTrackingAttribution,
+  type MediaProjectAttribution,
+} from '../services/media-tracking-attribution.ts';
+import { designScenarioToV2WorkType } from '../../shared/cloud-tracking-bridge.ts';
+import { agentChatProjects } from '../db/schema/agent-conversations.ts';
+import { designProjects } from '../db/schema/design-projects.ts';
 import type {
   CloudTrackingBridgeActor,
   CloudTrackingBridgeHooks,
@@ -622,11 +629,23 @@ interface CloudBridge {
    * Runs one game tool against the Shelf revision Pilot committed, for a game the conversation's project table mounts.
    * Throws an Error with numeric `status` on failure.
    */
-  callGameTool(claims: PilotTurnClaims, call: CloudGameToolCall): Promise<unknown>;
+  callGameTool(
+    claims: PilotTurnClaims,
+    call: CloudGameToolCall,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<unknown>;
   /** Creates or copies a game for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
-  createGame(claims: PilotTurnClaims, call: CloudGameCreateCall): Promise<unknown>;
+  createGame(
+    claims: PilotTurnClaims,
+    call: CloudGameCreateCall,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<unknown>;
   /** Creates a design project for the turn's conversation and mounts it into its Pilot session (OPEND-6489). */
-  createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<unknown>;
+  createDesign(
+    claims: PilotTurnClaims,
+    call: CloudDesignCreateCall,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<unknown>;
   /** Stops picking up other servers' conversation turns and ends open event streams; requests are still served. */
   drain(): void;
   /** Refuses further conversation requests and hands running turns over. */
@@ -805,6 +824,7 @@ const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
     (await activeCloudBridgeTrackingHooks?.onTurnStarted(actor, event)) ?? { isWorkUsableBeforeTurn: false },
   onTurnFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onTurnFinished(actor, event),
   onFeedbackSubmitted: (actor, event) => activeCloudBridgeTrackingHooks?.onFeedbackSubmitted(actor, event),
+  onGenerationFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onGenerationFinished?.(actor, event),
 };
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
@@ -1465,18 +1485,55 @@ function createCloudMediaJobsPort(deps: {
     const turnId =
       sanitizeV2EntityId(typeof input.turnId === 'string' ? input.turnId : undefined) ??
       canonicalV2TurnId(auth.pilotTurn?.turnId);
-    const v2Studio = normalizeStudio(
-      typeof input.studio === 'string' ? input.studio : auth.pilotTurn ? 'game' : 'motion',
-    );
-    const v2WorkType = normalizeWorkType(
-      typeof input.workType === 'string'
-        ? input.workType
-        : auth.pilotTurn
-          ? 'game'
-          : projectId
-            ? 'motion'
-            : 'none',
-    );
+    let resolvedProjectAttribution: MediaProjectAttribution | null = null;
+    if (projectId && typeof input.workType !== 'string' && auth.pilotTurn && typeof deps.db?.select === 'function') {
+      try {
+        const [bound] = await deps.db
+          .select({ studio: agentChatProjects.studio })
+          .from(agentChatProjects)
+          .where(
+            and(
+              eq(agentChatProjects.workspaceId, auth.workspaceId),
+              eq(agentChatProjects.userId, auth.userId),
+              eq(agentChatProjects.chatId, auth.pilotTurn.chatId),
+              eq(agentChatProjects.projectId, projectId),
+            ),
+          )
+          .limit(1);
+        if (bound?.studio === 'game') {
+          resolvedProjectAttribution = { workType: 'game', studio: 'game' };
+        } else if (bound?.studio === 'motion') {
+          resolvedProjectAttribution = { workType: 'motion', studio: 'motion' };
+        } else if (bound?.studio === 'design') {
+          const [designRow] = await deps.db
+            .select({ data: designProjects.data })
+            .from(designProjects)
+            .where(
+              and(
+                eq(designProjects.workspaceId, auth.workspaceId),
+                eq(designProjects.userId, auth.userId),
+                eq(designProjects.projectId, projectId),
+              ),
+            )
+            .limit(1);
+          const scenario = typeof designRow?.data?.scenario === 'string' ? designRow.data.scenario : undefined;
+          resolvedProjectAttribution = {
+            workType: designScenarioToV2WorkType(scenario),
+            studio: 'design',
+          };
+        }
+      } catch {
+        // Best-effort project work_type lookup; never block media generation submission.
+      }
+    }
+    const { studio: v2Studio, workType: v2WorkType } = resolveMediaGenerateTrackingAttribution({
+      caller,
+      isPilotTurn: Boolean(auth.pilotTurn),
+      projectId,
+      explicitStudio: input.studio,
+      explicitWorkType: input.workType,
+      resolvedProject: resolvedProjectAttribution,
+    });
     const inputPayload: Record<string, unknown> = {
       modality,
       mode,
@@ -1786,7 +1843,15 @@ function createCloudMediaJobsPort(deps: {
                   typeof payload.workspaceType === 'string' ? payload.workspaceType : auth.workspaceType,
                 ),
                 email: auth.email ?? null,
-                studio: normalizeStudio(typeof payload.studio === 'string' ? payload.studio : 'motion'),
+                studio: normalizeStudio(
+                  typeof payload.studio === 'string'
+                    ? payload.studio
+                    : updated.projectId
+                      ? 'motion'
+                      : caller === 'own_agent'
+                        ? 'super_agent'
+                        : 'none',
+                ),
                 workType: normalizeWorkType(
                   typeof payload.workType === 'string'
                     ? payload.workType
@@ -3559,6 +3624,41 @@ export function createApiApp(deps: CreateApiAppDeps): {
         },
       );
     },
+    onGenerationFinished(actor, event) {
+      cloudTracking.trackGenerationFinished(
+        {
+          accountId: actor.accountId,
+          workspaceId: actor.externalWorkspaceId,
+          workspaceType: actor.workspaceType,
+          email: actor.email ?? null,
+          studio: event.studio,
+          workType: event.workType,
+          surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
+          traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
+        },
+        {
+          generation_id: event.generationId,
+          attempt_no: event.attemptNo,
+          modality: event.modality,
+          model_id: event.modelId,
+          model_provider: event.modelProvider,
+          ...(event.capabilityId ? { capability_id: event.capabilityId } : {}),
+          billing_route: event.billingRoute,
+          caller: event.caller,
+          ...(event.clientApp ? { client_app: event.clientApp } : {}),
+          outcome: event.outcome,
+          ...(event.failureStage ? { failure_stage: event.failureStage } : {}),
+          ...(event.failureCode ? { failure_code: event.failureCode } : {}),
+          ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
+          duration_ms: event.durationMs,
+          ...(event.queueMs !== undefined ? { queue_ms: event.queueMs } : {}),
+          ...(event.workId ? { work_id: event.workId } : {}),
+          ...(event.chatId ? { chat_id: event.chatId } : {}),
+          ...(event.turnId ? { turn_id: event.turnId } : {}),
+        },
+        event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
+      );
+    },
   };
 
   const assetNames = new AssetNamesService({ db, files });
@@ -3685,12 +3785,21 @@ export function createApiApp(deps: CreateApiAppDeps): {
             (await loadCloudBridge(config, authStore)).importGameProp(owner, gameId, catalogId, palette),
           customizeGame: async (owner, args) => (await loadCloudBridge(config, authStore)).customizeGame(owner, args),
           pilotGames: {
-            callGameTool: async (claims: PilotTurnClaims, call: CloudGameToolCall) =>
-              (await loadCloudBridge(config, authStore)).callGameTool(claims, call),
-            createGame: async (claims: PilotTurnClaims, call: CloudGameCreateCall) =>
-              (await loadCloudBridge(config, authStore)).createGame(claims, call),
-            createDesign: async (claims: PilotTurnClaims, call: CloudDesignCreateCall) =>
-              (await loadCloudBridge(config, authStore)).createDesign(claims, call),
+            callGameTool: async (
+              claims: PilotTurnClaims,
+              call: CloudGameToolCall,
+              trackingActor?: CloudTrackingBridgeActor,
+            ) => (await loadCloudBridge(config, authStore)).callGameTool(claims, call, trackingActor),
+            createGame: async (
+              claims: PilotTurnClaims,
+              call: CloudGameCreateCall,
+              trackingActor?: CloudTrackingBridgeActor,
+            ) => (await loadCloudBridge(config, authStore)).createGame(claims, call, trackingActor),
+            createDesign: async (
+              claims: PilotTurnClaims,
+              call: CloudDesignCreateCall,
+              trackingActor?: CloudTrackingBridgeActor,
+            ) => (await loadCloudBridge(config, authStore)).createDesign(claims, call, trackingActor),
           },
         }
       : {}) },
