@@ -1757,7 +1757,10 @@ export class DesignProjects {
       const currentFiles = await this.scanFiles(dir);
       const currentRevision = computeRevision(currentFiles);
       if (input.expectedRevision !== currentRevision) {
-        throw new DesignError('VERSION_CONFLICT', `Expected revision ${input.expectedRevision}, current revision is ${currentRevision}`);
+        throw new DesignError('VERSION_CONFLICT',
+          `Expected revision ${input.expectedRevision}, current revision is ${currentRevision}. ` +
+          'No changes were applied. Re-read the affected files and reapply your changes to the latest content. ' +
+          'If a target was removed, leave it removed. Submit with the revision from that read and a new requestId.');
       }
       const writes = input.files ?? [];
       const deletes = input.deletes ?? [];
