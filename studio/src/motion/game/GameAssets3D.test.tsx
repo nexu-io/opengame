@@ -7,7 +7,7 @@ import { setCachedCloudDisklessMode, setCloudAuthHint } from '../../utils/cloudR
 import { subscribeEntitlementModal } from '../entitlementModalBus';
 import { GameAssets3D, type GameAsset } from './GameAssets3D';
 
-vi.mock('../reporting', () => ({ send: vi.fn(), slugField: (key: string, value?: string) => (value ? { [key]: value } : {}) }));
+vi.mock('../reporting', async (importOriginal) => ({ ...(await importOriginal<typeof import('../reporting')>()), send: vi.fn() }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

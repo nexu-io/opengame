@@ -7342,6 +7342,7 @@ describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Su
     const ports = createMcpDomainPorts({
       db: {} as Database,
       storage: {} as StoragePort,
+      queues: {} as never,
       config,
       runtimeRoot: process.cwd(),
       authStore: new InMemoryAuthStore(),

@@ -128,8 +128,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
       <div className="om-gallery-card-media">
         <Button variant="plain" className="om-gallery-cover" style={{ aspectRatio: aspect(video) }}
           aria-label={t('Preview video {title}', { title: t(video.title) })} onClick={event => {
-            const videoIndex = shown.indexOf(video);
-            reportHubClick(hubId, 'hub_videos', 'open_detail', { video: video.id, ...(videoIndex >= 0 ? { position: videoIndex + 1 } : {}), signedIn });
+            reportHubClick(hubId, 'hub_videos', 'open_detail', { video: video.id, position: shown.indexOf(video), signedIn });
             returnFocus.current = event.currentTarget; setOpen(video.id);
           }}>
           <div className="om-gallery-poster" data-loaded="true"><img src={video.poster} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></div>
