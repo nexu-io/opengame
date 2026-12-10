@@ -1149,18 +1149,12 @@ describe('SoundStudioWorkspace', () => {
     for (const models of [[], [cachedModel]]) {
       studio.catalog.catalog = { models, status: { providers: [provider], routes: {}, capabilities: [], agents: [] } };
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
-      const gate = host.querySelector('[data-testid="sound-studio-free-gate"]')!;
-      expect(gate?.textContent ?? '').toContain('Unlock AI');
-      expect(gate?.textContent ?? '').toContain('Plus');
+      expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
       expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
-      const upgradeLink = gate.querySelector<HTMLAnchorElement>('a[href*="pricing"]');
-      expect(upgradeLink).not.toBeNull();
-      expect(upgradeLink!.textContent).toMatch(/Upgrade/);
-      expect(gate.textContent).not.toContain('Manage subscription');
       await act(async () => {
         submit.click();
         host.querySelector('textarea')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
@@ -1209,7 +1203,7 @@ describe('SoundStudioWorkspace', () => {
       },
     };
     await renderSound(gatedStudio, { assets: [], initialPrompt: 'Warm lo-fi piano loop' });
-    expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
     expect(host.textContent).not.toContain('needs setup before generating');
     const submitBtn = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     expect(submitBtn.disabled).toBe(true);

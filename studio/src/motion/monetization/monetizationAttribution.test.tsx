@@ -665,12 +665,12 @@ describe('Scene-isolated monetization gate attribution (Motion, Assets, Design) 
     expect(mocks.assetRequest).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-testid="plan-gate-dialog"]')).not.toBeNull();
 
-    // Dismiss modal without reloading page -> inline StudioFreeGateCard is visible and Submit is locked.
+    // Dismiss modal without reloading page -> Sound Studio stays free of inline campaign bars while Submit stays locked.
     const notNow = [...document.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.includes('Not now'))!;
     await act(async () => { notNow.click(); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(document.querySelector('[data-testid="plan-gate-dialog"]')).toBeNull();
-    expect(container.querySelector('[data-testid="sound-studio-free-gate"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
     expect(submitBtn().disabled).toBe(true);
 
     // Repeat clicks and Cmd+Enter shortcut cannot fire another generation request.

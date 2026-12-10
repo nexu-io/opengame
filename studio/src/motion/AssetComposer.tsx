@@ -792,13 +792,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const rememberAccountModel = () => {
     if (preferred && modelId !== preferred.id) setDraft(current => ({ ...current, model: preferred.id }));
   };
-  const subscriptionNotice = <StudioFreeGateCard
+  const showInlineSubscriptionNotice = !mediaWorkspace;
+  const subscriptionNotice = showInlineSubscriptionNotice ? <StudioFreeGateCard
     pageName={trackingPage}
     studioId={effectiveStudioId}
     modality={draft.modality}
     onUpgrade={rememberAccountModel}
     onManageSubscription={() => (openSubscriptionSettings ?? openAccountSettings ?? openModelSettings)()}
-  />;
+  /> : null;
   const cloudFeatureNotice = <ProviderSetupNotice message={t(cloudEmptyCatalog
     ? 'No media models available yet. Check your OpenDesign plan or sync models in Settings.'
     : 'No compatible OpenDesign models are currently available for this feature. Check Model gateway or sync models.')}>
@@ -835,7 +836,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable && (imageWorkspace
         ? manageProvidersNotice
         : <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Configure a provider or sign in to use media models.')}</Button>)}
-      {accountNotIncluded && subscriptionNotice}
+      {showInlineSubscriptionNotice && accountNotIncluded && subscriptionNotice}
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
@@ -848,7 +849,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : undefined;
   const modelPickerControl = hasModelPicker ? (studio
     ? <CreationModelPicker models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
-      hideProvider={unifiedCloudOnly}
+      hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
       accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel} popupClassName={formPopupClass} onManageProviders={openModelSettings} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} layout={isDock ? 'dock' : 'default'} disabled={busy} onChoose={chooseModel} />)
     : failed
@@ -868,6 +869,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
     isLockedResolution={isLockedHighRes}
+    suppressCampaign={mediaWorkspace}
     onSwitchRatioModel={switchToMultiRatioModel}
     onLockedResolutionClick={(_val, labelText, entryId) => {
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
@@ -1252,7 +1254,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const hasSetupContent = Boolean(
       unconfiguredPreferred
       || (studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable)
-      || accountNotIncluded
+      || (showInlineSubscriptionNotice && accountNotIncluded)
       || (gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable),
     );
     const hasDockNotices = Boolean(hasSetupContent || modelPickerNotice || unknownReferences || cloudModelMissing);

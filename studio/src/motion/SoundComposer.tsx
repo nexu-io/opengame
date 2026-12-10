@@ -27,7 +27,6 @@ import { emptyParameters, requestParameters, type ParameterDraft } from './Gener
 import { isAccountMediaPlanBlocked, needsUnifiedCloudMediaUpgrade } from '../../../shared/monetization-gate';
 import { setPendingAttribution } from './entitlementAttribution';
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
-import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
 import { SoundAdvancedParameters, SoundParameters } from './SoundParameters';
@@ -500,6 +499,7 @@ export function SoundComposer({
                 selected={preferred}
                 providerHeading={providerHeading}
                 modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
+                suppressCampaign
                 disabled={busy}
                 onChoose={model => studio.chooseModel(model)}
                 onManageProviders={openModelSettings}
@@ -581,17 +581,6 @@ export function SoundComposer({
             <Button type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
               {t('Configure a provider or sign in to use media models.')}
             </Button>
-          )}
-
-          {accountNotIncluded && (
-            <StudioFreeGateCard
-              pageName="creative_studio"
-              studioId={studioId}
-              modality="audio"
-              testId="sound-studio-free-gate"
-              iconSize={18}
-              onManageSubscription={() => (openSubscriptionSettings ?? openAccountSettings ?? openModelSettings)()}
-            />
           )}
 
           {gateway && modelId && !selected && !unconfiguredPreferred && !accountNotIncluded && (
