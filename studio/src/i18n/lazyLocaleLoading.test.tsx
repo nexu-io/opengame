@@ -122,9 +122,9 @@ describe('per-locale lazy i18n loading', () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="to-ja"]')!.click());
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('ja');
     expect(readLocale()).toBe('ja');
+    await vi.waitFor(() => expect(isLocaleLoaded('ja')).toBe(true));
     await flushAsync();
 
-    expect(isLocaleLoaded('ja')).toBe(true);
     expect(isLocaleLoaded('de')).toBe(false);
     expect(isLocaleLoaded('fr')).toBe(false);
     expect(host.querySelector('[data-testid="locale"]')?.textContent).toBe('ja');
@@ -151,8 +151,8 @@ describe('per-locale lazy i18n loading', () => {
       return <p>{t('Undo')}</p>;
     }
     act(() => root.render(<I18nProvider initialLocale="de"><View /></I18nProvider>));
+    await vi.waitFor(() => expect(isLocaleLoaded('de')).toBe(true));
     await flushAsync();
-    expect(isLocaleLoaded('de')).toBe(true);
     expect(host.querySelector('p')?.textContent).toBe('Rückgängig');
   });
 
