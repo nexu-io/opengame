@@ -970,7 +970,8 @@ it.each(['free', 'plus', 'unavailable'])('resolves the %s plan on a direct visit
   expect(gatewayRequest).toHaveBeenCalledTimes(1);
   expect(container.querySelector('[aria-label="Provider"] .om-picker-trigger-label')?.textContent)
     .toBe(plan === 'unavailable' ? 'OpenDesign Cloud' : 'OpenDesign');
-  expect(Boolean(container.querySelector('[data-generation-offer="upgrade"]'))).toBe(plan === 'free');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(Boolean(container.querySelector('[data-testid="studio-free-gate"]'))).toBe(plan === 'free');
 });
 
 it.each(['free', 'plus'])('keeps the background removal draft through sign-in and resolves the %s plan in place', async plan => {
@@ -988,11 +989,11 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
     status: { routes: { image: otherCutoutModels[0].id }, providers: [
       ...otherCutoutModels.map(model => ({ id: model.provider, label: model.provider, available: true })),
       { id: 'opendesign', label: 'OpenDesign Cloud', available: false, configured: false },
-      { id: 'account', label: 'OpenDesign', available: signedIn, mediaEntitlement: signedIn && billingRead ? plan === 'plus' ? 'included' : 'not-included' : undefined },
+      { id: 'account', label: 'OpenDesign', available: signedIn, mediaEntitlement: signedIn ? (billingRead ? (plan === 'plus' ? 'included' : 'not-included') : 'unknown') : undefined },
     ] },
   }));
   function Harness() {
-    const catalog = useMediaCatalog(true);
+    const catalog = useMediaCatalog(true, true);
     const [draft, setDraft] = useState<AssetDraft>({ modality: 'image', prompt: 'Keep the mug', references: [reference('mug')] });
     return <AssetComposer {...props} draft={draft} setDraft={setDraft} studio={{ catalog, chooseModel: vi.fn(), remember: vi.fn(),
       destination: mediaEditorDestination('remove-background') }} />;
@@ -1007,29 +1008,26 @@ it.each(['free', 'plus'])('keeps the background removal draft through sign-in an
   expect(container.querySelector('[aria-label="Generation model"] .om-account-offer')?.textContent).toBe('Plus and above');
   const submit = () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
   expect(submit().disabled).toBe(true);
-  const card = container.querySelector('[data-generation-offer="sign_in"]')!;
-  expect(card.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
-  expect(card.querySelector('p')?.textContent).toBe('Nano3, Seedream 5.5, Seedream 5.0 & more');
-  expect(container.querySelector('.om-dock-above-tray')?.contains(card)).toBe(true);
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  const setupNotice = container.querySelector('.om-provider-setup[role="status"]')!;
+  expect(container.querySelector('.om-dock-above-tray')?.contains(setupNotice)).toBe(true);
   expect(container.querySelector('button[aria-label="Generation model"]')).toBeTruthy();
-  expect([...card.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in now']);
-  const login = card.querySelector<HTMLButtonElement>('button')!;
-  expect(login.hasAttribute('data-primary')).toBe(false);
+  expect([...setupNotice.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Sign in with OpenDesign']);
+  const login = setupNotice.querySelector<HTMLButtonElement>('button')!;
   await act(async () => login.click());
   const cardClicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'sign_in');
   expect(cardClicks).toHaveLength(1);
   const packet = cardClicks[0][1];
-  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', offer_kind: 'sign_in', studio_id: 'design', scene_id: 'remove-background',
-    offer_visit_id: expect.stringMatching(uuid), entry_id: expect.stringMatching(uuid) });
+  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', element: 'sign_in', hook_id: 'studio_generate', studio_id: 'design', modality: 'image',
+    entry_id: expect.stringMatching(uuid) });
   expect(validProperties(studioEvents, 'ui_click', packet)).toBe(true);
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/login', 'POST', { hookId: 'studio_generate', entryId: (packet as Record<string, unknown>).entry_id });
-  expect(chrome.openAccountSettings).not.toHaveBeenCalled();
-  expect(container.textContent).toContain('Complete sign-in in your browser');
+  expect(chrome.openAccountSettings).toHaveBeenCalledTimes(1);
   signedIn = true;
-  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  await act(async () => { window.dispatchEvent(new Event('motion:gateway-changed')); });
   expect(billingRead).toBe(true);
   expect(container.querySelector('[aria-label="Provider"]')?.textContent).toBe('OpenDesign');
-  expect(container.querySelector('[data-generation-offer="upgrade"] button')?.textContent === 'Upgrade').toBe(plan === 'free');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  expect(Boolean(container.querySelector('[data-testid="studio-free-gate"]'))).toBe(plan === 'free');
   expect(submit().disabled).toBe(plan === 'free');
   expect(container.querySelector<HTMLTextAreaElement>('.om-media-prompt')?.value).toBe('Keep the mug');
   expect(container.querySelector('.om-scene-source-file')?.textContent).toContain('mug');
@@ -1065,6 +1063,7 @@ it.each([
       expect(picker('Generation model').textContent).toContain('Codex Image');
       expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(false);
       expect(container.querySelector('[data-generation-offer]')).toBeNull();
+      expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
       await render(state, featureModels().accountGpt.id);
     }
     expect(container.querySelector('.om-creation-prompt-footer, .om-creation-save-note, .om-creation-billing')).toBeNull();
@@ -1072,12 +1071,14 @@ it.each([
     expect(picker('Generation model').textContent).toMatch(
       state === 'guest' ? /Plus and above/ : modality === 'image' ? /(Plus|Pro \/ Max)/ : /Requires upgrade to Plus/,
     );
-    expect(container.querySelector('[data-generation-offer] button')?.textContent).toBe(state === 'guest' ? 'Sign in now' : 'Upgrade');
-    const offer = container.querySelector(`[data-generation-offer="${state === 'guest' ? 'sign_in' : 'upgrade'}"]`)!;
-    expect(offer.querySelector('h3')?.textContent)
-      .toBe(modality === 'image' ? '10 flagships unlimited up to 365 days' : 'Year-End: up to 60% off annual plans');
-    const imageDetails = state === 'guest' ? 'Nano3, Seedream 5.5, Seedream 5.0 & more' : 'Year-End · Up to 60% off · Go from $7/mo';
-    expect(offer.querySelector('p')?.textContent).toBe(modality === 'image' ? imageDetails : '10 flagships up to 365 days unlimited · Go from $7/mo');
+    expect(container.querySelector('[data-generation-offer]')).toBeNull();
+    if (state === 'guest') {
+      expect(container.querySelector('.om-provider-setup button')?.textContent).toBe('Sign in with OpenDesign');
+      expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    } else {
+      expect(container.querySelector('[data-testid="studio-free-gate"]')).not.toBeNull();
+      expect(container.querySelector('.om-provider-setup')).toBeNull();
+    }
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(true);
     await click(picker('Provider'));
     expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud', ...(hasCodex ? ['Codex', 'fal.ai'] : [])]);
@@ -1093,7 +1094,8 @@ it.each([
     await render('locked', otherCutoutModels[0].id);
     expect(picker('Provider').textContent).toBe('Codex');
     expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(false);
-    expect(container.querySelector('[data-generation-offer="upgrade"]')).toBeNull();
+    expect(container.querySelector('[data-generation-offer]')).toBeNull();
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
   }
   await render('cloud');
   expect(picker('Provider').textContent).toBe('OpenDesign Cloud');
@@ -1160,6 +1162,7 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
     expect(picker('Provider').textContent).toBe('OpenDesign Cloud');
     expect(submit().disabled).toBe(false);
     expect(container.querySelector('[data-generation-offer]')).toBeNull();
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
     await click(picker('Provider'));
     await choose('OpenDesign');
   }
@@ -1171,22 +1174,22 @@ it.each(['free', 'go'])('previews locked account models and lets a %s account sw
     el.querySelector('.om-picker-free-badge, .om-picker-lock-badge') !== null,
   )).toBe(true);
   await choose('GPT Image 2.6 Flare');
-  const offer = container.querySelector('section[data-generation-offer="upgrade"]')!;
-  expect(offer.querySelector('h3')?.textContent).toBe('10 flagships unlimited up to 365 days');
-  expect(offer.querySelector('p')?.textContent).toBe('Year-End · Up to 60% off · Go from $7/mo');
+  expect(container.querySelector('[data-generation-offer]')).toBeNull();
+  const gate = container.querySelector('[data-testid="studio-free-gate"]')!;
+  expect(gate).not.toBeNull();
   expect(submit().disabled).toBe(true);
-  gatewayRequest.mockResolvedValue({ opened: true });
-  const upgrade = offer.querySelector<HTMLButtonElement>('button')!;
-  expect(upgrade.textContent).toBe('Upgrade');
-  expect(upgrade.querySelector('[data-remix-icon="arrow-right-up-line"]')).not.toBeNull();
-  await click(upgrade);
-  const cardClicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'view_plans');
+  const upgrade = gate.querySelector<HTMLAnchorElement>('a')!;
+  expect(upgrade).not.toBeNull();
+  await act(async () => {
+    upgrade.addEventListener('click', event => event.preventDefault(), { once: true });
+    upgrade.click();
+  });
+  const cardClicks = vi.mocked(trackMotion).mock.calls.filter(([event, fields]) => event === 'ui_click' && (fields as Record<string, unknown>).element === 'open_pricing');
   expect(cardClicks).toHaveLength(1);
   const packet = cardClicks[0][1];
-  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', offer_kind: 'upgrade', studio_id: 'design', scene_id: 'remove-background',
-    offer_visit_id: expect.stringMatching(uuid), entry_id: expect.stringMatching(uuid) });
+  expect(packet).toMatchObject({ page_name: 'creative_studio', area: 'asset_create', element: 'open_pricing', hook_id: 'studio_free_gate', studio_id: 'design', modality: 'image',
+    entry_id: expect.stringMatching(uuid) });
   expect(validProperties(studioEvents, 'ui_click', packet)).toBe(true);
-  expect(gatewayRequest).toHaveBeenCalledWith('settings/account/subscription', 'POST', { hookId: 'studio_free_gate', entryId: (packet as Record<string, unknown>).entry_id });
 
   await click(picker('Provider'));
   expect(optionNames()).toEqual(['OpenDesign', 'OpenDesign Cloud']);
@@ -1221,8 +1224,13 @@ it('keeps the default background removal model on the account after returning fr
     }} />;
   }
   await act(async () => root.render(<Harness upgraded={false} />));
-  gatewayRequest.mockResolvedValue({ opened: true });
-  await act(async () => container.querySelector<HTMLButtonElement>('section[data-generation-offer="upgrade"] button')!.click());
+  gatewayRequest.mockImplementation(async (route: string) => route === 'settings/account' ? { state: 'signed-in', plan: 'free' } : { state: 'signed-in', plan: 'plus' });
+  const upgradeLink = container.querySelector<HTMLAnchorElement>('[data-testid="studio-free-gate"] a')!;
+  expect(upgradeLink).not.toBeNull();
+  await act(async () => {
+    upgradeLink.addEventListener('click', event => event.preventDefault(), { once: true });
+    upgradeLink.click();
+  });
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(gatewayRequest).toHaveBeenCalledWith('settings/account?refresh=true');
   await act(async () => root.render(<Harness upgraded />));

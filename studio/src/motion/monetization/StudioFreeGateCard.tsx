@@ -25,6 +25,8 @@ export interface StudioFreeGateCardProps {
   iconSize?: number;
   /** Kept optional for caller compatibility; pre-work inline bar surfaces a single direct upgrade action. */
   onManageSubscription?: () => void;
+  /** Optional callback fired before navigating to pricing (e.g., to pin the targeted account model across upgrade return). */
+  onUpgrade?: () => void;
 }
 
 /**
@@ -37,6 +39,7 @@ export function StudioFreeGateCard({
   modality,
   gameId,
   testId = 'studio-free-gate',
+  onUpgrade,
 }: StudioFreeGateCardProps) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive();
@@ -66,6 +69,7 @@ export function StudioFreeGateCard({
 
   const upgrade = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
+    onUpgrade?.();
     markCheckoutReturn(clickedId);
     routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
       context: {
