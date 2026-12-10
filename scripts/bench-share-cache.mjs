@@ -6,7 +6,7 @@
  *   node scripts/bench-share-cache.mjs <share-url> [--cold=5] [--tiers=1:10,5:25,10:40,25:100] [--json]
  *
  * Example:
- *   node scripts/bench-share-cache.mjs https://preview-opengame-cloud.powerformer.net/share/game/<slug>/index.html
+ *   node scripts/bench-share-cache.mjs https://play.open-design.app/share/game/<slug>/index.html
  */
 
 const args = process.argv.slice(2);
