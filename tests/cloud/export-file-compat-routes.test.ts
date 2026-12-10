@@ -104,6 +104,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
     OIDC_ISSUER: 'https://auth.example.test',
     OIDC_CLIENT_ID: 'client-id',
     OIDC_CLIENT_SECRET: 'client-secret',
+    SESSION_SECRET: 'test-session-secret-0123456789abcdef',
     MODEL_GATEWAY_MODE: 'mock',
     DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/openmotion',
     REDIS_URL: 'redis://127.0.0.1:6379',
