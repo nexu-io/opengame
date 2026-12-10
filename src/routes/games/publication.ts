@@ -700,6 +700,7 @@ export function publicPreviewRoutes(
   service: {
     origin: string;
     readShare(slug: string, name: string): Promise<Buffer>;
+    readShareWithEtag?(slug: string, name: string): Promise<{ data: Buffer; etag?: string }>;
     getShareTrackingMeta?(slug: string): Promise<{ workId: string; ownerId: string } | null>;
   },
   appOrigin: string,
@@ -879,8 +880,15 @@ export function publicPreviewRoutes(
     )) throw new CloudError('INVALID_PATH', 'Invalid Motion preview path.');
     const name = kind === 'motion' ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
     let data: Buffer;
+    let precomputedEtag: string | undefined;
     try {
-      data = await service.readShare(slug, name);
+      if (typeof service.readShareWithEtag === 'function') {
+        const result = await service.readShareWithEtag(slug, name);
+        data = result.data;
+        precomputedEtag = result.etag;
+      } else {
+        data = await service.readShare(slug, name);
+      }
     } catch (error) {
       if (
         name === 'index.html'
@@ -893,6 +901,7 @@ export function publicPreviewRoutes(
       throw error;
     }
     const assets = service.origin + prefix;
+    let trackingDegraded = false;
     if (name === 'index.html' && options?.cloudTracking?.isEnabled() && typeof service.getShareTrackingMeta === 'function') {
       let meta: { workId: string; ownerId: string } | null = null;
       try {
@@ -925,6 +934,9 @@ export function publicPreviewRoutes(
             trackUrl: `${assets}__od_track`,
           }),
         );
+        precomputedEtag = undefined;
+      } else {
+        trackingDegraded = true;
       }
     }
     const scopedScripts = kind === 'motion' ? assets : assets + ' ' + GAME_CDN_ORIGINS;
@@ -937,8 +949,9 @@ export function publicPreviewRoutes(
       ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
       "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
     ].join('; ');
-    const cacheHeaders = kind === 'game' ? GAME_SHARE_CACHE_HEADERS : SHARE_NO_STORE_HEADERS;
-    const etag = kind === 'game' ? fileContentVersion(data) : null;
+    const cacheableGameShare = kind === 'game' && !trackingDegraded;
+    const cacheHeaders = cacheableGameShare ? GAME_SHARE_CACHE_HEADERS : SHARE_NO_STORE_HEADERS;
+    const etag = cacheableGameShare ? (precomputedEtag ?? fileContentVersion(data)) : null;
     const baseHeaders: Record<string, string> = {
       'Content-Security-Policy': csp,
       ...cacheHeaders,

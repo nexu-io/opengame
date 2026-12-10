@@ -462,10 +462,11 @@ test('GameWebPublishService coalesces concurrent frozen asset reads and serves h
     assert.equal(buf.toString('utf8'), html.toString('utf8'));
   }
 
-  // 2. Subsequent hot reads hit the in-process LRU cache without touching Shelf.
-  const hot = await service.readShare(slug, 'index.html');
+  // 2. Subsequent hot reads hit the in-process LRU cache without touching Shelf and return a precomputed ETag.
+  const hot = await service.readShareWithEtag(slug, 'index.html');
   assert.equal(shelfReads, 1);
-  assert.equal(hot.toString('utf8'), html.toString('utf8'));
+  assert.equal(hot.data.toString('utf8'), html.toString('utf8'));
+  assert.match(hot.etag ?? '', /^"sha256:[a-f0-9]{64}"$/);
 
   // 3. Revoking the publication immediately blocks access despite the warm asset cache.
   status = 'stopped';
@@ -473,6 +474,34 @@ test('GameWebPublishService coalesces concurrent frozen asset reads and serves h
     () => service.readShare(slug, 'index.html'),
     (error: unknown) => (error as { code?: unknown } | null)?.code === 'NOT_FOUND',
   );
+});
+
+test('publicPreviewRoutes falls back to no-store when share tracking metadata times out (OPEND-6387)', async () => {
+  const slug = '44444444-4444-4444-8444-444444444444';
+  const shareOrigin = 'https://play.open-design.app';
+  const stubService = {
+    origin: shareOrigin,
+    async readShare() {
+      return Buffer.from('<!doctype html><html><body>game</body></html>');
+    },
+    async getShareTrackingMeta() {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return { workId: 'game-1', ownerId: 'owner-1' };
+    },
+  };
+  const app = new Hono().route(
+    '/share/game',
+    publicPreviewRoutes('game', stubService, 'https://apps.open-design.ai', {
+      cloudTracking: { isEnabled: () => true } as never,
+    }),
+  );
+
+  const res = await app.request(`${shareOrigin}/share/game/${slug}/index.html`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('cdn-cache-control'), 'no-store');
+  assert.equal(res.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+  assert.equal(res.headers.get('etag'), null);
 });
 
 test('publicPreviewRoutes renders friendly unavailable HTML page instead of raw JSON when a game share is disabled (OPEND-6686)', async () => {
