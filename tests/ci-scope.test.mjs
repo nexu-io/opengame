@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyChanges, checkDocs, documentationContract } from '../.github/scripts/ci-scope.mjs';
+import { evaluateBudget } from '../.github/scripts/ci-timing.mjs';
 
 test('README installation instructions and executable examples retain their full gate', () => {
   const before = '# Overview\nOriginal copy\n## Install\nChoose your host.\n### Manual\nKeep the configuration.\n## Showcase\nA film.\n```sh\nnpm ci\n```\n';
@@ -21,9 +22,15 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['README.md', 'docs/README.ja.md']).full, false);
   assert.equal(classifyChanges(['README.md']).maintainability, false);
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
-    full: false, maintainability: false, documents: ['README.md'], gameRules: true,
+    full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
   });
   assert.equal(classifyChanges(['templates/games/racer/game.js', 'game-projects.ts']).full, true);
+  assert.equal(classifyChanges(['studio/src/App.tsx']).dockerSmoke, false);
+  assert.equal(classifyChanges(['src/routes/games.ts']).dockerSmoke, false);
+  for (const file of ['deploy/Dockerfile', 'package.json', 'package-lock.json', 'server.ts', 'tests/compose-chromium-sandbox.sh', '.github/workflows/ci.yml']) {
+    assert.equal(classifyChanges([file]).dockerSmoke, true, file);
+  }
+  assert.equal(classifyChanges([]).dockerSmoke, true, 'An unknown diff must retain dockerSmoke');
   assert.equal(classifyChanges(['templates/games/racer/cover.webp']).gameRules, false);
   assert.equal(classifyChanges(['templates/games/racer/index.html']).gameRules, true);
   for (const file of [
@@ -209,9 +216,38 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studio.includes('shard: [1, 2]'));
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers=4 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
+  // Enforce the 10-minute PR budget guardrail across every PR validation lane.
+  assert(policy.includes('timeout-minutes: 5'));
+  assert(policy.includes('node .github/scripts/ci-timing.mjs'));
+  for (const job of ['checks', 'studio', 'distribution', 'cloud']) {
+    const lane = jobBody(ci, job);
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || "), `${job} missing 10m PR timeout`);
+    assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
+  }
+  assert(!checks.includes('fetch-depth: 0'), 'checks only compares HEAD^1 and HEAD^2');
+});
+
+test('CI timing budget fails pull_request jobs over 10 minutes and stays informational on push', () => {
+  const within = evaluateBudget({ jobLabel: 'Studio regression (1/2)', eventName: 'pull_request', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 1600, prBudgetSeconds: 600 });
+  assert.equal(within.exceeded, false);
+  assert.equal(within.elapsedSeconds, 600);
+  assert(within.summaryLine.includes('within budget'));
+
+  const exceeded = evaluateBudget({ jobLabel: 'OpenGame regression (runtime)', eventName: 'pull_request', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 1601, prBudgetSeconds: 600 });
+  assert.equal(exceeded.exceeded, true);
+  assert.equal(exceeded.elapsedSeconds, 601);
+  assert(exceeded.summaryLine.includes('EXCEEDED'));
+
+  const pushSlow = evaluateBudget({ jobLabel: 'OpenGame regression (runtime)', eventName: 'push', runnerOs: 'Linux', startEpochSeconds: 1000, nowEpochSeconds: 2500, prBudgetSeconds: 600 });
+  assert.equal(pushSlow.exceeded, false);
+  assert(pushSlow.summaryLine.includes('informational'));
+
+  const missing = evaluateBudget({ jobLabel: 'Source checks', eventName: 'pull_request', startEpochSeconds: '' });
+  assert.equal(missing.skipped, true);
+  assert.equal(missing.exceeded, false);
 });
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {

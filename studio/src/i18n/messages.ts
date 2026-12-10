@@ -248,9 +248,41 @@ export function ensureLocaleLoaded(locale: Locale): Promise<void> {
   return ensureLocaleNamespaces(locale, I18N_NAMESPACES);
 }
 
+const VITEST_LOCALE_CACHE_KEY = Symbol.for('openmotion.vitest.preloadedLocales');
+
+type PreloadedLocaleCache = Partial<Record<NonEnglishLocale, Readonly<Record<string, Message>>>>;
+type HostProcessLike = { env?: Record<string, string | undefined> } & Record<symbol, unknown>;
+
+function getVitestProcess(): HostProcessLike | undefined {
+  const proc = (globalThis as unknown as { process?: HostProcessLike }).process;
+  return proc?.env?.VITEST ? proc : undefined;
+}
+
 /** Preload all non-English locale dictionaries (used in unit/DOM test setup). */
 export async function preloadAllLocales(): Promise<void> {
+  const vitestProcess = getVitestProcess();
+  const cached = vitestProcess?.[VITEST_LOCALE_CACHE_KEY] as PreloadedLocaleCache | undefined;
+  if (cached) {
+    for (const locale of NON_ENGLISH_LOCALES) {
+      const dictionary = cached[locale];
+      if (!dictionary) continue;
+      loadedDictionaries[locale] = { ...dictionary };
+      loadedNamespaces[locale] = new Set(I18N_NAMESPACES);
+      delete reverseIndexes[locale];
+    }
+    for (const ns of I18N_NAMESPACES) activatedNamespaces.add(ns);
+    if (activeLocale !== 'en') notifyLocaleUpdates();
+    return;
+  }
   await Promise.all(NON_ENGLISH_LOCALES.map(locale => ensureLocaleLoaded(locale)));
+  if (vitestProcess) {
+    const snapshot: PreloadedLocaleCache = {};
+    for (const locale of NON_ENGLISH_LOCALES) {
+      const dictionary = loadedDictionaries[locale];
+      if (dictionary) snapshot[locale] = Object.freeze({ ...dictionary });
+    }
+    vitestProcess[VITEST_LOCALE_CACHE_KEY] = snapshot;
+  }
 }
 
 /** Clear cached locale dictionaries so tests can exercise cold lazy-loading paths. */

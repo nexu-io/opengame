@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { copyFileSync, createReadStream, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { createGunzip } from 'node:zlib';
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
@@ -96,6 +96,43 @@ export function privacyFindings(name, text, kind = 'source') {
   return findings;
 }
 
+async function policySHA256() {
+  return createHash('sha256')
+    .update(await readFile(path.join(root, '.github/gitleaks.toml')))
+    .update(await readFile(fileURLToPath(import.meta.url)))
+    .digest('hex');
+}
+
+async function runGitleaks(directory, binary, findings) {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'motion-secrets-'));
+  try {
+    const report = path.join(work, 'secrets.json'), ignore = path.join(work, 'empty.ignore'); await writeFile(ignore, '');
+    const env = { ...process.env }; delete env.GITLEAKS_CONFIG; delete env.GITLEAKS_CONFIG_TOML;
+    let failure;
+    try { await runFile(binary, ['dir', directory, '--no-banner', '--redact', '--ignore-gitleaks-allow', '--gitleaks-ignore-path', ignore,
+      '--config', path.join(root, '.github/gitleaks.toml'), '--report-format', 'json', '--report-path', report], { cwd: work, env }); }
+    catch (error) { failure = error; }
+    let secrets;
+    try { secrets = JSON.parse(await readFile(report, 'utf8')); }
+    catch { throw new Error('Credential scanner did not produce a valid report'); }
+    for (const hit of secrets) findings.push({ path: path.relative(directory, hit.File), rule: hit.RuleID, line: hit.StartLine });
+    assert(!failure || secrets.length, 'Credential scanner failed before completing');
+    // Never expose matched values or the scanner's raw stdout/report.
+    if (findings.length) throw new Error('Release content rejected: ' + JSON.stringify(findings));
+  } finally { await rm(work, { recursive: true, force: true }); }
+}
+
+function stageTrackedFile(sourceFile, destination) {
+  try { linkSync(sourceFile, destination); }
+  catch (error) {
+    if (error && ['EXDEV', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'EMLINK'].includes(error.code)) {
+      copyFileSync(sourceFile, destination);
+    } else {
+      throw error;
+    }
+  }
+}
+
 async function scanTree(directory, kind, binary) {
   const findings = []; let files = 0, bytes = 0;
   const visit = (dir, prefix = '') => {
@@ -112,54 +149,46 @@ async function scanTree(directory, kind, binary) {
     }
   };
   visit(directory);
-  const work = await mkdtemp(path.join(os.tmpdir(), 'motion-secrets-'));
-  try {
-    const report = path.join(work, 'secrets.json'), ignore = path.join(work, 'empty.ignore'); await writeFile(ignore, '');
-    const env = { ...process.env }; delete env.GITLEAKS_CONFIG; delete env.GITLEAKS_CONFIG_TOML;
-    let failure;
-    try { await runFile(binary, ['dir', directory, '--no-banner', '--redact', '--ignore-gitleaks-allow', '--gitleaks-ignore-path', ignore,
-      '--config', path.join(root, '.github/gitleaks.toml'), '--report-format', 'json', '--report-path', report], { cwd: work, env }); }
-    catch (error) { failure = error; }
-    let secrets;
-    try { secrets = JSON.parse(await readFile(report, 'utf8')); }
-    catch { throw new Error('Credential scanner did not produce a valid report'); }
-    for (const hit of secrets) findings.push({ path: path.relative(directory, hit.File), rule: hit.RuleID, line: hit.StartLine });
-    assert(!failure || secrets.length, 'Credential scanner failed before completing');
-    // Never expose matched values or the scanner's raw stdout/report.
-    if (findings.length) throw new Error('Release content rejected: ' + JSON.stringify(findings));
-    return { status: 'passed', kind, files, bytes, scanner: `gitleaks-${scannerVersion}`,
-      policySHA256: createHash('sha256').update(await readFile(path.join(root, '.github/gitleaks.toml'))).update(await readFile(fileURLToPath(import.meta.url))).digest('hex') };
-  } finally { await rm(work, { recursive: true, force: true }); }
+  await runGitleaks(directory, binary, findings);
+  return { status: 'passed', kind, files, bytes, scanner: `gitleaks-${scannerVersion}`, policySHA256: await policySHA256() };
 }
 
 export async function scanSource(source, binary) {
   const names = (await runFile('git', ['ls-files', '-z'], { cwd: source, maxStdout: 64 * 1024 * 1024 })).split('\0').filter(Boolean);
-  const work = await mkdtemp(path.join(os.tmpdir(), 'motion-source-scan-'));
+  const work = await mkdtemp(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'motion-source-scan-'));
   try {
-    // Scan every game as its own release unit, preserving the same limits and privacy rules.
-    const batches = new Set();
+    // Preserve per-unit size/file limits and privacy checks for every game and
+    // release unit while invoking gitleaks once over all staged tracked files
+    // instead of spawning hundreds of sequential scanner processes.
+    const unitStats = new Map();
     const directories = new Set();
+    const findings = [];
+    let totalFiles = 0, totalBytes = 0;
     for (const name of names) {
       assert(!name.split('/').includes('..') && !path.isAbsolute(name), 'Unsafe tracked path');
       const file = path.join(source, name); assert(lstatSync(file).isFile(), 'Tracked links are forbidden');
-      let batch = 'source';
-      if (name.startsWith('docs/readme/')) batch = 'gallery';
-      if (name.startsWith('library/templates/catalog/')) batch = 'catalog';
-      if (name.startsWith('templates/games/')) batch = 'games-' + name.split('/')[2];
-      batches.add(batch);
-      const destination = path.join(work, batch, name);
+      let unit = 'source';
+      if (name.startsWith('docs/readme/')) unit = 'gallery';
+      if (name.startsWith('library/templates/catalog/')) unit = 'catalog';
+      if (name.startsWith('templates/games/')) unit = 'games-' + name.split('/')[2];
+      const data = readFileSync(file);
+      totalFiles++; totalBytes += data.length;
+      const stats = unitStats.get(unit) ?? { files: 0, bytes: 0 };
+      stats.files++; stats.bytes += data.length;
+      unitStats.set(unit, stats);
+      assert(stats.bytes < 350 * 1024 * 1024 && stats.files < 20_000, 'Expanded release exceeds scan limit');
+      findings.push(...privacyFindings(name, data.includes(0) ? '' : data.toString('utf8'), 'source'));
+      const destination = path.join(work, name);
       const directory = path.dirname(destination);
       if (!directories.has(directory)) {
         mkdirSync(directory, { recursive: true });
         directories.add(directory);
       }
-      copyFileSync(file, destination);
+      stageTrackedFile(file, destination);
     }
-    const reports = [];
-    for (const batch of batches) reports.push(await scanTree(path.join(work, batch), 'source', binary));
-    if (!reports.length) return await scanTree(work, 'source', binary);
-    return { ...reports[0], files: reports.reduce((n, report) => n + report.files, 0),
-      bytes: reports.reduce((n, report) => n + report.bytes, 0) };
+    await runGitleaks(work, binary, findings);
+    return { status: 'passed', kind: 'source', files: totalFiles, bytes: totalBytes,
+      scanner: `gitleaks-${scannerVersion}`, policySHA256: await policySHA256() };
   } finally { await rm(work, { recursive: true, force: true }); }
 }
 

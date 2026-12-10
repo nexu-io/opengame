@@ -20,12 +20,15 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY \
 COPY . .
 RUN npm run build:studio
 
-# Runtime stage: production dependencies, system Chromium, FFmpeg and fonts.
-FROM node:${NODE_VERSION}-bookworm-slim AS runtime
+# Public runtime base stage: system Chromium, FFmpeg and fonts (safe to cache without internal SDKs).
+FROM node:${NODE_VERSION}-bookworm-slim AS runtime-base
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates chromium ffmpeg fonts-noto-cjk fonts-noto-color-emoji tini \
   && rm -rf /var/lib/apt/lists/*
+
+# Runtime stage: production dependencies, system Chromium, FFmpeg and fonts.
+FROM runtime-base AS runtime
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY \
