@@ -1,7 +1,10 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createRedisAuthCache } from '../auth/index.ts';
 import { getConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
+import { createRedisClient } from '../infra/redis.ts';
+import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { createPlatformModelGateway } from '../services/model-gateway.ts';
 import { startWorkerRuntime, type WorkerRuntimeHandle } from '../workers/worker.ts';
 
@@ -19,14 +22,40 @@ export async function runWorkerEntrypoint(): Promise<WorkerRuntimeHandle> {
     renderCaptureWorkers: config.RENDER_CAPTURE_WORKERS,
     modelGatewayMode: config.MODEL_GATEWAY_MODE,
   });
-  const modelGateway =
-    config.WORKER_ROLE === 'media' ? createPlatformModelGateway(config) : undefined;
-  return startWorkerRuntime({
-    config,
+  const shutdownTimeoutMs = config.WORKER_ROLE === 'render' ? 1_700_000 : 90_000;
+  const shutdownCoordinator = new ShutdownCoordinator({
     logger,
-    modelGateway,
-    installSignals: true,
+    timeoutMs: shutdownTimeoutMs,
   });
+  const redisCacheClient =
+    config.WORKER_ROLE === 'media' && config.MODEL_GATEWAY_MODE === 'opendesign'
+      ? createRedisClient(config.REDIS_URL, 'command')
+      : undefined;
+  if (redisCacheClient) {
+    shutdownCoordinator.register('redis-model-cache', async () => {
+      await redisCacheClient.quit();
+    });
+  }
+  try {
+    const modelGateway =
+      config.WORKER_ROLE === 'media'
+        ? createPlatformModelGateway(config, {
+            ...(redisCacheClient ? { opendesign: { cache: createRedisAuthCache(redisCacheClient) } } : {}),
+          })
+        : undefined;
+    return await startWorkerRuntime({
+      config,
+      logger,
+      modelGateway,
+      shutdownCoordinator,
+      installSignals: true,
+    });
+  } catch (error) {
+    if (redisCacheClient && !shutdownCoordinator.isShuttingDown()) {
+      await redisCacheClient.quit().catch(() => {});
+    }
+    throw error;
+  }
 }
 
 function isDirectEntry(): boolean {
