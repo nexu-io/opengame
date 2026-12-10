@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import {
   ProviderError,
+  isTransientNetworkError,
   publicProviderFetch,
   readCappedText,
   retryRead,
@@ -174,6 +175,21 @@ function normalizePlanTier(
   return { plan: tier, mediaEntitlement: 'unknown' };
 }
 
+function isRequestTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; code?: unknown; cause?: unknown };
+  if (err.name === 'TimeoutError') return true;
+  if (err.name === 'AbortError' || err.code === 'ABORT_ERR') {
+    let cursor = err.cause;
+    for (let depth = 0; depth < 3 && cursor && typeof cursor === 'object'; depth += 1) {
+      const cause = cursor as { name?: unknown; cause?: unknown };
+      if (cause.name === 'TimeoutError') return true;
+      cursor = cause.cause;
+    }
+  }
+  return false;
+}
+
 function bufferToStream(buf: Buffer): ReadableStream<Uint8Array> {
   return Readable.toWeb(Readable.from([buf])) as ReadableStream<Uint8Array>;
 }
@@ -287,17 +303,38 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     init: RequestInit,
     timeoutMs = 30_000,
   ): Promise<Record<string, unknown>> {
-    const signal = init.signal
-      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
-      : AbortSignal.timeout(timeoutMs);
+    const callerSignal = init.signal ?? undefined;
+    const method = (init.method ?? 'GET').toUpperCase();
+    const isReadMethod = method === 'GET' || method === 'HEAD';
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, timeoutSignal])
+      : timeoutSignal;
 
-    const response = await this.fetcher(url, {
-      ...init,
-      redirect: 'error',
-      signal,
-    });
+    let response: Response;
+    let rawText: string;
+    try {
+      response = await this.fetcher(url, {
+        ...init,
+        redirect: 'error',
+        signal,
+      });
+      rawText = await readCappedText(response, MAX_JSON_BYTES);
+    } catch (error) {
+      if (
+        isReadMethod &&
+        !callerSignal?.aborted &&
+        (timeoutSignal.aborted || isRequestTimeoutError(error))
+      ) {
+        throw new GatewayError(
+          'provider_error',
+          `OpenDesign gateway request timed out after ${timeoutMs}ms`,
+          { status: 504, retryable: true },
+        );
+      }
+      throw error;
+    }
 
-    const rawText = await readCappedText(response, MAX_JSON_BYTES);
     if (!response.ok) {
       const parsedErr = parseErrorBody(rawText);
       const code =
@@ -339,7 +376,12 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   ): Promise<Model[]> {
     const cacheKey = modelCatalogCacheKey(ctx);
     if (this.cache && !options.refresh) {
-      const cached = await this.cache.get(cacheKey);
+      let cached: string | null = null;
+      try {
+        cached = await this.cache.get(cacheKey);
+      } catch {
+        // Cache unavailable; fall through to live fetch.
+      }
       if (cached) {
         try {
           const parsed = JSON.parse(cached) as Model[];
@@ -410,10 +452,14 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }
 
       if (this.cache) {
-        if (liveModels.length > 0) {
-          await this.cache.set(cacheKey, JSON.stringify(liveModels), MODEL_CACHE_TTL_SEC);
-        } else {
-          await this.cache.del?.(cacheKey);
+        try {
+          if (liveModels.length > 0) {
+            await this.cache.set(cacheKey, JSON.stringify(liveModels), MODEL_CACHE_TTL_SEC);
+          } else {
+            await this.cache.del?.(cacheKey);
+          }
+        } catch {
+          // Best-effort cache write; do not fail a successful live catalog fetch.
         }
       }
 
@@ -542,6 +588,77 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     return { remoteAssetId: assetId };
   }
 
+  private findImageCatalogModel(models: readonly Model[], modelId: string): Model | undefined {
+    return models.find((model) => model.modality === 'image' && model.modelId === modelId);
+  }
+
+  private async loadImageCatalogForSubmit(
+    ctx: GatewayCallContext,
+    refresh: boolean,
+  ): Promise<Model[]> {
+    try {
+      return await this.listMediaModels(ctx, refresh ? { refresh: true } : {});
+    } catch (error) {
+      if (
+        ctx.signal?.aborted ||
+        (error instanceof Error &&
+          ((error.name === 'AbortError' && !isRequestTimeoutError(error)) ||
+            error.message === 'COMMAND_CANCELLED'))
+      ) {
+        throw error;
+      }
+      if (error instanceof GatewayError) {
+        if (
+          error.retryable ||
+          error.status === 429 ||
+          (error.status !== undefined && error.status >= 500)
+        ) {
+          throw new GatewayError(error.code, error.message, {
+            status: error.status ?? 503,
+            retryable: true,
+          });
+        }
+        throw error;
+      }
+      const status = (error as { status?: number } | null)?.status;
+      if (
+        isRequestTimeoutError(error) ||
+        isTransientNetworkError(error) ||
+        status === 429 ||
+        (typeof status === 'number' && status >= 500 && status <= 599)
+      ) {
+        throw new GatewayError(
+          'provider_error',
+          'OpenDesign model catalog lookup failed temporarily. Try again later.',
+          {
+            status: typeof status === 'number' ? status : isRequestTimeoutError(error) ? 504 : 503,
+            retryable: true,
+          },
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async resolveImageModelForSubmit(
+    ctx: GatewayCallContext,
+    modelId: string,
+  ): Promise<Model> {
+    const initialModels = await this.loadImageCatalogForSubmit(ctx, false);
+    const initialMatch = this.findImageCatalogModel(initialModels, modelId);
+    if (initialMatch) return initialMatch;
+
+    const refreshedModels = await this.loadImageCatalogForSubmit(ctx, true);
+    const refreshedMatch = this.findImageCatalogModel(refreshedModels, modelId);
+    if (refreshedMatch) return refreshedMatch;
+
+    throw new GatewayError(
+      'model_unavailable',
+      `OpenDesign image model "${modelId}" is not available in the workspace model catalog. Refresh models or choose another model.`,
+      { status: 400, retryable: false },
+    );
+  }
+
   /**
    * Submit a paid generation task with stable `Idempotency-Key`.
    * NEVER wrapped in automatic retry to prevent silent double-billing.
@@ -550,15 +667,19 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     input: GatewaySubmitInput,
   ): Promise<{ remoteTaskId: string }> {
-    const modelForValidation: Model = input.model ?? {
-      id: `opendesign:${input.modelId}`,
-      provider: 'opendesign',
-      modelId: input.modelId,
-      label: input.modelId,
-      modality: input.modality,
-      mode: input.mode,
-      source: 'live',
-    };
+    const modelForValidation: Model =
+      input.model ??
+      (input.modality === 'image'
+        ? await this.resolveImageModelForSubmit(ctx, input.modelId)
+        : {
+            id: `opendesign:${input.modelId}`,
+            provider: 'opendesign',
+            modelId: input.modelId,
+            label: input.modelId,
+            modality: input.modality,
+            mode: input.mode,
+            source: 'live',
+          });
 
     const hasInputs = input.inputs.length > 0;
     const resolved = resolveGenerationParameters(modelForValidation, input.parameters, hasInputs);
