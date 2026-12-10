@@ -130,6 +130,9 @@ it('preserves the live Black Friday home hero beside the Agent card before 2026-
   expect(heroRow()?.querySelector('.om-home-campaign [data-bf-hero]')).not.toBeNull();
   expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
   expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
+  const bfGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(bfGridCard?.getAttribute('data-campaign-theme')).toBe('black-friday');
+  expect(bfGridCard?.textContent).toContain('BLACK FRIDAY');
 
   const seedanceCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!;
   const gptImageCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="gpt-image-2-6"]')!;
@@ -149,6 +152,13 @@ it('lets teammates preview the Year-End arcade hero before launch via ?preview=y
   expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
   expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
   expect(heroRow()).toBeNull();
+  const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(yearEndGridCard?.getAttribute('data-campaign-theme')).toBe('year-end');
+  expect(yearEndGridCard?.textContent).toContain('YEAR-END');
+  expect(yearEndGridCard?.textContent).toContain('UP TO 60% OFF');
+  expect(yearEndGridCard?.textContent).toContain('领取年终 4 折');
+  const yearEndGridCta = yearEndGridCard?.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+  expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
 });
 
 it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 17:00 and retires it at 2027-01-01 00:00 +08:00', async () => {
@@ -160,6 +170,13 @@ it('automatically switches to the full-bleed Year-End arcade hero at 2026-12-10 
   expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).not.toBeNull();
   expect(container.querySelector('[data-bf-spotlight]')).not.toBeNull();
   expect(heroRow()).toBeNull();
+  const yearEndGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
+  expect(yearEndGridCard?.getAttribute('data-campaign-theme')).toBe('year-end');
+  expect(yearEndGridCard?.textContent).toContain('YEAR-END');
+  expect(yearEndGridCard?.textContent).toContain('UP TO 60% OFF');
+  expect(yearEndGridCard?.textContent).toContain('领取年终 4 折');
+  const yearEndGridCta = yearEndGridCard?.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta');
+  expect(yearEndGridCta?.href).toContain('od_campaign_id=year_end_2026');
 
   await act(async () => { vi.advanceTimersByTime(1000); });
   expect(container.querySelector('[data-bf-hero]')).toBeNull();

@@ -112,7 +112,7 @@ export function HomeLanding({ showCampaignHero, heroRenderedExternally = false, 
           <ModelHubCard key={hub.id} hub={hub} onOpen={() => { track({ ...slugField('hub_id', hub.id), nav_target: 'model-hub' } as Record<string, string>); onOpenModelHub(hub.id); }} />
         ))}
       </HorizontalRail>
-      <HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
+      <HomeModelGrid active={active} showCampaign={showCampaignHero} yearEnd={heroRenderedExternally} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} />
     </div>
   );
 }

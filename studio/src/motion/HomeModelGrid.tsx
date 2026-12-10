@@ -2,7 +2,8 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useState, type MouseEvent } from 'react';
 import type { Model } from '../../../shared/gateway';
 import { openDesignModels } from '../../../shared/opendesign-models';
-import { useI18n } from '../i18n/I18n';
+import { currentProductId } from '../../../shared/product-identity';
+import { useI18n, type Translate } from '../i18n/I18n';
 import { ModelAvatar } from './settingsPrimitives';
 import { mediaEditorDestination, modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -10,11 +11,14 @@ import { providerReady } from './imageMenuModels';
 import { modelFields, send } from './reporting';
 import {
   BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   blackFridayHeroActive,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
   readBlackFridayCountdown,
+  readYearEndCountdown,
+  yearEndHeroActive,
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { resolveExploreHeroCopy } from './ExploreBlackFridayHero';
@@ -43,11 +47,25 @@ function cloudModel(models: readonly Model[] | undefined, modelId: string) {
     ?? models?.find(model => model.provider === 'opendesign' && model.modelId === modelId);
 }
 
-/** Compact Black Friday card beside the model tiles: the same countdown and offer as the Explore hero, its own entry id. */
-function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: boolean; onExpire: () => void; onMarkCheckoutReturn?: (entryId: string) => void }) {
+function resolveYearEndGridCopy(t: Translate) {
+  const isOpenGame = currentProductId() === 'opengame';
+  return {
+    sectionLabel: t('Up to 60% Off'),
+    titleLead: 'YEAR-END',
+    titleHighlight: 'UP TO 60% OFF',
+    headline: isOpenGame
+      ? t('8 flagships unlimited up to 365 days for game art, trailers & code')
+      : t('Unlimited GPT Image 2.0, Nano Banana 2 & Seedream 5.5'),
+    primaryCta: t('Claim Up to 60% Off'),
+  };
+}
+
+/** Compact campaign card beside the model tiles: mirrors the active Explore hero (Black Friday or Year-End), with its own entry id. */
+function CampaignCard({ active, yearEnd = false, onExpire, onMarkCheckoutReturn }: { active: boolean; yearEnd?: boolean; onExpire: () => void; onMarkCheckoutReturn?: (entryId: string) => void }) {
   const { t, locale } = useI18n();
-  const copy = resolveExploreHeroCopy(t);
-  const [time, setTime] = useState(() => readBlackFridayCountdown());
+  const blackFridayCopy = resolveExploreHeroCopy(t);
+  const yearEndCopy = resolveYearEndGridCopy(t);
+  const [time, setTime] = useState(() => (yearEnd ? readYearEndCountdown() : readBlackFridayCountdown()));
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   // The route viewport owns the listener so it outlives Explore; the local one is only a fallback when rendered alone.
   const localMarkCheckoutReturn = useCheckoutReturnRefresh('explore', 'explore_bf_grid', undefined, { enabled: !onMarkCheckoutReturn });
@@ -55,45 +73,62 @@ function CampaignCard({ active, onExpire, onMarkCheckoutReturn }: { active: bool
   useEffect(() => {
     if (!active) return;
     const tick = () => {
+      if (yearEnd) {
+        if (!yearEndHeroActive()) { onExpire(); return; }
+        setTime(readYearEndCountdown());
+        return;
+      }
       if (!blackFridayHeroActive()) { onExpire(); return; }
       setTime(readBlackFridayCountdown());
     };
     const timer = window.setInterval(tick, 1000);
     tick();
     return () => window.clearInterval(timer);
-  }, [active, onExpire]);
+  }, [active, yearEnd, onExpire]);
+  const campaignId = yearEnd ? YEAR_END_CAMPAIGN : BLACK_FRIDAY_CAMPAIGN;
+  const pricingContext = yearEnd ? { campaignId: YEAR_END_CAMPAIGN } : undefined;
   const claim = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
     const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId);
+    event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_grid', clickedId, pricingContext);
     routeUpgradeClick(event, 'opengame_explore_bf_grid', clickedId, { report: destination => void trackMotion('ui_click', {
       page_name: 'explore', area: 'campaign_banner', element: 'claim_offer', hook_id: 'explore_bf_grid',
-      campaign_id: BLACK_FRIDAY_CAMPAIGN, entry_id: clickedId, destination, interaction_method: interactionMethod,
+      campaign_id: campaignId, entry_id: clickedId, destination, interaction_method: interactionMethod,
     }) });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
+  const sectionLabel = yearEnd ? yearEndCopy.sectionLabel : blackFridayCopy.sectionLabel;
+  const headline = yearEnd ? yearEndCopy.headline : blackFridayCopy.cnHeadline;
+  const primaryCta = yearEnd ? yearEndCopy.primaryCta : blackFridayCopy.primaryCta;
   return (
-    <div className="om-home-card om-home-grid-campaign" role="group" aria-label={copy.sectionLabel}>
+    <div className="om-home-card om-home-grid-campaign" data-campaign-theme={yearEnd ? 'year-end' : 'black-friday'} role="group" aria-label={sectionLabel}>
       <time className="om-home-grid-countdown" dateTime={time.datetime}>
         <span><b>{time.hours}</b>h</span><span><b>{time.minutes}</b>m</span><span><b>{time.seconds}</b>s</span>
       </time>
-      <strong className="om-home-grid-campaign-title" lang="en"><span>BLACK FRIDAY</span><span>50% OFF</span></strong>
-      <p>{copy.cnHeadline}</p>
-      <a className="om-home-grid-campaign-cta" href={campaignPricingUrl(locale, 'opengame_explore_bf_grid', entryId)} {...pricingLinkTargetProps()}
-        onClick={claim} onAuxClick={event => { if (event.button === 1) claim(event); }}>{copy.primaryCta}</a>
+      <strong className="om-home-grid-campaign-title" lang="en">
+        {yearEnd ? (
+          <><span>{yearEndCopy.titleLead}</span><span className="om-home-grid-campaign-title-accent">{yearEndCopy.titleHighlight}</span></>
+        ) : (
+          <><span>BLACK FRIDAY</span><span>50% OFF</span></>
+        )}
+      </strong>
+      <p>{headline}</p>
+      <a className="om-home-grid-campaign-cta" href={campaignPricingUrl(locale, 'opengame_explore_bf_grid', entryId, pricingContext)} {...pricingLinkTargetProps()}
+        onClick={claim} onAuxClick={event => { if (event.button === 1) claim(event); }}>{primaryCta}</a>
     </div>
   );
 }
 
 /**
- * Home row after the model hubs, laid out like Higgsfield's Explore: the Black Friday card on the left while the
+ * Home row after the model hubs, laid out like Higgsfield's Explore: the campaign card on the left while the
  * campaign runs, six model tiles on the right for every visitor. A tile opens the image or video editor with that Cloud
  * model already picked, so the visitor goes straight to generating (billed to their OpenDesign credits).
  */
-export function HomeModelGrid({ active, showCampaign, onExpireCampaign, onMarkCheckoutReturn, onNavigate }: {
+export function HomeModelGrid({ active, showCampaign, yearEnd = false, onExpireCampaign, onMarkCheckoutReturn, onNavigate }: {
   active: boolean;
   showCampaign: boolean;
+  yearEnd?: boolean;
   onExpireCampaign: () => void;
   onMarkCheckoutReturn?: (entryId: string) => void;
   onNavigate: (target: StudioDestination) => void;
@@ -122,17 +157,25 @@ export function HomeModelGrid({ active, showCampaign, onExpireCampaign, onMarkCh
   return (
     <section className="om-home-model-grid" data-campaign={showCampaign || undefined} data-tiles
       aria-label={t('Generate with a model')}>
-      {showCampaign && <CampaignCard active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
+      {showCampaign && <CampaignCard active={active} yearEnd={yearEnd} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
       <div className="om-home-model-grid-tiles">
         {GRID_MODELS.map((entry, index) => (
           <Button key={entry.modelId} variant="plain" type="button" className="om-home-model-tile" data-model={entry.modelId}
             onClick={() => open(entry, index + 1)}>
-            <ModelAvatar name={officialLabel(entry)} modelId={entry.modelId} provider={{ id: 'account', custom: false }} />
-            <span className="om-home-model-tile-name">
-              <strong>{officialLabel(entry)}</strong>
-              {entry.badge && <em data-tone={entry.badge.tone}>{entry.badge.tone === 'new' ? t(entry.badge.label) : entry.badge.label}</em>}
+            <span className="om-home-model-tile-head">
+              <ModelAvatar name={officialLabel(entry)} modelId={entry.modelId} provider={{ id: 'account', custom: false }} />
+              {entry.badge && (
+                <em className="om-home-model-tile-badge" data-tone={entry.badge.tone}>
+                  {entry.badge.tone === 'new' ? t(entry.badge.label) : entry.badge.label}
+                </em>
+              )}
             </span>
-            <span className="om-home-model-tile-note">{t(entry.note)}</span>
+            <span className="om-home-model-tile-body">
+              <span className="om-home-model-tile-name">
+                <strong>{officialLabel(entry)}</strong>
+              </span>
+              <span className="om-home-model-tile-note" title={t(entry.note)}>{t(entry.note)}</span>
+            </span>
           </Button>
         ))}
       </div>
