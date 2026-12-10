@@ -48,7 +48,7 @@ export function selectModelForHub(
   )[0];
 }
 
-function findPreferredTemplateModel(
+export function findPreferredTemplateModel(
   models: readonly Model[],
   templateModelSpec?: string,
   scene?: StudioScene,
@@ -58,8 +58,16 @@ function findPreferredTemplateModel(
   if (templateModelSpec.startsWith('hub:')) {
     return selectModelForHub(templateModelSpec.slice(4), models, scene, providers);
   }
-  const exact = models.find(model => model.id === templateModelSpec || model.modelId === templateModelSpec);
+  const exact = models.find(model => model.id === templateModelSpec);
   if (exact) return exact;
+  const matches = models.filter(model => model.modelId === templateModelSpec);
+  if (matches.length) {
+    return matches.sort((a, b) =>
+      Number(isModelRunnableOnProvider(b, providers)) - Number(isModelRunnableOnProvider(a, providers))
+      || providerRank(a.provider) - providerRank(b.provider)
+      || a.id.localeCompare(b.id),
+    )[0];
+  }
   const hubId: ModelHubId | undefined = hubIdForModelSpec(templateModelSpec);
   return hubId ? selectModelForHub(hubId, models, scene, providers) : undefined;
 }

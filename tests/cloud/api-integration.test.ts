@@ -7646,7 +7646,9 @@ describe('Cloud game publication', () => {
     const { url } = await published.json();
     assert.equal(retireCount, 2);
     for (const headers of calls) {
-      for (const [name, value] of Object.entries(trace)) assert.equal(headers.get(name), value);
+      assert.equal(headers.get('X-Request-Id'), trace['X-Request-Id']);
+      assert.equal(headers.get('X-Open-Design-Run-Id'), trace['X-Open-Design-Run-Id']);
+      assert.match(headers.get('traceparent') ?? '', new RegExp(`^00-${'1'.repeat(32)}-[0-9a-f]{16}-01$`));
       assert.equal(headers.get('Cookie'), null);
     }
     latest = '3';

@@ -1,3 +1,5 @@
+import { captureLandingAttribution } from '../../tracking/browser-attribution';
+import { installTrackingContextFetch } from './utils/trackingContextFetch';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
 import { readLocale } from './i18n/localePreference';
 import { importLocaleChunk } from './i18n/importLocaleChunk';
@@ -5,6 +7,10 @@ import { bindVitePreloadErrorReload, warmModule } from './utils/chunkLoadRecover
 import { showStartupFailure } from './utils/startupFailure';
 import { initialLandingPage } from './router/initialExplore';
 import { loadExplorePage, loadSuperAgentPage } from './router/pageImports';
+
+captureLandingAttribution();
+const uninstallTrackingContextFetch = installTrackingContextFetch();
+import.meta.hot?.dispose(uninstallTrackingContextFetch);
 
 let reloadInitiated = false;
 const unbindPreloadErrorReload = bindVitePreloadErrorReload(window, undefined, () => { reloadInitiated = true; });

@@ -1,3 +1,4 @@
+import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
@@ -111,11 +112,7 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   'od_placement_id',
   'game_id',
   'template_id',
-  'utm_source',
-  'utm_medium',
-  'utm_campaign',
-  'utm_content',
-  'utm_term',
+  ...LANDING_ATTRIBUTION_KEYS,
 ] as const;
 
 function sanitizeOptionalShortString(raw: unknown, maxLength = 256): string | undefined {
@@ -270,12 +267,17 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
   }
 }
 
+function sanitizeUpgradeAttributionValue(key: string, value: string | null): string | undefined {
+  const landingKey = LANDING_ATTRIBUTION_KEYS.find(candidate => candidate === key);
+  return landingKey ? sanitizeLandingAttributionValue(landingKey, value) : sanitizeOptionalShortString(value, 256);
+}
+
 function extractUpgradeAttributionParams(reqUrl: string): URLSearchParams {
   const params = new URLSearchParams();
   try {
     const parsed = new URL(reqUrl);
     for (const key of UPGRADE_ATTRIBUTION_QUERY_KEYS) {
-      const value = sanitizeOptionalShortString(parsed.searchParams.get(key), 256);
+      const value = sanitizeUpgradeAttributionValue(key, parsed.searchParams.get(key));
       if (value) params.set(key, value);
     }
   } catch {
@@ -309,7 +311,7 @@ function resolveSafeUpgradeTargetPath(
         for (const [key, value] of parsed.searchParams.entries()) {
           if (
             (UPGRADE_ATTRIBUTION_QUERY_KEYS as readonly string[]).includes(key) &&
-            sanitizeOptionalShortString(value, 256)
+            sanitizeUpgradeAttributionValue(key, value)
           ) {
             merged.set(key, value.trim());
           }

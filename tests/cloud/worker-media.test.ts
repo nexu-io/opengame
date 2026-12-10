@@ -728,6 +728,33 @@ describe('worker-media: Offloaded Studio Jobs (#11 §3)', () => {
       assert.equal(thumbRes.key, thumbnailKey(WID_A, pngSha, 'w32'));
       assert.ok(storage.objects.has(thumbRes.key));
 
+      // 1b. image_thumbnail WebP spec writes image/webp to a .webp key
+      const webpThumbRes = await handleImageThumbnailJob(
+        {
+          ...baseDeps,
+          probeMedia: async () => ({
+            modality: 'image',
+            mimeType: 'image/png',
+            extension: 'png',
+            sizeBytes: pngBytes.byteLength,
+            width: 64,
+            height: 64,
+          }),
+        },
+        {
+          workspaceId: WID_A,
+          blobScope: 'workspace',
+          sha256: pngSha,
+          spec: 'w640_webp',
+          width: 640,
+        },
+      );
+      assert.equal(webpThumbRes.key, thumbnailKey(WID_A, pngSha, 'w640_webp'));
+      assert.ok(webpThumbRes.key.endsWith('/w640_webp.webp'));
+      assert.equal(storage.objects.get(webpThumbRes.key)?.contentType, 'image/webp');
+      const webpMeta = await sharp(storage.objects.get(webpThumbRes.key)!.bytes).metadata();
+      assert.equal(webpMeta.format, 'webp');
+
       // 2. extract_waveform_peaks
       const peaksRes = await handleExtractWaveformPeaksJob(
         {
@@ -3143,6 +3170,8 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
     const sha = createHash('sha256').update('png!').digest('hex');
     assert.equal(version.sha256, sha);
     assert.ok(storage.objects.has(thumbnailKey(WID_A, sha, 'w320')));
+    assert.ok(storage.objects.has(thumbnailKey(WID_A, sha, 'w640_webp')));
+    assert.equal(storage.objects.get(thumbnailKey(WID_A, sha, 'w640_webp'))?.contentType, 'image/webp');
     assert.equal(storage.objects.has(workspaceBlobKey(WID_A, sha)), false);
 
     // The same file indexed again (a retried job) names the same asset and version.

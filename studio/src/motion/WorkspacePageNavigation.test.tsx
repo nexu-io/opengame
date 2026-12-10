@@ -143,6 +143,18 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); setCachedCloudDisklessMode(null); setCloudFeatureOverridesForTest(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); history.replaceState(null, '', '/'); });
 
+it.each(['/settings/account', '/settings/account?utm_source=campaign'])('returns home from a direct account entry at %s', async url => {
+  history.replaceState(null, '', url);
+  await mount();
+
+  const home = container.querySelector<HTMLButtonElement>('.om-settings-main header button');
+  expect(home?.textContent).toBe('Back to home');
+  await act(async () => home!.click());
+
+  expect(location.pathname).toBe('/explore');
+  expect(page().settings).toBeNull();
+});
+
 it('cold-loads whitelisted semantic SPA path URLs directly into the requested surface', async () => {
   history.replaceState(null, '', '/settings/providers');
   await mount(0);

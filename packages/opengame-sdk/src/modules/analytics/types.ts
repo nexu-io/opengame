@@ -73,6 +73,20 @@ export interface GameBridgeAnalytics {
   readonly provider: string;
   /** Custom business event: snake_case eventName (<= 48 chars), flat primitive properties (<= 16 keys). */
   track(eventName: string, properties?: Record<string, unknown>): void;
+  /**
+   * Genre-agnostic funnel step (`funnel_step`): tracks onboarding, shop, progression, or milestone funnels
+   * without coupling to level-based games.
+   * - `funnelName`: snake_case (<= 48 chars, e.g. `'onboarding'`, `'score_milestone'`, `'shop_checkout'`)
+   * - `stepIndex`: integer in `1..100`
+   * - `stepName`: optional human-readable step label (<= 48 chars); may be omitted to pass `properties` as 3rd arg
+   * - `properties`: optional flat primitive properties (<= 12 keys)
+   */
+  trackFunnel(
+    funnelName: string,
+    stepIndex: number,
+    stepName?: string | Record<string, unknown>,
+    properties?: Record<string, unknown>,
+  ): void;
   /** Flush queued events and pending delta usage/session summaries. */
   flush(options?: { urgent?: boolean }): Promise<void>;
   /** Runtime privacy opt-in/opt-out toggle. */
@@ -113,6 +127,8 @@ export interface TracertCollectorEnvelope {
 export interface TracertCollectorBatchPayload {
   readonly schema_version: 1;
   readonly spmA: number;
+  /** Optional UGC scope identifier at HTTP request body top level (sibling of `spmA`, never inside event properties/context). */
+  readonly scope_id?: string;
   readonly batch: readonly TracertCollectorEnvelope[];
 }
 
@@ -124,6 +140,8 @@ export interface AnalyticsModuleOptions {
    */
   transport?: AnalyticsTransport | 'auto' | 'tracert' | 'playgama' | 'minigame' | 'mock' | 'noop';
   gameId?: string;
+  /** Optional top-level Tracert `CollectRequest.scope_id` override (defaults to `gameId` when omitted). */
+  scopeId?: string;
   /** Optional share-link identifier (populated only for OpenDesign web_publish shares). */
   publicationId?: string;
   publishVersion?: string;

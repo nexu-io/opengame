@@ -57,10 +57,12 @@ export function syncMotionTrackingIdentity(identity: TrackingUserIdentity): void
   });
 
   if (isDeviceIdRotationDisabled()) {
-    // Cloud Web v2: keep od_device_id persistent across sign-in / sign-out / account or workspace switch.
+    // Cloud Web v2: keep od_device_id persistent across sign-in / sign-out / account or workspace switch,
+    // while still syncing browser WebLens / Tracert identity (tracertClient guards od_device_id rotation).
     if (signedInAfterGuest || signedOutAfterSignIn || switchedAccountOrWorkspace) {
       hooks.onReset?.();
     }
+    syncTracertIdentity(identity);
     return;
   }
 
@@ -81,8 +83,10 @@ export function resetMotionTrackingIdentity(): void {
   clearTrackingV2Queue();
   setTrackingV2SessionIdentity({ signedIn: false, accountId: null, workspaceId: null });
   if (isDeviceIdRotationDisabled()) {
-    // Cloud Web v2: clear pending queue, but do NOT rotate od_device_id on sign-out.
+    // Cloud Web v2: clear pending queue and reset WebLens / Tracert user identity,
+    // while keeping od_device_id persistent on sign-out.
     hooks.onReset?.();
+    resetTracertIdentity();
     return;
   }
   hooks.onReset?.();

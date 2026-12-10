@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { ShelfError } from '@powerformer-internal/shelf-sdk';
 import { designProjectsFor, diskDesignRecords } from '../design-projects.ts';
 import { gameProjectsFor } from '../game-projects.ts';
+import { setMotionProjectLister, runWithMotionProjectScope } from '../gateway/cloud/motion-projects.ts';
 import { clearWorkspaceResourceCache, collectWorkspaceResources } from '../gateway/super-agent-resources.ts';
 import {
   PILOT_ATTACHMENTS_MAX_BYTES,
@@ -545,7 +546,74 @@ test('the cloud resource list offers workspace games, bundled Design catalog ite
         listed.items[0]!.previewUrl,
         `https://preview.example.test/motion-api/design/raw/${created.id}/~t/tok/index.html`,
       );
+
+      // When cloud Motion projects are registered via PG, cloud lists and searches them by title (OPEND-6781).
+      const MOTION_ID = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+      const MOTION_TPL_ID = '9c2f5b41-7e31-4a82-9a14-31bc9c7420aa';
+      setMotionProjectLister(cloudStore.directory, async () => [
+        { id: MOTION_ID, title: '晨光' },
+        { id: MOTION_TPL_ID, title: 'Launch Reel', templateId: 'kinetic-launch' },
+      ]);
+      try {
+        const projects = await collectWorkspaceResources(cloudStore, { kind: 'projects', limit: 50 });
+        assert.equal(projects.counts.motionProjects, 2);
+        const motionItems = projects.items.filter(item => item.kind === 'motion-project');
+        assert.deepEqual(motionItems, [
+          { id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' },
+          { id: MOTION_TPL_ID, kind: 'motion-project', title: 'Launch Reel', subtitle: 'Template · kinetic-launch' },
+        ]);
+
+        const searched = await collectWorkspaceResources(cloudStore, { kind: 'all', query: '晨光', limit: 60 });
+        assert.deepEqual(
+          searched.items.filter(item => item.kind === 'motion-project'),
+          [{ id: MOTION_ID, kind: 'motion-project', title: '晨光', subtitle: 'Motion project' }],
+        );
+      } finally {
+        setMotionProjectLister(cloudStore.directory, undefined);
+      }
     });
+  } finally {
+    process.env = saved;
+    setGameShelfForTesting(undefined);
+    clearWorkspaceResourceCache();
+  }
+}));
+
+test('an OAuth agent lists only its own Motion projects through the request scope (OPEND-6781)', () => fixture(async store => {
+  const saved = { ...process.env };
+  setGameShelfForTesting(null);
+  clearWorkspaceResourceCache();
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    const owner = '00000000-0000-4000-8000-000000000001';
+    const MINE = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+    const LEGACY = '1f8e3b6a-2c47-4b0f-9f1a-6d0b6b0f7c11';
+    const TEAMMATE = 'c0f4e6f6-0dd0-4a63-8a5a-2c2a5a0f4d22';
+    const listed: Array<{ restrictToOwnerUserId?: string } | undefined> = [];
+    // Stands in for the api's lister, which narrows the same way in SQL.
+    setMotionProjectLister(store.directory, scope => {
+      listed.push(scope);
+      const all = [{ id: MINE, title: 'My cut' }, { id: LEGACY, title: 'Old cut' }, { id: TEAMMATE, title: 'Teammate cut' }];
+      return Promise.resolve(scope?.restrictToOwnerUserId ? all.filter(project => project.id !== TEAMMATE) : all);
+    });
+    try {
+      const workspace = await collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 });
+      assert.equal(workspace.items.length, 3, 'a browser session sees the workspace projects');
+      assert.equal(listed.at(-1), undefined, 'and asks the lister without a scope');
+
+      const agent = await runWithMotionProjectScope({ restrictToOwnerUserId: owner }, () =>
+        collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 }),
+      );
+      assert.deepEqual(listed.at(-1), { restrictToOwnerUserId: owner }, 'the request scope reaches the registered lister');
+      assert.deepEqual(agent.items.map(item => item.id), [MINE, LEGACY], 'a teammate project stays out of an OAuth turn');
+
+      // The scope belongs to its own request: the next call is not narrowed by it.
+      const after = await collectWorkspaceResources(store, { kind: 'motion-project', limit: 50 });
+      assert.equal(after.items.length, 3);
+      assert.equal(listed.at(-1), undefined);
+    } finally {
+      setMotionProjectLister(store.directory, undefined);
+    }
   } finally {
     process.env = saved;
     setGameShelfForTesting(undefined);

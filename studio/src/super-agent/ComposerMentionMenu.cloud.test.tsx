@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { resourceAttachmentKey } from '../../../shared/super-agent';
 import { clearDesignCatalogCache } from '../design/designClient';
 import { I18nProvider } from '../i18n/I18n';
 import { invalidateAssetListCache } from '../motion/assetClient';
@@ -56,7 +57,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function createCloudFetchStub(requestedUrls: string[]) {
+const MOTION_PROJECT_ID = '8bc46b25-cc73-497c-9284-db902dc6b67c';
+const MOTION_TEMPLATE_PROJECT_ID = '9c2f5b41-7e31-4a82-9a14-31bc9c7420aa';
+const MOTION_TRASHED_PROJECT_ID = '7a1e4c20-1b22-4c33-8d44-5566778899aa';
+
+function createCloudFetchStub(
+  requestedUrls: string[],
+  options: {
+    extraResources?: SuperAgentResourceAttachment[];
+    games?: SuperAgentResourceAttachment[];
+  } = {},
+) {
+  const games = options.games ?? [
+    {
+      id: 'g1',
+      kind: 'game-project',
+      title: 'Neon Hopper',
+      subtitle: 'platformer · Single player',
+    },
+  ];
+  const resourceItems = [...games, ...(options.extraResources ?? [])];
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     requestedUrls.push(url);
@@ -85,15 +105,15 @@ function createCloudFetchStub(requestedUrls: string[]) {
       });
     }
     if (url.includes('/super-agent/resources')) {
+      const parsed = new URL(url, 'https://studio.invalid');
+      const query = (parsed.searchParams.get('query') ?? '').trim().toLowerCase();
+      const filtered = query
+        ? resourceItems.filter(item =>
+            `${item.title} ${item.subtitle ?? ''} ${item.id}`.toLowerCase().includes(query),
+          )
+        : resourceItems;
       return jsonResponse({
-        items: [
-          {
-            id: 'g1',
-            kind: 'game-project',
-            title: 'Neon Hopper',
-            subtitle: 'platformer · Single player',
-          },
-        ],
+        items: filtered,
         counts: {
           assets: 0,
           brandKits: 0,
@@ -103,12 +123,39 @@ function createCloudFetchStub(requestedUrls: string[]) {
           skills: 0,
           designSkills: 0,
           designProjects: 0,
-          motionProjects: 0,
+          motionProjects: resourceItems.filter(item => item.kind === 'motion-project').length,
           mediaProvidersAvailable: 0,
           workflows: 0,
           models: 0,
-          games: 1,
+          games: games.length,
         },
+      });
+    }
+    if (new URL(url, 'https://studio.invalid').pathname === '/motion-api/projects') {
+      return jsonResponse({
+        activeId: MOTION_PROJECT_ID,
+        projects: [
+          {
+            id: MOTION_PROJECT_ID,
+            title: '晨光',
+            createdAt: 100,
+            openedAt: 200,
+          },
+          {
+            id: MOTION_TEMPLATE_PROJECT_ID,
+            title: 'Product Teaser',
+            templateId: 'kinetic-launch',
+            createdAt: 90,
+            openedAt: 150,
+          },
+          {
+            id: MOTION_TRASHED_PROJECT_ID,
+            title: 'Trashed Cut',
+            trashedAt: 1700000000000,
+            createdAt: 50,
+            openedAt: 60,
+          },
+        ],
       });
     }
     if (url.includes('/phase1/call') && init?.method === 'POST') {
@@ -189,7 +236,7 @@ function createCloudFetchStub(requestedUrls: string[]) {
 describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', () => {
   it('shows disambiguated workspace file paths, cloud library assets, cloud templates, and cloud projects', async () => {
     setCachedCloudDisklessMode(true);
-    setCloudAuthHint('signed-in');
+    setCloudAuthHint('authenticated');
 
     const requestedUrls: string[] = [];
     vi.stubGlobal('fetch', createCloudFetchStub(requestedUrls));
@@ -228,9 +275,11 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
     // CTX-09: cloud Motion and Design templates
     expect(text).toContain('Kinetic Launch Reel');
     expect(text).toContain('SaaS Hero Landing');
-    // Cloud Game & Design projects
+    // Cloud Game, Design, and Motion projects
     expect(text).toContain('Neon Hopper');
     expect(text).toContain('Launch Microsite');
+    expect(text).toContain('晨光');
+    expect(text).not.toContain('Trashed Cut');
 
     // Selecting each duplicate-basename file emits its distinct relative filePath
     const buttons = [...document.body.querySelectorAll<HTMLButtonElement>('button.om-sa-mention-row')];
@@ -239,11 +288,13 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
     const btnAsset = buttons.find(btn => btn.textContent?.includes('Hero Sprite Sheet'))!;
     const btnTpl = buttons.find(btn => btn.textContent?.includes('Kinetic Launch Reel'))!;
     const btnDesignTpl = buttons.find(btn => btn.textContent?.includes('SaaS Hero Landing'))!;
+    const btnMotion = buttons.find(btn => btn.textContent?.includes('晨光'))!;
     expect(btnA).toBeTruthy();
     expect(btnB).toBeTruthy();
     expect(btnAsset).toBeTruthy();
     expect(btnTpl).toBeTruthy();
     expect(btnDesignTpl).toBeTruthy();
+    expect(btnMotion).toBeTruthy();
 
     await act(async () => {
       btnA.click();
@@ -251,6 +302,7 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
       btnAsset.click();
       btnTpl.click();
       btnDesignTpl.click();
+      btnMotion.click();
     });
 
     expect(selectedItems.map(item => [item.kind, item.filePath ?? item.id])).toEqual([
@@ -259,11 +311,188 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
       ['asset', 'asset-hero-1'],
       ['motion-template', 'kinetic-launch'],
       ['design-template', 'saas-landing-01'],
+      ['motion-project', MOTION_PROJECT_ID],
     ]);
     expect(selectedItems[2]?.versionId).toBe('ver-1');
+    expect(selectedItems[5]).toEqual({
+      id: MOTION_PROJECT_ID,
+      kind: 'motion-project',
+      title: '晨光',
+      subtitle: 'Motion project',
+    });
   });
 
-  it('skips private cloud assets and design projects for guests while keeping public templates available', async () => {
+  it('lists and searches cloud Motion projects without an open Motion tab even when many games exist (OPEND-6781)', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+
+    const requestedUrls: string[] = [];
+    const manyGames: SuperAgentResourceAttachment[] = Array.from({ length: 7 }, (_, i) => ({
+      id: `game-${i + 1}`,
+      kind: 'game-project',
+      title: `Arcade Game ${i + 1}`,
+      subtitle: 'arcade · Single player',
+    }));
+    vi.stubGlobal('fetch', createCloudFetchStub(requestedUrls, { games: manyGames }));
+
+    const selectedItems: SuperAgentResourceAttachment[] = [];
+    const renderMenu = (props: { source: 'plus' | 'at'; query: string }) => act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ComposerMentionMenu
+            open
+            source={props.source}
+            anchorRef={{ current: anchor }}
+            query={props.query}
+            category="all"
+            selected={[]}
+            activeArtifacts={[]}
+            conversations={[]}
+            currentChatId="chat-motion-search"
+            onQueryChange={vi.fn()}
+            onSelectItem={item => { selectedItems.push(item); }}
+            onUploadFiles={vi.fn()}
+            onUploadFolder={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    // Browsing with empty query still surfaces Motion projects alongside games in Assets & Projects.
+    await renderMenu({ source: 'plus', query: '' });
+    await flush(8);
+    const browseText = document.body.textContent ?? '';
+    expect(browseText).toContain('Assets & Projects');
+    expect(browseText).toContain('晨光');
+    expect(browseText).toContain('Arcade Game 1');
+    expect(browseText).not.toContain('Trashed Cut');
+
+    // Searching by Chinese title via @ mention finds the Motion project without an open editor tab.
+    vi.useFakeTimers();
+    try {
+      await renderMenu({ source: 'at', query: '晨光' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120);
+      });
+      await flush(8);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const searchText = document.body.textContent ?? '';
+    expect(searchText).toContain('晨光');
+    expect(searchText).not.toContain('No matching files, conversations, or resources.');
+    expect(searchText).not.toContain('Product Teaser');
+
+    const rows = [...document.body.querySelectorAll<HTMLButtonElement>('button.om-sa-mention-row')];
+    const motionRows = rows.filter(btn => btn.textContent?.includes('晨光'));
+    expect(motionRows).toHaveLength(1);
+
+    await act(async () => {
+      motionRows[0]!.click();
+    });
+    expect(selectedItems).toEqual([
+      {
+        id: MOTION_PROJECT_ID,
+        kind: 'motion-project',
+        title: '晨光',
+        subtitle: 'Motion project',
+      },
+    ]);
+    expect(resourceAttachmentKey(selectedItems[0]!)).toBe(`motion-project:${MOTION_PROJECT_ID}:`);
+  });
+
+  it('deduplicates a Motion project already shown in Open tabs and across backend/cloud sources (OPEND-6781)', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+
+    const requestedUrls: string[] = [];
+    vi.stubGlobal('fetch', createCloudFetchStub(requestedUrls, {
+      extraResources: [
+        {
+          id: MOTION_PROJECT_ID,
+          kind: 'motion-project',
+          title: '晨光',
+          subtitle: 'Motion project',
+        },
+      ],
+    }));
+
+    const openMotionTab: SuperAgentArtifact = {
+      id: `motion:${MOTION_PROJECT_ID}`,
+      kind: 'motion-project',
+      projectId: MOTION_PROJECT_ID,
+      title: '晨光',
+      subtitle: 'Motion Studio',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const selectedItems: SuperAgentResourceAttachment[] = [];
+    const renderWithTabs = (query: string) => act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ComposerMentionMenu
+            open
+            source="plus"
+            anchorRef={{ current: anchor }}
+            query={query}
+            category="all"
+            selected={[]}
+            activeArtifacts={[openMotionTab]}
+            conversations={[]}
+            currentChatId="chat-motion-dedup"
+            onQueryChange={vi.fn()}
+            onSelectItem={item => { selectedItems.push(item); }}
+            onUploadFiles={vi.fn()}
+            onUploadFolder={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await renderWithTabs('');
+    await flush(8);
+
+    const sections = [...document.body.querySelectorAll('.om-sa-mention-section')];
+    const openTabsSection = sections.find(sec => sec.querySelector('.om-sa-mention-section-label')?.textContent === 'Open tabs');
+    const assetsProjectsSection = sections.find(sec => sec.querySelector('.om-sa-mention-section-label')?.textContent === 'Assets & Projects');
+    expect(openTabsSection?.textContent).toContain('晨光');
+    expect(assetsProjectsSection?.textContent).not.toContain('晨光');
+    expect(assetsProjectsSection?.textContent).toContain('Product Teaser');
+
+    // Searching by title still renders only a single entry (from Open tabs) and emits a matching attachment key.
+    vi.useFakeTimers();
+    try {
+      await renderWithTabs('晨光');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120);
+      });
+      await flush(8);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const matchingRows = [...document.body.querySelectorAll<HTMLButtonElement>('button.om-sa-mention-row')]
+      .filter(btn => btn.textContent?.includes('晨光'));
+    expect(matchingRows).toHaveLength(1);
+    await act(async () => {
+      matchingRows[0]!.click();
+    });
+    expect(selectedItems).toEqual([
+      {
+        id: MOTION_PROJECT_ID,
+        kind: 'motion-project',
+        title: '晨光',
+        subtitle: 'Motion Studio',
+      },
+    ]);
+    expect(resourceAttachmentKey(selectedItems[0]!)).toBe(`motion-project:${MOTION_PROJECT_ID}:`);
+  });
+
+  it('skips private cloud assets, design projects, and motion projects for guests while keeping public templates available', async () => {
     setCachedCloudDisklessMode(true);
     setCloudAuthHint('guest');
 
@@ -299,7 +528,9 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
     expect(text).toContain('SaaS Hero Landing');
     expect(text).not.toContain('Hero Sprite Sheet');
     expect(text).not.toContain('Launch Microsite');
+    expect(text).not.toContain('晨光');
     expect(requestedUrls.some(url => url.includes('/phase1/call'))).toBe(false);
     expect(requestedUrls.some(url => url.includes('/design/projects'))).toBe(false);
+    expect(requestedUrls.some(url => url.includes('/projects'))).toBe(false);
   });
 });

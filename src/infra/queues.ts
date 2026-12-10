@@ -18,6 +18,7 @@ import {
   type RenderExportJobName,
   type RenderExportPayloadMap,
 } from '../contracts/jobs.ts';
+import type { LensSerializedContext } from '@powerformer/lens/node';
 import { createRedisClient } from './redis.ts';
 
 export const QUEUE_DEFAULT_JOB_OPTIONS: Readonly<Record<QueueName, JobsOptions>> = {
@@ -47,32 +48,73 @@ export const QUEUE_DEFAULT_JOB_OPTIONS: Readonly<Record<QueueName, JobsOptions>>
   },
 };
 
+export const TRACE_CARRIER_FIELD = '_trace' as const;
+
+export type QueueTraceCarrier = LensSerializedContext | Readonly<Record<string, unknown>>;
+
+/**
+ * Strips the reserved `_trace` correlation envelope from a BullMQ job payload before strict
+ * Zod validation, returning both the extracted carrier and the clean business payload.
+ */
+export function extractTraceCarrier(raw: unknown): {
+  carrier: QueueTraceCarrier | null;
+  payload: unknown;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { carrier: null, payload: raw };
+  }
+  const record = raw as Record<string, unknown>;
+  if (!(TRACE_CARRIER_FIELD in record)) {
+    return { carrier: null, payload: raw };
+  }
+  const { [TRACE_CARRIER_FIELD]: rawCarrier, ...rest } = record;
+  const carrier =
+    rawCarrier && typeof rawCarrier === 'object' && !Array.isArray(rawCarrier)
+      ? (rawCarrier as QueueTraceCarrier)
+      : null;
+  return { carrier, payload: rest };
+}
+
+/**
+ * Attaches a non-empty Lens correlation carrier to a validated job payload under `_trace`
+ * without mutating the caller's object.
+ */
+export function attachTraceCarrier<T extends Record<string, unknown>>(
+  payload: T,
+  carrier: QueueTraceCarrier | null | undefined,
+): T {
+  if (!carrier || Object.keys(carrier).length === 0) {
+    return payload;
+  }
+  return { ...payload, [TRACE_CARRIER_FIELD]: carrier };
+}
+
 export function validateMediaIngestPayload<K extends MediaIngestJobName>(
   name: K,
   payload: unknown,
 ): MediaIngestPayloadMap[K] {
-  return mediaIngestJobSchemas[name].parse(payload) as MediaIngestPayloadMap[K];
+  return mediaIngestJobSchemas[name].parse(extractTraceCarrier(payload).payload) as MediaIngestPayloadMap[K];
 }
 
 export function validateMediaGeneratePayload<K extends MediaGenerateJobName>(
   name: K,
   payload: unknown,
 ): MediaGeneratePayloadMap[K] {
-  return mediaGenerateJobSchemas[name].parse(payload) as MediaGeneratePayloadMap[K];
+  return mediaGenerateJobSchemas[name].parse(extractTraceCarrier(payload).payload) as MediaGeneratePayloadMap[K];
 }
 
 export function validateRenderExportPayload<K extends RenderExportJobName>(
   name: K,
   payload: unknown,
 ): RenderExportPayloadMap[K] {
-  return renderExportJobSchemas[name].parse(payload) as RenderExportPayloadMap[K];
+  return renderExportJobSchemas[name].parse(extractTraceCarrier(payload).payload) as RenderExportPayloadMap[K];
 }
 
 export function validateBlobGcPayload<K extends BlobGcJobName>(
   name: K,
   payload: unknown,
 ): BlobGcPayloadMap[K] {
-  return blobGcJobSchemas[name].parse(payload) as BlobGcPayloadMap[K];
+  return blobGcJobSchemas[name].parse(extractTraceCarrier(payload).payload) as BlobGcPayloadMap[K];
 }
 
 export function buildRenderThumbnailJobId(
@@ -82,6 +124,12 @@ export function buildRenderThumbnailJobId(
 ): string {
   // BullMQ v5 rejects custom jobIds containing ':'.
   return `thumb__${workspaceId}__${projectId}__${cacheKey}`;
+}
+
+/** One record job per trailer run, so a repeated enqueue of the same run is deduplicated (OPEND-6533). */
+export function gameTrailerRecordJobId(runId: string): string {
+  // BullMQ v5 rejects custom jobIds containing ':'.
+  return `trailer__${runId}`;
 }
 
 export function buildCatalogFilmstripJobId(
@@ -200,6 +248,11 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
   }
 }
 
+export interface QueueServiceOptions {
+  /** Optional provider returning a Lens correlation carrier attached to every enqueued job under `_trace`. */
+  readonly getTraceCarrier?: () => QueueTraceCarrier | null | undefined;
+}
+
 const MAX_MEDIA_INGEST_WAITERS = 256;
 
 export class QueueService {
@@ -209,10 +262,12 @@ export class QueueService {
   readonly blobGc: Queue;
   private readonly redisUrl: string;
   private readonly connection: Redis;
+  private readonly getTraceCarrier?: () => QueueTraceCarrier | null | undefined;
   private mediaIngestEvents?: { events: QueueEvents; close: () => Promise<void> };
 
-  constructor(redisUrl: string) {
+  constructor(redisUrl: string, options: QueueServiceOptions = {}) {
     this.redisUrl = redisUrl;
+    this.getTraceCarrier = options.getTraceCarrier;
     this.connection = createRedisClient(redisUrl, 'bullmq');
 
     this.mediaIngest = new Queue(QUEUE_NAMES.mediaIngest, {
@@ -290,7 +345,7 @@ export class QueueService {
       }
     }
     const defaultPriority = defaultMediaIngestPriority(name);
-    return this.mediaIngest.add(name, validated, {
+    return this.mediaIngest.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       priority: defaultPriority,
       ...options,
       ...(jobId ? { jobId } : {}),
@@ -316,7 +371,7 @@ export class QueueService {
         }
       }
     }
-    return this.mediaGenerate.add(name, validated, {
+    return this.mediaGenerate.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       ...options,
       jobId,
       attempts: 1,
@@ -338,15 +393,17 @@ export class QueueService {
               (validated as RenderExportPayloadMap['render_thumbnail']).projectId,
               (validated as RenderExportPayloadMap['render_thumbnail']).cacheKey,
             )
-          : buildCatalogFilmstripJobId(
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
-            );
+          : name === 'game_trailer_record'
+            ? gameTrailerRecordJobId((validated as RenderExportPayloadMap['game_trailer_record']).runId)
+            : buildCatalogFilmstripJobId(
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
+              );
     // Give export renders highest priority (1), user thumbnails (5), and background catalog
     // filmstrip pre-baking lowest priority (10) so queued user work is always dequeued ahead
     // of waiting bakes (active multi-scene bakes also cooperatively yield between compositions).
     const defaultPriority =
-      name === 'export_render' ? 1 : name === 'render_thumbnail' ? 5 : 10;
+      name === 'export_render' ? 1 : name === 'render_thumbnail' || name === 'game_trailer_record' ? 5 : 10;
     const jobId = options?.jobId ?? defaultJobId;
     // Allow explicit re-enqueue after a completed/failed catalog filmstrip job expires cooldown,
     // while preserving active/waiting deduplication.
@@ -359,7 +416,7 @@ export class QueueService {
         }
       }
     }
-    return this.renderExport.add(name, validated, {
+    return this.renderExport.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       priority: defaultPriority,
       ...options,
       jobId,
@@ -373,7 +430,7 @@ export class QueueService {
     options?: JobsOptions,
   ) {
     const validated = validateBlobGcPayload(name, payload);
-    return this.blobGc.add(name, validated, options);
+    return this.blobGc.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), options);
   }
 
   async scheduleBlobGcRepeatable(graceSeconds: number = DEFAULT_BLOB_GC_GRACE_SECONDS): Promise<void> {

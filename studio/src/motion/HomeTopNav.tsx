@@ -11,6 +11,8 @@ import { ApplicationAccountMenu } from './ApplicationChrome';
 import { CommunityLink } from './CommunityLink';
 import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
 import { send, slugField } from './reporting';
+import { trackV2ElementClicked } from './trackingV2';
+import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { GitHubLink } from './GitHubLink';
 import { useLocation } from 'react-router';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
@@ -121,8 +123,17 @@ export function HomeTopNav({
     ? mediaEditorDestination(destination.scene, destination.model)
     : mediaEditorDestination(scene));
   // Same events as the sidebar, tagged nav_layout=top so the two layouts can be compared.
-  const click = (element: 'nav_explore' | 'nav_studio' | 'nav_media' | 'nav_mcp' | 'nav_more', navTarget: string, inOverflow = false, studioId?: string) =>
+  const click = (element: 'nav_explore' | 'nav_studio' | 'nav_media' | 'nav_mcp' | 'nav_more', navTarget: string, inOverflow = false, studioId?: string) => {
     send('ui_click', { page_name: trackingPage, area: 'creative_nav', element, nav_layout: 'top', in_overflow: inOverflow, ...slugField('nav_target', navTarget), ...slugField('studio_id', studioId) });
+    const v2Page = currentPage === 'explore' ? 'explore' : currentPage === 'agent' ? 'chat' : currentPage === 'mcp' ? 'library' : 'studio';
+    trackV2ElementClicked({
+      page: v2Page,
+      area: 'header',
+      element: 'nav_item',
+      option_value: sanitizeSnakeEnum(navTarget) ?? 'other',
+      nav_target: sanitizeSnakeEnum(navTarget) ?? 'other',
+    }, { studio: normalizeStudio(studioId ?? activeStudioContext ?? 'none') });
+  };
   const chooseStudio = (studio: CreativeStudio, inOverflow = false) => {
     click('nav_studio', studio.id, inOverflow, studio.id);
     onChooseStudio(studio);

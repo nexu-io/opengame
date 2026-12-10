@@ -111,6 +111,12 @@ const CLIENT_SPOOFED_IDENTITY_KEYS: ReadonlySet<string> = new Set([
   'is_bot',
 ]);
 
+export interface CloudTrackingRequestContext {
+  readonly traceId?: string | null;
+  readonly sessionId?: string | null;
+  readonly anonymousId?: string | null;
+}
+
 export interface CloudTrackingOptions {
   readonly tracertFetch?: typeof fetch;
   readonly posthogFetch?: typeof fetch;
@@ -120,6 +126,8 @@ export interface CloudTrackingOptions {
   readonly onUnregisteredEnv?: (rawEnv: string) => void;
   readonly onInferredTestOrigin?: (hostname: string) => void;
   readonly onDroppedEvent?: (reason: string, detail?: unknown) => void;
+  /** Optional provider returning active Lens request/job context (`traceId`, `sessionId`, `anonymousId`). */
+  readonly getRequestContext?: () => CloudTrackingRequestContext | null | undefined;
 }
 
 export interface BrowserBatchContext {
@@ -390,11 +398,13 @@ export function createCloudTracking(
   const trackingEnv: V2Env = envGate.env;
   const effectiveTestRunId = trackingEnv === 'test' ? rawTestRunId : undefined;
 
+  const rawScopeId = vars.get('product')?.trim();
   const tracertConfig: BrowserTracertConfig | null = buildBrowserTracertConfig({
     spmA: vars.raw('tracertSpmA'),
     endpoint: vars.raw('tracertEndpoint'),
     environment: normalizeTracertEnvironment(trackingEnv, trackingEnv === 'production' ? 'prod' : 'test'),
     appVersion,
+    ...(rawScopeId ? { scopeId: rawScopeId } : {}),
   });
 
   let tracertNode: TracertNode | null = null;
@@ -543,6 +553,7 @@ export function createCloudTracking(
 
     if (isTracertActive() && tracertNode) {
       try {
+        const reqCtx = options.getRequestContext?.();
         const tracertProps: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(record)) {
           if (v !== null && v !== undefined) {
@@ -553,9 +564,11 @@ export function createCloudTracking(
           event: record.event_name,
           uuid: record.event_id,
           timestamp: new Date(record.occurred_at),
-          identity: record.account_id
-            ? { userId: record.account_id }
-            : { anonymousId: record.distinct_id },
+          identity: {
+            ...(record.account_id ? { userId: record.account_id } : { anonymousId: record.distinct_id }),
+            ...(reqCtx?.sessionId ? { sessionId: reqCtx.sessionId } : {}),
+            ...(record.account_id && reqCtx?.anonymousId ? { anonymousId: reqCtx.anonymousId } : {}),
+          },
           properties: tracertProps as Record<string, string | number | boolean | string[]>,
         });
       } catch {
@@ -592,7 +605,11 @@ export function createCloudTracking(
       return false;
     }
 
-    const traceId = sanitizeV2EntityId(actor.traceId) ?? (spec.requireTraceId ? generateRandomUuid() : undefined);
+    const activeReqCtx = options.getRequestContext?.();
+    const traceId =
+      sanitizeV2EntityId(actor.traceId) ??
+      sanitizeV2EntityId(activeReqCtx?.traceId) ??
+      (spec.requireTraceId ? generateRandomUuid() : undefined);
     const workspaceType: V2WorkspaceType = accountId
       ? normalizeWorkspaceType(actor.workspaceType ?? 'personal')
       : emitter === 'offline' && actor.workspaceType

@@ -73,15 +73,26 @@ function renderForSubmit(options: {
   engine: string;
   onSendResult: boolean;
   chat?: SuperAgentChat;
-  requestedMode?: SuperAgentCreationModeId;
+  requestedMode?: SuperAgentCreationModeId | null;
   requestedDesignModule?: SuperAgentDesignModuleId;
   attachments?: SuperAgentResourceAttachment[];
   promptText?: string;
+  draftSeed?: {
+    text: string;
+    mode?: SuperAgentCreationModeId;
+    hiddenInstructions?: string;
+    motionOptions?: { aspect?: '16:9' | '9:16' | '1:1' | '4:5'; duration?: '5s' | '10s' | '15s' | '20s' | '30s' };
+  };
   gameTemplateSeed?: { id: number; game: GameCard };
 }) {
   const sends: { text: string; meta?: Record<string, unknown> }[] = [];
   const errors: string[] = [];
   const draftSeedId = nextDraftSeedId++;
+  const resolvedDraftSeed = options.draftSeed
+    ? { id: draftSeedId, ...options.draftSeed }
+    : options.promptText !== undefined
+      ? { id: draftSeedId, text: options.promptText }
+      : undefined;
   act(() => {
     root!.render(
       <I18nProvider initialLocale="en">
@@ -89,7 +100,7 @@ function renderForSubmit(options: {
           key={draftSeedId}
           active
           chat={options.chat ?? null}
-          requestedMode={options.requestedMode ?? 'game'}
+          requestedMode={options.requestedMode === undefined ? 'game' : options.requestedMode}
           requestedDesignModule={options.requestedDesignModule ?? null}
           loading={false}
           loadFailed={false}
@@ -98,7 +109,7 @@ function renderForSubmit(options: {
           viewerOpen={false}
           counts={null}
           attachments={options.attachments ?? []}
-          {...(options.promptText !== undefined ? { draftSeed: { id: draftSeedId, text: options.promptText } } : {})}
+          {...(resolvedDraftSeed ? { draftSeed: resolvedDraftSeed } : {})}
           {...(options.gameTemplateSeed ? { gameTemplateSeed: options.gameTemplateSeed } : {})}
           agents={options.agents}
           selection={{ engine: options.engine, model: 'default', reasoning: 'default' }}
@@ -739,6 +750,54 @@ it('in the cloud, never pre-creates a game draft or template copy on explicit ad
   } finally {
     setCachedCloudDisklessMode(null);
   }
+});
+
+it('seeds motion composer aspect ratio and 5s duration from a Skill handoff and submits them in contextTags and hiddenInstructions (OPEND-6566)', async () => {
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const skillAttachment: SuperAgentResourceAttachment = {
+    id: 'openmotion-ad-script',
+    kind: 'skill',
+    title: 'Product ad script',
+  };
+  const refAttachment: SuperAgentResourceAttachment = {
+    id: 'asset-star',
+    assetId: 'asset-star',
+    versionId: 'ver-pinned-2',
+    kind: 'asset',
+    modality: 'image',
+    title: 'Blue Star · V2',
+  };
+  const { sends } = renderForSubmit({
+    agents,
+    engine: 'codex',
+    onSendResult: true,
+    requestedMode: null,
+    attachments: [skillAttachment, refAttachment],
+    draftSeed: {
+      text: 'Use the "Product ad script" skill to create a project.',
+      mode: 'motion',
+      motionOptions: { aspect: '9:16', duration: '5s' },
+      hiddenInstructions: 'Selected brief options: aspect="9:16", duration="5s".\nPinned reference asset: assetId="asset-star", versionId="ver-pinned-2".',
+    },
+  });
+
+  const motionTrigger = container?.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger');
+  expect(motionTrigger?.textContent).toContain('9:16');
+  expect(motionTrigger?.textContent).toContain('5s');
+
+  await clickSend();
+  expect(sends).toHaveLength(1);
+  const meta = sends[0].meta as {
+    contextTags?: Array<{ kind: string; label: string }>;
+    hiddenInstructions?: string;
+  };
+  const tagLabels = (meta.contextTags ?? []).map(tag => tag.label);
+  expect(tagLabels).toContain('9:16');
+  expect(tagLabels).toContain('5s');
+  expect(meta.hiddenInstructions).toContain('aspect="9:16"');
+  expect(meta.hiddenInstructions).toContain('duration="5s"');
+  expect(meta.hiddenInstructions).toContain('asset-star');
+  expect(meta.hiddenInstructions).toContain('ver-pinned-2');
 });
 
 function deferredResponse() {

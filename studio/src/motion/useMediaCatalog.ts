@@ -2,10 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { gatewayRequest, invalidateGatewayCache, loadGateway } from './gatewayClient';
 import { getFreshCachedGateway, peekCachedMediaGateway } from './gatewayCache';
 
+const ACCOUNT_PLAN_REFRESH_TIMEOUT_MS = 8_000;
+
 let pendingAccountCatalog: ReturnType<typeof loadGateway> | undefined;
 function resolveAccountCatalog() {
   // The navigation menu and the generation panel can open against the same cold account.
-  pendingAccountCatalog ??= gatewayRequest('settings/account?refresh=true')
+  pendingAccountCatalog ??= gatewayRequest('settings/account?refresh=true', 'GET', undefined, {
+    timeoutMs: ACCOUNT_PLAN_REFRESH_TIMEOUT_MS,
+  })
     .then(() => {
       invalidateGatewayCache();
       return loadGateway();

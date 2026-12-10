@@ -1,20 +1,16 @@
 import type * as SentryTypes from '@sentry/react';
 import type { ErrorInfo } from 'react';
+import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
 import {
   readBrowserObservabilityConfig,
   type BrowserObservabilityConfig,
 } from './config.ts';
 import {
-  sanitizeSentryBreadcrumb,
-  sanitizeSentryEvent,
   sanitizeText,
   shouldDropBrowserEvent,
-  type SentryLikeBreadcrumb,
   type SentryLikeEvent,
-  type SentryLikeEventHint,
 } from './sanitize.ts';
 
-const MAX_ERROR_EVENTS_PER_SESSION = 50;
 const MAX_QUEUED_BOOT_OPERATIONS = 50;
 // These API families can redirect to presigned storage. Trace headers attached
 // on the first hop travel to the bucket and turn a simple GET into a preflight.
@@ -28,6 +24,11 @@ const storageRoutes = [
 ].map(route => route.source).join('|');
 const apiPrefix = '/(?:api|motion-api)/';
 const storagePath = `${apiPrefix}(?:${storageRoutes})(?=[/?#]|$)`;
+/** Shared RegExp matching API paths that redirect to presigned object storage (must not receive custom trace/session headers). */
+export const PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN = new RegExp(
+  `^(?:https?://[^/?#]+)?${storagePath}`,
+  'i',
+);
 
 export interface SentryBrowserSdkLike {
   init: typeof SentryTypes.init;
@@ -55,6 +56,8 @@ export interface ObservabilityContextPatch {
   readonly workspaceRole?: string | null;
   readonly projectId?: string | null;
   readonly sessionId?: string | null;
+  readonly tracertSessionId?: string | null;
+  readonly scopeId?: string | null;
   readonly page?: string | null;
   readonly authMode?: string | null;
   readonly hostKind?: 'desktop' | 'connect-script' | 'web' | null;
@@ -96,19 +99,16 @@ let activeSdk: SentryBrowserSdkLike | null = null;
 let activeConfig: BrowserObservabilityConfig | null = null;
 let enabled = false;
 let loadPromise: Promise<boolean> | null = null;
-let sentErrorEvents = 0;
 let pendingContext: ObservabilityContextPatch = {};
 let queuedOperations: QueuedOperation[] = [];
 let removeEarlyBootListeners: (() => void) | null = null;
 let bootEpoch = 0;
+let liveIdentityProvider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null = null;
 
-function extractOrigin(url: string | undefined | null): string | null {
-  if (!url) return null;
-  try {
-    return new URL(url).origin;
-  } catch {
-    return null;
-  }
+export function registerObservabilityIdentityProvider(
+  provider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null,
+): void {
+  liveIdentityProvider = provider;
 }
 
 function escapeRegExp(value: string): string {
@@ -129,12 +129,14 @@ function resolveTracePropagationTargets(
   return [new RegExp(`^(?!${storagePath})${apiPrefix}`)];
 }
 
-function buildDenyUrls(previewOrigin: string | null | undefined): Array<string | RegExp> {
-  const deny: Array<string | RegExp> = [/^(?:chrome|moz|safari|safari-web)-extension:\/\//i];
-  if (previewOrigin) {
-    deny.push(new RegExp(`^${escapeRegExp(previewOrigin)}(?:/|$)`, 'i'));
-  }
-  return deny;
+function resolveBrowserAppName(): string {
+  const rawProduct =
+    typeof globalThis !== 'undefined'
+      ? (globalThis as { __OM_SOURCE_PRODUCT__?: unknown }).__OM_SOURCE_PRODUCT__
+      : undefined;
+  const sourceProduct = typeof rawProduct === 'string' ? rawProduct.trim() : '';
+  const product = sourceProduct === 'openmotion' || sourceProduct === 'opengame' ? sourceProduct : 'opengame';
+  return `${product}-cloud-web`;
 }
 
 function isEmbeddedPresentation(): boolean {
@@ -188,6 +190,12 @@ function applyContextToSdk(sdk: SentryBrowserSdkLike, patch: ObservabilityContex
       'studio_session',
       patch.sessionId?.trim() ? { session_id: patch.sessionId.trim() } : null,
     );
+  }
+  if ('tracertSessionId' in patch) {
+    sdk.setTag('session_id', patch.tracertSessionId?.trim() || undefined);
+  }
+  if ('scopeId' in patch) {
+    sdk.setTag('scope_id', patch.scopeId?.trim() || undefined);
   }
 }
 
@@ -257,65 +265,44 @@ function initializeSdkInstance(
   sdk: SentryBrowserSdkLike,
   config: BrowserObservabilityConfig,
 ): boolean {
-  const sanitizeOptions = {
-    previewOrigin: config.previewOrigin ?? null,
-    dsnOrigin: extractOrigin(config.dsn),
-  };
-
   try {
-    const integrations =
-      config.tracesSampleRate > 0
-        ? [
-            sdk.browserTracingIntegration({
-              instrumentPageLoad: true,
-              instrumentNavigation: true,
-              enableLongTask: true,
-              enableLongAnimationFrame: true,
-            }),
-          ]
-        : [];
-
-    sdk.init({
-      dsn: config.dsn,
-      environment: config.environment,
-      ...(config.release ? { release: config.release } : {}),
-      dataCollection: {
-        userInfo: false,
-        cookies: false,
-        httpHeaders: false,
-        httpBodies: [],
-        urlQueryParams: false,
+    // Delegate Sentry initialization to Lens `sentryPlugin` so `propagateTraceparent: true`,
+    // `/t/events` anti-loop filtering, PII scrubbing, session error quota, and live `session_id`
+    // linkage are enabled uniformly by default, while also preserving OpenGame's preview-path
+    // suppression on transactions (`beforeSendTransaction`).
+    const wrappedSdk: SentryBrowserSdkLike = {
+      ...sdk,
+      init(initOptions) {
+        const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
+        return sdk.init({
+          ...initOptions,
+          beforeSendTransaction(event, hint) {
+            if (shouldDropBrowserEvent(event as unknown as SentryLikeEvent, { previewOrigin: config.previewOrigin })) {
+              return null;
+            }
+            return typeof prevBeforeSendTransaction === 'function'
+              ? prevBeforeSendTransaction(event, hint)
+              : event;
+          },
+        });
       },
+    };
+    const monitor = sentryPlugin({
+      sdk: wrappedSdk as unknown as LensSentrySdkLike,
+      dsn: config.dsn,
       tracesSampleRate: config.tracesSampleRate,
       tracePropagationTargets: resolveTracePropagationTargets(config),
-      integrations,
-      ignoreErrors: [/ResizeObserver loop/i, /MEDIA_ERR_SRC_NOT_SUPPORTED/i],
-      denyUrls: buildDenyUrls(config.previewOrigin),
-      beforeSend(event, hint) {
-        if (
-          shouldDropBrowserEvent(
-            event as unknown as SentryLikeEvent,
-            hint as SentryLikeEventHint,
-            sanitizeOptions,
-          )
-        ) {
-          return null;
-        }
-        if (sentErrorEvents >= MAX_ERROR_EVENTS_PER_SESSION) {
-          return null;
-        }
-        sentErrorEvents += 1;
-        return sanitizeSentryEvent(event as unknown as SentryLikeEvent, sanitizeOptions) as typeof event;
-      },
-      beforeSendTransaction(event) {
-        return sanitizeSentryEvent(event as unknown as SentryLikeEvent, sanitizeOptions) as typeof event;
-      },
-      beforeBreadcrumb(breadcrumb) {
-        return sanitizeSentryBreadcrumb(
-          breadcrumb as unknown as SentryLikeBreadcrumb,
-          sanitizeOptions,
-        ) as typeof breadcrumb | null;
-      },
+      previewOrigin: config.previewOrigin ?? null,
+      replay: false,
+    });
+
+    monitor.init({
+      app: resolveBrowserAppName(),
+      environment: config.environment,
+      ...(config.release ? { release: config.release } : {}),
+      consent: 'granted',
+      getIdentity: () =>
+        liveIdentityProvider?.() ?? { userId: null, sessionId: null, anonymousId: null },
     });
 
     sdk.setTag('app_surface', 'studio-web');
@@ -557,7 +544,7 @@ export function resetBrowserObservabilityForTests(): void {
   activeConfig = null;
   enabled = false;
   loadPromise = null;
-  sentErrorEvents = 0;
   pendingContext = {};
   queuedOperations = [];
+  liveIdentityProvider = null;
 }

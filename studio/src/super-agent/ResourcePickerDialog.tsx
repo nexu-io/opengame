@@ -14,6 +14,8 @@ import type { Translate } from '../i18n/manifest';
 import { RemixIcon } from '../icons/RemixIcons';
 import { genreLabels } from '../motion/game/gameCatalog';
 import { fetchWorkspaceResources, uploadSuperAgentFile } from './superAgentClient';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
 export type ResourceCategoryTab =
   | 'all'
@@ -400,7 +402,15 @@ export function ResourcePickerPanel({
             role="tab"
             aria-selected={category === tab.id}
             className="om-sa-resource-tab"
-            onClick={() => setCategory(tab.id)}
+            onClick={() => {
+              trackV2ElementClicked({
+                page: 'chat',
+                area: 'modal',
+                element: 'filter',
+                option_value: sanitizeSnakeEnum(tab.id) ?? 'all',
+              }, { studio: 'super_agent' });
+              setCategory(tab.id);
+            }}
           >
             <RemixIcon name={tab.icon} size={13} />
             <span>{t(tab.label)}</span>
@@ -450,7 +460,17 @@ export function ResourcePickerPanel({
                 className="om-sa-resource-row"
                 data-selected={isSelected || undefined}
                 aria-pressed={isSelected}
-                onClick={() => onToggle(item)}
+                onClick={() => {
+                  const workId = sanitizeV2EntityId(item.id);
+                  trackV2ElementClicked({
+                    page: 'chat',
+                    area: 'modal',
+                    element: 'use_template',
+                    ...(workId ? { work_id: workId } : {}),
+                    option_value: sanitizeSnakeEnum(item.kind) ?? 'other',
+                  }, { studio: 'super_agent' });
+                  onToggle(item);
+                }}
               >
                 <div className="om-sa-resource-thumb" aria-hidden="true">
                   <ResourceThumbImage src={thumbUrl} fallback={fallbackThumb} />

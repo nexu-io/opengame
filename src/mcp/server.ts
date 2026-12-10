@@ -154,9 +154,10 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     ...(options.dispatcher.supportsGameCustomize ? [gameCustomizeTool] : []),
     ...extensions,
   ]);
-  // A cloud Pilot turn gets the Motion Skill, template, project and export tools (OPEND-6350), plus the workspace
-  // game tools (OPEND-6188). The conversation's project table decides which games those tools may touch
-  // (OPEND-6489). Pilot generates media itself, so media and asset-library tools are not offered.
+  // A cloud Pilot turn gets the 11 cloud-safe Kernel v2 workspace tools (Game, Design, Motion, Catalog, Workspace
+  // Assets, Presentation, and Publish). The conversation's project table decides which games/designs those tools may
+  // touch (OPEND-6489). Pilot owns the 4 built-in media/job tools (`opendesign_discover`, `opendesign_capability_run`,
+  // `opendesign_job_read`, `opendesign_job_write`), which are strictly excluded here to avoid `mcp__app__*` collisions.
   const pilotTurn = options.auth.authMethod === 'pilot_turn' ? options.auth.pilotTurn : undefined;
   const tools = options.hostedOpenGame
     ? discoverExternalTools(options.auth)
@@ -166,7 +167,8 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     ? [
         envLine,
         'Motion tools read Skills and templates and create, edit, preview and export Motion video projects in this workspace.',
-        'Game tools act only on games mounted in this conversation, read-only for referenced games, and read the Shelf revisions named by the X-Shelf-Revisions header.',
+        'Game and Design tools act only on projects mounted in this conversation, read-only for referenced projects, and read the Shelf revisions named by the X-Shelf-Revisions header.',
+        'Workspace asset and presentation tools inspect/index library assets and return Studio preview handoffs; multimodal generation and async job tools are provided natively by the session runtime.',
       ]
     : options.hostedOpenGame ? [envLine, ...tools.map(tool => tool.description)] : [
         registry.instructions,

@@ -9,7 +9,7 @@ function invalid(message: string): never {
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-/** A picture the Agent generated into the copy's own files (Pilot `generate_media` writes under `assets/`). */
+/** A picture the Agent generated into the copy's own files (Pilot `opendesign_capability_run` / `opendesign_job_read` or legacy `generate_media` writes under `assets/`). */
 const generatedImage = /^assets\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:png|webp|jpe?g)$/i;
 /** Drafts the Agent drew only for the remix settings: saving moves them into remix-assets/ instead of leaving a copy. */
 const remixDraft = /^assets\/remix\//;
@@ -102,19 +102,20 @@ export function obsoleteRemixAssetPaths(previous?: GameRemixState, next?: GameRe
  * copy's assets/. Template pictures and the copy's current remix pictures are referenced as they are.
  */
 async function materialize(value: string, files: RemixFiles, drafts: Set<string>, retained?: string, presets: string[] = []) {
-  const generated = value !== retained && !presets.includes(value) && generatedImage.test(value);
-  if (value.startsWith('data:') || generated) {
-    const bytes = generated ? await generatedImageBytes(value, files) : imageBytes(value);
-    if (generated && remixDraft.test(value)) drafts.add(value);
+  const normalized = value.startsWith('./assets/') ? value.slice(2) : value;
+  const generated = normalized !== retained && !presets.includes(normalized) && generatedImage.test(normalized);
+  if (normalized.startsWith('data:') || generated) {
+    const bytes = generated ? await generatedImageBytes(normalized, files) : imageBytes(normalized);
+    if (generated && remixDraft.test(normalized)) drafts.add(normalized);
     const ext = bytes[0] === 0x89 ? 'png' : bytes[0] === 0xff ? 'jpg' : 'webp';
     const name = 'remix-assets/' + digest(bytes) + '.' + ext;
     if (name !== retained) await files.write(name, bytes);
     return name;
   }
-  if (value.startsWith('/')) invalid('Remix images are paths inside the game, such as assets/remix/scene.png: ' + value);
-  if (!validAsset.test(value) || !(value === retained || presets.includes(value))) invalid('Unknown remix image');
-  await files.read(value);
-  return value;
+  if (normalized.startsWith('/')) invalid('Remix images are paths inside the game, such as assets/remix/scene.png: ' + normalized);
+  if (!validAsset.test(normalized) || !(normalized === retained || presets.includes(normalized))) invalid('Unknown remix image');
+  await files.read(normalized);
+  return normalized;
 }
 
 async function preloadSkin(files: RemixFiles, spec: GameRemixSpec, skin: GameRemixSpec['skins'][number]): Promise<GameRemixPreload> {

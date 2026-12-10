@@ -28,11 +28,14 @@ const KERNEL_NAMES = [
   'opendesign_catalog',
   'opendesign_project_read',
   'opendesign_file_read',
+  'opendesign_asset_read',
   'opendesign_verify',
   'opendesign_project_write',
   'opendesign_file_write',
+  'opendesign_asset_write',
   'opendesign_studio_action',
   'opendesign_publish',
+  'opendesign_present',
 ];
 const RETIRED_MOTION_NAMES = [
   'openmotion_get_skill', 'openmotion_get_template', 'openmotion_create_project', 'openmotion_edit_project',
@@ -112,6 +115,11 @@ function setup(options: {
   const bridgeCalls: BridgeCall[] = [];
   const creations: Array<{ claims: PilotTurnClaims; call: PilotGameCreation | PilotDesignCreation }> = [];
   const motionCalls: Array<{ name: string; auth: AuthContext; args: Record<string, unknown> }> = [];
+  const assetCalls: Array<{ action: string; auth: AuthContext; args: Record<string, unknown> }> = [];
+  const indexCalls: Array<{ claims: PilotTurnClaims; call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions } }> = [];
+  const publicationStatusCalls: Array<{ auth: AuthContext; gameId: string }> = [];
+  const SAMPLE_ASSET_ID = '00000000-0000-4000-8000-000000000a01';
+  const SAMPLE_VERSION_ID = '00000000-0000-4000-8000-000000000b01';
   const withBridge = options.withBridge ?? true;
   const auth = {
     config,
@@ -192,12 +200,72 @@ function setup(options: {
       },
     },
     exports: { exportRequest: motion('exportRequest'), exportCancel: motion('exportCancel') },
+    assets: {
+      async handleAssetsUse(a, args) {
+        assetCalls.push({ action: String(args.action ?? ''), auth: a, args });
+        if (args.action === 'list') {
+          return {
+            assets: [{ id: SAMPLE_ASSET_ID, name: 'Hero Sprite', modality: 'image', currentVersionId: SAMPLE_VERSION_ID, versions: [] }],
+            total: 1,
+            nextOffset: null,
+          };
+        }
+        if (args.action === 'get') {
+          const vid = typeof args.versionId === 'string' ? args.versionId : SAMPLE_VERSION_ID;
+          return {
+            asset: {
+              id: String(args.assetId ?? SAMPLE_ASSET_ID),
+              name: 'Hero Sprite',
+              modality: 'image',
+              currentVersionId: SAMPLE_VERSION_ID,
+              versions: [{ id: vid, mimeType: 'image/png', model: 'flux-pro' }],
+            },
+            version: { id: vid, mimeType: 'image/png', model: 'flux-pro' },
+          };
+        }
+        if (args.action === 'read') {
+          return {
+            assetId: args.assetId,
+            versionId: args.versionId,
+            mimeType: 'image/png',
+            bytes: 128,
+            content: [{ type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' }],
+          };
+        }
+        if (args.action === 'update') {
+          return { asset: { id: args.assetId, ...(args.changes as Record<string, unknown>) } };
+        }
+        throw new CloudError('INVALID_ARGUMENT', `Unexpected asset action ${String(args.action)}`, { status: 400 });
+      },
+      async importFromPublicUrl(a, input) {
+        assetCalls.push({ action: 'importFromPublicUrl', auth: a, args: input as unknown as Record<string, unknown> });
+        return { jobId: 'ingest-job-1', state: 'queued', url: input.url, name: input.name };
+      },
+    },
+    gamePublication: {
+      async status(a: AuthContext, gameId: string) {
+        publicationStatusCalls.push({ auth: a, gameId });
+        return {
+          targetKind: 'game',
+          targetId: gameId,
+          projectId: gameId,
+          title: 'Mounted Game',
+          entryPath: 'index.html',
+          accountSignedIn: true,
+          accountState: 'signed-in',
+          publications: [],
+          deployments: [],
+          active: null,
+          freshness: 'unknown',
+        };
+      },
+    } as unknown as import('../../src/services/game-web-publish.ts').GameWebPublishService,
     pilotGames: {
       async callGameTool(c, call) {
         bridgeCalls.push({ claims: c, call });
         if (options.bridgeError) throw options.bridgeError;
         const revision = call.revisions.single ?? null;
-        if (call.name === 'openmotion_game_get') return { id: call.args.id, files: ['index.html'], revision };
+        if (call.name === 'openmotion_game_get') return { id: call.args.id, title: 'Mounted Game', status: 'ready', genre: 'casual', orientation: 'landscape', cover: 'assets/cover.png', files: ['index.html'], revision };
         return { id: call.args.id, revision, ok: true };
       },
       async createGame(c, call) {
@@ -210,11 +278,52 @@ function setup(options: {
         if (options.bridgeError) throw options.bridgeError;
         return { studio: 'design', projectId: 'design-new', mount: { path: '/workspace/projects/design-new/', writable: true } };
       },
+      async listGames(_c, listOpts) {
+        return {
+          studio: 'game',
+          total: 1,
+          games: [{ id: GAME_ID, projectId: GAME_ID, title: 'Mounted Game', status: 'ready', access: 'rw', mount: { path: `/workspace/projects/${GAME_ID}/`, writable: true } }],
+          nextCursor: null,
+          ...(listOpts?.limit !== undefined ? { limit: listOpts.limit } : {}),
+        };
+      },
+      async getGameVersions(_c, call) {
+        const rev = call.revisions.single ?? null;
+        return {
+          studio: 'game',
+          projectId: call.gameId,
+          versioningSupported: false,
+          currentRevision: rev,
+          versions: rev ? [{ versionId: rev, revision: rev, current: true }] : [],
+        };
+      },
+      async getDesign(_c, projectId) {
+        return {
+          studio: 'design',
+          projectId,
+          title: 'Launch Deck',
+          scenario: 'deck',
+          entry: 'index.html',
+          revision: 'rev-d1',
+          access: 'rw',
+          mount: { path: `/workspace/projects/${projectId}/`, writable: true },
+        };
+      },
+      async indexGameAssets(c, call) {
+        indexCalls.push({ claims: c, call });
+        return {
+          studio: 'game',
+          projectId: call.gameId,
+          revision: call.revisions.single ?? 'rev-42',
+          indexedPaths: call.paths ? [...call.paths] : ['assets/hero.png'],
+          queued: call.paths ? call.paths.length : 1,
+        };
+      },
     },
   });
   const app = createMcpHttpRoutes({ config, dispatcher, sessionStore: new InMemoryMcpSessionStore(), auth });
   seedGrant(store, claims);
-  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, creations, motionCalls, stops };
+  return { config, store, tenant, claims, dispatcher, token: signPilotTurnToken(claims, SECRET, { ttlSec: 3600 }), app, auth, activeChecks, bridgeCalls, creations, motionCalls, assetCalls, indexCalls, publicationStatusCalls, stops, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID };
 }
 
 async function rpc(
@@ -393,7 +502,7 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(bridgeCalls.length, 0);
   });
 
-  it('rejects all 7 retired legacy Motion tools and Pilot-overlapping media/job/present tools with 404', async () => {
+  it('rejects all 7 retired legacy Motion tools and Pilot-owned media/job/automation tools with 404', async () => {
     const { app, token, bridgeCalls } = setup();
     for (const name of [
       ...RETIRED_MOTION_NAMES,
@@ -409,9 +518,6 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       'opendesign_capability_run',
       'opendesign_job_read',
       'opendesign_job_write',
-      'opendesign_asset_read',
-      'opendesign_asset_write',
-      'opendesign_present',
       'opendesign_automation',
     ]) {
       const body = await callTool(app, token, name, {});
@@ -556,7 +662,17 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const { app, token, bridgeCalls, claims } = setup();
     const body = await callTool(app, token, 'opendesign_project_read', { ...project, action: 'get' });
     assert.notEqual(body.result.isError, true);
-    assert.deepEqual(body.result.structuredContent, { id: GAME_ID, studio: 'game', revision: 'rev-42', files: ['index.html'] });
+    assert.deepEqual(body.result.structuredContent, {
+      id: GAME_ID,
+      title: 'Mounted Game',
+      status: 'ready',
+      genre: 'casual',
+      orientation: 'landscape',
+      cover: 'assets/cover.png',
+      studio: 'game',
+      revision: 'rev-42',
+      files: ['index.html'],
+    });
     assert.deepEqual(bridgeCalls, [{
       claims,
       call: { gameId: GAME_ID, name: 'openmotion_game_get', args: { id: GAME_ID }, write: false, revisions: { single: 'rev-42' } },
@@ -611,6 +727,9 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       ['studio_action', { action: 'capture_cover', params: { delayMs: 20 } }, 'capture_cover', { delayMs: 20 }, true],
       ['studio_action', { action: 'tune', params: { subAction: 'get' } }, 'tune', { action: 'get' }, false],
       ['studio_action', { action: 'tune', params: { subAction: 'commit', patch: { speed: 2 } } }, 'tune', { action: 'commit', patch: { speed: 2 } }, true],
+      // OPEND-6533: reading a trailer's progress needs read access only; starting one writes.
+      ['studio_action', { action: 'trailer', params: { subAction: 'status' } }, 'trailer', { action: 'status' }, false],
+      ['studio_action', { action: 'trailer', params: { subAction: 'start', mode: 'playable_fail_close' } }, 'trailer', { action: 'start', mode: 'playable_fail_close' }, true],
       ['publish', { target: 'local_market', action: 'publish' }, 'publish', {}, true],
     ];
     for (const [tool, args, op, expected, write] of cases) {
@@ -772,6 +891,8 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
       ['verify', { verifier: 'compliance', params: { action: 'export' } }],
       ['studio_action', { action: 'export' }],
       ['studio_action', { action: 'tune', params: { subAction: 'get', action: 'commit' } }],
+      ['studio_action', { action: 'trailer' }],
+      ['studio_action', { action: 'trailer', params: { subAction: 'render' } }],
       ['publish', { target: 'cloud_web', action: 'publish' }],
     ];
     for (const [name, args] of invalid) {
@@ -813,5 +934,222 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(body.result.isError, true);
     assert.equal(body.result.structuredContent.error?.status, 423);
     assert.equal(body.result.structuredContent.error?.code, 'GAME_LOCKED');
+  });
+
+  it('supports opendesign_present for game, design, motion, assets, and workspace_surface', async () => {
+    const { app, token, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID, motionCalls } = setup();
+
+    // 1. Game artifact presentation
+    const gamePres = await callTool(app, token, 'opendesign_present', {
+      target: 'artifact', studio: 'game', projectId: GAME_ID,
+    });
+    assert.notEqual(gamePres.result.isError, true, JSON.stringify(gamePres));
+    const gameBody = gamePres.result.structuredContent as Record<string, any>;
+    assert.equal(gameBody.presented, true);
+    assert.equal(gameBody.studio, 'game');
+    assert.equal(gameBody.previewUrl, `https://motion.example.test/studios/game?game=${GAME_ID}`);
+    assert.equal(gameBody.artifact.id, `game:${GAME_ID}@rev-42`);
+    assert.equal(gameBody.artifact.kind, 'game-project');
+    assert.equal(gameBody.artifact.buildPhase, 'ready');
+    assert.equal(gameBody.artifact.url, `/motion-api/games/${GAME_ID}/play/index.html?revision=rev-42`);
+    assert.equal(gameBody.artifact.previewUrl, `/motion-api/games/${GAME_ID}/play/assets/cover.png`);
+
+    // 2. Design artifact presentation
+    const designPres = await callTool(app, token, 'opendesign_present', {
+      target: 'artifact', studio: 'design', projectId: 'design-1',
+    }, null);
+    assert.notEqual(designPres.result.isError, true, JSON.stringify(designPres));
+    const designBody = designPres.result.structuredContent as Record<string, any>;
+    assert.equal(designBody.presented, true);
+    assert.equal(designBody.studio, 'design');
+    assert.equal(designBody.artifact.id, 'design:design-1');
+    assert.equal(designBody.artifact.kind, 'design-project');
+    assert.match(String(designBody.artifact.url), /\/design\/raw\/design-1\/index\.html\?rev=rev-d1$/);
+
+    // 3. Motion artifact presentation
+    const motionPres = await callTool(app, token, 'opendesign_present', {
+      target: 'artifact', studio: 'motion', projectId: 'motion-1',
+    }, null);
+    assert.notEqual(motionPres.result.isError, true, JSON.stringify(motionPres));
+    assert.equal((motionPres.result.structuredContent as Record<string, any>).artifact.id, 'motion:motion-1');
+    assert.equal(motionCalls.at(-1)?.name, 'openPreview');
+
+    // 4. Workspace asset artifact presentation (omitting versionId resolves currentVersionId)
+    const assetPres = await callTool(app, token, 'opendesign_present', {
+      target: 'artifact', assetId: SAMPLE_ASSET_ID,
+    }, null);
+    assert.notEqual(assetPres.result.isError, true, JSON.stringify(assetPres));
+    const assetBody = assetPres.result.structuredContent as Record<string, any>;
+    assert.equal(assetBody.presented, true);
+    assert.equal(assetBody.versionId, SAMPLE_VERSION_ID);
+    assert.equal(assetBody.artifact.id, `asset:${SAMPLE_ASSET_ID}:${SAMPLE_VERSION_ID}`);
+    assert.equal(assetBody.artifact.kind, 'asset-image');
+
+    // 5. Workspace surface presentation (providers/templates/explore)
+    const providers = await callTool(app, token, 'opendesign_present', {
+      target: 'workspace_surface', surface: 'providers', entry: 'agent_media_balance_low',
+    }, null);
+    assert.notEqual(providers.result.isError, true, JSON.stringify(providers));
+    const provBody = providers.result.structuredContent as Record<string, any>;
+    assert.equal(provBody.surface, 'providers');
+    assert.equal(provBody.entry, 'agent_media_balance_low');
+    assert.match(String(provBody.previewUrl), /\/settings\/models\?/);
+    assert.match(String(provBody.previewUrl), /entry_from=agent_media_balance_low/);
+
+    const templates = await callTool(app, token, 'opendesign_present', {
+      target: 'workspace_surface', surface: 'templates',
+    }, null);
+    assert.notEqual(templates.result.isError, true, JSON.stringify(templates));
+    assert.equal((templates.result.structuredContent as Record<string, any>).surface, 'templates');
+
+    const badSurface = await callTool(app, token, 'opendesign_present', {
+      target: 'workspace_surface', surface: 'templates', entry: 'agent_media_balance_low',
+    }, null);
+    assert.equal(badSurface.result.isError, true);
+    assert.equal(badSurface.result.structuredContent.error?.status, 400);
+  });
+
+  it('supports opendesign_asset_read (list, get, multimodal read, brand_kit) and opendesign_asset_write with cloud boundaries', async () => {
+    const { app, token, assetCalls, indexCalls, bridgeCalls, SAMPLE_ASSET_ID, SAMPLE_VERSION_ID } = setup();
+
+    // Asset read: list, list 3d (clean empty), get, multimodal read, brand_kit
+    const listed = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: 'image' }, null);
+    assert.notEqual(listed.result.isError, true, JSON.stringify(listed));
+    assert.equal((listed.result.structuredContent as Record<string, any>).total, 1);
+
+    const listed3d = await callTool(app, token, 'opendesign_asset_read', { action: 'list', modality: '3d' }, null);
+    assert.notEqual(listed3d.result.isError, true);
+    assert.deepEqual(listed3d.result.structuredContent, { assets: [], total: 0, nextOffset: null });
+
+    const got = await callTool(app, token, 'opendesign_asset_read', { action: 'get', assetId: SAMPLE_ASSET_ID }, null);
+    assert.notEqual(got.result.isError, true);
+    assert.equal((got.result.structuredContent as Record<string, any>).asset.id, SAMPLE_ASSET_ID);
+
+    const readRes = await rpc(
+      app,
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'opendesign_asset_read', arguments: { action: 'read', assetId: SAMPLE_ASSET_ID } } },
+      { Authorization: `Bearer ${token}` },
+    );
+    assert.equal(readRes.status, 200);
+    const readJson = (await readRes.json()) as { result: { isError?: boolean; content: Array<{ type: string }> } };
+    assert.notEqual(readJson.result.isError, true);
+    assert.equal(readJson.result.content.some(block => block.type === 'image'), true);
+
+    const kits = await callTool(app, token, 'opendesign_asset_read', { action: 'brand_kit_list' }, null);
+    assert.notEqual(kits.result.isError, true);
+    assert.deepEqual(kits.result.structuredContent, { items: [], total: 0, cloudMode: 'p1_readonly' });
+
+    const kitMissing = await callTool(app, token, 'opendesign_asset_read', { action: 'brand_kit_get', kitId: 'bk-1' }, null);
+    assert.equal(kitMissing.result.isError, true);
+    assert.equal(kitMissing.result.structuredContent.error?.status, 404);
+
+    // Asset write: update, import mounted game asset, import public URL, acquire_catalog built-in prop
+    const updated = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'update', assetId: SAMPLE_ASSET_ID, name: 'Renamed Hero',
+    }, null);
+    assert.notEqual(updated.result.isError, true, JSON.stringify(updated));
+    assert.equal((updated.result.structuredContent as Record<string, any>).asset.name, 'Renamed Hero');
+
+    const indexed = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'import', params: { projectId: GAME_ID, path: './assets/hero.png' },
+    });
+    assert.notEqual(indexed.result.isError, true, JSON.stringify(indexed));
+    assert.deepEqual(indexCalls.at(-1)?.call.paths, ['assets/hero.png']);
+
+    const urlImported = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'import', requestId: 'req-url-1', name: 'Cloud Sprite', params: { url: 'https://assets.example.test/sprite.png' },
+    }, null);
+    assert.notEqual(urlImported.result.isError, true, JSON.stringify(urlImported));
+    assert.equal(assetCalls.at(-1)?.action, 'importFromPublicUrl');
+
+    const acquired = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'acquire_catalog',
+      catalogId: 'opengame-kits:vehicles/drift_coupe',
+      params: { projectId: GAME_ID, palette: 'ember' },
+    });
+    assert.notEqual(acquired.result.isError, true, JSON.stringify(acquired));
+    assert.equal(bridgeCalls.at(-1)?.call.name, 'openmotion_game_import_game_prop');
+    assert.equal(bridgeCalls.at(-1)?.call.write, true);
+
+    // Reject local host filesystem paths with LOCAL_PATH_UNSUPPORTED_IN_CLOUD and reject traversal paths
+    for (const bad of [
+      { action: 'import', sourcePath: '/etc/passwd' },
+      { action: 'import', params: { sourcePath: '/tmp/local.png' } },
+    ]) {
+      const rejected = await callTool(app, token, 'opendesign_asset_write', bad, null);
+      assert.equal(rejected.result.isError, true);
+      assert.equal(rejected.result.structuredContent.error?.code, 'LOCAL_PATH_UNSUPPORTED_IN_CLOUD');
+    }
+    const traversal = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'import', params: { projectId: GAME_ID, path: 'assets/../secret.png' },
+    });
+    assert.equal(traversal.result.isError, true);
+    assert.equal(traversal.result.structuredContent.error?.status, 400);
+
+    // brand_kit_write returns honest 501 P2 deferred
+    const bkWrite = await callTool(app, token, 'opendesign_asset_write', {
+      action: 'brand_kit_write', operation: 'create', requestId: 'req-bk-1',
+    }, null);
+    assert.equal(bkWrite.result.isError, true);
+    assert.equal(bkWrite.result.structuredContent.error?.status, 501);
+
+    // Viewer cannot mutate workspace assets (zero mutations executed)
+    const viewer = setup({ role: 'viewer' });
+    const viewerWrite = await callTool(viewer.app, viewer.token, 'opendesign_asset_write', {
+      action: 'update', assetId: SAMPLE_ASSET_ID, name: 'Blocked',
+    }, null);
+    assert.equal(viewerWrite.result.isError, true);
+    assert.equal(viewerWrite.result.structuredContent.error?.status, 403);
+    assert.equal(viewer.assetCalls.length, 0);
+    assert.equal(SAMPLE_VERSION_ID.length, 36);
+  });
+
+  it('supports game project_read list/versions and cloud_web read-only publish status while blocking direct public link writes', async () => {
+    const { app, token, publicationStatusCalls } = setup();
+
+    // Game list (no projectId) and versions (requires projectId)
+    const gameList = await callTool(app, token, 'opendesign_project_read', { studio: 'game', action: 'list', limit: 10 }, null);
+    assert.notEqual(gameList.result.isError, true, JSON.stringify(gameList));
+    const listBody = gameList.result.structuredContent as Record<string, any>;
+    assert.equal(listBody.studio, 'game');
+    assert.equal(listBody.games.length, 1);
+    assert.equal(listBody.games[0].projectId, GAME_ID);
+
+    const gameVersions = await callTool(app, token, 'opendesign_project_read', { ...project, action: 'versions' });
+    assert.notEqual(gameVersions.result.isError, true, JSON.stringify(gameVersions));
+    assert.deepEqual(gameVersions.result.structuredContent, {
+      studio: 'game',
+      projectId: GAME_ID,
+      versioningSupported: false,
+      currentRevision: 'rev-42',
+      versions: [{ versionId: 'rev-42', revision: 'rev-42', current: true }],
+    });
+
+    // cloud_web status & deploy_status succeed for mounted games; unmounted game returns 403
+    for (const action of ['status', 'deploy_status'] as const) {
+      const pubStatus = await callTool(app, token, 'opendesign_publish', { ...project, target: 'cloud_web', action }, null);
+      assert.notEqual(pubStatus.result.isError, true, JSON.stringify(pubStatus));
+      assert.equal((pubStatus.result.structuredContent as Record<string, any>).target, 'cloud_web');
+    }
+    assert.equal(publicationStatusCalls.length, 2);
+
+    const unmountedStatus = await callTool(app, token, 'opendesign_publish', {
+      studio: 'game', projectId: 'other-game', target: 'cloud_web', action: 'status',
+    }, null);
+    assert.equal(unmountedStatus.result.isError, true);
+    assert.equal(unmountedStatus.result.structuredContent.error?.status, 403);
+
+    // Mutating cloud_web publish/deploy/unpublish is strictly blocked (Studio Publish approval required)
+    for (const action of ['publish', 'deploy', 'unpublish'] as const) {
+      const blocked = await callTool(app, token, 'opendesign_publish', { ...project, target: 'cloud_web', action }, null);
+      assert.equal(blocked.result.isError, true, action);
+      assert.equal(blocked.result.structuredContent.error?.status, 403, action);
+      assert.equal(blocked.result.structuredContent.error?.code, 'CLOUD_PUBLISH_REQUIRES_STUDIO_APPROVAL', action);
+    }
+
+    // wechat_minigame stays excluded in cloud
+    const wechat = await callTool(app, token, 'opendesign_publish', { ...project, target: 'wechat_minigame', action: 'status' }, null);
+    assert.equal(wechat.result.isError, true);
+    assert.equal(wechat.result.structuredContent.error?.status, 400);
   });
 });

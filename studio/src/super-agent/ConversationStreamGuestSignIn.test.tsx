@@ -66,7 +66,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number },
+  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -77,7 +77,7 @@ function render(
           key={overrides?.key ?? id}
           active
           chat={null}
-          requestedMode="game"
+          requestedMode={overrides?.mode ?? 'game'}
           requestedDesignModule={null}
           loading={false}
           loadFailed={false}
@@ -405,5 +405,31 @@ it('leaves a redirect draft untouched on a different route', async () => {
     expect(onSend).not.toHaveBeenCalled();
   } finally {
     history.replaceState(null, '', '/');
+  }
+});
+
+
+it('opens media sign-in in place and preserves the template model if sign-in redirects', async () => {
+  const modalRequests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => modalRequests.push(request));
+  try {
+    const { onSend } = render(undefined, undefined, { mode: 'image' });
+    await flush();
+    const templateCard = container!.querySelector<HTMLButtonElement>('button[aria-label="Use this prompt: Paint an anime character"]')!;
+    await act(async () => templateCard.click());
+    await act(async () => sendButton()!.click());
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(startAccountLogin).not.toHaveBeenCalled();
+    expect(modalRequests[0]).toMatchObject({ mode: 'guest', hookId: 'studio_generate', preferPopup: true });
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    modalRequests[0].onBeforeAuthRedirect?.();
+    expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+      text: expect.stringContaining('a young witch'),
+      modeId: 'design',
+      modeOptions: { designFormat: 'image', imageModelId: 'gpt-image-2.6-flare' },
+    });
+  } finally {
+    unsubscribe();
   }
 });

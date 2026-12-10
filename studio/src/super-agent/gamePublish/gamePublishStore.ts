@@ -13,6 +13,12 @@ import { getCopySyncedVersion, hasUnsavedRemixChanges, remixEditRevision, resolv
 import { buildTaptapStoreArt } from './taptapStoreArt';
 import { webPublishErrorKind } from '../../components/webPublishClient';
 import { gamePlayUrl, gamePublishPath, selectedGameRevision, taptapPublishInstructions } from '../../../../shared/taptap-publish';
+import {
+  complianceReasonGuidance,
+  complianceReasonLabelKeys,
+  filterKnownComplianceReasons,
+  isChinaStoreComplianceReason,
+} from '../../../../shared/game-audit-summary';
 import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishDevToolId } from './devTools';
 import {
@@ -1174,43 +1180,85 @@ export const gamePublishActions = {
   async requestComplianceUpgrade(
     artifactId: string,
     mode: 'template-risk' | 'needs-compliance',
-    options: { chinaStore?: boolean; reasons?: string[] } = {},
+    options: { chinaStore?: boolean; reasons?: string[]; revision?: string } = {},
   ) {
     const session = sessions.get(artifactId);
     if (!session) return;
     const isTemplateRisk = mode === 'template-risk';
-    const chinaStore = Boolean(options.chinaStore);
-    const reasonText = options.reasons?.length ? ` Detected audit reasons: ${options.reasons.join(', ')}.` : '';
-    // The cloud Agent duplicates the attached game itself and rebuilds the copy; the original stays unchanged.
-    if (getCachedCloudDisklessMode() && isTemplateRisk) {
+    const reasons = filterKnownComplianceReasons(options.reasons);
+    const hasChinaReason = reasons.some(isChinaStoreComplianceReason);
+    const hasTechnicalReason = reasons.some(reason => !isChinaStoreComplianceReason(reason));
+    const chinaStore = Boolean(options.chinaStore) || hasChinaReason;
+    const reasonText = reasons.length ? ` Detected audit reasons: ${reasons.join(', ')}.` : '';
+    const reasonGuidanceLines = reasons
+      .map(reason => {
+        const guidance = complianceReasonGuidance(reason);
+        return guidance ? `- ${reason}: ${guidance}` : null;
+      })
+      .filter((line): line is string => Boolean(line));
+    const itemSeparator = readLocale() === 'zh-CN' ? '、' : ', ';
+    const itemLabels = complianceReasonLabelKeys(reasons, 4).map(key => say(key));
+    const itemsText = itemLabels.join(itemSeparator);
+    const prompt = isTemplateRisk
+      ? (itemsText
+        ? say('Upgrade “{title}” to a store-ready original remake ({items})', { title: session.gameTitle, items: itemsText })
+        : say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle }))
+      : hasChinaReason && !hasTechnicalReason
+        ? (itemsText
+          ? say('Add China store compliance elements to “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+          : say('Add China store compliance elements to “{title}”', { title: session.gameTitle }))
+        : hasTechnicalReason && !hasChinaReason
+          ? (itemsText
+            ? say('Fix store technical issues in “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+            : say('Fix store technical issues in “{title}”', { title: session.gameTitle }))
+          : itemsText
+            ? say('Fix store compliance issues in “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+            : chinaStore
+              ? say('Add China store compliance elements to “{title}”', { title: session.gameTitle })
+              : say('Fix store technical issues in “{title}”', { title: session.gameTitle });
+    // In cloud mode, Pilot drops client hiddenInstructions; carry structured compliance metadata on the attachment
+    // so gateway/cloud/pilot/input.ts builds allowlisted server-side Skill & verification instructions.
+    if (getCachedCloudDisklessMode()) {
+      const revision = options.revision ?? remixEditRevision(session.gameId, session.revision);
+      const attachment: SuperAgentResourceAttachment = {
+        kind: 'game-project',
+        id: session.gameId,
+        title: session.gameTitle,
+        ...(revision ? { versionId: revision } : {}),
+        publishTarget: 'compliance',
+        publishAction: isTemplateRisk ? 'remake' : 'fix',
+        ...(reasons.length ? { publishChecks: reasons } : {}),
+        ...(chinaStore ? { publishChinaStore: true } : {}),
+      };
       queueSuperAgentHandoff({
-        prompt: say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle }) + reasonText,
+        prompt,
         mode: 'game',
         newChat: !session.chatId,
         autoSend: true,
-        attachments: [{ kind: 'game-project', id: session.gameId, title: session.gameTitle }],
+        attachments: [attachment],
         ...(session.chatId
           ? { existingChatId: session.chatId, openExistingChat: true }
-          : { ...(session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId } } : {}), title: session.gameTitle }),
+          : { initialArtifact: hostedPublishArtifact(session, revision), title: session.gameTitle }),
       });
       return;
     }
     queueSuperAgentHandoff({
-      prompt: isTemplateRisk
-        ? say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle })
-        : say('Add China store compliance elements to “{title}”', { title: session.gameTitle }),
+      prompt,
       hiddenInstructions: isTemplateRisk
         ? [
           `The user clicked "Upgrade to original" in the Publish panel for “${session.gameTitle}” (game ID ${session.gameId}).${reasonText}`,
+          ...reasonGuidanceLines,
           'Read opendesign://workflow/game/remake (or opendesign_catalog(kind="workflows", action="get", id="game/remake")).',
-          `NEVER overwrite or edit the existing project (${session.gameId}) in place: create a fresh detached clean project via opendesign_project_write(action="create", studio="game"), preserve any user-authored theme/balance edits and custom original assets, rebuild risky template/font/CDN/IP elements cleanly, and verify via server-side opendesign_verify(studio="game", verifier="compliance", projectId=newId, params={chinaStore:${chinaStore}}) (do NOT run shell scripts; write provenance.json using returned fileDigests and COMMERCIAL_AUDIT.md via opendesign_file_write(action="write", studio="game", projectId=newId, files=[...])).`,
-          'Complete ALL 5 stages end-to-end in this run — NEVER stop after Stage 1 gameplay spec or leave the new project in draft status. Finish by writing the full playable game, running opendesign_verify(studio="game", projectId=newId, verifier="validate"|"playtest"|"compliance") and opendesign_studio_action(studio="game", action="capture_cover", projectId=newId), calling opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready"), and presenting the new game via opendesign_present(target="artifact", studio="game", projectId=newId).',
+          `NEVER overwrite or edit the existing project (${session.gameId}) in place: create a fresh detached clean project via opendesign_project_write(action="create", studio="game"), preserve any user-authored theme/balance edits and custom original assets, rebuild risky template/font/CDN/IP elements cleanly, capture the cover first via opendesign_studio_action(studio="game", action="capture_cover", projectId=newId), call server-side opendesign_verify(studio="game", verifier="compliance", projectId=newId, params={chinaStore:${chinaStore}}) to obtain fileDigests and write provenance.json via opendesign_file_write(action="write", studio="game", projectId=newId, files=[...]), then re-run compliance verification until passed is true and write that passing markdownReport to COMMERCIAL_AUDIT.md.`,
+          'Complete ALL 5 stages end-to-end in this run — NEVER stop after Stage 1 gameplay spec or leave the new project in draft status. Finish by running opendesign_verify(studio="game", projectId=newId, verifier="validate"|"playtest"|"compliance"), calling opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready"), and presenting the new game via opendesign_present(target="artifact", studio="game", projectId=newId).',
           'State clearly that automated checks are technical pre-submission aids rather than legal advice.',
         ].join('\n')
         : [
           `The user clicked "Auto-fix" in the Publish panel for “${session.gameTitle}” (game ID ${session.gameId}).${reasonText}`,
-          `Perform a surgical in-place update on game ID ${session.gameId} ONLY for the reported compliance/store readiness issues (e.g. visible opening 健康游戏忠告 + exact 48 characters, clickable CADPA 8+/12+/16+ badge & modal, Simplified Chinese UI, <= 4 MB budget, removing eval/stub placeholders).`,
-          `Do NOT rewrite core gameplay and do NOT replace the creator's existing art assets. After opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), run opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), re-verify via server-side opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}), and MUST call opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready") so the game returns to ready status.`,
+          ...reasonGuidanceLines,
+          `First call opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) to inspect the exact failing rules, file paths, and details before editing.`,
+          `Perform a surgical in-place update on game ID ${session.gameId} ONLY for the reported compliance/store readiness issues.`,
+          `Do NOT rewrite core gameplay and do NOT replace the creator's existing art assets. After opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), run opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), re-verify via server-side opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) until passed is true with zero remaining reasons, and MUST call opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready") so the game returns to ready status.`,
         ].join('\n'),
       mode: 'game',
       newChat: !session.chatId,

@@ -1,3 +1,4 @@
+import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
 import { appendV2CheckoutParams } from './trackingV2';
@@ -49,6 +50,7 @@ export function buildSubscriptionUrl(
     od_entry_id: entryId,
     od_entry_at: new Date().toISOString(),
   });
+  appendLandingAttribution(params);
   appendV2CheckoutParams(params, {
     hookId: entrySource,
     entryId,
@@ -143,6 +145,7 @@ export function buildCloudSubscriptionUrl(
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });
+  appendLandingAttribution(params);
   appendV2CheckoutParams(params, {
     hookId: attribution.hookId,
     entryId: attribution.entryId,

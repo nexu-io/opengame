@@ -96,10 +96,11 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
   assert.equal(optRes.status, 204);
   assert.equal(optRes.headers.get('access-control-allow-origin'), '*');
 
-  // 2. Valid POST with Origin: null + text/plain (sandboxed game share)
+  // 2. Valid POST with Origin: null + text/plain + top-level scope_id (sandboxed game share)
   const validPayload = {
     schema_version: 1,
     spmA: 5,
+    scope_id: 'g-1',
     batch: [
       {
         schema_version: 1,
@@ -130,6 +131,30 @@ test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null 
   assert.equal(upstreamCalls[0].headers.get('origin'), null, 'must not forward Origin: null to Tracert');
   assert.equal(upstreamCalls[0].headers.get('cookie'), null, 'must not forward cookies to Tracert');
   assert.equal(upstreamCalls[0].body.spmA, 5);
+  assert.equal(upstreamCalls[0].body.scope_id, 'g-1', 'must forward top-level CollectRequest.scope_id');
+
+  // 2b. Rejects malformed top-level scope_id (400)
+  for (const badScope of ['', '   ', 123, 'x'.repeat(129), 'bad\nscope']) {
+    const badScopeRes = await app.request('https://play.open-design.app/t/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ ...validPayload, scope_id: badScope }),
+    });
+    assert.equal(badScopeRes.status, 400);
+  }
+  assert.equal(upstreamCalls.length, 1);
+
+  // 2c. Client-asserted scope_id distinct from event properties.game_id is forwarded verbatim without DB lookup
+  const mismatchRes = await app.request('https://play.open-design.app/t/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+    body: JSON.stringify({ ...validPayload, scope_id: 'other-client-scope' }),
+  });
+  assert.equal(mismatchRes.status, 204);
+  assert.equal(upstreamCalls.length, 2);
+  assert.equal(upstreamCalls[1].body.scope_id, 'other-client-scope');
+  assert.equal((upstreamCalls[1].body.batch as Array<Record<string, any>>)[0].properties.game_id, 'g-1');
+  upstreamCalls.pop();
 
   // 3. Rejects mismatched spmA (403)
   const badSpm = await app.request('https://play.open-design.app/t/events', {
@@ -284,9 +309,14 @@ test('publicPreviewRoutes allows analytics relay in game CSP connect-src and com
     await win.OpenDesignGameSDK.analytics.flush({ urgent: true });
 
     assert.equal(upstreamBatches.length >= 1, true);
+    assert.equal(upstreamBatches[0].spmA, 5);
+    assert.equal(upstreamBatches[0].scope_id, 'game-uuid-42', 'public share relay must receive top-level scope_id === gameId');
     const allEvents = upstreamBatches.flatMap((b) => (b.batch as Array<Record<string, any>>));
     const tut = allEvents.find((e) => e.event === 'tutorial_completed');
     assert.ok(tut, 'tutorial_completed must arrive at upstream Tracert via relay');
+    assert.equal('scope_id' in tut, false, 'scope_id must not be on individual event envelope');
+    assert.equal('scope_id' in tut.context, false, 'scope_id must not be in context');
+    assert.equal('scope_id' in tut.properties, false, 'scope_id must not be in properties');
     assert.equal(tut.properties.game_id, 'game-uuid-42');
     assert.equal(tut.properties.publication_id, slug);
     assert.equal(tut.properties.publish_version, 'v3');
@@ -337,4 +367,80 @@ test('publicPreviewRoutes emits CDN no-store headers on frozen share HTML, stati
   assert.equal(stoppedRes.headers.get('cache-control'), 'no-store');
   assert.equal(stoppedRes.headers.get('cdn-cache-control'), 'no-store');
   assert.equal(stoppedRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+});
+
+test('publicPreviewRoutes renders friendly unavailable HTML page instead of raw JSON when a game share is disabled (OPEND-6686)', async () => {
+  const slug = '33333333-3333-4333-8333-333333333333';
+  const shareOrigin = 'https://play.open-design.app';
+  let published = true;
+
+  const stubService = {
+    origin: shareOrigin,
+    async readShare(requestedSlug: string, name: string) {
+      if (!published || requestedSlug !== slug) {
+        const { CloudError } = await import('../src/contracts/errors.ts');
+        throw new CloudError('NOT_FOUND', 'Game share was not found.');
+      }
+      if (name === 'game.js') return Buffer.from('console.log("ok");');
+      return Buffer.from('<!doctype html><html><body>playable-game</body></html>');
+    },
+  };
+
+  const app = new Hono().route('/share/game', publicPreviewRoutes('game', stubService, 'https://apps.open-design.ai'));
+
+  // Active share still plays normally.
+  const activeRes = await app.request(`${shareOrigin}/share/game/${slug}/index.html`, {
+    headers: { Accept: 'text/html,application/xhtml+xml' },
+  });
+  assert.equal(activeRes.status, 200);
+  assert.match(await activeRes.text(), /playable-game/);
+
+  // Author disables link access -> visitor opening old link sees friendly HTML, never raw JSON.
+  published = false;
+  for (const target of [
+    `${shareOrigin}/share/game/${slug}/index.html`,
+    `${shareOrigin}/share/game/${slug}`,
+  ]) {
+    const zhRes = await app.request(target, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'Sec-Fetch-Dest': 'document',
+      },
+    });
+    assert.equal(zhRes.status, 404, target);
+    assert.match(zhRes.headers.get('content-type') ?? '', /^text\/html/i);
+    assert.equal(zhRes.headers.get('cache-control'), 'no-store');
+    assert.equal(zhRes.headers.get('cdn-cache-control'), 'no-store');
+    assert.equal(zhRes.headers.get('content-security-policy'), "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    const zhBody = await zhRes.text();
+    assert.match(zhBody, /游戏链接不可用/);
+    assert.doesNotMatch(zhBody, /Game share was not found|"code":"NOT_FOUND"|playable-game/);
+  }
+
+  const enRes = await app.request(`${shareOrigin}/share/game/${slug}/index.html`, {
+    headers: { Accept: 'text/html', 'Accept-Language': 'en-US,en;q=0.9,zh-CN;q=0.8' },
+  });
+  assert.equal(enRes.status, 404);
+  assert.match(await enRes.text(), /This game link is unavailable/);
+
+  // Explicit JSON API callers, lower-weighted HTML, q=0 HTML, and non-HTML subresources still receive 404 JSON.
+  for (const accept of [
+    'application/json',
+    'application/json, text/html;q=0.8',
+    'text/html;q=0, */*;q=0.5',
+    'text/html;q=0',
+  ]) {
+    const jsonRes = await app.request(`${shareOrigin}/share/game/${slug}/index.html`, {
+      headers: { Accept: accept },
+    });
+    assert.equal(jsonRes.status, 404, accept);
+    assert.match(jsonRes.headers.get('content-type') ?? '', /^application\/json/i, accept);
+  }
+
+  const assetRes = await app.request(`${shareOrigin}/share/game/${slug}/game.js`, {
+    headers: { Accept: '*/*' },
+  });
+  assert.equal(assetRes.status, 404);
+  assert.match(assetRes.headers.get('content-type') ?? '', /^application\/json/i);
 });

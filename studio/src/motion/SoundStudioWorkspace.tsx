@@ -500,7 +500,7 @@ export function SoundStudioWorkspace({
   const [seenSources, setSeenSources] = useState<{ generated: boolean; upload: boolean }>({ generated: false, upload: false });
   const [sessionJobIds, setSessionJobIds] = useState<string[]>([]);
   const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
-  const { selected: selectedModel, preferred: preferredModel } = resolveSoundModels(studio, liveTab);
+  const { selected: selectedModel, preferred: preferredModel } = resolveSoundModels(studio, liveTab, draft.preferredModel);
   const activeModel = selectedModel ?? preferredModel;
   const models = studio.catalog.catalog?.models;
   const initialParamModel = draft.model ? models?.find(model => model.id === draft.model) : activeModel;
@@ -517,6 +517,23 @@ export function SoundStudioWorkspace({
       : undefined,
   );
 
+  const seededTargetModel = (draft.model ? models?.find(model => model.id === draft.model) : undefined) ?? activeModel;
+  const effectiveParameterDrafts = useMemo(() => {
+    if (
+      seededDraftKeyRef.current === currentDraftKey
+      || !seededTargetModel
+      || !draft.parameters
+      || Object.keys(draft.parameters).length === 0
+      || parameterDrafts[seededTargetModel.id]
+    ) {
+      return parameterDrafts;
+    }
+    return {
+      ...parameterDrafts,
+      [seededTargetModel.id]: parameterDraftFromParams(draft.parameters, seededTargetModel, customVoiceIdEnabled),
+    };
+  }, [parameterDrafts, currentDraftKey, seededTargetModel, draft.parameters, customVoiceIdEnabled]);
+
   // Seed parameter drafts once per draftKey transition (e.g. cross-tab starter or Recreate),
   // splitting structured fields from raw Advanced JSON so local JSON edits never leak into values.
   useEffect(() => {
@@ -525,15 +542,14 @@ export function SoundStudioWorkspace({
       seededDraftKeyRef.current = currentDraftKey;
       return;
     }
-    const targetModel = (draft.model ? models?.find(model => model.id === draft.model) : undefined) ?? activeModel;
-    if (!targetModel) return;
+    if (!seededTargetModel) return;
     seededDraftKeyRef.current = currentDraftKey;
-    const seeded = parameterDraftFromParams(draft.parameters, targetModel, customVoiceIdEnabled);
+    const seeded = parameterDraftFromParams(draft.parameters, seededTargetModel, customVoiceIdEnabled);
     setParameterDrafts(current => ({
       ...current,
-      [targetModel.id]: seeded,
+      [seededTargetModel.id]: seeded,
     }));
-  }, [currentDraftKey, draft.model, draft.parameters, models, activeModel, customVoiceIdEnabled]);
+  }, [currentDraftKey, draft.parameters, seededTargetModel, customVoiceIdEnabled]);
 
   // Track any active audio job observed on screen so reload-recovered jobs transition cleanly
   // in-place to either their completed track row (with New badge) or an inline failed row.
@@ -1173,7 +1189,7 @@ export function SoundStudioWorkspace({
               studio={studio}
               draft={draft}
               setDraft={setDraft}
-              parameterDrafts={parameterDrafts}
+              parameterDrafts={effectiveParameterDrafts}
               setParameterDrafts={setParameterDrafts}
               promptRef={promptRef}
               voicePreview={voicePreview}

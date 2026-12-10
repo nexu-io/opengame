@@ -366,9 +366,16 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       }
     }
     const pilot: AuthContext = { ...auth, authMethod: 'pilot_turn', pilotTurn: { chatId: 'chat', turnId: 'turn' } };
-    const pilotNames = (await rpc('tools/list', {}, pilot)).tools.map((tool: { name: string }) => tool.name);
+    const pilotTools = (await rpc('tools/list', {}, pilot)).tools as Array<{ name: string; inputSchema: { properties?: Record<string, { enum?: string[] }> } }>;
+    const pilotNames = pilotTools.map(tool => tool.name);
     assert.ok(pilotNames.includes('opendesign_verify'));
-    assert.ok(!pilotNames.includes(present));
+    assert.ok(pilotNames.includes(present));
+    assert.deepEqual(
+      pilotTools.find(tool => tool.name === present)?.inputSchema.properties?.target?.enum,
+      ['artifact', 'workspace_surface'],
+    );
+    assert.ok(!pilotNames.includes('openmotion_media_use'));
+    assert.ok(!pilotNames.includes('opendesign_capability_run'));
     for (const [name, args] of [[projects, list], [create, createArgs], [files, read], [write, edit], [present, publish]] as const) {
       assert.equal((await invoke(name, args, pilot)).isError, true);
     }

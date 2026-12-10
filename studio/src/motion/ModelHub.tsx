@@ -27,7 +27,7 @@ import { FableModelHubView } from './FableModelHubView';
 import type { FableAgentSelectionMatch } from './model-hubs/fableCollection';
 import { findModelHub, type HubShowcaseCase } from './modelHubs';
 import { HubVideoWall } from './HubVideoWall';
-import { reportHubCardImpression, reportHubClick, reportHubPageView } from './exploreTracking';
+import { reportHubCardImpression, reportHubClick, reportHubPageView, reportHubPromoPillViewV2 } from './exploreTracking';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
@@ -323,6 +323,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       ...slugField('hub_id', hub.id),
       signed_in: signedIn,
     });
+    reportHubPromoPillViewV2(hub.id, impressionEntryId);
   }, [hub, showBfPill, accountKnown, entryId, signedIn]);
   const normalizedQuery = query.trim().toLowerCase();
   const filteredCases: HubShowcaseCase[] = (hub?.cases ?? []).filter(item => {

@@ -26,7 +26,7 @@ import { ensureLocaleLoaded, translate, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { listAssetsCached } from '../motion/assetClient';
 import { readCachedCoveredTemplates } from '../motion/useCoveredTemplates';
-import { motionApi } from '../motion/useWorkspace';
+import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import {
   ResourceThumbImage,
@@ -221,6 +221,24 @@ function scoreMentionMatch(item: SuperAgentResourceAttachment, queryLower: strin
   return score;
 }
 
+function interleaveByKind(items: SuperAgentResourceAttachment[]): SuperAgentResourceAttachment[] {
+  const buckets = new Map<SuperAgentResourceAttachment['kind'], SuperAgentResourceAttachment[]>();
+  for (const item of items) {
+    const list = buckets.get(item.kind);
+    if (list) list.push(item);
+    else buckets.set(item.kind, [item]);
+  }
+  if (buckets.size <= 1) return items;
+  const queues = [...buckets.values()];
+  const out: SuperAgentResourceAttachment[] = [];
+  for (let idx = 0; out.length < items.length; idx += 1) {
+    for (const queue of queues) {
+      if (idx < queue.length) out.push(queue[idx]!);
+    }
+  }
+  return out;
+}
+
 async function loadCloudMotionTemplatesForMention(locale: string, searchQuery: string): Promise<GalleryTemplate[]> {
   if (!searchQuery) {
     const cached = readCachedCoveredTemplates(locale);
@@ -241,9 +259,9 @@ async function enrichCloudMentionCatalog(
   const guest = isKnownCloudGuest();
   const wantAssets = !guest && (category === 'all' || category === 'asset');
   const wantTemplates = category === 'all' || category === 'template';
-  const wantDesignProjects = !guest && (category === 'all' || category === 'projects');
+  const wantProjects = !guest && (category === 'all' || category === 'projects');
 
-  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes] = await Promise.allSettled([
+  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes] = await Promise.allSettled([
     wantAssets
       ? listAssetsCached({ ...(query ? { query } : {}), limit: category === 'asset' ? 60 : 24 })
       : Promise.resolve(null),
@@ -253,8 +271,11 @@ async function enrichCloudMentionCatalog(
     wantTemplates
       ? designClient.listTemplates({ ...(query ? { q: query } : {}), limit: category === 'template' ? 60 : 24 })
       : Promise.resolve(null),
-    wantDesignProjects
+    wantProjects
       ? designClient.listProjects({ trashed: false })
+      : Promise.resolve(null),
+    wantProjects
+      ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
       : Promise.resolve(null),
   ]);
 
@@ -279,6 +300,18 @@ async function enrichCloudMentionCatalog(
         subtitle: project.scenario,
         scenario: project.scenario,
         previewUrl: project.previewBase ? `${project.previewBase}${project.entry}` : designRoutes.raw(project.id, project.entry),
+      });
+    }
+  }
+
+  if (motionProjectsRes.status === 'fulfilled' && Array.isArray(motionProjectsRes.value?.projects)) {
+    for (const project of motionProjectsRes.value.projects) {
+      if (project.trashedAt || !project.id) continue;
+      pushUnique({
+        id: project.id,
+        kind: 'motion-project',
+        title: project.title,
+        subtitle: project.templateId ? `Template · ${project.templateId}` : 'Motion project',
       });
     }
   }
@@ -350,6 +383,10 @@ async function enrichCloudMentionCatalog(
       motionTemplates: motionTemplatesRes.status === 'fulfilled' && motionTemplatesRes.value ? motionTemplatesRes.value.length : baseCounts.motionTemplates,
       designTemplates: designTemplatesRes.status === 'fulfilled' && designTemplatesRes.value ? designTemplatesRes.value.items.length : baseCounts.designTemplates,
       designProjects: designProjectsRes.status === 'fulfilled' && designProjectsRes.value ? designProjectsRes.value.projects.length : baseCounts.designProjects,
+      motionProjects:
+        motionProjectsRes.status === 'fulfilled' && Array.isArray(motionProjectsRes.value?.projects)
+          ? motionProjectsRes.value.projects.filter(project => !project.trashedAt && Boolean(project.id)).length
+          : baseCounts.motionProjects,
     },
   };
 }
@@ -651,16 +688,29 @@ export const ComposerMentionMenu = forwardRef<
       }
     }
 
+    const openTabKeys = new Set<string>();
     if (category === 'all' && activeArtifacts.length > 0) {
+      const seenTabKeys = new Set<string>();
       const openTabItems = activeArtifacts
         .map(artifactToMentionItem)
-        .filter((item): item is SuperAgentResourceAttachment => Boolean(item && matchesSearchTerms(item, terms)));
+        .filter((item): item is SuperAgentResourceAttachment => {
+          if (!item || !matchesSearchTerms(item, terms)) return false;
+          const key = resourceKey(item);
+          if (seenTabKeys.has(key)) return false;
+          seenTabKeys.add(key);
+          return true;
+        });
       const tabSec = toResourceSection('tabs', t('Open tabs'), 'tab', openTabItems, 6);
-      if (tabSec) built.push(tabSec);
+      if (tabSec) {
+        for (const entry of tabSec.entries) {
+          if (entry.entryType === 'item') openTabKeys.add(resourceKey(entry.item));
+        }
+        built.push(tabSec);
+      }
     }
 
     if (category === 'all' || category === 'file') {
-      const filteredFiles = workspaceFiles.filter(item => matchesSearchTerms(item, terms));
+      const filteredFiles = workspaceFiles.filter(item => !openTabKeys.has(resourceKey(item)) && matchesSearchTerms(item, terms));
       const fileSec = toResourceSection('files', t('Files & folders'), 'file', filteredFiles, category === 'all' ? 8 : 80);
       if (fileSec) built.push(fileSec);
     }
@@ -684,9 +734,12 @@ export const ComposerMentionMenu = forwardRef<
     }
 
     const matchChineseTitles = /\p{Script=Han}/u.test(queryLower);
-    const catalogItems = (catalog?.items ?? []).filter(item => matchesSearchTerms(
-      item, terms, matchChineseTitles ? resourceDisplayTitle(item, title => translate('zh-CN', title)) : undefined,
-    ));
+    const catalogItems = (catalog?.items ?? []).filter(item =>
+      !openTabKeys.has(resourceKey(item))
+      && matchesSearchTerms(
+        item, terms, matchChineseTitles ? resourceDisplayTitle(item, title => translate('zh-CN', title)) : undefined,
+      ),
+    );
 
     if (category === 'all' || category === 'skills') {
       const skills = catalogItems.filter(item => item.kind === 'skill' || item.kind === 'design-skill' || item.kind === 'workflow');
@@ -729,7 +782,7 @@ export const ComposerMentionMenu = forwardRef<
         'assets-projects',
         category === 'asset' ? t('Assets') : category === 'projects' ? t('Projects') : t('Assets & Projects'),
         'ap',
-        assetsAndProjects,
+        !hasSearch && category === 'all' ? interleaveByKind(assetsAndProjects) : assetsAndProjects,
         perSectionCap,
       );
       if (sec) built.push(sec);

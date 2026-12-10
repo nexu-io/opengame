@@ -282,3 +282,33 @@ it('discards an incompatible stored cloud gateway snapshot before checking its e
   expect(peekCachedGateway()).toBeUndefined();
   expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();
 });
+
+it('falls back to the loaded catalog if account plan refresh stalls (OPEND-6700)', async () => {
+  vi.useFakeTimers();
+  try {
+    signedIn = true;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.origin).pathname;
+      if (path.endsWith('/models/catalog')) return Promise.resolve(catalogResponse());
+      if (path.endsWith('/models/status')) return Promise.resolve(statusResponse());
+      if (path.endsWith('/settings/account')) return new Promise(() => {});
+      throw new Error(`Unexpected fetch: ${path}`);
+    });
+
+    function CatalogProbe() {
+      const { catalog, failed } = useMediaCatalog(true, true);
+      return <div data-model-count={String(catalog?.models.length ?? -1)} data-failed={String(failed)} />;
+    }
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<CatalogProbe />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(8_500); });
+
+    expect(host.firstElementChild?.getAttribute('data-model-count')).toBe('1');
+    expect(host.firstElementChild?.getAttribute('data-failed')).toBe('false');
+  } finally {
+    vi.useRealTimers();
+  }
+});

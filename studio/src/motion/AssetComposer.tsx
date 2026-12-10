@@ -27,6 +27,9 @@ import {
   hasPendingGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
+import { startAccountLogin } from './accountLogin';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
@@ -61,7 +64,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
 export interface AssetGuideExample { title: string; prompt: string; poster: string; clip?: string; posterAspect?: number }
 export interface AssetDraftSource { hubId?: string; templateId?: string; promptEdited?: boolean; initialPrompt?: string }
-export interface AssetDraft { source?: AssetDraftSource; modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
+export interface AssetDraft { source?: AssetDraftSource; modality: Modality; prompt: string; capabilityOptions?: Record<string, string>; relight?: RelightChoices; videoChoices?: Record<string, string>; shotPreferences?: { aspect: string; duration?: number }; preferredModel?: string; model?: string; parameters?: Record<string, unknown>; batchCount?: number; target?: { asset: LibraryAsset; versionId: string }; guideExample?: AssetGuideExample; references: { reference: AssetReference; name: string }[] }
 export function AssetComposer({ active, studio, composerLayout, dockHeader, dockCollapsed = false, canCollapseDock = false, onDockCollapsedChange, draft, setDraft, promptAppliedToken = 0, agentReferences, setAgentReferences, jobs, showCurrentJob = true, mode, onMode, taskIds, history, selectingTask, onNew, onChatChanged, onChatStarted, onCancel, onView, onRetrySave, onResume, onReference, onUploadReference, onUploadFiles, uploadingReferences = false, onCreated, onError, onInfo, onClose }: {
   active: boolean; studio?: StudioCreation; composerLayout?: 'sidebar' | 'dock'; dockHeader?: ReactNode; dockCollapsed?: boolean; canCollapseDock?: boolean; onDockCollapsedChange?: (collapsed: boolean) => void; promptAppliedToken?: number; draft: AssetDraft; setDraft: Dispatch<SetStateAction<AssetDraft>>; jobs: GenerationJob[]; showCurrentJob?: boolean;
   agentReferences: AssetDraft['references']; setAgentReferences: (references: AssetDraft['references']) => void;
@@ -78,8 +81,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const studioId = studio?.destination.studio.id;
   const effectiveStudioId = studioId ?? 'assets';
   const cloudWeb = useCloudWebMode();
+  const knownCloudGuest = useIsKnownCloudGuest();
   const { account, refresh: refreshAccount } = useAccountSummary({ eager: cloudWeb });
-  const hostedGuest = cloudWeb && (studio?.guestPreview || account?.state === 'signed-out');
+  const hostedGuest = cloudWeb && (knownCloudGuest || studio?.guestPreview || account?.state === 'signed-out');
   const scene = studio?.destination.scene;
   const imageWorkspace = studio?.destination.studio.id === 'design' && scene?.modality === 'image';
   const videoWorkspace = studio?.destination.studio.id === 'cinema' && scene?.modality === 'video';
@@ -187,6 +191,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
+  const showStudioBatch = !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const cloudMediaLocked = !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
     || (unifiedCloudOnly && !available.length && nb3Provider?.mediaEntitlement === 'not-included'));
   const cloudUpgradeNeeded = cloudMediaLocked && !studio?.guestPreview && !hostedGuest;
@@ -221,15 +226,21 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (draft.references.some(item => item.reference.role === 'reference')) return 'reference';
     return scene?.id === 'image-to-video' ? 'frames' : 'reference';
   });
+  const clampedBatchCount = (value?: number) => typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(1, Math.min(4, Math.round(value)))
+    : 1;
   const [mentionOpen, setMentionOpen] = useState(false);
-  const [batchCount, setBatchCount] = useState(1);
+  const [batchCount, setBatchCount] = useState(() => clampedBatchCount(draft.batchCount));
+  const prevSceneIdRef = useRef(scene?.id);
   useEffect(() => {
+    if (prevSceneIdRef.current === scene?.id) return;
+    prevSceneIdRef.current = scene?.id;
     dragDepth.current = 0;
     setDraggingFiles(false);
     setVideoMediaMode(scene?.id === 'image-to-video' ? 'frames' : 'reference');
     setMentionOpen(false);
-    setBatchCount(1);
-  }, [scene?.id]);
+    setBatchCount(clampedBatchCount(draft.batchCount));
+  }, [scene?.id, draft.batchCount]);
   useEffect(() => {
     if (draft.target) setBatchCount(1);
   }, [draft.target]);
@@ -400,7 +411,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const activeDefaultValues = studioDefaultValues(parameterModel);
   const restoredParameters = (model: NonNullable<typeof parameterModel>): ParameterDraft => {
-    if (((!nb3Hub || draft.model) && draft.model !== model.id) || !draft.parameters) {
+    if ((draft.model && draft.model !== model.id) || !draft.parameters) {
       const base = shotParameters(model, shotPreferences);
       if (!videoFeature) return base;
       const seeded = videoFeatureParameters(videoFeature, model);
@@ -539,7 +550,112 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       if (mounted.current) onError((error as Error).message);
     } finally { if (mounted.current) setBusy(false); }
   };
-  const autoSubmitDraftKey = studio?.draftKey;
+  const autoSubmitDraftKey = studio?.draftKey ?? (cloudWeb ? 'assets/create' : undefined);
+  const signInInFlightRef = useRef(false);
+  const signInUnlockTimerRef = useRef<number | null>(null);
+  const armedSignInRef = useRef<{ draftKey: string; returnTo: string } | null>(null);
+  const hostedGuestRef = useRef(hostedGuest);
+  hostedGuestRef.current = hostedGuest;
+  const clearSignInUnlockTimer = () => {
+    if (signInUnlockTimerRef.current !== null) {
+      window.clearTimeout(signInUnlockTimerRef.current);
+      signInUnlockTimerRef.current = null;
+    }
+  };
+  useEffect(() => () => {
+    clearSignInUnlockTimer();
+    const armed = armedSignInRef.current;
+    if (armed && hostedGuestRef.current && currentReturnToPath() !== armed.returnTo) {
+      clearGuestStudioAutoSubmit(armed.draftKey);
+    }
+  }, []);
+  useEffect(() => {
+    const armed = armedSignInRef.current;
+    if (armed && hostedGuest && (!active || armed.draftKey !== autoSubmitDraftKey)) {
+      clearSignInUnlockTimer();
+      clearGuestStudioAutoSubmit(armed.draftKey);
+      armedSignInRef.current = null;
+      signInInFlightRef.current = false;
+      setBusy(false);
+      return;
+    }
+    if (!hostedGuest || !autoSubmitDraftKey || signInInFlightRef.current) return;
+    clearGuestStudioAutoSubmit(autoSubmitDraftKey);
+  }, [active, hostedGuest, autoSubmitDraftKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPageHide = () => {
+      clearSignInUnlockTimer();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      clearSignInUnlockTimer();
+      signInInFlightRef.current = false;
+      if (mounted.current) setBusy(false);
+      if (hostedGuestRef.current) {
+        const keyToClear = armedSignInRef.current?.draftKey ?? autoSubmitDraftKey;
+        if (keyToClear) clearGuestStudioAutoSubmit(keyToClear);
+        armedSignInRef.current = null;
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [autoSubmitDraftKey]);
+  const signInToGenerate = async () => {
+    if (signInInFlightRef.current || busy) return;
+    const draftKey = !draft.target ? autoSubmitDraftKey : undefined;
+    if (draftKey) {
+      const draftToPersist: AssetDraft = {
+        ...draft,
+        batchCount: showStudioBatch && batchCount > 1 ? batchCount : undefined,
+      };
+      savePersistedStudioDraft(draftKey, draftToPersist);
+      if (promptReady && draft.references.length >= minimumReferences) {
+        armGuestStudioAutoSubmit(draftKey);
+        armedSignInRef.current = { draftKey, returnTo: currentReturnToPath() };
+      } else {
+        clearGuestStudioAutoSubmit(draftKey);
+        armedSignInRef.current = null;
+      }
+    }
+    const hookId = 'studio_generate';
+    const entryId = tracking.newTrackingId();
+    const workType = draft.modality === 'video' ? 'motion' : draft.modality === 'image' ? 'design' : 'none';
+    send('ui_click', { page_name: trackingPage, area: 'asset_create', element: 'sign_in', hook_id: hookId, entry_id: entryId, studio_id: effectiveStudioId, modality: draft.modality });
+    trackV2ElementClicked({ page: mapCreativePageToV2Page(trackingPage), area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId }, { studio: effectiveStudioId, workType });
+    let keepLocked = false;
+    signInInFlightRef.current = true;
+    setBusy(true);
+    try {
+      await startAccountLogin({ hookId, entryId, studioId: effectiveStudioId, modality: draft.modality, workType });
+      keepLocked = cloudWeb && !isDesktopApp();
+      if (keepLocked && typeof window !== 'undefined') {
+        clearSignInUnlockTimer();
+        // Unlock the CTA if the user aborts a slow navigation (e.g. Esc) while keeping
+        // auto-submit armed for legitimate redirects that simply take >8s.
+        signInUnlockTimerRef.current = window.setTimeout(() => {
+          signInUnlockTimerRef.current = null;
+          signInInFlightRef.current = false;
+          if (mounted.current) setBusy(false);
+        }, 8000);
+      }
+    } catch {
+      clearSignInUnlockTimer();
+      armedSignInRef.current = null;
+      if (draftKey) clearGuestStudioAutoSubmit(draftKey);
+      if (mounted.current) onError(t('Could not update account'));
+    } finally {
+      if (!keepLocked) {
+        clearSignInUnlockTimer();
+        signInInFlightRef.current = false;
+        if (mounted.current) setBusy(false);
+      }
+    }
+  };
   const submitRef = useRef(submit);
   submitRef.current = submit;
   useEffect(() => {
@@ -585,13 +701,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (!el) return;
     if (!isDock) {
       el.style.height = '';
-      el.style.overflowY = '';
       return;
     }
+    const scrollTop = el.scrollTop;
     el.style.height = 'auto';
-    const next = Math.min(Math.max(el.scrollHeight, 44), 124);
-    el.style.height = `${next}px`;
-    el.style.overflowY = el.scrollHeight > 124 ? 'auto' : 'hidden';
+    el.style.height = `${el.scrollHeight}px`;
+    el.scrollTop = scrollTop;
   }, [draft.prompt, isDock, dockCollapsed]);
   const promptInput: ComponentProps<'textarea'> = {
     id: promptId,
@@ -842,7 +957,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   </>;
   const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
-  const showStudioBatch = !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const generationSettings = parameterModel && <GenerationParameters key={parameterKey} model={parameterModel} draft={parameters}
     defaultValues={activeDefaultValues} appearance={formAppearance} layout={parametersLayout} popupClassName={formPopupClass}
     hasInputImage={draft.references.length > 0} hidden={Object.keys(featureRule?.parameters ?? {})}
@@ -868,23 +982,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }} />;
   const emeraldPrimary = isVideoSidebar || isDock;
   const generate = hostedGuest ? <Button variant="plain" className={emeraldPrimary ? 'om-button om-creation-submit-button om-emerald-cta' : 'om-button om-creation-submit-button'} data-primary
-    disabled={busy || uploadingReferences} onClick={() => {
-      const canPersistAndAutoSubmit = Boolean(autoSubmitDraftKey) && !draft.target;
-      if (canPersistAndAutoSubmit && autoSubmitDraftKey) {
-        savePersistedStudioDraft(autoSubmitDraftKey, draft);
-        if (promptReady) armGuestStudioAutoSubmit(autoSubmitDraftKey);
-      }
-      openEntitlementModal({
-        mode: 'guest',
-        hookId: 'studio_generate',
-        returnTo: currentReturnToPath(),
-        draftPreserved: canPersistAndAutoSubmit && Boolean(draft.prompt.trim()),
-        attribution: { studioId: effectiveStudioId, modality: draft.modality },
-        ...(canPersistAndAutoSubmit && autoSubmitDraftKey
-          ? { onAuthCancel: () => clearGuestStudioAutoSubmit(autoSubmitDraftKey) }
-          : {}),
-      });
-    }}>
+    disabled={busy || uploadingReferences} onClick={() => void signInToGenerate()}>
     <RemixIcon name="sparkling-fill" size={emeraldPrimary ? 16 : 19} />{t(featureRule?.actionLabel ?? kind.action)}
     {!emeraldPrimary && <RemixIcon name="arrow-right-line" size={18} />}
   </Button> : !mediaWorkspace && setupProvider && !accountGuide ? <Button variant="plain" className="om-button om-creation-submit-button" data-primary onClick={() => configureProvider(setupProvider)}>
