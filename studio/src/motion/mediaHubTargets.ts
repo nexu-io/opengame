@@ -36,7 +36,7 @@ export const MEDIA_SHOWCASE_HUB_TARGETS: readonly MediaShowcaseHubTarget[] = [
   },
   {
     id: 'happywan',
-    label: 'Happywan',
+    label: 'HappyWan',
     modality: 'video',
     sceneId: 'text-to-video',
     primaryModelPattern: /happy[\s._/-]*wan/i,

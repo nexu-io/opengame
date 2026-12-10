@@ -116,7 +116,7 @@ export const modelHubs: ModelHub[] = [
   },
   {
     ...modelHubCardById['happywan'],
-    modelName: 'Happywan',
+    modelName: 'HappyWan',
     eyebrow: 'New model',
 
     summary: 'Expressive AI video generation with natural motion, cinematic lighting & reference-driven control.',

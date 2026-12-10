@@ -2228,7 +2228,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
     id: 'opendesign:happywan',
     provider: 'opendesign',
     modelId: 'happywan',
-    label: 'Happywan',
+    label: 'HappyWan',
     modality: 'video' as const,
     mode: 'text-to-video',
     source: 'catalog' as const,
@@ -2266,7 +2266,7 @@ it('opens Community showcase inside Image and Video generators, syncs composer m
   expect(chooseVideoModel).toHaveBeenCalledWith(happywanModel.id, true);
   chooseVideoModel.mockClear();
   const videoModelTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-studio-community-model-tab')];
-  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'Happywan', 'Seedance 2.5', 'Gemini 4 Neon']);
+  expect(videoModelTabs.map(tab => tab.textContent)).toEqual(['All models', 'HappyWan', 'Seedance 2.5', 'Gemini 4 Neon']);
   // Browsing Seedance 2.5 and Gemini 4 Neon templates does NOT switch the composer's selected model.
   await act(async () => videoModelTabs[2].click());
   await flush();

@@ -22,10 +22,10 @@ export const builtinModels: Model[] = [
   builtin('fal', 'fal-ai/wan/v2.2-a14b/text-to-video', 'Wan 2.2', 'video', 'text-to-video'),
   builtin('fal', 'fal-ai/kokoro/american-english', 'Kokoro', 'audio', 'text-to-speech', 'speech'),
   builtin('fal', 'fal-ai/elevenlabs/sound-effects/v2', 'ElevenLabs Sound Effects v2', 'audio', 'text-to-audio', 'sfx'),
-  builtin('opendesign', 'elevenlabs-v3', 'ElevenLabs Voice', 'audio', 'text-to-speech', 'speech'),
-  builtin('opendesign', 'byteplus-tts-2', 'BytePlus Voice', 'audio', 'text-to-speech', 'speech'),
+  builtin('opendesign', 'elevenlabs-v3', 'ElevenLabs V3', 'audio', 'text-to-speech', 'speech'),
+  builtin('opendesign', 'byteplus-tts-2', 'BytePlus Seed Speech', 'audio', 'text-to-speech', 'speech'),
   // The Cloud catalogue does not list its music model yet, so discovery would otherwise show no music.
-  builtin('opendesign', 'elevenlabs-music-v2', 'ElevenLabs Music', 'audio', 'text-to-audio', 'music'),
+  builtin('opendesign', 'elevenlabs-music-v2', 'ElevenLabs Music V2', 'audio', 'text-to-audio', 'music'),
 ];
 /** Prefer explicit output/task metadata; never infer image output from image input. */
 export function classifyModel(category: string, output?: string): { modality: Modality; mode: string; audioKind?: ModelAudioKind } | null {
