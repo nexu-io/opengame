@@ -252,7 +252,7 @@ test('Workflows capability, Black Friday recipe and design asset embedding stay 
   assert.match(capability.prompt, /openmotion_get_skill/);
   assert.match(capability.prompt, /openmotion:\/\/workflow\/\*/);
   for (const tool of capability.tools) assert.ok(capability.prompt.includes(tool), tool);
-  assert.equal(blackFriday.title, 'Run the Black Friday campaign workflow');
+  assert.equal(blackFriday.title, 'Run the promo campaign workflow');
   assert.equal(blackFriday.prompt, scenarioAgentPrompt(findScenario('black-friday')!));
   assert.deepEqual([...blackFriday.tools], [...scenarioRecipeTools]);
   for (const tool of scenarioRecipeTools) assert.ok(blackFriday.prompt.includes(tool), tool);

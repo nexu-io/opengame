@@ -85,7 +85,7 @@ function exploreCategories(purposes: string[]): (readonly [ExploreTemplateFilter
   return [
     ['all', 'All'], ['top-100-brands', 'TOP 100 brands'],
     ...purposes.map(purpose => [`purpose:${purpose}`, purpose] as const),
-    ['ai-technology', aiTechnologyIndustry], ['black-friday', 'Black Friday collection'],
+    ['ai-technology', aiTechnologyIndustry],
     ...Object.entries(formatCategories).map(([id, label]) => [id as keyof typeof formatCategories, label] as const),
   ];
 }

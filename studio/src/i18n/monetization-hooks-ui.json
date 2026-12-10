@@ -103,7 +103,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "当前可用额度或每周配额已用完。充值额度即可继续生成 3D 模型、游戏美术、音效和构建。",
     "Balance topped up — continuing your request": "额度已补充，正在继续你的任务",
     "Plan upgraded — continuing your request": "套餐已升级，正在继续你的任务",
-    "Billing updated — continuing your request": "账单已更新，正在继续你的任务"
+    "Billing updated — continuing your request": "账单已更新，正在继续你的任务",
+    "Available with Plus or higher": "Plus 及以上账户即可使用"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -209,7 +210,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "利用可能なクレジットまたは週間クォータを使い切りました。クレジットを追加すると、3Dモデル・ゲームアート・効果音・ビルドの生成を続けられます。",
     "Balance topped up — continuing your request": "クレジットを補充しました — リクエストを続行します",
     "Plan upgraded — continuing your request": "プランをアップグレードしました — リクエストを続行します",
-    "Billing updated — continuing your request": "お支払い情報を更新しました — リクエストを続行します"
+    "Billing updated — continuing your request": "お支払い情報を更新しました — リクエストを続行します",
+    "Available with Plus or higher": "Plus 以上のアカウントで利用できます"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -315,7 +317,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "사용 가능한 크레딧 또는 주간 할당량이 모두 소진되었습니다. 크레딧을 충전하면 3D 모델, 게임 아트, 효과음 및 빌드를 계속 생성할 수 있습니다.",
     "Balance topped up — continuing your request": "크레딧이 충전되었습니다 — 요청을 계속합니다",
     "Plan upgraded — continuing your request": "플랜이 업그레이드되었습니다 — 요청을 계속합니다",
-    "Billing updated — continuing your request": "결제 정보가 업데이트되었습니다 — 요청을 계속합니다"
+    "Billing updated — continuing your request": "결제 정보가 업데이트되었습니다 — 요청을 계속합니다",
+    "Available with Plus or higher": "Plus 이상 계정에서 사용할 수 있어요"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -421,7 +424,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "Dein verfügbares Guthaben oder dein Wochenkontingent ist aufgebraucht. Lade Guthaben auf, um weiter 3D-Modelle, Game-Art, SFX und Builds zu generieren.",
     "Balance topped up — continuing your request": "Guthaben aufgeladen — deine Anfrage wird fortgesetzt",
     "Plan upgraded — continuing your request": "Tarif aktualisiert — deine Anfrage wird fortgesetzt",
-    "Billing updated — continuing your request": "Abrechnung aktualisiert — deine Anfrage wird fortgesetzt"
+    "Billing updated — continuing your request": "Abrechnung aktualisiert — deine Anfrage wird fortgesetzt",
+    "Available with Plus or higher": "Verfügbar ab Plus"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -527,7 +531,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "Vos crédits disponibles ou votre quota hebdomadaire sont épuisés. Ajoutez des crédits pour continuer à générer des modèles 3D, de l'art de jeu, des effets sonores et des builds.",
     "Balance topped up — continuing your request": "Crédits rechargés — reprise de votre demande",
     "Plan upgraded — continuing your request": "Forfait mis à niveau — reprise de votre demande",
-    "Billing updated — continuing your request": "Facturation mise à jour — reprise de votre demande"
+    "Billing updated — continuing your request": "Facturation mise à jour — reprise de votre demande",
+    "Available with Plus or higher": "Disponible à partir de Plus"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -633,7 +638,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "Доступные кредиты или недельная квота исчерпаны. Пополните баланс, чтобы продолжить генерацию 3D-моделей, игровой графики, звуков и сборок.",
     "Balance topped up — continuing your request": "Баланс пополнен — продолжаем выполнение запроса",
     "Plan upgraded — continuing your request": "Тариф обновлён — продолжаем выполнение запроса",
-    "Billing updated — continuing your request": "Платёжные данные обновлены — продолжаем выполнение запроса"
+    "Billing updated — continuing your request": "Платёжные данные обновлены — продолжаем выполнение запроса",
+    "Available with Plus or higher": "Доступно на тарифе Plus и выше"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -739,7 +745,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "Se agotaron tus créditos disponibles o tu cuota semanal. Recarga créditos para seguir generando modelos 3D, arte de juegos, SFX y compilaciones.",
     "Balance topped up — continuing your request": "Saldo recargado — continuando tu solicitud",
     "Plan upgraded — continuing your request": "Plan actualizado — continuando tu solicitud",
-    "Billing updated — continuing your request": "Facturación actualizada — continuando tu solicitud"
+    "Billing updated — continuing your request": "Facturación actualizada — continuando tu solicitud",
+    "Available with Plus or higher": "Disponible con Plus o superior"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -845,7 +852,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "Seus créditos disponíveis ou sua cota semanal se esgotaram. Adicione créditos para continuar gerando modelos 3D, arte de jogo, efeitos sonoros e builds.",
     "Balance topped up — continuing your request": "Saldo recarregado — continuando sua solicitação",
     "Plan upgraded — continuing your request": "Plano atualizado — continuando sua solicitação",
-    "Billing updated — continuing your request": "Faturamento atualizado — continuando sua solicitação"
+    "Billing updated — continuing your request": "Faturamento atualizado — continuando sua solicitação",
+    "Available with Plus or higher": "Disponível no plano Plus ou superior"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -951,7 +959,8 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "I crediti disponibili o la quota settimanale sono esauriti. Aggiungi crediti per continuare a generare modelli 3D, grafica di gioco, effetti sonori e build.",
     "Balance topped up — continuing your request": "Saldo ricaricato — riprendo la richiesta",
     "Plan upgraded — continuing your request": "Piano aggiornato — riprendo la richiesta",
-    "Billing updated — continuing your request": "Fatturazione aggiornata — riprendo la richiesta"
+    "Billing updated — continuing your request": "Fatturazione aggiornata — riprendo la richiesta",
+    "Available with Plus or higher": "Disponibile con Plus o superiore"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1057,6 +1066,7 @@
     "Your available credits or weekly quota are depleted. Add credits to keep generating 3D models, game art, SFX, and builds.": "Kullanılabilir kredileriniz veya haftalık kotanız tükendi. 3B modeller, oyun sanatı, ses efektleri ve derlemeler üretmeye devam etmek için kredi ekleyin.",
     "Balance topped up — continuing your request": "Bakiye yüklendi — isteğiniz devam ediyor",
     "Plan upgraded — continuing your request": "Plan yükseltildi — isteğiniz devam ediyor",
-    "Billing updated — continuing your request": "Fatura güncellendi — isteğiniz devam ediyor"
+    "Billing updated — continuing your request": "Fatura güncellendi — isteğiniz devam ediyor",
+    "Available with Plus or higher": "Plus veya üzeri planlarda kullanılabilir"
   }
 }

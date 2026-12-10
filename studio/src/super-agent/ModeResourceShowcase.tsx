@@ -1217,7 +1217,6 @@ export function ModeResourceShowcase({
           count: hasFull ? templatesInCollection(motionCatalog, `purpose:${purpose}` as TemplateCollection).length : undefined,
         })),
         { id: 'ai-technology', label: aiTechnologyIndustry, count: hasFull ? templatesInCollection(motionCatalog, 'ai-technology').length : undefined },
-        { id: 'black-friday', label: 'Black Friday collection' },
         { id: 'skills', label: 'Skill library', count: motionSkills.length },
         { id: 'brand-kit', label: 'Brand Kits' },
       ];

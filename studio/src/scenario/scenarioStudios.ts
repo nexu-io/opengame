@@ -81,7 +81,7 @@ export const scenarioStudios: Record<ScenarioId, ScenarioStudio> = {
     styleLabel: 'Visual direction',
     zhStyleLabel: '电商视觉风格',
     styleOptions: [
-      { id: 'bf-bold', label: 'Flash Sale Punch', zhLabel: '黑五大促冲击', hint: 'High contrast & promo badges', zhHint: '高对比折扣角标、强转化', icon: 'flashlight-line', patch: { tone: 'bold' } },
+      { id: 'bf-bold', label: 'Flash Sale Punch', zhLabel: '大促强冲击', hint: 'High contrast & promo badges', zhHint: '高对比折扣角标、强转化', icon: 'flashlight-line', patch: { tone: 'bold' } },
       { id: 'bf-luxury', label: 'Quiet Luxury', zhLabel: '欧美极简轻奢', hint: 'Editorial lighting & clean grid', zhHint: '杂志光影、高级留白', icon: 'sparkling-line', patch: { tone: 'premium' } },
       { id: 'bf-studio', label: 'Clean Studio', zhLabel: '影棚质感白底', hint: 'Crisp Amazon / Shopify look', zhHint: '亚马逊 / 独立站标准精修', icon: 'camera-line', patch: { tone: 'informative' } },
       { id: 'bf-lifestyle', label: 'Warm Lifestyle', zhLabel: '场景种草氛围', hint: 'Natural daylight & gift feel', zhHint: '自然光场景、礼赠氛围', icon: 'sun-line', patch: { tone: 'friendly' } },

@@ -191,7 +191,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "做一条网一促销，或提醒用户活动何时结束。",
     "Black Friday Skills": "黑五 Skill",
     "View collection": "查看专题",
-    "Browse Black Friday video references and Skills for your sale.": "浏览黑五视频参考和促销 Skill。"
+    "Browse Black Friday video references and Skills for your sale.": "浏览黑五视频参考和促销 Skill。",
+    "Sale promo Skills": "促销 Skill"
   },
   "ja": {
     "Editable project": "編集可能なプロジェクト",
@@ -311,7 +312,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "サイバーマンデーを告知するか、終了時刻を知らせましょう。",
     "Black Friday Skills": "ブラックフライデーのスキル",
     "View collection": "特集を見る",
-    "Browse Black Friday video references and Skills for your sale.": "セールに使えるブラックフライデーの参考動画とスキルを探しましょう。"
+    "Browse Black Friday video references and Skills for your sale.": "セールに使えるブラックフライデーの参考動画とスキルを探しましょう。",
+    "Sale promo Skills": "セール販促スキル"
   },
   "ko": {
     "Editable project": "편집 가능한 프로젝트",
@@ -431,7 +433,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "사이버 먼데이 광고를 만들거나 세일 종료 시간을 알려주세요.",
     "Black Friday Skills": "블랙 프라이데이 스킬",
     "View collection": "컬렉션 보기",
-    "Browse Black Friday video references and Skills for your sale.": "세일에 활용할 블랙 프라이데이 참고 영상과 스킬을 둘러보세요."
+    "Browse Black Friday video references and Skills for your sale.": "세일에 활용할 블랙 프라이데이 참고 영상과 스킬을 둘러보세요.",
+    "Sale promo Skills": "세일 프로모션 스킬"
   },
   "de": {
     "Editable project": "Bearbeitbares Projekt",
@@ -551,7 +554,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Erstelle einen Cyber-Monday-Spot oder erinnere an das Ende des Sales.",
     "Black Friday Skills": "Black-Friday-Skills",
     "View collection": "Kollektion ansehen",
-    "Browse Black Friday video references and Skills for your sale.": "Entdecke Videobeispiele und Skills für deine Black-Friday-Aktion."
+    "Browse Black Friday video references and Skills for your sale.": "Entdecke Videobeispiele und Skills für deine Black-Friday-Aktion.",
+    "Sale promo Skills": "Aktions-Skills"
   },
   "fr": {
     "Editable project": "Projet modifiable",
@@ -671,7 +675,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Créez un spot pour le Cyber Monday ou rappelez la fin des promotions.",
     "Black Friday Skills": "Compétences Black Friday",
     "View collection": "Voir la collection",
-    "Browse Black Friday video references and Skills for your sale.": "Découvrez des vidéos de référence et des Skills pour votre promotion du Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Découvrez des vidéos de référence et des Skills pour votre promotion du Black Friday.",
+    "Sale promo Skills": "Skills promo"
   },
   "ru": {
     "Editable project": "Редактируемый проект",
@@ -791,7 +796,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Сделайте ролик к Киберпонедельнику или напомните об окончании распродажи.",
     "Black Friday Skills": "Навыки для Чёрной пятницы",
     "View collection": "Смотреть подборку",
-    "Browse Black Friday video references and Skills for your sale.": "Посмотрите примеры видео и навыки для распродажи в Чёрную пятницу."
+    "Browse Black Friday video references and Skills for your sale.": "Посмотрите примеры видео и навыки для распродажи в Чёрную пятницу.",
+    "Sale promo Skills": "Промо-скиллы"
   },
   "es": {
     "Editable project": "Proyecto editable",
@@ -911,7 +917,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Crea un anuncio para el Cyber Monday o recuerda cuándo terminan las rebajas.",
     "Black Friday Skills": "Habilidades de Black Friday",
     "View collection": "Ver colección",
-    "Browse Black Friday video references and Skills for your sale.": "Explora vídeos de referencia y Skills para tu promoción de Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Explora vídeos de referencia y Skills para tu promoción de Black Friday.",
+    "Sale promo Skills": "Skills promocionales"
   },
   "pt-BR": {
     "Editable project": "Projeto editável",
@@ -1031,7 +1038,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Crie um vídeo para a Cyber Monday ou lembre quando a promoção termina.",
     "Black Friday Skills": "Habilidades de Black Friday",
     "View collection": "Ver coleção",
-    "Browse Black Friday video references and Skills for your sale.": "Explore vídeos de referência e Skills para sua promoção da Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Explore vídeos de referência e Skills para sua promoção da Black Friday.",
+    "Sale promo Skills": "Skills promocionais"
   },
   "it": {
     "Editable project": "Progetto modificabile",
@@ -1151,7 +1159,8 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Crea uno spot per il Cyber Monday o ricorda quando terminano i saldi.",
     "Black Friday Skills": "Skill per il Black Friday",
     "View collection": "Vedi la raccolta",
-    "Browse Black Friday video references and Skills for your sale.": "Esplora video di riferimento e Skill per la tua promozione del Black Friday."
+    "Browse Black Friday video references and Skills for your sale.": "Esplora video di riferimento e Skill per la tua promozione del Black Friday.",
+    "Sale promo Skills": "Skill promozionali"
   },
   "tr": {
     "Editable project": "Düzenlenebilir proje",
@@ -1271,6 +1280,7 @@
     "Make a Cyber Monday spot or remind shoppers when the sale ends.": "Cyber Monday videosu hazırlayın veya indirimin ne zaman biteceğini hatırlatın.",
     "Black Friday Skills": "Black Friday becerileri",
     "View collection": "Koleksiyonu gör",
-    "Browse Black Friday video references and Skills for your sale.": "Black Friday kampanyanız için örnek videolara ve becerilere göz atın."
+    "Browse Black Friday video references and Skills for your sale.": "Black Friday kampanyanız için örnek videolara ve becerilere göz atın.",
+    "Sale promo Skills": "Promosyon Skill’leri"
   }
 }

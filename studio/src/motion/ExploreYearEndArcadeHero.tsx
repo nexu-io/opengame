@@ -241,7 +241,7 @@ const HERO_SURPRISE_PROMPT_KEYS: readonly string[] = [
  */
 export function resolveYearEndArcadeHeroCopy(t: Translate, productId: ProductId = currentProductId()) {
   const shared = {
-    sectionLabel: t('Black Friday flagship image 7 days unlimited hero'),
+    sectionLabel: t('Year-End Sale flagship unlimited hero'),
     campaign: 'Year-End Sale',
     serifLead: '7 Days',
     serifItalic: 'Unlimited',
@@ -256,7 +256,7 @@ export function resolveYearEndArcadeHeroCopy(t: Translate, productId: ProductId 
   if (productId === 'opengame') {
     return {
       ...shared,
-      sectionLabel: t('Black Friday game assets 7 days unlimited hero'),
+      sectionLabel: t('Year-End Sale game studio hero'),
       serifLead: 'YEAR END',
       serifItalic: '60% OFF',
       cnHeadline: t('8 flagships unlimited up to 365 days for game art, trailers & code'),
@@ -352,7 +352,7 @@ const ArcadeCountdown = memo(function ArcadeCountdown({
     return () => window.cancelAnimationFrame(rafId);
   }, [playing]);
 
-  const countdownAria = t('Black Friday round ends in {hours} hours {minutes} minutes {seconds} seconds', {
+  const countdownAria = t('Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds', {
     hours: time.hours,
     minutes: time.minutes,
     seconds: time.seconds,

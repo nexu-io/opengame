@@ -14,7 +14,7 @@ export const MOTION_SCENES: readonly MotionSceneItem[] = [
   { id: 'launch', label: 'Product launch', prompt: 'A 15-second launch video for my product' },
   { id: 'explainer', label: 'Explainer', prompt: 'Turn these 3 product features into a 20-second explainer' },
   { id: 'logo', label: 'Logo animation', prompt: 'Animate my logo with a liquid-glass reveal' },
-  { id: 'promo', label: 'Sale promo', prompt: 'A countdown video for our Black Friday sale' },
+  { id: 'promo', label: 'Sale promo', prompt: 'A countdown video for our seasonal sale' },
   { id: 'typography', label: 'Kinetic type', prompt: 'Kinetic typography for my podcast quote' },
   { id: 'social', label: 'Vertical short', prompt: 'A 9:16 vertical short announcing our new feature' },
 ];

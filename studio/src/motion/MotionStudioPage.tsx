@@ -19,7 +19,7 @@ const MOTION_SCENES = [
   { id: 'launch', icon: 'slideshow-line', label: 'Product launch', prompt: 'A 15-second launch video for my product' },
   { id: 'explainer', icon: 'film-line', label: 'Explainer', prompt: 'Turn these 3 product features into a 20-second explainer' },
   { id: 'logo', icon: 'sparkling-line', label: 'Logo animation', prompt: 'Animate my logo with a liquid-glass reveal' },
-  { id: 'promo', icon: 'fire-line', label: 'Sale promo', prompt: 'A countdown video for our Black Friday sale' },
+  { id: 'promo', icon: 'fire-line', label: 'Sale promo', prompt: 'A countdown video for our seasonal sale' },
   { id: 'typography', icon: 'font-size', label: 'Kinetic type', prompt: 'Kinetic typography for my podcast quote' },
   { id: 'social', icon: 'smartphone-line', label: 'Vertical short', prompt: 'A 9:16 vertical short announcing our new feature' },
 ];
@@ -28,7 +28,7 @@ const MOTION_HINTS = [
   'A 15-second launch video for my product',
   'Animate my logo with a liquid-glass reveal',
   'Turn these 3 product features into a 20-second explainer',
-  'A countdown video for our Black Friday sale',
+  'A countdown video for our seasonal sale',
   'Kinetic typography for my podcast quote',
 ];
 

@@ -30,7 +30,7 @@ export function MultimodalUpgradeCard({ subscription, visit, title, details, but
   manage?: boolean;
 }) {
   const { t } = useI18n();
-  return <MultimodalOfferCard kind="upgrade" visit={visit} title={title ?? t('Unlock multimodal creation')} details={details ?? t('Black Friday’s lowest prices of the year! 7 days of unlimited use')}>
+  return <MultimodalOfferCard kind="upgrade" visit={visit} title={title ?? t('Unlock multimodal creation')} details={details ?? t('Available with Plus or higher')}>
     <MultimodalUpgradeButton subscription={subscription} label={buttonLabel} visit={visit} model={model} onUpgrade={onUpgrade} />
     {manage && !subscription.link && <div className={styles.manage}>
       <Button variant="plain" className={`om-text-link ${styles.manageButton}`} data-quiet onClick={() => void subscription.openSubscription('manage_subscription', visit && reportOfferClick(visit, 'upgrade', model, 'manage_subscription'))}>{t('Manage subscription')}</Button>

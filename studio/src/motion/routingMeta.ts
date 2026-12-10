@@ -285,7 +285,7 @@ export const SCENARIO_ROUTING_META: readonly ScenarioRoutingMeta[] = [
   },
   {
     id: 'black-friday',
-    title: 'Black Friday Promo Kit',
+    title: 'E-commerce Promo Kit',
     studioTitle: 'Promo Kit Studio',
     studioZhTitle: '电商大促带货套件',
     steps: ['brief', 'product-images', 'detail-page', 'sales-film', 'social'],

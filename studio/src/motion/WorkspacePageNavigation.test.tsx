@@ -971,12 +971,7 @@ it('opens a collection with its filters and opens individual Explore cards direc
   expect(container.querySelector('dialog[open] h2')?.textContent).toContain('AI release');
   await traverse(-1);
   expect(page()).toMatchObject({ explore: true, templates: false, template: null });
-  const campaign = container.querySelector<HTMLButtonElement>('.om-explore-shelf [aria-label="Black Friday collection"]')!;
-  await act(async () => campaign.click());
-  const first = container.querySelector<HTMLElement>('.om-explore-shelf [data-template-id]')!;
-  await act(async () => first.querySelector('button')!.click());
-  expect(page()).toMatchObject({ explore: true, templates: false, template: first.dataset.templateId });
-  expect(container.querySelector('dialog[open] h2')).toBeTruthy();
+  expect(container.querySelector('.om-explore-shelf [aria-label="Black Friday collection"]')).toBeNull();
 });
 
 it('previews a Design template from filtered Image Explore and creates a project with Use', async () => {
@@ -1118,7 +1113,7 @@ it.each([
 
 it.each([
   ['Idea to Motion Film', 'motion-full-chain'],
-  ['Black Friday Promo Kit', 'black-friday'],
+  ['E-commerce Promo Kit', 'black-friday'],
   ['Interactive Code Animation', 'gemini-4-neon'],
   ['Landing Page & Launch Kit', 'design-full-chain'],
   ['Virtual Creator Episode', 'ai-influencer'],
@@ -1411,95 +1406,18 @@ it('rotates the home Agent hint while keeping home content cards still', async (
   } finally { vi.useRealTimers(); }
 });
 
-it('opens the Black Friday collection from the Explore Templates shelf and reuses the native Skill detail in it', async () => {
-  // The spotlight slide is gone with the old home; the Templates shelf on filtered Explore still offers the collection.
+it('hides the retired Black Friday collection on Explore and falls back to the standard template library', async () => {
   history.replaceState(null, '', '/explore?medium=video');
   await mount();
   const shelf = container.querySelector<HTMLElement>('.om-explore-shelf[aria-label="Templates"]')!;
-  const shelfButton = (label: string) => [...shelf.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === label || node.textContent === label)!;
-  await act(async () => shelfButton('Black Friday collection').click());
-  await act(async () => shelfButton('View all').click());
-  expect(page()).toMatchObject({ explore: true, templates: true, templateCollection: 'black-friday' });
-  expect(container.querySelector('[aria-label="Video purpose"]')).toBeNull();
-  const collection = container.querySelector<HTMLElement>('[data-black-friday]')!;
-  const getCarousel = () => collection.querySelector('section[aria-label="Black Friday Skills"]');
-  const carousel = getCarousel()!;
-  expect(collection.querySelector('header')?.nextElementSibling?.firstElementChild).toBe(carousel);
-  const filters = carousel.nextElementSibling!.querySelector('nav[aria-label="Black Friday collection"]')!;
-  expect(filters).toBeTruthy();
-  expect([...filters.querySelectorAll('button')].map(node => node.textContent)).toEqual([
-    'All', 'Before the sale', 'Sale launch', 'Cyber Monday and last call',
-  ]);
-  const allFilter = [...filters.querySelectorAll('button')].find(node => node.textContent === 'All')!;
-  const featured = () => getCarousel()?.querySelector<HTMLButtonElement>('[data-carousel-position="current"]')!;
-  expect(featured().getAttribute('aria-label')).toBe('Sale countdown');
-  expect(featured().querySelector('.om-gallery-card-shade')).toBeTruthy();
-  expect(document.getElementById(featured().getAttribute('aria-describedby')!)?.closest('button')).toBe(featured());
-  const carouselHeader = carousel.querySelector('h2')!.parentElement!;
-  expect(carouselHeader.querySelector('[aria-current="true"]')?.getAttribute('aria-label')).toBe('Sale countdown');
-  expect(featured().parentElement?.children).toHaveLength(3);
-  await act(async () => carousel.querySelector<HTMLButtonElement>('[data-carousel-position="next"]')!.click());
-  const promo = featured();
-  expect(promo.getAttribute('aria-label')).toBe('Holiday sale promo');
-  expect(carousel.querySelector('[aria-current="true"]')?.getAttribute('aria-label')).toBe('Holiday sale promo');
-  await act(async () => promo.querySelector<HTMLElement>('.om-gallery-card-arrow')!.click());
-  expect(page().skill).toBe('openmotion-sale-promo');
-  await click('Close skill');
-  expect(document.activeElement).toBe(promo);
-  const gallery = () => collection.querySelector('.om-gallery-masonry');
-  expect(gallery()?.children).toHaveLength(59);
-  expect(gallery()?.querySelectorAll('[data-template-id]')).toHaveLength(59);
-  expect(collection.querySelector('.om-skill-gallery-card')).toBeNull();
-  const search = collection.querySelector<HTMLInputElement>('input[type="search"]')!;
-  expect(search.placeholder).toBe('Search templates…');
-  const setKeyword = (keyword: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, keyword);
-    search.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  const collectionUrl = location.href;
-  const collectionScroll = collection.closest('dialog')!;
-  collectionScroll.scrollTop = 240;
-  await click('Before the sale');
-  expect(collectionScroll.scrollTop).toBe(240);
-  expect(collection.querySelectorAll('[data-template-id]')).toHaveLength(5);
-  await setKeyword('Kuro');
-  expect(collection.querySelectorAll('.om-gallery-card')).toHaveLength(1);
-  expect(collection.querySelector('[data-search-recovery]')).toBeNull();
-  expect(getCarousel()).toBe(carousel);
-  expect(getCarousel()?.querySelectorAll('[data-carousel-position]')).toHaveLength(3);
-  expect(featured()).toBe(promo);
-  expect(allFilter.getAttribute('aria-pressed')).toBe('true');
-  await setKeyword('Black Friday');
-  expect(collection.querySelectorAll('.om-gallery-card')).toHaveLength(59);
-  expect(getCarousel()?.querySelectorAll('[data-carousel-position]')).toHaveLength(3);
-  await click('Sale launch');
-  expect(collection.querySelectorAll('.om-gallery-card')).toHaveLength(48);
-  expect(getCarousel()?.querySelectorAll('[data-carousel-position]')).toHaveLength(3);
-  await setKeyword('Sale countdown');
-  expect(collection.querySelectorAll('.om-gallery-card')).toHaveLength(0);
-  expect(getCarousel()).toBe(carousel);
-  expect(featured()).toBe(promo);
-  await setKeyword('地方');
-  expect(location.href).toBe(collectionUrl);
-  expect(collection.querySelectorAll('.om-gallery-card')).toHaveLength(0);
-  expect(getCarousel()).toBe(carousel);
-  expect(getCarousel()?.querySelectorAll('[data-carousel-position]')).toHaveLength(3);
-  expect(collection.querySelector('[data-search-recovery] h2')?.textContent).toBe('No templates match the current conditions.');
-  expect(button('Edit search')).toBeUndefined();
-  await click('Make a video from a reference');
-  expect(collection.querySelector('[data-search-recovery] input[type="url"]')).toBe(document.activeElement);
-  await setKeyword('');
-  expect(location.href).toBe(collectionUrl);
-  expect(search.value).toBe('');
-  expect(collection.querySelector('[data-search-recovery]')).toBeNull();
-  expect(button('Before the sale').getAttribute('aria-pressed')).toBe('true');
-  expect(collection.querySelectorAll('.om-gallery-card')).toHaveLength(5);
-  expect(collection.querySelector('.om-skill-gallery-card')).toBeNull();
-  expect(getCarousel()?.querySelectorAll('[data-carousel-position]')).toHaveLength(3);
-  await click('Back to Explore');
-  expect(page()).toMatchObject({ explore: true, templates: false, templateCollection: null, medium: 'video' });
-  expect(shelfButton('Black Friday collection').getAttribute('aria-pressed')).toBe('true');
-  await click('Template library');
+  const shelfButton = (label: string) => [...shelf.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === label || node.textContent === label);
+  expect(shelfButton('Black Friday collection')).toBeUndefined();
+
+  // Direct links to the legacy collection query fall back to the standard template library.
+  history.replaceState(null, '', '/explore?medium=video&templates=1&collection=black-friday');
+  await mount(1);
+  expect(page()).toMatchObject({ explore: true, templates: true, templateCollection: null });
+  expect(container.querySelector('[data-black-friday]')).toBeNull();
   expect(container.querySelector('[aria-label="Video purpose"]')).toBeTruthy();
   expect(container.querySelector('[aria-label="Video purpose"] [aria-label="Black Friday collection"]')).toBeNull();
 });

@@ -15,7 +15,6 @@ import type { McpEntry } from '../motion/pageTracking';
 import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
 import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
-import { reportBlackFridayEntry } from '../motion/templateLibraryTracking';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
@@ -257,8 +256,7 @@ export function RouteViewport({
             onOpenMotionEditor={() => void openMotionEditor('last')}
             motionEditorDisabled={motionEditorDisabled}
             onOpenBlackFriday={trigger => {
-              reportBlackFridayEntry();
-              openLibrary(trigger, undefined, 'black-friday');
+              openLibrary(trigger);
             }}
             onCreators={trigger => {
               libraryTrigger.current = trigger;
@@ -367,8 +365,7 @@ export function RouteViewport({
               onOpenMotionProject={id => openMotionProject(id)}
               onOpenModelHub={openModelHub}
               onOpenBlackFriday={trigger => {
-                reportBlackFridayEntry();
-                openLibrary(trigger, undefined, 'black-friday');
+                openLibrary(trigger);
               }}
               onOpenTemplateLibrary={trigger => openLibrary(trigger)}
               onOpenStudioScene={(target, prompt) => openStudioFromPage(target, prompt)}

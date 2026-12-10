@@ -244,7 +244,7 @@ describe("Studio entry shell dependency boundary", () => {
     expect(hubGraph.files.has(path.resolve(studioSrcDir, nanoBananaCatalog))).toBe(true);
     const explore = path.resolve(studioSrcDir, "motion/ExploreStudios.tsx");
     const exploreGraph = collectStaticImportGraph(explore);
-    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridayHero.tsx"))).toBe(true);
+    expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreYearEndArcadeHero.tsx"))).toBe(true);
     expect(exploreGraph.files.has(path.resolve(studioSrcDir, "motion/ExploreBlackFridaySpotlight.tsx"))).toBe(true);
     for (const heavyModule of [
       "motion/modelHubs.ts",

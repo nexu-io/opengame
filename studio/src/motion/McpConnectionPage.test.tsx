@@ -318,7 +318,7 @@ it.each(['en', 'zh-CN'] as const)('copies the Black Friday campaign workflow han
   expect(document.querySelector('[data-mcp-scenario="design-embed-assets"]')).not.toBeNull();
   const card = document.querySelector('[data-mcp-scenario="scenario-black-friday"]')!;
   expect(card).not.toBeNull();
-  expect(card.querySelector('h3')?.textContent).toBe(locale === 'en' ? 'Run the Black Friday campaign workflow' : '运行黑五电商活动工作流');
+  expect(card.querySelector('h3')?.textContent).toBe(locale === 'en' ? 'Run the promo campaign workflow' : '运行电商大促工作流');
   await act(async () => card.querySelector('button')!.click());
   expect(copy).toHaveBeenCalledOnce();
   const instruction = copy.mock.calls[0][0];

@@ -3419,7 +3419,7 @@ export function ScenarioStudioView({
                       </label>
                       <label>
                         <span>{isZh ? '折扣码' : 'Code'}</span>
-                        <FieldInput density="compact" value={values.promoCode ?? ''} placeholder="BF40" onChange={e => update({ promoCode: e.target.value })} />
+                        <FieldInput density="compact" value={values.promoCode ?? ''} placeholder="SAVE40" onChange={e => update({ promoCode: e.target.value })} />
                       </label>
                     </div>
                   )}

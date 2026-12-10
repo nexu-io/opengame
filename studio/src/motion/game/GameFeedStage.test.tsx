@@ -656,7 +656,7 @@ describe('GameFeedStage', () => {
       const carousel = container.querySelector<HTMLElement>('.om-gf-nudge-carousel');
       expect(carousel).not.toBeNull();
       const dots = [...carousel!.querySelectorAll<HTMLButtonElement>('.om-gf-nudge-dot')];
-      expect(dots.length).toBeGreaterThanOrEqual(4);
+      expect(dots.length).toBeGreaterThanOrEqual(3);
 
       // Select Remix conversion slide -> label + clicking invokes onRemix
       const remixDot = dots.find(dot => dot.getAttribute('aria-label') === '1-Click Remix & Sign In')!;
@@ -672,26 +672,8 @@ describe('GameFeedStage', () => {
       });
       expect(onRemix).toHaveBeenCalledTimes(1);
 
-      // Select Black Friday countdown slide -> carries canonical campaignAttribution params & live HH:MM:SS badge
-      const bfDot = dots.find(dot => dot.getAttribute('aria-label') === 'Black Friday 50% Off')!;
-      expect(bfDot).toBeTruthy();
-      await act(async () => {
-        bfDot.click();
-      });
-      expect(carousel?.getAttribute('data-nudge-id')).toBe('black-friday');
-      expect(carousel?.getAttribute('data-tone')).toBe('campaign');
-      const bfLink = carousel!.querySelector<HTMLAnchorElement>('a.om-gf-nudge-slide')!;
-      expect(bfLink).toBeTruthy();
-      expect(bfLink.querySelector('.om-gf-nudge-badge')?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
-      const parsed = new URL(bfLink.href);
-      expect(parsed.origin + parsed.pathname).toBe('https://open-design.ai/pricing/');
-      expect(parsed.searchParams.get('od_origin')).toBe(currentProductId());
-      expect(parsed.searchParams.get('od_entry_source')).toBe('bf_banner');
-      expect(parsed.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
-      expect(parsed.searchParams.get('od_campaign_id')).toBe('black_friday_2026');
-      const entryParam = parsed.searchParams.get('od_entry_id')!;
-      const rawUuid = currentProductId() === 'opengame' ? entryParam.slice('opengame-'.length) : entryParam;
-      expect(entryParam).toBe(attributedEntryId(rawUuid));
+      // Retired Black Friday nudge slide is no longer shown
+      expect(dots.find(dot => dot.getAttribute('aria-label') === 'Black Friday 50% Off')).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

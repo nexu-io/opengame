@@ -347,24 +347,24 @@ export function MotionPanel({
       )}
 
       {templateSource === 'black-friday' && (
-        <section className="om-step-section" aria-label={t('Black Friday Skills and references')}>
+        <section className="om-step-section" aria-label={t('Sale promo Skills and references')}>
           <div className="om-step-section-head">
             <div className="om-brief-composer-lead">
               <span className="om-brief-composer-icon" data-tone="audio" aria-hidden="true">
                 <RemixIcon name="flashlight-line" size={16} />
               </span>
               <div>
-                <h3 className="om-step-section-title">{t('Black Friday Skills and stage references')}</h3>
-                <p className="om-step-muted">{t('Choose a Black Friday Skill or campaign reference to guide your 30s sales film.')}</p>
+                <h3 className="om-step-section-title">{t('Sale promo Skills and stage references')}</h3>
+                <p className="om-step-muted">{t('Choose a sale Skill or campaign reference to guide your 30s sales film.')}</p>
               </div>
             </div>
             <Button
               variant="secondary"
               size="sm"
-              icon={<RemixIcon name="flashlight-line" size={14} />}
-              onClick={e => nav.openBlackFriday(e.currentTarget)}
+              icon={<RemixIcon name="external-link-line" size={14} />}
+              onClick={e => nav.openTemplateLibrary(e.currentTarget)}
             >
-              {t('Browse full collection')}
+              {t('Browse template library')}
             </Button>
           </div>
 

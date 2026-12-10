@@ -78,9 +78,9 @@ function buildDefaultPagePrompt(
     const codePart = promoCode ? `${isZh ? '优惠码' : 'code'} ${promoCode}` : '';
     const parts = [pricePart, codePart, saleWindow].filter(Boolean).join(isZh ? '，' : ', ');
     if (isZh) {
-      return `${product ? `为「${product}」` : ''}生成黑五商品详情页${parts ? `（${parts}）` : ''}。${idea ? `突出${idea}，` : ''}包含首屏促销头图、核心卖点、商品图画廊与${cta || '立即抢购'}按钮。`;
+      return `${product ? `为「${product}」` : ''}生成大促商品详情页${parts ? `（${parts}）` : ''}。${idea ? `突出${idea}，` : ''}包含首屏促销头图、核心卖点、商品图画廊与${cta || '立即抢购'}按钮。`;
     }
-    return `Black Friday sale detail page${product ? ` for ${product}` : ''}${parts ? ` — ${parts}` : ''}. ${idea ? `Highlight ${idea}. ` : ''}Include a bold offer hero, product gallery, key highlights, and "${cta || 'Shop now'}" CTA.`;
+    return `Sale promo detail page${product ? ` for ${product}` : ''}${parts ? ` — ${parts}` : ''}. ${idea ? `Highlight ${idea}. ` : ''}Include a bold offer hero, product gallery, key highlights, and "${cta || 'Shop now'}" CTA.`;
   }
 
   if (recipe === 'link-in-bio') {

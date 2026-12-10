@@ -119,20 +119,18 @@ it('keeps home without any campaign hero before 2026-11-25 20:00 +08:00', async 
   expect([...(heroRow()?.children ?? [])].map(node => node.className)).toEqual([expect.stringContaining('om-home-agent')]);
 });
 
-it('preserves the live Black Friday home hero beside the Agent card before 2026-12-10 17:00 +08:00', async () => {
+it('keeps home without the retired Black Friday hero or grid card before 2026-12-10 17:00 +08:00', async () => {
   expect(YEAR_END_HERO_STARTS_AT).toBe(Date.parse('2026-12-10T17:00:00+08:00'));
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(YEAR_END_HERO_STARTS_AT - 60_000);
   const { onModelHub } = renderExplore();
   await waitForHome();
 
-  expect(heroRow()?.getAttribute('data-campaign')).toBe('true');
-  expect(heroRow()?.querySelector('.om-home-campaign [data-bf-hero]')).not.toBeNull();
+  expect(heroRow()?.hasAttribute('data-campaign')).toBe(false);
+  expect(heroRow()?.querySelector('.om-home-campaign [data-bf-hero]')).toBeNull();
   expect(heroRow()?.querySelector('.om-home-agent')).not.toBeNull();
   expect(container.querySelector('[data-arcade-hero="yearend-purple"]')).toBeNull();
-  const bfGridCard = container.querySelector<HTMLElement>('.om-home-grid-campaign');
-  expect(bfGridCard?.getAttribute('data-campaign-theme')).toBe('black-friday');
-  expect(bfGridCard?.textContent).toContain('BLACK FRIDAY');
+  expect(container.querySelector<HTMLElement>('.om-home-grid-campaign')).toBeNull();
 
   const seedanceCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="seedance-2-5"]')!;
   const gptImageCard = container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="gpt-image-2-6"]')!;

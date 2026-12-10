@@ -1484,7 +1484,7 @@ describe('ScenarioWorkspace', () => {
 
     const dialog = document.querySelector<HTMLElement>('[data-scenario-run-history="black-friday"]')!;
     expect(dialog).toBeTruthy();
-    expect(dialog.textContent).toContain('Black Friday Promo Kit · Run history');
+    expect(dialog.textContent).toContain('E-commerce Promo Kit · Run history');
     expect(dialog.querySelectorAll('[data-history-run]')).toHaveLength(7);
 
     // Click "Keep latest 5" -> archives the 2 older non-active drafts cleanly.

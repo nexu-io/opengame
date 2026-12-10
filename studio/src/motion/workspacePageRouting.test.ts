@@ -40,10 +40,10 @@ it('keeps MCP setup inside settings until a standalone destination is explicitly
   expect(readWorkspacePage(standalone.search, standalone.hash, standalone.pathname).mcpInSettings).toBe(false);
 });
 
-it('round-trips the Black Friday collection and its selected Skill without leaking either into the regular library', () => {
+it('falls back retired Black Friday collection links cleanly to the regular template library', () => {
   const origin = 'http://localhost/explore';
   const collection = new URL(workspacePageHref(origin, { templates: true, templateCollection: 'black-friday', skill: 'openmotion-sale-promo' }), origin);
-  expect(readWorkspacePage(collection.search, collection.hash, collection.pathname)).toMatchObject({ explore: true, templates: true, templateCollection: 'black-friday', skill: 'openmotion-sale-promo' });
+  expect(readWorkspacePage(collection.search, collection.hash, collection.pathname)).toMatchObject({ explore: true, templates: true, templateCollection: null, skill: null });
   expect(readWorkspacePage('?templates=1&collection=black-friday&skill=unknown').skill).toBeNull();
   expect(readWorkspacePage('?templates=1&view=creators&collection=black-friday').templateCollection).toBeNull();
   expect(workspacePageHref(collection.href, { templates: false })).toBe('/explore');

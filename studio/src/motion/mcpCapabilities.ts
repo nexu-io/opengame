@@ -182,7 +182,7 @@ export const mcpScenarios = [animeOpeningScenario, {
   tools: ['openmotion_media_use', 'openmotion_assets_use', 'openmotion_open_preview'],
   prompt: `Generate a multi-shot narrative video clip. First call openmotion_media_use action=inspect to find an available OpenDesign video model (prefer ${videoFeatures['multi-shot'].recommended} for 4–30s or wan-2.7 for 2–15s via Cloud API key or Plus+ account). If none is ready, call openmotion_open_preview with target=providers and wait for confirmation. If attaching an optional first frame, confirm 1 pinned image version (up to 30 MiB) via openmotion_assets_use and omit fixed ratio (or use adaptive). Submit once with openmotion_assets_use action=generate using parameters=${JSON.stringify(videoFeatureParameters('multi-shot', { provider: 'opendesign', modelId: videoFeatures['multi-shot'].recommended }))} and prompt: "${videoFeaturePrompt('multi-shot', 'An astronaut crossing a silver lunar ridge.', { shots: '3', style: 'narrative' })}". Track the same jobId and resume polling the original Cloud or account task rather than resubmitting if interrupted.`,
 }, {
-  id: 'scenario-black-friday', icon: 'flashlight-line', title: 'Run the Black Friday campaign workflow',
+  id: 'scenario-black-friday', icon: 'flashlight-line', title: 'Run the promo campaign workflow',
   description: 'Turn a product brief into studio product photos, an HTML sale detail page with embedded visuals, a 30-second Motion Studio sales film, multi-platform social copy and one downloadable ZIP package. Media generation uses your configured providers; social posts are export-only.',
   tools: [...scenarioRecipeTools],
   prompt: scenarioAgentPrompt(findScenario('black-friday')!),

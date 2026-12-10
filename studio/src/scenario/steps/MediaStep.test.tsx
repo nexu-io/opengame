@@ -394,10 +394,10 @@ describe('MediaStep', () => {
         }),
       );
 
-      // Browse full collection calls nav.openBlackFriday
-      const browseBtn = Array.from(mounted.container.querySelectorAll('button')).find(b => b.textContent?.includes('Browse full collection'))!;
+      // Browse template library calls nav.openTemplateLibrary
+      const browseBtn = Array.from(mounted.container.querySelectorAll('button')).find(b => b.textContent?.includes('Browse template library'))!;
       await act(async () => { browseBtn.click(); });
-      expect(mocks.nav.openBlackFriday).toHaveBeenCalled();
+      expect(mocks.nav.openTemplateLibrary).toHaveBeenCalled();
     } finally {
       await mounted.unmount();
     }
