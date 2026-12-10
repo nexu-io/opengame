@@ -18,7 +18,7 @@ jobs:
   policy:
     name: Source policy checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 7
     outputs:
       full: ${{ steps.scope.outputs.full }}
       game_rules: ${{ steps.scope.outputs.gameRules }}
@@ -121,7 +121,7 @@ jobs:
       name: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy') && github.event.pull_request.head.repo.full_name == github.repository)) && 'opengame-ci-npm' || 'opengame-ci-public' }}
       deployment: false
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
     steps:
       - name: Record job start
         id: timing
@@ -334,7 +334,7 @@ jobs:
       matrix:
         shard: [1, 2]
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 15 }}
     steps:
       - name: Record job start
         id: timing
@@ -375,7 +375,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime"]' || '["runtime","rendering","transcript","export"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 40 }}
     defaults:
       run:
         shell: bash
@@ -452,8 +452,14 @@ jobs:
         run: *ci-install
       - name: Build regression inputs
         run: |
-          npm run build:studio
-          npm run build:tracking
+          npm run build:studio &
+          studio_pid=$!
+          npm run build:tracking &
+          tracking_pid=$!
+          status=0
+          wait "$studio_pid" || status=1
+          wait "$tracking_pid" || status=1
+          exit "$status"
       - name: Cross-tab account cache browser regression
         if: matrix.suite == 'runtime'
         run: node --test tests/account-cache-cross-tab-browser.mjs
@@ -470,29 +476,25 @@ jobs:
       - name: OpenGame runtime regression
         if: matrix.suite == 'runtime'
         run: |
-          node --test --test-concurrency=4 \
+          node --test --test-concurrency=6 \
+            tests/provider-settings.test.ts tests/original-remake.test.ts tests/game-template-catalog-search.test.ts tests/game-skill-fusion-e2e.test.ts tests/design-verify-and-export.test.ts tests/game-playtest-reliability.test.ts tests/asset-library.test.ts tests/byok.test.ts \
             tests/onboarding-selection.test.ts tests/mcp-template-recommendations.test.ts tests/template-cards-ui.test.ts \
             tests/install.test.ts tests/native-runtime.test.ts tests/source-install.test.ts tests/source-update.test.ts \
             tests/bootstrap.test.ts tests/inline-onboarding.test.ts tests/inline-storyboard.test.ts \
             tests/onboarding-workspace.test.ts tests/source-marketplace.test.ts \
-            tests/byok.test.ts tests/transcription.test.ts tests/transcription-transport.test.ts tests/generation-options.test.ts tests/asset-library.test.ts \
+            tests/transcription.test.ts tests/transcription-transport.test.ts tests/generation-options.test.ts \
             tests/gateway.test.ts tests/capability-center.test.ts tests/3d-dynamic-routing-and-budget-guard.test.ts tests/media-wait-timeout-policy.test.ts tests/mcp-onboarding.test.ts tests/media-use.test.ts tests/product-identity.test.ts \
-            tests/provider-settings.test.ts tests/local-agents.test.ts tests/agent-cmd-shim.test.ts tests/host-default-agent.test.ts tests/agent-runtimes.test.ts tests/super-agent-adapters.test.ts \
+            tests/local-agents.test.ts tests/agent-cmd-shim.test.ts tests/host-default-agent.test.ts tests/agent-runtimes.test.ts tests/super-agent-adapters.test.ts \
             tests/web-publish.test.ts tests/publish-approval.test.ts tests/game-publish-bundler.test.ts tests/content-batch.test.ts tests/design-deploy.test.ts tests/e2e-deploy-game-chain.test.ts tests/mcp-http.test.ts tests/mcp-http-authorization.test.ts \
-            tests/wechat-minigame.test.ts tests/original-remake.test.ts tests/game-community.test.ts tests/game-community-mcp.test.ts tests/local-game-preview.test.ts tests/preview-bridge.test.ts tests/game-playtest-reliability.test.ts tests/visual-self-verification.test.ts tests/game-tuning.test.ts tests/game-mechanics.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-compiled-template-and-gates.test.ts tests/game-asset-manifest-and-preservation.test.ts tests/workspace-json-preview.test.ts \
+            tests/wechat-minigame.test.ts tests/game-community.test.ts tests/game-community-mcp.test.ts tests/local-game-preview.test.ts tests/preview-bridge.test.ts tests/visual-self-verification.test.ts tests/game-tuning.test.ts tests/game-mechanics.test.ts tests/game-compiled-template-and-gates.test.ts tests/game-asset-manifest-and-preservation.test.ts tests/workspace-json-preview.test.ts \
             tests/model-catalog.test.ts tests/model-catalog-pagination.test.ts tests/catalog-download-guide.test.ts tests/prop-kit-skill.test.ts \
             tests/performance-lifecycle.test.ts tests/triggers.test.ts tests/mcp-registry.test.ts tests/public-names.test.ts tests/mcp-runtime.test.ts \
             tests/mcp-upgrade.test.ts tests/preview.test.ts tests/editor-urls.test.ts tests/workspace-studio.test.ts tests/preview-fonts.test.ts \
             tests/studio-render-attempts.test.ts tests/sync.test.ts tests/phase1.test.ts tests/project-archive.test.ts tests/project-management.test.ts \
-            tests/design-catalog.test.ts tests/design-mcp.test.ts tests/design-import-asset.test.ts tests/design-verify-and-export.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/scenario-runs.test.ts \
+            tests/design-catalog.test.ts tests/design-mcp.test.ts tests/design-import-asset.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/scenario-runs.test.ts \
             tests/scenario-bundle.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
             tests/webmcp.test.ts tests/preview-handoff.test.ts tests/adapters.test.ts tests/template-delivery.test.ts tests/library-install.test.mjs \
-            tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts tests/game-template-catalog-search.test.ts \
-            tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
-            tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
-            tests/cloud-game-tools.test.ts tests/cloud-game-trailer.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts \
-            tests/cloud/mcp-http.test.ts tests/cloud/mcp-handbook.test.ts tests/cloud/cloud-eval-harness.test.ts \
-            tests/cloud/prism-pinned-cache.test.ts tests/cloud/metrics.test.ts \
+            tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/fuzzy-search.test.ts \
             tests/inline-video.test.ts tests/extension-boundary.test.ts tests/connections.test.ts tests/readme-resources.test.ts \
             tests/motion-design-remix.test.ts tests/motion-package.test.ts tests/account-quota.test.ts tests/explore-preview.test.ts \
             tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/opendesign-kernel-e2e.test.ts tests/kernel-v2-game-parity.test.ts \
@@ -520,8 +522,14 @@ jobs:
       - name: OpenGame read ownership
         if: matrix.suite == 'runtime'
         run: |
-          node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts
-          node --test --test-concurrency=4 tests/cloud-remix-roundtrip.test.ts tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts
+          node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts &
+          api_pid=$!
+          node --test --test-concurrency=4 tests/cloud-remix-roundtrip.test.ts tests/cloud/game-search.test.ts tests/cloud/game-play.test.ts tests/cloud/game-interactions.test.ts tests/cloud/catalog-cas.test.ts tests/cloud/assets-cas.test.ts &
+          cas_pid=$!
+          status=0
+          wait "$api_pid" || status=1
+          wait "$cas_pid" || status=1
+          exit "$status"
       - name: Local workspace read ownership
         if: matrix.suite == 'runtime'
         run: |
@@ -588,7 +596,7 @@ jobs:
     if: (needs.policy.outputs.full == 'true') && ((github.event_name == 'push' && github.ref == 'refs/heads/cloud/main') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'cloud/main'))
     environment: *ci-environment
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 20 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 20 }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -624,8 +632,14 @@ jobs:
         run: *ci-install
       - name: Build regression inputs
         run: |
-          npm run build:studio
-          npm run build:tracking
+          npm run build:studio &
+          studio_pid=$!
+          npm run build:tracking &
+          tracking_pid=$!
+          status=0
+          wait "$studio_pid" || status=1
+          wait "$tracking_pid" || status=1
+          exit "$status"
       - name: Cache apt archives for FFmpeg
         uses: actions/cache@v4
         with:
@@ -662,6 +676,18 @@ jobs:
         run: |
           npm run db:migrate
           npm run test:cloud
+      - name: Run cloud unit and pilot regressions
+        env:
+          APP_TELEMETRY: '0'
+          HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
+          HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
+        run: |
+          node --test --test-concurrency=6 \
+            tests/cloud-pilot-send.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
+            tests/cloud-game-shelf.test.ts tests/cloud-design-shelf.test.ts tests/cloud-pilot-progress.test.ts tests/cloud-pilot-control.test.ts tests/cloud-pilot-metrics.test.ts tests/cloud-attachments.test.ts tests/cloud-eval-archive.test.ts \
+            tests/cloud-game-tools.test.ts tests/cloud-game-trailer.test.ts tests/external-game-projects.test.ts tests/cloud-game-analytics-relay.test.ts tests/cloud/mcp-pilot-turn.test.ts tests/upload-cloud-skills.test.ts tests/agent-turn-context.test.ts \
+            tests/cloud/mcp-http.test.ts tests/cloud/mcp-handbook.test.ts tests/cloud/cloud-eval-harness.test.ts \
+            tests/cloud/prism-pinned-cache.test.ts tests/cloud/metrics.test.ts
       - name: Write CI timing summary and enforce PR budget
         if: always()
         env:

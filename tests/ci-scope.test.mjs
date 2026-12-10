@@ -219,12 +219,14 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studioStep.includes('npm run test:studio -- --maxWorkers=2 --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
-  // Enforce the 10-minute PR budget guardrail across every PR validation lane.
-  assert(policy.includes('timeout-minutes: 5'));
+  // Enforce the 10-minute PR budget guardrail across every PR validation lane (job timeout sits 2m above the PR budget so ci-timing can report the overrun).
+  assert(policy.includes('timeout-minutes: 7'));
+  assert(policy.includes("PR_BUDGET_SECONDS: '300'"));
   assert(policy.includes('node .github/scripts/ci-timing.mjs'));
   for (const job of ['checks', 'studio', 'distribution', 'cloud']) {
     const lane = jobBody(ci, job);
-    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || "), `${job} missing 10m PR timeout`);
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
+    assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
     assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
   }
   assert(!checks.includes('fetch-depth: 0'), 'checks only compares HEAD^1 and HEAD^2');
