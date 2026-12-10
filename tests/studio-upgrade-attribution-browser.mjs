@@ -94,8 +94,9 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
       return json({});
     });
     const page = await context.newPage();
-    await page.clock.setFixedTime(new Date('2026-12-09T12:00:00Z'));
-    await page.goto(origin + '/explore?od_bf_seen=1&' + incoming + '&access_token=not-attribution&unknown=not-attribution');
+    // Use a date inside the Year-End campaign window.
+    await page.clock.setFixedTime(new Date('2026-12-11T12:00:00Z'));
+    await page.goto(origin + '/explore?' + incoming + '&access_token=not-attribution&unknown=not-attribution');
     // Explore currently uses the full-width campaign hero. The workspace rail
     // and top campaign banner are mounted on the Agent workspace.
     const hero = page.locator('a[href*="od_entry_source=explore_bf_hero"]').first();
@@ -105,8 +106,10 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     const sidebar = page.locator('a[data-layout="sidebar"]');
     const banner = page.locator('a[href*="od_entry_source=bf_banner"]').first();
     await sidebar.waitFor({ timeout: 15000 });
-    await banner.waitFor();
     assertAttribution(await sidebar.getAttribute('href'), origin);
+    // The Year-End banner replaces the upgrade card when the workspace rail is collapsed.
+    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+    await banner.waitFor();
     assertAttribution(await banner.getAttribute('href'), origin);
 
     // A direct settings navigation removes the query and reloads the app.

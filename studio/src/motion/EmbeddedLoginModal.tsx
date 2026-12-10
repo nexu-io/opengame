@@ -1,15 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
+import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
 import { clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
-import { EmbeddedAuthFormFallback, type AuthProviders, type EmbeddedAuthTransport } from './EmbeddedAuthFormFallback';
+import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from '@powerformer-internal/auth-ui';
+import '@powerformer-internal/auth-ui/styles.css';
+import { AuthRightShowcase } from '@powerformer-internal/auth-ui/showcase';
+import { useShownStudioTheme } from '../utils/studioTheme';
 import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
+import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import './EmbeddedLoginModal.css';
 
-type Begin = AuthProviders & { attemptId: string; embeddedEmailEnabled: boolean };
+type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
 type Start = { kind: 'password' | 'register' | 'set_password' };
 type Verify = { stage: 'profile'; needsName: boolean };
 
@@ -29,14 +35,25 @@ async function request<T>(action: string, body: object = {}, attemptId?: string)
   return data as T;
 }
 
+const showcaseQuery = '(min-width: 960px)';
+
 const completeGoogleAttempt = (action: 'cancel' | 'finish', challengeId: string | null) => challengeId
   ? fetch(`/auth/one-tap/${action}`, { method: 'POST', credentials: 'same-origin', headers: { 'x-one-tap-challenge': challengeId }, keepalive: true, signal: AbortSignal.timeout(3000) }).catch(() => undefined)
   : Promise.resolve(undefined);
 
 export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const { locale, t } = useI18n();
+  const theme = useShownStudioTheme();
   const { account, error: accountError } = useAccountSummary();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [showcaseVisible, setShowcaseVisible] = useState(() => window.matchMedia?.(showcaseQuery).matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.(showcaseQuery);
+    if (!query) return;
+    const update = () => setShowcaseVisible(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const [configuration, setConfiguration] = useState<Begin | null>(null);
   const [failed, setFailed] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
@@ -137,7 +154,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (closed.current) return;
     (props.onCompleted ?? props.onClose)();
   };
-  const transport: EmbeddedAuthTransport = {
+  const transport: EmbeddedAuthFormProps['transport'] = {
     start: async ({ email, locale: language, turnstileToken, flowId }) => {
       setEmailStarted(true);
       await completeGoogleAttempt('cancel', googleChallenge.current);
@@ -150,37 +167,49 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     password: ({ password, turnstileToken }) => request('password', { password, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!),
   };
   if (!props.open) return null;
-  return <dialog ref={dialog} className="om-dialog om-embedded-auth" aria-labelledby="om-embedded-auth-title"
+  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+    data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="om-embedded-auth-heading">
-      <Button type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} onClick={close}>×</Button>
-      <h1 id="om-embedded-auth-title">{t('Welcome to OpenDesign')}</h1>
-      <p className="om-muted">{t('Turn your ideas into designs.')}</p>
+    <div className="om-embedded-auth-layout">
+      <div className="om-embedded-auth-form-pane">
+        <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
+        {(!configuration || redirecting) && <div className="om-embedded-auth-heading">
+          <h1>{t('Welcome to OpenDesign')}</h1>
+          <p className="om-muted">{t('Turn your ideas into designs.')}</p>
+        </div>}
+        {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
+        {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
+        {failed && !redirecting && <>
+          <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
+          <Button variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
+        </>}
+        {configuration && !redirecting && <EmbeddedAuthForm key={attemptVersion} locale={locale} providers={{
+          ...configuration,
+          // Match hosted provider order without hiding or inventing configured methods.
+          providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
+            configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
+        }} transport={transport}
+          renderChallenge={challenge => <EmbeddedTurnstile {...challenge} theme={theme} />}
+          onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
+          hostedRecoveryLabel={t('Continue on OpenDesign')} showReturnNotice compactEmailPlaceholder={!showcaseVisible}
+          hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
+          onRestart={() => { setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
+          redirectProviders={['google', 'github', 'apple']} termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
+          hideGoogleFallback={googleReady && !googleError && !emailStarted}
+          renderGoogle={!emailStarted && supportsFedCM && <>
+            {!googleError && <div className="om-embedded-auth-google" ref={setGoogleNode} />}
+            {googleReady && !googleError && <p className="sr-only">{t('Google may open an account selection or provider window.')}</p>}
+            {googleError && <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>}
+          </>} />}
+        {configuration?.providers.includes('google') && googleNode && supportsFedCM && !googleError && !emailStarted && !redirecting && <MotionGoogleOneTap
+          account={account} accountError={accountError} bfBannerVisible={false} stayOnPage explicitButton={googleNode}
+          onChallengeReady={challengeId => { googleChallenge.current = challengeId; }} onButtonReady={() => setGoogleReady(true)}
+          refreshAccount={async () => {}} onSuccess={async () => { try { await authenticated(); } catch { setGoogleError(true); } }}
+          onError={() => setGoogleError(true)} locale={locale} />}
+      </div>
+      {showcaseVisible && <div className="om-embedded-auth-showcase">
+        <AuthRightShowcase theme={theme} locale={locale} initialSlide={1} />
+      </div>}
     </div>
-    {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
-    {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
-    {failed && !redirecting && <>
-      <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
-      <Button variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
-    </>}
-    {configuration && !redirecting && !configuration.embeddedEmailEnabled && configuration.providers.includes('email') && <p className="om-muted">{t('Email sign-in continues on OpenDesign.')}</p>}
-    {configuration && !redirecting && <EmbeddedAuthFormFallback key={attemptVersion} locale={locale} providers={{
-      ...configuration,
-      providers: configuration.embeddedEmailEnabled ? configuration.providers : configuration.providers.filter(provider => provider !== 'email'),
-    }} transport={transport}
-      onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
-      onRestart={() => { setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
-      redirectProviders={['google', 'github', 'apple']} termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
-      hideGoogleFallback={googleReady && !googleError && !emailStarted}
-      renderGoogle={!emailStarted && supportsFedCM && <>
-        {!googleError && <div className="om-embedded-auth-google" ref={setGoogleNode} />}
-        {googleReady && !googleError && <p className="om-muted">{t('Google may open an account selection or provider window.')}</p>}
-        {googleError && <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>}
-      </>} />}
-    {configuration?.providers.includes('google') && googleNode && supportsFedCM && !googleError && !emailStarted && !redirecting && <MotionGoogleOneTap
-      account={account} accountError={accountError} bfBannerVisible={false} stayOnPage explicitButton={googleNode}
-      onChallengeReady={challengeId => { googleChallenge.current = challengeId; }} onButtonReady={() => setGoogleReady(true)}
-      refreshAccount={async () => {}} onSuccess={async () => { try { await authenticated(); } catch { setGoogleError(true); } }}
-      onError={() => setGoogleError(true)} locale={locale} />}
   </dialog>;
 }

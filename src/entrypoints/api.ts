@@ -444,16 +444,19 @@ export function buildStudioDocumentSecurityHeaders(
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
     enforce?: boolean;
+    embeddedAuth?: boolean;
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
+  const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const frameSrc = uniqueSources([
     "'self'",
     'blob:',
     'https://accounts.google.com/gsi/',
+    challengeOrigin,
     preview,
     ...DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS,
     ...extraFrames,
@@ -463,6 +466,7 @@ export function buildStudioDocumentSecurityHeaders(
     // Model previews fetch locally created, same-origin blob URLs for validated GLB assets.
     'blob:',
     'https://accounts.google.com/gsi/',
+    challengeOrigin,
     'http://127.0.0.1:*',
     'http://localhost:*',
     'https:',
@@ -480,7 +484,7 @@ export function buildStudioDocumentSecurityHeaders(
       // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
       // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
       // Local model-viewer Draco/Basis decoders require Wasm compilation, not JavaScript eval.
-      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://static.cloudflareinsights.com/beacon.min.js https://static.cloudflareinsights.com/beacon.min.js/",
+      `script-src ${uniqueSources(["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://accounts.google.com/gsi/client', 'https://static.cloudflareinsights.com/beacon.min.js', 'https://static.cloudflareinsights.com/beacon.min.js/', challengeOrigin])}`,
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
       `frame-src ${frameSrc}`,
       `connect-src ${connectSrc}`,
@@ -4213,6 +4217,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     enforce: config.STUDIO_CSP_ENFORCE,
+    embeddedAuth: embeddedAuthConfigured(config),
   });
   const corsAllowedOrigins = resolveApiCorsAllowedOrigins(config);
   const corsAllowedOriginSet = new Set(corsAllowedOrigins);

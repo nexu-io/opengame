@@ -45,7 +45,7 @@ export async function revokeEmbeddedAttempt(cache: AuthKeyValueCache | undefined
 
 const email = z.email().max(254);
 const locale = z.string().max(32).optional();
-const turnstileToken = z.string().min(1).max(4096).optional();
+const turnstileToken = z.string().min(1).max(2048).optional();
 const password = z.string().min(1).max(128);
 const schemas = {
   start: z.strictObject({ email, locale, turnstileToken }),
@@ -59,7 +59,7 @@ type Action = keyof typeof schemas;
 
 const providersSchema = z.object({
   providers: z.array(z.enum(['email', 'google', 'github', 'apple'])),
-  turnstile: z.object({ enabled: z.boolean(), siteKey: z.string().optional() }),
+  turnstile: z.object({ enabled: z.boolean(), siteKey: z.string().trim().optional() }),
   googleOneTapClientId: z.string().nullable().optional(),
 });
 const flowSchema = z.object({
@@ -206,14 +206,16 @@ export function createEmbeddedAuthRoutes(options: {
     const providers = await client.request('providers', {
       expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp,
     }, {}, providersSchema);
-    // Turnstile-enabled deployments stay on hosted AMR login until the existing CSP and
-    // approved challenge origin have passed the separate security gate.
-    if (providers.providers.includes('email') && !providers.turnstile.enabled) {
+    // The registered AMR service remains the only challenge verifier. Do not
+    // create a native attempt if a required widget cannot be rendered.
+    const embeddedEmailEnabled = providers.providers.includes('email') &&
+      (!providers.turnstile.enabled || Boolean(providers.turnstile.siteKey?.trim()));
+    if (embeddedEmailEnabled) {
       await save(hash, state);
       await cache.set(ownershipKey(hash), state.attemptId, TTL_SEC);
       c.header('Set-Cookie', serializeCookie(COOKIE, binding, cookieOptions));
     }
-    return c.json({ ...providers, attemptId: state.attemptId, embeddedEmailEnabled: providers.providers.includes('email') && !providers.turnstile.enabled });
+    return c.json({ ...providers, attemptId: state.attemptId, embeddedEmailEnabled });
   });
   app.post('/cancel', async (c) => {
     const cookies = parseCookies(c.req.header('cookie'));

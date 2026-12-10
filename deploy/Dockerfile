@@ -9,10 +9,11 @@ COPY package.json package-lock.json ./
 RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY \
     --mount=type=secret,id=warp_pilot,target=/run/warp-npm/pilot-sdk.tgz \
     --mount=type=secret,id=warp_shelf,target=/run/warp-npm/shelf-sdk.tgz \
+    --mount=type=secret,id=warp_auth_ui,target=/run/warp-npm/auth-ui.tgz \
     --mount=type=cache,target=/root/.npm \
     --mount=type=bind,source=scripts/cloud-npm-ci.sh,target=/cloud-npm-ci.sh \
     --mount=type=bind,source=scripts/warp-npm-ci.mjs,target=/warp-npm-ci.mjs \
-    if [ -f /run/warp-npm/pilot-sdk.tgz ] || [ -f /run/warp-npm/shelf-sdk.tgz ]; then \
+    if [ -f /run/warp-npm/pilot-sdk.tgz ] || [ -f /run/warp-npm/shelf-sdk.tgz ] || [ -f /run/warp-npm/auth-ui.tgz ]; then \
       WARP_NPM_BUILD_DIR=/run/warp-npm node /warp-npm-ci.mjs --omit-lockfile-registry-resolved; \
     else \
       sh /cloud-npm-ci.sh; \
@@ -31,10 +32,11 @@ COPY package.json package-lock.json ./
 RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY \
     --mount=type=secret,id=warp_pilot,target=/run/warp-npm/pilot-sdk.tgz \
     --mount=type=secret,id=warp_shelf,target=/run/warp-npm/shelf-sdk.tgz \
+    --mount=type=secret,id=warp_auth_ui,target=/run/warp-npm/auth-ui.tgz \
     --mount=type=cache,target=/root/.npm \
     --mount=type=bind,source=scripts/cloud-npm-ci.sh,target=/cloud-npm-ci.sh \
     --mount=type=bind,source=scripts/warp-npm-ci.mjs,target=/warp-npm-ci.mjs \
-    if [ -f /run/warp-npm/pilot-sdk.tgz ] || [ -f /run/warp-npm/shelf-sdk.tgz ]; then \
+    if [ -f /run/warp-npm/pilot-sdk.tgz ] || [ -f /run/warp-npm/shelf-sdk.tgz ] || [ -f /run/warp-npm/auth-ui.tgz ]; then \
       WARP_NPM_BUILD_DIR=/run/warp-npm node /warp-npm-ci.mjs --omit-lockfile-registry-resolved --omit=dev; \
     else \
       sh /cloud-npm-ci.sh --omit=dev; \
