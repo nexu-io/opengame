@@ -25,7 +25,7 @@ import { verificationBinaries } from '../scripts/verify-export.ts';
 import { startServer } from '../server.ts';
 import { AGENT_RUNTIMES_API } from '../shared/agent-runtimes.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 
 function fakePosixUserPath(user: string, ...segments: string[]): string {
   return path.posix.join('/', 'Users', user, ...segments);
@@ -878,13 +878,10 @@ test('openmotion_assets_use(action="read") keeps inputImage content items on bri
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 80; i += 1) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
-      finalChat = ((await poll.json()) as any).conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`)).json()) as any).conversation,
+      snap => snap.state === 'idle' || snap.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(bridgeReadResponse?.result?.success, true);
@@ -1450,13 +1447,10 @@ test('startAgentBridge routes Codex turns through managed isolated CODEX_HOME an
     });
     assert.equal(startTurn.status, 200);
 
-    let finalChat: any;
-    for (let i = 0; i < 80; i += 1) {
-      const poll = await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`);
-      finalChat = ((await poll.json()) as any).conversation;
-      if (finalChat.state === 'idle' || finalChat.state === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    const finalChat = await pollUntil(
+      async () => ((await (await fetch(`${origin}${SUPER_AGENT_API}/chats/${createdChat.id}`)).json()) as any).conversation,
+      snap => snap.state === 'idle' || snap.state === 'failed',
+    );
 
     assert.equal(finalChat.state, 'idle');
     const expectedManagedHome = path.join(bridgeConfigDir, 'super-agent', 'codex-home');

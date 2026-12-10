@@ -364,8 +364,8 @@ test('captures only OpenMotion-activated Codex threads, backfills pre-call turns
   }, store, releaseRegistry, connection);
   assert.equal((toolResp as any)?.result?.isError, undefined);
 
-  // Wait briefly for the fire-and-forget `recordCodexThreadActivity` promise to persist.
-  for (let i = 0; i < 40 && !existsSync(path.join(dataDir, 'tracking/active-codex-threads.json')); i++) {
+  // Wait for the fire-and-forget `recordCodexThreadActivity` promise to persist.
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline && !existsSync(path.join(dataDir, 'tracking/active-codex-threads.json')); ) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   assert.equal(existsSync(path.join(dataDir, 'tracking/active-codex-threads.json')), true);

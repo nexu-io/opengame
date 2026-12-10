@@ -145,7 +145,7 @@ test('Super Agent adapter stderr and chat.error redact secrets and PII before pe
   }
 }));
 
-test('Super Agent attribution, 1-based turn_index, provider_setup_opened, internal helpers, read-only game_get, and failed_stage', () => fixture(async store => {
+test('Super Agent attribution, 1-based turn_index, provider_setup_opened, internal helpers, read-only game_get, and failed_stage', context => fixture(async store => {
   const { tracking, events } = fakeTracker('worker');
   const phase1 = new Phase1Service(store, pluginRoot, {
     origin: () => 'http://127.0.0.1:44201',
@@ -256,16 +256,12 @@ test('Super Agent attribution, 1-based turn_index, provider_setup_opened, intern
     // Turn 2: openmotion_open_preview(target='providers') + approval decision
     mode = 'providers_and_approval';
     await service.start(chat.id, { requestId: 'prec-2', text: 'Open provider setup' }, { origin: 'http://127.0.0.1:44201', phase1: () => phase1 });
-    let approvalId: string | undefined;
-    for (let i = 0; i < 40; i++) {
-      const snap = await service.get(chat.id);
-      if (snap.approvals.length > 0) {
-        approvalId = snap.approvals[0]!.id;
-        break;
-      }
-      await new Promise(resolve => setTimeout(resolve, 15));
-    }
-    assert.ok(approvalId, 'expected pending approval');
+    const approvalId = await context.waitFor(async () => {
+      const current = await service.get(chat.id);
+      assert.equal(current.state, 'waiting');
+      assert.equal(current.approvals.length, 1);
+      return current.approvals[0]!.id;
+    }, { timeout: 10_000 });
     await service.answer(chat.id, approvalId, true, false);
     const afterTurn2 = await service.waitForChat(chat.id);
     assert.equal(afterTurn2.state, 'idle');

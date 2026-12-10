@@ -26,7 +26,7 @@ import { createTracker, deviceContext, type PendingEvent, validProperties } from
 import { omEvents } from '../tracking/events.ts';
 import { previewTrackingContext } from '../tracking/host.ts';
 import { createPosthogSender, posthogCommonProperties } from '../tracking/node.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, pollUntil } from './fixtures.ts';
 import { transport } from './http.ts';
 
 const accountFixtureBinary = path.resolve(import.meta.dirname, 'fixtures/account-cli.mjs');
@@ -434,11 +434,7 @@ test('previewTrackingContext preserves /settings/providers tracking_context and 
     assert.equal(loginRes.status, 200);
     await mkdir(gateway.account.home, { recursive: true });
     await writeFile(path.join(gateway.account.home, 'authorize'), 'yes');
-    for (let i = 0; i < 40; i++) {
-      const summary = await gateway.account.summary();
-      if (summary.state === 'signed-in') break;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+    await pollUntil(() => gateway.account.summary(), summary => summary.state === 'signed-in');
     assert.equal((await gateway.account.summary()).state, 'signed-in');
     await tracking.flush();
     const signInEvent = events.find(event => event.event === 'account_sign_in_result');
