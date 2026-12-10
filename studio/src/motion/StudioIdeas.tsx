@@ -9,6 +9,8 @@ import { studioExamples, sceneLayout, type SceneExample } from './sceneShowcase'
 import { isHostedSkillMedia } from './skillCoverMedia';
 import { useSkillPreview } from './useSkillPreview';
 import { isXVideoUrl, xVideoDocument } from './xVideoEmbed';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import sofaCutout from './scene-art/sofa-cutout.webp';
 import sofaEdit from './scene-art/sofa-edit.webp';
 import sofaRelight from './scene-art/sofa-relight.webp';
@@ -437,7 +439,19 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
               className="om-video-preset-tab"
               aria-pressed={item.id === preset.id}
               data-active={item.id === preset.id || undefined}
-              onClick={() => setGuidePresetId(item.id)}
+              onClick={() => {
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    scene: 'video',
+                    area: 'studio_ideas',
+                    element: 'filter',
+                    option_value: sanitizeSnakeEnum(item.id),
+                  },
+                  { studio: 'motion', workType: 'motion' },
+                );
+                setGuidePresetId(item.id);
+              }}
             >
               <strong>{t(item.tabTitle)}</strong>
             </Button>
@@ -533,7 +547,19 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
                 <span className="om-step-output-vfx-tag">{t(preset.vfxTag)}</span>
               </div>
               <div className="om-step-output-bar">
-                <Button variant="plain" className="om-step-output-remix" onClick={() => onPrompt(t(preset.fullPrompt))}>
+                <Button variant="plain" className="om-step-output-remix" onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      scene: 'video',
+                      area: 'studio_ideas',
+                      element: 'remix_style',
+                      option_value: sanitizeSnakeEnum(preset.id),
+                    },
+                    { studio: 'motion', workType: 'motion' },
+                  );
+                  onPrompt(t(preset.fullPrompt));
+                }}>
                   <RemixIcon name="sparkling-fill" size={12} />
                   <span>{t('Remix this style')}</span>
                 </Button>
@@ -553,7 +579,19 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
           </div>
         </li>
       </ol>
-      <Button variant="plain" className="om-video-remix-bar" title={t(preset.fullPrompt)} onClick={() => onPrompt(t(preset.fullPrompt))}>
+      <Button variant="plain" className="om-video-remix-bar" title={t(preset.fullPrompt)} onClick={() => {
+        trackV2ElementClicked(
+          {
+            page: 'studio',
+            scene: 'video',
+            area: 'studio_ideas',
+            element: 'use_preset',
+            option_value: sanitizeSnakeEnum(preset.id),
+          },
+          { studio: 'motion', workType: 'motion' },
+        );
+        onPrompt(t(preset.fullPrompt));
+      }}>
         <span className="om-video-remix-fan" aria-hidden="true">
           <img src={videoVfxLiquid} alt="" />
           <img src={preset.poster} alt="" />
@@ -573,6 +611,24 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
   const designImage = destination.studio.id === 'design';
   const curatedDeck = designImage && scene.id === 'text-to-image';
   const canvas = sceneLayout(scene) === 'canvas';
+  const ideaV2Scene = scene.modality === 'image' ? 'image' as const : scene.modality === 'video' ? 'video' as const : 'audio' as const;
+  const ideaV2Ctx = {
+    studio: designImage ? ('design' as const) : ('motion' as const),
+    workType: designImage ? ('design' as const) : scene.modality === 'video' ? ('motion' as const) : ('other' as const),
+  };
+  const trackIdeaClick = (element: 'filter' | 'use_preset', position: number) => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: ideaV2Scene,
+        area: 'studio_ideas',
+        element,
+        position,
+        option_value: sanitizeSnakeEnum(scene.id),
+      },
+      ideaV2Ctx,
+    );
+  };
   return canvas ? <section className="om-canvas-ideas" data-curated={curatedDeck || undefined}>
     {curatedDeck && (
       <header className="om-canvas-head">
@@ -598,7 +654,11 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         aria-pressed={index === selected}
         data-current={index === selected}
         data-rel={curatedDeck ? String(rel) : undefined}
-        onClick={() => { setSelected(index); if (!designImage) onPrompt(t(item.prompt)); }}
+        onClick={() => {
+          setSelected(index);
+          trackIdeaClick(designImage ? 'filter' : 'use_preset', index + 1);
+          if (!designImage) onPrompt(t(item.prompt));
+        }}
       >
         <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
         {curatedItem && <>
@@ -624,12 +684,12 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
           <span className="om-canvas-prompt-badge">{t(idea.title)}</span>
           <span className="om-canvas-prompt-preview">{t(idea.prompt)}</span>
         </div>
-        <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
+        <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => { trackIdeaClick('use_preset', selected + 1); onPrompt(t(idea.prompt)); }}>
           <RemixIcon name="add-line" size={15} />{t('Use this example')}
         </Button>
       </div>
     ) : (
-      <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" aria-label={designImage ? undefined : t('Use prompt')} title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
+      <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" aria-label={designImage ? undefined : t('Use prompt')} title={t(idea.prompt)} onClick={() => { trackIdeaClick('use_preset', selected + 1); onPrompt(t(idea.prompt)); }}>
         <RemixIcon name="add-line" size={15} />{t(designImage ? 'Use this example' : idea.title)}
       </Button>
     )}
@@ -640,14 +700,14 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         : <ExampleMedia key={idea.title} example={idea} enabled={active} videoGuide={destination.studio.id === 'cinema' && scene.modality === 'video'} />}
     </div>
     {options.length > 1 && <div className="om-scene-hero-examples" role="group" aria-label={t('Try an idea')}>{options.map((item, index) =>
-      <Button variant="plain" key={item.title} aria-label={t(item.title)} aria-pressed={index === selected} onClick={() => setSelected(index)}>
+      <Button variant="plain" key={item.title} aria-label={t(item.title)} aria-pressed={index === selected} onClick={() => { trackIdeaClick('filter', index + 1); setSelected(index); }}>
         <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
       </Button>)}</div>}
     <div className="om-guide-heading">
       <h2 className="om-title">{t(idea.title)}</h2>
       {scene.id !== 'speech' && <p className="om-muted">{t(idea.prompt)}</p>}
     </div>
-    <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
+    <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => { trackIdeaClick('use_preset', selected + 1); onPrompt(t(idea.prompt)); }}>
       <RemixIcon name="add-line" size={15} />{t('Use this example')}
     </Button>
   </section>;

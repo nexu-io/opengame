@@ -202,6 +202,7 @@ export interface OAuthAuthCodeRecord {
 export interface OAuthTokenRecord {
   id: string;
   clientId: string;
+  clientName?: string | null;
   userId: string;
   workspaceId: string;
   accessTokenHash: string;
@@ -907,7 +908,11 @@ export class InMemoryAuthStore implements AuthStore {
         !t.revokedAt &&
         t.accessExpiresAt.getTime() > now
       ) {
-        return t;
+        const client = this.oauthClients.get(t.clientId);
+        return {
+          ...t,
+          clientName: client?.clientName ?? null,
+        };
       }
     }
     return null;
@@ -1761,8 +1766,12 @@ export function createPgAuthStore(db: Database): AuthStore {
     async findActiveOAuthTokenByAccessHash(accessTokenHash) {
       const now = new Date();
       const [row] = await db
-        .select()
+        .select({
+          token: oauthTokens,
+          clientName: oauthClients.clientName,
+        })
         .from(oauthTokens)
+        .leftJoin(oauthClients, eq(oauthTokens.clientId, oauthClients.clientId))
         .where(
           and(
             eq(oauthTokens.accessTokenHash, accessTokenHash),
@@ -1771,7 +1780,11 @@ export function createPgAuthStore(db: Database): AuthStore {
           ),
         )
         .limit(1);
-      return row ?? null;
+      if (!row) return null;
+      return {
+        ...row.token,
+        clientName: row.clientName ?? null,
+      };
     },
 
     async findActiveOAuthTokenByRefreshHash(refreshTokenHash) {

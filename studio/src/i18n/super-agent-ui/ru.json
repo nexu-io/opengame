@@ -1424,5 +1424,13 @@
   "Running workspace command…": "Выполнение команды…",
   "{count} commands": "Команд: {count}",
   "Ran studio action ({action})": "Действие студии выполнено ({action})",
-  "Ran automation ({kind})": "Автоматизация выполнена ({kind})"
+  "Ran automation ({kind})": "Автоматизация выполнена ({kind})",
+  "Export PNG": "Экспорт PNG",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "Опишите рекламный постер, ключевой визуал или макет карточки для соцсетей, который хотите создать…",
+  "Product launch vertical poster": "Вертикальный постер запуска продукта",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "Создайте вертикальный постер запуска 3:4 с выразительной журнальной типографикой, контрастным ключевым визуалом и понятными деталями события.",
+  "Social editorial cover card": "Редакционная обложка для соцсетей",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "Создайте удобную для публикации карточку-обложку для соцсетей с чётким заголовком, структурированными акцентами и чистыми безопасными полями.",
+  "Exhibition & event key visual": "Ключевой визуал выставки и события",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Создайте готовый к печати выставочный постер с геометрической сеточной композицией, датой/местом проведения и выразительным цветовым контрастом."
 }

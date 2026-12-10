@@ -34,8 +34,10 @@ import { idempotencyReceipts, jobs } from '../db/schema/jobs.ts';
 import {
   projectFiles,
   projectVersionFiles,
+  projectVersions,
 } from '../db/schema/project-files.ts';
 import { projects } from '../db/schema/projects.ts';
+import { libraryCopyName } from '../contracts/jobs.ts';
 import type { QueueService } from '../infra/queues.ts';
 import { projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
@@ -473,7 +475,13 @@ export function validatePublicImportUrl(raw: unknown): string {
   return normalized;
 }
 
-type LibraryVersionRow = typeof assetVersions.$inferSelect & { generationMode: string | null };
+type LibraryVersionRow = typeof assetVersions.$inferSelect & {
+  generationMode: string | null;
+  /** For `render` versions: the export the video came from, its project's title and the rendered version number. */
+  exportJobId?: string | null;
+  sourceProjectTitle?: string | null;
+  sourceProjectVersionNumber?: number | null;
+};
 
 /**
  * Remembers deleted versions that point at Shelf files, so indexing does not bring a deleted game asset back until
@@ -512,6 +520,17 @@ function toAssetVersionDto(row: LibraryVersionRow, modality: AssetModality): Ass
     filename: row.filename,
     ...(row.displayName ? { name: row.displayName } : {}),
     ...(row.sourceGameId ? { game: { id: row.sourceGameId, title: row.sourceGameTitle ?? row.sourceGameId } } : {}),
+    ...(row.sourceProjectId && row.sourceProjectVersionId
+      ? {
+          project: {
+            id: row.sourceProjectId,
+            versionId: row.sourceProjectVersionId,
+            ...(row.exportJobId ? { exportJobId: row.exportJobId } : {}),
+            ...(row.sourceProjectTitle ? { title: row.sourceProjectTitle } : {}),
+            ...(typeof row.sourceProjectVersionNumber === 'number' ? { versionNumber: row.sourceProjectVersionNumber } : {}),
+          },
+        }
+      : {}),
     mimeType: row.mimeType,
     bytes: Number(row.sizeBytes),
     sha256: row.sha256,
@@ -875,6 +894,18 @@ export class AssetLibraryService {
               ts,
             };
             await this.eventBus.publish(projectChannel(ctx.workspaceId, targetProjectId), historyEvt).catch(() => {});
+          }
+          // An instant upload skips the media worker, so queue its library copy here (OPEND-6773). The project file
+          // is committed either way; the copy job probes the bytes and skips anything that is not media.
+          if (/^(image|video|audio)\//.test(blob.mimeType || mimeType)) {
+            await this.queues
+              .enqueueMediaIngest('library_copy', {
+                workspaceId: ctx.workspaceId,
+                sha256: blob.sha256,
+                sourceId: uploadId,
+                name: libraryCopyName(filename),
+              })
+              .catch(() => {});
           }
 
           return {
@@ -1754,9 +1785,17 @@ export class AssetLibraryService {
     return this.db.select({
       ...getTableColumns(assetVersions),
       generationMode: sql<string | null>`${jobs.inputPayload} ->> 'mode'`,
+      exportJobId: sql<string | null>`${jobs.inputPayload} ->> 'exportJobId'`,
+      sourceProjectTitle: projects.title,
+      sourceProjectVersionNumber: projectVersions.versionNumber,
     })
       .from(assetVersions)
       .leftJoin(jobs, and(eq(jobs.id, assetVersions.jobId), eq(jobs.workspaceId, assetVersions.workspaceId)))
+      .leftJoin(projects, and(eq(projects.id, assetVersions.sourceProjectId), eq(projects.workspaceId, assetVersions.workspaceId)))
+      .leftJoin(projectVersions, and(
+        eq(projectVersions.id, assetVersions.sourceProjectVersionId),
+        eq(projectVersions.workspaceId, assetVersions.workspaceId),
+      ))
       .where(and(eq(assetVersions.workspaceId, workspaceId), inArray(assetVersions.assetId, assetIds)));
   }
 
@@ -1770,7 +1809,7 @@ export class AssetLibraryService {
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new CloudError('INVALID_ARGUMENT', 'Invalid asset pagination parameters', { status: 400 });
     }
-    if (input.source && input.source !== 'upload' && input.source !== 'generated' && input.source !== 'game') {
+    if (input.source && !['upload', 'generated', 'game', 'render'].includes(input.source)) {
       throw new CloudError('INVALID_ARGUMENT', 'Invalid source filter', { status: 400 });
     }
     if (input.audioKind !== undefined && !isAudioKind(input.audioKind)) {
@@ -1840,7 +1879,7 @@ export class AssetLibraryService {
           if (exactFilenameQuery) {
             if (!matchesExactAssetFilename(asset, rows, needle)) return false;
           } else {
-            const haystack = `${asset.name} ${rows.map((row) => `${searchableVersionFilename(row) ?? ''} ${row.displayName ?? ''} ${row.prompt ?? ''} ${row.model ?? ''} ${row.sourceGameId ? (row.sourceGameTitle ?? row.sourceGameId) : ''}`).join(' ')}`.normalize('NFC').toLowerCase();
+            const haystack = `${asset.name} ${rows.map((row) => `${searchableVersionFilename(row) ?? ''} ${row.displayName ?? ''} ${row.prompt ?? ''} ${row.model ?? ''} ${row.sourceGameId ? (row.sourceGameTitle ?? row.sourceGameId) : ''} ${row.sourceProjectTitle ?? ''}`).join(' ')}`.normalize('NFC').toLowerCase();
             if (!haystack.includes(needle)) return false;
           }
         }

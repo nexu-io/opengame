@@ -126,6 +126,7 @@ import {
   submitSuperAgentFeedback,
   subscribeSuperAgentChat,
   superAgentSessionExportUrl,
+  switchSuperAgentChatModel,
   updateSuperAgentChat,
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
@@ -794,6 +795,7 @@ export function SuperAgentWorkspace({
   const [draftSeed, setDraftSeed] = useState<{
     id: number;
     text: string;
+    requestId?: string;
     gameBriefRequestId?: string;
     remix?: boolean;
     hiddenInstructions?: string;
@@ -828,6 +830,9 @@ export function SuperAgentWorkspace({
       : { engine: 'antigravity', model: 'default', reasoning: 'default' },
   );
   const userPickedEngineRef = useRef(false);
+  const [switchingModelChatId, setSwitchingModelChatId] = useState<string | null>(null);
+  const switchingModelRef = useRef(false);
+  const modelSwitchSeqRef = useRef(0);
   // The cloud model the user last picked: undefined while loading, null when there is none (OPEND-6233).
   const [lastCloudModel, setLastCloudModel] = useState<string | null | undefined>(undefined);
   const lastCloudModelRequestedRef = useRef(false);
@@ -1352,6 +1357,7 @@ export function SuperAgentWorkspace({
         });
       }
     }
+    const prevChat = latestSnapshot.current;
     latestSnapshot.current = next;
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
@@ -1369,10 +1375,13 @@ export function SuperAgentWorkspace({
         model: next.model || 'default',
         reasoning: next.reasoning || 'default',
       });
-    } else if (next.runtimeId === PILOT_RUNTIME_ID && next.threadId && next.model && !userPickedEngineRef.current) {
-      // The first successful turn may have resolved a newer default than the picker displayed.
-      const model = next.model;
-      setSelection(previous => previous.model === model ? previous : { ...previous, model });
+    } else if (next.runtimeId === PILOT_RUNTIME_ID && next.model && !switchingModelRef.current) {
+      const serverModelChanged = prevChat?.id === next.id && Boolean(prevChat.model) && prevChat.model !== next.model;
+      if (serverModelChanged || (next.threadId && !userPickedEngineRef.current)) {
+        // Follow confirmed model changes (first turn default resolution or another tab switching models).
+        const model = next.model;
+        setSelection(previous => previous.model === model ? previous : { ...previous, model });
+      }
     }
 
     const { artifacts, replaced } = presentChatArtifacts(next.artifacts);
@@ -1769,6 +1778,7 @@ export function SuperAgentWorkspace({
     setDraftSeed({
       id: seq,
       text: payload.prompt,
+      ...(payload.requestId ? { requestId: payload.requestId } : {}),
       gameBriefRequestId: payload.gameBriefRequestId,
       ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
       ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
@@ -1840,9 +1850,10 @@ export function SuperAgentWorkspace({
     setLoadingChat(false);
     setLoadFailed(false);
     setAttachments([]);
-    setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game' });
-    if (chatId !== null || requestedMode !== 'game') {
-      onChatIdChange(null, false, 'game');
+    const resetMode: SuperAgentCreationModeId | null = isGameStudioRoute ? 'game' : null;
+    setDraftSeed({ id: ++handoffSeqRef.current, text: '', ...(resetMode ? { mode: resetMode } : {}) });
+    if (chatId !== null || requestedMode !== resetMode) {
+      onChatIdChange(null, false, resetMode);
     }
     if (sidebarAsDrawer) setSidebarOpen(false);
   };
@@ -1890,8 +1901,9 @@ export function SuperAgentWorkspace({
       unbindGamePublishChatIfActive(id);
       setConversations(prev => prev.filter(item => item.id !== id));
       if (chatId === id) {
-        setDraftSeed({ id: ++handoffSeqRef.current, text: '', mode: 'game' });
-        onChatIdChange(null, true, 'game');
+        const resetMode: SuperAgentCreationModeId | null = isGameStudioRoute ? 'game' : null;
+        setDraftSeed({ id: ++handoffSeqRef.current, text: '', ...(resetMode ? { mode: resetMode } : {}) });
+        onChatIdChange(null, true, resetMode);
       }
       showToast(t('Conversation deleted'), 'info', 'feedback');
     } catch (error) {
@@ -1913,6 +1925,78 @@ export function SuperAgentWorkspace({
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('Could not update approval mode'));
     }
+  };
+
+  const handleChangeSelection = (next: AgentSelection) => {
+    const cloudPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
+    if (!cloudPick || !activeChat) {
+      userPickedEngineRef.current = true;
+      if (cloudPick && next.model !== lastCloudModel) {
+        setLastCloudModel(next.model);
+        saveLastCloudModel(next.model);
+      }
+      setSelection(next);
+      return;
+    }
+
+    const currentModel = activeChat.model ?? selection.model;
+    if (next.model === currentModel && next.model === selection.model) {
+      userPickedEngineRef.current = true;
+      return;
+    }
+
+    const targetChatId = activeChat.id;
+    const previousSelection = selection;
+    const previousUserPicked = userPickedEngineRef.current;
+    const switchToken = ++modelSwitchSeqRef.current;
+    const isCurrentChat = () =>
+      modelSwitchSeqRef.current === switchToken
+      && (routedChatIdRef.current
+        ? routedChatIdRef.current === targetChatId
+        : latestSnapshot.current?.id === targetChatId);
+
+    userPickedEngineRef.current = true;
+    setSelection(next);
+    switchingModelRef.current = true;
+    setSwitchingModelChatId(targetChatId);
+
+    void (async () => {
+      try {
+        const result = await switchSuperAgentChatModel(targetChatId, next.model);
+        if (next.model !== lastCloudModel) {
+          setLastCloudModel(next.model);
+          saveLastCloudModel(next.model);
+        }
+        if (isCurrentChat()) {
+          if (!isStaleSuperAgentSnapshot(latestSnapshot.current, result.conversation)) {
+            applyChatSnapshot(result.conversation, false);
+          }
+          const confirmedModel = result.conversation.model || next.model;
+          setSelection(previous => (previous.model === confirmedModel ? previous : { ...previous, model: confirmedModel }));
+        } else if (upsertGlobalConversation) {
+          upsertGlobalConversation(result.conversation);
+        } else {
+          setConversations(prev => upsertChatSummary(prev, result.conversation));
+        }
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') {
+          refreshRuntimes();
+        }
+        if (isCurrentChat()) {
+          userPickedEngineRef.current = previousUserPicked;
+          const fallbackModel = latestSnapshot.current?.id === targetChatId && latestSnapshot.current.model
+            ? latestSnapshot.current.model
+            : previousSelection.model;
+          setSelection({ ...previousSelection, model: fallbackModel });
+        }
+        showToast(error instanceof Error ? t(error.message) : t('Could not switch the cloud model. Try again.'));
+      } finally {
+        if (modelSwitchSeqRef.current === switchToken) {
+          switchingModelRef.current = false;
+          setSwitchingModelChatId(prev => (prev === targetChatId ? null : prev));
+        }
+      }
+    })();
   };
 
   const sendingCountRef = useRef(0);
@@ -1988,7 +2072,11 @@ export function SuperAgentWorkspace({
         meta?.onTargetChat?.(activeChat.id);
         const effectiveBehavior = meta?.followUpBehavior ?? followUpBehavior;
         if (effectiveBehavior === 'queue') {
-          const result = await enqueueSuperAgentMessage(activeChat.id, turnPayload);
+          const { model: _queuedModel, ...cloudQueuePayload } = turnPayload;
+          const result = await enqueueSuperAgentMessage(
+            activeChat.id,
+            selection.runtimeId === PILOT_RUNTIME_ID ? cloudQueuePayload : turnPayload,
+          );
           applyChatSnapshot(result.conversation, false);
           if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
           if (result.conversation.queuedMessages?.some(item => item.requestId === turnPayload.requestId)) {
@@ -2105,7 +2193,7 @@ export function SuperAgentWorkspace({
         ...(patch.workingDir !== undefined ? { workingDir: patch.workingDir } : {}),
         ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
         engine: selection.engine,
-        model: selection.model,
+        ...(selection.runtimeId === PILOT_RUNTIME_ID ? {} : { model: selection.model }),
         reasoning: selection.reasoning,
         permissionMode,
       });
@@ -3498,7 +3586,7 @@ export function SuperAgentWorkspace({
     const existingChatId = payload.existingChatId;
     const publishArtifactId = payload.attachments?.some(item => item.kind === 'game-project' && item.publishTarget && item.id === payload.initialArtifact?.projectId)
       ? payload.initialArtifact?.id : undefined;
-    const needsCloudRuntime = publishArtifactId && getCachedCloudDisklessMode() && !runtimesDir && !runtimesError;
+    const needsCloudRuntime = !existingChatId && getCachedCloudDisklessMode() && !runtimesDir && !runtimesError;
     if (!existingChatId && ((!agentsLoaded && !runtimesError) || needsCloudRuntime)) return;
     // The default-Agent and runtime effects may have just queued a new engine in this same commit
     // (including the fallback for a Bridge or hosted runtime that cannot run the pick); send once it lands.
@@ -3541,6 +3629,7 @@ export function SuperAgentWorkspace({
       setDraftSeed({
         id: pendingAutoSend.id,
         text: payload.prompt,
+        ...(payload.requestId ? { requestId: payload.requestId } : {}),
         ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
         mode: payload.mode,
         ...(payload.designModule ? { designModule: payload.designModule } : {}),
@@ -3576,9 +3665,9 @@ export function SuperAgentWorkspace({
         const reuse = activeChat && (existingChatId || (payload.newChat === false && !payload.initialArtifact))
           ? activeChat
           : null;
-        const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
-          : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
         const turn: SuperAgentTurnInput = {
           requestId,
           text: payload.prompt,
@@ -3617,6 +3706,7 @@ export function SuperAgentWorkspace({
             ...(intent ? { intent } : {}),
             ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
+            ...(payload.requestId ? { requestId } : {}),
             turn,
           });
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
@@ -3632,6 +3722,7 @@ export function SuperAgentWorkspace({
         setDraftSeed({
           id: ++handoffSeqRef.current,
           text: payload.prompt,
+          ...(payload.requestId ? { requestId: payload.requestId } : {}),
           ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
           ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
           mode: payload.mode,
@@ -3994,6 +4085,7 @@ export function SuperAgentWorkspace({
             loadFailed={loadFailed}
             sending={sending}
             stopping={Boolean(activeChat && stoppingChatIds.has(activeChat.id))}
+            modelSwitching={Boolean(activeChat && switchingModelChatId === activeChat.id)}
             sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={viewerOpen}
             activeViewerArtifactId={viewerOpen ? (activeViewerArtifact?.id ?? null) : null}
@@ -4040,15 +4132,7 @@ export function SuperAgentWorkspace({
               }
             }}
             onRenameChat={title => (activeChat ? handleRename(activeChat.id, title) : undefined)}
-            onChangeSelection={next => {
-              userPickedEngineRef.current = true;
-              const cloudPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
-              if (cloudPick && next.model !== lastCloudModel) {
-                setLastCloudModel(next.model);
-                saveLastCloudModel(next.model);
-              }
-              setSelection(next);
-            }}
+            onChangeSelection={handleChangeSelection}
             onChangePermissionMode={mode => void handleChangePermissionMode(mode)}
             onSend={handleSend}
             onUpdateQueued={handleUpdateQueued}

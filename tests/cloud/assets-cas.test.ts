@@ -733,6 +733,34 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal((await app.request('http://localhost/?audioKind=unknown')).status, 400);
   });
 
+  it('lists saved exports under the render source with their source project and project version (OPEND-6767)', async () => {
+    const date = new Date();
+    const assetRows = [
+      { id: 'film', name: 'launch-film', modality: 'video', createdAt: date, updatedAt: date, currentVersionId: 'film-v1' },
+      { id: 'clip', name: 'b-roll', modality: 'video', createdAt: date, updatedAt: date, currentVersionId: 'clip-v1' },
+    ];
+    const versions = [
+      {
+        assetId: 'film', id: 'film-v1', source: 'render', filename: 'media.mp4', mimeType: 'video/mp4', createdAt: date,
+        sourceProjectId: PID_A, sourceProjectVersionId: 'project-version-3', exportJobId: JID_A,
+        sourceProjectTitle: 'Launch film', sourceProjectVersionNumber: 3,
+      },
+      { assetId: 'clip', id: 'clip-v1', source: 'upload', filename: 'media.mp4', mimeType: 'video/mp4', createdAt: date },
+    ];
+    const { db } = createScriptedDb({ selectQueue: [assetRows, versions, assetRows, versions] });
+    const assetService = new AssetLibraryService({ db, storage: new MemoryStorage(), queues: { enqueueMediaIngest: async () => ({}) as never } });
+    const app = createAssetRoutes({ assetService, getAuth: () => authFor() });
+    const response = await app.request('http://localhost/?source=render');
+    assert.equal(response.status, 200);
+    const rendered = await response.json() as Awaited<ReturnType<AssetLibraryService['listAssets']>>;
+    assert.deepEqual(rendered.assets.map(asset => asset.id), ['film']);
+    assert.deepEqual(rendered.assets[0].versions[0].project, {
+      id: PID_A, versionId: 'project-version-3', exportJobId: JID_A, title: 'Launch film', versionNumber: 3,
+    });
+    const byProject = await (await app.request('http://localhost/?query=Launch%20film')).json() as typeof rendered;
+    assert.deepEqual(byProject.assets.map(asset => asset.id), ['film']);
+  });
+
   it('matches uploaded, chat-attachment, and game filenames strictly with Unicode NFC normalization without matching synthetic media.<ext> names', async () => {
     const date = new Date();
     const assetRows = [
@@ -1538,6 +1566,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
           enqueuedRenders.push({ name, payload, options });
           return {} as never;
         },
+        enqueueMediaIngest: async () => ({}) as never,
         renderExport: {
           getJob: async () => null,
         } as never,
@@ -1565,7 +1594,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db: staleDb,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     await assert.rejects(
       () => staleExportSvc.startExport(authFor(), PID_A, { expectedRevision: REV_2 }),
@@ -1628,7 +1657,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db: routeDb,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     const exportApp = createExportRoutes({
       exportService: routeExportSvc,
@@ -1730,7 +1759,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
 
     // Contradictory `{ disposition: 'attachment', frame: true }` MUST preserve attachment semantics.
@@ -1786,7 +1815,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     await assert.rejects(() => exportService.getExport(authFor({ workspaceId: WID_B }), JID_A), {
       code: 'EXPORT_NOT_FOUND',
@@ -1826,11 +1855,17 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
         return table === workspaceBlobs ? [{ sha256: SHA_A }] : [];
       },
     });
+    const instantQueued: Array<{ name: string; payload: unknown }> = [];
     const instantSvc = new AssetLibraryService({
       db: instantDb,
       storage,
       eventBus,
-      queues: { enqueueMediaIngest: async () => ({}) as never },
+      queues: {
+        enqueueMediaIngest: async (name: string, payload: unknown) => {
+          instantQueued.push({ name, payload });
+          return {} as never;
+        },
+      } as never,
     });
     const instantTicket = await instantSvc.createUploadTicket(authFor(), {
       purpose: 'project_asset',
@@ -1848,6 +1883,10 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(insertedVersionNumber, 4);
     assert.equal(insertedHistorySeq, 4);
     assert.equal(storage.presignedPuts.length, 0);
+    // The instant upload never reaches the media worker, so it queues the library copy itself (OPEND-6773).
+    assert.deepEqual(instantQueued, [
+      { name: 'library_copy', payload: { workspaceId: WID_A, sha256: SHA_A, sourceId: instantTicket.uploadId, name: 'dup.mp4' } },
+    ]);
     assert.ok(
       eventBus.published.some(
         (e) =>

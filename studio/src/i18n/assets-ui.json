@@ -501,7 +501,10 @@
     "Generated (asset picker)": "生成",
     "Try preset": "试拍",
     "Collapse composer": "收起生成框",
-    "Expand composer": "展开生成框"
+    "Expand composer": "展开生成框",
+    "Rendered video": "渲染成片",
+    "Untitled project": "未命名工程",
+    "{project} · project V{version}": "{project} · 工程 V{version}"
   },
   "ja": {
     "Follows first frame": "最初のフレームに合わせる",
@@ -675,7 +678,10 @@
     "Generated (asset picker)": "生成",
     "Try preset": "試す",
     "Collapse composer": "作成バーを折りたたむ",
-    "Expand composer": "作成バーを展開"
+    "Expand composer": "作成バーを展開",
+    "Rendered video": "レンダリング動画",
+    "Untitled project": "無題のプロジェクト",
+    "{project} · project V{version}": "{project} · プロジェクト V{version}"
   },
   "ko": {
     "Follows first frame": "첫 프레임에 맞춤",
@@ -849,7 +855,10 @@
     "Generated (asset picker)": "생성",
     "Try preset": "체험",
     "Collapse composer": "생성 창 접기",
-    "Expand composer": "생성 창 펼치기"
+    "Expand composer": "생성 창 펼치기",
+    "Rendered video": "렌더링 영상",
+    "Untitled project": "제목 없는 프로젝트",
+    "{project} · project V{version}": "{project} · 프로젝트 V{version}"
   },
   "de": {
     "Follows first frame": "Wie das erste Bild",
@@ -1023,7 +1032,10 @@
     "Generated (asset picker)": "Erstellt",
     "Try preset": "Testen",
     "Collapse composer": "Eingabefeld einklappen",
-    "Expand composer": "Eingabefeld ausklappen"
+    "Expand composer": "Eingabefeld ausklappen",
+    "Rendered video": "Gerendertes Video",
+    "Untitled project": "Unbenanntes Projekt",
+    "{project} · project V{version}": "{project} · Projekt V{version}"
   },
   "fr": {
     "Follows first frame": "Selon la première image",
@@ -1197,7 +1209,10 @@
     "Generated (asset picker)": "Généré",
     "Try preset": "Essayer",
     "Collapse composer": "Réduire la barre de création",
-    "Expand composer": "Développer la barre de création"
+    "Expand composer": "Développer la barre de création",
+    "Rendered video": "Vidéo rendue",
+    "Untitled project": "Projet sans titre",
+    "{project} · project V{version}": "{project} · projet V{version}"
   },
   "ru": {
     "Follows first frame": "По первому кадру",
@@ -1371,7 +1386,10 @@
     "Generated (asset picker)": "Создано",
     "Try preset": "Пробовать",
     "Collapse composer": "Свернуть панель создания",
-    "Expand composer": "Развернуть панель создания"
+    "Expand composer": "Развернуть панель создания",
+    "Rendered video": "Готовое видео",
+    "Untitled project": "Проект без названия",
+    "{project} · project V{version}": "{project} · проект V{version}"
   },
   "es": {
     "Follows first frame": "Según el primer fotograma",
@@ -1545,7 +1563,10 @@
     "Generated (asset picker)": "Generado",
     "Try preset": "Probar",
     "Collapse composer": "Contraer barra de creación",
-    "Expand composer": "Expandir barra de creación"
+    "Expand composer": "Expandir barra de creación",
+    "Rendered video": "Video renderizado",
+    "Untitled project": "Proyecto sin título",
+    "{project} · project V{version}": "{project} · proyecto V{version}"
   },
   "pt-BR": {
     "Follows first frame": "Conforme o primeiro quadro",
@@ -1731,7 +1752,10 @@
     "Generated (asset picker)": "Gerado",
     "Try preset": "Testar",
     "Collapse composer": "Recolher barra de criação",
-    "Expand composer": "Expandir barra de criação"
+    "Expand composer": "Expandir barra de criação",
+    "Rendered video": "Vídeo renderizado",
+    "Untitled project": "Projeto sem título",
+    "{project} · project V{version}": "{project} · projeto V{version}"
   },
   "it": {
     "Follows first frame": "Come il primo fotogramma",
@@ -1905,7 +1929,10 @@
     "Generated (asset picker)": "Generato",
     "Try preset": "Prova",
     "Collapse composer": "Comprimi barra di creazione",
-    "Expand composer": "Espandi barra di creazione"
+    "Expand composer": "Espandi barra di creazione",
+    "Rendered video": "Video renderizzato",
+    "Untitled project": "Progetto senza titolo",
+    "{project} · project V{version}": "{project} · progetto V{version}"
   },
   "tr": {
     "Follows first frame": "İlk kareye göre",
@@ -2079,6 +2106,9 @@
     "Generated (asset picker)": "Oluşturulan",
     "Try preset": "Dene",
     "Collapse composer": "Oluşturma çubuğunu daralt",
-    "Expand composer": "Oluşturma çubuğunu genişlet"
+    "Expand composer": "Oluşturma çubuğunu genişlet",
+    "Rendered video": "İşlenmiş video",
+    "Untitled project": "Adsız proje",
+    "{project} · project V{version}": "{project} · proje V{version}"
   }
 }

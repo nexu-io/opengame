@@ -1332,6 +1332,57 @@ test('a Shelf-bound game records a trailer on a server whose disk never held its
   assert.equal(job.status,'ready',job.error);
 }));
 
+test('a Shelf-bound game is validated against a Shelf revision and becomes ready only when that revision passes (OPEND-6782)',()=>fixture(async(_,workspace)=>{
+  const projectId='validate-shelf-project';
+  const service=new GameProjects(workspace,path.join(workspace,'templates'),legacyKits);
+  service.setShelfClient({ createProject: async () => ({ projectId, revision: 'initial' }) } as ShelfClient, workspace);
+  const {game}=await service.create({...brief,requestId:'validate-shelf'});
+  assert.equal(game.status,'draft');
+  // Each revision holds the files of the same brief built on a local disk, edited so it is no longer the starter kit.
+  const plain=new GameProjects(path.join(workspace,'plain'),path.join(workspace,'templates'),legacyKits);
+  const local=path.join(plain.root,(await plain.create(brief)).game.id);
+  const starter=new Map<string,Buffer>();
+  for(const relative of (await readdir(local,{recursive:true,withFileTypes:true})).filter(entry=>entry.isFile()).map(entry=>path.relative(local,path.join(entry.parentPath,entry.name)).split(path.sep).join('/')))
+    if(relative!=='game.json'&&!relative.startsWith('.'))starter.set(relative,await readFile(path.join(local,relative)));
+  const entry=starter.get('index.html')!.toString();
+  const revisions=new Map<string,Map<string,Buffer>>([
+    ['passing',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- edited --></html>'))]])],
+    ['earlier',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- earlier --></html>'))]])],
+    ['broken',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<script src="https://tracker.invalid/collect.js"></script></html>'))]])],
+    ['case-clash',new Map([...starter,['index.html',Buffer.from(entry.replace('</html>','<!-- clash --></html>'))],['INDEX.html',Buffer.from(entry)]])],
+  ]);
+  let latest='broken',readFails=false;
+  const reads:(string|undefined)[]=[];
+  service.setShelfRemixWriter(undefined,async(id,file,revision)=>{assert.equal(id,projectId);reads.push(revision);
+    if(readFails)throw Object.assign(new Error('Shelf is unavailable'),{status:503});
+    const bytes=revisions.get(revision!)?.get(file);if(!bytes)throw Object.assign(new Error(`${file} is not in Shelf`),{code:'ENOENT'});return bytes;},
+    async(id,revision)=>{assert.equal(id,projectId);const name=revision??latest;
+      return {revision:name,files:[...revisions.get(name)!].map(([file,bytes])=>({path:file,bytes:bytes.length}))};});
+  // The server folder holds only the game's metadata, so its files are read from the revision.
+  assert.deepEqual((await readdir(path.join(service.root,game.id))).filter(name=>!name.startsWith('.')),['game.json']);
+  assert.equal((await service.validate(game.id,{revision:'passing'})).passed,true);
+  assert(reads.length>0&&reads.every(revision=>revision==='passing'),'every file is read at the requested revision');
+  assert.equal((await service.validate(game.id)).passed,false,'without a revision the latest one is validated');
+  // A delivery of failing files leaves the game unready; one that passes makes it ready.
+  await service.recordShelfDelivery(game.id,'digest-broken',true,'broken');
+  assert.equal((await service.get(game.id)).status,'draft');
+  assert.equal((await service.promoteIfValid(game.id,'broken')).status,'draft');
+  // Files that cannot be read are not failing files: the error reaches the caller so it can check them again.
+  readFails=true;
+  await assert.rejects(service.promoteIfValid(game.id,'passing'),{status:503});
+  assert.equal((await service.get(game.id)).status,'draft');
+  readFails=false;
+  // Files Shelf holds in a form a game cannot use fail the check instead of looking unreadable, so nothing retries them.
+  assert.equal((await service.promoteIfValid(game.id,'case-clash')).status,'draft');
+  // Files without an entry replace the delivered revision: it is not validated in their place.
+  await service.recordShelfDelivery(game.id,'digest-no-entry',false,'no-entry');
+  assert.equal((await service.get(game.id)).deliveredShelfRevision,undefined);
+  // Only the revision that was delivered last becomes ready.
+  await service.recordShelfDelivery(game.id,'digest-passing',true,'passing');
+  assert.equal((await service.promoteIfValid(game.id,'earlier')).status,'draft','a passing revision older than the delivery is not promoted');
+  assert.equal((await service.promoteIfValid(game.id,'passing')).status,'ready');
+}));
+
 test('a revision copy that fails to read a file leaves nothing behind and stops reading (OPEND-6399)',async()=>{
   const tmp=await mkdtemp(path.join(tmpdir(),'game-copy-failure-'));
   try{

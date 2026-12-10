@@ -134,7 +134,7 @@ export type PilotSession = {
 };
 
 /** The Pilot SDK client calls used for a cloud turn. */
-export type PilotSessionsClient = Pick<PilotClient, 'createSession' | 'getSession' | 'mountProject' | 'sendInput' | 'cancel' | 'getInput' | 'waitForInput' | 'events' | 'readHistory'>;
+export type PilotSessionsClient = Pick<PilotClient, 'createSession' | 'getSession' | 'mountProject' | 'sendInput' | 'cancel' | 'updateSettings' | 'getInput' | 'waitForInput' | 'events' | 'readHistory'>;
 
 /** Session management as used by the turn runner (OPEND-5966). */
 export interface PilotSessions {

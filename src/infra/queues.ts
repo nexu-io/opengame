@@ -193,6 +193,19 @@ export function buildLibraryMoveJobId(workspaceId: string, versionId: string): s
   return `libmove__${workspaceId}__${versionId}`;
 }
 
+export function buildLibraryCopyJobId(workspaceId: string, sourceId: string): string {
+  return `libcopy__${workspaceId}__${sourceId}`;
+}
+
+/**
+ * Retries of a `library_copy` job (OPEND-6773): about an hour in all, so a Shelf restart or rollout does not keep a
+ * committed project upload out of the library. Nothing else queues the copy again once it fails.
+ */
+export const LIBRARY_COPY_JOB_OPTIONS = {
+  attempts: 8,
+  backoff: { type: 'exponential', delay: 30_000 },
+} as const satisfies JobsOptions;
+
 export function buildVideoSpriteJobId(workspaceId: string, sha256: string): string {
   return `sprite__${workspaceId}__${sha256}`;
 }
@@ -210,6 +223,11 @@ export function buildAssetReadJobId(workspaceId: string, versionId: string, sele
   return `read__${workspaceId}__${versionId}__${key}`;
 }
 
+/** One `export_archive` job per export: a retry after a failure, or after a lost reply, runs the same save again. */
+export function buildExportArchiveJobId(archiveJobId: string): string {
+  return `exportarchive__${archiveJobId}`;
+}
+
 const DERIVED_DEDUPE_JOB_PREFIXES = ['probe__', 'imgthumb__', 'sprite__', 'waveform__', 'proxy__'] as const;
 
 function isDerivedDedupeJobId(jobId: string | undefined): boolean {
@@ -218,7 +236,7 @@ function isDerivedDedupeJobId(jobId: string | undefined): boolean {
 
 /** Retained states that a re-enqueue clears; a finished asset read keeps its result for the next read. */
 function staleRetainedStates(jobId: string | undefined): string[] {
-  if (isDerivedDedupeJobId(jobId)) return ['completed', 'failed'];
+  if (isDerivedDedupeJobId(jobId) || jobId?.startsWith('exportarchive__')) return ['completed', 'failed'];
   return jobId?.startsWith('read__') ? ['failed'] : [];
 }
 
@@ -226,6 +244,7 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
   switch (name) {
     case 'upload_commit':
     case 'url_fetch':
+    case 'export_archive':
       return 1;
     case 'media_probe':
       return 2;
@@ -241,6 +260,8 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
       return 5;
     case 'shelf_index':
       return 6;
+    case 'library_copy':
+      return 7;
     case 'library_move':
       return 8;
     case 'generate_preview_proxy':
@@ -328,6 +349,10 @@ export class QueueService {
                     })()
                 : name === 'library_move'
                   ? buildLibraryMoveJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_move']).versionId)
+                : name === 'export_archive'
+                  ? buildExportArchiveJobId((validated as MediaIngestPayloadMap['export_archive']).jobId)
+                : name === 'library_copy'
+                  ? buildLibraryCopyJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_copy']).sourceId)
                 : 'jobId' in validated && typeof validated.jobId === 'string'
                   ? validated.jobId
                   : undefined;
@@ -347,6 +372,7 @@ export class QueueService {
     const defaultPriority = defaultMediaIngestPriority(name);
     return this.mediaIngest.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       priority: defaultPriority,
+      ...(name === 'library_copy' ? LIBRARY_COPY_JOB_OPTIONS : {}),
       ...options,
       ...(jobId ? { jobId } : {}),
     });

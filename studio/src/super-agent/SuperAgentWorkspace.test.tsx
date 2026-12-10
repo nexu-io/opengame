@@ -4775,7 +4775,7 @@ it.each([false, true])('preserves the game viewer flow when play while waiting i
 it.each([
   ['New task', '.om-sa-new-chat-btn'],
   ['the Super Agent sidebar title', 'button[aria-label="Super Agent · Back to home"]'],
-])('clicking %s resets to a clean Game mode draft without creating a persisted chat until submission', async (_label, selector) => {
+])('clicking %s resets to a clean neutral Super Agent draft without creating a persisted chat until submission', async (_label, selector) => {
   const onChatIdChange = vi.fn();
   const fetchSpy = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
 
@@ -4809,10 +4809,8 @@ it.each([
     ([input, init]) => String(input) === `${SUPER_AGENT_API}/chats` && init?.method === 'POST',
   );
   expect(createCalls).toHaveLength(0);
-  expect(onChatIdChange).toHaveBeenCalledWith(null, false, 'game');
-  expect(document.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('game');
-  // Dedicated Game Studio mode omits the redundant cross-studio composer switcher pill.
-  expect(document.querySelector('.om-sa-active-mode-pill')).toBeNull();
+  expect(onChatIdChange).toHaveBeenCalledWith(null, false, null);
+  expect(document.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBeNull();
   expect(document.querySelector('.om-sa-viewer')).toBeNull();
 });
 
@@ -7360,7 +7358,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     await act(async () => designCard.click());
     await flushMore();
 
-    // All 8 Design Studio modules appear in the hero switcher with Image design first & active by default
+    // All 9 Design Studio modules appear in the hero switcher with Image design first & active by default
     expect(container.textContent).toContain('Design anything, from visuals to live HTML');
     const moduleLabels = [...container.querySelectorAll('.om-sa-design-module-card')].map(el => el.textContent?.trim());
     expect(moduleLabels).toEqual([
@@ -7371,6 +7369,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
       'Live artifact',
       'Prototype',
       'Document',
+      'Poster',
       'WebGL',
     ]);
 
@@ -12299,6 +12298,64 @@ it('syncs requestedGameId on feed Next switch and clears it when closing the gam
   await act(async () => closeBtn.click());
   await flush();
   expect(onRequestedGameIdChange).toHaveBeenCalledWith(null);
+});
+
+it('resets to neutral Super Agent mode instead of forcing game mode on in-page new chat and active chat deletion', async () => {
+  const onChatIdChange = vi.fn();
+  const baseFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith(`/super-agent/chats/${CHAT_ID}`) && init?.method === 'DELETE') {
+      return new Response(JSON.stringify({ deleted: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return baseFetch(input, init);
+  }) as any;
+
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace
+          active
+          chatId={CHAT_ID}
+          requestedMode={null}
+          onChatIdChange={onChatIdChange}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flush();
+  await flush();
+
+  // Clicking in-page New task resets to neutral mode (`null`), not `'game'`.
+  const newChatBtn = container.querySelector<HTMLButtonElement>('button.om-sa-new-chat-btn')!;
+  expect(newChatBtn).toBeTruthy();
+  onChatIdChange.mockClear();
+  await act(async () => newChatBtn.click());
+  await flush();
+  expect(onChatIdChange).toHaveBeenCalledWith(null, false, null);
+
+  // Deleting the active conversation from the sidebar also falls back to neutral mode (`null`).
+  const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!;
+  expect(moreBtn).toBeTruthy();
+  onChatIdChange.mockClear();
+  await act(async () => moreBtn.click());
+  await flush();
+  const deleteMenuItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    item => item.textContent?.includes('Delete conversation'),
+  )!;
+  expect(deleteMenuItem).toBeTruthy();
+  await act(async () => deleteMenuItem.click());
+  await flush();
+  expect(onChatIdChange).toHaveBeenCalledWith(null, true, null);
 });
 
 it('resolves a followed building placeholder through the collapse map when returning to the finished game', async () => {

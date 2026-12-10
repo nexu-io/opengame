@@ -105,7 +105,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
         const page = await context.newPage();
         await page.goto(origin + returnTo);
         const home = routePath === '/explore';
-        const input = home ? page.getByRole('textbox', { name: 'Create a game' }) : page.locator('.om-sa-composer-editor');
+        const input = home ? page.getByRole('textbox', { name: 'Create anything' }) : page.locator('.om-sa-composer-editor');
         const promo = page.getByRole('button', { name: 'Close Black Friday popup' });
         if (await promo.isVisible()) await promo.click();
         await input.fill(prompt);

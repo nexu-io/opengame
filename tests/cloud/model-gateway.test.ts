@@ -1032,6 +1032,7 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
 describe('NB3 Lite signup gift projection', () => {
   it('preserves scoped gift detail independently of the aggregate balance and redacts it from model status', async () => {
     const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
+    const { isModelRunnableOnProvider } = await import('../../shared/gateway.ts');
     const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
     const preview = buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!;
     const live = { ...preview, source: 'live' as const };
@@ -1040,12 +1041,14 @@ describe('NB3 Lite signup gift projection', () => {
       allowedModels: ['nano-banana-3-lite'],
     };
     let signupGrant: unknown = grant;
+    let billingUnavailable = false;
     const ctx = { workspaceId: 'workspace', externalWorkspaceId: 'amr-workspace', appUserId: 'app-user' };
     const gateway = new OpenDesignModelGateway({
       apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-token',
       billingSyncEnabled: true,
       fetcher: async (_url, init) => {
         assert.equal(new Headers(init?.headers).get('x-vela-workspace-id'), 'amr-workspace');
+        if (billingUnavailable) return Response.json({}, { status: 503 });
         return Response.json({ membershipTier: 'free', totalAvailableCreditsUsd: '9.10', signupGrant });
       },
     });
@@ -1058,6 +1061,7 @@ describe('NB3 Lite signup gift projection', () => {
     assert.equal(status.signupGrantState, 'active');
     assert.equal(status.signupGrantCoversLite, true);
     assert.deepEqual(status.entitledModelIds, [live.id]);
+    assert.equal(isModelRunnableOnProvider(live, [status]), true);
     assert.ok(!JSON.stringify(status).includes('0.09'));
     assert.deepEqual(buildGatewayStatus([preview], {}, billing).providers[0]!.entitledModelIds, []);
     assert.deepEqual(buildGatewayStatus([], {}, billing).providers[0]!.entitledModelIds, []);
@@ -1074,7 +1078,20 @@ describe('NB3 Lite signup gift projection', () => {
       assert.equal(nextStatus.signupGrantState, state);
       if (state === 'active') assert.equal(nextStatus.signupGrantCoversLite, false);
       assert.deepEqual(nextStatus.entitledModelIds, []);
+      assert.equal(isModelRunnableOnProvider(live, [nextStatus]), state === 'unknown');
+      assert.equal(isModelRunnableOnProvider(preview, [nextStatus]), false);
     }
+    billingUnavailable = true;
+    const failedBilling = await gateway.getBillingSummary(ctx, { refresh: true });
+    assert.equal(failedBilling.errorStatus, 503);
+    assert.equal(failedBilling.signupGrant, undefined);
+    const failedStatus = buildGatewayStatus([live], {}, failedBilling).providers[0]!;
+    assert.equal(failedStatus.signupGrantState, 'unknown');
+    assert.equal(failedStatus.signupGrantCoversLite, undefined);
+    assert.equal(failedStatus.signupGrantExpiresAt, undefined);
+    assert.deepEqual(failedStatus.entitledModelIds, []);
+    assert.equal(isModelRunnableOnProvider(live, [failedStatus]), true);
+    assert.equal(isModelRunnableOnProvider(preview, [failedStatus]), false);
   });
 
   it('distinguishes balance, invalid parameters, tier denial, session and service credentials', async () => {
@@ -1114,7 +1131,7 @@ it('retains actionable upstream failure categories when NB3 task admission is re
   }
 });
 
-it('keeps Go Lite access, rejects its flagship, and trusts a scoped live flagship during a billing outage', async () => {
+it('keeps Go Lite access, rejects its flagship, and permits live models during a billing outage without inventing Lite entitlement', async () => {
   const { buildGatewayStatus } = await import('../../src/services/model-gateway.ts');
   const { isModelRunnableOnProvider } = await import('../../shared/gateway.ts');
   const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
@@ -1126,7 +1143,9 @@ it('keeps Go Lite access, rejects its flagship, and trusts a scoped live flagshi
   assert.equal(isModelRunnableOnProvider(flagship, go), false);
   const unknown = buildGatewayStatus([flagship, lite], {}, { plan: 'unknown', mediaEntitlement: 'unknown', unavailable: true }).providers;
   assert.equal(isModelRunnableOnProvider(flagship, unknown), true);
-  assert.equal(isModelRunnableOnProvider(lite, unknown), false);
+  assert.equal(isModelRunnableOnProvider(lite, unknown), true);
+  assert.equal(isModelRunnableOnProvider({ ...lite, source: undefined }, unknown), false);
+  assert.deepEqual(unknown[0]!.entitledModelIds, [flagship.id]);
   const publicStatus = buildGatewayStatus([flagship, lite], {}, null).providers;
   assert.equal(isModelRunnableOnProvider(flagship, publicStatus), false);
   assert.equal(isModelRunnableOnProvider(lite, publicStatus), false);

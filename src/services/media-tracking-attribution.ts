@@ -85,7 +85,7 @@ export async function resolveCloudProjectMediaAttribution(
         ),
       )
       .limit(1);
-    if (!designRow) return null;
+    if (!designRow || designRow.data?.trashedAt) return null;
     const scenario = typeof designRow.data?.scenario === 'string' ? designRow.data.scenario : undefined;
     return {
       workType: designScenarioToV2WorkType(scenario),

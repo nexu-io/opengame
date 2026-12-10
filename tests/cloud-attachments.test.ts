@@ -114,6 +114,19 @@ test('the Shelf store writes each file under its own ID in one workspace project
   await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }]);
   assert.equal(shelf.commits.length, commits, 'nothing new to copy');
 
+  // A library file recorded at a revision Shelf has since pruned is copied from the latest revision while its etag
+  // still matches (OPEND-6655); a changed file is not copied in its place.
+  const pruning = { ...shelf.client, read: async (input: { revision?: string }) => {
+    if (input.revision === 'r-old') throw new ShelfError('not_found', 'revision not found', { status: 404 });
+    return shelf.client.read(input as never);
+  } } as ShelfClient;
+  const pruned = shelfAttachmentStore({ client: pruning, workspaceKey: 'ws-1' });
+  await pruned.copyToGame('game-q', [{ from: { ...one.shelf!, revision: 'r-old', etag: 'e' }, contentType: 'text/plain', path: 'library/x.txt' }]);
+  assert.equal(new TextDecoder().decode(shelf.files.get('game-q:.openmotion/attachments/library/x.txt')), 'first');
+  await assert.rejects(pruned.copyToGame('game-q', [{ from: { ...two.shelf!, revision: 'r-old', etag: 'changed' }, contentType: 'text/plain', path: 'library/y.txt' }]),
+    { message: 'UPLOAD_NOT_FOUND' });
+  assert.equal(shelf.has('game-q', '.openmotion/attachments/library/y.txt'), false);
+
   const full = shelfAttachmentStore({ client: fakeShelf({ full: true }).client, workspaceKey: 'ws-1' });
   await assert.rejects(full.write({ kind: 'upload', id: 'u-4', name: 'z.txt', relativePath: 'z.txt' }, Buffer.from('z'), 'text/plain'),
     (error: unknown) => error instanceof CloudTurnError && error.status === 413 && error.message === ATTACHMENT_MESSAGES.full);

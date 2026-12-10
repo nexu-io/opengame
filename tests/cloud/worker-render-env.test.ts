@@ -179,11 +179,22 @@ function createFakeRenderDb(snapshotFiles: unknown[], onUpdate?: (values: Record
       const chain: Record<string, unknown> = {
         from: () => chain,
         where: () => chain,
+        limit: () => chain,
         then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
           Promise.resolve(snapshotFiles).then(ok, err),
       };
       return chain;
     },
+    insert: () => ({
+      values: () => {
+        const chain: Record<string, unknown> = {
+          onConflictDoNothing: () => chain,
+          returning: () => chain,
+          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve([]).then(ok, err),
+        };
+        return chain;
+      },
+    }),
     update: (table: unknown) => ({
       set(values: Record<string, unknown>) {
         const run = () => {
@@ -790,10 +801,17 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
         return [{ id: JID_OK }];
       });
 
+      const archiveRequests: Array<{ name: string; payload: Record<string, unknown> }> = [];
       const okRes = await processExportRenderJob(
         {
           db: dbOk,
           storage,
+          queues: {
+            enqueueMediaIngest: async (name: string, payload: Record<string, unknown>) => {
+              archiveRequests.push({ name, payload });
+              return {} as never;
+            },
+          } as never,
           eventBus,
           logger: SILENT_LOGGER,
           workerId: 'render-test-1',
@@ -852,6 +870,8 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
       );
 
       assert.equal(okRes.state, 'completed');
+      // The completed export is queued for saving to the asset library (OPEND-6767).
+      assert.deepEqual(archiveRequests.map((request) => [request.name, request.payload.exportJobId]), [['export_archive', JID_OK]]);
       assert.ok(storage.objects.has(exportKey(WID_A, JID_OK, 'final-cut.mp4')));
       assert.ok(storage.objects.has(exportKey(WID_A, JID_OK, 'render.log')));
       assert.ok(statusUpdates.some((u) => u.stage === 'Capturing frame 150/300 (2 workers)' && u.progress === 50));

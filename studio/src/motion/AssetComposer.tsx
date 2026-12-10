@@ -55,10 +55,12 @@ import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, openBalanceGate, openMonetizationGate, openResolutionGate } from './monetization/monetizationGateBus';
 import { newCampaignEntryId } from './campaignAttribution';
 import { saveUpgradeIntent } from './upgradeIntent';
-import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
+import type { V2Page, V2PageScene } from '../../../tracking/v2/enums.ts';
 import { getStudioRandomInspirations, pickNextRandomInspiration } from '../super-agent/studioPromptStarters';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 
@@ -131,10 +133,26 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ),
     [draft.modality, scene?.id, locale],
   );
+  const v2Page: V2Page = studio ? 'studio' : 'home';
+  const v2Scene: V2PageScene = draft.modality === 'image' ? 'image' : draft.modality === 'video' ? 'video' : 'audio';
+  const v2StudioCtx = {
+    studio: draft.modality === 'image' ? ('design' as const) : ('motion' as const),
+    workType: draft.modality === 'image' ? ('design' as const) : draft.modality === 'video' ? ('motion' as const) : ('other' as const),
+  };
   const handlePickRandomMediaStarter = () => {
     const picked = pickNextRandomInspiration(mediaRandomInspirations, draft.prompt, lastRandomPromptRef.current);
     if (!picked) return;
     lastRandomPromptRef.current = picked;
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        scene: v2Scene,
+        area: 'prompt_starters',
+        element: 'random_inspiration',
+        option_value: sanitizeSnakeEnum(scene?.id ?? draft.modality),
+      },
+      v2StudioCtx,
+    );
     if (autoSubmitDraftKey) clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     setDraft(current => ({ ...current, prompt: picked }));
     promptRef.current?.focus();
@@ -178,17 +196,21 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const grantState = nb3Provider?.signupGrantState === 'active' && Date.parse(nb3Provider.signupGrantExpiresAt ?? '') <= Date.now()
     ? 'expired' : nb3Provider?.signupGrantState;
   const giftDoesNotCoverLite = grantState === 'active' && nb3Provider?.signupGrantCoversLite === false;
+  const refreshGift = nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted');
+  const nb3WithoutGiftStatus = Boolean(selected && (nb3Hub || nb3Model) && grantState === 'unknown');
+  const nb3LiteCatalogUnavailable = nb3Blocked && grantState === 'unknown'
+    && (modelId ?? preferred?.id) !== `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3GrantMessage = nb3Blocked && !nb3FlagshipLocked
-    ? nb3Provider?.plan === 'go' || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`
-      ? 'Nano Banana 3 is not currently available for this workspace. Sync models and try again.'
-      : grantState === 'unknown' || !grantState
-      ? 'Signup gift status is unavailable. Check your account before generating.'
-      : grantState === 'expired'
-        ? 'Your signup gift has expired.'
-        : grantState === 'exhausted' || grantState === 'none'
-          ? 'No active signup gift remains.'
-          : giftDoesNotCoverLite ? 'This signup gift does not cover Nano Banana 3 Lite.'
-          : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
+    ? nb3LiteCatalogUnavailable
+      ? 'Nano Banana 3 Lite is not currently available for this workspace.'
+      : nb3Provider?.plan === 'go' || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`
+        ? 'Nano Banana 3 is not currently available for this workspace. Sync models and try again.'
+        : grantState === 'expired'
+          ? 'Your signup gift has expired.'
+          : grantState === 'exhausted' || grantState === 'none'
+            ? 'No active signup gift remains.'
+            : giftDoesNotCoverLite ? 'This signup gift does not cover Nano Banana 3 Lite.'
+            : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
   const showStudioBatch = !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
@@ -659,6 +681,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const submitRef = useRef(submit);
   submitRef.current = submit;
   useEffect(() => {
+    // A restored guest request was made with the expectation of a signup gift.
+    // When its funding is unknown, let the signed-in user explicitly submit it.
+    if (autoSubmitDraftKey && active && nb3WithoutGiftStatus) {
+      clearGuestStudioAutoSubmit(autoSubmitDraftKey);
+      return;
+    }
     if (autoSubmitDraftKey && active && account?.state === 'signed-in' && !hostedGuest && nb3Blocked
         && (nb3FlagshipLocked || giftDoesNotCoverLite || grantState === 'none' || grantState === 'expired' || grantState === 'exhausted')) {
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
@@ -667,7 +695,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey)) return;
     clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     void submitRef.current();
-  }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, account?.state]);
+  }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
 
@@ -786,23 +814,58 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </div>}
   </div>;
 
-  const signInGateVisible = Boolean(openDesignMissing || (unconfiguredPreferred && preferred?.provider === 'account'));
+  const accountGuideOwned = Boolean(studio && preferred?.provider === 'account' && !selected && accountPrompt === 'sign-in');
+  const signInGateVisible = Boolean(
+    !isDock
+    && (openDesignMissing || (unconfiguredPreferred && preferred?.provider === 'account' && !accountGuideOwned)),
+  );
   const prevSignInGate = useRef(false);
   useEffect(() => {
     if (signInGateVisible && !prevSignInGate.current) {
+      trackV2ElementViewed(
+        {
+          page: v2Page,
+          scene: v2Scene,
+          area: 'entitlement_gate',
+          element: 'gate',
+          hook_id: normalizeHookId('studio_generate'),
+        },
+        v2StudioCtx,
+      );
       tracking.reportEntitlementGateView(trackingPage, 'studio_generate', { studio_id: effectiveStudioId, modality: draft.modality });
     }
     prevSignInGate.current = signInGateVisible;
-  }, [signInGateVisible, trackingPage, effectiveStudioId, draft.modality]);
+  }, [signInGateVisible, trackingPage, effectiveStudioId, draft.modality, v2Page, v2Scene]);
 
   const configureProvider = (providerId: string) => {
     if (providerId === 'account') {
       const entryId = tracking.newTrackingId();
       setPendingAttribution('sign_in', 'studio_generate', entryId, { studioId: effectiveStudioId, modality: draft.modality });
+      trackV2ElementClicked(
+        {
+          page: v2Page,
+          scene: v2Scene,
+          area: 'entitlement_gate',
+          element: 'sign_in',
+          hook_id: normalizeHookId('studio_generate'),
+          entry_id: entryId,
+        },
+        v2StudioCtx,
+      );
       send('ui_click', { page_name: trackingPage, area: 'asset_create', element: 'sign_in', hook_id: 'studio_generate', entry_id: entryId, studio_id: effectiveStudioId, modality: draft.modality });
       (openAccountSettings ?? openModelSettings)();
       return;
     }
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        scene: v2Scene,
+        area: 'media_generator',
+        element: 'connect_provider',
+        option_value: sanitizeSnakeEnum(providerId),
+      },
+      v2StudioCtx,
+    );
     (openProviderSettings ? () => openProviderSettings(providerId) : openModelSettings)();
   };
   const providerSetupMessage = t('Configure a provider or sign in to use media models.');
@@ -861,14 +924,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Notice = nb3FlagshipLocked ? subscriptionNotice : nb3GrantMessage
     ? <div role="status">
       <p className="om-muted">{t(nb3GrantMessage)}</p>
-      <div className="om-control-row">
+      {!nb3LiteCatalogUnavailable && <div className="om-control-row">
         {!giftDoesNotCoverLite && <Button variant="plain" className="om-nav-item" disabled={syncing} onClick={() => {
           setSyncing(true);
           void refreshAccount(true).then(() => notifyProvidersChanged()).finally(() => { if (mounted.current) setSyncing(false); });
-        }}>{t(syncing ? 'Working…' : 'Sync models')}</Button>}
+        }}>{t(syncing ? 'Working…' : refreshGift ? 'Refresh account' : 'Sync models')}</Button>}
         {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) &&
           <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
-      </div>
+      </div>}
     </div> : undefined;
   let providerNotice;
   let setup;

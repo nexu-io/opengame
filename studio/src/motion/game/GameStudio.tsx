@@ -44,6 +44,8 @@ import {
   reportEntitlementModalClick,
   reportEntitlementModalView,
 } from '../pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';
@@ -1766,6 +1768,17 @@ function GameProject({
               className="om-button h-auto"
               onClick={() => {
                 const entryId = newCampaignEntryId();
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    area: 'entitlement_gate',
+                    element: 'recharge',
+                    hook_id: 'insufficient_balance_gate',
+                    entry_id: entryId,
+                    work_id: sanitizeV2EntityId(game.id),
+                  },
+                  { studio: 'game', workType: 'game' },
+                );
                 reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
                   entry_id: entryId,
                   studio_id: 'game',
@@ -1998,6 +2011,16 @@ function GameGuestGateCard({
   useEffect(() => {
     if (reportedRef.current) return;
     reportedRef.current = true;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId('studio_generate'),
+        entry_id: entryId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementGateView('creative_studio', 'studio_generate', {
       studio_id: 'game',
       modality: 'all',
@@ -2010,6 +2033,16 @@ function GameGuestGateCard({
   const upgrade = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        hook_id: normalizeHookId('studio_free_gate'),
+        entry_id: clickedId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
       context: { studioId: 'game', modality: 'all' },
       report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', 'studio_free_gate', {
@@ -2036,6 +2069,16 @@ function GameGuestGateCard({
           className="om-button h-auto"
           data-primary
           onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'studio',
+                area: 'entitlement_gate',
+                element: 'sign_in',
+                hook_id: normalizeHookId('studio_generate'),
+                entry_id: entryId,
+              },
+              { studio: 'game', workType: 'game' },
+            );
             reportEntitlementGateClick('creative_studio', 'start_sign_in', 'studio_generate', {
               entry_id: entryId,
               studio_id: 'game',
@@ -2100,10 +2143,24 @@ function GameAuthModal({
     ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN as 'black_friday_2026' } : {}),
   };
 
+  const v2HookId = normalizeHookId(request.hookId) ?? 'other_hook';
+  const v2WorkId = sanitizeV2EntityId(safeGameId);
+
   useEffect(() => {
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalView('creative_studio', request.hookId, modalTrackingExtra);
     void refreshAccount();
-  }, [request.hookId, entryId, safeGameId, campaign, refreshAccount]);
+  }, [request.hookId, v2HookId, v2WorkId, entryId, safeGameId, campaign, refreshAccount]);
 
   const finishSignedIn = useCallback(async () => {
     if (resumedRef.current) return;
@@ -2129,6 +2186,17 @@ function GameAuthModal({
   const accountError = !authorizing && account?.state !== 'signed-in' ? account?.error : undefined;
 
   const handleDismiss = () => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'close_modal', request.hookId, modalTrackingExtra);
     onClose();
   };
@@ -2138,11 +2206,34 @@ function GameAuthModal({
     const attribution = { hookId: request.hookId, entryId, studioId: 'game' };
     if (kind === 'login') {
       signInStartedRef.current = true;
+      trackV2ElementClicked(
+        {
+          page: 'studio',
+          area: 'entitlement_gate',
+          element: 'sign_in',
+          hook_id: v2HookId,
+          entry_id: entryId,
+          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, modalTrackingExtra);
       await runAccountAction('login', attribution);
       return;
     }
     signInStartedRef.current = false;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: 'cancel_sign_in',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'cancel_sign_in', request.hookId, modalTrackingExtra);
     // Pass attribution so useAccountSignIn skips emitting a settings/account click.
     await runAccountAction('cancel', attribution);
@@ -2194,7 +2285,21 @@ function GameAuthModal({
                     href={account.authorizationUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra)}
+                    onClick={() => {
+                      trackV2ElementClicked(
+                        {
+                          page: 'studio',
+                          area: 'entitlement_gate',
+                          element: 'sign_in',
+                          option_value: 'open_browser_signin',
+                          hook_id: v2HookId,
+                          entry_id: entryId,
+                          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                        },
+                        { studio: 'game', workType: 'game' },
+                      );
+                      reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
+                    }}
                   >
                     {t('Open sign-in page')}
                   </a>
@@ -2221,6 +2326,17 @@ function GameAuthModal({
                 className="om-mg-secondary"
                 onClick={() => {
                   setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      area: 'entitlement_gate',
+                      element: 'open_account',
+                      hook_id: v2HookId,
+                      entry_id: entryId,
+                      ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                    },
+                    { studio: 'game', workType: 'game' },
+                  );
                   reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
                     studio_id: 'game',
                     entry_id: entryId,

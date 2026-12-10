@@ -12,8 +12,24 @@ import type { ProviderConnection } from '../../../shared/provider-directory';
 const sent: { event: string; properties: Record<string, unknown> }[] = [];
 const mockState = vi.hoisted(() => ({
   account: { state: 'signed-out' as string, plan: undefined as string | undefined, billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' },
+  cloudWeb: false,
+  desktop: false,
+  startAccountLogin: vi.fn(async () => undefined),
   agents: [] as LocalAgent[],
   providers: [] as ProviderConnection[],
+}));
+
+vi.mock('../utils/cloudRuntime', async importOriginal => ({
+  ...await importOriginal<typeof import('../utils/cloudRuntime')>(),
+  getCachedCloudDisklessMode: () => mockState.cloudWeb,
+}));
+vi.mock('../utils/platformHost', async importOriginal => ({
+  ...await importOriginal<typeof import('../utils/platformHost')>(),
+  isDesktopApp: () => mockState.desktop,
+}));
+vi.mock('./accountLogin', async importOriginal => ({
+  ...await importOriginal<typeof import('./accountLogin')>(),
+  startAccountLogin: mockState.startAccountLogin,
 }));
 
 vi.mock('./tracking', () => ({
@@ -45,6 +61,7 @@ vi.mock('./useMediaCatalog', () => ({
 }));
 
 const { ModelHub } = await import('./ModelHub');
+const { consumePendingAttribution } = await import('./entitlementAttribution');
 const { findModelHub } = await import('./modelHubs');
 const { FableCollectionSpotlight, resetFableBannerImpressions } = await import('./FableShowcasePrimitives');
 const {
@@ -90,6 +107,10 @@ function makeClaudeAgent(models: LocalAgent['models']): LocalAgent {
 
 beforeEach(() => {
   sent.length = 0;
+  mockState.cloudWeb = false;
+  mockState.desktop = false;
+  mockState.startAccountLogin.mockReset();
+  mockState.startAccountLogin.mockResolvedValue(undefined);
   closeMonetizationGate();
   resetFableBannerImpressions();
   mockState.account = { state: 'signed-in', plan: 'plus', billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
@@ -322,6 +343,86 @@ it('renders native GameMasonry tiles with preview ids, routes Play to native gam
   expect(serialized).not.toContain('Mist-Locked');
   expect(clicks().some(c => c.element === 'open_game' && c.hub_id === FABLE_5_2_HUB_ID)).toBe(true);
   expect(clicks().some(c => c.element === 'remix_game' && c.hub_id === FABLE_5_2_HUB_ID)).toBe(true);
+});
+
+it('starts hosted web sign-in from the Fable hub without detouring through account settings', async () => {
+  const onSettings = vi.fn();
+  const onBuildGame = vi.fn();
+  mockState.cloudWeb = true;
+  mockState.account = { state: 'signed-out', plan: undefined, billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
+  mockState.agents = [];
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub
+          id={FABLE_5_2_HUB_ID}
+          onExplore={() => {}}
+          onProvider={() => {}}
+          onModel={() => {}}
+          onUse={() => {}}
+          onSettings={onSettings}
+          onBuildGame={onBuildGame}
+        />
+      </I18nProvider>,
+    );
+  });
+  const signIn = container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => signIn.click());
+    expect(signIn.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => signIn.click());
+    expect(mockState.startAccountLogin).toHaveBeenCalledOnce();
+    expect(clicks().filter(c => c.element === 'sign_in')).toHaveLength(1);
+    const signInClick = clicks().find(c => c.element === 'sign_in');
+    expect(signInClick?.entry_id).toBeTruthy();
+    expect(mockState.startAccountLogin).toHaveBeenCalledWith({
+      hookId: 'model_hub_signin',
+      entryId: signInClick?.entry_id,
+    });
+    expect(onSettings).not.toHaveBeenCalled();
+    expect(onBuildGame).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(signIn.disabled).toBe(false);
+    await act(async () => signIn.click());
+    expect(mockState.startAccountLogin).toHaveBeenCalledTimes(2);
+    expect(signIn.disabled).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['desktop', 'rejection'] as const)('preserves account settings fallback for hosted %s sign-in', async fallback => {
+  const onSettings = vi.fn();
+  mockState.cloudWeb = true;
+  mockState.desktop = fallback === 'desktop';
+  mockState.account = { state: 'signed-out', plan: undefined, billingUnavailable: false, consoleUrl: 'https://open-design.ai/cloud' };
+  mockState.agents = [];
+  if (fallback === 'rejection') mockState.startAccountLogin.mockRejectedValueOnce(new Error('Could not start sign-in'));
+  await act(async () => {
+    root.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub
+          id={FABLE_5_2_HUB_ID}
+          onExplore={() => {}}
+          onProvider={() => {}}
+          onModel={() => {}}
+          onUse={() => {}}
+          onSettings={onSettings}
+        />
+      </I18nProvider>,
+    );
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!.click());
+  const signInClick = clicks().find(c => c.element === 'sign_in');
+  expect(mockState.startAccountLogin).toHaveBeenCalledTimes(fallback === 'rejection' ? 1 : 0);
+  expect(onSettings).toHaveBeenCalledExactlyOnceWith('account');
+  expect(container.querySelector<HTMLButtonElement>('.om-fable-hero-actions button[data-primary]')!.disabled).toBe(false);
+  expect(consumePendingAttribution('sign_in', 'settings_signin')).toMatchObject({
+    hookId: 'model_hub_signin',
+    entryId: signInClick?.entry_id,
+  });
 });
 
 it('adapts the Hero status bar and CTA dynamically across real account, plan, local Agent, and BYOK provider states', async () => {

@@ -122,6 +122,9 @@ class ApiTestPgClient {
       'upload_tickets',
       'jobs',
       'idempotency_receipts',
+      'agent_chat_projects',
+      'design_projects',
+      'games',
     ]) {
       this.tables.set(table, []);
     }
@@ -8170,6 +8173,178 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
     assert.equal(brandsRes.status, 200);
     const brandsBody = (await brandsRes.json()) as { entries: unknown[] };
     assert.ok(brandsBody.entries.length > 0);
+  });
+
+  it('decouples Design/Game projectIds from jobs.project_id FK while preserving attribution and OAuth ownership checks', async (t) => {
+    const fixture = createApiFixture({ config: { AUTH_MODE: 'dev' } });
+    const { app, config, pgClient, authStore, queues } = fixture;
+    t.mock.method(queues, 'enqueueMediaGenerate', async () => undefined);
+    const userId = config.DEV_USER_ID;
+    const otherUserId = randomUUID();
+    const workspaceId = config.DEV_WORKSPACE_ID;
+
+    const designUuid = randomUUID();
+    const otherDesignUuid = randomUUID();
+    const gameUuid = randomUUID();
+
+    pgClient.seed('design_projects', {
+      workspace_id: workspaceId,
+      user_id: userId,
+      project_id: designUuid,
+      data: { id: designUuid, scenario: 'deck', title: 'Q4 Deck' },
+    });
+    pgClient.seed('design_projects', {
+      workspace_id: workspaceId,
+      user_id: otherUserId,
+      project_id: otherDesignUuid,
+      data: { id: otherDesignUuid, scenario: 'prototype', title: 'Other User Proto' },
+    });
+    pgClient.seed('games', {
+      workspace_id: workspaceId,
+      user_id: userId,
+      game_id: gameUuid,
+      version: 1,
+      data: { id: gameUuid, title: 'Neon Runner' },
+    });
+
+    const createMotionRes = await app.request('/motion-api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Motion Project' }),
+    });
+    assert.equal(createMotionRes.status, 201);
+    const { projectId: motionUuid } = (await createMotionRes.json()) as { projectId: string };
+
+    const callSessionGenerate = (args: Record<string, unknown>) =>
+      app.request('/motion-api/phase1/call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'openmotion_assets_use', arguments: { action: 'generate', ...args } }),
+      });
+
+    // 1. Session caller with Design UUID -> jobs.project_id is null, input_payload carries design/ppt + workId
+    const designRes = await callSessionGenerate({
+      requestId: 'req-design-media-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Hero slide illustration',
+      projectId: designUuid,
+    });
+    assert.equal(designRes.status, 200, await designRes.clone().text());
+    const designJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-design-media-1');
+    assert.ok(designJob);
+    assert.equal(designJob.project_id, null);
+    const designPayload = designJob.input_payload as Record<string, unknown>;
+    assert.equal(designPayload.workId, designUuid);
+    assert.equal(designPayload.studio, 'design');
+    assert.equal(designPayload.workType, 'ppt');
+
+    // 2. Session caller with Cloud Game UUID -> jobs.project_id is null, input_payload carries game + workId
+    const gameRes = await callSessionGenerate({
+      requestId: 'req-game-media-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Boss sprite sheet',
+      projectId: gameUuid,
+    });
+    assert.equal(gameRes.status, 200, await gameRes.clone().text());
+    const gameJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-game-media-1');
+    assert.ok(gameJob);
+    assert.equal(gameJob.project_id, null);
+    const gamePayload = gameJob.input_payload as Record<string, unknown>;
+    assert.equal(gamePayload.workId, gameUuid);
+    assert.equal(gamePayload.studio, 'game');
+    assert.equal(gamePayload.workType, 'game');
+
+    // 3. Session caller with Motion UUID -> jobs.project_id retains motionUuid
+    const motionRes = await callSessionGenerate({
+      requestId: 'req-motion-media-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Title card background',
+      projectId: motionUuid,
+    });
+    assert.equal(motionRes.status, 200, await motionRes.clone().text());
+    const motionJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-motion-media-1');
+    assert.ok(motionJob);
+    assert.equal(motionJob.project_id, motionUuid);
+    const motionPayload = motionJob.input_payload as Record<string, unknown>;
+    assert.equal(motionPayload.workId, motionUuid);
+    assert.equal(motionPayload.studio, 'motion');
+    assert.equal(motionPayload.workType, 'motion');
+
+    // 4. OAuth MCP caller: own Design UUID succeeds; another user's Design UUID is rejected with PROJECT_NOT_FOUND
+    authStore.seedWorkspace({ userId, workspaceId, email: 'owner@example.test', displayName: 'Owner' });
+    const rawAccessToken = `om_oat_${'d'.repeat(40)}`;
+    await authStore.createOAuthToken({
+      clientId: 'oauth-design-media',
+      userId,
+      workspaceId,
+      accessTokenHash: createHash('sha256').update(rawAccessToken).digest('hex'),
+      refreshTokenHash: null,
+      scope: DEFAULT_PAT_SCOPES.join(' '),
+      resource: `${config.APP_PUBLIC_ORIGIN}/mcp`,
+      accessExpiresAt: new Date(Date.now() + 3600_000),
+      refreshExpiresAt: null,
+    });
+    const mcpHeaders = {
+      Authorization: `Bearer ${rawAccessToken}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    };
+    const initRes = await app.request('/mcp', {
+      method: 'POST',
+      headers: mcpHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'design-media-test', version: '1.0.0' } },
+      }),
+    });
+    assert.equal(initRes.status, 200);
+    const mcpSessionId = initRes.headers.get('mcp-session-id');
+    assert.ok(mcpSessionId);
+
+    const callOAuthGenerate = async (id: number, args: Record<string, unknown>) => {
+      const res = await app.request('/mcp', {
+        method: 'POST',
+        headers: { ...mcpHeaders, 'Mcp-Session-Id': mcpSessionId },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: { name: 'openmotion_assets_use', arguments: { action: 'generate', ...args } },
+        }),
+      });
+      return (await res.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    };
+
+    const ownOAuth = await callOAuthGenerate(2, {
+      requestId: 'req-oauth-design-own-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Cover illustration',
+      projectId: designUuid,
+    });
+    assert.equal(ownOAuth.result?.isError, undefined, JSON.stringify(ownOAuth));
+    const ownOAuthJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-oauth-design-own-1');
+    assert.ok(ownOAuthJob);
+    assert.equal(ownOAuthJob.project_id, null);
+    assert.equal((ownOAuthJob.input_payload as Record<string, unknown>).workId, designUuid);
+    assert.equal((ownOAuthJob.input_payload as Record<string, unknown>).studio, 'design');
+    assert.equal((ownOAuthJob.input_payload as Record<string, unknown>).workType, 'ppt');
+
+    const otherOAuth = await callOAuthGenerate(3, {
+      requestId: 'req-oauth-design-other-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Unauthorized cover',
+      projectId: otherDesignUuid,
+    });
+    assert.equal(otherOAuth.result?.isError, true);
+    assert.match(JSON.stringify(otherOAuth.result), /PROJECT_NOT_FOUND/);
+    assert.equal(pgClient.rows('jobs').find((row) => row.request_id === 'req-oauth-design-other-1'), undefined);
   });
 
   it('stays deferred without the isolated preview origin', async () => {

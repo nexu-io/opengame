@@ -31,6 +31,7 @@ import { designProjectsFor } from '../../design-projects.ts';
 import { analyzePngFrame, copyGameRevision, dispatchGameTool, GameError, gameProjectsFor, validateSelfTestReportInput, type GameProjects, type GameRevisionCopy } from '../../game-projects.ts';
 import { projectMountPath } from '../../shared/agent-projects.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
+import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import type { GameSelfTestReport } from '../../shared/game-contract.ts';
 import { remixStateCustomization } from '../../shared/game-remix-inject.ts';
 import type { WorkspaceStore } from '../../workspace.ts';
@@ -436,8 +437,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const designs = designProjectsFor((await storeFor(owner)).directory);
       // Scoped to the conversation, and hashed to fit the design service's request ID length.
       const requestId = `og-agent:${createHash('sha256').update(`${claims.chatId}\n${call.requestId}`).digest('hex')}`;
-      const { requestId: _requestId, ...fields } = call;
-      const project = await designs.create({ ...fields, requestId });
+      const { requestId: _requestId, scenario, ...fields } = call;
+      const normalizedScenario = normalizeDesignScenario(scenario);
+      const project = await designs.create({
+        ...fields,
+        ...(normalizedScenario !== undefined ? { scenario: normalizedScenario } : scenario !== undefined ? { scenario } : {}),
+        requestId,
+      });
       const shelfProjectId = await designs.shelfProject(project.id);
       if (!shelfProjectId) throw fail('The new design project has no Shelf project yet; retry the call.', 503, 'design_not_on_shelf');
       const mount = await addAndMount(owner, claims, { studio: 'design', projectId: project.id, shelfProjectId, access: 'rw' }, `Design project ${project.id}`);

@@ -6,6 +6,8 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { BLACK_FRIDAY_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
 import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
@@ -42,6 +44,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {}),
     ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
   };
+  const v2HookId = normalizeHookId(hookId) ?? 'other_hook';
   const viewed = useRef(false);
   useEffect(() => {
     if (viewed.current || !entryId) return;
@@ -239,17 +242,41 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   const actionsContent = hasActions ? (
     <div className="om-sa-action-card-actions">
       {secondary === 'cancel' && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => void cancel()}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            { page: 'chat', area: 'chat_action_card', element: 'dismiss', hook_id: v2HookId, entry_id: entryId },
+            { studio: 'super_agent' },
+          );
+          void cancel();
+        }}>
           {t('Cancel')}
         </Button>
       )}
       {secondary === 'settings' && onOpenSettings && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => onOpenSettings(card, state.status === 'failed' ? 'account' : 'api_key')}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: 'chat',
+              area: 'chat_action_card',
+              element: state.status === 'failed' ? 'open_account' : 'connect_provider',
+              hook_id: v2HookId,
+              entry_id: entryId,
+            },
+            { studio: 'super_agent' },
+          );
+          onOpenSettings(card, state.status === 'failed' ? 'account' : 'api_key');
+        }}>
           {t(state.status === 'failed' ? 'Open account settings' : 'Use my own API key')}
         </Button>
       )}
       {secondary === 'refresh' && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => void refresh()}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            { page: 'chat', area: 'chat_action_card', element: 'refresh_billing', hook_id: v2HookId, entry_id: entryId },
+            { studio: 'super_agent' },
+          );
+          void refresh();
+        }}>
           {t(state.status === 'failed' ? 'Check again' : "I've upgraded")}
         </Button>
       )}

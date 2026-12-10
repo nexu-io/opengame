@@ -13,8 +13,12 @@ import {
   detectIntentFromPrompt,
   generateSuperAgentTitle,
   inferSuperAgentIntent,
+  isGreetingOrSmallTalkPrompt,
   modeToSuperAgentIntent,
   normalizeOpenMotionToolName,
+  resolveArtifactChatIntent,
+  resolveTurnChatIntent,
+  superAgentChatPresentation,
   superAgentIntentMeta,
 } from '../shared/super-agent.ts';
 import { SuperAgentConversations, extractActionCardFromTool } from '../gateway/super-agent.ts';
@@ -776,7 +780,8 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(modeToSuperAgentIntent('visualization'), 'visualization');
   assert.equal(modeToSuperAgentIntent('motion'), 'video');
   assert.equal(modeToSuperAgentIntent('deck'), 'slides');
-  assert.equal(modeToSuperAgentIntent('document'), 'slides');
+  assert.equal(modeToSuperAgentIntent('document'), 'document');
+  assert.equal(modeToSuperAgentIntent('poster'), 'poster');
 
   assert.equal(detectIntentFromPrompt('Fix the bug in dashboard.tsx'), 'coding');
   assert.equal(detectIntentFromPrompt('帮我写个单元测试检查 parser.ts'), 'coding');
@@ -785,7 +790,8 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(detectIntentFromPrompt('[Mode: Visualization | Visual type: KPI Dashboard] Build telemetry view'), 'visualization');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Prototype] Create a fintech landing page'), 'design');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Slide deck] Create a 6-slide deck'), 'slides');
-  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Document] Write an annual report'), 'slides');
+  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Document] Write an annual report'), 'document');
+  assert.equal(detectIntentFromPrompt('[Mode: Design Studio · HTML Design | Module: Poster] Design an event poster'), 'poster');
   assert.equal(detectIntentFromPrompt('[Mode: Design Studio · Image Artwork] Generate a neon hero banner'), 'image');
   assert.equal(detectIntentFromPrompt('Build a retro arcade shooter game'), 'game');
   assert.equal(detectIntentFromPrompt('帮我写一个贪吃蛇小游戏'), 'game');
@@ -793,9 +799,107 @@ test('detectIntentFromPrompt, inferSuperAgentIntent, generateSuperAgentTitle, an
   assert.equal(detectIntentFromPrompt('Create a 6-slide pitch deck'), 'slides');
   assert.equal(detectIntentFromPrompt('Create a 15s motion video launch reel'), 'video');
   assert.equal(detectIntentFromPrompt('Generate a poster image for autumn coffee'), 'image');
+  assert.equal(detectIntentFromPrompt('Generate a cover image for a cozy farming game'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a game cover'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a poster for my game'), 'image');
+  assert.equal(detectIntentFromPrompt('create a cover image for the game'), 'image');
+  assert.equal(detectIntentFromPrompt('make a poster for a music festival'), 'image');
+  assert.equal(detectIntentFromPrompt('A poster for a weekend music festival'), 'image');
+  assert.equal(detectIntentFromPrompt('Build a 2D game and generate a cover image for it'), 'game');
+  assert.equal(detectIntentFromPrompt('帮我生成一张游戏封面图'), 'image');
+  assert.equal(detectIntentFromPrompt('做一张游戏海报'), 'image');
+  assert.equal(detectIntentFromPrompt('画一只橘猫'), 'image');
   assert.equal(detectIntentFromPrompt('Compose ambient synth music soundtrack'), 'audio');
   assert.equal(detectIntentFromPrompt('Create a brand kit for our studio'), 'brand');
+  assert.equal(detectIntentFromPrompt('A cover letter for my application'), 'chat');
   assert.equal(detectIntentFromPrompt('What is the capital of France?'), 'chat');
+
+  // Pure greetings vs creative briefs
+  assert.equal(isGreetingOrSmallTalkPrompt('你好'), true);
+  assert.equal(isGreetingOrSmallTalkPrompt('hi!'), true);
+  assert.equal(isGreetingOrSmallTalkPrompt('在吗？'), true);
+  assert.equal(isGreetingOrSmallTalkPrompt('你好，帮我做个贪吃蛇小游戏'), false);
+  assert.equal(isGreetingOrSmallTalkPrompt('太空像素风生存挑战'), false);
+
+  // Text-first precedence for creative studio priors while preserving explicit non-studio modes and bound projects
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: '你好' }), 'chat');
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: '帮我生成一张猫的图片' }), 'image');
+  assert.equal(resolveTurnChatIntent({ mode: 'image', text: 'A poster for a weekend music festival' }), 'image');
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: 'A poster for a weekend music festival' }), 'image');
+  assert.equal(resolveTurnChatIntent({ mode: 'game', text: '太空像素风生存挑战' }), 'game');
+  assert.equal(resolveTurnChatIntent({ mode: 'design', text: '帮我做一个 15 秒动效宣传片' }), 'video');
+  assert.equal(resolveTurnChatIntent({ mode: 'motion', text: '帮我写一个贪吃蛇小游戏' }), 'game');
+  assert.equal(resolveTurnChatIntent({ mode: 'coding', text: 'hello', workingDir: '/tmp/repo' }), 'coding');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'image', text: 'Make a Pac-Man game' }), 'game');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'audio', text: 'Create a 6-slide pitch deck' }), 'slides');
+  assert.equal(resolveTurnChatIntent({ currentIntent: 'image', text: 'make it warmer and higher contrast' }), 'image');
+  assert.equal(
+    resolveTurnChatIntent({
+      currentIntent: 'game',
+      hasPrimaryProject: true,
+      mode: 'game',
+      text: '帮我加一段轻快背景音乐',
+    }),
+    'game',
+  );
+
+  // Project-less sessions whose prompt is a greeting or non-game standalone media downgrade cleanly
+  assert.equal(
+    resolveArtifactChatIntent('game', { kind: 'asset-image', title: 'Cat vs Dog' }, { allowDowngrade: true }),
+    'image',
+  );
+  assert.equal(
+    resolveArtifactChatIntent('game', { kind: 'asset-image', title: 'Pond Cover' }, { allowDowngrade: false }),
+    undefined,
+  );
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'game',
+      artifacts: [{ id: 'img-1', kind: 'asset-image', title: 'Cat vs Dog', createdAt: 1, updatedAt: 1 }],
+      messages: [{ id: 'm1', role: 'user', text: '猫狗大战', createdAt: 1 }],
+    }),
+    'image',
+  );
+  assert.equal(
+    inferSuperAgentIntent({
+      intent: 'game',
+      artifacts: [],
+      messages: [{ id: 'm1', role: 'user', text: '你好', createdAt: 1 }],
+    }),
+    'chat',
+  );
+  assert.equal(
+    superAgentChatPresentation({
+      id: 'chat-cat-dog',
+      title: '猫狗大战',
+      intent: 'game',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [{ id: 'm1', role: 'user', text: '猫狗大战', createdAt: 1 }],
+      artifacts: [{ id: 'img-1', kind: 'asset-image', title: 'Cat vs Dog', createdAt: 1, updatedAt: 1 }],
+      approvals: [],
+    }).intent,
+    'image',
+  );
+  assert.equal(
+    superAgentChatPresentation({
+      id: 'chat-hello',
+      title: '你好',
+      intent: 'game',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [{ id: 'm1', role: 'user', text: '你好', createdAt: 1 }],
+      artifacts: [],
+      approvals: [],
+    }).intent,
+    'chat',
+  );
 
   // Artifact intent overrides earlier generic chat state
   assert.equal(
@@ -1814,4 +1918,15 @@ if (args.includes('--help')) {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('detectIntentFromPrompt classifies standalone video briefs before audio and image-modified game builds as game', () => {
+  assert.equal(detectIntentFromPrompt('A 15-second launch video for my product'), 'video');
+  assert.equal(detectIntentFromPrompt('Make a music video'), 'video');
+  assert.equal(detectIntentFromPrompt('Create an image-based game'), 'game');
+  assert.equal(detectIntentFromPrompt('Design an image puzzle game'), 'game');
+  assert.equal(detectIntentFromPrompt('Generate a cover image for a farming game'), 'image');
+  assert.equal(detectIntentFromPrompt('Create a game cover image'), 'image');
+  assert.equal(resolveTurnChatIntent({ text: 'A 15-second launch video for my product' }), 'video');
+  assert.equal(resolveTurnChatIntent({ text: 'Create an image-based game' }), 'game');
 });

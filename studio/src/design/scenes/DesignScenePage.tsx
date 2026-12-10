@@ -14,6 +14,9 @@ import { useI18n } from '../../i18n/I18n';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { GallerySearchField } from '../../motion/GalleryFilters';
 import { reportCreativeClick } from '../../motion/exploreTracking';
+import { newTrackingId } from '../../motion/reporting';
+import { trackV2ElementClicked, trackV2SearchFinished } from '../../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import designArtwork from '../../motion/scene-art/studio-glass-sculpture.avif';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { isDeferredP2Error } from '../../motion/p2Deferred';
@@ -147,8 +150,26 @@ export function DesignScenePage({
       setTemplatesLoading(true);
     }
     setTemplatesFailed(false);
+    const startedAt = Date.now();
     designClient.listTemplates({ scenario: scenario.id, q: trimmedQuery, limit: 24 })
-      .then(res => { if (!cancelled) setTemplates(Array.isArray(res?.items) ? res.items : []); })
+      .then(res => {
+        if (cancelled) return;
+        const nextItems = Array.isArray(res?.items) ? res.items : [];
+        setTemplates(nextItems);
+        if (trimmedQuery) {
+          trackV2SearchFinished(
+            {
+              search_id: newTrackingId(),
+              search_scope: 'template',
+              query_text: trimmedQuery,
+              result_count: nextItems.length,
+              filter_category: 'design',
+              duration_ms: Math.max(0, Date.now() - startedAt),
+            },
+            { studio: 'design', workType: 'design' },
+          );
+        }
+      })
       .catch(err => {
         if (cancelled || cached) return;
         setTemplates([]);
@@ -275,6 +296,16 @@ export function DesignScenePage({
   };
 
   const toggleSkill = (sk: DesignSkillSummary) => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'filter',
+        option_value: sanitizeSnakeEnum(sk.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setSelectedSkills(prev => {
       const exists = prev.some(x => x.id === sk.id);
       if (exists) return prev.filter(x => x.id !== sk.id);
@@ -307,6 +338,16 @@ export function DesignScenePage({
 
   const handleCopyBrief = () => {
     if (!scenario) return;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'copy_brief',
+        option_value: sanitizeSnakeEnum(scenario.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     const text = brief.trim() || scenario.examples[placeholderIndex] || scenario.hint;
     const prompt = designBriefPrompt({
       scenario: scenario.id,
@@ -322,6 +363,16 @@ export function DesignScenePage({
 
   const handleCreateBlank = async () => {
     if (!scenario) return;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'create',
+        option_value: sanitizeSnakeEnum(scenario.id),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setCreating(true);
     try {
       const { project } = await designClient.createProject({
@@ -476,7 +527,7 @@ export function DesignScenePage({
                 <div className="om-design-muted">{t('No matching templates.')}</div>
               ) : (
                 <div className="om-studio-template-grid">
-                  {templates.map(tpl => (
+                  {templates.map((tpl, idx) => (
                     <article key={tpl.id} className="om-design-card om-design-gallery-card" onClick={event => {
                       if (event.target instanceof Element && event.target.closest('button')) return;
                       event.currentTarget.querySelector<HTMLButtonElement>('.om-design-card-open')?.click();
@@ -494,7 +545,22 @@ export function DesignScenePage({
                           </Button>
                           <p className="om-design-card-desc">{tpl.description}</p>
                         </div>
-                        <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => void handleUseTemplateWithAgent(tpl).then(setManualPrompt)}>
+                        <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => {
+                          const templateId = sanitizeV2EntityId(tpl.id);
+                          trackV2ElementClicked(
+                            {
+                              page: 'studio',
+                              scene: 'design',
+                              area: 'design_studio',
+                              element: 'use_in_chat',
+                              ...(templateId ? { template_id: templateId } : {}),
+                              option_value: sanitizeSnakeEnum(tpl.scenario),
+                              position: idx + 1,
+                            },
+                            { studio: 'design', workType: 'design' },
+                          );
+                          void handleUseTemplateWithAgent(tpl).then(setManualPrompt);
+                        }}>
                           {t('Recreate this template')}
                           <RemixIcon name="file-copy-line" size={14} />
                         </Button>

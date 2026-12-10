@@ -6,7 +6,7 @@ import type { WebPublishMode, WebPublishStatusResponse } from '../../shared/web-
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { normalizeClientApp } from '../../tracking/v2/contract.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
-import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
+import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { GamePublication, GamePublicationStore } from './game-publication-store.ts';
 import { publicationRecord } from './game-web-publish.ts';
@@ -135,7 +135,10 @@ export class MotionWebPublishService {
           : auth.entry === 'mcp' || auth.authMethod === 'oauth_bearer'
             ? 'external_client'
             : 'user';
-      const clientApp = caller === 'external_client' ? normalizeClientApp(auth.clientId).clientApp : undefined;
+      const clientApp =
+        caller === 'external_client'
+          ? normalizeClientApp(resolveAuthClientAppRaw(auth)).clientApp
+          : undefined;
       this.deps.cloudTracking?.trackShareCreated(
         {
           accountId: auth.appUserId ?? auth.userId,

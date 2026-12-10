@@ -1419,5 +1419,13 @@
   "Running workspace command…": "작업 공간 명령을 실행하는 중…",
   "{count} commands": "명령 {count}개",
   "Ran studio action ({action})": "스튜디오 작업을 실행했습니다({action})",
-  "Ran automation ({kind})": "자동화 작업을 실행했습니다({kind})"
+  "Ran automation ({kind})": "자동화 작업을 실행했습니다({kind})",
+  "Export PNG": "PNG 내보내기",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "디자인하고 싶은 홍보 포스터, 키 비주얼 또는 소셜 카드 레이아웃을 설명하세요…",
+  "Product launch vertical poster": "신제품 런칭 세로 포스터",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "대담한 에디토리얼 타이포그래피, 고대비 메인 비주얼, 명확한 행사 정보가 담긴 세로 3:4 런칭 포스터를 디자인하세요.",
+  "Social editorial cover card": "소셜 에디토리얼 커버 카드",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "선명한 헤드라인, 구조화된 핵심 포인트, 깔끔한 안전 여백을 갖춘 공유용 소셜 커버 카드를 제작하세요.",
+  "Exhibition & event key visual": "전시 및 이벤트 키 비주얼",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "기하학적 그리드 구도, 일정/장소 정보, 강렬한 색 대비를 갖춘 인쇄용 전시 포스터를 디자인하세요."
 }

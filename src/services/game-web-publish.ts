@@ -5,7 +5,7 @@ import type { WebPublicationRecord, WebPublishStatusResponse } from '../../share
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { normalizeClientApp } from '../../tracking/v2/contract.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
-import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
+import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { canReadGameDraft, type GamePlayContentSource, type GameProjectReadPort, type GameProjectRecord, type GameShareSnapshotPort, type GameSourceReadOptions } from './game-ports.ts';
 import type { GamePublication, GamePublicationStore } from './game-publication-store.ts';
@@ -170,7 +170,10 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
           : auth.entry === 'mcp' || auth.authMethod === 'oauth_bearer'
             ? 'external_client'
             : 'user';
-      const clientApp = caller === 'external_client' ? normalizeClientApp(auth.clientId).clientApp : undefined;
+      const clientApp =
+        caller === 'external_client'
+          ? normalizeClientApp(resolveAuthClientAppRaw(auth)).clientApp
+          : undefined;
       this.cloudTracking?.trackShareCreated(
         {
           accountId: auth.appUserId ?? auth.userId,

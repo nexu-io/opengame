@@ -1419,5 +1419,13 @@
   "Running workspace command…": "ワークスペースコマンドを実行中…",
   "{count} commands": "{count} 件のコマンド",
   "Ran studio action ({action})": "スタジオ操作を実行しました（{action}）",
-  "Ran automation ({kind})": "自動化タスクを実行しました（{kind}）"
+  "Ran automation ({kind})": "自動化タスクを実行しました（{kind}）",
+  "Export PNG": "PNG を書き出し",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "デザインしたいプロモーションポスター、キービジュアル、またはSNSカードのレイアウトを説明してください…",
+  "Product launch vertical poster": "製品ローンチ縦長ポスター",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "大胆なエディトリアルタイポグラフィ、高コントラストなメインビジュアル、明確なイベント詳細を備えた縦長 3:4 のローンチポスターをデザインする。",
+  "Social editorial cover card": "SNSエディトリアルカバーカード",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "キレのある見出し、整理されたハイライト、きれいなセーフマージンを備えたシェア向けSNSカバーカードを作成する。",
+  "Exhibition & event key visual": "展示会・イベントキービジュアル",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "幾何学グリッド構成、日時・会場メタデータ、強い色彩コントラストを備えた印刷対応の展示会ポスターをデザインする。"
 }

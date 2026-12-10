@@ -4,7 +4,7 @@
  */
 import { inlineVideoUri } from './inline-video.ts';
 import { providerSetupEntries } from './workspace-url.ts';
-import { designScenarios } from './design-project.ts';
+import { designScenarios, normalizeDesignScenario } from './design-project.ts';
 import { gameGenres, gameSettings, gameStyles } from './game-contract.ts';
 import {
   communityFeedFilterProperties,
@@ -675,7 +675,21 @@ export function normalizeGameKernelArgs(name: string, rawArgs: unknown): unknown
   const action = rawArgs.action;
   const isGameStudio = studio === 'game';
   const isGamePublishTarget = target === 'local_market' || target === 'wechat_minigame';
-  if (!isGameStudio && !isGamePublishTarget) return rawArgs;
+  if (!isGameStudio && !isGamePublishTarget) {
+    if (studio === 'design' && name === 'opendesign_project_write' && action === 'create' && rawArgs.scenario !== undefined) {
+      const normalizedScenario = normalizeDesignScenario(rawArgs.scenario);
+      if (normalizedScenario !== undefined && normalizedScenario !== rawArgs.scenario) {
+        return { ...rawArgs, scenario: normalizedScenario };
+      }
+    }
+    if (studio === 'design' && name === 'opendesign_catalog' && rawArgs.scenario !== undefined) {
+      const normalizedScenario = normalizeDesignScenario(rawArgs.scenario);
+      if (normalizedScenario !== undefined && normalizedScenario !== rawArgs.scenario) {
+        return { ...rawArgs, scenario: normalizedScenario };
+      }
+    }
+    return rawArgs;
+  }
 
   const out: Record<string, unknown> = { ...rawArgs };
 

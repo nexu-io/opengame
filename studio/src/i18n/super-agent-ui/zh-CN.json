@@ -1419,5 +1419,13 @@
   "Running workspace command…": "正在执行工作区命令…",
   "{count} commands": "{count} 条命令",
   "Ran studio action ({action})": "已执行创作操作（{action}）",
-  "Ran automation ({kind})": "已执行自动化任务（{kind}）"
+  "Ran automation ({kind})": "已执行自动化任务（{kind}）",
+  "Export PNG": "导出 PNG",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "描述你想设计的宣传海报、主视觉画面或社交卡片版式…",
+  "Product launch vertical poster": "新品发布竖版海报",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "设计一张竖版 3:4 发布会海报，包含醒目的杂志风排版、高对比主视觉画面和清晰的活动信息。",
+  "Social editorial cover card": "社交杂志风封面卡",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "制作一张适合分享的社交封面卡片，包含一句凝练的主标题、结构化亮点和整洁的安全边距。",
+  "Exhibition & event key visual": "展览与活动主视觉",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "设计一张可直接印刷的展览海报，采用几何网格构图、包含日期与场地信息以及强烈的色彩对比。"
 }

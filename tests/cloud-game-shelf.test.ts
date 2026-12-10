@@ -95,7 +95,7 @@ test('in the cloud the starter files go to one Shelf project and the game folder
 
     assert.equal(renamed.deliveredShelfRevision, undefined);
     const delivered = await games.recordShelfDelivery(game.id, 'digest-1', true, '2');
-    assert.equal(delivered?.status, 'ready');
+    assert.equal(delivered?.status, 'draft', 'recording a delivery does not make the game ready (OPEND-6782)');
     assert.equal(delivered.deliveredShelfRevision, '2');
     assert.equal(delivered.shelfRevision, '1');
     assert.deepEqual(await games.shelfProject(game.id), { projectId: 'p-1', filesDigest: 'digest-1' });
@@ -138,6 +138,8 @@ test('overlapping delivery checks record the latest playable listing once across
   const delivered = await games.get(game.id);
   assert.equal(delivered.deliveredShelfRevision, 'final-cut');
   assert.equal(delivered.shelfRevision, '1');
+  // A game that passed validation keeps its last delivered revision when a later listing has no page.
+  await games.status(game.id, 'ready');
   const renamed = await games.rename(game.id, 'New title');
   assert.equal(await check(), 'unchanged');
   assert.equal((await worker.get(game.id)).updatedAt, renamed.updatedAt);

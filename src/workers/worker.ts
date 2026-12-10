@@ -476,7 +476,7 @@ export interface RenderWorkerDeps {
   readonly db: Database;
   readonly storage: StoragePort;
   readonly eventBus: RedisEventBus;
-  readonly queues?: Pick<QueueService, 'renderExport'>;
+  readonly queues?: Pick<QueueService, 'renderExport' | 'enqueueMediaIngest'>;
   readonly logger: Logger;
   readonly lens?: NodeLensClient;
   readonly workerId: string;
@@ -569,6 +569,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
               {
                 db,
                 storage,
+                queues,
                 eventBus,
                 logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
                 workerId,

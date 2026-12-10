@@ -21,6 +21,7 @@ import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { resolveExploreHeroCopy } from './ExploreBlackFridayHero';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 
 /**
@@ -141,6 +142,14 @@ export function HomeModelGrid({ active, showCampaign, onExpireCampaign, onMarkCh
   const hideTiles = failed || (catalog ? !tiles.length : (cloud && showCampaign));
   if (hideTiles && !showCampaign) return null;
   const open = (model: Model, target: StudioDestination, position: number) => {
+    trackV2ElementClicked({
+      page: 'explore',
+      area: 'home_model_rail',
+      element: 'open',
+      position,
+      option_value: sanitizeSnakeEnum(model.modelId || model.id),
+      nav_target: 'studio',
+    });
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'select_model', nav_target: 'media-editor',
       medium: model.modality, position, ...modelFields(model.id) });
     onNavigate(target);

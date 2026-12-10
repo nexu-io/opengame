@@ -263,6 +263,45 @@ test('Kernel 1-hop schema recovery, explicit studio enforcement, flat create par
   });
   const designId = designCreated.project?.id ?? designCreated.id;
 
+  // Design create supports poster, document, and slides/ppt aliases while rejecting invalid scenario enums
+  const posterCreated: any = await phase1.callKernel('opendesign_project_write', {
+    action: 'create',
+    studio: 'design',
+    requestId: 'd-create-poster',
+    scenario: 'poster',
+    title: 'Campaign Poster',
+  });
+  assert.equal(posterCreated.project?.scenario, 'poster');
+
+  const docCreated: any = await phase1.callKernel('opendesign_project_write', {
+    action: 'create',
+    studio: 'design',
+    requestId: 'd-create-doc',
+    scenario: 'document',
+    title: 'Architecture Doc',
+  });
+  assert.equal(docCreated.project?.scenario, 'document');
+
+  const slidesAliasCreated: any = await phase1.callKernel('opendesign_project_write', {
+    action: 'create',
+    studio: 'design',
+    requestId: 'd-create-slides-alias',
+    scenario: 'slides',
+    title: 'Slides Deck',
+  });
+  assert.equal(slidesAliasCreated.project?.scenario, 'deck');
+
+  await assert.rejects(
+    phase1.callKernel('opendesign_project_write', {
+      action: 'create',
+      studio: 'design',
+      requestId: 'd-create-invalid',
+      scenario: 'spaceship',
+      title: 'Invalid Scenario',
+    }),
+    /scenario/i,
+  );
+
   // Missing explicit studio on file_write MUST fail at validation boundary (no cross-store scan)
   await assert.rejects(
     phase1.callKernel('opendesign_file_write', {

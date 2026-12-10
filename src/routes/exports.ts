@@ -345,6 +345,17 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
   app.post('/exports/:jobId/cancel', handleCancel);
   app.post('/render/:jobId/cancel', handleCancel);
 
+  // POST /exports/:jobId/archive — save a completed export's video to the asset library, or retry a failed save
+  const handleArchive = async (c: Context) => {
+    const auth = resolveAuth(c, deps);
+    assertAuthorized(auth, 'exports:write', true);
+    assertAuthorized(auth, 'assets:write', true);
+    const job = await exportService.archiveExport(auth, requireParam(c, 'jobId'));
+    return c.json({ jobId: job.id, archive: job.archive ?? null, job }, 202);
+  };
+  app.post('/exports/:jobId/archive', handleArchive);
+  app.post('/render/:jobId/archive', handleArchive);
+
   // DELETE /exports/:jobId & /render/:jobId
   const handleDelete = async (c: Context) => {
     const auth = resolveAuth(c, deps);

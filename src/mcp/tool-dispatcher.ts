@@ -56,16 +56,19 @@ import {
   sanitizeV2EntityId,
 } from '../../tracking/v2/contract.ts';
 import type {
+  V2Caller,
   V2FailureCategory,
   V2Studio,
   V2ToolFailureCode,
   V2WorkType,
 } from '../../tracking/v2/enums.ts';
+import { mapGameChannelExportFormat } from '../routes/games/publication.ts';
 import {
   assertWorkspaceWritable,
   hasMinRole,
   hasScope,
   isWriteScope,
+  resolveAuthClientAppRaw,
   type AuthContext,
   type PatScope,
 } from '../contracts/auth.ts';
@@ -108,7 +111,7 @@ export interface McpDomainPorts {
     createProject(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
     editProject(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
     openPreview(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
-    manageProject(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    manageProject(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   versions?: {
     listVersions(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -148,7 +151,7 @@ export interface McpDomainPorts {
     ): Promise<Record<string, unknown>>;
   };
   archive?: {
-    handleProjectArchive(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    handleProjectArchive(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   mediaJobs?: {
     handleMediaAction(
@@ -485,7 +488,11 @@ export class McpToolDispatcher {
       }
       if (!this.cloudTracking || ctx.skipMcpToolTracking) return;
       const caller = pilotTurn ? ('own_agent' as const) : ('external_client' as const);
-      const rawClient = ctx.clientName ?? ctx.clientInfo?.name ?? ctx.auth.clientId ?? undefined;
+      const explicitClientName =
+        typeof ctx.clientName === 'string' && ctx.clientName.trim()
+          ? ctx.clientName.trim()
+          : ctx.clientInfo?.name;
+      const rawClient = resolveAuthClientAppRaw(ctx.auth, explicitClientName);
       const normalizedClient = caller === 'external_client' ? normalizeClientApp(rawClient) : undefined;
       const webPublishInput =
         (name === 'openmotion_assets_use' || name === 'openmotion_assets') &&
@@ -844,8 +851,12 @@ export class McpToolDispatcher {
           }
           expectedPublication = approval.expectedPublication;
         }
+        const explicitClientName =
+          typeof ctx.clientName === 'string' && ctx.clientName.trim()
+            ? ctx.clientName.trim()
+            : ctx.clientInfo?.name;
         const result = await call(ctx.auth, definition.name, argsObj, expectedPublication, {
-          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+          clientName: resolveAuthClientAppRaw(ctx.auth, explicitClientName),
           traceId,
         });
         emitToolFinished('success', {
@@ -1177,7 +1188,7 @@ export class McpToolDispatcher {
       }
 
       case 'openmotion_export_request': {
-        requireToolScopes(auth, ['exports:write']);
+        requireToolScopes(auth, args.action === 'save_to_library' ? ['exports:write', 'assets:write'] : ['exports:write']);
         if (!this.ports.exports) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
         }
@@ -1263,7 +1274,13 @@ export class McpToolDispatcher {
         if (!this.ports.projects) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
         }
-        return this.ports.projects.manageProject(auth, args);
+        const explicitClientName =
+          typeof ctx.clientName === 'string' && ctx.clientName.trim()
+            ? ctx.clientName.trim()
+            : ctx.clientInfo?.name;
+        return this.ports.projects.manageProject(auth, args, {
+          clientName: resolveAuthClientAppRaw(auth, explicitClientName),
+        });
       }
 
       case 'openmotion_project_archive': {
@@ -1271,7 +1288,13 @@ export class McpToolDispatcher {
         if (!this.ports.archive) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Project archive service is not wired', { status: 503, applied: false });
         }
-        return this.ports.archive.handleProjectArchive(auth, args);
+        const explicitClientName =
+          typeof ctx.clientName === 'string' && ctx.clientName.trim()
+            ? ctx.clientName.trim()
+            : ctx.clientInfo?.name;
+        return this.ports.archive.handleProjectArchive(auth, args, {
+          clientName: resolveAuthClientAppRaw(auth, explicitClientName),
+        });
       }
 
       case 'openmotion_media_use': {
@@ -1280,11 +1303,19 @@ export class McpToolDispatcher {
 
       case 'openmotion_assets_use':
       case 'openmotion_assets': {
+        const explicitClientName =
+          typeof ctx.clientName === 'string' && ctx.clientName.trim()
+            ? ctx.clientName.trim()
+            : ctx.clientInfo?.name;
         return this.handleAssetsUse(
           auth,
           args,
           name === 'openmotion_assets',
           ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined,
+          {
+            clientName: resolveAuthClientAppRaw(auth, explicitClientName),
+            traceId: ctx.traceId,
+          },
         );
       }
 
@@ -1410,6 +1441,7 @@ export class McpToolDispatcher {
     args: Record<string, unknown>,
     compatAlias: boolean,
     hostContext?: HostContext,
+    meta?: { clientName?: string; traceId?: string },
   ): Promise<Record<string, unknown>> {
     const action = String(args.action ?? '');
 
@@ -1443,14 +1475,70 @@ export class McpToolDispatcher {
           const revision = await resolveReleaseRevision(service.files, game, input.revision);
           return auditGameRevision(service.files, game, revision, input.chinaStore === true);
         }
-        const url = new URL('/motion-api/games/' + encodeURIComponent(game.id) + '/export', this.config.APP_PUBLIC_ORIGIN);
-        for (const key of ['format', 'orientation', 'network', 'ios', 'android', 'lang', 'mode', 'difficulty', 'ctaText', 'startLevel', 'rewardedUnitId', 'interstitialUnitId', 'bannerUnitId']) {
-          const value = (input as Record<string, unknown>)[key];
-          if (value !== undefined) url.searchParams.set(key, String(value));
+        const startedMs = Date.now();
+        const exportId = randomUUID();
+        const v2Format = mapGameChannelExportFormat(input.format);
+        const caller: V2Caller = auth.authMethod === 'pilot_turn' ? 'own_agent' : 'external_client';
+        const clientApp =
+          caller === 'external_client'
+            ? normalizeClientApp(resolveAuthClientAppRaw(auth, meta?.clientName)).clientApp
+            : undefined;
+        const emitMcpGameExport = (
+          outcome: 'success' | 'failure',
+          failure?: {
+            stage: 'validation' | 'package';
+            code: 'invalid_project' | 'package_failed';
+            category: 'user' | 'infra';
+          },
+        ) => {
+          this.cloudTracking?.trackExportFinished(
+            {
+              accountId: auth.appUserId ?? auth.userId,
+              workspaceId: auth.externalWorkspaceId ?? null,
+              workspaceType: auth.workspaceType ?? 'personal',
+              email: auth.email ?? null,
+              studio: 'game',
+              workType: 'game',
+              surface: caller === 'own_agent' ? 'cloud_web' : 'external_mcp',
+              traceId: sanitizeV2EntityId(meta?.traceId) ?? exportId,
+            },
+            {
+              export_id: exportId,
+              attempt_no: 1,
+              work_id: game.id,
+              format: v2Format,
+              caller,
+              ...(clientApp ? { client_app: clientApp } : {}),
+              outcome,
+              ...(outcome === 'failure'
+                ? {
+                    failure_stage: failure?.stage ?? 'package',
+                    failure_code: failure?.code ?? 'package_failed',
+                    failure_category: failure?.category ?? 'infra',
+                  }
+                : {}),
+              duration_ms: Math.max(0, Date.now() - startedMs),
+            },
+          );
+        };
+        try {
+          const url = new URL('/motion-api/games/' + encodeURIComponent(game.id) + '/export', this.config.APP_PUBLIC_ORIGIN);
+          for (const key of ['format', 'orientation', 'network', 'ios', 'android', 'lang', 'mode', 'difficulty', 'ctaText', 'startLevel', 'rewardedUnitId', 'interstitialUnitId', 'bannerUnitId']) {
+            const value = (input as Record<string, unknown>)[key];
+            if (value !== undefined) url.searchParams.set(key, String(value));
+          }
+          const { data: _bytes, ...report } = await exportGameChannel(service.files, auth, game, input.revision, channelExportOptions(url.searchParams, game.title || game.id));
+          emitMcpGameExport(report.passed ? 'success' : 'failure');
+          url.searchParams.set('revision', report.revision);
+          return { ...report, downloadUrl: url.href };
+        } catch (error) {
+          if (error instanceof CloudError && error.code === 'INVALID_ARGUMENT') {
+            emitMcpGameExport('failure', { stage: 'validation', code: 'invalid_project', category: 'user' });
+          } else {
+            emitMcpGameExport('failure');
+          }
+          throw error;
         }
-        const { data: _bytes, ...report } = await exportGameChannel(service.files, auth, game, input.revision, channelExportOptions(url.searchParams, game.title || game.id));
-        url.searchParams.set('revision', report.revision);
-        return { ...report, downloadUrl: url.href };
       }
       if (input.command === 'files') {
         const game = await service.project(auth, input.targetId);

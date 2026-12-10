@@ -4,7 +4,7 @@ import { cloudDataKey, isCloudDataOwner, type CloudDataOwner } from '../../share
 import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridge.ts';
 import type { ExternalGameToolName } from '../../shared/external-game-mcp.ts';
 import { appendLocalAgentUtm, normalizeClientApp } from '../../tracking/v2/contract.ts';
-import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
+import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
 import { normalizeGameId } from './game-play-service.ts';
@@ -29,7 +29,7 @@ export type CreateOwnedGame = (
 type Options = {
   projects: GameProjectReadPort;
   createOwnedGame: CreateOwnedGame;
-  refreshGameDelivery(owner: CloudDataOwner, gameId: string): Promise<void>;
+  refreshGameDelivery(owner: CloudDataOwner, gameId: string, trackingActor?: CloudTrackingBridgeActor): Promise<void>;
   shelf: Pick<ShelfClient, 'list' | 'read' | 'stat' | 'getRevision' | 'commit'>;
   appOrigin: string;
   publication: Pick<GameWebPublishService, 'status' | 'change'>;
@@ -180,19 +180,20 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
     requireExternalGameAccess(auth, name, args);
     if (args.studio !== 'game') throw new CloudError('INVALID_ARGUMENT', 'Select the game studio.');
     try {
-      const clientName = meta?.clientName ?? auth.clientId;
+      const clientName = resolveAuthClientAppRaw(auth, meta?.clientName);
+      const buildTrackingActor = (): CloudTrackingBridgeActor => ({
+        accountId: auth.appUserId ?? auth.userId,
+        externalWorkspaceId: auth.externalWorkspaceId ?? null,
+        workspaceType: auth.workspaceType ?? 'personal',
+        email: auth.email ?? null,
+        traceId: meta?.traceId ?? null,
+        caller: 'external_client',
+        clientApp: normalizeClientApp(clientName).clientApp,
+      });
       if (name === 'opendesign_project_write' && args.action === 'create') {
         const title = typeof args.title === 'string' && args.title.trim();
         if (!title || title.length > 200) throw new CloudError('INVALID_ARGUMENT', 'Supply a game title of 1–200 characters.');
-        const trackingActor: CloudTrackingBridgeActor = {
-          accountId: auth.appUserId ?? auth.userId,
-          externalWorkspaceId: auth.externalWorkspaceId ?? null,
-          workspaceType: auth.workspaceType ?? 'personal',
-          email: auth.email ?? null,
-          traceId: meta?.traceId ?? null,
-          caller: 'external_client',
-          clientApp: normalizeClientApp(clientName).clientApp,
-        };
+        const trackingActor = buildTrackingActor();
         const created = await options.createOwnedGame(auth, title, requestKey(args.requestId, cloudDataKey(auth)), trackingActor);
         return { studio: 'game', ...created, title, studioUrl: studioUrl(options.appOrigin, created.projectId, clientName) };
       }
@@ -216,7 +217,7 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
         // Shelf checks its idempotency receipt and base revision in one commit, including on retries after a lost response.
         const saved = await shelf.commit({ ...location, puts, baseRevision, requestId });
         // A retry also reconciles the Studio card if the commit succeeded but its metadata refresh failed.
-        try { await options.refreshGameDelivery(auth, projectId); }
+        try { await options.refreshGameDelivery(auth, projectId, buildTrackingActor()); }
         catch (cause) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'The files were saved. Retry the same request to refresh My Games.', {
             applied: true, details: { projectId, versionId: saved.revision }, cause,

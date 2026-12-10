@@ -18,7 +18,7 @@ import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
 import type { Modality } from '../../../shared/gateway';
-import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentDesignModuleId, SuperAgentModeId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
@@ -126,7 +126,7 @@ import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCache
 import { PublishTargets } from './PublishTargets';
 import { useGameCoverLookahead } from './useGameCoverLookahead';
 
-export type SuperAgentCreationModeId = 'coding' | 'design' | 'research' | 'visualization' | 'game' | 'website' | 'motion' | 'deck' | 'document' | 'image' | 'media' | 'audio';
+export type SuperAgentCreationModeId = SuperAgentModeId;
 
 export type CuratedReferenceImage = {
   url: string;
@@ -384,6 +384,11 @@ const DESIGN_MODULE_QUICK_IDEAS: Record<SuperAgentDesignModuleId, readonly { tit
     { title: 'One-page designer resume', prompt: 'Draft a one-page resume for a senior product designer with summary, experience, skills and selected work.' },
     { title: 'Quarterly finance report', prompt: 'Write a two-page quarterly finance report with KPIs, charts and commentary.' },
     { title: 'Competitor landscape brief', prompt: 'Draft a structured competitor analysis report with positioning matrix and executive summary.' },
+  ],
+  poster: [
+    { title: 'Product launch vertical poster', prompt: 'Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.' },
+    { title: 'Social editorial cover card', prompt: 'Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.' },
+    { title: 'Exhibition & event key visual', prompt: 'Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.' },
   ],
   'web-clone': [
     { title: 'Clone a SaaS home page', prompt: 'Rebuild a modern developer-tool landing page as clean, responsive, editable HTML with interactive tabs.' },

@@ -16,7 +16,7 @@ import {
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { normalizeClientApp } from '../../tracking/v2/contract.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
-import { hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
+import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import type { GameBundleFiles, GameFileLocation } from './game-bundle-files.ts';
 import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
 import {
@@ -333,7 +333,10 @@ export class WechatCloudPublishService {
               : actor.entry === 'mcp' || actor.authMethod === 'oauth_bearer'
                 ? 'external_client'
                 : 'user';
-          const clientApp = caller === 'external_client' ? normalizeClientApp(actor.clientId).clientApp : undefined;
+          const clientApp =
+            caller === 'external_client'
+              ? normalizeClientApp(resolveAuthClientAppRaw(actor)).clientApp
+              : undefined;
           this.options.cloudTracking?.trackShareCreated(
             {
               accountId: actor.appUserId ?? actor.userId,

@@ -208,9 +208,52 @@ export const modalityField = (value: unknown) => typeof value === 'string' && MO
 export function reportAssetsPageView(hasProject: boolean) {
   send('page_view', { ...assetsPage, ...shell(hasProject) });
 }
+function mapAssetsClickElementToV2(element: Click['element']): string {
+  switch (element) {
+    case 'cancel_task':
+      return 'cancel_task';
+    case 'retry_save':
+    case 'resume_task':
+      return 'retry_task';
+    case 'create_asset':
+      return 'create';
+    case 'use_as_reference':
+    case 'add_reference':
+      return 'use_as_reference';
+    case 'open_asset':
+    case 'edit_version':
+      return 'open_detail';
+    case 'close_detail':
+      return 'close_detail';
+    case 'kind_filter':
+    case 'trash_view':
+    case 'mode_switch':
+      return 'filter';
+    case 'switch_version':
+      return 'switch_version';
+    case 'upload':
+      return 'upload_asset';
+    case 'download_asset':
+      return 'download_export';
+    case 'select_task':
+      return 'select_task';
+    default:
+      return 'open';
+  }
+}
+
 export function reportAssetsClick(area: AssetClickArea, element: Click['element'],
   fields: Pick<Click, 'asset_kind' | 'task_mode' | 'position' | 'expanded'> & { modality?: unknown } = {}) {
   const { modality, ...rest } = fields;
+  const safeModality = modalityField(modality).modality;
+  trackV2ElementClicked({
+    page: 'home',
+    scene: 'my_works',
+    area: 'assets_library',
+    element: mapAssetsClickElementToV2(element),
+    position: rest.position,
+    option_value: sanitizeSnakeEnum(rest.asset_kind ?? rest.task_mode ?? safeModality),
+  });
   send('ui_click', { ...assetsPage, area, element, ...rest, ...modalityField(modality) });
 }
 /** `studio` is the Design, Cinema or Sound Studio form the generation was submitted from, as catalogue ids. */
@@ -235,7 +278,17 @@ export function assetUpdateAction(changes: Record<string, unknown>): Fields<'ass
   return 'other';
 }
 export function reportAssetUpdate(changes: Record<string, unknown>, outcome: 'success' | 'failure', modality: unknown) {
-  send('asset_update_result', { ...assetsPage, action: assetUpdateAction(changes), outcome, ...modalityField(modality) });
+  const action = assetUpdateAction(changes);
+  if (action !== 'switch_version') {
+    trackV2ElementClicked({
+      page: 'home',
+      scene: 'my_works',
+      area: 'assets_library',
+      element: 'open',
+      option_value: sanitizeSnakeEnum(action),
+    });
+  }
+  send('asset_update_result', { ...assetsPage, action, outcome, ...modalityField(modality) });
 }
 
 // ---------- Settings ----------
@@ -371,6 +424,15 @@ export function reportProjectManage(action: Fields<'project_manage_result'>['act
 /** Library uploads reuse the studio import result with library entry points; file names never leave the browser. */
 export function reportLibraryImport(entry: 'library_button' | 'library_drop' | 'library_new_version' | 'other', requested: number, added: number) {
   const failed = Math.max(0, requested - added);
+  if (entry !== 'library_button') {
+    trackV2ElementClicked({
+      page: 'home',
+      scene: 'my_works',
+      area: 'assets_library',
+      element: 'upload_asset',
+      option_value: sanitizeSnakeEnum(entry),
+    });
+  }
   send('studio_asset_import_result', { entry_point: entry, outcome: added === 0 ? 'failure' : failed ? 'partial' : 'success',
     requested_count: requested, added_count: added, failed_count: failed });
 }
@@ -417,6 +479,12 @@ export function reportCommandPaletteSearch(searchId: string, query: string, resu
   });
 }
 export function reportCommandPaletteScope(scope: SearchScope, resultCount: number) {
+  trackV2ElementClicked({
+    page: 'studio',
+    area: 'command_palette',
+    element: 'filter',
+    option_value: sanitizeSnakeEnum(scope),
+  });
   send('ui_click', { ...palettePage, element: 'scope_tab', search_scope: scope, result_count: resultCount });
 }
 export function reportCommandPaletteSelect(
@@ -455,9 +523,21 @@ export function reportCommandPaletteSelect(
   });
 }
 export function reportCommandPaletteTopic(searchId: string | undefined) {
+  trackV2ElementClicked({
+    page: 'studio',
+    area: 'command_palette',
+    element: 'starter_prompt',
+    option_value: 'popular_topic',
+  });
   send('ui_click', { ...palettePage, element: 'popular_topic', ...(searchId ? { search_id: searchId } : {}) });
 }
 export function reportCommandPaletteAskAgent(searchId: string | undefined) {
+  trackV2ElementClicked({
+    page: 'studio',
+    area: 'command_palette',
+    element: 'use_in_chat',
+    option_value: 'ask_super_agent',
+  });
   send('ui_click', { ...palettePage, element: 'ask_super_agent', ...(searchId ? { search_id: searchId } : {}) });
 }
 

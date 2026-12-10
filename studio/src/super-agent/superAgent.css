@@ -12106,7 +12106,7 @@
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 2px;
   width: 100%;
   max-width: calc(var(--sa-composer-max-width) - var(--motion-space-40));
@@ -12589,7 +12589,7 @@
 
 @container sa-stream (max-width: 640px) {
   .om-sa-design-module-strip.om-sa-design-deck {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     max-width: calc(100% - var(--motion-space-12));
     padding: 10px 8px 16px;
     gap: 8px 4px;

@@ -41,7 +41,7 @@ import { useAccountSummary } from '../motion/AccountSettings';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
-import { normalizeHookId } from '../../../tracking/v2/contract.ts';
+import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
 import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
@@ -3744,7 +3744,19 @@ export function GateActionCard({
                 variant="plain"
                 type="button"
                 className="om-sa-action-card-ghost om-sa-action-card-btn"
-                onClick={() => onOpenSettings(card, 'api_key')}
+                onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'chat',
+                      area: 'chat_action_card',
+                      element: 'connect_provider',
+                      hook_id: normalizeHookId(hookId) ?? 'other_hook',
+                      entry_id: entryId,
+                    },
+                    { studio: 'super_agent' },
+                  );
+                  onOpenSettings(card, 'api_key');
+                }}
               >
                 {t('Use my own API key')}
               </Button>
@@ -3910,7 +3922,18 @@ export function ApprovalCard({
           className="om-sa-approval-btn"
           data-primary
           disabled={sending}
-          onClick={() => onApprove(approval.id, true)}
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'chat',
+                area: 'agent_approval',
+                element: 'approve_action',
+                option_value: sanitizeSnakeEnum(approval.kind),
+              },
+              { studio: 'super_agent' },
+            );
+            onApprove(approval.id, true);
+          }}
         >
           <RemixIcon name="check-line" size={15} />
           <span>{t('Approve')}</span>
@@ -3919,7 +3942,18 @@ export function ApprovalCard({
           variant="plain"
           className="om-sa-approval-btn"
           disabled={sending}
-          onClick={() => onApprove(approval.id, true, true)}
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'chat',
+                area: 'agent_approval',
+                element: 'always_allow_action',
+                option_value: sanitizeSnakeEnum(approval.kind),
+              },
+              { studio: 'super_agent' },
+            );
+            onApprove(approval.id, true, true);
+          }}
         >
           <span>{t('Always allow')}</span>
         </Button>
@@ -3928,7 +3962,18 @@ export function ApprovalCard({
           className="om-sa-approval-btn"
           data-quiet
           disabled={sending}
-          onClick={() => onApprove(approval.id, false)}
+          onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'chat',
+                area: 'agent_approval',
+                element: 'reject_action',
+                option_value: sanitizeSnakeEnum(approval.kind),
+              },
+              { studio: 'super_agent' },
+            );
+            onApprove(approval.id, false);
+          }}
         >
           <span>{t('Decline')}</span>
         </Button>

@@ -470,20 +470,21 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
   );
   const grant = account.account?.signupGrant;
-  const grantState = signupGrantState(grant);
+  const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
+    ? 'unknown' : signupGrantState(grant);
   const summaryText = nb3FreeView
     ? t('Nano Banana 3 Lite generates 1K images. Upgrade for the flagship model and up to 8K resolution.')
     : t(hub.summary);
-  const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') ? undefined : !signedIn
+  const nb3GrantText = !nb3FreeView || (signedIn && account.account?.plan === 'go') || account.error ? undefined
+    : account.account?.state === 'signed-out'
     ? t('Standard Free signup gift: $0.10 for 3 days, up to 100 Lite images at $0.001 each, shared with other eligible models.')
     : grantState === 'active' && grant && grant.allowedModels.includes(NB3_LITE_MODEL)
       ? t('Shared signup gift remaining: ${amount}. Expires {date}.', {
         amount: new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number(grant.remainingUsd)), date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(grant.expiresAt)),
       })
+      : !signedIn || grantState === 'unknown' ? undefined
       : grantState === 'active'
         ? t('This signup gift does not cover Nano Banana 3 Lite.')
-        : grantState === 'unknown'
-        ? t('Signup gift status is unavailable. Check your account before generating.')
         : t('No active signup gift remains.');
   const primaryCtaText = hub.primaryCta ? t(hub.primaryCta) : t('Open in {studio}', { studio: t('Motion Studio') });
   const pricingHref = campaignPricingUrl(locale, 'opengame_model_hub_bf_pill', entryId);

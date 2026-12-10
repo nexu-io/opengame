@@ -42,6 +42,9 @@ import {
   type StudioDestination,
 } from './studioDestinations';
 import { destinationTarget, reportCreativeClick, type CreativePage } from './exploreTracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
@@ -264,7 +267,19 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             type="button"
             className="om-sa-chat-row-btn"
             aria-current={isActive ? 'page' : undefined}
-            onClick={() => onSelectExternalGame?.(item.projectId)}
+            onClick={() => {
+              trackV2ElementClicked(
+                {
+                  page: 'home',
+                  area: 'workspace_rail',
+                  element: 'select_task',
+                  option_value: 'external_game',
+                  work_id: sanitizeV2EntityId(item.projectId),
+                },
+                { studio: 'game', workType: 'game' },
+              );
+              onSelectExternalGame?.(item.projectId);
+            }}
           >
             <ExternalTaskRowContent item={item} />
           </Button>
@@ -356,7 +371,18 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             aria-current={isActive ? 'page' : undefined}
             onPointerEnter={() => prefetchTask?.(item.id)}
             onFocus={() => prefetchTask?.(item.id)}
-            onClick={() => onSelectChat(item.id)}
+            onClick={() => {
+              trackV2ElementClicked(
+                {
+                  page: 'home',
+                  area: 'workspace_rail',
+                  element: 'select_task',
+                  option_value: 'chat',
+                },
+                { studio: 'super_agent' },
+              );
+              onSelectChat(item.id);
+            }}
           >
             <ConversationRowContent
               item={item}
@@ -561,7 +587,13 @@ export function resolveActiveStudioContext({
   if (motionActive) return 'motion';
   if (designActive) return 'design';
   if (activeChatIntent === 'game') return 'game';
-  if (activeChatIntent === 'design' || activeChatIntent === 'website' || activeChatIntent === 'slides') return 'design';
+  if (
+    activeChatIntent === 'design'
+    || activeChatIntent === 'website'
+    || activeChatIntent === 'slides'
+    || activeChatIntent === 'document'
+    || activeChatIntent === 'poster'
+  ) return 'design';
   if (activeChatIntent === 'video') return 'motion';
   return null;
 }
@@ -950,10 +982,7 @@ export function AppSidebar({
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const onStudioHome = workspaceOnly && !activeChatId && !activeGameId && !settings && !assetsOpen && (
-    specialty?.id === 'game' || Boolean(motionActive) || Boolean(designActive)
-  );
-  const isNewTaskActive = (currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive) || onStudioHome;
+  const isNewTaskActive = currentPage === 'agent' && !activeChatId && !settings && !assetsOpen && !designActive && !motionActive && specialty?.id !== 'game';
   const workspaceTitle = (() => {
     if (activeStudioContext === 'game') return t('Game Studio');
     if (activeStudioContext === 'motion') return t('Motion Studio');
@@ -969,13 +998,8 @@ export function AppSidebar({
     return t('Workspace');
   })();
   const openContextNewTask = () => {
-    if (workspaceOnly && activeStudioContext) {
-      const targetStudio = creativeStudios.find(entry => entry.id === activeStudioContext);
-      if (targetStudio) {
-        onChooseStudio(targetStudio);
-        return;
-      }
-    }
+    // Left-rail "New task" always opens neutral general Super Agent so users are never trapped
+    // inside a vertical studio (e.g. Game Studio) after opening a studio-intent conversation.
     onNewTask();
   };
 
@@ -1009,12 +1033,24 @@ export function AppSidebar({
     audio: 'voiceprint-line',
   };
 
+  const v2Page = mapCreativePageToV2Page(trackingPage);
   const renderFlyoutContent = (id: SidebarFlyoutId) => {
     if (id === 'agent') {
       return (
         <SuperAgentNavMenu
           title={t('New task')}
-          onSelect={mode => navigateAndClose(() => (onOpenAgentStart ? onOpenAgentStart(mode) : onNewTask()))}
+          onSelect={mode => {
+            trackV2ElementClicked(
+              {
+                page: v2Page,
+                area: 'workspace_rail',
+                element: 'nav_item',
+                option_value: sanitizeSnakeEnum(mode),
+              },
+              { studio: 'super_agent' },
+            );
+            navigateAndClose(() => (onOpenAgentStart ? onOpenAgentStart(mode) : onNewTask()));
+          }}
         />
       );
     }
@@ -1179,7 +1215,15 @@ export function AppSidebar({
               type="button"
               className="om-nav-item om-app-brand"
               aria-label={brand.editorName}
-              onClick={() => navigateAndClose(() => onOpenPage('explore'))}
+              onClick={() => {
+                trackV2ElementClicked({
+                  page: v2Page,
+                  area: 'workspace_rail',
+                  element: 'brand_logo',
+                  nav_target: 'explore',
+                });
+                navigateAndClose(() => onOpenPage('explore'));
+              }}
             >
               <BrandLogo variant="editor" compact />
             </Button>
@@ -1214,6 +1258,11 @@ export function AppSidebar({
                 className="motion-icon-button"
                 aria-label={t('Collapse sidebar')}
                 onClick={() => {
+                  trackV2ElementClicked({
+                    page: v2Page,
+                    area: 'workspace_rail',
+                    element: 'toggle_sidebar',
+                  });
                   closeFlyoutNow();
                   onCollapse();
                 }}
@@ -1233,6 +1282,11 @@ export function AppSidebar({
                 className="motion-icon-button"
                 aria-label={t('Collapse sidebar')}
                 onClick={() => {
+                  trackV2ElementClicked({
+                    page: v2Page,
+                    area: 'workspace_rail',
+                    element: 'toggle_sidebar',
+                  });
                   closeFlyoutNow();
                   onCollapse();
                 }}
@@ -1253,7 +1307,17 @@ export function AppSidebar({
             aria-current={isNewTaskActive ? 'page' : undefined}
             onPointerEnter={() => prefetchStudioTarget(activeStudioContext === 'motion' ? 'motion' : 'agent')}
             onFocus={() => prefetchStudioTarget(activeStudioContext === 'motion' ? 'motion' : 'agent')}
-            onClick={() => navigateAndClose(openContextNewTask)}
+            onClick={() => {
+              trackV2ElementClicked(
+                {
+                  page: v2Page,
+                  area: 'workspace_rail',
+                  element: 'new_task',
+                },
+                { studio: 'super_agent' },
+              );
+              navigateAndClose(openContextNewTask);
+            }}
           >
             <span className="om-app-sidebar-item-icon" aria-hidden="true">
               <RemixIcon name="edit-line" size={16} />
@@ -1275,7 +1339,17 @@ export function AppSidebar({
               aria-current={isNewTaskActive ? 'page' : undefined}
               onPointerEnter={() => prefetchStudioTarget('agent')}
               onFocus={() => prefetchStudioTarget('agent')}
-              onClick={() => navigateAndClose(onNewTask)}
+              onClick={() => {
+                trackV2ElementClicked(
+                  {
+                    page: v2Page,
+                    area: 'workspace_rail',
+                    element: 'new_task',
+                  },
+                  { studio: 'super_agent' },
+                );
+                navigateAndClose(onNewTask);
+              }}
             >
               <span className="om-app-sidebar-item-icon" aria-hidden="true">
                 <RemixIcon name="edit-line" size={16} />
@@ -1349,7 +1423,16 @@ export function AppSidebar({
                 prefetchStudioTarget('assets');
                 preloadWorkspacePage('brandKit');
               }}
-              onClick={() => navigateAndClose(openAssets)}
+              onClick={() => {
+                trackV2ElementClicked({
+                  page: v2Page,
+                  area: 'workspace_rail',
+                  element: 'nav_item',
+                  nav_target: 'library',
+                  option_value: 'library',
+                });
+                navigateAndClose(openAssets);
+              }}
             >
               <span className="om-app-sidebar-item-icon" aria-hidden="true">
                 <RemixIcon name={assetsOpen || settings === 'brand-kit' ? 'folder-open-fill' : 'folder-open-line'} size={16} />

@@ -67,6 +67,8 @@ import {
 } from '../infra/storage.ts';
 import { resolveBlobStorageKey } from '../services/project-files-service.ts';
 import type { BlobScope } from '../contracts/storage.ts';
+import type { QueueService } from '../infra/queues.ts';
+import { requestExportArchive } from '../services/export-archive.ts';
 import { mimeTypeForExportFormat } from '../services/export-service.ts';
 import {
   assertRenderSubprocessEnvClean,
@@ -216,6 +218,8 @@ export function selectReferencedMediaCandidates(
 export interface RenderExportDeps {
   readonly db: Database;
   readonly storage: StoragePort;
+  /** Queues the asset library save of each completed export (OPEND-6767); without it, exports are not saved. */
+  readonly queues?: Pick<QueueService, 'enqueueMediaIngest'>;
   readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe' | 'publishRenderWorkerHealth'>;
   readonly logger: Logger;
   readonly workerId: string;
@@ -1667,6 +1671,15 @@ export async function processExportRenderJob(
         technicalCheck: 'unknown',
       });
       return { jobId, state: 'cancelled' };
+    }
+
+    // The video is also saved to the asset library by the media worker. A failed request leaves the export complete;
+    // the user or Agent can save it again from the export, without rendering again.
+    if (deps.queues) {
+      await requestExportArchive({ db: deps.db, queues: deps.queues }, { workspaceId, exportJobId: jobId })
+        .catch((error: unknown) => {
+          deps.logger.warn('Failed to request saving the export to the asset library', { jobId, workspaceId, error });
+        });
     }
 
     await publishProgress('completed', 'completed', 100, { resultJson });

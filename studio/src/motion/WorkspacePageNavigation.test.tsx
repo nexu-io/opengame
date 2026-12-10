@@ -585,7 +585,7 @@ it('switches studios and restores a scene through history while retaining the ed
   const designPage = container.querySelector('.om-design-template-page')!;
   expect(designPage.querySelector('.om-studio-landing-hero + section h2')?.textContent).toBe('Design templates');
   const categories = [...designPage.querySelectorAll('nav button')].map(node => node.textContent);
-  expect(categories).toEqual(['Prototype', 'Mobile App', 'Slide deck', 'Document', 'Website clone', 'Live artifact', 'WebGL']);
+  expect(categories).toEqual(['Prototype', 'Mobile App', 'Slide deck', 'Document', 'Poster', 'Website clone', 'Live artifact', 'WebGL']);
   await click('Design prototype fixture');
   expect(document.querySelector('[role="dialog"][aria-label="Design prototype fixture"]')?.classList.contains('om-design-tpl-detail-popup')).toBe(true);
   await click('Close');
@@ -2506,7 +2506,7 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
-it('keeps New task studio-context aware across Library and restores general Agent from neutral pages', async () => {
+it('keeps top-bar studio context across Library while New task always opens neutral general Agent', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   expect(container.querySelector('.om-sa-home')).not.toBeNull();
@@ -2517,14 +2517,16 @@ it('keeps New task studio-context aware across Library and restores general Agen
   expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('design');
   expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
 
-  // Visiting Library from Design Studio preserves the studio context so New task returns to Design Studio.
+  // Visiting Library from Design Studio preserves the top-bar studio highlight while New task opens neutral Agent.
   await click('Library');
   expect(location.pathname).toBe('/assets');
   expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-app-sidebar-new-task')!.click());
-  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('design');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  expect(container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBeNull();
 
-  // Switching to an explicit non-studio destination (Explore) clears the studio context so New task from Library opens general Agent.
+  // Switching to Explore and visiting Library keeps New task anchored on neutral general Agent.
   await click('Explore');
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
   await act(async () => {
@@ -2615,10 +2617,12 @@ it('returns to the originating Super Agent conversation from Assets back action 
   await click('Swan Coin Pond');
   expect(location.pathname).toBe(`/agent/${chatId}`);
 
-  // Clicking New task while on a game-intent conversation opens Game Studio directly.
+  // Clicking New task while on a game-intent conversation opens neutral general Agent instead of looping into Game Studio.
   await click('New task');
-  expect(location.pathname).toBe('/studios/game');
-  expect(page().specialty?.id).toBe('game');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(page().superAgent).toBe(true);
+  expect(page().superAgentMode ?? null).toBeNull();
+  expect(page().specialty).toBeNull();
 });
 
 it('opens the Community tab from the Explore News shelf', async () => {

@@ -155,14 +155,33 @@ describe('cloud turn model', () => {
     await rejects(resolveCloudTurnModel({}, {}, PILOT_RUNTIME_ID, load([])), 503, 'CLOUD_MODELS_UNAVAILABLE');
   });
 
-  it('keeps the model once the conversation has a Pilot session', async () => {
+  it('allows switching to another listed model once the conversation has a Pilot session without MODEL_LOCKED', async () => {
     const chat = { runtimeId: PILOT_RUNTIME_ID, model: 'vela/claude-haiku-5.5', threadId: 'session-1' };
-    let asked = false;
-    const loader = async () => { asked = true; return MODELS; };
+    let calls = 0;
+    const loader = async () => { calls += 1; return MODELS; };
     assert.equal(await resolveCloudTurnModel(chat, { model: 'default' }, PILOT_RUNTIME_ID, loader), 'vela/claude-haiku-5.5');
     assert.equal(await resolveCloudTurnModel(chat, { model: 'vela/claude-haiku-5.5' }, PILOT_RUNTIME_ID, loader), 'vela/claude-haiku-5.5');
-    assert.equal(asked, false);
-    await rejects(resolveCloudTurnModel(chat, { model: 'vela/claude-sonnet-5.5' }, PILOT_RUNTIME_ID, loader), 400, 'MODEL_LOCKED');
+    assert.equal(calls, 0);
+    assert.equal(await resolveCloudTurnModel(chat, { model: 'vela/claude-sonnet-5.5' }, PILOT_RUNTIME_ID, loader), 'vela/claude-sonnet-5.5');
+    assert.equal(calls, 1);
+    await rejects(resolveCloudTurnModel(chat, { model: 'vela/retired' }, PILOT_RUNTIME_ID, loader), 400, 'MODEL_UNAVAILABLE');
+    assert.equal(calls, 2);
+
+    // An idle model switch updates `chat.model` before the session record changes: opening the next turn
+    // still checks the caller's model list even when `input.model` is omitted or `'default'`.
+    const idleSwitched = {
+      runtimeId: PILOT_RUNTIME_ID,
+      model: 'vela/claude-sonnet-5.5',
+      threadId: 'session-1',
+      remote: { session: { modelProvider: 'vela', modelId: 'claude-haiku-5.5' } },
+    };
+    assert.equal(await resolveCloudTurnModel(idleSwitched, { model: 'default' }, PILOT_RUNTIME_ID, loader), 'vela/claude-sonnet-5.5');
+    assert.equal(calls, 3);
+    await rejects(
+      resolveCloudTurnModel(idleSwitched, {}, PILOT_RUNTIME_ID, load(normalizeModelList([HAIKU]))),
+      400,
+      'MODEL_UNAVAILABLE',
+    );
   });
 
   it('lets the user pick again when no session was created yet', async () => {

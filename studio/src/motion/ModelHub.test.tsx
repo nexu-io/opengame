@@ -2,8 +2,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SignupGrant } from '../../../shared/signup-grant';
 
-const account = vi.hoisted(() => ({ state: 'signed-out' as string | null }));
+const account = vi.hoisted(() => ({
+  state: 'signed-out' as string | null,
+  plan: undefined as string | undefined,
+  signupGrant: undefined as SignupGrant | null | undefined,
+  error: false,
+}));
 const defaultCatalog = vi.hoisted(() => ({
   models: [] as Array<Record<string, unknown>>,
   status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] as Array<Record<string, unknown>>, routes: {} as Record<string, string>, agents: [], capabilities: [] },
@@ -12,7 +18,10 @@ const catalogState = vi.hoisted(() => ({
   catalog: defaultCatalog as typeof defaultCatalog | undefined,
   failed: false,
 }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false, refresh: vi.fn() }) }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({
+  account: account.state === null ? null : { state: account.state, plan: account.plan, signupGrant: account.signupGrant },
+  error: account.error, refresh: vi.fn(),
+}) }));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: catalogState.catalog, failed: catalogState.failed, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 import { loadReportingTransport } from './reporting';
@@ -40,6 +49,9 @@ afterEach(() => {
   container?.remove();
   vi.useRealTimers();
   account.state = 'signed-out';
+  account.plan = undefined;
+  account.signupGrant = undefined;
+  account.error = false;
   catalogState.catalog = defaultCatalog;
   catalogState.failed = false;
 });
@@ -665,7 +677,34 @@ it('prefers Lite for a Free hub draft, never substitutes another model, and pref
   expect(isModelRunnableOnProvider(lite, [{ ...free, plan: undefined, mediaEntitlement: 'unknown', signupGrantState: undefined, entitledModelIds: undefined }])).toBe(false);
   expect(isModelRunnableOnProvider(flagship, [free])).toBe(false);
   expect(isModelRunnableOnProvider(lite, [{ ...free, signupGrantExpiresAt: '2020-01-01T00:00:00Z' }])).toBe(false);
+  expect(resolve([flagship, lite], { ...free, plan: undefined, mediaEntitlement: 'unknown',
+    signupGrantState: 'unknown', entitledModelIds: [flagship.id] }).selected?.id).toBe(lite.id);
   expect(resolve([lite, flagship], { ...free, plan: 'plus', mediaEntitlement: 'included' }).selected?.id).toBe(flagship.id);
+});
+
+it.each(['missing', 'failed', 'none', 'active'] as const)('shows signup gift copy only for a known signed-in account gift (%s)', async state => {
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  setCachedCloudDisklessMode(true);
+  try {
+    account.state = 'signed-in';
+    account.plan = 'free';
+    account.error = state === 'failed';
+    account.signupGrant = state === 'none' ? null : state === 'missing' ? undefined : {
+      status: 'active', remainingUsd: '0.08', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      allowedModels: ['nano-banana-3-lite'],
+    };
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+    </I18nProvider>));
+    expect(container.textContent).not.toContain('Signup gift status is unavailable.');
+    expect(container.textContent).not.toContain('Standard Free signup gift:');
+    expect(container.textContent?.includes('Shared signup gift remaining:')).toBe(state === 'active');
+    expect(container.textContent?.includes('No active signup gift remains.')).toBe(state === 'none');
+  } finally {
+    setCachedCloudDisklessMode(false);
+  }
 });
 
 it('hands a hosted guest NB3 template to the login-return composer without pinning a public preview', async () => {

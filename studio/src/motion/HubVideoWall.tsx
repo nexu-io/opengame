@@ -19,6 +19,8 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { HubVideo } from './gemini4Videos';
 import { reportHubClick } from './exploreTracking';
+import { trackV2ElementViewed } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { designSystemAsset } from '../../../packages/design-system/index.js';
 import { platformIcons } from '../../../packages/design-system/platform-icons.js';
 
@@ -213,6 +215,16 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
   }, [returnFocus]);
   useEffect(() => { setExpanded(false); setManualCopy(''); setCopiedHandoff(false); scroll.current?.scrollTo({ top: 0 }); }, [id]);
   useEffect(() => {
+    trackV2ElementViewed({
+      page: 'explore',
+      scene: 'model_hub',
+      area: 'hub_video_detail',
+      element: 'detail',
+      template_id: sanitizeV2EntityId(video.id),
+      position: index + 1,
+    });
+  }, [video.id, index]);
+  useEffect(() => {
     const element = footer.current; if (!element) return;
     const measure = () => dialog.current?.style.setProperty('--review-action-height', `${element.getBoundingClientRect().height}px`);
     measure(); const observer = new ResizeObserver(measure); observer.observe(element); return () => observer.disconnect();
@@ -328,7 +340,7 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
         {similar.length > 0 && <section className={`om-gallery-results ${styles.relatedShelf}`} aria-label={t('Similar videos')}>
           <header className={styles.relatedHeading}><h3>{t('Similar templates')}</h3><p>{t(video.category)}</p></header>
           <div className="om-gallery-masonry">{similar.map(item => <article key={item.id} className="om-gallery-card om-hub-video">
-            <div className="om-gallery-card-media"><Button variant="plain" className="om-gallery-cover" style={{ aspectRatio: aspect(item) }} aria-label={t('Preview video {title}', { title: t(item.title) })} onClick={() => { track('open_detail', { video: item.id, position: similar.indexOf(item) }); onChange(item.id); }}>
+            <div className="om-gallery-card-media"><Button variant="plain" className="om-gallery-cover" style={{ aspectRatio: aspect(item) }} aria-label={t('Preview video {title}', { title: t(item.title) })} onClick={() => { track('open_detail', { video: item.id, position: similar.indexOf(item) + 1 }); onChange(item.id); }}>
               <div className="om-gallery-poster" data-loaded="true"><img src={item.poster} alt="" loading="lazy" referrerPolicy="no-referrer" /></div>
               <span className="om-gallery-card-shade" />
               {item.platform === 'x' && <span className="om-hub-video-heat">{xMark}<RemixIcon name="eye-line" size={12} />{compact.format(item.views)}</span>}

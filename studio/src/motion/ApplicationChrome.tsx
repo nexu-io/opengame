@@ -1,6 +1,8 @@
 import { setObservabilityContext } from '@openmotion/observability/browser';
 import { syncMotionTrackingIdentity } from './trackingIdentity';
-import { setTrackingV2IdentityPending } from './trackingV2';
+import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV2';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -115,13 +117,26 @@ export function ApplicationAccountMenu({
   // A known plan below the top tier gets an Upgrade row in the account menu; unknown billing offers nothing.
   const canUpgrade = planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
 
+  const v2Page = mapCreativePageToV2Page(trackingPage);
   const menuBody = (
     <>
-      <MenuItem onClick={() => { if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_account' }); openSettings('account'); }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span></span></MenuItem>
-      {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => { if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' }); openSettings('subscription'); }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
+      <MenuItem onClick={() => {
+        trackV2ElementClicked({ page: v2Page, area: 'user_menu', element: 'open_account', nav_target: 'account' });
+        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_account' });
+        openSettings('account');
+      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span></span></MenuItem>
+      {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
+        trackV2ElementClicked({ page: v2Page, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
+        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
+        openSettings('subscription');
+      }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
       <MenuSeparator />
-      <MenuItem onClick={() => { if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' }); openSettings('subscription'); }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
+      <MenuItem onClick={() => {
+        trackV2ElementClicked({ page: v2Page, area: 'user_menu', element: 'manage_subscription', hook_id: 'workspace_upgrade', nav_target: 'account' });
+        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
+        openSettings('subscription');
+      }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
       {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
       <MenuSeparator />
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
@@ -130,6 +145,7 @@ export function ApplicationAccountMenu({
           {(['light', 'dark', 'system'] as const).map(value => (
             <MenuRadioItem key={value} value={value} closeOnClick onClick={event => {
               if (theme === value) return;
+              trackV2ElementClicked({ page: v2Page, area: 'user_menu', element: 'toggle_theme', option_value: sanitizeSnakeEnum(value) });
               trackStudioClick('settings', 'theme_toggle', undefined, clickMethod(event), clickOption(value));
               setStudioTheme(value);
             }}>

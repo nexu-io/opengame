@@ -1,11 +1,14 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
 import type { CatalogModel } from '../../../../shared/model-catalog';
+import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useI18n } from '../../i18n/I18n';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { motionApi } from '../useWorkspace';
-import { send, slugField } from '../reporting';
+import { newTrackingId, send, slugField } from '../reporting';
+import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
+import { isReportableGameSearchQuery } from './gameTracking';
 import './gameAssets3D.css';
 import { ChipRail } from './ChipRail';
 
@@ -79,6 +82,35 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
   const search = query.trim().toLowerCase();
   const matches = (assets ?? []).filter(asset => (category === 'all' || asset.category === category)
     && asset.title.toLowerCase().includes(search));
+  const lastReportedSearchRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!assets) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      lastReportedSearchRef.current = null;
+      return;
+    }
+    if (!isReportableGameSearchQuery(trimmed)) return;
+    const key = `${category}:${trimmed.toLowerCase()}`;
+    if (lastReportedSearchRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastReportedSearchRef.current = key;
+      const count = assets.filter(asset => (category === 'all' || asset.category === category)
+        && asset.title.toLowerCase().includes(trimmed.toLowerCase())).length;
+      trackV2SearchFinished(
+        {
+          search_id: newTrackingId(),
+          search_scope: 'asset',
+          query_text: trimmed,
+          result_count: count,
+          filter_category: category === 'all' ? 'all' : 'other',
+          duration_ms: 0,
+        },
+        { studio: 'game', workType: 'game' },
+      );
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [assets, category, query]);
 
   if (failed) {
     return <div className="om-game-assets-empty" role="alert">
@@ -98,6 +130,16 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
           {['all', ...categories].map(id => (
             <Button key={id} variant="plain" type="button" className="om-game-assets-chip" aria-pressed={category === id} onClick={() => {
               send('ui_click', { ...track, element: 'category_select', resource_id: 'opengame-kits', ...slugField('filter_value', id) });
+              trackV2ElementClicked(
+                {
+                  page: 'studio',
+                  scene: 'game',
+                  area: 'free_asset_library',
+                  element: 'category_select',
+                  option_value: sanitizeSnakeEnum(id),
+                },
+                { studio: 'game', workType: 'game' },
+              );
               setCategory(id);
             }}>{id === 'all' ? t('All') : label(id)}</Button>
           ))}
@@ -112,6 +154,17 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
               <Button variant="plain" type="button" className="om-game-asset" title={asset.title} aria-label={`${useInChat} · ${asset.title}`} onClick={() => {
                 // `environment/brazier_pillar` reports as `environment-brazier-pillar` (tracking slugs allow letters, digits and hyphens).
                 send('ui_click', { ...track, element: 'open_asset', position: index + 1, ...slugField('resource_id', asset.id.replace(/^opengame-kits:/, '').replace(/[/_]/g, '-')) });
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    scene: 'game',
+                    area: 'free_asset_library',
+                    element: 'use_in_chat',
+                    position: index + 1,
+                    option_value: sanitizeSnakeEnum(asset.category),
+                  },
+                  { studio: 'game', workType: 'game' },
+                );
                 onUse(t('Make a 3D game with the built-in prop “{title}” ({id}).', { title: asset.title, id: asset.id }), asset);
               }}>
                 <span className="om-game-asset-preview">

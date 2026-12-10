@@ -402,6 +402,82 @@ async function defaultProbeGeneratedMedia(filePath: string, modality: AssetModal
  *    then commit `assets` + `asset_versions` + `jobs`, publish progress on `om:job:{jobId}`,
  *    and ALWAYS clean up `/tmp` in `finally`.
  */
+export function classifyMediaGenerationFailure(
+  rawCode?: string,
+  stage?: string,
+  savePending = false,
+): {
+  failureStage: V2GenerationFailureStage;
+  failureCode: V2GenerationFailureCode;
+  failureCategory: V2FailureCategory;
+} {
+  const code = (rawCode ?? '').toUpperCase();
+  const mappedStage: V2GenerationFailureStage =
+    stage === 'saving' || savePending
+      ? 'save'
+      : stage === 'downloading'
+        ? 'download'
+        : stage === 'validation'
+          ? 'validation'
+          : stage === 'enqueue' || stage === 'queue'
+            ? 'queue'
+            : 'upstream';
+
+  if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
+    return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
+  }
+  if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
+    return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
+  }
+  if (
+    code.includes('ENTITLEMENT') ||
+    code.includes('NOT_ENTITLED') ||
+    code.includes('TIER_MODEL_NOT_ENTITLED') ||
+    code.includes('TIER_REQUEST_KIND_NOT_ENTITLED') ||
+    code.includes('MODEL_ACCESS_DENIED') ||
+    code.includes('PLAN_REQUIRED') ||
+    code.includes('UPGRADE')
+  ) {
+    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (
+    code.includes('RATE_LIMIT') ||
+    code.includes('TOO_MANY') ||
+    code.includes('CONCURRENCY_LIMIT') ||
+    code.includes('CONCURRENCY_EXCEEDED') ||
+    code.includes('TIER_LIMIT') ||
+    code.includes('TIER_LIMIT_EXCEEDED') ||
+    code.includes('VIDEO_CONCURRENCY_LIMIT_EXCEEDED') ||
+    code.includes('PROVIDER_CONCURRENCY_EXCEEDED')
+  ) {
+    return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
+  }
+  if (code.includes('INVALID')) {
+    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
+  }
+  if (code.includes('TIMEOUT')) {
+    return {
+      failureStage: mappedStage,
+      failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
+      failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
+    };
+  }
+  if (mappedStage === 'download') {
+    return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
+  }
+  if (mappedStage === 'save') {
+    return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
+  if (code.includes('STORAGE')) {
+    return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
+  }
+  return {
+    failureStage: mappedStage,
+    failureCode: mappedStage === 'upstream' ? 'upstream_error' : 'internal_error',
+    failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
+  };
+}
+
 export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   deps: MediaGenerateDeps,
   name: K,
@@ -433,56 +509,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     failureStage: V2GenerationFailureStage;
     failureCode: V2GenerationFailureCode;
     failureCategory: V2FailureCategory;
-  } => {
-    const code = (rawCode ?? '').toUpperCase();
-    const mappedStage: V2GenerationFailureStage =
-      stage === 'saving' || savePending
-        ? 'save'
-        : stage === 'downloading'
-          ? 'download'
-          : stage === 'validation'
-            ? 'validation'
-            : stage === 'enqueue' || stage === 'queue'
-              ? 'queue'
-              : 'upstream';
-
-    if (code.includes('POLICY') || code.includes('SAFETY') || code.includes('NSFW') || code.includes('CONTENT_FILTER') || code.includes('MODERATION')) {
-      return { failureStage: mappedStage, failureCode: 'policy_blocked', failureCategory: 'policy' };
-    }
-    if (code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
-      return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
-    }
-    if (code.includes('ENTITLEMENT') || code.includes('PLAN_REQUIRED') || code.includes('UPGRADE')) {
-      return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
-    }
-    if (code.includes('RATE_LIMIT') || code.includes('TOO_MANY')) {
-      return { failureStage: mappedStage, failureCode: 'rate_limited', failureCategory: 'user' };
-    }
-    if (code.includes('INVALID')) {
-      return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
-    }
-    if (code.includes('TIMEOUT')) {
-      return {
-        failureStage: mappedStage,
-        failureCode: mappedStage === 'upstream' ? 'upstream_timeout' : 'timeout',
-        failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-      };
-    }
-    if (mappedStage === 'download') {
-      return { failureStage: 'download', failureCode: 'download_failed', failureCategory: 'infra' };
-    }
-    if (mappedStage === 'save') {
-      return { failureStage: 'save', failureCode: 'storage_failed', failureCategory: 'infra' };
-    }
-    if (code.includes('STORAGE')) {
-      return { failureStage: mappedStage, failureCode: 'storage_failed', failureCategory: 'infra' };
-    }
-    return {
-      failureStage: mappedStage,
-      failureCode: mappedStage === 'upstream' ? 'upstream_error' : 'internal_error',
-      failureCategory: mappedStage === 'upstream' ? 'upstream' : 'infra',
-    };
-  };
+  } => classifyMediaGenerationFailure(rawCode, stage, savePending);
 
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isShortFormTemplate, matchesTemplateCategory, type GalleryTemplate } from '../../shared/catalog.ts';
 import { designCatalog } from '../../shared/design-catalog.ts';
+import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import { rankSearchResults } from '../../shared/fuzzy-search.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
 import { galleryGenreId, taxonomySearchTerms } from '../../shared/game-gallery.ts';
@@ -20,7 +21,7 @@ type Args = Record<string, unknown>;
 const TEXT_TEMPLATE_FILE = /\.(md|markdown|txt|json|html?|css|js|mjs|svg|py|ts|ya?ml)$/i;
 const CONTROL_PARAM_KEYS = ['action', 'subAction', 'command', 'operation'] as const;
 const MOTION_PROJECT_TYPES = new Set(['natural_language', 'template', 'reference_video']);
-const MOTION_EXPORT_SUB_ACTIONS = new Set(['request', 'record_review', 'cancel']);
+const MOTION_EXPORT_SUB_ACTIONS = new Set(['request', 'record_review', 'cancel', 'save_to_library']);
 const MOTION_WORK_ROUND_SUB_ACTIONS = new Set(['begin', 'complete_generation', 'record_display', 'record_review', 'open']);
 
 const CLOUD_GAME_SKILLS = Object.freeze([
@@ -121,7 +122,8 @@ export async function handleDesignCatalog(args: Args): Promise<Args> {
   const catalog = designCatalog();
   const action = String(args.action ?? 'list_scenarios');
   const id = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
-  const scenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const rawScenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const scenario = rawScenario ? (normalizeDesignScenario(rawScenario) ?? rawScenario) : undefined;
   const category = typeof args.category === 'string' && args.category.trim() ? args.category.trim() : undefined;
   const q = typeof args.q === 'string' ? args.q : typeof args.query === 'string' ? args.query : undefined;
   const limit = typeof args.limit === 'number' ? args.limit : undefined;
@@ -341,7 +343,8 @@ export async function dispatchCloudCatalog(
   const studio = typeof args.studio === 'string' ? (args.studio as 'game' | 'design' | 'motion') : undefined;
   const id = typeof args.id === 'string' && args.id.trim() ? args.id.trim() : undefined;
   const query = typeof args.query === 'string' ? args.query : undefined;
-  const scenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const rawScenario = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+  const scenario = rawScenario ? (normalizeDesignScenario(rawScenario) ?? rawScenario) : undefined;
   const category = typeof args.category === 'string' && args.category.trim() ? args.category.trim() : undefined;
   const referencePath = typeof args.referencePath === 'string' && args.referencePath.trim() ? args.referencePath.trim() : undefined;
   const limit = typeof args.limit === 'number' ? args.limit : undefined;
@@ -356,7 +359,8 @@ export async function dispatchCloudCatalog(
     const scenarios = design.scenarios();
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for scenarios get.', 'id', 'missing');
-      const found = scenarios.find(item => item.id === id);
+      const scenarioId = normalizeDesignScenario(id) ?? id;
+      const found = scenarios.find(item => item.id === scenarioId);
       if (!found) throw new CloudError('NOT_FOUND', `Design scenario '${id}' not found`, { status: 404, applied: false });
       return { studio: 'design', scenario: found };
     }
@@ -1247,9 +1251,14 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         if (subAction === 'request' && !requestId) {
           throw new ToolInputError('requestId is required to request a Motion export.', 'requestId', 'missing');
         }
+        if (subAction === 'save_to_library' && (typeof rest.jobId !== 'string' || !rest.jobId.trim())) {
+          throw new ToolInputError('params.jobId is required to save a Motion export to the library.', 'params', 'missing');
+        }
         return {
           write: true,
-          scopes: [subAction === 'record_review' ? 'projects:write' : 'exports:write'],
+          scopes: subAction === 'record_review' ? ['projects:write']
+            : subAction === 'save_to_library' ? ['exports:write', 'assets:write']
+              : ['exports:write'],
           async execute(auth, ports) {
             if (!ports.exports) {
               throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });

@@ -9,6 +9,8 @@ import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlack
 import { routeUpgradeClick } from '../../motion/upgradeRouting';
 import { readAccountPlan, useCheckoutReturnRefresh } from '../../motion/entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../../motion/pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../../motion/trackingV2';
+import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { gamePublishActions, useGamePublishSession, type GamePublishSession } from './gamePublishStore';
 import { GAME_PUBLISH_PLATFORMS, sessionPublishPlatform, type GamePublishPlatformId } from './platforms';
 import { PLAYABLE_NETWORKS, type PlayableNetworkId } from './playableNetworks';
@@ -601,6 +603,17 @@ function OpenDesignChoice({
   useEffect(() => {
     if (isFreePlan && reportedGateRef.current !== 'unlisted') {
       reportedGateRef.current = 'unlisted';
+      trackV2ElementViewed(
+        {
+          page: 'studio',
+          area: 'game_publish',
+          element: 'upgrade',
+          hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+          entry_id: upgradeEntryId,
+          work_id: sanitizeV2EntityId(session.artifactId),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       reportEntitlementGateView('creative_studio', 'game_publish_unlisted_upgrade', {
         studio_id: 'game',
         publish_target: 'game',
@@ -608,11 +621,22 @@ function OpenDesignChoice({
         ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
       });
     }
-  }, [isFreePlan, upgradeEntryId, campaign]);
+  }, [isFreePlan, upgradeEntryId, campaign, session.artifactId]);
 
   function handleUpgradeClick(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = upgradeEntryId;
     markCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'game_publish',
+        element: 'upgrade',
+        hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+        entry_id: clickedId,
+        work_id: sanitizeV2EntityId(session.artifactId),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     // The upgrade link shows only to a signed-in Free account: open the console plans dialog directly.
     routeUpgradeClick(event, 'opengame_publish_unlisted', clickedId, {
       context: { studioId: 'game', modality: 'all' },

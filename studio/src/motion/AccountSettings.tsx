@@ -16,6 +16,7 @@ import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
+import { trackV2ElementViewed } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -278,7 +279,10 @@ function GuideOffer({ callout = false }: { callout?: boolean }) {
 /** Sign-in benefits shown in the OpenDesign provider settings. */
 export function SignInGuide({ action }: { action: ReactNode }) {
   const { t } = useI18n();
-  useEffect(() => { tracking.reportEntitlementGateView('settings', 'settings_signin'); }, []);
+  useEffect(() => {
+    trackV2ElementViewed({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'settings_signin' });
+    tracking.reportEntitlementGateView('settings', 'settings_signin');
+  }, []);
   return <section className="om-card om-plan-guide" data-guide="sign-in">
     <div className="om-plan-guide-head"><h2 className="om-title">{t('Sign in to start multimodal generation')}</h2><span className="om-badge">{t('Plus and above')}</span></div>
     <p className="om-muted" data-quiet>{t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}</p>
@@ -334,7 +338,10 @@ function SubscriptionGuide({ kind, visit, children }: { kind: 'sign-in' | 'upgra
 /** Free / Go guide shared by the account page and the OpenDesign provider: what upgrading to Plus unlocks. */
 export function UpgradeGuide({ plan, subscription }: UpgradeGuideProps) {
   const { t } = useI18n();
-  useEffect(() => { tracking.reportEntitlementGateView('settings', 'settings_subscription'); }, []);
+  useEffect(() => {
+    trackV2ElementViewed({ page: 'account', area: 'entitlement_gate', element: 'gate', hook_id: 'workspace_upgrade' });
+    tracking.reportEntitlementGateView('settings', 'settings_subscription');
+  }, []);
   return <section className="om-card om-plan-guide" data-guide="upgrade">
     <div className="om-plan-guide-head"><h2 className="om-title om-plan-name">{plan === 'free' ? t('Free plan') : 'Go'}</h2><span className="om-badge">{t('Current plan')}</span></div>
     <p className="om-muted">{t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.')}</p>

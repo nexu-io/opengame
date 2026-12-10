@@ -10,10 +10,12 @@ import type { CloudTrackingHandle } from '../../cloud-tracking.ts';
 import {
   TRACKING_V2_PRODUCT,
   TRACKING_V2_SCHEMA_VERSION,
+  type V2Caller,
   type V2ExportFormat,
 } from '../../../tracking/v2/enums.ts';
+import { normalizeClientApp } from '../../../tracking/v2/contract.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
-import type { AuthContext } from '../../contracts/auth.ts';
+import { resolveAuthClientAppRaw, type AuthContext } from '../../contracts/auth.ts';
 import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
@@ -239,6 +241,18 @@ function publicationRouter() {
   return router;
 }
 
+export function mapGameChannelExportFormat(rawFormat: string | null | undefined): V2ExportFormat {
+  const normalized = (rawFormat ?? 'zip').trim().toLowerCase();
+  if (normalized === 'wechat' || normalized === 'wechat_minigame') return 'wechat_package';
+  if (normalized === 'douyin' || normalized === 'douyin_minigame') return 'douyin_minigame';
+  if (normalized === 'taptap') return 'taptap';
+  if (normalized === 'playgama') return 'playgama';
+  if (normalized === 'openpaas') return 'openpaas';
+  if (normalized === 'playable_ad' || normalized.includes('playable')) return 'playable_ad';
+  if (normalized === 'zip') return 'source_zip';
+  return 'html_bundle';
+}
+
 export function gameFileRoutes(
   service: GameWebPublishService,
   auth?: MiddlewareHandler<AuthEnv>,
@@ -272,14 +286,17 @@ export function gameFileRoutes(
     const startedMs = Date.now();
     const exportId = randomUUID();
     const rawFormat = url.searchParams.get('format') ?? 'zip';
-    const v2Format: V2ExportFormat =
-      rawFormat === 'wechat' || rawFormat === 'wechat_minigame'
-        ? 'wechat_package'
-        : rawFormat === 'playable_ad' || rawFormat.includes('playable')
-          ? 'playable_ad'
-          : rawFormat === 'zip'
-            ? 'source_zip'
-            : 'html_bundle';
+    const v2Format = mapGameChannelExportFormat(rawFormat);
+    const caller: V2Caller =
+      actor.authMethod === 'pilot_turn'
+        ? 'own_agent'
+        : actor.authMethod === 'oauth_bearer' || actor.entry === 'mcp'
+          ? 'external_client'
+          : 'user';
+    const clientApp =
+      caller === 'external_client'
+        ? normalizeClientApp(resolveAuthClientAppRaw(actor)).clientApp
+        : undefined;
     const isReportOnly = url.searchParams.get('report') === '1';
     const emitGameExport = (
       outcome: 'success' | 'failure',
@@ -298,7 +315,7 @@ export function gameFileRoutes(
           email: actor.email ?? null,
           studio: 'game',
           workType: 'game',
-          surface: 'cloud_web',
+          surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
           traceId: exportId,
         },
         {
@@ -306,7 +323,8 @@ export function gameFileRoutes(
           attempt_no: 1,
           work_id: game.id,
           format: v2Format,
-          caller: 'user',
+          caller,
+          ...(clientApp ? { client_app: clientApp } : {}),
           outcome,
           ...(outcome === 'failure'
             ? {

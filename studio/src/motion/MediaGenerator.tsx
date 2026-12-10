@@ -16,6 +16,7 @@ import { newTrackingId, reportEntitlementGateClick } from './pageTracking';
 import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { openEntitlementModal } from './entitlementModalBus';
+import { trackV2ElementClicked } from './trackingV2';
 import { requestedProject } from './workspaceRouting';
 
 export function generationParameters(model: Model, ratio: string, duration: number, extra: Record<string, unknown>) {
@@ -208,7 +209,14 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
     <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
-    {data && (!model || !available(model)) && <Button variant="plain" className="motion-media-connect" onClick={() => { send('ui_click', { page_name: 'studio', area: 'asset_create', element: 'connect_provider' }); onSettings(); }}>{t('Connect a provider to generate this media')}</Button>}
+    {data && (!model || !available(model)) && <Button variant="plain" className="motion-media-connect" onClick={() => {
+      trackV2ElementClicked(
+        { page: 'studio', scene: 'video', area: 'media_generator', element: 'connect_provider' },
+        { studio: 'motion', workType: 'motion' },
+      );
+      send('ui_click', { page_name: 'studio', area: 'asset_create', element: 'connect_provider' });
+      onSettings();
+    }}>{t('Connect a provider to generate this media')}</Button>}
     {visibleJobs.length > 0 && <div className="motion-generation-results" aria-live="polite">{visibleJobs.slice(0, 8).map(job => <article key={job.id}>
       <div className="motion-media-row"><span title={job.prompt}>{job.model.label} <small>{t(job.state === 'queued' && job.phase === 'queued_busy' ? 'Service busy · retrying automatically…' : job.state)}</small></span>{['queued', 'running'].includes(job.state) && <Button variant="plain" disabled={cancelling.includes(job.id)} aria-busy={cancelling.includes(job.id)} onClick={() => void cancel(job)}>{t('Cancel')}</Button>}</div>
       {job.error && (() => {
@@ -222,6 +230,17 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
               className="motion-media-connect"
               onClick={() => {
                 const entryId = newTrackingId();
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    scene: 'video',
+                    area: 'media_generator',
+                    element: 'recharge',
+                    hook_id: 'insufficient_balance_gate',
+                    entry_id: entryId,
+                  },
+                  { studio: 'motion', workType: 'motion' },
+                );
                 reportEntitlementGateClick('studio', 'open_pricing', 'failure_card_topup', {
                   entry_id: entryId,
                   studio_id: 'motion',

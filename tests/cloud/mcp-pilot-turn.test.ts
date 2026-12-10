@@ -787,6 +787,51 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(viewer.creations.length, 0);
   });
 
+  it('supports poster, document, deck, and normalized scenario aliases on cloud Design creation (OPEND-6587)', async () => {
+    const { app, token, creations, claims } = setup();
+    const cases: Array<{ requestId: string; title: string; inputScenario: string; expectedScenario: string }> = [
+      { requestId: 'req-poster', title: 'Launch Poster', inputScenario: 'poster', expectedScenario: 'poster' },
+      { requestId: 'req-doc', title: 'Q3 Review', inputScenario: 'document', expectedScenario: 'document' },
+      { requestId: 'req-deck', title: 'Board Deck', inputScenario: 'deck', expectedScenario: 'deck' },
+      { requestId: 'req-slides', title: 'Slides Alias', inputScenario: 'slides', expectedScenario: 'deck' },
+      { requestId: 'req-ppt', title: 'PPT Alias', inputScenario: 'ppt', expectedScenario: 'deck' },
+      { requestId: 'req-pres', title: 'Presentation Alias', inputScenario: 'Presentation', expectedScenario: 'deck' },
+      { requestId: 'req-doc-alias', title: 'Doc Alias', inputScenario: 'doc', expectedScenario: 'document' },
+      { requestId: 'req-web-alias', title: 'Website Alias', inputScenario: 'website', expectedScenario: 'prototype' },
+      { requestId: 'req-poster-ws', title: 'Trimmed Poster', inputScenario: '  POSTER  ', expectedScenario: 'poster' },
+    ];
+
+    for (const item of cases) {
+      const res = await callTool(app, token, 'opendesign_project_write', {
+        studio: 'design',
+        action: 'create',
+        requestId: item.requestId,
+        title: item.title,
+        scenario: item.inputScenario,
+      }, null);
+      assert.notEqual(res.result.isError, true, `scenario="${item.inputScenario}" failed: ${JSON.stringify(res)}`);
+    }
+
+    assert.deepEqual(
+      creations,
+      cases.map(item => ({
+        claims,
+        call: { requestId: item.requestId, title: item.title, scenario: item.expectedScenario },
+      })),
+    );
+
+    const invalid = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'design',
+      action: 'create',
+      requestId: 'req-bad-scenario',
+      title: 'Invalid Scenario',
+      scenario: 'spaceship',
+    }, null);
+    assert.equal(invalid.result.isError, true, JSON.stringify(invalid));
+    assert.equal(invalid.result.structuredContent.error?.code, 'INVALID_ARGUMENT');
+    assert.equal(creations.length, cases.length);
+  });
+
   it('keeps a viewer\'s turn read-only: game writes and creation return 403 without reaching storage (OPEND-6489)', async () => {
     const { app, token, bridgeCalls, creations } = setup({ role: 'viewer' });
     for (const args of [

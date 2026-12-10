@@ -4,10 +4,12 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { GameCard } from '../../../shared/game-contract';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import { reportGameClick } from '../motion/game/gameTracking';
+import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import './gameShareGuide.css';
 
 /** The tip leaves by itself after this long, so it never lingers over the toolbar. */
@@ -123,6 +125,16 @@ export function GameShareGuide({ gameId, eligible, children }: {
       shownRef.current = gameId;
       markShareGuideSeen(gameId);
       setActiveId(gameId);
+      const workId = sanitizeV2EntityId(gameId);
+      trackV2ElementViewed(
+        {
+          page: 'studio',
+          area: 'game_share_guide',
+          element: 'guide',
+          ...(workId ? { work_id: workId } : {}),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       return true;
     };
     if (tryShow()) return;
@@ -154,10 +166,23 @@ export function GameShareGuide({ gameId, eligible, children }: {
     // The share panel renders through a portal, so its clicks also reach this handler; count only the button.
     if (!active || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     if (!(event.target instanceof HTMLButtonElement && forwardedShareClicks.has(event.target))) {
-      reportGameClick('game_share_guide', 'share_from_guide');
+      if (isTrackingV2Protocol()) {
+        const workId = sanitizeV2EntityId(gameId);
+        trackV2ElementClicked(
+          {
+            page: 'studio',
+            area: 'game_share_guide',
+            element: 'share_from_guide',
+            ...(workId ? { work_id: workId } : {}),
+          },
+          { studio: 'game', workType: 'game' },
+        );
+      } else {
+        reportGameClick('game_share_guide', 'share_from_guide');
+      }
     }
     setActiveId(null);
-  }, [active]);
+  }, [active, gameId]);
 
   // Both lines share one grid cell, so the bubble keeps the longer line's width and never jumps between them.
   // The emoji stay out of the translations so every locale shows the same one; screen readers skip them.
@@ -221,7 +246,20 @@ export function GameShareGuide({ gameId, eligible, children }: {
               className="om-sa-share-guide-close"
               aria-label={t('Dismiss share tip')}
               onClick={() => {
-                reportGameClick('game_share_guide', 'dismiss_share_guide');
+                if (isTrackingV2Protocol()) {
+                  const workId = sanitizeV2EntityId(gameId);
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      area: 'game_share_guide',
+                      element: 'dismiss_share_guide',
+                      ...(workId ? { work_id: workId } : {}),
+                    },
+                    { studio: 'game', workType: 'game' },
+                  );
+                } else {
+                  reportGameClick('game_share_guide', 'dismiss_share_guide');
+                }
                 setActiveId(null);
               }}
               icon={<RemixIcon name="close-line" size={12} />}

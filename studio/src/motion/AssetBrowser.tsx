@@ -13,6 +13,7 @@ import {
   type LibraryAsset,
   type AssetVersion,
   type AssetVersionGame,
+  type AssetVersionProject,
 } from '../../../shared/asset-library';
 import type { AudioKind } from '../../../shared/audio-kind';
 import { useI18n } from '../i18n/I18n';
@@ -244,7 +245,7 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
   }, [active, cloudGuest, listArgs, query, revision, retry, requestKey, submitted, submitSeq]);
   return { kind, audioKind: effectiveAudioKind, setAudioKind, query, setQuery, submitQuery, source, setSource, sort, setSort, data, settledData: lastLoaded, stale, loading: loading || (stale && !error && !authRequired), error, authRequired, page, setPage, retry: () => setRetry(v => v + 1) };
 }
-/** Source filter choices. Media found in games exists only in the cloud library, so local Studio omits it. */
+/** Source filter choices. Media found in games and saved exports exist only in the cloud library, so local Studio omits them. */
 export function useAssetSourceOptions() {
   const { t } = useI18n();
   const cloud = useCloudDisklessMode();
@@ -252,13 +253,22 @@ export function useAssetSourceOptions() {
     { value: 'all', label: t('All sources') },
     { value: 'generated', label: t('AI generated') },
     { value: 'upload', label: t('Local upload') },
-    ...(cloud ? [{ value: 'game', label: t('From games') }] : []),
+    ...(cloud ? [{ value: 'game', label: t('From games') }, { value: 'render', label: t('Rendered video') }] : []),
   ];
+}
+/** Names the project, and the project version when known, that a saved export was rendered from. */
+export function assetProjectLabel(project: AssetVersionProject, t: ReturnType<typeof useI18n>['t']): string {
+  const title = project.title || t('Untitled project');
+  return project.versionNumber ? t('{project} · project V{version}', { project: title, version: project.versionNumber }) : title;
 }
 function AssetTileSource({ version, position }: { version: AssetVersion | undefined; position: number }) {
   const { t } = useI18n();
   if (version?.source === 'game' && version.game) {
     return <span className="om-muted om-asset-tile-game" title={version.game.title}><RemixIcon name="gamepad-line" size={12} /><span>{version.game.title}</span><span>{` · V${position}`}</span></span>;
+  }
+  if (version?.source === 'render' && version.project) {
+    const title = version.project.title || t('Untitled project');
+    return <span className="om-muted om-asset-tile-game" title={assetProjectLabel(version.project, t)}><RemixIcon name="film-line" size={12} /><span>{title}</span><span>{` · V${position}`}</span></span>;
   }
   return <span className="om-muted">{`${t(assetSourceLabel(version?.source ?? 'generated'))} · V${position}`}</span>;
 }

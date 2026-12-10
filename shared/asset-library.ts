@@ -23,16 +23,30 @@ export type AssetReferenceRole = typeof videoReferenceRoles[number];
 
 /** A reference always pins immutable bytes, never the asset's changing current version. */
 export type AssetReference = { assetId: string; versionId: string; role?: AssetReferenceRole };
-/** Where a version came from: uploaded, generated in the library, or found in a game the Agent built (cloud). */
-export type AssetVersionSource = 'upload' | 'generated' | 'game';
+/**
+ * Where a version came from: uploaded, generated in the library, found in a game the Agent built (cloud), or
+ * rendered by a cloud project export (cloud).
+ */
+export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
 /** The game a `game` version was found in; its file stays in the game. */
 export type AssetVersionGame = { id: string; title: string };
+/**
+ * The project a `render` version was exported from: the frozen project version that was rendered and the export job,
+ * with the project's current title and that version's number while they still exist.
+ */
+export type AssetVersionProject = {
+  id: string; versionId: string; exportJobId?: string; title?: string; versionNumber?: number;
+};
 /** The interface label (an English i18n key) for where a version came from. */
 export const assetSourceLabel = (source: AssetVersionSource) =>
-  source === 'upload' ? 'Local upload' : source === 'game' ? 'From games' : 'AI generated';
+  source === 'upload' ? 'Local upload'
+    : source === 'game' ? 'From games'
+      : source === 'render' ? 'Rendered video'
+        : 'AI generated';
 export type AssetVersion = {
   id: string; createdAt: number; source: AssetVersionSource; filename: string; name?: string;
   game?: AssetVersionGame;
+  project?: AssetVersionProject;
   mimeType: string; bytes: number; sha256: string; width?: number; height?: number; duration?: number;
   waveform?: number[];
   audioKind?: AudioKind;

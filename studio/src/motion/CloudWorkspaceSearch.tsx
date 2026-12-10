@@ -1,11 +1,12 @@
 import { Button } from 'open-design-ui/button';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import type { CreativeStudio, ExploreCommunity } from '../../../shared/studio-catalog';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
+import { reportCommandPaletteOpened } from './pageTracking';
 
 import { CloudWorkspaceSearchResults, loadCloudWorkspaceSearchResults, preloadOnIntent } from './workspaceFeatureImports';
 
@@ -26,6 +27,13 @@ export function CloudWorkspaceSearch(props: WorkspaceSearchProps) {
   const [open, setOpen] = useState(Boolean(props.initialOpenMethod));
   const [input, setInput] = useState('');
   const [offset, setOffset] = useState(0);
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      reportCommandPaletteOpened(props.initialOpenMethod ?? 'pointer');
+    }
+    wasOpenRef.current = open;
+  }, [open, props.initialOpenMethod]);
   return <Popover tooltip={onChoose ? undefined : t('Search workspace')} modal={false} open={open} onOpenChange={setOpen} align="end" aria-label={t('Search workspace')} className="om-selection-panel om-workspace-search"
     trigger={<Button onPointerEnter={warmResults} onFocus={warmResults} variant="plain" className={onChoose ? 'om-nav-item om-workspace-search-trigger' : 'om-nav-item om-workspace-search-trigger om-header-icon'} aria-label={t('Search workspace')}><RemixIcon name="search-line" size={17} />{onChoose && t('Search workspace')}</Button>}>
     {open && <>

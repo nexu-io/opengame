@@ -36,6 +36,7 @@ import {
   rememberCloudTrackingActorForDir,
   runWithCloudTrackingActor,
 } from './cloud-tracking-context.ts';
+import { canonicalV2TurnId } from '../tracking/v2/contract.ts';
 import { CloudError } from '../src/contracts/errors.ts';
 import { remixStateCustomization } from '../shared/game-remix-inject.ts';
 import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
@@ -165,7 +166,11 @@ export type CloudBridge = {
     requestId: string,
     trackingActor?: CloudTrackingBridgeActor,
   ): Promise<{ projectId: string; versionId: string }>;
-  refreshGameDelivery(owner: CloudDataOwner, gameId: string): Promise<void>;
+  refreshGameDelivery(
+    owner: CloudDataOwner,
+    gameId: string,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<void>;
   importGameProp(owner: CloudDataOwner, gameId: string, catalogId: unknown, palette?: unknown): ReturnType<import('../game-projects.ts').GameProjects['importBuiltInProp']>;
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
@@ -490,12 +495,37 @@ export async function createCloudBridge(
 
   const gameTools = gameToolsModule.createCloudGameTools({ storeFor, shelf, projects: options.projects });
 
+  const runWithPilotTurnActor = async <T>(
+    claims: PilotTurnClaims,
+    fn: () => Promise<T>,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<T> => {
+    const owner: CloudDataOwner = { workspaceId: claims.workspaceId, userId: claims.userId };
+    if (!isCloudDataOwner(owner)) return fn();
+    const store = await storeFor(owner);
+    if (trackingActor) {
+      return runWithCloudTrackingActor(trackingActor, store.directory, fn);
+    }
+    const baseActor = await ensureOwnerTrackingActor(owner, store.directory);
+    if (!baseActor) return fn();
+    const turnId = canonicalV2TurnId(claims.turnId);
+    const pilotActor: CloudTrackingBridgeActor = {
+      ...baseActor,
+      caller: 'own_agent',
+      chatId: claims.chatId,
+      ...(turnId ? { turnId } : {}),
+      traceId: turnId ?? baseActor.traceId ?? claims.chatId,
+    };
+    return runWithCloudTrackingActor(pilotActor, store.directory, fn);
+  };
+
   return {
     async createOwnedGame(owner, title, requestId, trackingActor) {
       if (!isCloudDataOwner(owner)) throw new games.GameError('Invalid workspace', 400);
       if (!shelf) throw new games.GameError('Shelf storage is unavailable', 503);
       const store = await storeFor(owner);
-      const { game } = await runWithCloudTrackingActor(trackingActor, store.directory, () =>
+      const resolvedActor = trackingActor ?? await ensureOwnerTrackingActor(owner, store.directory);
+      const { game } = await runWithCloudTrackingActor(resolvedActor, store.directory, () =>
         games.gameProjectsFor(store.directory).create({
           prompt: title, genre: null, style: null, setting: null, multiplayer: false, requestId,
         }, title),
@@ -503,11 +533,22 @@ export async function createCloudBridge(
       if (!game.shelfRevision) throw new games.GameError('The game has no confirmed Shelf version', 503);
       return { projectId: game.id, versionId: game.shelfRevision };
     },
-    async refreshGameDelivery(owner, gameId) {
+    async refreshGameDelivery(owner, gameId, trackingActor) {
       if (!isCloudDataOwner(owner)) throw new games.GameError('Invalid workspace', 400);
       const store = await storeFor(owner);
-      const delivery = await checkPilotDelivery({ games: games.gameProjectsFor(store.directory), gameId, shelf: shelf ?? null });
+      const resolvedActor = trackingActor ?? await ensureOwnerTrackingActor(owner, store.directory);
+      const service = games.gameProjectsFor(store.directory);
+      let delivered: string | undefined;
+      const delivery = await runWithCloudTrackingActor(resolvedActor, store.directory, () =>
+        checkPilotDelivery({ games: service, gameId, shelf: shelf ?? null, onDelivered: revision => { delivered = revision; } }),
+      );
       if (delivery === 'unreadable' || delivery === 'not-in-shelf') throw new games.GameError('Cannot refresh the game delivery', 503);
+      // Delivered files make the game ready only when they pass validation (OPEND-6782). A retry after the files
+      // could not be read finds them unchanged and checks the last delivered revision again.
+      if (delivery === 'unchanged') delivered ??= (await service.get(gameId)).deliveredShelfRevision;
+      if (!delivered) return;
+      try { await service.promoteIfValid(gameId, delivered); }
+      catch { throw new games.GameError('Cannot check the delivered game files', 503); }
     },
     async importGameProp(owner, gameId, catalogId, palette) {
       const store = await storeFor(owner);
@@ -578,21 +619,15 @@ export async function createCloudBridge(
     },
     async callGameTool(claims, call, trackingActor) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      const owner: CloudDataOwner = { workspaceId: claims.workspaceId, userId: claims.userId };
-      const dir = isCloudDataOwner(owner) ? cloudDataDir(dataDir, owner) : dataDir;
-      return runWithCloudTrackingActor(trackingActor, dir, () => gameTools.callGameTool(claims, call));
+      return runWithPilotTurnActor(claims, () => gameTools.callGameTool(claims, call), trackingActor);
     },
     async createGame(claims, call, trackingActor) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      const owner: CloudDataOwner = { workspaceId: claims.workspaceId, userId: claims.userId };
-      const dir = isCloudDataOwner(owner) ? cloudDataDir(dataDir, owner) : dataDir;
-      return runWithCloudTrackingActor(trackingActor, dir, () => gameTools.createGame(claims, call));
+      return runWithPilotTurnActor(claims, () => gameTools.createGame(claims, call), trackingActor);
     },
     async createDesign(claims, call, trackingActor) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      const owner: CloudDataOwner = { workspaceId: claims.workspaceId, userId: claims.userId };
-      const dir = isCloudDataOwner(owner) ? cloudDataDir(dataDir, owner) : dataDir;
-      return runWithCloudTrackingActor(trackingActor, dir, () => gameTools.createDesign(claims, call));
+      return runWithPilotTurnActor(claims, () => gameTools.createDesign(claims, call), trackingActor);
     },
     async listGames(claims, listOptions) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);

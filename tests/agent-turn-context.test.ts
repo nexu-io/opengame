@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isMountableProjectId, projectMountPath } from '../shared/agent-projects.ts';
-import { renderTurnContext, resolveTurnClarificationGuard, TURN_CONTEXT_MAX_BYTES, type TurnContextProject } from '../shared/agent-turn-context.ts';
+import {
+  ENTRY_MODES,
+  isEntryMode,
+  isMountableProjectId,
+  PROJECT_CATEGORIES,
+  projectMountPath,
+} from '../shared/agent-projects.ts';
+import {
+  renderTurnContext,
+  resolveTurnClarificationGuard,
+  TURN_CONTEXT_MAX_BYTES,
+  type TurnContextProject,
+} from '../shared/agent-turn-context.ts';
 import { GAMEPLAY_SCREENSHOTS_MAX, normalizeGameplayScreenshots, parseGameplayScreenshotPath } from '../shared/game-contract.ts';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
@@ -133,6 +144,47 @@ test('read-only public snapshot references render access="public_snapshot"', () 
   });
   assert.match(block, /<active_project studio="design" category="poster" id="poster_1">/);
   assert.match(block, /<mount writable="false" access="public_snapshot">\/workspace\/refs\/tpl_drift\/<\/mount>/);
+});
+
+test('fine-grained entry modes and document project category render cleanly into turn context (OPEND-6587)', () => {
+  const fineGrainedModes = [
+    'slides',
+    'document',
+    'poster',
+    'website',
+    'visualization',
+    'coding',
+    'research',
+    'image',
+    'audio',
+    'brand',
+  ] as const;
+
+  for (const mode of fineGrainedModes) {
+    assert.ok(ENTRY_MODES.includes(mode), `ENTRY_MODES must include ${mode}`);
+    assert.equal(isEntryMode(mode), true);
+    assert.equal(
+      renderTurnContext({ entryMode: mode }),
+      `<opendesign_turn_context><entry_mode>${mode}</entry_mode></opendesign_turn_context>`,
+    );
+  }
+  assert.equal(isEntryMode('unknown-mode'), false);
+  assert.ok(PROJECT_CATEGORIES.includes('document'));
+
+  const docBlock = renderTurnContext({
+    entryMode: 'document',
+    options: ['Document'],
+    active: {
+      studio: 'design',
+      category: 'document',
+      id: 'doc_q3',
+      title: 'Q3 Review',
+      mount: { path: '/workspace/projects/doc_q3/', writable: true },
+    },
+  });
+  assert.match(docBlock, /<entry_mode>document<\/entry_mode>/);
+  assert.match(docBlock, /<requested_options><option>Document<\/option><\/requested_options>/);
+  assert.match(docBlock, /<active_project studio="design" category="document" id="doc_q3">/);
 });
 
 test('optional <clarification> guard renders only when set and survives over-budget trimming', () => {

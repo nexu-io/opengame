@@ -20,6 +20,7 @@ import {
 import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { readV2ShareReferral } from './trackingV2';
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
@@ -420,7 +421,7 @@ export function useWorkspace(
     };
   }, [cloudGuest, effectiveProjectId, request, connectionCheck, sessionWithoutProject]);
 
-  const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
+  const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
     try {
@@ -470,10 +471,17 @@ export function useWorkspace(
     }
     finally { acting.current = false; setBusy(false); }
   }, [waitForSaves, effectiveProjectId, request, navigate]);
-  const open = useCallback((kind: 'templates' | 'projects', id: string) => transition(`/${kind}/${encodeURIComponent(id)}/open`, undefined, { existing: kind === 'projects' ? { projectId: id } : undefined }), [transition]);
+  const open = useCallback((kind: 'templates' | 'projects', id: string) => {
+    const shareReferral = kind === 'templates' ? readV2ShareReferral() : {};
+    return transition(
+      `/${kind}/${encodeURIComponent(id)}/open`,
+      shareReferral.refShareId ? shareReferral : undefined,
+      { existing: kind === 'projects' ? { projectId: id } : undefined },
+    );
+  }, [transition]);
   const followActiveProject = useCallback((id: string) => navigate(projectHref(id), true), [navigate]);
   const create = useCallback((instruction?: string, requestId?: string) => {
-    const payload: { instruction?: string; requestId?: string } = {};
+    const payload: { instruction?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (instruction?.trim()) payload.instruction = instruction.trim();
     if (requestId) payload.requestId = requestId;
     return transition('/projects', Object.keys(payload).length > 0 ? payload : undefined);
@@ -496,7 +504,8 @@ export function useWorkspace(
     }
     try {
       await waitForSaves();
-      const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, id: pendingSession.current.id }) });
+      const shareReferral = readV2ShareReferral();
+      const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
       createdId = created.sessionId;
       try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
       clearAuthPendingDraft();
@@ -509,6 +518,7 @@ export function useWorkspace(
           expectedRevision: current.revision,
           expectedProjectId: current.projectId,
           requestId: pendingSession.current.id,
+          ...shareReferral,
           ...(templateId ? { templateId, projectType: 'template' } : {}),
         }),
       });
@@ -534,7 +544,7 @@ export function useWorkspace(
   }, [waitForSaves, request, navigate]);
   const openSession = useCallback((id: string, artifactProjectId?: string) => transition(`/sessions/${encodeURIComponent(id)}/open`, artifactProjectId ? { projectId: artifactProjectId } : undefined, { session: true, revealArtifact: Boolean(artifactProjectId), existing: { sessionId: id, projectId: artifactProjectId } }), [transition]);
   const createArtifact = useCallback((id: string, templateId?: string, requestId?: string) => {
-    const payload: { templateId?: string; requestId?: string } = {};
+    const payload: { templateId?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (templateId) payload.templateId = templateId;
     if (requestId) payload.requestId = requestId;
     return transition(`/sessions/${encodeURIComponent(id)}/artifacts`, Object.keys(payload).length > 0 ? payload : undefined, { session: true });

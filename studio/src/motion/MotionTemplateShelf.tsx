@@ -16,6 +16,8 @@ import { GalleryFilterPopover, GallerySearchField, GallerySortMenu, matchesGalle
 import { MotionIcon } from './icons';
 import { reportCreativeClick, type CreativeArea, type CreativePage } from './exploreTracking';
 import { optionId, send } from './reporting';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { collectionFacet, industryCollection, templateCollectionFacets, templatesInCollection, type TemplateCollection } from './templateCollections';
 import { facetValues, templateFacets, type Facet } from './templateDiscovery';
 import { TemplateSearchRecovery } from './TemplateSearchRecovery';
@@ -145,18 +147,37 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
     setCompareWithout('');
     resetBatch();
   }
+  const v2Page = tracking.page === 'explore' ? 'explore' as const : 'studio' as const;
   function selectCollection(next: TemplateCollection | null, group: 'uses' | 'editable' | 'brand') {
     if (next === collection && !conditions.length && !compareWithout) return;
     setCollection(next);
     applyFilters({});
     send('ui_click', { page_name: tracking.page, area: tracking.area, element: 'category_select', studio_id: 'motion',
       filter_group: group, ...optionId(collectionFacet(next)?.value ?? next ?? 'all') });
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        area: 'motion_templates',
+        element: 'filter',
+        option_value: sanitizeSnakeEnum(collectionFacet(next)?.value ?? next ?? 'all'),
+      },
+      { studio: 'motion', workType: 'motion' },
+    );
   }
   function selectIndustry(value?: string) {
     if (value && collection === 'builtin') setCollection(null);
     applyFilters({ ...filters, industries: value ? [value] : [] });
     send('ui_click', { page_name: tracking.page, area: tracking.area, element: 'category_select', studio_id: 'motion',
       filter_group: 'industries', ...optionId(value ?? 'all') });
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        area: 'motion_templates',
+        element: 'filter',
+        option_value: sanitizeSnakeEnum(value ?? 'all'),
+      },
+      { studio: 'motion', workType: 'motion' },
+    );
   }
   function openFullLibrary(trigger: HTMLButtonElement) {
     reportCreativeClick(tracking.page, tracking.area, 'view_all_templates', { studio: 'motion' });
@@ -226,7 +247,17 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
           <Button variant="plain" type="button" className="om-studio-new-project-button" disabled={switchingDisabled}
             aria-label={t('New project')}
             onClick={event => {
-              void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
+              const method = event.detail === 0 ? 'keyboard' : 'pointer';
+              void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: method });
+              trackV2ElementClicked(
+                {
+                  page: v2Page,
+                  area: 'motion_templates',
+                  element: 'create',
+                  option_value: method,
+                },
+                { studio: 'motion', workType: 'motion' },
+              );
               if (guestMode && startGuestSignIn) {
                 startGuestSignIn({ action: 'create_project' });
               } else {
@@ -285,6 +316,15 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
         resetBatch();
         send('ui_click', { page_name: tracking.page, area: tracking.area, element: 'category_select', studio_id: 'motion',
           filter_group: 'uses', ...optionId(purpose) });
+        trackV2ElementClicked(
+          {
+            page: v2Page,
+            area: 'motion_templates',
+            element: 'compare_toggle',
+            option_value: sanitizeSnakeEnum(purpose),
+          },
+          { studio: 'motion', workType: 'motion' },
+        );
       }}
       onCopy={(item, submit = false) => copyBrandInstruction(item, submit, locale, t, notify, async () =>
         (integration.current ??= await motionApi<IntegrationInfo>('/integration')))}

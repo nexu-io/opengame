@@ -19,7 +19,9 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
+import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { captureSuperAgentPreviewSnapshot } from '../super-agent/superAgentClient';
 import { CodeViewer } from './CodeViewer';
 import { DesignApiError, designClient, makeRequestId } from './designClient';
@@ -877,6 +879,18 @@ export function DesignProjectEditor({
 
   const handleExport = async (format: DesignExportFormat, versionId?: string | null) => {
     if (!project) return;
+    const workId = sanitizeV2EntityId(project.id);
+    trackV2ElementClicked(
+      {
+        page: 'work_detail',
+        scene: 'design',
+        area: 'design_editor',
+        element: 'export',
+        option_value: sanitizeSnakeEnum(format),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setExporting(format);
     setExportOpen(false);
     try {
@@ -895,6 +909,18 @@ export function DesignProjectEditor({
 
   const handleOpenIn = async (editorId: string, label: string) => {
     if (!project) return;
+    const workId = sanitizeV2EntityId(project.id);
+    trackV2ElementClicked(
+      {
+        page: 'work_detail',
+        scene: 'design',
+        area: 'design_editor',
+        element: 'open_in_editor',
+        option_value: sanitizeSnakeEnum(editorId),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     setOpenInOpen(false);
     try {
       await designClient.openIn(project.id, editorId);
@@ -906,6 +932,18 @@ export function DesignProjectEditor({
 
   const openPresenterPopup = async () => {
     if (!project) return;
+    const workId = sanitizeV2EntityId(project.id);
+    trackV2ElementClicked(
+      {
+        page: 'work_detail',
+        scene: 'design',
+        area: 'design_editor',
+        element: 'open_in_editor',
+        option_value: 'presenter',
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'design', workType: 'design' },
+    );
     const popup = window.open('', 'om-design-presenter', 'width=1200,height=760');
     if (!popup) { showToast(t('Pop-up blocked by browser'), 'error', 'feedback'); return; }
     // The presenter window has no renewal of its own, so a cloud presentation starts from a newly signed address and

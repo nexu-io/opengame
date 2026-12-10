@@ -45,6 +45,8 @@ export const designScenarios = [
     examples: ['Design an investor pitch with market sizing, growth model, product advantage and three-year forecast data.', 'Create a 10-slide weekly product review with metrics, shipped work, risks and next steps.'] },
   { id: 'document', label: 'Document', icon: 'file-text-line', hint: 'Resumes, reports and print-ready PDFs.', mode: 'document', entry: 'index.html', openDesign: { kind: 'other', intent: 'document' },
     examples: ['Draft a one-page resume for a senior product designer with summary, experience, skills and selected work.', 'Write a two-page quarterly finance report with KPIs, charts and commentary.'] },
+  { id: 'poster', label: 'Poster', icon: 'file-image-line', hint: 'Promotional posters, key visuals and social visual cards.', mode: 'html', entry: 'index.html', openDesign: { kind: 'other', intent: 'poster' },
+    examples: ['Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art and clear event details.', 'Create a social cover card with one crisp headline, concise highlights and balanced safe margins.'] },
   { id: 'web-clone', label: 'Website clone', icon: 'global-line', hint: 'Rebuild a reference website as editable HTML.', mode: 'html', entry: 'index.html', openDesign: { kind: 'prototype', intent: 'web-clone' },
     examples: ['Website URL to clone: https://example.com — rebuild the home page as responsive, editable HTML.'] },
   { id: 'live-artifact', label: 'Live artifact', icon: 'layout-grid-line', hint: 'Data-backed dashboards that refresh from data.json.', mode: 'live', entry: 'index.html', openDesign: { kind: 'prototype', intent: 'live-artifact' },
@@ -65,6 +67,36 @@ export type DesignScenario = typeof designScenarios[number];
 export type DesignScenarioId = DesignScenario['id'];
 export const isDesignScenario = (value: unknown): value is DesignScenarioId => designScenarios.some(item => item.id === value);
 export const findDesignScenario = (value: unknown) => designScenarios.find(item => item.id === value);
+
+const DESIGN_SCENARIO_ALIASES: Readonly<Record<string, DesignScenarioId>> = {
+  slides: 'deck',
+  slide: 'deck',
+  'slide-deck': 'deck',
+  slidedeck: 'deck',
+  ppt: 'deck',
+  pptx: 'deck',
+  presentation: 'deck',
+  doc: 'document',
+  docs: 'document',
+  website: 'prototype',
+  web: 'prototype',
+  mobile_app: 'mobile-app',
+  web_clone: 'web-clone',
+  live_artifact: 'live-artifact',
+};
+
+/**
+ * Normalize a canonical Design Studio scenario ID or common Agent/entry-mode alias
+ * (such as `slides`/`ppt` -> `deck`, `doc` -> `document`, `website` -> `prototype`).
+ * Returns `undefined` for unrecognized values so strict schema validators still reject them.
+ */
+export function normalizeDesignScenario(value: unknown): DesignScenarioId | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (isDesignScenario(normalized)) return normalized;
+  return DESIGN_SCENARIO_ALIASES[normalized];
+}
 
 /** Same presets as Open Design. Desktop fills the pane (null = fluid). */
 export const designViewports = [

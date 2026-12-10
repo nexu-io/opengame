@@ -49,8 +49,14 @@ import { wechatPublishStates } from '../../src/db/schema/wechat-publish.ts';
 import { workspaces } from '../../src/db/schema/auth.ts';
 import { createCatalogRoutes } from '../../src/routes/catalog.ts';
 import { createProjectsRouter } from '../../src/routes/projects.ts';
+import { createSessionsRouter } from '../../src/routes/sessions.ts';
+import { createArchivesRouter } from '../../src/routes/archives.ts';
 import { ExportService } from '../../src/services/export-service.ts';
-import { processMediaGenerateJob } from '../../src/workers/media-generate.ts';
+import { classifyMediaGenerationFailure, processMediaGenerateJob } from '../../src/workers/media-generate.ts';
+import { verifyOAuthAccessToken } from '../../src/auth/oauth21.ts';
+import { createExternalGameTool } from '../../src/services/external-game-projects.ts';
+import { resolveAuthClientAppRaw } from '../../src/contracts/auth.ts';
+import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridge.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import {
@@ -61,7 +67,7 @@ import {
 } from '../../src/services/tracking-dimensions.ts';
 import { metricsRegistry, resetMetricsForTests } from '../../src/observability/metrics.ts';
 import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
-import { gameFileRoutes, publicPreviewRoutes } from '../../src/routes/games/publication.ts';
+import { gameFileRoutes, mapGameChannelExportFormat, publicPreviewRoutes } from '../../src/routes/games/publication.ts';
 import { GameWebPublishService } from '../../src/services/game-web-publish.ts';
 import { MotionWebPublishService } from '../../src/services/motion-web-publish.ts';
 import type { GameBundleFiles } from '../../src/services/game-bundle-files.ts';
@@ -6940,6 +6946,681 @@ describe('local-agent UTM attribution for Cloud URLs', () => {
     assert.equal(
       foreignUtmRes.headers.get('location'),
       '/mcp-setup?host=codex&utm_source=partner&utm_campaign=q4',
+    );
+  });
+});
+
+describe('OpenDesign Tracking v2 -- Backend Coverage & Attribution Regression Suite', () => {
+  it('joins oauthClients.clientName during OAuth verification and resolves client_app instead of other', async () => {
+    const store = new InMemoryAuthStore();
+    const { user, workspace } = await store.upsertOidcUserAndWorkspace({
+      oidcSub: 'oauth-client-name-sub',
+      email: 'mcp@example.com',
+      displayName: 'MCP Dev',
+    });
+    await store.createOAuthClient({
+      clientId: 'om_client_abc123def456',
+      clientSecretHash: null,
+      clientName: 'Claude Code',
+      redirectUris: ['http://127.0.0.1:4321/cb'],
+      grantTypes: ['authorization_code'],
+      tokenEndpointAuthMethod: 'none',
+    });
+    const rawToken = `om_oat_${'a'.repeat(48)}`;
+    const { createHash } = await import('node:crypto');
+    await store.createOAuthToken({
+      clientId: 'om_client_abc123def456',
+      userId: user.id,
+      workspaceId: workspace.id,
+      accessTokenHash: createHash('sha256').update(rawToken).digest('hex'),
+      refreshTokenHash: null,
+      scope: 'projects:read projects:write mcp:tools',
+      resource: 'https://apps.open-design.ai/mcp',
+      accessExpiresAt: new Date(Date.now() + 600_000),
+      refreshExpiresAt: null,
+    });
+
+    const verified = await verifyOAuthAccessToken(store, rawToken, {
+      expectedResource: 'https://apps.open-design.ai/mcp',
+      authMode: 'oidc',
+    });
+    assert.ok(verified);
+    assert.equal(verified.clientId, 'om_client_abc123def456');
+    assert.equal(verified.clientName, 'Claude Code');
+    assert.equal(resolveAuthClientAppRaw(verified), 'Claude Code');
+    assert.equal(resolveAuthClientAppRaw(verified, 'Cursor'), 'Cursor');
+    assert.equal(
+      resolveAuthClientAppRaw({ clientId: 'om_client_fallback', clientName: null }),
+      'om_client_fallback',
+    );
+
+    // Missing client row must never break token verification
+    store.oauthClients.delete('om_client_abc123def456');
+    const verifiedWithoutClient = await verifyOAuthAccessToken(store, rawToken, {
+      expectedResource: 'https://apps.open-design.ai/mcp',
+      authMode: 'oidc',
+    });
+    assert.ok(verifiedWithoutClient);
+    assert.equal(verifiedWithoutClient.clientName, null);
+    assert.equal(resolveAuthClientAppRaw(verifiedWithoutClient), 'om_client_abc123def456');
+  });
+
+  it('propagates ref_share_id and resolves OAuth clientName on Motion duplicate, template clone, and session artifact routes', async () => {
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking('1.0.0', baseTestEnv(), { posthogFetch: capture.fetchFn });
+    const milestones = new WorkUsableMilestoneService();
+    const oauthAuth: AuthContext = {
+      workspaceId: randomUUID(),
+      userId: randomUUID(),
+      appUserId: 'usr_motion_ref_1',
+      externalWorkspaceId: 'ws_ext_motion_1',
+      workspaceType: 'personal',
+      role: 'editor',
+      scopes: ['projects:read', 'projects:write'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      clientId: 'om_client_opaque_999',
+      clientName: 'Cursor',
+    };
+
+    const dupProjectId = randomUUID();
+    const dupSessionId = randomUUID();
+    const projectsApp = createProjectsRouter({
+      workspace: {} as never,
+      files: {} as never,
+      history: {} as never,
+      assetNames: {} as never,
+      workRounds: {} as never,
+      archives: {
+        duplicateProject: async () => ({
+          projectId: dupProjectId,
+          sessionId: dupSessionId,
+          title: 'Remix Copy',
+          revision: 'rev-1',
+          replayed: false,
+        }),
+      } as never,
+      cloudTracking: tracking,
+      workUsableMilestones: milestones,
+      resolveAuth: () => oauthAuth,
+    });
+    const dupRes = await projectsApp.request('/motion-api/projects/proj_src_1/duplicate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refShareId: 'share_ref_dup_1', requestId: 'req-dup-1' }),
+    });
+    assert.equal(dupRes.status, 201);
+
+    const cloneProjectId = randomUUID();
+    const cloneSessionId = randomUUID();
+    const catalogApp = createCatalogRoutes({
+      catalog: {
+        cloneTemplateToProject: async () => ({
+          projectId: cloneProjectId,
+          sessionId: cloneSessionId,
+          title: 'Cloned Template',
+          templateId: 'tpl_intro_1',
+          revision: 'rev-2',
+          versionId: 'ver-1',
+          versionNumber: 1,
+          replayed: false,
+        }),
+      } as never,
+      basePath: '/motion-api',
+      cloudTracking: tracking,
+      workUsableMilestones: milestones,
+      getAuthContext: () => oauthAuth,
+    });
+    const cloneRes = await catalogApp.request('/motion-api/templates/tpl_intro_1/clone', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refShareId: 'share_ref_clone_1', requestId: 'req-clone-1' }),
+    });
+    assert.equal(cloneRes.status, 201);
+
+    const artifactProjectId = randomUUID();
+    const existingSessionId = randomUUID();
+    const sessionsApp = createSessionsRouter({
+      workspace: {
+        getSession: async () => ({
+          id: existingSessionId,
+          title: 'My Session',
+          templateId: null,
+          artifacts: [],
+        }),
+        createProject: async () => ({
+          projectId: artifactProjectId,
+          sessionId: existingSessionId,
+          title: 'Session Video',
+          revision: 'rev-3',
+          versionId: 'ver-2',
+          versionNumber: 1,
+          replayed: false,
+        }),
+      } as never,
+      cloudTracking: tracking,
+      workUsableMilestones: milestones,
+      resolveAuth: () => oauthAuth,
+    });
+    const artRes = await sessionsApp.request(`/motion-api/sessions/${existingSessionId}/artifacts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Session Video',
+        prompt: 'Make a launch video',
+        refShareId: 'share_ref_session_1',
+        requestId: 'req-art-1',
+      }),
+    });
+    assert.equal(artRes.status, 201);
+
+    await tracking.flush();
+    const createdEvents = capture.events.filter((e) => e.event === 'work_created');
+    assert.equal(createdEvents.length, 3);
+    assert.equal(createdEvents[0]?.properties.ref_share_id, 'share_ref_dup_1');
+    assert.equal(createdEvents[0]?.properties.client_app, 'cursor');
+    assert.equal(createdEvents[1]?.properties.ref_share_id, 'share_ref_clone_1');
+    assert.equal(createdEvents[1]?.properties.client_app, 'cursor');
+    assert.equal(createdEvents[2]?.properties.ref_share_id, 'share_ref_session_1');
+    assert.equal(createdEvents[2]?.properties.client_app, 'cursor');
+  });
+
+  it('emits generation_finished on 20-job workspace concurrency cap 429 before throwing', async () => {
+    const capture = createPosthogCapture();
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+
+    let selectCallCount = 0;
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selectCallCount += 1;
+            if (selectCallCount === 1) {
+              return { limit: async () => [] };
+            }
+            return Promise.resolve(Array.from({ length: 20 }, (_, i) => ({ id: `job_${i}` })));
+          },
+        }),
+      }),
+    } as unknown as Database;
+
+    const { services, cloudTracking } = createApiApp({
+      config,
+      db: fakeDb,
+      storage: {} as StoragePort,
+      queues: {
+        enqueueRender: async () => ({ jobId: 'j1' }),
+        enqueueMediaGenerate: async () => ({ jobId: 'j2' }),
+      } as unknown as ApiQueuesPort,
+      eventBus: { publish: async () => {} } as unknown as ApiEventBusPort,
+      authStore: new InMemoryAuthStore(),
+      authCache: new InMemoryAuthCache(),
+      gateway: new MockModelGateway(),
+      trackingEnv: baseTestEnv(),
+      trackingOptions: { posthogFetch: capture.fetchFn },
+      disableWelcomeBootstrap: true,
+    });
+
+    const auth: AuthContext = {
+      workspaceId: randomUUID(),
+      userId: randomUUID(),
+      appUserId: 'usr_cap_429',
+      externalWorkspaceId: 'ws_cap_429',
+      workspaceType: 'personal',
+      role: 'editor',
+      scopes: ['media:generate'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      clientId: 'om_client_opaque_cap',
+      clientName: 'Codex CLI',
+    };
+
+    await assert.rejects(
+      () =>
+        services.mediaJobs.submitGeneration(auth, {
+          modality: 'image',
+          model: 'opendesign:flux-pro',
+          prompt: 'A neon arcade cabinet',
+          requestId: 'req_cap_429',
+        }),
+      (err: unknown) => err instanceof CloudError && err.code === 'RATE_LIMITED' && err.status === 429,
+    );
+
+    await cloudTracking.flush();
+    const genEvent = capture.events.find((e) => e.event === 'generation_finished');
+    assert.ok(genEvent);
+    assert.equal(genEvent.properties.outcome, 'failure');
+    assert.equal(genEvent.properties.failure_stage, 'queue');
+    assert.equal(genEvent.properties.failure_code, 'rate_limited');
+    assert.equal(genEvent.properties.failure_category, 'user');
+    assert.equal(genEvent.properties.duration_ms, 0);
+    assert.equal(genEvent.properties.attempt_no, 1);
+    assert.equal(genEvent.properties.client_app, 'codex');
+  });
+
+  it('classifies all 6 AMR entitlement and concurrency codes and normalizes generate_media', () => {
+    for (const rateCode of [
+      'tier_limit_exceeded',
+      'video_concurrency_limit_exceeded',
+      'provider_concurrency_exceeded',
+      'CONCURRENCY_LIMIT',
+      'TIER_LIMIT',
+    ]) {
+      const classified = classifyMediaGenerationFailure(rateCode, 'generating');
+      assert.equal(classified.failureCode, 'rate_limited', `expected rate_limited for ${rateCode}`);
+      assert.equal(classified.failureCategory, 'user', `expected user category for ${rateCode}`);
+    }
+
+    for (const entitlementCode of [
+      'tier_model_not_entitled',
+      'tier_request_kind_not_entitled',
+      'model_access_denied',
+      'NOT_ENTITLED',
+      'MODEL_ACCESS_DENIED',
+    ]) {
+      const classified = classifyMediaGenerationFailure(entitlementCode, 'generating');
+      assert.equal(classified.failureCode, 'entitlement_required', `expected entitlement_required for ${entitlementCode}`);
+      assert.equal(classified.failureCategory, 'user', `expected user category for ${entitlementCode}`);
+    }
+
+    assert.equal(normalizeToolName('generate_media'), 'media_generate');
+  });
+
+  it('tracks Motion archive export (HTTP + MCP) and archive import with work_created and export_finished', async () => {
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking('1.0.0', baseTestEnv(), { posthogFetch: capture.fetchFn });
+    const milestones = new WorkUsableMilestoneService();
+    const auth: AuthContext = {
+      workspaceId: randomUUID(),
+      userId: randomUUID(),
+      appUserId: 'usr_arch_1',
+      externalWorkspaceId: 'ws_arch_1',
+      workspaceType: 'personal',
+      role: 'editor',
+      scopes: ['projects:read', 'projects:write', 'mcp:tools'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      clientId: 'om_client_opaque_arch',
+      clientName: 'Windsurf',
+    };
+    const exportedWorkId = randomUUID();
+    const importedWorkId = randomUUID();
+    const importedSessionId = randomUUID();
+
+    const mockArchives = {
+      exportProjects: async (_auth: AuthContext, input: { projectIds?: string[] }) => {
+        if (input.projectIds?.[0] === 'bad_project') {
+          throw new CloudError('NOT_FOUND', 'Project not found', { status: 404, applied: false });
+        }
+        return {
+          archiveId: randomUUID(),
+          filename: 'bundle.zip',
+          bytes: 1024,
+          sha256: 'a'.repeat(64),
+          downloadUrl: '/motion-api/project-archives/x/file',
+          projects: [
+            {
+              projectId: exportedWorkId,
+              title: 'Demo',
+              folder: 'demo',
+              revision: 'rev-1',
+              fileCount: 2,
+              bytes: 1024,
+            },
+          ],
+          skippedProjectIds: [],
+          replayed: false,
+        };
+      },
+      importProjects: async () => ({
+        imported: [
+          {
+            projectId: importedWorkId,
+            sessionId: importedSessionId,
+            title: 'Imported Motion',
+            revision: 'rev-1',
+            versionId: randomUUID(),
+            fileCount: 3,
+          },
+        ],
+        totalFiles: 3,
+        totalBytes: 2048,
+        replayed: false,
+      }),
+    };
+
+    const archivesApp = createArchivesRouter({
+      archives: mockArchives as never,
+      cloudTracking: tracking,
+      workUsableMilestones: milestones,
+      resolveAuth: () => auth,
+    });
+
+    const exportOk = await archivesApp.request('/motion-api/project-archives/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: 'arch-exp-ok', projectIds: [exportedWorkId] }),
+    });
+    assert.equal(exportOk.status, 200);
+
+    const exportFail = await archivesApp.request('/motion-api/project-archives/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: 'arch-exp-fail', projectIds: ['bad_project'] }),
+    });
+    assert.equal(exportFail.status, 404);
+
+    const importOk = await archivesApp.request('/motion-api/project-archives/import?requestId=arch-imp-ok', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/zip' },
+      body: new Uint8Array([0x50, 0x4b, 0x05, 0x06]),
+    });
+    assert.equal(importOk.status, 201);
+
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+    const ports = createMcpDomainPorts({
+      db: {} as Database,
+      storage: {} as StoragePort,
+      queues: {} as never,
+      config,
+      runtimeRoot: process.cwd(),
+      authStore: new InMemoryAuthStore(),
+      workspace: {} as never,
+      history: {} as never,
+      files: {} as never,
+      assets: {} as never,
+      assetNames: {} as never,
+      exports: {} as never,
+      workRounds: {} as never,
+      archives: mockArchives as never,
+      catalog: {} as never,
+      importAssets: {} as never,
+      gateway: new MockModelGateway(),
+      mediaJobs: {} as never,
+      cloudTracking: tracking,
+      workUsableMilestones: milestones,
+    });
+    const dispatcher = new McpToolDispatcher(config, ports, { cloudTracking: tracking });
+    const mcpExport = await dispatcher.dispatch(
+      'openmotion_project_archive',
+      { action: 'export', requestId: 'mcp-arch-exp-1', projectIds: [exportedWorkId] },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(mcpExport.isError, undefined);
+
+    await tracking.flush();
+    const exportsEmitted = capture.events.filter((e) => e.event === 'export_finished');
+    assert.equal(exportsEmitted.length, 3);
+    assert.equal(exportsEmitted[0]?.properties.format, 'source_zip');
+    assert.equal(exportsEmitted[0]?.properties.outcome, 'success');
+    assert.equal(exportsEmitted[0]?.properties.has_manual_edit, false);
+    assert.equal(exportsEmitted[0]?.properties.client_app, 'windsurf');
+    assert.equal(exportsEmitted[1]?.properties.outcome, 'failure');
+    assert.equal(exportsEmitted[1]?.properties.failure_stage, 'validation');
+    assert.equal(exportsEmitted[1]?.properties.failure_code, 'invalid_project');
+    assert.equal(exportsEmitted[2]?.properties.format, 'source_zip');
+    assert.equal(exportsEmitted[2]?.properties.outcome, 'success');
+    assert.equal(exportsEmitted[2]?.properties.client_app, 'windsurf');
+
+    const importsEmitted = capture.events.filter((e) => e.event === 'work_created');
+    assert.equal(importsEmitted.length, 1);
+    assert.equal(importsEmitted[0]?.properties.work_id, importedWorkId);
+    assert.equal(importsEmitted[0]?.properties.create_mode, 'import');
+    assert.equal(importsEmitted[0]?.properties.client_app, 'windsurf');
+  });
+
+  it('maps all game channel export formats and tracks HTTP OAuth + MCP game export_finished', async () => {
+    assert.equal(mapGameChannelExportFormat('wechat'), 'wechat_package');
+    assert.equal(mapGameChannelExportFormat('wechat_minigame'), 'wechat_package');
+    assert.equal(mapGameChannelExportFormat('douyin'), 'douyin_minigame');
+    assert.equal(mapGameChannelExportFormat('douyin_minigame'), 'douyin_minigame');
+    assert.equal(mapGameChannelExportFormat('taptap'), 'taptap');
+    assert.equal(mapGameChannelExportFormat('playgama'), 'playgama');
+    assert.equal(mapGameChannelExportFormat('openpaas'), 'openpaas');
+    assert.equal(mapGameChannelExportFormat('playable'), 'playable_ad');
+    assert.equal(mapGameChannelExportFormat('zip'), 'source_zip');
+    assert.equal(mapGameChannelExportFormat('custom_html'), 'html_bundle');
+
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking('1.0.0', baseTestEnv(), { posthogFetch: capture.fetchFn });
+    const oauthAuth: AuthContext = {
+      workspaceId: randomUUID(),
+      userId: randomUUID(),
+      appUserId: 'usr_game_exp_1',
+      externalWorkspaceId: 'ws_game_exp_1',
+      workspaceType: 'personal',
+      role: 'editor',
+      scopes: ['projects:read', 'projects:write', 'mcp:tools'],
+      authMode: 'oidc',
+      authMethod: 'oauth_bearer',
+      entry: 'mcp',
+      clientId: 'om_client_opaque_game',
+      clientName: 'Claude Desktop',
+    };
+    const fakeGame = {
+      id: 'game-export-1',
+      title: 'Space Dash',
+      description: 'Arcade runner',
+      genre: 'arcade',
+      style: '2d',
+      status: 'ready',
+      updatedAt: new Date().toISOString(),
+      workspaceId: oauthAuth.workspaceId,
+      ownerUserId: oauthAuth.userId,
+      shelfProjectId: null,
+      playableAd: false,
+    };
+    const indexHtml = Buffer.from('<!doctype html><html><body><canvas id="game"></canvas></body></html>');
+    let failExportOnce = false;
+    const fakeGameFiles = {
+      shelf: null,
+      inspect: async () => ({ revision: 'rev-game-1', fileCount: 1, totalBytes: indexHtml.length }),
+      exportEntries: async () => {
+        if (failExportOnce) {
+          throw new CloudError('STORAGE_ERROR', 'Simulated shelf read failure', { status: 500, applied: false });
+        }
+        return { entries: [{ name: 'index.html', data: indexHtml }], port: false };
+      },
+      export: async () => new Uint8Array([0x50, 0x4b, 0x05, 0x06]),
+    };
+    const fakePublicationService = {
+      project: async () => fakeGame,
+      files: fakeGameFiles,
+    } as unknown as GameWebPublishService;
+
+    const router = gameFileRoutes(
+      fakePublicationService,
+      async (c, next) => {
+        c.set('auth', oauthAuth);
+        await next();
+      },
+      { cloudTracking: tracking },
+    );
+    const httpExportRes = await router.request('/game-export-1/export?format=douyin_minigame');
+    assert.equal(httpExportRes.status, 200);
+
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+      APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai',
+    });
+    const dispatcher = new McpToolDispatcher(
+      config,
+      { gamePublication: fakePublicationService },
+      { cloudTracking: tracking },
+    );
+
+    const mcpOk = await dispatcher.dispatch(
+      'openmotion_assets_use',
+      {
+        action: 'web_publish',
+        webPublish: {
+          targetKind: 'game',
+          targetId: fakeGame.id,
+          command: 'export',
+          format: 'taptap',
+        },
+      },
+      { auth: oauthAuth, supportsMcpAppsUi: false },
+    );
+    assert.equal(mcpOk.isError, undefined, JSON.stringify(mcpOk));
+
+    failExportOnce = true;
+    const mcpBad = await dispatcher.dispatch(
+      'openmotion_assets_use',
+      {
+        action: 'web_publish',
+        webPublish: {
+          targetKind: 'game',
+          targetId: fakeGame.id,
+          command: 'export',
+          format: 'playgama',
+        },
+      },
+      { auth: oauthAuth, supportsMcpAppsUi: false },
+    );
+    failExportOnce = false;
+    assert.equal(mcpBad.isError, true);
+
+    await tracking.flush();
+    const exportEvents = capture.events.filter((e) => e.event === 'export_finished');
+    assert.equal(exportEvents.length, 3);
+    assert.equal(exportEvents[0]?.properties.format, 'douyin_minigame');
+    assert.equal(exportEvents[0]?.properties.surface, 'external_mcp');
+    assert.equal(exportEvents[0]?.properties.caller, 'external_client');
+    assert.equal(exportEvents[0]?.properties.client_app, 'claude');
+
+    assert.equal(exportEvents[1]?.properties.format, 'taptap');
+    assert.equal(exportEvents[1]?.properties.outcome, 'success');
+    assert.equal(exportEvents[1]?.properties.caller, 'external_client');
+    assert.equal(exportEvents[1]?.properties.client_app, 'claude');
+
+    assert.equal(exportEvents[2]?.properties.format, 'playgama');
+    assert.equal(exportEvents[2]?.properties.outcome, 'failure');
+    assert.equal(exportEvents[2]?.properties.failure_stage, 'package');
+    assert.equal(exportEvents[2]?.properties.failure_code, 'package_failed');
+    assert.equal(exportEvents[2]?.properties.caller, 'external_client');
+    assert.equal(exportEvents[2]?.properties.client_app, 'claude');
+  });
+
+  it('passes external MCP trackingActor with OAuth clientName to refreshGameDelivery', async () => {
+    let receivedRefreshActor: CloudTrackingBridgeActor | undefined;
+    const extWorkspaceId = '11111111-1111-4111-8111-111111111111';
+    const extUserId = '22222222-2222-4222-8222-222222222222';
+    const extTool = createExternalGameTool({
+      projects: {
+        getProject: async () => ({
+          id: 'ext-game-1',
+          title: 'My Game',
+          status: 'draft',
+          updatedAt: new Date().toISOString(),
+          workspaceId: extWorkspaceId,
+          ownerUserId: extUserId,
+          shelfProjectId: 'shelf-proj-1',
+        }),
+        searchProjects: async () => [],
+      } as never,
+      createOwnedGame: async () => ({ projectId: 'ext-game-1', versionId: 'rev-0' }),
+      refreshGameDelivery: async (_owner, _gameId, actor) => {
+        receivedRefreshActor = actor;
+      },
+      shelf: {
+        commit: async () => ({ revision: 'rev-1' }),
+      } as never,
+      appOrigin: 'https://apps.open-design.ai',
+      publication: {} as never,
+    });
+    await extTool(
+      {
+        workspaceId: extWorkspaceId,
+        userId: extUserId,
+        appUserId: 'usr_ext_game_1',
+        externalWorkspaceId: 'ws_ext_game_1',
+        workspaceType: 'personal',
+        role: 'editor',
+        scopes: ['projects:read', 'projects:write'],
+        authMode: 'oidc',
+        authMethod: 'oauth_bearer',
+        entry: 'mcp',
+        clientId: 'om_client_opaque_game_1',
+        clientName: 'Cursor',
+      },
+      'opendesign_file_write',
+      {
+        studio: 'game',
+        action: 'write',
+        projectId: 'ext-game-1',
+        expectedVersionId: 'rev-0',
+        requestId: 'req-write-1',
+        files: [{ path: 'index.html', content: '<!doctype html><html></html>' }],
+      },
+    );
+    assert.equal(receivedRefreshActor?.caller, 'external_client');
+    assert.equal(receivedRefreshActor?.clientApp, 'cursor');
+  });
+
+  it('provisions K8s tracking CronJobs with kustomization registration and zero-trust NetworkPolicy rules', async () => {
+    const [reconcileYaml, labelYaml, kustomizationYaml, netPolYaml] = await Promise.all([
+      readFile(path.resolve('deploy/k8s/tracking-reconcile-cronjob.yaml'), 'utf8'),
+      readFile(path.resolve('deploy/k8s/tracking-label-cronjob.yaml'), 'utf8'),
+      readFile(path.resolve('deploy/k8s/kustomization.yaml'), 'utf8'),
+      readFile(path.resolve('deploy/k8s/networkpolicy.yaml'), 'utf8'),
+    ]);
+
+    assert.match(reconcileYaml, /kind:\s*CronJob/);
+    assert.match(reconcileYaml, /image:\s*ghcr\.io\/nexu-io\/openmotion-api:latest/);
+    assert.match(reconcileYaml, /schedule:\s*"\*\/15 \* \* \* \*"/);
+    assert.match(reconcileYaml, /http:\/\/openmotion-api\/internal\/tracking\/reconcile-lost/);
+    assert.match(reconcileYaml, /AbortSignal\.timeout\(60000\)/);
+    assert.match(reconcileYaml, /OPENDESIGN_INTERNAL_API_TOKEN/);
+    assert.match(reconcileYaml, /OPENGAME_INTERNAL_API_TOKEN/);
+    assert.match(reconcileYaml, /optional:\s*true/);
+
+    assert.match(labelYaml, /kind:\s*CronJob/);
+    assert.match(labelYaml, /image:\s*ghcr\.io\/nexu-io\/openmotion-api:latest/);
+    assert.match(labelYaml, /schedule:\s*"0 3 \* \* \*"/);
+    assert.match(labelYaml, /http:\/\/openmotion-api\/internal\/tracking\/label-turns/);
+    assert.match(labelYaml, /AbortSignal\.timeout\(60000\)/);
+    assert.match(labelYaml, /OPENDESIGN_INTERNAL_API_TOKEN/);
+    assert.match(labelYaml, /OPENGAME_INTERNAL_API_TOKEN/);
+    assert.match(labelYaml, /optional:\s*true/);
+
+    assert.match(kustomizationYaml, /tracking-reconcile-cronjob\.yaml/);
+    assert.match(kustomizationYaml, /tracking-label-cronjob\.yaml/);
+
+    assert.match(
+      netPolYaml,
+      /name:\s*openmotion-api[\s\S]*?app\.kubernetes\.io\/component:\s*tracking-cron[\s\S]*?port:\s*4173/,
+    );
+    assert.match(
+      netPolYaml,
+      /name:\s*openmotion-tracking-cron[\s\S]*?port:\s*53[\s\S]*?app\.kubernetes\.io\/name:\s*openmotion-api[\s\S]*?port:\s*4173/,
     );
   });
 });

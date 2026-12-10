@@ -3,13 +3,16 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
+import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { Popover } from '../../components/ui/Popover';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { newTrackingId } from '../reporting';
+import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
 import { useCardImpressions } from '../useTemplateImpressions';
 import { coverUrl, formatPlays } from './gameCatalog';
 import { MECHANIC_DESCRIPTORS, type MarketTrendsSnapshot } from './gameMarketTrends';
-import { reportTrendBoardShown } from './gameTracking';
+import { isReportableGameSearchQuery, reportTrendBoardShown } from './gameTracking';
 import {
   buildExternalPlayableLookup,
   DEFAULT_TREND_BOARD_PAGE_SIZE,
@@ -169,7 +172,37 @@ export function MarketTrendBoardSection({
     || query.trim().length > 0
     || region !== 'all';
 
+  const lastReportedSearchRef = useRef<string | null>(null);
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      lastReportedSearchRef.current = null;
+      return;
+    }
+    if (!isReportableGameSearchQuery(trimmed)) return;
+    const key = `${region}:${complexity}:${monetization}:${trimmed.toLowerCase()}`;
+    if (lastReportedSearchRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastReportedSearchRef.current = key;
+      trackV2SearchFinished(
+        {
+          search_id: newTrackingId(),
+          search_scope: 'community',
+          query_text: trimmed,
+          result_count: pageData.filteredCount,
+          duration_ms: 0,
+        },
+        { studio: 'game', workType: 'game' },
+      );
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [complexity, monetization, pageData.filteredCount, query, region]);
+
   const resetFilters = () => {
+    trackV2ElementClicked(
+      { page: 'studio', area: 'trend_board', element: 'filter_clear' },
+      { studio: 'game', workType: 'game' },
+    );
     setSort('momentum');
     setMonetization('all');
     setComplexity(DEFAULT_COMPLEXITY);
@@ -179,6 +212,15 @@ export function MarketTrendBoardSection({
   };
 
   const goToPage = (nextPage: number) => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'trend_board',
+        element: 'load_more',
+        option_value: nextPage > effectivePage ? 'next' : 'prev',
+      },
+      { studio: 'game', workType: 'game' },
+    );
     setPage(nextPage);
     setExpandedId(null);
     sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -314,7 +356,20 @@ export function MarketTrendBoardSection({
                         className="om-trend-board-filter-option"
                         aria-pressed={selected}
                         data-complexity-option={option}
-                        onClick={() => setComplexity(option)}
+                        onClick={() => {
+                          if (complexity !== option) {
+                            trackV2ElementClicked(
+                              {
+                                page: 'studio',
+                                area: 'trend_board',
+                                element: 'filter',
+                                option_value: sanitizeSnakeEnum(`complexity_${option}`),
+                              },
+                              { studio: 'game', workType: 'game' },
+                            );
+                          }
+                          setComplexity(option);
+                        }}
                       >
                         <span>{complexityLabel(option)}</span>
                         <span className="om-trend-board-option-count">{formatPlays(count, locale)}</span>
@@ -339,7 +394,20 @@ export function MarketTrendBoardSection({
                         className="om-trend-board-filter-option"
                         aria-pressed={selected}
                         data-monetization-option={option}
-                        onClick={() => setMonetization(option)}
+                        onClick={() => {
+                          if (monetization !== option) {
+                            trackV2ElementClicked(
+                              {
+                                page: 'studio',
+                                area: 'trend_board',
+                                element: 'filter',
+                                option_value: sanitizeSnakeEnum(`monetization_${option}`),
+                              },
+                              { studio: 'game', workType: 'game' },
+                            );
+                          }
+                          setMonetization(option);
+                        }}
                       >
                         <span>{t(TREND_BOARD_MONETIZATION_LABELS[option])}</span>
                         <span className="om-trend-board-option-count">{formatPlays(count, locale)}</span>
@@ -356,6 +424,10 @@ export function MarketTrendBoardSection({
                     type="button"
                     className="om-trend-board-reset-inline"
                     onClick={() => {
+                      trackV2ElementClicked(
+                        { page: 'studio', area: 'trend_board', element: 'filter_clear' },
+                        { studio: 'game', workType: 'game' },
+                      );
                       setComplexity(DEFAULT_COMPLEXITY);
                       setMonetization('all');
                     }}
@@ -382,6 +454,17 @@ export function MarketTrendBoardSection({
                 aria-pressed={activeSort}
                 data-sort-id={sortId}
                 onClick={() => {
+                  if (sort !== sortId) {
+                    trackV2ElementClicked(
+                      {
+                        page: 'studio',
+                        area: 'trend_board',
+                        element: 'sort',
+                        option_value: sanitizeSnakeEnum(sortId),
+                      },
+                      { studio: 'game', workType: 'game' },
+                    );
+                  }
                   setSort(sortId);
                   setExpandedId(null);
                 }}
@@ -399,7 +482,13 @@ export function MarketTrendBoardSection({
                 variant="plain"
                 type="button"
                 className="om-trend-board-active-chip"
-                onClick={() => setComplexity(DEFAULT_COMPLEXITY)}
+                onClick={() => {
+                  trackV2ElementClicked(
+                    { page: 'studio', area: 'trend_board', element: 'filter_clear', option_value: 'complexity' },
+                    { studio: 'game', workType: 'game' },
+                  );
+                  setComplexity(DEFAULT_COMPLEXITY);
+                }}
               >
                 <span>{complexityLabel(complexity)}</span>
                 <RemixIcon name="close-line" size={11} />
@@ -410,7 +499,13 @@ export function MarketTrendBoardSection({
                 variant="plain"
                 type="button"
                 className="om-trend-board-active-chip"
-                onClick={() => setMonetization('all')}
+                onClick={() => {
+                  trackV2ElementClicked(
+                    { page: 'studio', area: 'trend_board', element: 'filter_clear', option_value: 'monetization' },
+                    { studio: 'game', workType: 'game' },
+                  );
+                  setMonetization('all');
+                }}
               >
                 <span>{t(TREND_BOARD_MONETIZATION_LABELS[monetization])}</span>
                 <RemixIcon name="close-line" size={11} />
@@ -455,7 +550,22 @@ export function MarketTrendBoardSection({
                   relatedTemplates={relatedTemplates}
                   getTitle={getTitle}
                   remixingGameId={remixingGameId}
-                  onToggleExpand={() => setExpandedId(prev => (prev === item.canonicalId ? null : item.canonicalId))}
+                  onToggleExpand={() => {
+                    const willExpand = expandedId !== item.canonicalId;
+                    if (willExpand) {
+                      trackV2ElementClicked(
+                        {
+                          page: 'studio',
+                          area: 'trend_board',
+                          element: 'open_detail',
+                          position: viewRank,
+                          option_value: sanitizeSnakeEnum(resolveTrendBoardMechanicId(item)),
+                        },
+                        { studio: 'game', workType: 'game' },
+                      );
+                    }
+                    setExpandedId(prev => (prev === item.canonicalId ? null : item.canonicalId));
+                  }}
                   onPlayExternal={matchedExternal ? () => onOpenGame(matchedExternal, rank) : undefined}
                   onPlayTemplate={template => onOpenGame(template, rank)}
                   onRemixTemplate={onRemixGame ? template => onRemixGame(template, rank) : undefined}

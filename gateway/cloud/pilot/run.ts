@@ -24,7 +24,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AttachmentRef, InputStatus, PilotClient } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, InputStatus, ModelSelection, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
@@ -40,7 +40,7 @@ import {
   type PilotTranslatorResume,
 } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
-import { CloudTurnError } from './models.ts';
+import { CloudTurnError, splitModelValue } from './models.ts';
 import {
   observePilotRequest,
   trackPilotSseStream,
@@ -416,7 +416,7 @@ export async function settlePilotInput(
 
 type SendResult =
   | { kind: 'policy-tightened'; policy: PilotMediaPolicy }
-  | { kind: 'accepted' }
+  | { kind: 'accepted'; appliedModel?: ModelSelection }
   | { kind: 'session-missing' }
   /** Pilot may hold the input; keep the send record. */
   | { kind: 'uncertain' }
@@ -913,11 +913,18 @@ export async function runPilotTurn(
     const stopping = () => chat.remote?.activeInput?.requestId === requestId && chat.remote.activeInput.stopRequested;
     if (stopping()) return { kind: 'stopped' };
     const tokens = await mcpTokens();
+    const desiredModel = chat.model ? splitModelValue(chat.model) : null;
+    const sessionRecord = chat.remote?.session;
+    const modelSwitch = desiredModel && sessionRecord
+      && (sessionRecord.modelProvider !== desiredModel.provider || sessionRecord.modelId !== desiredModel.id)
+      ? desiredModel
+      : undefined;
     let restrictedByTransport: PilotMediaPolicy | undefined;
     let stoppedByTransport = false;
     let attempted = false;
     const options: PilotSendInputOptions = {
       mediaPolicy,
+      ...(modelSwitch ? { model: modelSwitch } : {}),
       beforeSendAttempt: async () => {
         if (stopping()) {
           stoppedByTransport = true;
@@ -932,6 +939,8 @@ export async function runPilotTurn(
         ? { mcpToken: tokens.accessToken, mcpRefreshToken: tokens.refreshToken, mcpTokenExpiresIn: tokens.expiresIn }
         : {}),
     };
+    const withApplied = (res: SendResult): SendResult =>
+      res.kind === 'accepted' && modelSwitch ? { kind: 'accepted', appliedModel: modelSwitch } : res;
     const command = client.sendInput(sessionId, text, requestId, options);
     const guardedAttempt = async (): Promise<SendResult> => {
       const policy = await stricterPolicy(mediaPolicy);
@@ -944,20 +953,20 @@ export async function runPilotTurn(
       return restrictedByTransport ? { kind: 'policy-tightened', policy: restrictedByTransport } : result;
     };
     let result = await guardedAttempt();
-    if (result.kind !== 'uncertain') return result;
+    if (result.kind !== 'uncertain') return withApplied(result);
     result = await guardedAttempt();
-    if (result.kind !== 'uncertain') return result;
+    if (result.kind !== 'uncertain') return withApplied(result);
     checkStopped();
     try {
       await observePilotRequest('get_input', () =>
         client.getInput(sessionId, requestId, AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)])),
       );
-      return { kind: 'accepted' };
+      return withApplied({ kind: 'accepted' });
     } catch (error) {
       checkStopped();
       if (errorCode(error) !== 'not_found') return { kind: 'uncertain' };
     }
-    return guardedAttempt();
+    return withApplied(await guardedAttempt());
   };
 
   const fail = async (error: string, clear: boolean): Promise<PilotTurnOutcome> => {
@@ -1265,6 +1274,14 @@ export async function runPilotTurn(
     // confirmed acceptance time separately so they do not consume the queue budget,
     // and reconnecting does not restart that budget.
     record.acceptedAt = Date.now();
+    if (
+      result.appliedModel
+      && chat.remote?.session
+      && chat.model === `${result.appliedModel.provider}/${result.appliedModel.id}`
+    ) {
+      chat.remote.session.modelProvider = result.appliedModel.provider;
+      chat.remote.session.modelId = result.appliedModel.id;
+    }
     await deps.persist();
     const policyAfterSend = await stricterPolicy(mediaPolicy);
     if (policyAfterSend && !record.stopRequested) return await replaceAndRetry(client, record, policyAfterSend);

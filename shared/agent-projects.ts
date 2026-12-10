@@ -18,15 +18,58 @@ export type StudioId = 'game' | 'design' | 'motion';
 
 export const AGENT_PROJECT_STUDIOS: readonly StudioId[] = Object.freeze(['game', 'design', 'motion']);
 
-/** What kind of artifact a project is. Design projects split into slides, posters and prototypes. */
-export type ProjectCategory = 'game' | 'motion' | 'slides' | 'poster' | 'prototype';
+/** What kind of artifact a project is. Design projects split into slides, documents, posters and prototypes. */
+export type ProjectCategory = 'game' | 'motion' | 'slides' | 'document' | 'poster' | 'prototype';
 
-export const PROJECT_CATEGORIES: readonly ProjectCategory[] = Object.freeze(['game', 'motion', 'slides', 'poster', 'prototype']);
+export const PROJECT_CATEGORIES: readonly ProjectCategory[] = Object.freeze([
+  'game',
+  'motion',
+  'slides',
+  'document',
+  'poster',
+  'prototype',
+]);
 
-/** How the user started the conversation. */
-export type EntryMode = 'super-agent' | 'game' | 'motion' | 'design';
+/**
+ * How the user started the conversation (studio or fine-grained composer mode).
+ * Passed in `<opendesign_turn_context><entry_mode>` as a default prior rather than a hard lock.
+ */
+export type EntryMode =
+  | 'super-agent'
+  | 'game'
+  | 'motion'
+  | 'design'
+  | 'slides'
+  | 'document'
+  | 'poster'
+  | 'website'
+  | 'visualization'
+  | 'coding'
+  | 'research'
+  | 'image'
+  | 'audio'
+  | 'brand';
 
-export const ENTRY_MODES: readonly EntryMode[] = Object.freeze(['super-agent', 'game', 'motion', 'design']);
+export const ENTRY_MODES: readonly EntryMode[] = Object.freeze([
+  'super-agent',
+  'game',
+  'motion',
+  'design',
+  'slides',
+  'document',
+  'poster',
+  'website',
+  'visualization',
+  'coding',
+  'research',
+  'image',
+  'audio',
+  'brand',
+]);
+
+export function isEntryMode(value: unknown): value is EntryMode {
+  return typeof value === 'string' && (ENTRY_MODES as readonly string[]).includes(value);
+}
 
 /** One project, by its OpenGame ID and its Shelf project. */
 export type ProjectRef = {

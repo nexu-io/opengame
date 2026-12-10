@@ -1419,5 +1419,13 @@
   "Running workspace command…": "Çalışma alanı komutu çalıştırılıyor…",
   "{count} commands": "{count} komut",
   "Ran studio action ({action})": "Stüdyo işlemi çalıştırıldı ({action})",
-  "Ran automation ({kind})": "Otomasyon çalıştırıldı ({kind})"
+  "Ran automation ({kind})": "Otomasyon çalıştırıldı ({kind})",
+  "Export PNG": "PNG dışa aktar",
+  "Describe the promotional poster, key visual, or social card layout you want to design…": "Tasarlamak istediğin tanıtım posterini, ana görseli veya sosyal kart düzenini açıkla…",
+  "Product launch vertical poster": "Ürün lansmanı dikey posteri",
+  "Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.": "Cesur editoryal tipografi, yüksek kontrastlı odak görseli ve net etkinlik ayrıntıları içeren dikey 3:4 lansman posteri tasarla.",
+  "Social editorial cover card": "Sosyal editoryal kapak kartı",
+  "Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.": "Net bir başlık, yapılandırılmış öne çıkanlar ve temiz güvenli kenar boşlukları içeren paylaşılabilir bir sosyal kapak kartı oluştur.",
+  "Exhibition & event key visual": "Sergi ve etkinlik ana görseli",
+  "Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.": "Geometrik ızgara kompozisyonu, tarih/mekan bilgileri ve güçlü renk kontrastı içeren baskıya hazır bir sergi posteri tasarla."
 }

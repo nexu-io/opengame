@@ -11,6 +11,7 @@ import {
   appendV2CheckoutParams,
   buildV2ShareReturnUrl,
   captureV2AttributionFromLocation,
+  clearV2ActivePageContext,
   configureTrackingV2,
   flushTrackingV2,
   getOrCreateV2DeviceId,
@@ -1366,5 +1367,332 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       if (origDnt) Object.defineProperty(navigator, 'doNotTrack', origDnt);
       else delete (navigator as { doNotTrack?: unknown }).doNotTrack;
     }
+  });
+
+  it('auto-propagates active page scene to element events, dedups element_viewed per scene, and preserves 1-based position', async () => {
+    const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+          events?: Array<{ event_name: string; properties: Record<string, unknown> }>;
+        };
+        sent.push(...(parsed.events ?? []));
+        return Response.json({ ok: true });
+      }),
+    );
+    configureTrackingV2(v2RuntimeConfig());
+
+    expect(
+      trackV2PageViewed(
+        { page: 'home', scene: 'image' },
+        { studio: 'super_agent', workType: 'none', arrivalKey: 'home:agent:image' },
+      ),
+    ).toBe('queued');
+    expect(
+      trackV2ElementViewed(
+        { page: 'home', area: 'prompt_starters', element: 'starter_prompt', position: 1 },
+        { studio: 'super_agent', workType: 'none' },
+      ),
+    ).toBe('queued');
+    // Same scene + area + element deduplicates cleanly.
+    expect(
+      trackV2ElementViewed(
+        { page: 'home', area: 'prompt_starters', element: 'starter_prompt', position: 1 },
+        { studio: 'super_agent', workType: 'none' },
+      ),
+    ).toBe('duplicate');
+    expect(
+      trackV2ElementClicked(
+        { page: 'home', area: 'prompt_starters', element: 'starter_prompt', position: 1 },
+        { studio: 'super_agent', workType: 'none' },
+      ),
+    ).toBe('queued');
+    // 0-based position is omitted by 1-based validation while 1-based position is preserved.
+    expect(
+      trackV2ElementClicked(
+        { page: 'home', area: 'prompt_starters', element: 'starter_prompt', position: 0 },
+        { studio: 'super_agent', workType: 'none' },
+      ),
+    ).toBe('queued');
+
+    // Switching active page scene updates auto-propagated scene and allows a fresh per-scene view.
+    expect(
+      trackV2PageViewed(
+        { page: 'home', scene: 'audio' },
+        { studio: 'super_agent', workType: 'none', arrivalKey: 'home:agent:audio' },
+      ),
+    ).toBe('queued');
+    expect(
+      trackV2ElementViewed(
+        { page: 'home', area: 'prompt_starters', element: 'starter_prompt', position: 1 },
+        { studio: 'super_agent', workType: 'none' },
+      ),
+    ).toBe('queued');
+    // Mismatched page must not inherit activePageScene from a different page.
+    expect(
+      trackV2ElementClicked(
+        { page: 'studio', area: 'command_palette', element: 'open_palette' },
+        { studio: 'none', workType: 'none' },
+      ),
+    ).toBe('queued');
+    // Distinct viewKeys containing ':' must not collide in element_viewed dedup.
+    expect(
+      trackV2ElementViewed(
+        { page: 'studio', scene: 'workflows', area: 'workflow_hub', element: 'detail' },
+        { studio: 'motion', workType: 'motion', viewKey: 'detail:scene_a:filter_1' },
+      ),
+    ).toBe('queued');
+    expect(
+      trackV2ElementViewed(
+        { page: 'studio', scene: 'workflows', area: 'workflow_hub', element: 'detail' },
+        { studio: 'motion', workType: 'motion', viewKey: 'detail:scene_b:filter_2' },
+      ),
+    ).toBe('queued');
+    // Clearing active page context (e.g. navigating to a 404 route) prevents stale scene carryover
+    // AND resets arrival dedup so returning to the prior route restores activePageScene.
+    clearV2ActivePageContext();
+    expect(
+      trackV2ElementClicked(
+        { page: 'home', area: 'top_nav', element: 'nav_item' },
+        { studio: 'none', workType: 'none' },
+      ),
+    ).toBe('queued');
+    expect(
+      trackV2PageViewed(
+        { page: 'chat', scene: 'game' },
+        { studio: 'super_agent', workType: 'game', arrivalKey: 'chat:chat-7' },
+      ),
+    ).toBe('queued');
+    // Changing scene under the same chat arrivalKey stays deduped for page_viewed while refreshing activePageScene.
+    expect(
+      trackV2PageViewed(
+        { page: 'chat', scene: 'design' },
+        { studio: 'super_agent', workType: 'design', arrivalKey: 'chat:chat-7' },
+      ),
+    ).toBe('duplicate');
+    expect(
+      trackV2ElementClicked(
+        { page: 'chat', area: 'prompt_starters', element: 'starter_prompt' },
+        { studio: 'super_agent', workType: 'design' },
+      ),
+    ).toBe('queued');
+    // Explicit scene overrides activePageScene.
+    expect(
+      trackV2ElementClicked(
+        { page: 'studio', scene: 'video', area: 'cinema_hero', element: 'create', position: 2 },
+        { studio: 'motion', workType: 'motion' },
+      ),
+    ).toBe('queued');
+
+    expect(await flushTrackingV2()).toBe('accepted');
+    const views = sent.filter((e) => e.event_name === 'element_viewed').map((e) => e.properties);
+    const clicks = sent.filter((e) => e.event_name === 'element_clicked').map((e) => e.properties);
+    expect(views).toEqual([
+      { page: 'home', scene: 'image', area: 'prompt_starters', element: 'starter_prompt', position: 1 },
+      { page: 'home', scene: 'audio', area: 'prompt_starters', element: 'starter_prompt', position: 1 },
+      { page: 'studio', scene: 'workflows', area: 'workflow_hub', element: 'detail' },
+      { page: 'studio', scene: 'workflows', area: 'workflow_hub', element: 'detail' },
+    ]);
+    expect(clicks).toEqual([
+      { page: 'home', scene: 'image', area: 'prompt_starters', element: 'starter_prompt', position: 1 },
+      { page: 'home', scene: 'image', area: 'prompt_starters', element: 'starter_prompt' },
+      { page: 'studio', area: 'command_palette', element: 'open_palette' },
+      { page: 'home', area: 'top_nav', element: 'nav_item' },
+      { page: 'chat', scene: 'design', area: 'prompt_starters', element: 'starter_prompt' },
+      { page: 'studio', scene: 'video', area: 'cinema_hero', element: 'create', position: 2 },
+    ]);
+  });
+
+  it('resolves Super Agent 12 modes, work_detail arrivals, /explore/community, and Emerald Atelier studio scenes', () => {
+    const baseCtx = { templatesPage: false, standaloneMcp: false };
+
+    const modeExpectations: ReadonlyArray<[string, string, string]> = [
+      ['game', 'game', 'game'],
+      ['design', 'design', 'design'],
+      ['motion', 'video', 'motion'],
+      ['media', 'video', 'motion'],
+      ['website', 'website', 'website'],
+      ['deck', 'deck', 'ppt'],
+      ['image', 'image', 'none'],
+      ['audio', 'audio', 'none'],
+      ['document', 'document', 'none'],
+      ['coding', 'coding', 'none'],
+      ['research', 'research', 'none'],
+      ['visualization', 'visualization', 'none'],
+    ];
+    for (const [mode, expectedScene, expectedWorkType] of modeExpectations) {
+      const arrival = resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/agent'), superAgent: true, superAgentMode: mode as never },
+        baseCtx,
+      );
+      expect(arrival).toMatchObject({
+        page: 'home',
+        scene: expectedScene,
+        studio: 'super_agent',
+        workType: expectedWorkType,
+        arrivalKey: `home:agent:${mode}`,
+      });
+    }
+
+    // Default Super Agent composer vs active chat
+    expect(resolveV2PageArrival(readWorkspacePage('', '', '/agent'), baseCtx)).toMatchObject({
+      page: 'home',
+      scene: 'composer',
+      arrivalKey: 'home:agent',
+    });
+    expect(
+      resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/agent'), superAgent: true, superAgentChat: 'chat-42' },
+        baseCtx,
+      ),
+    ).toMatchObject({
+      page: 'chat',
+      scene: 'agent',
+      arrivalKey: 'chat:chat-42',
+    });
+
+    // work_detail arrivals across game, design, and assets
+    expect(
+      resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/agent'), superAgent: true, gameId: 'game-99' },
+        baseCtx,
+      ),
+    ).toMatchObject({
+      page: 'work_detail',
+      scene: 'game',
+      studio: 'game',
+      workType: 'game',
+      workId: 'game-99',
+      arrivalKey: 'work_detail:game:game-99',
+    });
+    expect(
+      resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/studios/game'), gameId: 'game-88' },
+        baseCtx,
+      ),
+    ).toMatchObject({
+      page: 'work_detail',
+      scene: 'game',
+      workId: 'game-88',
+      arrivalKey: 'work_detail:game:game-88',
+    });
+    expect(
+      resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/studios/game'), gameNews: true },
+        baseCtx,
+      ),
+    ).toMatchObject({
+      page: 'studio',
+      scene: 'community',
+      arrivalKey: 'studio:game:community',
+    });
+    expect(
+      resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/studios/game'), gameTemplates: true },
+        baseCtx,
+      ),
+    ).toMatchObject({
+      page: 'studio',
+      scene: 'templates',
+      arrivalKey: 'studio:game:templates',
+    });
+    expect(
+      resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/design'), designScene: 'prototype', designProject: 'proj-7' },
+        baseCtx,
+      ),
+    ).toMatchObject({
+      page: 'work_detail',
+      scene: 'design',
+      studio: 'design',
+      workType: 'design',
+      workId: 'proj-7',
+      arrivalKey: 'work_detail:design:proj-7',
+    });
+    expect(
+      resolveV2PageArrival(
+        { ...readWorkspacePage('', '', '/assets'), assets: true, assetId: 'asset-5' },
+        baseCtx,
+      ),
+    ).toMatchObject({
+      page: 'work_detail',
+      scene: 'my_works',
+      workId: 'asset-5',
+      arrivalKey: 'work_detail:asset:asset-5',
+    });
+
+    // /explore/community distinguishes from /explore gallery
+    expect(
+      resolveV2PageArrival(readWorkspacePage('', '', '/explore/community'), {
+        ...baseCtx,
+        pathname: '/explore/community',
+      }),
+    ).toMatchObject({
+      page: 'explore',
+      scene: 'community',
+      arrivalKey: 'explore:community',
+    });
+    expect(
+      resolveV2PageArrival(readWorkspacePage('?medium=game', '', '/explore'), {
+        ...baseCtx,
+        pathname: '/explore',
+      }),
+    ).toMatchObject({
+      page: 'explore',
+      scene: 'gallery',
+      arrivalKey: 'explore',
+    });
+
+    // Emerald Atelier Image / Video / Sound studio scenes, HTML Design Studio, Workflows, and Model Hub vs Model Overview
+    expect(resolveV2PageArrival(readWorkspacePage('', '', '/create/text-to-image'), baseCtx)).toMatchObject({
+      page: 'studio',
+      scene: 'image',
+      studio: 'design',
+      workType: 'design',
+      arrivalKey: 'studio:image',
+    });
+    expect(resolveV2PageArrival(readWorkspacePage('', '', '/cinema/text-to-video'), baseCtx)).toMatchObject({
+      page: 'studio',
+      scene: 'video',
+      studio: 'motion',
+      workType: 'motion',
+      arrivalKey: 'studio:cinema',
+    });
+    expect(resolveV2PageArrival(readWorkspacePage('', '', '/sound'), baseCtx)).toMatchObject({
+      page: 'studio',
+      scene: 'audio',
+      studio: 'motion',
+      workType: 'other',
+      arrivalKey: 'studio:sound',
+    });
+    expect(resolveV2PageArrival(readWorkspacePage('', '', '/studios/design'), baseCtx)).toMatchObject({
+      page: 'studio',
+      scene: 'design',
+      studio: 'design',
+      workType: 'design',
+      arrivalKey: 'studio:design',
+    });
+    expect(
+      resolveV2PageArrival({ ...readWorkspacePage('', '', '/scenarios'), scenarioHub: true }, baseCtx),
+    ).toMatchObject({
+      page: 'studio',
+      scene: 'workflows',
+      arrivalKey: 'studio:scenarios',
+    });
+    expect(
+      resolveV2PageArrival(readWorkspacePage('', '', '/model-hub/nano-banana-3'), baseCtx),
+    ).toMatchObject({
+      page: 'explore',
+      scene: 'model_hub',
+      arrivalKey: 'explore:model-hub:nano-banana-3',
+    });
+    expect(
+      resolveV2PageArrival(readWorkspacePage('?page=model&model=video'), baseCtx),
+    ).toMatchObject({
+      page: 'explore',
+      scene: 'overview',
+      arrivalKey: 'explore:model-overview:video',
+    });
   });
 });
